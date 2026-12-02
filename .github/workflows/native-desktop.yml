@@ -1,0 +1,75 @@
+name: Native Wayland desktop
+
+on:
+  push:
+    branches: [main, desktop-wayland]
+    paths:
+      - '.github/workflows/native-desktop.yml'
+      - 'Makefile'
+      - 'compositor/**'
+      - 'shell/**'
+      - 'ui/**'
+      - 'packaging/mainline-shell/**'
+  pull_request:
+    paths:
+      - '.github/workflows/native-desktop.yml'
+      - 'Makefile'
+      - 'compositor/**'
+      - 'shell/**'
+      - 'ui/**'
+      - 'packaging/mainline-shell/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Git in the ephemeral Arch container
+        run: pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@v4
+      - name: Install package and runtime test dependencies
+        run: |
+          source packaging/mainline-shell/desktop/PKGBUILD.in
+          pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
+            adwaita-icon-theme foot grim python-pillow ttf-dejavu wayland-utils
+      - name: Build and verify the desktop package as an ordinary user
+        run: |
+          useradd --create-home builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          output="$RUNNER_TEMP/native-arch"
+          install -d -o builder -g builder "$output"
+          runuser -u builder -- env MAINLINE_CI_OUTPUT="$output" GDK_BACKEND=wayland \
+            bash -euo pipefail <<'RUN'
+          out=$MAINLINE_CI_OUTPUT
+          MAKEFLAGS=-j2 sh packaging/mainline-shell/desktop/build-arch.sh "$out"
+          stage="$out/pkg/mainline-shell-desktop/usr"
+          lib="$stage/lib/mainline-shell"
+          /usr/bin/python -B shell/tests/test_desktop_hotplug.py --stage "$stage" \
+            --compositor "$lib/mainline-compositor" --artifacts "$out/hotplug"
+          /usr/bin/python -B shell/tests/test_desktop_dock_morph.py \
+            --compositor "$lib/mainline-compositor" --control "$lib/mainline-desktop-control" \
+            --artifacts "$out/dock"
+          /usr/bin/python -B shell/tests/test_window_light.py --stage "$stage" --artifacts "$out/light"
+          version=$(cat packaging/mainline-shell/VERSION)
+          (cd "$out" && sha256sum "mainline-shell-desktop-$version"-*.pkg.tar.zst > package.sha256)
+          RUN
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-wayland-arch
+          path: |
+            ${{ runner.temp }}/native-arch/mainline-shell-desktop-*.pkg.tar.zst
+            !${{ runner.temp }}/native-arch/mainline-shell-desktop-debug-*.pkg.tar.zst
+            ${{ runner.temp }}/native-arch/package.sha256
+            ${{ runner.temp }}/native-arch/hotplug/
+            ${{ runner.temp }}/native-arch/dock/
+            ${{ runner.temp }}/native-arch/light/
+          if-no-files-found: warn

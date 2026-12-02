@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def selected(name: str) -> bool:
     p = Path(name)
     if any(part.startswith('.') for part in p.parts):
-        return name in ('.gitattributes', '.gitignore', '.github/workflows/mainline-shell.yml', 'packaging/mainline-shell/aur/.SRCINFO')
+        return name in ('.gitattributes', '.gitignore', '.github/workflows/mainline-shell.yml',
+                        '.github/workflows/native-desktop.yml', 'packaging/mainline-shell/aur/.SRCINFO')
     if name in ('archive_members.py', 'file_types.py', 'media/a22x_media.c', 'LICENSE', 'README.md', 'Makefile', 'terminal.py', 'theme_codec.py', 'operation_lock.py', 'keys/archlinuxarm.asc'):
         return True
     if name.startswith('packaging/mainline-shell/'):
