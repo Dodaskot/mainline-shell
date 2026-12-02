@@ -162,6 +162,10 @@ def style(settings):
         .ml-displays, .ml-entry {{ color: {text}; background: {shade}; }}
         .ml-detail-device button {{ color: {text}; background: {shade}; border-color: {rim}; }}
         .ml-glass treeview {{ color: {text}; background: {shade}; }}
+        .ml-glass treeview header button {{
+          color: {text}; background-color: {glass}; background-image: {button_light};
+          border-color: {rim}; box-shadow: none; text-shadow: none;
+        }}
         .ml-glass list {{ color: {text}; background: transparent; }}
         .ml-glass row:selected {{ background: alpha({accent}, .22); color: {text}; }}
         .ml-glass row:focus {{ outline-color: {accent}; }}

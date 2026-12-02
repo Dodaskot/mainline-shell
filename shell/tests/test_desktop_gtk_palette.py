@@ -25,7 +25,15 @@ def visible_colors(path, bounds, target):
                if all(abs(a - b) <= 2 for a, b in zip(color, target)))
 
 
-def exercise(stage, output, theme, selection):
+def relative_luminance(rgb):
+    def linear(channel):
+        channel /= 255
+        return channel / 12.92 if channel <= .04045 else ((channel + .055) / 1.055) ** 2.4
+
+    return sum(weight * linear(channel) for weight, channel in zip((.2126, .7152, .0722), rgb))
+
+
+def exercise(stage, output, theme, selection, foreground):
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
 
@@ -125,6 +133,28 @@ def exercise(stage, output, theme, selection):
             region = ImageChops.difference(start.convert("RGB").crop(footer), end.convert("RGB").crop(footer))
             assert region.getbbox(), "Toggling the checkbox did not change the editor footer"
 
+        move = wait_for(lambda: widget(Atspi.Role.PUSH_BUTTON, "Move earlier"), "panel module order", compositor)
+        assert move.grab_focus()
+        header = wait_for(lambda: widget(Atspi.Role.TABLE_COLUMN_HEADER, "Module"), "module table header", compositor)
+        title = widget(Atspi.Role.LABEL, "Configure panel")
+        panel = title.get_parent().get_parent()
+        # AT-SPI on Wayland reports table coordinates relative to the editor.
+        # The overlay is right-aligned, eight pixels below the 38-pixel top panel.
+        coords = Atspi.CoordType.WINDOW
+        bounds = header.get_parent().get_extents(coords)
+        size = panel.get_extents(coords)
+        x, y = 1280 - 8 - size.width + bounds.x, 38 + 8 + bounds.y
+        image = capture("module-table")
+        assert visible_colors(image, (x + 4, y + 3, x + 65, y + 22), foreground) >= 30, (
+            f"{theme} module column header did not use the shell foreground")
+        text_luminance = relative_luminance(foreground)
+        with Image.open(image) as rendered:
+            frame = rendered.convert("RGB")
+            for row in range(y + 4, y + 21):
+                background = relative_luminance(frame.getpixel((x + 65, row)))
+                contrast = (max(text_luminance, background) + .05) / (min(text_luminance, background) + .05)
+                assert contrast >= 4.5, (theme, contrast)
+
 
 if __name__ == "__main__":
     start_private_test()
@@ -133,6 +163,10 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    for name, color in (("graphite", (105, 70, 44)), ("daylight", (158, 165, 238))):
-        exercise(args.stage.resolve(), args.artifacts.resolve(), name, color)
-        print(f"PASS {name} panel selection color and keyboard checkbox toggle")
+    for name, color, foreground in (
+            ("graphite", (105, 70, 44), (244, 245, 247)),
+            ("daylight", (158, 165, 238), (28, 28, 46)),
+            ("aurora", (51, 97, 128), (239, 247, 255)),
+            ("amoled", (29, 86, 81), (245, 245, 245))):
+        exercise(args.stage.resolve(), args.artifacts.resolve(), name, color, foreground)
+        print(f"PASS {name} panel selection color, keyboard checkbox and module header contrast")
