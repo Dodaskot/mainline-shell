@@ -30,6 +30,7 @@ from controls import Controls, UNAVAILABLE
 from desktop import applications, search_text
 from desktop_bindings import Importer, apply_config, profile_path
 from desktop_native_bindings import NativeImporter, SKIPPED, apply_native, native_profile_path, shortcut_labels
+from desktop_quick_details import DETAILS, STATUS_DETAILS, QuickDetails
 from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, ZONES, DockGesture, Profiles,
                            Sway, WaylandDesktop, panel_profile, read_settings)
 from desktop_state import mode_tuple, placement, windows_in
@@ -112,6 +113,7 @@ class Desktop:
         self.controls = Controls()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mainline-controls")
         self.control_future = None
+        self.control_refresh_pending = False
         self.device = {}
         self.live = True
         self.apps = applications()
@@ -181,17 +183,30 @@ class Desktop:
             print(f"mainline-shell: desktop controls: {error}", file=sys.stderr)
         for bar in self.bars.values():
             bar.update_status()
+            if bar.details:
+                bar.details.refresh(self.device)
+        if self.control_refresh_pending:
+            self.control_refresh_pending = False
+            self.refresh_controls()
         return GLib.SOURCE_REMOVE
 
-    def change_control(self, words, failed):
+    def change_control(self, words, failed, finished=None):
         future = self.pool.submit(self.controls.change, words)
 
         def finish():
+            if not self.live:
+                return GLib.SOURCE_REMOVE
             try:
                 future.result()
             except UNAVAILABLE:
                 failed(self.tr("This control is unavailable or changed", "Ця дія зараз недоступна або стан змінився"))
-            self.refresh_controls()
+            finally:
+                if finished:
+                    finished()
+            if self.control_future is None:
+                self.refresh_controls()
+            else:
+                self.control_refresh_pending = True
             return GLib.SOURCE_REMOVE
 
         future.add_done_callback(lambda _: GLib.idle_add(finish))
@@ -440,6 +455,7 @@ class Output:
         self.output = output
         self.fullscreen = None
         self.popup = None
+        self.details = None
         self.popup_kind = ""
         self.popup_preview = False
         self.popup_key = ()
@@ -537,7 +553,10 @@ class Output:
         self.handle.resize(width, height)
 
     def refresh(self, output, fullscreen):
+        resized = output["rect"] != self.output["rect"]
         self.output = output
+        if resized and self.details:
+            self.position_popup()
         if self.desktop.direct:
             current = next((ws["num"] for ws in self.desktop.workspaces
                             if ws["output"] == self.name and ws["visible"]), None)
@@ -713,7 +732,7 @@ class Output:
             if wanted:
                 symbol, detail = wanted
                 text = self.tr(*MOD_NAMES[name]) + (f" · {detail}" if detail else "")
-                target = "notifications" if name == "notifications" else "quick"
+                target = "notifications" if name == "notifications" else STATUS_DETAILS.get(name, "quick")
                 module.add(button(text, lambda destination=target: self.open(destination, toggle=True), symbol, focus=False))
                 module.show_all()
 
@@ -823,7 +842,7 @@ class Output:
         self.desktop.active_popup = self
         self.popup_kind = kind
         self.popup_preview = preview
-        from_top = kind in ("quick", "notifications", "editor", "bindings")
+        from_top = kind in DETAILS or kind in ("quick", "notifications", "editor", "bindings")
         anchors = ("TOP", "RIGHT") if from_top else ("BOTTOM",)
         keyboard = Layer.KeyboardMode.NONE if preview else Layer.KeyboardMode.EXCLUSIVE
         self.popup = layer(f"mainline-{kind}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
@@ -848,7 +867,11 @@ class Output:
         builds = {"dock": self.dock, "overview": self.overview, "launcher": self.launcher,
                   "quick": self.quick_settings, "notifications": self.notifications, "editor": self.editor,
                   "bindings": self.bindings}
-        builds[kind]()
+        if kind in DETAILS:
+            self.details = QuickDetails(self, kind)
+            self.desktop.change_control(["radio-page", kind], self.details.error_text)
+        else:
+            builds[kind]()
         self.popup_body.show_all()
         if kind == "dock":
             self.size_dock()
@@ -881,6 +904,8 @@ class Output:
         reserve = self.profile["height"] if self.popup_edge == Layer.Edge.TOP else self.bottom_size[1]
         thickness = 0 if self.fullscreen else reserve
         Layer.set_margin(self.popup, self.popup_edge, thickness + 8)
+        if self.details:
+            self.details.resize()
 
     def dock_inset(self):
         reserved = 68 if self.fixed_dock else self.profile["handle"]
@@ -1014,6 +1039,11 @@ class Output:
             self.dock_cue_update = 0
         if self.popup:
             window = self.popup
+            if self.details:
+                self.details.close()
+                self.details = None
+                if self.desktop.live:
+                    self.desktop.change_control(["radio-page", "home"], lambda _: None)
             self.popup = None
             self.popup_kind = ""
             self.popup_preview = False

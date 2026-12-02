@@ -4,7 +4,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import socket
 import subprocess
@@ -12,6 +11,7 @@ import sys
 
 from gi.repository import Gio, GLib
 
+from audio_controls import AudioControls, volume
 from bluez import Bluetooth
 from common import ShellError
 from locker import lock
@@ -38,6 +38,7 @@ class Controls:
         self.players = Mpris()
         self.wlan = Wireless(self)
         self.bluez = Bluetooth(self)
+        self.audio = AudioControls(self.wpctl)
         self.page = "home"
 
     def media(self):
@@ -192,10 +193,7 @@ class Controls:
                               capture_output=True, check=True, text=True, timeout=2).stdout.strip()
 
     def sound(self):
-        m = re.fullmatch(r"Volume: ([0-9.]+)( \[MUTED\])?", self.wpctl("get-volume", SINK))
-        if not m:
-            return None
-        return {"percent": round(float(m[1]) * 100), "muted": bool(m[2])}
+        return volume(self.wpctl("get-volume", SINK))
 
     def rotation(self):
         return orientation.session_state()
@@ -207,12 +205,12 @@ class Controls:
                 state[read.__name__] = read()
             except UNAVAILABLE:
                 state[read.__name__] = None
-        details = self.wlan.networks if self.page == "wifi" else self.bluez.details if self.page == "bluetooth" else None
+        details = {"wifi": self.wlan.networks, "bluetooth": self.bluez.details, "audio": self.audio.snapshot}.get(self.page)
         if details:
             try:
                 state["radio_page"] = dict(details(), page=self.page)
             except UNAVAILABLE:
-                state["radio_page"] = {"page": self.page, "rows": []}
+                state["radio_page"] = {"page": self.page, "rows": [], "unavailable": True}
         return state
 
     def change(self, words):
@@ -221,7 +219,7 @@ class Controls:
         if len(words) < 2:
             raise ValueError("Incomplete control request")
         key, value, *target = words
-        if key == "radio-page" and value in ("home", "wifi", "bluetooth") and not target:
+        if key == "radio-page" and value in ("home", "wifi", "bluetooth", "audio") and not target:
             if self.page == "bluetooth" and value != self.page:
                 self.bluez.leave()
             self.page = value
@@ -229,6 +227,8 @@ class Controls:
             self.wlan.change(words[1:])
         elif key == "bluez" and self.page == "bluetooth":
             self.bluez.change(words[1:])
+        elif key == "audio" and self.page == "audio":
+            self.audio.change(words[1:])
         elif key == "rotation" and value in ("on", "off") and not target:
             if not self.rotation():
                 raise ValueError("No accelerometer and active built-in display")

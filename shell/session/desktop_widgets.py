@@ -124,6 +124,7 @@ def style(settings):
         .ml-dot {{ min-width: 6px; min-height: 4px; border-radius: 3px; margin: 0 1px; }}
         .ml-dot.ml-running {{ background: {muted}; }} .ml-dot.ml-active {{ background: {accent}; }}
         .ml-displays, .ml-entry {{ color: {text}; background: {shade}; }}
+        .ml-detail-device button {{ color: {text}; background: {shade}; border-color: {rim}; }}
         .ml-glass treeview {{ color: {text}; background: {shade}; }}
         .ml-glass list {{ color: {text}; background: transparent; }}
         .ml-glass row:selected {{ background: alpha({accent}, .22); color: {text}; }}
