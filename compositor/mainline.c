@@ -110,6 +110,7 @@ struct mainline_server {
 	struct wl_listener pointer_focus_change;
 	struct wl_listener request_set_selection;
 	struct wl_listener request_primary_selection;
+	struct wl_listener request_start_drag;
 	struct wl_list keyboards;
 	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *inhibitors;
 	struct wl_listener new_inhibitor, keyboard_focus_change;
@@ -629,6 +630,20 @@ static void seat_primary_selection(struct wl_listener *listener, void *data) {
 	}
 }
 
+static void seat_start_drag(struct wl_listener *listener, void *data) {
+	struct mainline_server *server = wl_container_of(listener, server, request_start_drag);
+	struct wlr_seat_request_start_drag_event *event = data;
+	struct wlr_touch_point *point;
+	if (!server->locked && wlr_seat_validate_pointer_grab_serial(server->seat, event->origin, event->serial)) {
+		wlr_seat_start_pointer_drag(server->seat, event->drag, event->serial);
+	} else if (!server->locked && event->drag->source &&
+			wlr_seat_validate_touch_grab_serial(server->seat, event->origin, event->serial, &point)) {
+		wlr_seat_start_touch_drag(server->seat, event->drag, event->serial, point);
+	} else if (event->drag->source) {
+		wlr_data_source_destroy(event->drag->source);
+	}
+}
+
 static struct mainline_toplevel *desktop_toplevel_at(
 		struct mainline_server *server, double lx, double ly,
 		struct wlr_surface **surface, double *sx, double *sy) {
@@ -695,8 +710,18 @@ static void touch_motion(struct wl_listener *listener, void *data) {
 	if (slot >= 0) {
 		double x, y;
 		wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base, event->x, event->y, &x, &y);
-		wlr_seat_touch_notify_motion(server->seat, event->time_msec, slot,
-			x - server->contacts[slot].x, y - server->contacts[slot].y);
+		double sx = x - server->contacts[slot].x, sy = y - server->contacts[slot].y;
+		if (server->seat->drag && server->seat->drag->grab_touch_id == slot) {
+			struct wlr_surface *target = NULL;
+			desktop_toplevel_at(server, x, y, &target, &sx, &sy);
+			if (target) {
+				wlr_seat_touch_point_focus(server->seat, target, event->time_msec, slot, sx, sy);
+			} else {
+				wlr_seat_touch_point_clear_focus(server->seat, event->time_msec, slot);
+				return;
+			}
+		}
+		wlr_seat_touch_notify_motion(server->seat, event->time_msec, slot, sx, sy);
 	}
 }
 
@@ -818,7 +843,7 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 		wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
 		wlr_seat_pointer_notify_motion(seat, time, sx, sy);
 	} else {
-		wlr_seat_pointer_clear_focus(seat);
+		wlr_seat_pointer_notify_clear_focus(seat);
 	}
 }
 
@@ -1999,6 +2024,8 @@ int main(int argc, char *argv[]) {
 			&server.request_set_selection);
 	server.request_primary_selection.notify = seat_primary_selection;
 	wl_signal_add(&server.seat->events.request_set_primary_selection, &server.request_primary_selection);
+	server.request_start_drag.notify = seat_start_drag;
+	wl_signal_add(&server.seat->events.request_start_drag, &server.request_start_drag);
 	if (testing) {
 		struct wlr_virtual_pointer_manager_v1 *pointers = wlr_virtual_pointer_manager_v1_create(server.wl_display);
 		server.virtual_pointer.notify = add_virtual_pointer;
@@ -2076,6 +2103,7 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.pointer_focus_change.link);
 	wl_list_remove(&server.request_set_selection.link);
 	wl_list_remove(&server.request_primary_selection.link);
+	wl_list_remove(&server.request_start_drag.link);
 	wl_list_remove(&server.new_inhibitor.link);
 	wl_list_remove(&server.keyboard_focus_change.link);
 	if (testing) {

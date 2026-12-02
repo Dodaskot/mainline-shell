@@ -1284,7 +1284,16 @@ class Output:
         column.add(order)
         self.load_edit_rows()
         self.edit_list.connect("rows-reordered", lambda *_: self.edit_from_rows())
+        self.edit_tree.connect("drag-end", self.editor_drag_end)
         return self.edit_widgets["height"]
+
+    def editor_drag_end(self, tree, _context):
+        def finish():
+            if self.popup_kind == "editor" and self.edit_tree is tree:
+                self.edit_from_rows()
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(finish)
 
     def load_edit_rows(self):
         self.edit_list.clear()
