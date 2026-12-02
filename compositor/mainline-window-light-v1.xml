@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="mainline_window_light_v1">
+  <copyright>SPDX-License-Identifier: MIT</copyright>
+  <interface name="mainline_window_light_manager_v1" version="1">
+    <description summary="movement feedback for Mainline glass windows">
+      The Mainline desktop compositor grants feedback to its own installed
+      glass renderer and only for that client's own native XDG application
+      toplevel. Unsupported subscriptions remain inert.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_feedback">
+      <arg name="id" type="new_id" interface="mainline_window_light_feedback_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+  <interface name="mainline_window_light_feedback_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <event name="motion">
+      <description summary="toplevel movement in the output's logical coordinates">
+        Position runs from -1 to 1 from the left to right and top to bottom
+        edges of the output. Velocity is in output widths or heights per
+        second. Settle time is measured in milliseconds from the sample.
+      </description>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="velocity_x" type="fixed"/>
+      <arg name="velocity_y" type="fixed"/>
+      <arg name="settle_time" type="uint"/>
+    </event>
+    <event name="reset">
+      <description summary="return immediately to the configured light"/>
+    </event>
+  </interface>
+</protocol>

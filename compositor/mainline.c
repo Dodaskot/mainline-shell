@@ -93,6 +93,8 @@ struct mainline_server {
 	struct wl_list toplevels;
 	struct wl_list transitions;
 	struct wl_event_source *transition_timer;
+	struct wl_list window_light_feedbacks;
+	struct wl_global *window_light_global;
 	struct wlr_foreign_toplevel_manager_v1 *foreign;
 	struct mainline_toplevel *focused;
 
@@ -252,8 +254,10 @@ static bool keyboard_inhibited(const struct mainline_server *server);
 static void binding_stop_repeat(struct mainline_keyboard *keyboard);
 static void binding_cancel(struct mainline_server *server);
 static void binding_configure(struct mainline_server *server, int fd, bool apply, char *error, size_t error_size);
+static bool client_is_shell_program(const struct wl_client *client, const char *program);
 
 #include "window-transitions.h"
+#include "window-light.h"
 
 static void reset_child_signals(void) {
 	sigset_t signals;
@@ -596,17 +600,13 @@ static void add_virtual_keyboard(struct wl_listener *listener, void *data) {
 	}
 }
 
-static bool allow_global(const struct wl_client *client, const struct wl_global *global, void *data) {
-	const struct mainline_server *server = data;
-	if (server->testing || !server->virtual_keyboard_manager || global != server->virtual_keyboard_manager->global) {
-		return true;
-	}
+static bool client_is_shell_program(const struct wl_client *client, const char *program) {
 	const char *library = getenv("MAINLINE_SHELL_LIBDIR");
 	if (!library || library[0] != '/') {
 		return false;
 	}
 	char allowed[4096];
-	if (snprintf(allowed, sizeof(allowed), "%s/mainline-shell-keyboard", library) >= (int)sizeof(allowed)) {
+	if (snprintf(allowed, sizeof(allowed), "%s/%s", library, program) >= (int)sizeof(allowed)) {
 		return false;
 	}
 	pid_t pid;
@@ -620,6 +620,17 @@ static bool allow_global(const struct wl_client *client, const struct wl_global 
 	struct stat executable, reference;
 	return stat(process, &executable) == 0 && stat(allowed, &reference) == 0 &&
 		executable.st_dev == reference.st_dev && executable.st_ino == reference.st_ino;
+}
+
+static bool allow_global(const struct wl_client *client, const struct wl_global *global, void *data) {
+	const struct mainline_server *server = data;
+	if (global == server->window_light_global) {
+		return client_is_shell_program(client, "mainline-shell");
+	}
+	if (!server->testing && server->virtual_keyboard_manager && global == server->virtual_keyboard_manager->global) {
+		return client_is_shell_program(client, "mainline-shell-keyboard");
+	}
+	return true;
 }
 
 static void seat_request_cursor(struct wl_listener *listener, void *data) {
@@ -1254,6 +1265,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	}
 	window_transitions_prepare_frame(output->server);
 	wlr_scene_output_commit(scene_output, NULL);
+	window_light_sample(output->server);
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -2041,6 +2053,7 @@ int main(int argc, char *argv[]) {
 	if (!server.mobile) {
 		server.transition_timer = wl_event_loop_add_timer(event_loop, window_transition_tick, &server);
 	}
+	window_light_init(&server);
 	server.foreign = wlr_foreign_toplevel_manager_v1_create(server.wl_display);
 	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
 	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;

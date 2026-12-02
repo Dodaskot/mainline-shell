@@ -1620,7 +1620,7 @@ static GlassLight glass_light={315.f,45.f,1.f,.7f,1u,GLASS_REAL};
 #define GLASS_LIVE_FINE .02f
 static bool glass_live_fine;
 static struct{float azimuth,height,power;unsigned int stamp;int height_step,power_step;float height_exact,power_exact;}glass_live={315.f,45.f,1.f,1u,36,20,45.f,1.f};
-static void glass_live_set(float azimuth,float height,float power){
+static void glass_live_update(float azimuth,float height,float power,bool exact){
     if(height<7.5f)height=7.5f;
     if(height>85.f)height=85.f;
     if(power<0.f)power=0.f;
@@ -1631,9 +1631,14 @@ static void glass_live_set(float azimuth,float height,float power){
     azimuth=fmodf(azimuth,360.f);if(azimuth<0.f)azimuth+=360.f;
     float turn=fabsf(azimuth-glass_live.azimuth);if(turn>180.f)turn=360.f-turn;
     float still=glass_live_fine?GLASS_LIVE_FINE:GLASS_LIVE_STILL;
-    if(hs==glass_live.height_step&&ps==glass_live.power_step&&turn<still&&fabsf(height-glass_live.height_exact)<still&&(!glass_live_fine||fabsf(power-glass_live.power_exact)<.002f))return;
+    if(exact){
+        if(azimuth==glass_live.azimuth&&height==glass_live.height_exact&&power==glass_live.power_exact)return;
+    }else if(hs==glass_live.height_step&&ps==glass_live.power_step&&turn<still&&fabsf(height-glass_live.height_exact)<still&&(!glass_live_fine||fabsf(power-glass_live.power_exact)<.002f))return;
     glass_live.azimuth=azimuth;glass_live.height=(float)hs*GLASS_HEIGHT_STEP;glass_live.power=(float)ps/GLASS_POWER_STEPS;
     glass_live.height_exact=height;glass_live.power_exact=power;glass_live.height_step=hs;glass_live.power_step=ps;glass_live.stamp++;
+}
+static void glass_live_set(float azimuth,float height,float power){
+    glass_live_update(azimuth,height,power,false);
 }
 static uint8_t glass_lobe[GLASS_SPEC_STEPS];
 static float glass_n[3];          /* the index of refraction for red, green and blue: what lies under the glass, bent */

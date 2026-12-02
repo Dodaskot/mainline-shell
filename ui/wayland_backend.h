@@ -11,6 +11,7 @@
 #include <locale.h>
 #include "wayland_profile.h"
 #include "wayland_layout.h"
+#include "desktop_window_light.h"
 #include "xdg-shell-client-protocol.h"
 #include "wlr-layer-shell-client-protocol.h"
 #include "wlr-foreign-toplevel-client-protocol.h"
@@ -57,6 +58,7 @@ typedef struct {
     struct zwlr_layer_surface_v1 *layer_surface;
     struct wl_callback *frame;
     struct wl_callback *motion_probe;
+    DesktopWindowLight window_light;
     uint64_t last_visible,frame_requested,probe_requested;
     int motion_transform;
     bool motion_visible;
@@ -175,7 +177,12 @@ static void shell_wl_window_state(void*data,struct zwlr_foreign_toplevel_handle_
     if(shell_wl.mobile&&w->active&&!was_active&&!shell_wl_is_ours(w))shell_wl.mobile_activated=true;
     shell_wl_windows_changed(false);
 }
-static void shell_wl_window_done(void*data,struct zwlr_foreign_toplevel_handle_v1*handle){(void)data;(void)handle;shell_wl_windows_changed(false);}
+static void shell_wl_window_done(void*data,struct zwlr_foreign_toplevel_handle_v1*handle){
+    (void)data;(void)handle;
+    /* Native XDG glass keeps its idle frame when an unchanged foreign
+       toplevel finishes a batch. Title, app ID and state already invalidate. */
+    if(!shell_wl.window_light.manager)shell_wl_windows_changed(false);
+}
 static void shell_wl_window_closed(void*data,struct zwlr_foreign_toplevel_handle_v1*handle){
     ShellWlWindow*w=data;zwlr_foreign_toplevel_handle_v1_destroy(handle);memset(w,0,sizeof(*w));shell_wl_windows_changed(true);
 }
@@ -683,6 +690,9 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
         shell_profile.presentation=wl_registry_bind(r,name,&wp_presentation_interface,1);
         wp_presentation_add_listener(shell_profile.presentation,&profile_listener,NULL);
     }
+    else if(w->window_light.eligible&&!w->window_light.manager&&!strcmp(interface,mainline_window_light_manager_v1_interface.name)){
+        w->window_light.manager=wl_registry_bind(r,name,&mainline_window_light_manager_v1_interface,1);
+    }
     else if(!strcmp(interface,wl_shm_interface.name)&&!w->shm){w->shm_name=name;w->shm=wl_registry_bind(r,name,&wl_shm_interface,1);}
     else if(!strcmp(interface,wl_output_interface.name)){
         for(int n=0;n<MS_WL_OUTPUTS;n++)if(!w->outputs[n].handle){
@@ -717,7 +727,9 @@ static void shell_wl_global_remove(void*data,struct wl_registry*r,uint32_t name)
 }
 static const struct wl_registry_listener shell_wl_registry_listener={.global=shell_wl_global,.global_remove=shell_wl_global_remove};
 static void shell_wl_xdg_configure(void*data,struct xdg_surface*surface,uint32_t serial){
-    (void)data;xdg_surface_ack_configure(surface,serial);shell_wl.configured=true;shell_wl.ready=true;shell_wl.app->dirty=true;
+    ShellWayland *w=data;xdg_surface_ack_configure(surface,serial);
+    desktop_window_light_attach(&w->window_light,w->surface);
+    w->configured=true;w->ready=true;w->app->dirty=true;
 }
 static const struct xdg_surface_listener shell_wl_xdg_listener={.configure=shell_wl_xdg_configure};
 static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,int32_t width,int32_t height,struct wl_array*states){
@@ -783,6 +795,7 @@ static bool shell_wl_open(App*a,bool layer){
     w->mobile=layer&&session&&!strcmp(session,"mobile")&&direct&&!strcmp(direct,"1");
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
     unsigned page=desktop_window_index(desktop_window_page);
+    w->window_light.eligible=!layer&&page;
     if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
     if(size&&sscanf(size,"%dx%d",&sw,&sh)==2&&!shell_wl_size(sw,sh))return false;
     if(!shell_wl_size(w->width,w->height))return false;
@@ -922,6 +935,7 @@ static void shell_wl_close(void){
     ShellWayland*w=&shell_wl;
     if(w->frame)wl_callback_destroy(w->frame);
     if(w->motion_probe)wl_callback_destroy(w->motion_probe);
+    desktop_window_light_close(&w->window_light);
     for(int n=0;n<MS_WL_BUFFERS;n++)shell_wl_buffer_free(&w->buffers[n]);
     for(int n=0;n<MS_WL_WINDOWS;n++)if(w->windows[n].handle)zwlr_foreign_toplevel_handle_v1_destroy(w->windows[n].handle);
     if(w->layer_surface)zwlr_layer_surface_v1_destroy(w->layer_surface);
@@ -978,7 +992,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
     notices.session=layer&&getenv("MAINLINE_SHELL_NOTIFICATIONS_SOCKET");
     controls_start(a,layer);
     accessible_start(a);
-    desktop_motion_start();
+    if(!w->window_light.manager)desktop_motion_start();
     unsigned page=desktop_window_index(desktop_window_page);
     if(page)tap_action(a,desktop_windows[page].action);
     uint64_t began=a->now;int rc=0;
@@ -1033,7 +1047,8 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         hold_tick(a);
         {int minute=(int)(time(NULL)/60);if(minute!=a->clock_minute){a->clock_minute=minute;a->dirty=true;}}
         if(smoke_frames&&w->submitted<smoke_frames)a->dirty=true;
-        shell_wl_motion(a);
+        if(w->window_light.manager)desktop_window_light_tick(a,&w->window_light);
+        else shell_wl_motion(a);
         if(w->configured&&w->ready&&!w->frame&&(a->dirty||gg_light_dirty)){
             bool light_only=gg_light_dirty&&!a->dirty&&gg_mode&&gg.ready&&gg_synced&&!a->tr.active&&!a->tr.armed;
             if(shell_profile.enabled)shell_profile.draw_ns=profile_now(CLOCK_MONOTONIC);
@@ -1047,7 +1062,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             if(a->tr.active)a->dirty=true;
         }
         if(smoke_frames&&w->callbacks>=smoke_frames)break;
-        int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||recents_animating(a)?16:(a->job.pid||terminal_session_open(a)?40:100);
+        int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||recents_animating(a)?16:(a->job.pid||terminal_session_open(a)?40:100);
         if(!shell_wl_wait(timeout)){fprintf(stderr,"mainline-shell: Wayland connection ended: %s\n",strerror(errno));rc=1;break;}
     }
     if(smoke_frames)printf("{\"ok\":%s,\"backend\":\"%s\",\"submitted\":%u,\"frame_callbacks\":%u,\"buffer_releases\":%u,\"buffer_scale\":%d,\"windows\":%d,\"gpu\":%s}\n",
