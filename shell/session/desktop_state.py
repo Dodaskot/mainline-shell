@@ -24,6 +24,7 @@ MODULES = ("clock", "workspaces", "wifi", "bluetooth", "volume", "battery", "not
 ZONES = ("left", "center", "right")
 DEFAULT_PANEL = {
     "height": 38, "handle": 26, "time": "24h-date", "density": "regular",
+    "dock_mode": "always",
     "hold_ms": 450, "dock_mm": 10.0, "overview_mm": 24.0, "px_per_mm": 0.0,
     "motion_ms": 180,
     "left": ["clock"], "center": ["workspaces"], "right": list(MODULES[2:]),
@@ -241,7 +242,8 @@ def panel_profile(saved):
             result[field] = value if field.endswith("_mm") or field == "px_per_mm" else round(value)
     result["overview_mm"] = max(result["dock_mm"] + 4, result["overview_mm"])
     for field, options in (("time", ("24h", "24h-date", "12h", "12h-date")),
-                           ("density", ("compact", "regular", "large"))):
+                           ("density", ("compact", "regular", "large")),
+                           ("dock_mode", ("always", "gesture"))):
         if saved.get(field) in options:
             result[field] = saved[field]
     return result
@@ -284,7 +286,7 @@ class Profiles:
         return list(dict.fromkeys(item for item in result if isinstance(item, str)))
 
     def write(self, **changes):
-        updated = self.data | changes
+        updated = read_settings(self.path) | changes
         atomic_json(self.path, updated)
         self.data = updated
 
@@ -297,6 +299,13 @@ class Profiles:
                     "position": [output["rect"]["x"], output["rect"]["y"]],
                     "mode": mode_tuple(output.get("current_mode")),
                 }
+        self.write(displays=displays)
+
+    def save_rotation(self, output, identity, transform):
+        displays = read_settings(self.path).get("displays", {}).copy()
+        fallback = {"scale": output["scale"], "position": [output["rect"]["x"], output["rect"]["y"]],
+                    "mode": mode_tuple(output.get("current_mode"))}
+        displays[identity] = displays.get(identity, fallback) | {"transform": transform}
         self.write(displays=displays)
 
     def display_changes(self, output, identity):

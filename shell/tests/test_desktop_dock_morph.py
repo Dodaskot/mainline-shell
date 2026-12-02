@@ -44,6 +44,16 @@ def probe(path):
                         event.touch.window = bar.edge.get_window()
                         event.touch.x, event.touch.y = 70, 10 - lift
                         assert bar.edge.emit("touch-event", event)
+                    elif action == "save-dock-mode":
+                        bar.open("editor")
+                        bar.edit_widgets["dock_mode"].set_active_id(args[0])
+                        bar.apply_editor()
+                        bar.dismiss(immediate=True)
+                    elif action == "rotate":
+                        bar.open("editor")
+                        bar.rotation.set_active_id(args[0])
+                        bar.apply_rotation()
+                        bar.dismiss(immediate=True)
                     popup = bar.popup
                     button = None
                     if popup and bar.popup_kind == "dock" and popup.get_mapped():
@@ -55,6 +65,10 @@ def probe(path):
                               "progress": bar.dock_progress, "moving": bool(bar.dock_motion),
                               "holding": bool(bar.gesture_source), "button": button,
                               "exclusive_strip": Layer.get_exclusive_zone(bar.handle),
+                              "fixed_dock": bar.fixed_dock,
+                              "fixed_buttons": len(bar.dock_flow.get_children()) if bar.fixed_dock else None,
+                              "fixed_overflow": (bar.adjust.get_upper() - bar.adjust.get_page_size()
+                                                 if bar.fixed_dock else None),
                               "input": getattr(popup, "accept_input", False),
                               "keyboard": popup.has_toplevel_focus() if popup else False,
                               "fullscreen": bar.fullscreen, "duration": desktop.duration(bar),
@@ -74,10 +88,10 @@ def exercise(artifacts, compositor, control):
     with tempfile.TemporaryDirectory(prefix="mainline-dock-") as directory, ExitStack() as stack:
         runtime = Path(directory)
         settings = runtime / "config/mainline-shell"
-        settings.mkdir(parents=True)
+        settings.mkdir(parents=True, mode=0o700)
         preferences = settings / "settings.json"
         preferences.write_text('{"theme":"graphite","language":0,"animation":3}')
-        (settings / "desktop.json").write_text('{"panel_defaults":{"motion_ms":380}}')
+        (settings / "desktop.json").write_text('{"panel_defaults":{"motion_ms":380,"dock_mode":"gesture"}}')
         share = runtime / "share"
         share.mkdir()
         for resource in ("mime", "icons", "glib-2.0", "glycin-loaders"):
@@ -262,11 +276,27 @@ def exercise(artifacts, compositor, control):
         subprocess.run(action, env=env, check=True, timeout=3)
         until(lambda item: not item["fullscreen"], "return from fullscreen")
         wait_for(lambda: capture("10-restored", strip) == idle_shape, "restored native strip pixels", ui)
+        fixed = query("save-dock-mode", "always")
+        assert fixed["fixed_dock"] and fixed["fixed_buttons"] >= 4
+        assert fixed["exclusive_strip"] >= 68 and not fixed["kind"]
+        saved = json.loads((settings / "desktop.json").read_text())
+        assert next(iter(saved["panels"].values()))["dock_mode"] == "always"
+        wait_for(lambda: (shape := capture("11-persistent-dock", fixed["exclusive_strip"]))
+                 and shape[2] - shape[0] > 300, "presented permanent dock pixels", ui)
+        until(lambda item: item["fixed_overflow"] <= 1, "all permanent dock buttons fit without scrolling")
+        query("rotate", "180")
+        until(lambda _: state()["outputs"][0]["transform"] == "180", "display rotation in native settings")
+        saved = json.loads((settings / "desktop.json").read_text())
+        assert next(iter(saved["displays"].values()))["transform"] == "180"
+        query("rotate", "normal")
+        until(lambda _: state()["outputs"][0]["transform"] == "normal", "restore native rotation")
+        assert not query("save-dock-mode", "gesture")["fixed_dock"]
         result = {"strip_width": idle, "expanding_widths": expanding, "reversed_width": reverse,
                   "dock_width": full, "retracting_width": retracting, "exclusive_strip": strip,
                   "mouse_motion_frames": len(frames), "motion_duration_ms": 380, "fast_overview_real_windows": 1,
                   "fixture": "real native GTK/Wayland and virtual pointer/keyboard; synthetic GDK touch",
-                  "reduced_motion": True, "fullscreen_mapped_visual_and_input_suppressed": True}
+                  "reduced_motion": True, "fullscreen_mapped_visual_and_input_suppressed": True,
+                  "persistent_mode": True, "rotation_applied_and_saved": True}
         (artifacts / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result))
 

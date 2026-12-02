@@ -231,6 +231,8 @@ class Desktop:
             bar.open("editor")
         elif action == "bindings":
             bar.open("bindings")
+        elif action == "dock" and bar.fixed_dock:
+            bar.open("launcher", toggle=True)
         elif action in ("dock", "overview", "launcher", "quick"):
             bar.open(action, toggle=True)
 
@@ -451,6 +453,9 @@ class Output:
         self.dock_target = 0.0
         self.dock_motion = 0
         self.dock_closing = False
+        self.fixed_dock = False
+        self.fixed_dock_key = ()
+        self.bottom_size = None
         self.wall = layer("mainline-wallpaper", monitor, Layer.Layer.BACKGROUND, ("TOP", "RIGHT", "BOTTOM", "LEFT"), -1)
         self.wall.connect("draw", self.draw_wallpaper)
         self.wall.show()
@@ -486,14 +491,50 @@ class Output:
         return False
 
     def resize(self):
-        for window, height in ((self.top, self.profile["height"]), (self.handle, self.profile["handle"])):
-            Layer.set_exclusive_zone(window, height)
-            window.set_size_request(-1 if window == self.top else 144, height)
-            window.resize(1 if window == self.top else 144, height)
+        height = self.profile["height"]
+        Layer.set_exclusive_zone(self.top, height)
+        self.top.set_size_request(-1, height)
+        self.top.resize(1, height)
+        self.configure_bottom()
+        self.resize_bottom()
         if self.popup:
             self.position_popup()
         self.set_dock_tooltip()
         self.edge.get_accessible().set_name(self.tr("Open dock", "Відкрити док"))
+
+    def configure_bottom(self):
+        fixed = self.profile["dock_mode"] == "always"
+        if self.fixed_dock == fixed:
+            return
+        if self.popup_kind == "dock":
+            self.dismiss(immediate=True)
+        self.cancel_gesture(immediate=True)
+        self.handle.remove(self.handle.get_child())
+        self.fixed_dock = fixed
+        if fixed:
+            body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "ml-glass")
+            self.handle.add(body)
+            self.build_dock(body)
+        else:
+            self.handle.add(self.edge)
+        self.handle.get_child().show_all()
+        Layer.set_keyboard_mode(self.handle, Layer.KeyboardMode.ON_DEMAND if fixed else Layer.KeyboardMode.NONE)
+
+    def resize_bottom(self):
+        if self.fixed_dock:
+            controls = sum(widget.get_preferred_width()[1] for widget in self.dock_controls)
+            contents = self.dock_flow.get_preferred_width()[1]
+            padding = 28 + 3 * self.dock_row.get_spacing()
+            width = min(1060, self.output["rect"]["width"] - 24, controls + contents + padding)
+            height = max(68, self.handle.get_child().get_preferred_height()[1])
+        else:
+            width, height = 144, self.profile["handle"]
+        if self.bottom_size == (width, height):
+            return
+        self.bottom_size = width, height
+        Layer.set_exclusive_zone(self.handle, height)
+        self.handle.set_size_request(width, height)
+        self.handle.resize(width, height)
 
     def refresh(self, output, fullscreen):
         self.output = output
@@ -505,6 +546,10 @@ class Output:
                 self.dismiss(immediate=True)
             self.active_workspace = current
         self.update_workspaces()
+        if self.fixed_dock:
+            if self.fixed_dock_snapshot() != self.fixed_dock_key:
+                self.fill_dock()
+            self.resize_bottom()
         key = self.window_key()
         if self.popup_kind in ("dock", "overview") and not self.popup_preview and key != self.popup_key:
             self.update_popup_windows()
@@ -833,12 +878,13 @@ class Output:
             if self.dock_canvas:
                 self.size_dock()
             return
-        dimension = "height" if self.popup_edge == Layer.Edge.TOP else "handle"
-        thickness = 0 if self.fullscreen else self.profile[dimension]
+        reserve = self.profile["height"] if self.popup_edge == Layer.Edge.TOP else self.bottom_size[1]
+        thickness = 0 if self.fullscreen else reserve
         Layer.set_margin(self.popup, self.popup_edge, thickness + 8)
 
     def dock_inset(self):
-        return (0 if self.fullscreen else self.profile["handle"]) + 8
+        reserved = 68 if self.fixed_dock else self.profile["handle"]
+        return (0 if self.fullscreen else reserved) + 8
 
     def size_dock(self):
         self.popup_body.set_size_request(min(1060, self.output["rect"]["width"] - 24), 64)
@@ -1030,15 +1076,18 @@ class Output:
         elif not enable and key in pins:
             pins.remove(key)
         self.desktop.profiles.write(pins=pins)
-        if self.popup_kind == "dock":
-            self.fill_dock()
+        for bar in self.desktop.bars.values():
+            if bar.fixed_dock or bar.popup_kind == "dock":
+                bar.fill_dock()
 
     def dock(self):
+        self.popup_focus = self.build_dock(self.popup_body)
+
+    def build_dock(self, body):
         self.dock_row = Gtk.Box(spacing=8)
         launch = button(self.tr("Search apps (Super+Space)", "Пошук програм (Super+Space)"),
                         lambda: self.open("launcher"), "system-search-symbolic", show_label=True)
         self.dock_row.pack_start(launch, False, False, 0)
-        self.popup_focus = launch
         self.dock_flow = Gtk.Box(spacing=5)
         self.scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
         self.scroller.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
@@ -1062,17 +1111,19 @@ class Output:
         mark(self.dock_all, "ml-button")
         self.dock_all.connect("toggled", lambda _: self.fill_dock())
         self.dock_row.pack_end(self.dock_all, False, False, 0)
-        self.popup_body.pack_start(self.dock_row, False, False, 0)
+        self.dock_controls = launch, overview, self.dock_all
+        body.pack_start(self.dock_row, False, False, 0)
         self.adjust.connect("changed", self.scroll_cues)
         self.adjust.connect("value-changed", self.scroll_cues)
         self.scroller.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         self.scroller.connect("scroll-event", self.wheel)
         self.fill_dock()
+        return launch
 
     def scroll_cues(self, *_):
         # Visibility changes invalidate the GtkBox layout. Wait for the
         # allocation that updates the scroller's adjustment to finish.
-        if self.popup_kind == "dock" and not self.dock_cue_update:
+        if (self.fixed_dock or self.popup_kind == "dock") and not self.dock_cue_update:
             self.dock_cue_update = GLib.idle_add(self.apply_scroll_cues)
 
     def apply_scroll_cues(self):
@@ -1118,8 +1169,12 @@ class Output:
         items[(items.index(widget) + offset) % len(items)].grab_focus()
         return True
 
+    def fixed_dock_snapshot(self):
+        return tuple((w.id, w.title, w.app, w.output, w.focused) for w in self.desktop.windows)
+
     def fill_dock(self):
-        previous = self.popup.get_focus() if self.popup else None
+        window = self.handle if self.fixed_dock else self.popup
+        previous = window.get_focus() if window else None
         keep_key = getattr(previous, "dock_key", None)
         current_offset = self.adjust.get_value()
         replace_contents(self.dock_flow)
@@ -1128,7 +1183,10 @@ class Output:
         for window in self.desktop.windows:
             if self.dock_all.get_active() or window.output in (self.name, ""):
                 groups.setdefault(self.desktop.app_key(window), []).append(window)
-        self.popup_key = self.window_key()
+        if self.fixed_dock:
+            self.fixed_dock_key = self.fixed_dock_snapshot()
+        else:
+            self.popup_key = self.window_key()
         for key in dict.fromkeys(pinned + list(groups)):
             group = groups.get(key, [])
             name, symbol, app = self.desktop.app_details(key, group[0] if group else None)
@@ -1158,6 +1216,8 @@ class Output:
                 item.grab_focus()
         self.dock_flow.show_all()
         self.adjust.set_value(current_offset)
+        if self.fixed_dock:
+            self.resize_bottom()
 
     def activate_window(self, window):
         self.dismiss()
@@ -1499,6 +1559,7 @@ class Output:
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         scrolled.add(column)
         self.popup_body.pack_start(scrolled, True, True, 0)
+        self.rotation_controls(column)
         self.popup_focus = self.edit_grid(column)
         commands = Gtk.Box(spacing=7)
         for text, action in (
@@ -1510,6 +1571,52 @@ class Output:
         self.popup_body.add(commands)
         self.edit_message = label(xalign=0, wrap=True, max_width_chars=42)
         self.popup_body.add(self.edit_message)
+
+    def rotation_controls(self, column):
+        title = self.tr("Display rotation", "Поворот екрана")
+        row = Gtk.Box(spacing=8)
+        description = self.output.get("model") or self.name
+        row.pack_start(label(f"{title} · {description}", xalign=0), True, True, 0)
+        self.rotation = Gtk.ComboBoxText()
+        for token, en, uk in (("normal", "Normal", "Без повороту"), ("90", "90°", "90°"),
+                              ("180", "180°", "180°"), ("270", "270°", "270°")):
+            self.rotation.append(token, self.tr(en, uk))
+        self.rotation.set_active_id(self.output["transform"])
+        self.rotation.get_accessible().set_name(title)
+        row.add(self.rotation)
+        row.add(button(self.tr("Apply rotation", "Застосувати поворот"), self.apply_rotation))
+        column.add(row)
+
+    def apply_rotation(self):
+        transform = self.rotation.get_active_id()
+        if transform not in ("normal", "90", "180", "270") or not OUTPUT_NAME.fullmatch(self.name):
+            return
+
+        def apply(value):
+            if self.desktop.direct:
+                self.desktop.direct.apply_display_profiles({self.name: {"transform": value}})
+            else:
+                self.desktop.sway.command(f"output {self.name} transform {value}")
+
+        try:
+            outputs = self.desktop.direct.snapshot()[0] if self.desktop.direct else self.desktop.sway.request("get_outputs")
+            output = next((item for item in outputs if item["name"] == self.name and item["active"]), None)
+            if output is None:
+                self.edit_message.set_text(self.tr("Display is disconnected", "Екран від’єднано"))
+                return
+            original = output["transform"]
+            if transform == original:
+                return
+            apply(transform)
+            try:
+                self.desktop.profiles.save_rotation(output, self.identity, transform)
+            except UI_ERRORS:
+                apply(original)
+                raise
+            self.edit_message.set_text(self.tr("Display rotation saved", "Поворот екрана збережено"))
+            self.desktop.queue_refresh()
+        except UI_ERRORS as error:
+            self.edit_message.set_text(str(error))
 
     def edit_grid(self, column):
         self.edit_options = Gtk.Grid(row_spacing=6, column_spacing=8)
@@ -1527,6 +1634,9 @@ class Output:
             self.edit_widgets[key] = control
         for key, title, indexes in (
                 ("density", self.tr("Density", "Щільність"), (("compact", "Compact", "Компактна"), ("regular", "Regular", "Звичайна"), ("large", "Large", "Велика"))),
+                ("dock_mode", self.tr("Bottom dock", "Нижня панель"),
+                 (("always", "Always visible outside fullscreen", "Завжди видима поза повноекранним режимом"),
+                  ("gesture", "Show on gesture or click", "Показувати жестом або натисканням"))),
                 ("time", self.tr("Clock", "Годинник"), (("24h-date", "24h with date", "24 год із датою"), ("24h", "24h", "24 год"),
                                                        ("12h-date", "12h with date", "12 год із датою"), ("12h", "12h", "12 год")))):
             row = len(self.edit_widgets)

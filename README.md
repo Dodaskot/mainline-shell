@@ -15,7 +15,7 @@ The direct sessions also require wlroots 0.20 and their platform dependencies. `
 
 ## Use the shell
 
-On mobile, the bottom navigation opens Home, Apps, Windows and Panel. Home opens pinned tools and resumes recent tasks. A short power-button press locks the native mobile session. On a desktop, each display has a panel and a bottom handle for the dock. In Files, use a row menu or long press to select items, then use Copy or Move and paste into the destination folder. Move uses an atomic rename within a filesystem.
+On mobile, the bottom navigation opens Home, Apps, Windows and Panel. Home opens pinned tools and resumes recent tasks. A short power-button press locks the native mobile session. On a desktop, each display has a top panel and a visible dock. Open Configure panel to switch to a gesture handle or set the current display’s rotation. In Files, use a row menu or long press to select items, then use Copy or Move and paste into the destination folder. Move uses an atomic rename within a filesystem.
 
 The native desktop supports the GTK FileChooser portal. Portal screen sharing and screenshots are unavailable in this preview. A separate Sway login uses its own portal configuration.
 
