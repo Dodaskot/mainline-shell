@@ -1574,33 +1574,49 @@ class Output:
 
     def rotation_controls(self, column):
         title = self.tr("Display rotation", "Поворот екрана")
+        column.add(mark(label(title, xalign=0), "ml-heading"))
         row = Gtk.Box(spacing=8)
-        description = self.output.get("model") or self.name
-        row.pack_start(label(f"{title} · {description}", xalign=0), True, True, 0)
+        self.rotation_display = Gtk.ComboBoxText()
+        self.rotation_display.get_accessible().set_name(self.tr("Display", "Екран"))
+        for output in self.desktop.outputs:
+            if output.get("active") and OUTPUT_NAME.fullmatch(output["name"]):
+                name = output["name"]
+                model = output.get("model")
+                self.rotation_display.append(name, f"{model} · {name}" if model else name)
+        self.rotation_display.set_active_id(self.name)
+        row.pack_start(self.rotation_display, True, True, 0)
         self.rotation = Gtk.ComboBoxText()
         for token, en, uk in (("normal", "Normal", "Без повороту"), ("90", "90°", "90°"),
                               ("180", "180°", "180°"), ("270", "270°", "270°")):
             self.rotation.append(token, self.tr(en, uk))
-        self.rotation.set_active_id(self.output["transform"])
         self.rotation.get_accessible().set_name(title)
+        self.rotation_display.connect("changed", self.update_rotation_choice)
+        self.update_rotation_choice()
         row.add(self.rotation)
         row.add(button(self.tr("Apply rotation", "Застосувати поворот"), self.apply_rotation))
         column.add(row)
 
+    def update_rotation_choice(self, *_):
+        display = self.rotation_display.get_active_id()
+        output = next((item for item in self.desktop.outputs if item["name"] == display), None)
+        if output:
+            self.rotation.set_active_id(output["transform"])
+
     def apply_rotation(self):
         transform = self.rotation.get_active_id()
-        if transform not in ("normal", "90", "180", "270") or not OUTPUT_NAME.fullmatch(self.name):
+        display = self.rotation_display.get_active_id()
+        if transform not in ("normal", "90", "180", "270") or not display or not OUTPUT_NAME.fullmatch(display):
             return
 
         def apply(value):
             if self.desktop.direct:
-                self.desktop.direct.apply_display_profiles({self.name: {"transform": value}})
+                self.desktop.direct.apply_display_profiles({display: {"transform": value}})
             else:
-                self.desktop.sway.command(f"output {self.name} transform {value}")
+                self.desktop.sway.command(f"output {display} transform {value}")
 
         try:
             outputs = self.desktop.direct.snapshot()[0] if self.desktop.direct else self.desktop.sway.request("get_outputs")
-            output = next((item for item in outputs if item["name"] == self.name and item["active"]), None)
+            output = next((item for item in outputs if item["name"] == display and item["active"]), None)
             if output is None:
                 self.edit_message.set_text(self.tr("Display is disconnected", "Екран від’єднано"))
                 return
@@ -1609,7 +1625,7 @@ class Output:
                 return
             apply(transform)
             try:
-                self.desktop.profiles.save_rotation(output, self.identity, transform)
+                self.desktop.profiles.save_rotation(output, self.desktop.profiles.keys(outputs)[display], transform)
             except UI_ERRORS:
                 apply(original)
                 raise
