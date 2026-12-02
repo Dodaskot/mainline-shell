@@ -485,6 +485,7 @@ static void accessible_sync(App *a)
     if (!accessible_running) return;
     bool protected = accessible_protected(a);
     const char *prompt = accessible_file_prompt(a);
+    const char *mkdir_error = !protected && !a->qs.visible ? desktop_file_mkdir_error(a) : NULL;
     const char *page = protected ? "Protected input" : a->qs.visible ? "Quick settings" :
         prompt ? prompt :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ? "Running applications" :
@@ -524,6 +525,9 @@ static void accessible_sync(App *a)
                    home && !strcmp(a->fs_path, "/") ? "" : a->fs_path);
         if (g_strcmp0(atk_object_get_description(accessible_page), path))
             atk_object_set_description(accessible_page, path);
+    } else if (mkdir_error) {
+        if (g_strcmp0(atk_object_get_description(accessible_page), mkdir_error))
+            atk_object_set_description(accessible_page, mkdir_error);
     } else if (atk_object_get_description(accessible_page) && *atk_object_get_description(accessible_page)) {
         atk_object_set_description(accessible_page, "");
     }

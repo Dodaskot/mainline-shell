@@ -20,6 +20,7 @@ from test_sway_session import VirtualPointer, wait_for
 
 COLORS = ((213, 35, 44), (29, 77, 221))
 NAMES = ("01-red.png", "02-blue.png", "03-note.txt")
+COLLISION = "This name is already in use. Choose another name."
 
 
 def exercise(stage, output):
@@ -83,6 +84,12 @@ def exercise(stage, output):
                 if "does not exist" in error.message:
                     return None
                 raise
+
+        def page_description(title):
+            page = files()
+            if page and page.get_name() == title:
+                page.clear_cache()
+                return page.get_description()
 
         def rect():
             state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=3))
@@ -199,6 +206,49 @@ def exercise(stage, output):
             key(105, 8)  # Alt+Left
             wait_for(lambda: node(NAMES[0]), "keyboard returns to the previous folder", client)
 
+            documents = home / "Documents"
+            existing = documents / "existing"
+            existing.mkdir(parents=True)
+            (existing / "marker.txt").write_text("Existing folder marker\n")
+            click("Documents")
+            wait_for(lambda: page_description("Files") == "~/Documents", "open Documents", client)
+            click("Maximize")
+            wait_for(lambda: rect() and rect()["width"] == 1280, "maximized Files", client)
+            workspace = rect()
+            click("New folder")
+            wait_for(lambda: node("Folder name"), "folder name field in Documents", client)
+            for code in (18, 45, 23, 31, 20, 23, 49, 34):  # existing
+                key(code)
+            click("Create folder")
+            wait_for(lambda: page_description("New folder") == COLLISION, "inline duplicate folder feedback", client)
+            assert Atspi.Text.get_text(node("Folder name"), 0, -1) == "existing"
+            assert rect() == workspace and node("Cancel") and node("Create folder")
+            assert (existing / "marker.txt").read_text() == "Existing folder marker\n"
+            capture("existing-folder-inline-error")
+            key(3)  # Append 2 to the preserved name.
+            wait_for(lambda: page_description("New folder") == "", "feedback clears for the edited name", client)
+            assert Atspi.Text.get_text(node("Folder name"), 0, -1) == "existing2"
+            click("Create folder")
+            wait_for(lambda: node("existing2"), "create the corrected name in Documents", client)
+            assert (documents / "existing2").is_dir()
+            capture("corrected-folder-created")
+
+            assert not node("late")
+            click("New folder")
+            wait_for(lambda: node("Folder name"), "new dialog starts with no collision", client)
+            assert page_description("New folder") == ""
+            for code in (38, 30, 20, 18):  # late
+                key(code)
+            late = documents / "late"
+            late.mkdir()
+            (late / "marker.txt").write_text("Concurrent creator's marker\n")
+            click("Create folder")
+            wait_for(lambda: page_description("New folder") == COLLISION, "late backend collision", client)
+            assert Atspi.Text.get_text(node("Folder name"), 0, -1) == "late"
+            assert (late / "marker.txt").read_text() == "Concurrent creator's marker\n"
+            click("Cancel")
+            wait_for(lambda: page_description("Files") == "~/Documents", "cancel returns to Documents", client)
+
         with process(command, dict(env, MAINLINE_SHELL_SIZE="580x650"), output / "narrow.log") as client:
             wait_for(lambda: rect() and rect()["width"] == 580 and node(NAMES[0]), "narrow Files", client)
             assert node("Grid") and not node("Details")
@@ -207,7 +257,9 @@ def exercise(stage, output):
                   "grid_thumbnail_pixels": grid_red, "text_has_no_thumbnail": True,
                   "empty_folder_has_no_selection": True, "right_click": True,
                   "keyboard_select_and_open": True, "narrow_workspace": True,
-                  "desktop_dialog_and_context_keep_caption": True}
+                  "desktop_dialog_and_context_keep_caption": True,
+                  "folder_collision_keeps_name_and_can_retry": True,
+                  "folder_created_after_listing_keeps_existing_content": True}
         (output / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
 

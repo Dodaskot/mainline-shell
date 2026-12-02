@@ -552,7 +552,10 @@ def main(argv=None):
     previous_handler = signal.signal(signal.SIGTERM, cancel)
     try:
         try: value = execute(args)
-        except (ShellError, OSError, ValueError) as error: value = result_error(error)
+        except (ShellError, OSError, ValueError) as error:
+            value = result_error(error)
+            if args.operation == "mkdir" and isinstance(error, FileExistsError):
+                value["error"]["errno"] = error.errno
     finally:
         signal.signal(signal.SIGTERM, previous_handler)
     print(json.dumps(value, ensure_ascii=False))

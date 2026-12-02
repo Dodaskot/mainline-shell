@@ -545,6 +545,7 @@ typedef struct {
     size_t fs_length,fs_cursor,fs_scroll,prompt_cursor,prompt_scroll;
 #ifdef MAINLINE_SHELL
     struct DesktopEditor *desktop_editor;
+    bool fs_mkdir_collision;
 #endif
     uint32_t text_rows[TEXT_LIMIT+2];unsigned int text_row_count;
     uint64_t text_cache_hash;size_t text_cache_length;int text_cache_width;
@@ -727,6 +728,7 @@ static bool desktop_settings_keyboard(const App *a);
 static void desktop_file_browser(App *a);
 static bool desktop_file_workspace(const App *a);
 static bool desktop_file_prompt_window(const App *a);
+static bool desktop_file_mkdir_prompt(const App *a);
 static bool desktop_file_has_sidebar(const App *a);
 static int desktop_file_body_bottom(const App *a);
 static void desktop_file_path_prompt(App *a);
@@ -7740,7 +7742,11 @@ static bool launch_job(App*a,int kind,char*const*args){
     if(!a->job_completing){a->job_orphan=false;a->job_page_mark=true;}
     if(kind==J_FS_LIST){a->pressed_action=0;a->button_count=0;a->focus=-1;}
     else if(!terminal_background_job(kind))stop_inertia(a,"operation");
-    if(!terminal_job(kind)&&kind!=J_THEME_EDIT&&kind!=J_AD_INSPECT&&kind!=J_LD_INSPECT&&kind!=J_UPDATES_CHECK&&kind!=J_INSTALL_STATUS&&kind!=J_SYS_STATUS&&kind!=J_INVENTORY&&kind!=J_STORAGE_INVENTORY&&kind!=J_FS_INVENTORY&&kind!=J_ANDROID_FORMAT_CANCEL&&kind!=J_FS_LIST&&kind!=J_FS_DELETE_PREVIEW&&kind!=J_TOOLS_STATUS&&kind!=J_DISPLAY_STATUS&&kind!=J_DISPLAY_SET&&kind!=J_USB_STATUS&&kind!=J_FLASH_TARGETS&&kind!=J_USB_SYNC&&kind!=J_USB_BACKUP&&kind!=J_USB_EJECT&&kind!=J_SYSINFO&&kind!=J_AUTOMOUNT&&!wifi_job(kind)&&kind!=J_CATALOG&&kind!=J_CATALOG_CHECK&&kind!=J_PKG_SEARCH&&kind!=J_ID_LIST&&kind!=J_ID_BACKUPS&&kind!=J_CHARGER&&!images_job(kind)&&kind!=J_APLAN_SHOW&&kind!=J_APLAN_PREPARE&&kind!=J_APLAN_FORGET&&kind!=J_ROOT_LIST&&kind!=J_CARD_LIST&&kind!=J_COPY_LIST&&kind!=J_ROM_KIND&&kind!=J_ANDROID_COMPAT&&kind!=J_MODULE_LIST&&kind!=J_MODULE_PREVIEW)screen(a,PROGRESS);
+    bool show_progress=true;
+#ifdef MAINLINE_SHELL
+    if(kind==J_FS_MKDIR&&desktop_file_mkdir_prompt(a))show_progress=false;
+#endif
+    if(show_progress&&!terminal_job(kind)&&kind!=J_THEME_EDIT&&kind!=J_AD_INSPECT&&kind!=J_LD_INSPECT&&kind!=J_UPDATES_CHECK&&kind!=J_INSTALL_STATUS&&kind!=J_SYS_STATUS&&kind!=J_INVENTORY&&kind!=J_STORAGE_INVENTORY&&kind!=J_FS_INVENTORY&&kind!=J_ANDROID_FORMAT_CANCEL&&kind!=J_FS_LIST&&kind!=J_FS_DELETE_PREVIEW&&kind!=J_TOOLS_STATUS&&kind!=J_DISPLAY_STATUS&&kind!=J_DISPLAY_SET&&kind!=J_USB_STATUS&&kind!=J_FLASH_TARGETS&&kind!=J_USB_SYNC&&kind!=J_USB_BACKUP&&kind!=J_USB_EJECT&&kind!=J_SYSINFO&&kind!=J_AUTOMOUNT&&!wifi_job(kind)&&kind!=J_CATALOG&&kind!=J_CATALOG_CHECK&&kind!=J_PKG_SEARCH&&kind!=J_ID_LIST&&kind!=J_ID_BACKUPS&&kind!=J_CHARGER&&!images_job(kind)&&kind!=J_APLAN_SHOW&&kind!=J_APLAN_PREPARE&&kind!=J_APLAN_FORGET&&kind!=J_ROOT_LIST&&kind!=J_CARD_LIST&&kind!=J_COPY_LIST&&kind!=J_ROM_KIND&&kind!=J_ANDROID_COMPAT&&kind!=J_MODULE_LIST&&kind!=J_MODULE_PREVIEW)screen(a,PROGRESS);
     else if(kind==J_INVENTORY&&a->screen!=RESULT)copy(a->status,sizeof(a->status),"Reading device inventory...");
     if(!terminal_background_job(kind))a->dirty=true;
     return true;
@@ -9340,6 +9346,13 @@ static void complete_job(App*a){
             else if(a->copy_mounting){a->copy_mounting=false;files_problem(a,code,msg,LIST);}
             else if(a->id_mounting){a->id_mounting=false;files_problem(a,code,msg,IDENTITY);}
             else if((kind==J_FS_READ||kind==J_FS_WRITE)&&a->fs_request.save_as)files_problem(a,code,msg,FILE_EDIT);
+#ifdef MAINLINE_SHELL
+            else if(kind==J_FS_MKDIR&&desktop_file_mkdir_prompt(a)&&parsed&&!strcmp(code,"IO_ERROR")&&
+                    json_uint(&doc,json_get(&doc,json_get(&doc,0,"error"),"errno"),0)==EEXIST){
+                a->fs_mkdir_collision=true;
+                a->successful=false;
+            }
+#endif
             else files_problem(a,code,msg,kind==J_FS_INVENTORY&&a->fs_inventory_destination==TOOLS_EXPORT?TOOLS:file_error_return(kind));
         }
         else if(kind==J_TOOLS_STATUS||kind==J_TOOLS_EXPORT){if(kind==J_TOOLS_STATUS){a->tools_known=false;a->logs_export_available=false;}files_problem(a,code,msg,kind==J_TOOLS_EXPORT?HOME:TOOLS);}
@@ -9537,7 +9550,7 @@ static int next_writable_volume(App*a,int index){
 static void begin_file_prompt(App*a,int kind){
     a->fs_prompt_kind=kind;a->prompt_scroll=0;
 #ifdef MAINLINE_SHELL
-    if(desktop_mode&&kind==J_FS_MKDIR)a->fs_prompt[0]=0;
+    if(desktop_mode&&kind==J_FS_MKDIR){a->fs_prompt[0]=0;a->fs_mkdir_collision=false;}
     else
 #endif
     if(kind==A_FS_SAVE_AS){
@@ -9584,7 +9597,7 @@ static void accept_file_prompt(App*a){
         if(!child_path(a->fs_path,name,q.path,sizeof(q.path))){
             toast(a,"Folder path is too long");return;
         }
-        if(!a->job.pid&&files_writable(a))(void)start_files_request(a,&q);
+        if(!a->job.pid&&files_writable(a)&&start_files_request(a,&q))a->fs_mkdir_collision=false;
         return;
     }
 #endif

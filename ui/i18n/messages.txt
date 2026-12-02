@@ -2702,6 +2702,7 @@ This key is temporary and may change on the next recovery boot.
 This Magisk APK lacks a file the patch needs
 This mount is not owned by the recovery Files helper. Close its owner and unmount it before continuing.
 This name belongs to a built-in theme
+This name is already in use. Choose another name.
 This network is not saved.
 This pair of Android builds has not passed hardware qualification.
 This pair was checked with another BOOT, vendor or encryption than this phone has now: install it with the data erased.

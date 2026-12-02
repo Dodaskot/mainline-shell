@@ -83,6 +83,9 @@ static bool tab_bar_shown(const App*a){
 }
 static bool task_shown(const App*a){
     if(a->locked||a->screen==SPLASH||a->screen==PROGRESS||a->screen==RESULT||a->screen==LOCKSCREEN)return false;
+#ifdef MAINLINE_SHELL
+    if(a->job.pid&&a->job.kind==J_FS_MKDIR&&desktop_file_mkdir_prompt(a))return false;
+#endif
     /* Short work folded from its page shows too (2026-11-22): it went somewhere, and its result comes here. */
     return a->shell.result_waiting||(a->job.pid&&(job_long(a->job.kind)||(a->shell.collapsed&&!job_quiet(a->job.kind)&&!terminal_job(a->job.kind))));
 }

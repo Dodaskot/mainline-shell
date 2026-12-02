@@ -9192,3 +9192,6 @@ msgstr "Назва папки"
 
 msgid "Resume Files"
 msgstr "Продовжити роботу з файлами"
+
+msgid "This name is already in use. Choose another name."
+msgstr "Ця назва вже використовується. Виберіть іншу назву."

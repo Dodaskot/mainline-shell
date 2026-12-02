@@ -178,6 +178,16 @@ static bool desktop_file_prompt_window(const App *a){
         (a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR);
 }
 
+static bool desktop_file_mkdir_prompt(const App *a){
+    return !desktop_mobile_session&&desktop_file_prompt_window(a)&&a->fs_prompt_kind==J_FS_MKDIR;
+}
+
+static const char *desktop_file_mkdir_error(const App *a){
+    if(!desktop_file_mkdir_prompt(a)||!a->fs_mkdir_collision||a->fs_request.kind!=J_FS_MKDIR)return NULL;
+    const char *name=strrchr(a->fs_request.path,'/');
+    return name&&!strcmp(name+1,a->fs_prompt)?T("This name is already in use. Choose another name."):NULL;
+}
+
 static bool desktop_file_workspace(const App *a){
     return desktop_files_window()&&(a->screen==FILE_BROWSER||desktop_file_prompt_window(a))&&
         !files_picking(a)&&!w7_on()&&!a->locked&&!a->qs.visible&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
@@ -806,22 +816,27 @@ static void desktop_file_menu(App *a){
 
 static void desktop_file_path_prompt(App *a){
     bool creating=a->fs_prompt_kind==J_FS_MKDIR;
+    const char *error=desktop_file_mkdir_error(a);
     if(desktop_file_workspace(a)){
         desktop_file_browser(a);
         a->button_count=0;
         int bottom=file_list_bottom(a);
-        int y=(DESKTOP_FILE_TOOLBAR+bottom-310)/2;
+        int extra=desktop_file_mkdir_prompt(a)?64:0;
+        int height=310+extra;
+        int y=(DESKTOP_FILE_TOOLBAR+bottom-height)/2;
         veil(a,(Rect){0,DESKTOP_FILE_TOOLBAR,CW,bottom-DESKTOP_FILE_TOOLBAR},0,0x000000u,115);
-        shell_glass(a,(Rect){12,y,696,310},24);
+        shell_glass(a,(Rect){12,y,696,height},24);
         text(a,36,y+20,1,TEXT,creating?"New folder":"Folder path");
         account_field(a,y+74,creating?"Folder name":"Folder path",a->fs_prompt,false,true,A_FS_CARET);
-        button(a,(Rect){28,y+228,256,64},"Cancel",A_BACK,ui_free(a),false,0);
-        button(a,(Rect){304,y+228,388,64},creating?"Create folder":"Open folder",A_FS_PROMPT_NEXT,
+        if(error)wrapped(a,36,y+214,648,0,RED,error,2);
+        button(a,(Rect){28,y+228+extra,256,64},"Cancel",A_BACK,ui_free(a),false,0);
+        button(a,(Rect){304,y+228+extra,388,64},creating?"Create folder":"Open folder",A_FS_PROMPT_NEXT,
                !a->job.pid&&a->fs_prompt[0],true,0);
         return;
     }
     heading(a,creating?"New folder":"Folder path",creating?NULL:tr("Volume-relative path"),true);
     account_field(a,236,creating?"Folder name":"Folder path",a->fs_prompt,false,true,A_FS_CARET);
+    if(error)wrapped(a,36,384,648,0,RED,error,2);
     render_keyboard(a);
     button(a,(Rect){28,1370,256,84},"Cancel",A_BACK,ui_free(a),false,0);
     button(a,(Rect){304,1370,388,84},creating?"Create folder":"Open folder",A_FS_PROMPT_NEXT,

@@ -9069,3 +9069,6 @@ msgstr "Sorties"
 
 msgid "Notifications"
 msgstr "Notifications"
+
+msgid "This name is already in use. Choose another name."
+msgstr "Ce nom est déjà utilisé. Choisissez un autre nom."
