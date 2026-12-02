@@ -275,6 +275,8 @@ static void focus_next(struct mainline_server *server);
 static struct mainline_output *preferred_output(struct mainline_server *server);
 static bool workspace_available(const struct mainline_output *output);
 static bool workspace_window_visible(const struct mainline_toplevel *window);
+static struct mainline_toplevel *workspace_front_window(const struct mainline_output *output);
+static void workspace_sync_pointer(struct mainline_output *output);
 static void workspace_init_output(struct mainline_output *output);
 static void workspace_finish_output(struct mainline_output *output);
 static void workspace_place_window(struct mainline_toplevel *window);
@@ -285,6 +287,7 @@ static bool workspace_select(struct mainline_output *output, uint32_t number);
 static bool workspace_move_window(struct mainline_toplevel *window, uint32_t number);
 static void clear_parked_window(struct mainline_toplevel *window);
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output);
+static bool arrange_layers(struct mainline_output *output);
 static void update_window_layout(struct mainline_toplevel *window);
 static bool apply_window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen,
 		enum window_snap snap, struct mainline_output *output);
@@ -399,6 +402,9 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 	}
 
 	focus_keyboard(server, surface);
+	if (!server->mobile && toplevel->output && arrange_layers(toplevel->output)) {
+		workspace_sync_pointer(toplevel->output);
+	}
 	desktop_changed(server);
 }
 
@@ -1049,8 +1055,15 @@ static void finish_cursor_interaction(struct mainline_server *server, uint32_t t
 		struct wlr_output *under = wlr_output_layout_output_at(server->output_layout, server->cursor->x, server->cursor->y);
 		struct mainline_output *output = find_output(server, under);
 		if (output) {
+			struct mainline_output *previous = server->grabbed_toplevel->output;
 			assign_output(server->grabbed_toplevel, output);
 			window_decoration_keep_visible(server->grabbed_toplevel);
+			if (!server->mobile && previous != output) {
+				if (previous) {
+					arrange_layers(previous);
+				}
+				arrange_layers(output);
+			}
 		}
 	}
 	reset_cursor_mode(server);
@@ -1400,16 +1413,13 @@ static void center_window(struct mainline_toplevel *toplevel) {
 		area->x + (dx > 0 ? dx : 0), area->y + title + (dy > 0 ? dy : 0));
 }
 
-static void arrange_layers(struct mainline_output *output) {
+static bool arrange_layers(struct mainline_output *output) {
 	struct wlr_box full;
 	struct mainline_server *server = output->server;
 	wlr_output_layout_get_box(server->output_layout, output->wlr_output, &full);
 	struct wlr_box usable = full;
-	bool fullscreen = false;
-	struct mainline_toplevel *window;
-	wl_list_for_each(window, &server->toplevels, link) {
-		fullscreen |= window->output == output && window->fullscreen && workspace_window_visible(window);
-	}
+	const struct mainline_toplevel *front = workspace_front_window(output);
+	bool fullscreen = front && front->fullscreen;
 	for (int pass = 0; pass < 2; pass++) {
 		struct mainline_layer *layer;
 		wl_list_for_each(layer, &server->layers, link) {
@@ -1436,8 +1446,17 @@ static void arrange_layers(struct mainline_output *output) {
 	bool changed = !wlr_box_equal(&previous, &usable);
 	output->usable = usable;
 	arrange_lock(output);
+	bool visibility_changed = false;
+	struct mainline_toplevel *window;
 	wl_list_for_each(window, &server->toplevels, link) {
 		if (window->output == output) {
+			if (!server->mobile) {
+				/* Keep the XDG fullscreen state while its scene is parked behind another window. */
+				struct wlr_scene_node *node = &window->scene_tree->node;
+				bool enabled = !window->minimized && (!window->fullscreen || window == front);
+				visibility_changed |= node->enabled != enabled;
+				wlr_scene_node_set_enabled(node, enabled);
+			}
 			if (changed && window != server->grabbed_toplevel) {
 				if (window_is_placed(window) || window->restore_pending) {
 					relocate_window_box(window, &window->restored, &previous, &usable);
@@ -1454,6 +1473,7 @@ static void arrange_layers(struct mainline_output *output) {
 			window_decoration_draw(window, false);
 		}
 	}
+	return visibility_changed;
 }
 
 static void arrange_all(struct mainline_server *server) {

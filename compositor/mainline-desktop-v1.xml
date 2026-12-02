@@ -4,6 +4,7 @@
   <interface name="mainline_desktop_v1" version="5">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
+      Toplevels are sent in most-recent-focus order, with the newest first.
       Window IDs belong to one compositor instance. The compositor uses the
       standard layer-shell and xdg-shell protocols to display the surfaces.
     </description>

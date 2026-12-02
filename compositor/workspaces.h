@@ -49,6 +49,16 @@ static bool workspace_window_visible(const struct mainline_toplevel *window) {
 		window->xdg_toplevel->base->surface->mapped;
 }
 
+static struct mainline_toplevel *workspace_front_window(const struct mainline_output *output) {
+	struct mainline_toplevel *window;
+	wl_list_for_each(window, &output->server->toplevels, link) {
+		if (window->output == output && workspace_window_visible(window)) {
+			return window;
+		}
+	}
+	return NULL;
+}
+
 static void workspace_place_window(struct mainline_toplevel *window) {
 	struct mainline_server *server = window->server;
 	/* Mobile keeps all apps in focus order under the navigation and keyboard layers. */
@@ -111,19 +121,7 @@ static void workspace_focus_output(struct mainline_output *output) {
 		return;
 	}
 	server->active_output = output;
-	struct mainline_toplevel *window, *candidate = NULL;
-	wl_list_for_each(window, &server->toplevels, link) {
-		if (window->output != output || !workspace_window_visible(window)) {
-			continue;
-		}
-		if (!candidate) {
-			candidate = window;
-		}
-		if (window->fullscreen) {
-			candidate = window;
-			break;
-		}
-	}
+	struct mainline_toplevel *candidate = workspace_front_window(output);
 	if (candidate) {
 		focus_toplevel(candidate);
 	} else {

@@ -96,7 +96,11 @@ class WaylandDesktop:
                           item.get("workspace_active", True), maximized=item.get("maximized", False),
                           snap=item.get("snap", ""))
                    for item in state["windows"]]
-        fullscreen = {window.output for window in windows if window.fullscreen and not window.hidden and window.workspace_active}
+        front = {}
+        for window in windows:
+            if window.output and not window.hidden and window.workspace_active:
+                front.setdefault(window.output, window)
+        fullscreen = {output for output, window in front.items() if window.fullscreen}
         return state["outputs"], workspaces, windows, fullscreen
 
     def focus(self, output):
