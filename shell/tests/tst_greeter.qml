@@ -113,5 +113,21 @@ Item {
             compare(manager.enteredLength, 1)
             compare(password.text, "")
         }
+
+        function test_landscape_sign_in_and_keyboard_fit() {
+            const page = findChild(greeter, "scrollPage")
+            const signIn = findChild(greeter, "signIn")
+            const button = findChild(greeter, "showKeyboard")
+            const keyboard = findChild(greeter, "touchKeyboard")
+            const password = findChild(greeter, "password")
+            greeter.width = 680
+            greeter.height = 360
+            tryVerify(() => signIn.mapToItem(greeter, 0, signIn.height).y <= greeter.height)
+            mouseClick(button)
+            tryVerify(() => keyboard.visible && page.contentY > 0)
+            verify(password.mapToItem(greeter, 0, 0).y >= page.y)
+            verify(signIn.mapToItem(greeter, 0, signIn.height).y <= greeter.height)
+            verify(keyboard.mapToItem(greeter, 0, keyboard.height).y <= greeter.height)
+        }
     }
 }

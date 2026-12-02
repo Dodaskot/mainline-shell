@@ -9,6 +9,7 @@ Column {
     property bool shifted: false
     property bool ukrainian: Qt.locale().name.startsWith("uk")
     property bool ukrainianLabels: false
+    property int keyHeight: 46
     spacing: 5
 
     readonly property var rows: symbols
@@ -52,7 +53,7 @@ Column {
                     objectName: "key-" + modelData
                     text: keys.shifted && !keys.symbols ? modelData.toUpperCase() : modelData
                     width: (row.width - (row.modelData.length - 1) * row.spacing) / row.modelData.length
-                    height: 46
+                    height: keys.keyHeight
                     padding: 0
                     focusPolicy: Qt.NoFocus
                     onClicked: keys.insertText(text)
@@ -62,10 +63,13 @@ Column {
     }
 
     Row {
+        id: actions
         width: keys.width
+        height: keys.keyHeight + 4
         spacing: 5
         GlassButton {
             width: (parent.width - 20) / 5
+            height: actions.height
             text: keys.symbols ? (keys.ukrainianLabels ? "Літери" : qsTr("Letters"))
                                : (keys.ukrainianLabels ? "Символи" : qsTr("Symbols"))
             focusPolicy: Qt.NoFocus
@@ -73,6 +77,7 @@ Column {
         }
         GlassButton {
             width: (parent.width - 20) / 5
+            height: actions.height
             text: keys.ukrainian ? "UK" : "EN"
             Accessible.name: keys.ukrainian ? (keys.ukrainianLabels ? "Українська клавіатура" : qsTr("Ukrainian keyboard"))
                                             : (keys.ukrainianLabels ? "Англійська клавіатура" : qsTr("English keyboard"))
@@ -81,6 +86,7 @@ Column {
         }
         GlassButton {
             width: (parent.width - 20) / 5
+            height: actions.height
             text: keys.ukrainianLabels ? "Регістр" : qsTr("Shift")
             prominent: keys.shifted
             enabled: !keys.symbols
@@ -89,12 +95,14 @@ Column {
         }
         GlassButton {
             width: (parent.width - 20) / 5
+            height: actions.height
             text: keys.ukrainianLabels ? "Пробіл" : qsTr("Space")
             focusPolicy: Qt.NoFocus
             onClicked: keys.insertText(" ")
         }
         GlassButton {
             width: (parent.width - 20) / 5
+            height: actions.height
             text: "⌫"
             Accessible.name: keys.ukrainianLabels ? "Стерти" : qsTr("Backspace")
             focusPolicy: Qt.NoFocus

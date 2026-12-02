@@ -11,6 +11,8 @@ Item {
     property var users: userModel
     property var sessions: sessionModel
     readonly property bool ukrainianLabels: Qt.locale().name.startsWith("uk")
+    readonly property bool compact: width >= 480 && height < 520
+    readonly property int pageMargin: compact ? 12 : 16
     property var keyboardField: password
 
     component LoginSelect: ComboBox {
@@ -169,22 +171,23 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         contentWidth: width
-        contentHeight: Math.max(height, stack.height + 32)
+        contentHeight: Math.max(height, stack.height + 2 * root.pageMargin)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        onHeightChanged: if (root.showKeys) bringKeysIntoView.restart()
         ScrollBar.vertical: ScrollBar { }
 
         Column {
             id: stack
             width: Math.min(page.width - 32, root.showKeys ? 520 : 448)
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.max(16, (page.height - height) / 2)
-            spacing: 12
+            y: Math.max(root.pageMargin, (page.height - height) / 2)
+            spacing: root.compact ? 8 : 12
 
             Rectangle {
                 id: card
                 width: parent.width
-                height: form.height + 32
+                height: form.height + 2 * root.pageMargin
                 radius: 24
                 gradient: Gradient {
                     GradientStop { position: 0; color: "#323a46" }
@@ -195,7 +198,7 @@ Item {
                 Column {
                     id: form
                     x: 16
-                    y: 16
+                    y: root.pageMargin
                     width: card.width - 32
                     spacing: 8
 
@@ -203,6 +206,7 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 44
                         height: 40
+                        visible: !root.compact
                         Rectangle {
                             x: 11; y: 2; width: 22; height: 25; radius: 11
                             color: "transparent"; border.color: "#fca65c"; border.width: 3
@@ -224,109 +228,147 @@ Item {
                         wrapMode: Text.Wrap
                     }
 
-                    Label {
-                        text: (root.ukrainianLabels ? "Користувач" : qsTr("User"))
-                        color: "#f4f5f7"
-                    }
-                    LoginSelect {
-                        id: account
-                        objectName: "account"
+                    Grid {
+                        id: selectors
                         width: parent.width
-                        height: 50
-                        visible: !root.manualUser
-                        enabled: !root.submitting
-                        model: root.users
-                        textRole: "name"
-                        valueRole: "name"
-                        currentIndex: count > 0 ? Math.max(0, root.users.lastIndex) : -1
-                        Accessible.name: (root.ukrainianLabels ? "Користувач" : qsTr("User"))
-                        onActivated: { password.clear(); root.resultText = "" }
-                    }
-                    LoginField {
-                        id: userName
-                        objectName: "userName"
-                        width: parent.width
-                        height: 50
-                        visible: root.manualUser
-                        enabled: !root.submitting
-                        placeholderText: (root.ukrainianLabels ? "Ім’я користувача" : qsTr("User name"))
-                        Accessible.name: placeholderText
-                        inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                        onActiveFocusChanged: if (activeFocus) root.keyboardField = userName
-                        onAccepted: password.forceActiveFocus()
-                    }
-                    GlassButton {
-                        width: parent.width
-                        text: root.manualUser ? (root.ukrainianLabels ? "Список користувачів" : qsTr("Account list")) : (root.ukrainianLabels ? "Інший користувач" : qsTr("Other user"))
-                        visible: account.count > 0
-                        enabled: !root.submitting
-                        onClicked: {
-                            root.manualUser = !root.manualUser
-                            root.resultText = ""
-                            password.clear()
-                            if (root.manualUser) userName.forceActiveFocus()
-                            else password.forceActiveFocus()
-                        }
-                    }
-
-                    Label {
-                        text: (root.ukrainianLabels ? "Сеанс" : qsTr("Session"))
-                        color: "#f4f5f7"
-                    }
-                    LoginSelect {
-                        id: session
-                        objectName: "session"
-                        width: parent.width
-                        height: 50
-                        enabled: !root.submitting
-                        model: root.sessions
-                        textRole: "name"
-                        currentIndex: count > 0 ? Math.max(0, root.sessions.lastIndex) : -1
-                        Accessible.name: (root.ukrainianLabels ? "Сеанс" : qsTr("Session"))
-                    }
-
-                    LoginField {
-                        id: password
-                        objectName: "password"
-                        width: parent.width
-                        height: 52
-                        enabled: !root.submitting
-                        echoMode: TextInput.Password
-                        passwordMaskDelay: 0
-                        placeholderText: (root.ukrainianLabels ? "Пароль" : qsTr("Password"))
-                        Accessible.name: placeholderText
-                        inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-                        onActiveFocusChanged: if (activeFocus) root.keyboardField = password
-                        onAccepted: root.signIn()
-                    }
-                    Label {
-                        width: parent.width
-                        text: root.resultText
-                        visible: text.length > 0
-                        color: "#ffb79c"
-                        wrapMode: Text.Wrap
-                        Accessible.role: Accessible.AlertMessage
-                    }
-
-                    Row {
-                        width: parent.width
+                        columns: root.compact ? 2 : 1
                         spacing: 8
-                        GlassButton {
-                            width: (parent.width - parent.spacing) / 2
-                            text: root.showKeys ? (root.ukrainianLabels ? "Сховати клавіатуру" : qsTr("Hide keyboard")) : (root.ukrainianLabels ? "Клавіатура" : qsTr("Keyboard"))
-                            enabled: !root.submitting
-                            onClicked: {
-                                root.showKeys = !root.showKeys
-                                if (root.showKeys) root.keyboardField.forceActiveFocus()
+                        readonly property real columnWidth: (width - spacing * (columns - 1)) / columns
+
+                        Column {
+                            width: selectors.columnWidth
+                            spacing: 8
+                            Label {
+                                text: root.ukrainianLabels ? "Користувач" : qsTr("User")
+                                color: "#f4f5f7"
+                            }
+                            LoginSelect {
+                                id: account
+                                objectName: "account"
+                                width: parent.width
+                                visible: !root.manualUser
+                                enabled: !root.submitting
+                                model: root.users
+                                textRole: "name"
+                                valueRole: "name"
+                                currentIndex: count > 0 ? Math.max(0, root.users.lastIndex) : -1
+                                Accessible.name: root.ukrainianLabels ? "Користувач" : qsTr("User")
+                                onActivated: { password.clear(); root.resultText = "" }
+                            }
+                            LoginField {
+                                id: userName
+                                objectName: "userName"
+                                width: parent.width
+                                height: 50
+                                visible: root.manualUser
+                                enabled: !root.submitting
+                                placeholderText: root.ukrainianLabels ? "Ім’я користувача" : qsTr("User name")
+                                Accessible.name: placeholderText
+                                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                                onActiveFocusChanged: if (activeFocus) root.keyboardField = userName
+                                onAccepted: password.forceActiveFocus()
+                            }
+                            GlassButton {
+                                width: parent.width
+                                text: root.manualUser
+                                      ? (root.ukrainianLabels ? "Список користувачів" : qsTr("Account list"))
+                                      : (root.ukrainianLabels ? "Інший користувач" : qsTr("Other user"))
+                                visible: account.count > 0
+                                enabled: !root.submitting
+                                onClicked: {
+                                    root.manualUser = !root.manualUser
+                                    root.resultText = ""
+                                    password.clear()
+                                    if (root.manualUser) userName.forceActiveFocus()
+                                    else password.forceActiveFocus()
+                                }
                             }
                         }
-                        GlassButton {
-                            objectName: "signIn"
-                            width: (parent.width - parent.spacing) / 2
-                            text: root.submitting ? (root.ukrainianLabels ? "Вхід…" : qsTr("Signing in…")) : (root.ukrainianLabels ? "Увійти" : qsTr("Sign in"))
-                            prominent: true
-                            enabled: root.canSignIn
-                            onClicked: root.signIn()
+                        Column {
+                            width: selectors.columnWidth
+                            spacing: 8
+                            Label {
+                                text: root.ukrainianLabels ? "Сеанс" : qsTr("Session")
+                                color: "#f4f5f7"
+                            }
+                            LoginSelect {
+                                id: session
+                                objectName: "session"
+                                width: parent.width
+                                enabled: !root.submitting
+                                model: root.sessions
+                                textRole: "name"
+                                currentIndex: count > 0 ? Math.max(0, root.sessions.lastIndex) : -1
+                                Accessible.name: root.ukrainianLabels ? "Сеанс" : qsTr("Session")
+                            }
+                        }
+                    }
+
+                    Grid {
+                        id: credentials
+                        width: parent.width
+                        columns: root.compact && root.showKeys ? 2 : 1
+                        spacing: 8
+                        readonly property real columnWidth: (width - spacing * (columns - 1)) / columns
+
+                        Column {
+                            width: credentials.columnWidth
+                            spacing: 8
+                            LoginField {
+                                id: password
+                                objectName: "password"
+                                width: parent.width
+                                enabled: !root.submitting
+                                echoMode: TextInput.Password
+                                passwordMaskDelay: 0
+                                placeholderText: root.ukrainianLabels ? "Пароль" : qsTr("Password")
+                                Accessible.name: placeholderText
+                                inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                                onActiveFocusChanged: if (activeFocus) root.keyboardField = password
+                                onAccepted: root.signIn()
+                            }
+                            Label {
+                                width: parent.width
+                                text: root.resultText
+                                visible: text.length > 0
+                                color: "#ffb79c"
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.AlertMessage
+                            }
+                        }
+
+                        Row {
+                            width: credentials.columnWidth
+                            spacing: 8
+                            GlassButton {
+                                objectName: "showKeyboard"
+                                width: (parent.width - parent.spacing) / 2
+                                text: {
+                                    if (!root.showKeys)
+                                        return root.ukrainianLabels ? "Клавіатура" : qsTr("Keyboard")
+                                    if (root.compact)
+                                        return root.ukrainianLabels ? "Сховати" : qsTr("Hide")
+                                    return root.ukrainianLabels ? "Сховати клавіатуру" : qsTr("Hide keyboard")
+                                }
+                                Accessible.name: root.showKeys
+                                                 ? (root.ukrainianLabels ? "Сховати клавіатуру" : qsTr("Hide keyboard"))
+                                                 : text
+                                enabled: !root.submitting
+                                onClicked: {
+                                    root.showKeys = !root.showKeys
+                                    if (root.showKeys) root.keyboardField.forceActiveFocus()
+                                }
+                            }
+                            GlassButton {
+                                objectName: "signIn"
+                                width: (parent.width - parent.spacing) / 2
+                                text: root.submitting
+                                      ? (root.ukrainianLabels ? "Вхід…" : qsTr("Signing in…"))
+                                      : (root.ukrainianLabels ? "Увійти" : qsTr("Sign in"))
+                                prominent: true
+                                enabled: root.canSignIn
+                                onClicked: root.signIn()
+                            }
                         }
                     }
                 }
@@ -339,6 +381,7 @@ Item {
                 enabled: !root.submitting
                 field: root.keyboardField
                 ukrainianLabels: root.ukrainianLabels
+                keyHeight: root.compact ? 39 : 46
             }
         }
         Timer {
