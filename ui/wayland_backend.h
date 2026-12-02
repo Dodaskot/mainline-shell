@@ -390,6 +390,16 @@ static bool shell_wl_position(double x,double y,int*px,int*py){
     int xx=(int)((x-w->vx)*CW/w->vw),yy=(int)((y-w->vy)*CH/w->vh);
     *px=xx<0?0:xx>=CW?CW-1:xx;*py=yy<0?0:yy>=CH?CH-1:yy;return inside;
 }
+static bool shell_wl_press_position(double x,double y,int*px,int*py){
+    ShellWayland*w=&shell_wl;App*a=w->app;
+    if(shell_wl_position(x,y,px,py))return true;
+    /* A narrow phone can leave gutters outside the portrait canvas. Only a
+       Back gesture can start there. Keep hover and secondary clicks inert. */
+    return w->mobile&&w->vw>0&&w->vh>0&&!w->layout.count&&
+           a->nav_mode==NAV_GESTURES&&nav_open(a)&&
+           x>=0&&x<w->width&&(x<w->vx||x>=w->vx+w->vw)&&
+           *py>=170&&*py<NAV_BOTTOM;
+}
 static void shell_wl_pointer_location(double x,double y){
     ShellWayland*w=&shell_wl;App*a=w->app;w->pointer_x=x;w->pointer_y=y;a->now=milliseconds();
     bool inside=shell_wl_position(x,y,&a->mouse_x,&a->mouse_y);
@@ -440,7 +450,9 @@ static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,
 static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t serial,uint32_t time,uint32_t button,uint32_t state){
     profile_input();
     (void)data;(void)p;(void)serial;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
-    int x,y;bool inside=shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
+    int x,y;bool inside=button==BTN_LEFT&&state==WL_POINTER_BUTTON_STATE_PRESSED
+        ?shell_wl_press_position(w->pointer_x,w->pointer_y,&x,&y)
+        :shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
     if(button==BTN_LEFT){
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside&&desktop_window_page&&y<84&&x<CW-240&&w->xdg_toplevel&&w->seat){
             xdg_toplevel_move(w->xdg_toplevel,w->seat,serial);return;
@@ -484,7 +496,7 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
     if(w->touch_count>1||a->mouse_down){
         w->touch_blocked=true;w->touch_id=-1;cancel_pointer(a);return;
     }
-    int px,py;if(!shell_wl_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&px,&py))return;
+    int px,py;if(!shell_wl_press_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&px,&py))return;
     w->touch_id=id;w->touch_x=px;w->touch_y=py;a->now=milliseconds();a->touch_seen=true;a->mouse_shown=false;pointer(a,true,px,py,a->now);
 }
 static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,int32_t id){
@@ -708,6 +720,12 @@ static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
 static void shell_wl_keyboard_key(void*data,struct wl_keyboard*k,uint32_t serial,uint32_t time,uint32_t key,uint32_t state){
     profile_input();
     (void)data;(void)k;(void)serial;(void)time;ShellWayland*w=&shell_wl;bool pressed=state==WL_KEYBOARD_KEY_STATE_PRESSED;
+    App*a=w->app;
+    if(a->qs.visible&&(w->keys?xkb_state_key_get_one_sym(w->keys,key+8)==XKB_KEY_Escape:key==KEY_ESC)){
+        w->repeat_at=0;
+        if(pressed){a->last_activity=a->now=milliseconds();qs_close(a);}
+        return;
+    }
     if(pressed&&shell_wl_browser_shortcut(w,key)){w->repeat_at=0;return;}
     shell_wl_key_text(key,pressed);
     if(pressed&&w->keymap&&w->repeat_rate>0&&xkb_keymap_key_repeats(w->keymap,key+8)){w->repeat_key=key;w->repeat_at=milliseconds()+(unsigned)w->repeat_delay;}
