@@ -54,6 +54,11 @@ def probe(path):
                         bar.rotation.set_active_id(args[0])
                         bar.apply_rotation()
                         bar.dismiss(immediate=True)
+                    elif action == "scroll-back":
+                        bar.before.clicked()
+                    elif action == "pin-fixtures":
+                        desktop.profiles.write(pins=args)
+                        bar.fill_dock()
                     popup = bar.popup
                     button = None
                     if popup and bar.popup_kind == "dock" and popup.get_mapped():
@@ -75,6 +80,18 @@ def probe(path):
                               "mapped": [bar.top.get_mapped(), bar.handle.get_mapped()],
                               "window_cards": len(bar.cards.get_children()) if bar.popup_kind == "overview" else None,
                               "windows": len(desktop.windows)}
+                    if bar.fixed_dock:
+                        offset, span = bar.adjust.get_value(), bar.adjust.get_page_size()
+                        items = []
+                        for item in bar.dock_flow.get_children():
+                            point = item.translate_coordinates(bar.dock_flow, 0, 0)
+                            if point is None:
+                                continue
+                            x, _ = point
+                            active = item.get_child().get_children()[-1].get_style_context().has_class("ml-active")
+                            items.append({"key": item.dock_key, "active": active,
+                                          "visible": x >= offset - 1 and x + item.get_allocated_width() <= offset + span + 1})
+                        result.update(dock_items=items, dock_offset=offset)
                 except Exception as error:
                     result = {"error": repr(error)}
                 peer.sendall(json.dumps(result).encode())
@@ -92,6 +109,12 @@ def exercise(artifacts, compositor, control):
         preferences = settings / "settings.json"
         preferences.write_text('{"theme":"graphite","language":0,"animation":3}')
         (settings / "desktop.json").write_text('{"panel_defaults":{"motion_ms":380,"dock_mode":"gesture"}}')
+        fixtures = [f"org.mainline.DockOverflow{i:02d}" for i in range(16)]
+        applications = runtime / "data/applications"
+        applications.mkdir(parents=True)
+        for app in fixtures:
+            (applications / (app + ".desktop")).write_text(
+                f"[Desktop Entry]\nType=Application\nName={app}\nExec=foot -a {app}\n")
         share = runtime / "share"
         share.mkdir()
         for resource in ("mime", "icons", "glib-2.0", "glycin-loaders"):
@@ -290,13 +313,53 @@ def exercise(artifacts, compositor, control):
         assert next(iter(saved["displays"].values()))["transform"] == "180"
         query("rotate", "normal")
         until(lambda _: state()["outputs"][0]["transform"] == "normal", "restore native rotation")
+
+        fixture_keys = [app + ".desktop" for app in fixtures]
+        query("pin-fixtures", *fixture_keys)
+        for app in fixtures:
+            stack.enter_context(process(["foot", "-a", app, "sh", "-c", "sleep 80"], env,
+                                        artifacts / (app + ".log")))
+        overflow = until(lambda item: item["windows"] == 17 and item["fixed_overflow"] > 50 and
+                         sum(dock_item["key"] in fixture_keys for dock_item in item["dock_items"]) == 16,
+                         "16 distinct real clients overfill the fixed dock")
+        ordered = [item["key"] for item in overflow["dock_items"] if item["key"] in fixture_keys]
+        real_windows = {item["app"] + ".desktop": item["id"]
+                        for item in state()["windows"] if item["app"] in fixtures}
+
+        def window_action(app, action):
+            subprocess.run([control, "window", str(real_windows[app]), action], env=env, check=True, timeout=3)
+
+        def active_visible(snapshot, app):
+            return any(item["key"] == app and item["visible"] and item["active"] for item in snapshot["dock_items"])
+
+        def reset_scroll():
+            for _ in range(3):
+                query("scroll-back")
+            until(lambda item: item["dock_offset"] < 2, "manual scroll to start")
+
+        window_action(ordered[0], "focus")
+        until(lambda item: active_visible(item, ordered[0]), "first client active and visible")
+        reset_scroll()
+        assert not any(item["visible"] for item in query()["dock_items"] if item["key"] == ordered[-1])
+        window_action(ordered[-1], "focus")
+        revealed = until(lambda item: active_visible(item, ordered[-1]), "external activation reveals the last item")
+        assert revealed["dock_offset"] > 0
+        capture("12-active-dock-overflow", fixed["exclusive_strip"])
+
+        reset_scroll()
+        window_action(ordered[1], "close")
+        refreshed = until(lambda item: item["windows"] == 16 and
+                          any(entry["key"] == ordered[-1] and entry["active"] for entry in item["dock_items"]),
+                          "unrelated dock refresh preserves active client")
+        assert refreshed["dock_offset"] < 2 and not active_visible(refreshed, ordered[-1]), refreshed
         assert not query("save-dock-mode", "gesture")["fixed_dock"]
         result = {"strip_width": idle, "expanding_widths": expanding, "reversed_width": reverse,
                   "dock_width": full, "retracting_width": retracting, "exclusive_strip": strip,
                   "mouse_motion_frames": len(frames), "motion_duration_ms": 380, "fast_overview_real_windows": 1,
                   "fixture": "real native GTK/Wayland and virtual pointer/keyboard; synthetic GDK touch",
                   "reduced_motion": True, "fullscreen_mapped_visual_and_input_suppressed": True,
-                  "persistent_mode": True, "rotation_applied_and_saved": True}
+                  "persistent_mode": True, "rotation_applied_and_saved": True,
+                  "overflow_windows": 16, "active_dock_scroll": revealed["dock_offset"], "manual_scroll_preserved": True}
         (artifacts / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result))
 

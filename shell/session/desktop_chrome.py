@@ -1116,6 +1116,8 @@ class Output:
         self.popup_focus = self.build_dock(self.popup_body)
 
     def build_dock(self, body):
+        self.dock_active_id = None
+        self.dock_reveal_key = None
         self.dock_row = Gtk.Box(spacing=8)
         launch = button(self.tr("Search apps (Super+Space)", "Пошук програм (Super+Space)"),
                         lambda: self.open("launcher"), "system-search-symbolic", show_label=True)
@@ -1160,6 +1162,16 @@ class Output:
 
     def apply_scroll_cues(self):
         self.dock_cue_update = 0
+        if not self.fixed_dock and self.popup_kind != "dock":
+            return GLib.SOURCE_REMOVE
+        if self.dock_reveal_key is not None and self.adjust.get_page_size() > 1:
+            key, self.dock_reveal_key = self.dock_reveal_key, None
+            window = self.handle if self.fixed_dock else self.popup
+            focus = window.get_focus() if window.has_toplevel_focus() else None
+            items = self.dock_flow.get_children()
+            target = focus if focus in items else next((item for item in items if item.dock_key == key), None)
+            if target is not None:
+                self.reveal_item(target)
         value = self.adjust.get_value()
         maximum = self.adjust.get_upper() - self.adjust.get_page_size()
         overflow = maximum > 1
@@ -1209,6 +1221,12 @@ class Output:
         previous = window.get_focus() if window else None
         keep_key = getattr(previous, "dock_key", None)
         current_offset = self.adjust.get_value()
+        # A background window update must preserve the user's scroll position.
+        active = next((w for w in self.desktop.windows if w.output == self.name and w.focused), None)
+        active_id = active.id if active else None
+        if active_id != self.dock_active_id:
+            self.dock_active_id = active_id
+            self.dock_reveal_key = self.desktop.app_key(active) if active else None
         replace_contents(self.dock_flow)
         pinned = [key for key in self.desktop.profiles.pins() if key in BUILTINS or key in self.desktop.apps]
         groups = {}
@@ -1250,6 +1268,8 @@ class Output:
         self.adjust.set_value(current_offset)
         if self.fixed_dock:
             self.resize_bottom()
+        if self.dock_reveal_key is not None:
+            self.scroll_cues()
 
     def activate_window(self, window):
         self.dismiss()
