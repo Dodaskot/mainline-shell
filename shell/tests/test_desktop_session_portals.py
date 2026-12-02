@@ -152,7 +152,7 @@ def exercise(stage, out):
             if name.name != "mainline-compositor":
                 (shim / name.name).symlink_to(name)
         target = shim / "mainline-compositor"
-        target.write_text(f"#!/bin/sh\nset -eu\nprintf '%s\\n' \"$PIPEWIRE_RUNTIME_DIR\" > \"$XDG_RUNTIME_DIR/test-audio\"\n"
+        target.write_text(f"#!/bin/sh\nset -eu\nprintf '%s\\n' \"${{PIPEWIRE_RUNTIME_DIR-}}\" > \"$XDG_RUNTIME_DIR/test-audio\"\n"
                           f"printf '%s\\n' \"$DBUS_SESSION_BUS_ADDRESS\" > \"$XDG_RUNTIME_DIR/test-bus\"\n"
                           f"exec {shlex.quote(str(lib / 'mainline-compositor'))} --headless-test \"$@\"\n")
         target.chmod(0o700)
