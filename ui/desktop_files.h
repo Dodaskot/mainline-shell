@@ -2,6 +2,8 @@
 #ifndef MAINLINE_DESKTOP_FILES_H
 #define MAINLINE_DESKTOP_FILES_H
 
+#include <glib.h>
+
 enum FileMenu { FILE_MENU_NONE, FILE_MENU_FOLDER, FILE_MENU_SORT, FILE_MENU_ENTRY };
 
 typedef struct {
@@ -62,6 +64,91 @@ static bool desktop_file_folder(App *a,const char *path){
     FileRequest q=desktop_file_request(a,path);
     stop_inertia(a,"folder-change");
     return start_files_request(a,&q);
+}
+
+static const struct {
+    GUserDirectory directory;
+    const char *label, *fallback;
+    int icon;
+} file_places[]={
+    {G_USER_N_DIRECTORIES,"Home folder",NULL,ICON_HOME},
+    {G_USER_DIRECTORY_DOWNLOAD,"Downloads","Downloads",ICON_DOWNLOAD},
+    {G_USER_DIRECTORY_DOCUMENTS,"Documents","Documents",ICON_DOCUMENT},
+    {G_USER_DIRECTORY_PICTURES,"Photos","Pictures",ICON_IMAGE},
+};
+
+static char *desktop_file_place_path(unsigned place){
+    const char *home=g_get_home_dir();
+    if(place==0)return g_strdup(home);
+    const char *path=g_get_user_special_dir(file_places[place].directory);
+    if(path&&g_path_is_absolute(path)&&strcmp(path,home))return g_strdup(path);
+    return g_build_filename(home,file_places[place].fallback,NULL);
+}
+
+static bool desktop_file_has_sidebar(const App *a){
+    return desktop_files_wide&&a->screen==FILE_BROWSER&&!files_picking(a)&&!w7_on()&&
+        desktop_files.menu==FILE_MENU_NONE&&!a->locked&&!a->qs.visible&&!a->tr.active&&
+        !a->tr.armed&&a->toast_until<=a->now&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
+        !a->mu.device_sheet&&!task_shown(a);
+}
+
+static void desktop_file_sidebar(App *a){
+    const int top=DESKTOP_FILE_PLACES_TOP;
+    shell_glass(a,(Rect){12,top+2,DESKTOP_FILE_PLACES_WIDTH-22,DESKTOP_FILE_PLACES_HEIGHT-4},24);
+    FileVolume *volume=current_volume(a);
+    char *current=volume?(!strcmp(a->fs_path,"/")?g_strdup(volume->mountpoint):
+        g_build_filename(volume->mountpoint,a->fs_path,NULL)):NULL;
+    size_t count=G_N_ELEMENTS(file_places);
+    for(unsigned n=0;n<=count;n++){
+        bool devices=n==count;
+        char *path=devices?NULL:desktop_file_place_path(n);
+        bool selected=path&&current&&!strcmp(path,current);
+        g_free(path);
+        const char *label=devices?"Storage":file_places[n].label;
+        int id=devices?D_FILE_VOLUMES:D_FILE_PLACE+(int)n;
+        Rect row={24,top+12+(int)n*68,DESKTOP_FILE_PLACES_WIDTH-46,62};
+        if(selected||pressed(a,id))veil(a,row,16,ORANGE,42);
+        icon(a,devices?ICON_DRIVE:file_places[n].icon,row.x+12,row.y+14,34,ORANGE);
+        ellipsis(a,row.x+62,row.y+19,row.w-74,0,TEXT,label);
+        register_labeled_button(a,row,id,ui_free(a)&&!a->fs_select,0,tr(label));
+    }
+    g_free(current);
+}
+
+static void desktop_file_visit_place(App *a,unsigned place){
+    if(!ui_free(a)||a->fs_select)return;
+    char *path=desktop_file_place_path(place);
+    char *resolved=realpath(path,NULL);
+    g_free(path);
+    int best=-1;
+    size_t longest=0;
+    for(int n=0;resolved&&n<a->volume_count;n++){
+        const FileVolume *volume=&a->volumes[n];
+        size_t length=strlen(volume->mountpoint);
+        if(!volume->mounted||!volume->token[0]||length<=longest||
+           strncmp(resolved,volume->mountpoint,length))continue;
+        if(length==1||!resolved[length]||resolved[length]=='/'){best=n;longest=length;}
+    }
+    bool opened=false;
+    if(best>=0&&g_file_test(resolved,G_FILE_TEST_IS_DIR)){
+        const char *relative=longest==1?resolved:resolved+longest;
+        if(!*relative)relative="/";
+        if(strlen(relative)<sizeof(a->fs_path)){
+            if(best==a->volume_index)opened=desktop_file_folder(a,relative);
+            else{
+                desktop_file_remember(a);
+                const FileVolume *volume=&a->volumes[best];
+                FileRequest q={.kind=J_FS_INVENTORY,.folder_change=true};
+                copy(q.volume,sizeof(q.volume),volume->id);
+                copy(q.volume_token,sizeof(q.volume_token),volume->token);
+                copy(q.path,sizeof(q.path),relative);
+                a->fs_inventory_destination=FILE_VOLUMES;
+                opened=start_files_request(a,&q);
+            }
+        }
+    }
+    free(resolved);
+    if(!opened)toast(a,"The folder is unavailable");
 }
 
 static const char *desktop_file_resume_name(void){
@@ -235,11 +322,14 @@ static int desktop_file_entry_index(const App *a){
 static void desktop_file_menu(App *a);
 
 static void desktop_file_browser(App *a){
-    status_row(a);
+    bool sidebar=desktop_file_has_sidebar(a);
+    if(!sidebar)status_row(a);
     surface(a,(Rect){28,108,76,76},25,PANEL,A_BACK);
     icon(a,ICON_BACK,49,129,34,TEXT);
     register_labeled_button(a,(Rect){28,108,76,76},A_BACK,true,0,tr("Back"));
-    text(a,124,111,3,TEXT,"Files");
+    if(!sidebar)text(a,124,111,3,TEXT,"Files");
+    else button(a,(Rect){120,108,464,76},"Open Terminal Here",D_FILE_TERMINAL,
+                ui_free(a)&&!a->fs_select&&files_browse(a),false,0);
     Rect more={608,108,84,76};
     surface(a,more,24,PANEL,D_FILE_OPTIONS);
     centered(a,more,1,TEXT,"…");
@@ -319,6 +409,7 @@ static void desktop_file_browser(App *a){
         if(a->fs_restore_batch[0])button(a,(Rect){28,row-66,318,58},"Restore from Trash",D_TRASH_RESTORE,ui_free(a),false,0);
         else files_note(a,row-44);
     }
+    if(sidebar)desktop_file_sidebar(a);
     if(desktop_files.menu!=FILE_MENU_NONE)desktop_file_menu(a);
 }
 
@@ -389,6 +480,24 @@ static bool desktop_file_action(App *a,int id){
         }
     }
     if(a->screen!=FILE_BROWSER||files_picking(a))return false;
+    if(id>=D_FILE_PLACE&&id<D_FILE_PLACE+(int)G_N_ELEMENTS(file_places)){
+        desktop_file_visit_place(a,(unsigned)(id-D_FILE_PLACE));
+        return true;
+    }
+    if(id==D_FILE_TERMINAL){
+        FileVolume *volume=current_volume(a);
+        const char *lib=getenv("MAINLINE_SHELL_LIBDIR");
+        if(ui_free(a)&&!a->fs_select&&volume&&volume->mounted&&lib&&lib[0]=='/'){
+            char *directory=g_build_filename(volume->mountpoint,a->fs_path,NULL);
+            char *script=g_build_filename(lib,"desktop_terminal.py",NULL);
+            char *argv[]={"python3","-B",script,"--directory",directory,NULL};
+            if(!g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))
+                toast(a,"Could not start the terminal");
+            g_free(script);
+            g_free(directory);
+        }
+        return true;
+    }
     if(id==D_FILE_MENU_CLOSE||(id==A_BACK&&desktop_files.menu!=FILE_MENU_NONE)){
         desktop_files.menu=FILE_MENU_NONE;a->dirty=true;return true;
     }

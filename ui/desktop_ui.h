@@ -556,7 +556,7 @@ static void desktop_caption(App*a){
     int title_icon=!strcmp(desktop_window_page,"files")?A_FILES:
         !strcmp(desktop_window_page,"browser")?ICON_BROWSER:!strcmp(desktop_window_page,"player")?ICON_PLAY:ICON_GEAR;
     const char *labels[]={"Minimize",desktop_caption_maximized?"Restore size":"Maximize","Close window"};
-    surface(a,(Rect){8,4,CW-16,82},24,PANEL,0);
+    shell_glass(a,(Rect){8,4,CW-16,82},24);
     icon(a,title_icon,26,25,38,ORANGE);
     text(a,78,26,1,TEXT,title);
     for(int n=0;n<3;n++){
@@ -565,13 +565,15 @@ static void desktop_caption(App*a){
         surface(a,r,17,chosen_fill(a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y),PANEL),action);
         int x=r.x+32,y=r.y+30;
         if(n==0){
-            vector_line(a,x,y-14,x,y+2,3,TEXT);vector_line(a,x-7,y-5,x,y+2,3,TEXT);
-            vector_line(a,x,y+2,x+7,y-5,3,TEXT);vector_line(a,x-10,y+11,x+10,y+11,3,TEXT);
+            vector_line(a,x-11,y,x+11,y,3,TEXT);
         }else if(n==1&&desktop_caption_maximized){
             vector_line(a,x-11,y-6,x+6,y-6,3,TEXT);vector_line(a,x+6,y-6,x+6,y+11,3,TEXT);
             vector_line(a,x+6,y+11,x-11,y+11,3,TEXT);vector_line(a,x-11,y+11,x-11,y-6,3,TEXT);
             vector_line(a,x-5,y-12,x+12,y-12,3,TEXT);vector_line(a,x+12,y-12,x+12,y+5,3,TEXT);
-        }else icon(a,n==1?ICON_EXPAND:ICON_CLOSE,x-17,y-17,34,TEXT);
+        }else if(n==1){
+            vector_line(a,x-10,y-10,x+10,y-10,3,TEXT);vector_line(a,x+10,y-10,x+10,y+10,3,TEXT);
+            vector_line(a,x+10,y+10,x-10,y+10,3,TEXT);vector_line(a,x-10,y+10,x-10,y-10,3,TEXT);
+        }else icon(a,ICON_CLOSE,x-17,y-17,34,TEXT);
         register_labeled_button(a,r,action,true,0,tr(labels[n]));
         if(a->mouse_shown&&!a->mouse_down&&inside(r,a->mouse_x,a->mouse_y)){
             Rect hint={CW-255,85,227,40};

@@ -7,12 +7,38 @@
 typedef struct { Rect source, destination; } ShellGroup;
 typedef struct { ShellGroup groups[12]; unsigned count; } ShellLayout;
 
+static void layout_box(ShellLayout *layout,Rect source,int x,int top,
+                       double scale,int ox,int oy){
+    ShellGroup *group=&layout->groups[layout->count++];
+    group->source=source;
+    group->destination=(Rect){ox+(int)lround(x*scale),oy+(int)lround(top*scale),
+                              (int)lround(source.w*scale),(int)lround(source.h*scale)};
+}
+
 static void layout_group(ShellLayout *layout,int y,int height,int x,int top,
                          double scale,int ox,int oy){
-    ShellGroup *group=&layout->groups[layout->count++];
-    group->source=(Rect){0,y,CW,height};
-    group->destination=(Rect){ox+(int)lround(x*scale),oy+(int)lround(top*scale),
-                              (int)lround(CW*scale),(int)lround(height*scale)};
+    layout_box(layout,(Rect){0,y,CW,height},x,top,scale,ox,oy);
+}
+
+static ShellLayout layout_file_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    const int rail=DESKTOP_FILE_PLACES_WIDTH+20, toolbar=102, actions=FILE_ACTIONS_ROW-68;
+    const int controls=FILE_ACTIONS_ROW+80-actions, list_end=file_list_bottom(a);
+    const int canvas_width=rail+CW, canvas_height=list_end+controls-(toolbar-92);
+    double scale=fmin((double)(width-18)/canvas_width,(double)(height-14)/canvas_height);
+    int ox=(width-(int)lround(canvas_width*scale))/2;
+    int oy=(height-(int)lround(canvas_height*scale))/2;
+    /* Expand the caption's empty center. Title and controls stay anchored. */
+    const int left=270, right=250;
+    layout_box(&layout,(Rect){0,0,left,88},0,0,scale,ox,oy);
+    layout_box(&layout,(Rect){left,0,CW-left-right,88},left,0,scale,ox,oy);
+    layout.groups[1].destination.w=(int)lround((canvas_width-right)*scale)-(int)lround(left*scale);
+    layout_box(&layout,(Rect){CW-right,0,right,88},canvas_width-right,0,scale,ox,oy);
+    layout_box(&layout,(Rect){0,DESKTOP_FILE_PLACES_TOP,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
+               0,92,scale,ox,oy);
+    layout_group(&layout,toolbar,list_end-toolbar,rail,92,scale,ox,oy);
+    layout_group(&layout,actions,controls,rail,92+list_end-toolbar,scale,ox,oy);
+    return layout;
 }
 
 static int layout_list_height(Rect view,int64_t remaining,int minimum){
@@ -29,6 +55,7 @@ static int layout_column_break(int height,int stride,int64_t scroll){
 
 static ShellLayout layout_home(const App *a,int width,int height){
     ShellLayout layout={0};
+    if(desktop_file_has_sidebar(a))return layout_file_window(a,width,height);
     if(width<600 || (int64_t)width*5<(int64_t)height*4 || a->qs.visible || a->tr.active ||
        a->tr.armed || a->locked || a->toast_until>a->now || a->bt.pairing_kind || a->mu.output_sheet ||
        a->mu.device_sheet||task_shown(a))return layout;

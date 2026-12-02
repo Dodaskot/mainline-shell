@@ -328,6 +328,8 @@ static bool shell_wl_size(int width,int height){
     if(width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u)return false;
     if(width!=w->width||height!=w->height){w->layout.count=0;cancel_pointer(w->app);w->app->dirty=true;}
     w->width=width;w->height=height;
+    desktop_files_wide=desktop_window_page&&!strcmp(desktop_window_page,"files")&&width>=800&&
+        (int64_t)width*5>=(int64_t)height*4;
     if((int64_t)width*CH<=(int64_t)height*CW){w->vw=width;w->vh=width*CH/CW;}
     else{w->vh=height;w->vw=height*CW/CH;}
     w->vx=(width-w->vw)/2;w->vy=(height-w->vh)/2;shell_wl_scale_update();

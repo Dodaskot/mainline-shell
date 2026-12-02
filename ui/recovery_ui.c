@@ -179,6 +179,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     /* Explorer's drives (Windows 7's look, 2026-11-29): a disk, the system's, a memory card, a removable one, a locked one,
        one that cannot be read */
     ICON_DRIVE,ICON_DRIVE_SYSTEM,ICON_DRIVE_SD,ICON_DRIVE_USB,ICON_DRIVE_LOCKED,ICON_DRIVE_ERROR,
+    ICON_DOWNLOAD,ICON_DOCUMENT,
     A_WIFI=5700,A_WIFI_SCAN,A_WIFI_DISCONNECT,A_WIFI_HIDDEN,A_WIFI_FIELD_SSID,A_WIFI_FIELD_PASS,A_WIFI_PAGE_PREV,A_WIFI_PAGE_NEXT,A_WIFI_FORGET,A_WIFI_NET=5720,
     A_WEB_CATALOG=8400,A_WEB_ADDRESS,A_WEB_TYPE,A_WEB_HISTORY,A_WEB_RELOAD,A_WEB_CLEAR,A_WEB_FORWARD,
     A_HOME_THEME=5760,A_BROWSER,
@@ -672,11 +673,12 @@ typedef struct {
 #ifdef MAINLINE_SHELL
 /* Display/session adapters live outside the recovery startup path. */
 static bool desktop_mode;
-#ifdef MAINLINE_SHELL
 static const char *desktop_window_page;
-static bool desktop_caption_maximized;
-enum { D_CAPTION_MIN=53900,D_CAPTION_MAX,D_CAPTION_CLOSE,D_DESKTOP_PANELS };
-#endif
+static bool desktop_caption_maximized, desktop_files_wide;
+enum { D_CAPTION_MIN=53900,D_CAPTION_MAX,D_CAPTION_CLOSE,D_DESKTOP_PANELS,
+       D_FILE_PLACE=53920,D_FILE_TERMINAL=53925 };
+enum { DESKTOP_FILE_PLACES_TOP=1020, DESKTOP_FILE_PLACES_HEIGHT=360,
+       DESKTOP_FILE_PLACES_WIDTH=354 };
 enum { DESKTOP_GLASS_SAMPLE_Y=296, DESKTOP_GLASS_ROW_STEP=120,
        DESKTOP_GLASS_SPLIT_Y=DESKTOP_GLASS_SAMPLE_Y+148+100+2*DESKTOP_GLASS_ROW_STEP };
 static bool accessible_protected(const App *a);
@@ -715,6 +717,7 @@ static void desktop_home(App*a);
 static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
 static void desktop_file_browser(App *a);
+static bool desktop_file_has_sidebar(const App *a);
 static void desktop_file_path_prompt(App *a);
 static bool desktop_file_folder(App *a, const char *path);
 static void desktop_file_list_ready(App *a);
@@ -4102,6 +4105,9 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case A_RESTORE:ICON_PATH(7,29,7,40,41,40,41,29);ICON_PATH(24,8,24,31);ICON_PATH(14,21,24,31,34,21);break;
     case A_VERIFY:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(15,25,22,32,34,17);break;
     case A_FILES:ICON_PATH(6,38,6,11,19,11,24,17,42,17,42,38,6,38);break;
+    case ICON_DOWNLOAD:ICON_PATH(24,7,24,33);ICON_PATH(15,24,24,33,33,24);ICON_PATH(8,41,40,41);break;
+    case ICON_DOCUMENT:ICON_PATH(10,6,29,6,39,16,39,42,10,42,10,6);ICON_PATH(29,6,29,16,39,16);
+        ICON_PATH(17,24,32,24);ICON_PATH(17,32,32,32);break;
     case A_STORAGE:ICON_PATH(12,6,31,6,40,15,40,42,12,42,12,6);ICON_PATH(20,14,20,20);ICON_PATH(27,14,27,20);break;
     case A_POWER:icon_arc(a,x,y,size,c,24,26,16,-50,230);ICON_PATH(24,7,24,24);break;
     case A_SYSTEM:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,23,24,33);ICON_PATH(24,15,24,15);break;
@@ -5995,9 +6001,15 @@ static void file_icon(App*a,const FileEntry*e,int x,int y){
 }
 /* The row under the file list: at 1462, or above the tabs and an operation's indicator. */
 /* Windows 7's look: its taskbar is on every page, so the row stands above it (2026-11-29, the audit of every page) */
-static int file_actions_row(const App*a){int bottom=shell_bottom(a);return bottom<1484||w7_on()?bottom-84:1462;}
+static int file_actions_row(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_has_sidebar(a))return 1462;
+#endif
+    int bottom=shell_bottom(a);return bottom<1484||w7_on()?bottom-84:1462;
+}
 static int file_list_bottom(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_file_has_sidebar(a))return DESKTOP_FILE_PLACES_TOP-10;
     if(desktop_mode&&a->fs_restore_batch[0])return FILE_ACTIONS_ROW-78;
 #endif
     return a->fs_status[0]?FILE_ACTIONS_ROW-56:FILE_ACTIONS_ROW-16;
