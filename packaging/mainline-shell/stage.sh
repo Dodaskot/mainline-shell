@@ -52,9 +52,19 @@ else
 fi
 install -Dm644 "$root/shell/session/mainline-shell.svg" "$share/icons/hicolor/scalable/apps/mainline-shell.svg"
 greeter="$share/sddm/themes/mainline-shell"
-for file in Main.qml GlassButton.qml TouchKeyboard.qml metadata.desktop; do
+for file in Main.qml GlassButton.qml LockCover.qml StatusRow.qml TouchKeyboard.qml metadata.desktop theme.conf; do
     install -Dm644 "$root/shell/greeter/$file" "$greeter/$file"
 done
+if command -v cmake >/dev/null && pkg-config --exists Qt6Qml Qt6Concurrent Qt6DBus; then
+    (
+        greeter_build=$(mktemp -d)
+        trap 'rm -rf -- "$greeter_build"' EXIT
+        cmake -S "$root/shell/greeter/providers" -B "$greeter_build" -DCMAKE_BUILD_TYPE=Release
+        cmake --build "$greeter_build"
+        cmake --install "$greeter_build" --prefix "$greeter"
+        sed -i 's/^SystemStatus=false$/SystemStatus=true/' "$greeter/theme.conf"
+    )
+fi
 licenses="$share/licenses/mainline-shell"
 install -Dm644 "$root/LICENSE" "$licenses/LICENSE"
 install -m644 "$root/ui/LICENSE" "$licenses/LICENSE.ui"

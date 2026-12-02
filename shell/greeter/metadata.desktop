@@ -4,6 +4,7 @@ Description=Mainline Shell sign-in
 Type=sddm-theme
 Version=0.1
 MainScript=Main.qml
+ConfigFile=theme.conf
 Theme-Id=mainline-shell
 QtVersion=6
 License=MIT

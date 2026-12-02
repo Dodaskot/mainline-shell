@@ -7,13 +7,24 @@ Item {
     width: 800
     height: 600
 
-    property var displayManager: sddm
-    property var users: userModel
-    property var sessions: sessionModel
+    property var displayManager: typeof sddm === "undefined" ? null : sddm
+    property var users: typeof userModel === "undefined" ? null : userModel
+    property var sessions: typeof sessionModel === "undefined" ? null : sessionModel
+    property string profile: typeof config === "undefined" ? "auto" : config.stringValue("Profile")
+    readonly property bool portraitPhone: width < 600 && width < height
+    property bool seenPortraitPhone: false
+    onPortraitPhoneChanged: if (portraitPhone) seenPortraitPhone = true
+    readonly property bool mobileProfile: profile === "mobile" ||
+                                          (profile !== "desktop" && (portraitPhone || seenPortraitPhone))
+    property bool signInOpen: false
+    readonly property bool showingCover: mobileProfile && !signInOpen
+    onShowingCoverChanged: Qt.callLater(updateFocus)
     readonly property bool ukrainianLabels: Qt.locale().name.startsWith("uk")
     readonly property bool compact: width >= 480 && height < 520
     readonly property int pageMargin: compact ? 12 : 16
     property var keyboardField: password
+    property bool useSystemStatus: typeof config !== "undefined" && config.boolValue("SystemStatus")
+    property var systemStatus: statusProvider.item ? statusProvider.item.snapshot : ({})
 
     component LoginSelect: ComboBox {
         id: selector
@@ -69,21 +80,46 @@ Item {
 
     property date now: new Date()
     property bool submitting: false
-    property bool manualUser: false
+    property bool preferManualUser: false
+    readonly property bool manualUser: preferManualUser || account.count === 0
     property bool showKeys: false
     onShowKeysChanged: if (showKeys) bringKeysIntoView.restart()
     property string resultText: ""
     readonly property string accountName: manualUser ? userName.text.trim()
                                                      : String(account.currentValue || "")
-    readonly property bool canSignIn: !submitting && accountName.length > 0 &&
-                                     session.currentIndex >= 0
+    readonly property bool canSignIn: displayManager !== null && !showingCover && !submitting &&
+                                     accountName.length > 0 && session.currentIndex >= 0 &&
+                                     session.currentIndex < session.count
+
+    function savedIndex(model, count) {
+        if (count === 0) return -1
+        const index = model ? model.lastIndex : -1
+        return Number.isInteger(index) && index >= 0 && index < count ? index : 0
+    }
+
+    function updateFocus() {
+        if (showingCover) cover.focusAction()
+        else if (manualUser) userName.forceActiveFocus()
+        else password.forceActiveFocus()
+    }
+
+    function closeSignIn() {
+        if (submitting) return
+        password.clear()
+        resultText = ""
+        showKeys = false
+        signInOpen = false
+    }
 
     function signIn() {
         if (!canSignIn) return
         submitting = true
         resultText = ""
-        displayManager.login(accountName, password.text, session.currentIndex)
-        password.clear()
+        try {
+            displayManager.login(accountName, password.text, session.currentIndex)
+        } finally {
+            password.clear()
+        }
     }
 
     Timer {
@@ -99,12 +135,19 @@ Item {
             root.submitting = false
             root.resultText = (root.ukrainianLabels ? "Не вдалося увійти" : qsTr("Sign-in failed"))
             password.clear()
-            password.forceActiveFocus()
+            if (!root.showingCover) password.forceActiveFocus()
         }
         function onLoginSucceeded() {
             root.resultText = ""
             password.clear()
         }
+    }
+
+    Loader {
+        id: statusProvider
+        active: root.useSystemStatus
+        asynchronous: true
+        source: "providers/HardwareStatus.qml"
     }
 
     Rectangle {
@@ -115,66 +158,50 @@ Item {
             GradientStop { position: 1; color: "#080a0e" }
         }
     }
-    Rectangle {
-        id: status
+    StatusRow {
+        id: statusRow
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 52
-        color: "#cc12151b"
-        Row {
-            anchors.left: parent.left
-            anchors.leftMargin: 20
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 10
-            Canvas {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 24
-                height: 24
-                onPaint: {
-                    const pen = getContext("2d")
-                    const unit = width / 48
-                    pen.clearRect(0, 0, width, height)
-                    pen.strokeStyle = "#fca65c"
-                    pen.lineWidth = 3 * unit
-                    pen.lineCap = "round"
-                    pen.lineJoin = "round"
-                    pen.beginPath()
-                    pen.moveTo(24 * unit, 7 * unit)
-                    pen.lineTo(42 * unit, 16 * unit)
-                    pen.lineTo(24 * unit, 25 * unit)
-                    pen.lineTo(6 * unit, 16 * unit)
-                    pen.closePath()
-                    pen.moveTo(6 * unit, 25 * unit)
-                    pen.lineTo(24 * unit, 34 * unit)
-                    pen.lineTo(42 * unit, 25 * unit)
-                    pen.moveTo(6 * unit, 34 * unit)
-                    pen.lineTo(24 * unit, 43 * unit)
-                    pen.lineTo(42 * unit, 34 * unit)
-                    pen.stroke()
-                }
-            }
-            Label {
-                anchors.verticalCenter: parent.verticalCenter
-                text: Qt.formatTime(root.now, "HH:mm")
-                color: "#f4f5f7"
-                font.pixelSize: 17
-            }
-        }
+        now: root.now
+        showClock: !root.showingCover
+        ukrainianLabels: root.ukrainianLabels
+        hardware: root.systemStatus
+    }
+
+    LockCover {
+        id: cover
+        objectName: "lockCover"
+        anchors { top: statusRow.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
+        now: root.now
+        ukrainianLabels: root.ukrainianLabels
+        visible: root.showingCover
+        onSignInRequested: root.signInOpen = true
     }
 
     Flickable {
         id: page
         objectName: "scrollPage"
-        anchors.top: status.bottom
+        anchors.top: statusRow.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         contentWidth: width
         contentHeight: Math.max(height, stack.height + 2 * root.pageMargin)
         clip: true
+        visible: !root.showingCover
         boundsBehavior: Flickable.StopAtBounds
         onHeightChanged: if (root.showKeys) bringKeysIntoView.restart()
+        Keys.onEscapePressed: event => {
+            if (root.showKeys && !root.submitting) {
+                root.showKeys = false
+                page.contentY = 0
+            } else if (root.mobileProfile) {
+                root.closeSignIn()
+            } else {
+                event.accepted = false
+            }
+        }
         ScrollBar.vertical: ScrollBar { }
 
         Column {
@@ -202,11 +229,22 @@ Item {
                     width: card.width - 32
                     spacing: 8
 
+                    GlassButton {
+                        objectName: "backToClock"
+                        width: 44
+                        height: 38
+                        visible: root.mobileProfile
+                        enabled: !root.submitting
+                        text: "←"
+                        Accessible.name: root.ukrainianLabels ? "Назад до годинника" : qsTr("Back to clock")
+                        onClicked: root.closeSignIn()
+                    }
+
                     Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 44
                         height: 40
-                        visible: !root.compact
+                        visible: !root.mobileProfile && !root.compact
                         Rectangle {
                             x: 11; y: 2; width: 22; height: 25; radius: 11
                             color: "transparent"; border.color: "#fca65c"; border.width: 3
@@ -226,6 +264,7 @@ Item {
                         color: "#d3d8e0"
                         font.pixelSize: 15
                         wrapMode: Text.Wrap
+                        visible: !root.mobileProfile
                     }
 
                     Grid {
@@ -251,7 +290,7 @@ Item {
                                 model: root.users
                                 textRole: "name"
                                 valueRole: "name"
-                                currentIndex: count > 0 ? Math.max(0, root.users.lastIndex) : -1
+                                currentIndex: root.savedIndex(root.users, count)
                                 Accessible.name: root.ukrainianLabels ? "Користувач" : qsTr("User")
                                 onActivated: { password.clear(); root.resultText = "" }
                             }
@@ -275,12 +314,12 @@ Item {
                                       : (root.ukrainianLabels ? "Інший користувач" : qsTr("Other user"))
                                 visible: account.count > 0
                                 enabled: !root.submitting
+                                objectName: "otherUser"
                                 onClicked: {
-                                    root.manualUser = !root.manualUser
+                                    root.preferManualUser = !root.manualUser
                                     root.resultText = ""
                                     password.clear()
-                                    if (root.manualUser) userName.forceActiveFocus()
-                                    else password.forceActiveFocus()
+                                    root.updateFocus()
                                 }
                             }
                         }
@@ -298,8 +337,9 @@ Item {
                                 enabled: !root.submitting
                                 model: root.sessions
                                 textRole: "name"
-                                currentIndex: count > 0 ? Math.max(0, root.sessions.lastIndex) : -1
+                                currentIndex: root.savedIndex(root.sessions, count)
                                 Accessible.name: root.ukrainianLabels ? "Сеанс" : qsTr("Session")
+                                onActivated: { password.clear(); root.resultText = "" }
                             }
                         }
                     }
@@ -346,7 +386,7 @@ Item {
                                 text: {
                                     if (!root.showKeys)
                                         return root.ukrainianLabels ? "Клавіатура" : qsTr("Keyboard")
-                                    if (root.compact)
+                                    if (root.compact || root.width < 380)
                                         return root.ukrainianLabels ? "Сховати" : qsTr("Hide")
                                     return root.ukrainianLabels ? "Сховати клавіатуру" : qsTr("Hide keyboard")
                                 }
@@ -391,9 +431,5 @@ Item {
         }
     }
 
-    Component.onCompleted: {
-        manualUser = account.count === 0
-        if (manualUser) userName.forceActiveFocus()
-        else password.forceActiveFocus()
-    }
+    Component.onCompleted: updateFocus()
 }

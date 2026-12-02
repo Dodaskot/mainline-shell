@@ -154,10 +154,15 @@ the hardware. [Termux:X11 installation](https://github.com/termux/termux-x11#set
 
 ## Mainline sign-in screen
 
-The Mainline greeter uses the lock screen's graphite palette, compact clock and
-touch keyboard with two alphabetic layouts and symbols. SDDM supplies the list
-of users and desktop sessions, handles PAM authentication and starts the chosen
-session. The greeter can also accept a manually entered user name.
+On a narrow portrait output, the Mainline greeter opens on a Recovery-style
+clock. Swipe up or tap the action to reveal the sign-in form. The desktop
+profile opens the form directly. Both profiles offer the touch keyboard with
+two alphabetic layouts and symbols. SDDM supplies the user and session lists,
+handles PAM and starts the chosen session. You can also enter a user name.
+
+The status row displays connected Wi-Fi from NetworkManager, Bluetooth from
+BlueZ and the battery from UPower when those providers report them. The theme
+reads the system bus before sign-in.
 
 The native packages install the theme at `/usr/share/sddm/themes/mainline-shell`.
 Use SDDM 0.21 built with Qt 6 and the Qt Quick Controls module. On a
@@ -168,7 +173,14 @@ Wayland SDDM installation, select the theme in an SDDM configuration drop-in:
     [Theme]
     Current=mainline-shell
 
-The empty input method lets the theme present its own touch keyboard. To preview
-from an existing Wayland session, run
-`sddm-greeter-qt6 --test-mode --theme "$PWD/shell/greeter"` in the source checkout.
+The empty input method lets the theme present its own touch keyboard. The theme
+selects the mobile profile automatically on portrait outputs narrower than 600
+logical pixels. For a phone that boots in landscape, set `Profile=mobile` under
+`[General]` in the theme's `theme.conf.user`. Set `Profile=desktop` to open the form
+directly on a narrow desktop output. The display manager and its compositor
+handle power-button events before sign-in.
+
+To preview the source theme from an existing Wayland session, run
+`sddm-greeter-qt6 --test-mode --theme "$PWD/shell/greeter"`. The packaged theme
+also includes the status plug-in.
 [SDDM theme interface](https://github.com/sddm/sddm/wiki/Theming)

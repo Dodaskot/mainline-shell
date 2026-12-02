@@ -31,8 +31,11 @@ def selected(name: str) -> bool:
     if name == 'shell/preview/android_gravity.c':
         return True
     if p.parts[:2] == ('shell', 'greeter'):
-        return len(p.parts) == 3 and p.name in {
-            'Main.qml', 'GlassButton.qml', 'TouchKeyboard.qml', 'metadata.desktop',
+        return name.removeprefix('shell/greeter/') in {
+            'Main.qml', 'GlassButton.qml', 'LockCover.qml', 'StatusRow.qml',
+            'TouchKeyboard.qml', 'metadata.desktop', 'theme.conf',
+            'providers/CMakeLists.txt', 'providers/HardwareStatus.qml',
+            'providers/StatusProvider.cpp', 'providers/backend/qmldir',
         }
     if name == 'shell/tests/tst_greeter.qml':
         return True

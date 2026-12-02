@@ -9,8 +9,9 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
 license=('MIT' 'OFL-1.1' 'Apache-2.0' 'custom:BitstreamVera')
 depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon' 'python' 'python-gobject' 'glib2' 'dbus' 'sway' 'swayidle' 'swaylock' 'wl-clipboard' 'webkit2gtk-4.1' 'python-cairo' 'gtk3' 'gtk-layer-shell' 'mesa' 'libglvnd')
-makedepends=('gtk3' 'git' 'gcc' 'make' 'pkgconf' 'wayland-protocols' 'libdrm')
+makedepends=('gtk3' 'git' 'gcc' 'make' 'pkgconf' 'wayland-protocols' 'libdrm' 'cmake' 'qt6-declarative')
 optdepends=('squeekboard: optional input method and automatic keyboard'
+            'qt6-declarative: Mainline sign-in theme for SDDM Qt 6'
             'foot: external terminal shortcut' 'networkmanager: network controls'
             'ddcutil-service: external monitor brightness over DDC/CI'
             'pipewire-alsa: route the native player through the session audio server'

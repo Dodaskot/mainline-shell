@@ -20,12 +20,12 @@ debian|ubuntu|mobian)
     }
     apt-get install -y --no-install-recommends build-essential pkg-config libatk-bridge2.0-dev libpango1.0-dev libgtk-3-dev libgtk-layer-shell-dev libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libswscale-dev libasound2-dev libwayland-dev libxkbcommon-dev libdrm-dev \
         wayland-protocols python3 debhelper dpkg-dev apt-utils gnupg git ca-certificates xz-utils \
-        libegl1 libgles2 libglib2.0-bin sway desktop-file-utils
+        libegl1 libgles2 libglib2.0-bin sway desktop-file-utils cmake qt6-declarative-dev
     ;;
 fedora)
     dnf -y install "pkgconfig(atk-bridge-2.0)" "pkgconfig(pangocairo)" "pkgconfig(gtk-layer-shell-0)" "pkgconfig(gtk+-3.0)" "pkgconfig(libavformat)" "pkgconfig(libavcodec)" "pkgconfig(libavutil)" "pkgconfig(libswscale)" "pkgconfig(libswresample)" "pkgconfig(alsa)" gcc make pkgconf-pkg-config wayland-devel libxkbcommon-devel libdrm-devel \
         wayland-protocols-devel python3 rpm-build rpm-sign createrepo_c gnupg2 git tar xz findutils glib2 sway \
-        libglvnd-egl libglvnd-gles desktop-file-utils
+        libglvnd-egl libglvnd-gles desktop-file-utils gcc-c++ cmake qt6-qtdeclarative-devel
     ;;
 arch|archarm|manjaro|manjaro-arm)
     pacman-key --init
@@ -43,7 +43,7 @@ arch|archarm|manjaro|manjaro-arm)
       *--disable-sandbox*) sandbox=--disable-sandbox ;;
     esac
     pacman -Syu --noconfirm --needed $sandbox base-devel git python python-gobject dbus wayland libxkbcommon \
-        wayland-protocols libdrm ffmpeg alsa-lib sway swaylock swayidle squeekboard wl-clipboard webkit2gtk-4.1 python-cairo at-spi2-core pango gtk3 gtk-layer-shell mesa libglvnd glib2 desktop-file-utils
+        wayland-protocols libdrm ffmpeg alsa-lib sway swaylock swayidle squeekboard wl-clipboard webkit2gtk-4.1 python-cairo at-spi2-core pango gtk3 gtk-layer-shell mesa libglvnd glib2 desktop-file-utils cmake qt6-declarative
     ;;
 *) echo "Unsupported build distribution: $ID" >&2; exit 1 ;;
 esac
@@ -115,6 +115,8 @@ test -r /usr/lib/mainline-shell/keyboard.py
 test -r /usr/lib/mainline-shell/lock.ui
 test -r /usr/lib/mainline-shell/lock-keyboard.so
 test -r /usr/lib/mainline-shell/lock-keyboard-4.so
+test -r /usr/share/sddm/themes/mainline-shell/providers/backend/libmainlinegreeterstatus.so
+grep -qx 'SystemStatus=true' /usr/share/sddm/themes/mainline-shell/theme.conf
 test -r /usr/share/xdg-desktop-portal/mainline-portals.conf
 command -v wl-copy
 command -v wl-paste

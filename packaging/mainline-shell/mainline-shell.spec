@@ -7,6 +7,7 @@ URL:            https://github.com/Dodaskot/mainline-shell
 Source0:        mainline-shell-%{version}.tar.xz
 BuildRequires:  pkgconfig(gtk-layer-shell-0) pkgconfig(gtk+-3.0) pkgconfig(pangocairo) pkgconfig(atk-bridge-2.0)
 BuildRequires:  gcc
+BuildRequires:  gcc-c++ cmake qt6-qtdeclarative-devel
 BuildRequires:  make
 BuildRequires:  pkgconfig(libavformat) pkgconfig(libavcodec) pkgconfig(libavutil) pkgconfig(libswscale) pkgconfig(libswresample) pkgconfig(alsa)
 BuildRequires:  pkgconfig(wayland-client)
