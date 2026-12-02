@@ -19,6 +19,8 @@ On mobile, the bottom navigation opens Home, Apps, Windows and Panel. Home opens
 
 The native desktop supports the GTK FileChooser portal. With Grim installed, Super+Print saves an image of the focused display in your private runtime directory. Portal screen sharing and screenshots are unavailable in this preview. A separate Sway login uses its own portal configuration.
 
+In the desktop window overview, use Snap left or Snap right to place a window within its display's work area. The default keyboard shortcuts are Super+Left, Super+Right and Super+Down to restore the previous floating size. Your keyboard profile can override these shortcuts.
+
 Run `shell/tests/run_desktop_preview.py` from a Wayland session for a local desktop preview. It builds and stages under the desktop user, with a temporary home, runtime directory and session bus. Add `--headless --check` to verify startup without opening a window, or `--stage /path/to/staged/usr` to reuse a build.
 
 Settings groups the controls by task. In Appearance, choose a theme from the previews and use Undo to return to the previous theme. The SDDM sign-in theme can be selected on systems that run SDDM with a Qt 6 Wayland greeter. [Session and sign-in setup](shell/README.md)
