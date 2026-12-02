@@ -253,6 +253,7 @@ static struct mainline_output *find_output(struct mainline_server *server, struc
 static void focus_layer(struct mainline_layer *layer);
 static void desktop_changed(struct mainline_server *server);
 static bool send_shortcut(struct mainline_server *server, const char *action);
+static bool send_shortcut_to(struct mainline_server *server, struct mainline_output *output, const char *action);
 static void focus_lock_surface(struct mainline_server *server, struct wlr_surface *surface);
 static void arrange_lock(struct mainline_output *output);
 static void finish_lock_if_presented(struct mainline_server *server);
@@ -926,6 +927,11 @@ static void server_cursor_motion(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_motion_event *event = data;
 	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 
+	/* A mobile parent Wayland pointer already supplies the position through
+	 * motion_absolute. Its relative-pointer event describes the same move. */
+	if (server->mobile && wlr_input_device_is_wl(&event->pointer->base)) {
+		return;
+	}
 	wlr_cursor_move(server->cursor, &event->pointer->base,
 			event->delta_x, event->delta_y);
 	process_cursor_motion(server, event->time_msec);
@@ -963,6 +969,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 			layer ? layer->namespace : focused ? "application" : "empty layout");
 	}
 
+	struct wlr_surface *keyboard_surface = server->seat->keyboard_state.focused_surface;
 	wlr_seat_pointer_notify_button(server->seat,
 			event->time_msec, event->button, event->state);
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
@@ -989,6 +996,24 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		struct wlr_surface *surface = NULL;
 		struct mainline_toplevel *toplevel = desktop_toplevel_at(server,
 				server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+		if (!server->mobile && !server->locked && keyboard_surface && !wlr_seat_pointer_has_grab(server->seat)) {
+			struct wlr_layer_surface_v1 *from = wlr_layer_surface_v1_try_from_wlr_surface(
+				wlr_surface_get_root_surface(keyboard_surface));
+			struct wlr_layer_surface_v1 *to = surface ? wlr_layer_surface_v1_try_from_wlr_surface(
+				wlr_surface_get_root_surface(surface)) : NULL;
+			bool shell_control = to && to->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+				strncmp(to->namespace, "mainline-", 9) == 0;
+			if (from && from != to && !shell_control &&
+					from->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+					strncmp(from->namespace, "mainline-", 9) == 0) {
+				struct wlr_xdg_surface *xdg = surface ? wlr_xdg_surface_try_from_wlr_surface(
+					wlr_surface_get_root_surface(surface)) : NULL;
+				if (!xdg || xdg->role != WLR_XDG_SURFACE_ROLE_POPUP ||
+						wl_resource_get_client(xdg->resource) != wl_resource_get_client(from->resource)) {
+					send_shortcut_to(server, find_output(server, from->output), "dismiss-popup");
+				}
+			}
+		}
 		if (toplevel) {
 			focus_toplevel(toplevel);
 		} else if (server->locked) {

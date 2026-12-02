@@ -93,7 +93,7 @@ def probe(endpoint):
     Gtk.main()
 
 
-def run(artifacts):
+def run(artifacts, compositor_dir=COMP):
     from controls import Controls
     from test_radios import ADDRESS, ADAPTER, BLUEZ, HCI
 
@@ -139,7 +139,7 @@ def run(artifacts):
         wait_for(lambda: len(audio.snapshot()["rows"]) == 2, "two working playback apps in the private graph", pipe)
 
         endpoint = runtime / "detail-probe.sock"
-        compositor = stack.enter_context(process([COMP / "mainline-compositor", "--headless-test", "--", sys.executable,
+        compositor = stack.enter_context(process([compositor_dir / "mainline-compositor", "--headless-test", "--", sys.executable,
                                                  "-B", __file__, "--probe", endpoint], env, artifacts / "session.log"))
         path = wait_for(lambda: next((p for p in runtime.glob("wayland-*") if p.is_socket()), None), "Wayland socket", compositor)
         env["WAYLAND_DISPLAY"] = str(path)
@@ -155,7 +155,7 @@ def run(artifacts):
             assert "error" not in result, result
             return result["result"]
 
-        outputs = json.loads(subprocess.check_output([COMP / "mainline-desktop-control", "state"], env=env))["outputs"]
+        outputs = json.loads(subprocess.check_output([compositor_dir / "mainline-desktop-control", "state"], env=env))["outputs"]
         layouts = sorted(outputs, key=lambda item: item["rect"]["x"])
         left, right = [row["name"] for row in layouts]
         width = max(v["rect"]["x"] + v["rect"]["width"] for v in layouts)
@@ -246,6 +246,14 @@ def run(artifacts):
         sound = wait_for(lambda: (state := fitted(left, "audio")) and state["details"][1]["rows"][0]["percent"] == 37 and state,
                          "the visible slider reflects real playback volume", compositor)
         record("audio", left, sound)
+        pointer.send(f"move 30 300 {width} {height}")
+        pointer.send("press")
+        pointer.send("release")
+        wait_for(lambda: not ask("state")[left]["kind"], "outside desktop click dismisses audio", compositor)
+        click(left, "volume")
+        wait_for(lambda: panel(left, "audio"), "audio reopens", compositor)
+        click(left, "volume")
+        wait_for(lambda: not ask("state")[left]["kind"], "same status click closes audio", compositor)
         objects = Controls().call(BLUEZ, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")[0]
         assert not objects[HCI][ADAPTER]["Discovering"]
         click(left, "panel")
@@ -269,4 +277,6 @@ if __name__ == "__main__":
         start_private_test()
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--artifacts", type=Path, required=True)
-        run(parser.parse_args().artifacts)
+        parser.add_argument("--compositor-dir", type=Path, default=COMP)
+        args = parser.parse_args()
+        run(args.artifacts, args.compositor_dir.resolve())

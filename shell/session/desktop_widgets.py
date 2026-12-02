@@ -83,6 +83,22 @@ def style(settings):
         .ml-handle {{ border-radius: 12px; padding: 0; }}
         .ml-grip {{ background-color: alpha({text}, .62); min-height: 4px; border-radius: 2px; }}
         .ml-glass {{ border-radius: 20px; padding: 12px; }}
+        menu, popover {{
+          color: {text}; background-color: {shade}; background-image: {panel_light};
+          border: 1px solid alpha({rim}, .95); border-radius: 10px; padding: 4px;
+          box-shadow: {panel_rim};
+        }}
+        menuitem {{ color: inherit; border-radius: 6px; }}
+        menuitem:hover, menuitem:focus {{ color: {text}; background-color: alpha({accent}, .23); }}
+        .ml-glass combobox button, .ml-glass spinbutton {{
+          color: {text}; border: 1px solid alpha({rim}, .78); border-radius: 9px;
+          background-color: {shade}; background-image: {button_light}; box-shadow: {button_rim};
+          text-shadow: none; -gtk-icon-shadow: none;
+        }}
+        .ml-glass entry, .ml-glass spinbutton entry, .ml-glass spinbutton button {{
+          color: {text}; background-color: alpha({shade}, .82); background-image: none;
+          outline-color: {accent}; border-color: alpha({rim}, .65); text-shadow: none;
+        }}
         .ml-caption {{ border-radius: 13px 13px 0 0; min-height: 34px; padding: 2px 6px; }}
         .ml-top label, .ml-glass label, .ml-caption label {{ color: inherit; }}
         .ml-top .ml-accent, .ml-glass .ml-accent, .ml-caption .ml-accent {{ color: {accent}; }}

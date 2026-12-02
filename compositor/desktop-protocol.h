@@ -19,10 +19,13 @@ static void desktop_changed(struct mainline_server *server) {
 }
 
 static bool send_shortcut(struct mainline_server *server, const char *action) {
+	return send_shortcut_to(server, preferred_output(server), action);
+}
+
+static bool send_shortcut_to(struct mainline_server *server, struct mainline_output *output, const char *action) {
 	if (server->locked) {
 		return false;
 	}
-	struct mainline_output *output = preferred_output(server);
 	if (!output || wl_list_empty(&server->desktop_clients)) {
 		return false;
 	}

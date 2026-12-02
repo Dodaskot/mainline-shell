@@ -240,7 +240,9 @@ class Desktop:
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
 
     def open_shortcut(self, bar, action):
-        if action == "terminal":
+        if action == "dismiss-popup":
+            bar.dismiss()
+        elif action == "terminal":
             self.launch(bar, "terminal")
         elif action == "settings":
             bar.open("editor")
