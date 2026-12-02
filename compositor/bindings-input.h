@@ -21,13 +21,26 @@ static struct mainline_output *binding_output(struct mainline_server *server, co
 	return find_output(server, next);
 }
 
+static void binding_focus_adjacent(struct mainline_server *server, const char *direction,
+		struct mainline_output *origin) {
+	struct mainline_output *output = binding_output(server, direction, origin);
+	if (workspace_available(output)) {
+		workspace_focus_output(output);
+	}
+}
+
 static void binding_focus(struct mainline_server *server, const char *target) {
 	struct mainline_toplevel *current = server->focused, *candidate, *selected = NULL;
 	int64_t score = INT64_MAX;
 	static const char *const directions[] = {"left", "right", "up", "down", "next", "prev"};
 	int direction = binding_option(target, directions, 6);
 	if (!workspace_window_visible(current)) {
-		focus_next(server);
+		struct mainline_output *origin = preferred_output(server);
+		if (direction < 4 && origin && !workspace_front_window(origin)) {
+			binding_focus_adjacent(server, target, origin);
+		} else {
+			focus_next(server);
+		}
 		return;
 	}
 	wl_list_for_each(candidate, &server->toplevels, link) {
@@ -64,7 +77,12 @@ static void binding_focus(struct mainline_server *server, const char *target) {
 			score = distance;
 		}
 	}
-	focus_toplevel(selected);
+	if (selected) {
+		focus_toplevel(selected);
+	} else if (direction < 4) {
+		/* Keep local navigation first, then use the real layout at the output edge. */
+		binding_focus_adjacent(server, target, current->output);
+	}
 }
 
 static void binding_move_output(struct mainline_toplevel *window, struct mainline_output *output) {
