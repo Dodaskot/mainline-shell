@@ -75,6 +75,7 @@ jobs:
           /usr/bin/python -B shell/tests/test_desktop_quick_details.py \
             --compositor-dir "$lib" --artifacts "$out/quick-details"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
+          /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
           /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
           # Arch gives Sway CAP_SYS_NICE. A plain copy can run headless in the container's bounding set.
           install -Dm755 /usr/bin/sway "$out/portal-fixture/bin/sway"
@@ -115,6 +116,7 @@ jobs:
             ${{ runner.temp }}/native-arch/snap-limits/
             ${{ runner.temp }}/native-arch/quick-details/
             ${{ runner.temp }}/native-arch/files/
+            ${{ runner.temp }}/native-arch/files-mkdir/
             ${{ runner.temp }}/native-arch/files-shortcuts/
             ${{ runner.temp }}/native-arch/session-portals/
             ${{ runner.temp }}/native-arch/gtk-palette/

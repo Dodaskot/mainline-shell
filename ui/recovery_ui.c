@@ -304,6 +304,7 @@ typedef struct {
     unsigned history_target;
     BrowserFilters filters;
     char query[257];
+    char reveal_path[PATH_LEN];
     int64_t folder_scroll;
 #endif
 } FileRequest;
@@ -8014,6 +8015,7 @@ static bool start_files_request(App*a,const FileRequest*request){
             BrowserFilters filters=a->fs_filters;
 #ifdef MAINLINE_SHELL
             if(q.folder_change){query=q.query;filters=q.filters;}
+            if(q.reveal_path[0]){args[n++]="--reveal";args[n++]=q.reveal_path;}
 #endif
             if(query[0]){snprintf(query_arg,sizeof(query_arg),"--query=%s",query);args[n++]=query_arg;}
             if(filters.type){args[n++]="--kind";args[n++]=(char*)browser_type_codes[filters.type];}
@@ -8336,7 +8338,19 @@ static bool parse_file_list(App*a,const Json*j){
     int array=json_get(j,0,"entries");if(array<0||j->tokens[array].type!=J_ARRAY)return false;
     char path[PATH_LEN];jstring(j,0,"path",path,sizeof(path));if(!path[0]||strcmp(path,a->fs_request.path))return false;
     uint64_t offset=json_uint(j,json_get(j,0,"offset"),UINT64_MAX),total=json_uint(j,json_get(j,0,"total"),UINT64_MAX);
-    if(offset!=a->fs_request.offset||total>UINT32_MAX)return false;
+    if(total>UINT32_MAX)return false;
+    uint64_t requested_offset=a->fs_request.offset;
+#ifdef MAINLINE_SHELL
+    uint64_t revealed=UINT64_MAX;
+    if(a->fs_request.reveal_path[0]){
+        revealed=json_uint(j,json_get(j,0,"revealed_index"),UINT64_MAX);
+        if(revealed!=UINT64_MAX){
+            if(revealed>=total)return false;
+            requested_offset=revealed>FILE_BATCH/2?revealed-FILE_BATCH/2:0;
+        }
+    }
+#endif
+    if(offset!=requested_offset)return false;
     /* The answer is read whole into a staging list and taken only when it is valid (2026-11-14 review:
        a rejected answer left the browser with its new total, half its rows and the volume's read-only
        flag from an answer that was not checked). */
@@ -8349,6 +8363,11 @@ static bool parse_file_list(App*a,const Json*j){
     }
     uint64_t expected=offset<total?total-offset:0;if(expected>FILE_BATCH)expected=FILE_BATCH;
     if(!valid||(uint64_t)count!=expected){free(staged);return false;}
+#ifdef MAINLINE_SHELL
+    if(revealed!=UINT64_MAX&&(revealed<offset||revealed-offset>=count||
+        strcmp(staged[revealed-offset].path,a->fs_request.reveal_path)||
+        !file_is_directory(&staged[revealed-offset]))){free(staged);return false;}
+#endif
     memcpy(a->files,staged,(size_t)count*sizeof(*staged));free(staged);
 #ifdef MAINLINE_SHELL
     if(desktop_mode){
@@ -9413,7 +9432,17 @@ static void complete_job(App*a){
     if(next_files_job==J_FS_READ&&kind==J_FS_WRITE&&a->fs_request.save_as){
         FileRequest readback=a->fs_request;readback.kind=J_FS_READ;
         start_files_request(a,&readback);
-    }else if(next_files_job!=J_NONE)start_files_job(a,next_files_job);
+    }
+#ifdef MAINLINE_SHELL
+    else if(next_files_job==J_FS_LIST&&kind==J_FS_MKDIR&&desktop_file_mkdir_prompt(a)){
+        FileRequest refreshed=file_request(a,J_FS_LIST);
+        copy(refreshed.reveal_path,sizeof(refreshed.reveal_path),a->fs_request.path);
+        a->fs_prompt_kind=J_NONE;
+        screen(a,FILE_BROWSER);
+        start_files_request(a,&refreshed);
+    }
+#endif
+    else if(next_files_job!=J_NONE)start_files_job(a,next_files_job);
     else if(a->modules_refresh_after){a->modules_refresh_after=false;(void)start_android_tools_job(a,J_MODULE_LIST);}
     else if(kind==J_FS_INVENTORY&&a->id_list_after){a->id_list_after=false;start_identity_job(a,J_ID_LIST);}
     else if(a->systems_refresh_after){a->systems_refresh_after=false;start_systems_job(a,J_SYS_STATUS);}

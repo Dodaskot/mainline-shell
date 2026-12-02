@@ -449,6 +449,19 @@ static void desktop_file_list_ready(App *a){
     }
     FileVolume *volume=current_volume(a);
     if(!volume)return;
+    if(q->reveal_path[0]&&desktop_file_workspace(a)){
+        desktop_file_preview_clear();
+        for(int i=0;i<a->file_count;i++){
+            if(!file_is_directory(&a->files[i])||strcmp(a->files[i].path,q->reveal_path))continue;
+            desktop_file_preview_select(a,i,false);
+            desktop_file_preview.refocus=true;
+            int columns=file_list_columns(a),stride=file_list_stride(a),height=browser_viewport(a).h;
+            int64_t row=(int64_t)(a->file_offset+i)/columns*stride;
+            a->browser_scroll=row<a->browser_scroll?row:MAX(a->browser_scroll,row+stride-height);
+            browser_clamp(a);
+            break;
+        }
+    }
     if(desktop_files_window())desktop_file_history_update(a,volume,q->history_target);
     copy(desktop_files.last_volume,sizeof(desktop_files.last_volume),volume->id);
     copy(desktop_files.last_token,sizeof(desktop_files.last_token),volume->token);

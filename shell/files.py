@@ -353,8 +353,18 @@ def execute(args):
             return (item["type"] != "directory", value, item["name"].casefold(), item["name"])
         items.sort(key=key)
         revision = digest(sorted((row["name"],row["entry_token"]) for row in items))
-        return {**common, **trash_state, "listing_revision": revision, "entries": items[args.offset:args.offset + args.limit], "total": len(items),
-                "offset": args.offset, "has_more": args.offset + args.limit < len(items)}
+        offset = args.offset
+        reveal = getattr(args, "reveal", "")
+        anchor = {}
+        if reveal:
+            index = next((i for i, row in enumerate(items) if row["path"] == reveal and row["type"] == "directory"), None)
+            if index is not None:
+                # Leave room to navigate in both directions around the new row.
+                offset = max(0, index - args.limit // 2)
+                anchor["revealed_index"] = index
+        return {**common, **trash_state, **anchor, "listing_revision": revision,
+                "entries": items[offset:offset + args.limit], "total": len(items),
+                "offset": offset, "has_more": offset + args.limit < len(items)}
     if args.operation == "stat":
         return {**common, "entry": entry(vol, args.path)}
     if args.operation == "resolve":
@@ -536,6 +546,7 @@ def main(argv=None):
     parser.add_argument("--path", default="/")
     parser.add_argument("--mode", default="0644")
     parser.add_argument("--query", default="")
+    parser.add_argument("--reveal", default="")
     parser.add_argument("--kind", default="all")
     parser.add_argument("--order", default="name")
     parser.add_argument("--offset", type=int, default=0)
