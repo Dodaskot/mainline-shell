@@ -6,4 +6,4 @@ Comment[uk]=Сеанс робочого столу Mainline Shell для Wayland
 Exec=mainline-shell-session --direct
 TryExec=mainline-shell-session
 Type=Application
-DesktopNames=Mainline;Sway;
+DesktopNames=Mainline;
