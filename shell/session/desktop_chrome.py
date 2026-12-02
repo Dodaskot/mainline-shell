@@ -440,6 +440,8 @@ class Output:
             Layer.set_exclusive_zone(window, height)
             window.set_size_request(-1 if window == self.top else 144, height)
             window.resize(1 if window == self.top else 144, height)
+        if self.popup:
+            self.position_popup()
         self.set_dock_tooltip()
         self.edge.get_accessible().set_name(self.tr("Open dock", "Відкрити док"))
 
@@ -658,9 +660,8 @@ class Output:
         keyboard = Layer.KeyboardMode.NONE if preview else Layer.KeyboardMode.EXCLUSIVE
         self.popup = layer(f"mainline-{kind}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
         self.popup.connect("key-press-event", self.popup_key_pressed)
-        gap = (0 if self.fullscreen else (self.profile["height"] if from_top else self.profile["handle"])) + 8
-        edge = Layer.Edge.TOP if from_top else Layer.Edge.BOTTOM
-        Layer.set_margin(self.popup, edge, gap)
+        self.popup_edge = Layer.Edge.TOP if from_top else Layer.Edge.BOTTOM
+        self.position_popup()
         if from_top:
             Layer.set_margin(self.popup, Layer.Edge.RIGHT, 8)
         self.popup_body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
@@ -678,6 +679,11 @@ class Output:
         check_input(self.popup, not preview)
         if not preview:
             self.popup_focus.grab_focus()
+
+    def position_popup(self):
+        dimension = "height" if self.popup_edge == Layer.Edge.TOP else "handle"
+        thickness = 0 if self.fullscreen else self.profile[dimension]
+        Layer.set_margin(self.popup, self.popup_edge, thickness + 8)
 
     def popup_key_pressed(self, _widget, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -782,8 +788,10 @@ class Output:
         self.adjust = self.scroller.get_hadjustment()
         self.before = button(self.tr("Previous dock items", "Попередні елементи дока"), lambda: self.dock_scroll(-1), "go-previous-symbolic")
         self.after = button(self.tr("More dock items", "Більше елементів дока"), lambda: self.dock_scroll(1), "go-next-symbolic")
-        self.before.set_no_show_all(True)
-        self.after.set_no_show_all(True)
+        for cue in (self.before, self.after):
+            cue.get_child().show()
+            cue.set_size_request(36, 44)
+            cue.set_no_show_all(True)
         self.dock_row.pack_start(self.before, False, False, 0)
         self.dock_row.reorder_child(self.before, 1)
         self.dock_row.pack_start(self.after, False, False, 0)
@@ -1196,8 +1204,10 @@ class Output:
         self.edit_saved = deepcopy(self.desktop.profiles.data)
         scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_propagate_natural_height(True)
-        scrolled.set_max_content_height(max(220, self.output["rect"]["height"] - 200))
+        # A layer-shell popup has no outer window decoration to provide a
+        # useful default height for this viewport. Reserve space for its rows.
+        view_height = min(520, max(72, self.output["rect"]["height"] - 200))
+        scrolled.set_min_content_height(view_height)
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         scrolled.add(column)
         self.popup_body.pack_start(scrolled, True, True, 0)
