@@ -39,7 +39,7 @@ jobs:
         run: |
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
-            adwaita-icon-theme foot grim python-pillow ttf-dejavu wayland-utils
+            adwaita-icon-theme foot grim pipewire-audio python-pillow ttf-dejavu wayland-utils wireplumber
       - name: Build and verify the desktop package as an ordinary user
         run: |
           useradd --create-home builder
@@ -60,6 +60,9 @@ jobs:
           /usr/bin/python -B shell/tests/test_window_light.py --stage "$stage" --artifacts "$out/light"
           /usr/bin/python -B shell/tests/test_desktop_screenshot.py \
             --compositor "$lib/mainline-compositor" --artifacts "$out/screenshot"
+          /usr/bin/python -B shell/tests/test_desktop_quick_details.py \
+            --compositor-dir "$lib" --artifacts "$out/quick-details"
+          /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
           version=$(cat packaging/mainline-shell/VERSION)
           (cd "$out" && sha256sum "mainline-shell-desktop-$version"-*.pkg.tar.zst > package.sha256)
           RUN
@@ -74,4 +77,6 @@ jobs:
             ${{ runner.temp }}/native-arch/hotplug/
             ${{ runner.temp }}/native-arch/dock/
             ${{ runner.temp }}/native-arch/light/
+            ${{ runner.temp }}/native-arch/quick-details/
+            ${{ runner.temp }}/native-arch/files/
           if-no-files-found: warn
