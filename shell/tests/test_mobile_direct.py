@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Exercise the staged mobile entry with real Wayland clients in a private seat."""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+
+from PIL import Image
+
+from test_motion_wayland import process, sensor_reads
+from test_sway_session import VirtualPointer, wait_for
+
+
+def exercise(stage, control, result):
+    with tempfile.TemporaryDirectory(prefix="ml-mobile-test.", dir="/tmp") as directory, ExitStack() as stack:
+        work = Path(directory)
+        env = os.environ.copy()
+        for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(key, None)
+        for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+            path = work / key.lower()
+            path.mkdir(mode=0o700)
+            env[key] = str(path)
+        env.update(DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/no-system-bus", GIO_USE_VFS="local",
+                   LC_ALL="C.UTF-8", LANG="C.UTF-8", MAINLINE_TRACE_INPUT="1", MAINLINE_SHELL_PROFILE="1",
+                   MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2")
+        settings = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
+        settings.mkdir(mode=0o700)
+        (settings / "settings.json").write_text(json.dumps({
+            "theme": "daylight", "effects": 2, "glass_motion": True, "glass_light": 0, "glass_height": 45,
+        }))
+        sensor = work / "iio/iio:device0"
+        sensor.mkdir(parents=True)
+        for key, value in {"label": "accel-display", "in_accel_scale": "0.001",
+                           "in_accel_x_raw": "0", "in_accel_y_raw": "0", "in_accel_z_raw": "9807"}.items():
+            (sensor / key).write_text(value + "\n")
+        axis = sensor / "in_accel_x_raw"
+        env["MAINLINE_SHELL_IIO_ROOT"] = str(sensor.parent)
+
+        log = result / "session.log"
+        session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"], env, log))
+        runtime = Path(env["XDG_RUNTIME_DIR"])
+        display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*")
+                                         if path.is_socket()), None), "mobile Wayland socket", session)
+        env["XDG_RUNTIME_DIR"], env["WAYLAND_DISPLAY"] = str(display.parent), display.name
+        state_dir = display.parent / "mainline-shell"
+        endpoint = wait_for(lambda: next(state_dir.glob("mobile-*.sock"), None), "mobile controller", session)
+        pid_file = state_dir / "shell.pid"
+
+        def renderer():
+            try:
+                return int(pid_file.read_text())
+            except (OSError, ValueError):
+                return None
+
+        def state():
+            return json.loads(subprocess.check_output([control, "state"], env=env, timeout=3))
+
+        def output():
+            return state()["outputs"][0]
+
+        def windows():
+            return state()["windows"]
+
+        def action(data):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+                sender.sendto(data, str(endpoint))
+
+        def screenshot(name, text=None):
+            path = result / (name + ".png")
+            subprocess.run(["grim", path], env=env, check=True, timeout=3)
+            if text is None:
+                return True
+            actual = subprocess.check_output(["tesseract", path, "stdout"],
+                                             env=dict(env, OMP_THREAD_LIMIT="1"),
+                                             stderr=subprocess.DEVNULL, text=True, timeout=10)
+            return text in actual
+
+        first_renderer = wait_for(renderer, "layer shell readiness", session)
+        modes = stage / "lib/mainline-shell/mainline-shell-output-modes"
+        head = output()
+        assert head["scale"] == 2, head
+        subprocess.run([modes, "--transform", head["name"], "90"], env=env, check=True, timeout=3)
+        head = wait_for(lambda: output() if output()["transform"] == "90" else None,
+                        "output rotation", session)
+        width, height = (head["rect"][size] for size in ("width", "height"))
+        assert (width, height) == (360, 640), head
+        wait_for(lambda: screenshot("home", "Favorites"), "Home frame", session)
+        wait_for(lambda: sensor_reads(axis, .3), "read-only IIO acquisition", session)
+
+        typed = work / "typed"
+        reader = ("import os,sys,tty; print('External client running', flush=True); "
+                  "tty.setraw(0); f=open(sys.argv[1],'wb',buffering=0); "
+                  "exec('while True: f.write(os.read(0,1))')")
+        foot = stack.enter_context(process(["foot", "-a", "org.mainline.MobileFixture", "-T", "Mobile fixture",
+                                             "python3", "-c", reader, typed], env, result / "foot.log"))
+        wait_for(typed.exists, "external PTY", session)
+        window = wait_for(lambda: next(iter(windows()), None), "external toplevel", session)
+        assert window["app"] == "org.mainline.MobileFixture" and window["maximized"], window
+        subprocess.run([control, "window", str(window["id"]), "fullscreen"], env=env, check=True, timeout=3)
+        wait_for(lambda: screenshot("external-fullscreen", "Apps Windows Panel"),
+                 "mobile edge above fullscreen", session)
+        time.sleep(1.7)
+        assert sensor_reads(axis, .8) == 0, "covered shell still sampled IIO"
+
+        pointer = VirtualPointer(work, env)
+        stack.callback(pointer.close)
+
+        def move(x, y):
+            pointer.send(f"move {x} {y} {width} {height}")
+
+        def click(x, y):
+            move(x, y)
+            pointer.send("press")
+            pointer.send("release")
+
+        def resume():
+            # Select Windows through the same bounded renderer signal as the
+            # mobile edge, then select the real window from the native list.
+            os.kill(renderer(), signal.SIGRTMIN + 1)
+            wait_for(lambda: screenshot("windows-resume", "Running applications"), "Windows list", session)
+            click(150, 125)
+            wait_for(lambda: screenshot("external-resumed", "External client running"),
+                     "window activation", session)
+            assert windows()[0]["id"] == window["id"] and windows()[0]["fullscreen"]
+
+        pages = ((45, "home", "Favorites"), (135, "apps", "Applications"),
+                 (225, "windows", "Running applications"), (315, "panel", "Notifications"))
+        for x, name, text in pages:
+            click(x, 610)
+            wait_for(lambda: screenshot(f"external-{name}", text), f"{name} from fullscreen", session)
+            resume()
+
+        move(98, 610)
+        pointer.send("press")
+        move(99, 580)
+        move(100, 520)
+        pointer.send("release")
+        wait_for(lambda: screenshot("external-swipe", "Applications"), "upward swipe from fullscreen", session)
+        wait_for(lambda: sensor_reads(axis, .3), "visible shell resumed IIO", session)
+        resume()
+
+        action(b"keyboard-toggle")
+        def keyboard_visible():
+            screenshot("keyboard")
+            with Image.open(result / "keyboard.png") as image:
+                # The known dark terminal remains behind the light keyboard.
+                x, y = image.width // 4, round(image.height * .76)
+                return min(image.getpixel((x, y))[:3]) > 120
+        wait_for(keyboard_visible, "system keyboard", session)
+        for x in (45, 80, 110):
+            click(x, 493)
+        data = wait_for(lambda: typed.read_bytes(), "phone OSK key in external PTY", session)
+        assert data.isalpha(), data
+        action(b"keyboard-toggle")
+
+        os.kill(first_renderer, signal.SIGTERM)
+        replacement = wait_for(lambda: renderer() if renderer() not in (first_renderer, None) else None,
+                               "replacement mobile renderer", session)
+        assert foot.poll() is None and windows()[0]["id"] == window["id"]
+        wait_for(lambda: screenshot("external-after-restart", "Apps Windows Panel"),
+                 "navigation after renderer restart", session)
+
+        action(b"logout")
+        assert session.wait(timeout=12) == 0
+        assert not display.parent.exists(), "nested mobile runtime remained after logout"
+        return {"geometry": [width, height], "scale": head["scale"], "output": head["name"],
+                "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
+                "pages": [name for _, name, _ in pages], "external_swipe": True, "external_osk": data.decode(),
+                "fullscreen_and_window_id_preserved": True,
+                "iio": {"visible": "reads", "covered": "paused", "returned": "reads"}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, required=True, help="staged prefix, e.g. /tmp/stage/usr")
+    parser.add_argument("--desktop-control", type=Path, required=True, help="companion compositor query client")
+    parser.add_argument("--results", type=Path, required=True)
+    args = parser.parse_args()
+    args.results.mkdir(parents=True, exist_ok=True)
+    receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve())
+    (args.results / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print(json.dumps(receipt))
+
+
+if __name__ == "__main__":
+    main()

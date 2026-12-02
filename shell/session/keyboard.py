@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Control the on-screen keyboard belonging to this Sway session."""
+"""Control the on-screen keyboard belonging to this session."""
 import json
 import os
 from pathlib import Path
@@ -25,7 +25,8 @@ def focused(node):
 
 
 class Keyboard:
-    def __init__(self, visibility_changed=None):
+    def __init__(self, visibility_changed=None, *, direct=False):
+        self.direct = direct
         self.process = None
         self.proxy = None
         self.owner = None
@@ -34,7 +35,7 @@ class Keyboard:
         self.visibility_changed = visibility_changed
         libdir = Path(os.environ.get('MAINLINE_SHELL_LIBDIR') or Path(__file__).parent)
         built_in = libdir / 'mainline-shell-keyboard'
-        force_builtin = os.environ.get('MAINLINE_SHELL_OSK') == 'builtin'
+        force_builtin = direct or os.environ.get('MAINLINE_SHELL_OSK') == 'builtin'
         self.fallback = None if force_builtin else shutil.which('wvkbd-mobintl')
         if not self.fallback and os.access(built_in, os.X_OK):
             self.fallback = str(built_in)
@@ -82,6 +83,10 @@ class Keyboard:
         self.shown = visible
         # The input method uses the compositor top layer. Make room for it on
         # a fullscreen app and restore that exact window when it goes away.
+        if self.direct:
+            if changed and self.visibility_changed:
+                self.visibility_changed()
+            return
         if visible and not self.fullscreen:
             tree = subprocess.run(['swaymsg', '-r', '-t', 'get_tree'], capture_output=True)
             if tree.returncode:

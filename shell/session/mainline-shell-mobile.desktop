@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Mainline Shell Mobile
+Name[uk]=Mainline Shell для телефону
+Comment=Mobile session on the Mainline Wayland compositor
+Exec=mainline-shell-mobile
+TryExec=mainline-shell-mobile

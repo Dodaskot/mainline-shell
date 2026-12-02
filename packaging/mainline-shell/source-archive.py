@@ -21,7 +21,7 @@ def selected(name: str) -> bool:
         return True
     if name.startswith('packaging/mainline-shell/'):
         return name.removeprefix('packaging/mainline-shell/') in {
-            'VERSION', 'README.md', 'THIRD_PARTY.md', 'stage.sh', 'source-archive.py',
+            'VERSION', 'README.md', 'THIRD_PARTY.md', 'stage.sh', 'stage-mobile.sh', 'source-archive.py',
             'build-package.sh', 'container-build.sh', 'repository.py', 'collect-release.py', 'targets.json', 'PKGBUILD.in', 'mainline-shell.spec',
             'channel/verify.yml', 'channel/consume.sh', 'channel/previous.py', 'channel/stage.sh',
             'aur/PKGBUILD', 'aur/.SRCINFO', 'aur-kit.py', 'debian/control', 'debian/rules',

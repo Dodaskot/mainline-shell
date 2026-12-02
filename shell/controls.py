@@ -15,6 +15,7 @@ from gi.repository import Gio, GLib
 from bluez import Bluetooth
 from common import ShellError
 from locker import lock
+from mobile_session import control_endpoint, direct_mobile, send_action
 from wireless import Wireless, ssid_label
 import orientation
 import monitor_light
@@ -125,8 +126,8 @@ class Controls:
 
     def power(self):
         compositor = os.environ.get("SWAYSOCK")
-        if (os.environ.get("MAINLINE_SHELL_SESSION") != "1" or not compositor
-                or not Path(compositor).is_socket()):
+        socket_path = control_endpoint() if direct_mobile() else Path(compositor) if compositor else None
+        if os.environ.get("MAINLINE_SHELL_SESSION") != "1" or not socket_path or not socket_path.is_socket():
             return None
         available = {"logout": True}
         if os.environ.get("MAINLINE_SHELL_NESTED") != "0":
@@ -153,7 +154,10 @@ class Controls:
         if not (self.power() or {}).get(action):
             raise ValueError("This session action is unavailable")
         if action == "logout":
-            subprocess.run(["swaymsg", "-q", "exit"], check=True, timeout=5)
+            if direct_mobile():
+                send_action(b"logout")
+            else:
+                subprocess.run(["swaymsg", "-q", "exit"], check=True, timeout=5)
         elif action == "switch":
             # Keep applications running behind the acquired compositor lock.
             lock()

@@ -79,11 +79,17 @@ Run from an existing **unprivileged Wayland session**. Do not pass `--device`,
 shell. These are recovery controls and are rejected by the desktop target.
 The root build target compiles the dedicated Wayland client and its session helpers.
 
-After installing a matching native package, `mainline-shell` opens the desktop
-preview. Select **Mainline Shell (Development)** at the login screen for the
-separate session. The Home handle remains reachable over fullscreen applications.
+After installing a matching native package, `mainline-shell` opens the windowed
+preview. Select **Mainline Shell Mobile** at login for the direct compositor
+session. The **Mainline Shell (Sway test session)** entry runs the Sway profile.
 On a wide display Home uses two columns and the launcher shows four entries
 per row. Settings, Files and the window overview also use two columns when space permits. On narrow displays they retain their portrait layouts.
+
+Build the Wayland client and compositor, then stage the direct mobile profile
+with `sh packaging/mainline-shell/stage-mobile.sh STAGING_ROOT PREFIX`.
+The native mobile launcher holds logind's `handle-power-key` inhibitor for
+the login. A short power-button release requests the session locker. A nested
+preview keeps its own Wayland and D-Bus sockets.
 
 On a system with a graphical login, choose your Linux account and desktop session at sign-in. **Settings → Power → Switch user** locks the current session and opens the greeter on supported seats, keeping applications running. [Login and touch keyboard setup](../docs/mainline-shell-login.uk.md)
 
@@ -91,7 +97,7 @@ On a system with a graphical login, choose your Linux account and desktop sessio
 
 The dedicated session owns notifications and DND, an on-screen keyboard,
 desktop portals and a compositor session lock. Auto-rotation uses SensorProxy
-and Sway for a single active internal panel. Enable it from Settings. Panel
+and output management for a single active internal panel. Enable it from Settings. Panel
 power-off, disabling rotation or ending the session releases the sensor.
 The user-session adapters query the Linux services and display available
 capabilities for the current hardware. On minimal installations, install
@@ -147,6 +153,12 @@ sh shell/preview/termux.sh start
 Open Termux:X11 to use the session. To end it from a second Termux tab, run
 `sh shell/preview/termux.sh stop`. The preview uses Android's screen lock.
 It reads Android's time zone when the session starts.
+With a direct mobile build staged inside the Debian guest, run
+`sh shell/preview/termux.sh start-direct /absolute/guest/prefix` from Termux.
+Run `sh shell/preview/termux.sh stop-direct` to end that session. The direct
+profile starts on the same Weston and Termux:X11 display bridge and uses
+the Android time zone, native EGL helper and gravity sensor when available.
+
 On the OnePlus 15, Settings rendered at 1272×2772 in the outer X11 window
 after the Android activity supplied its portrait dimensions. The phone runs
 the Linux programs locally in PRoot. Android provides the display and owns

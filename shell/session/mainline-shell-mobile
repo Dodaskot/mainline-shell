@@ -1,0 +1,79 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Dedicated mobile login, or a nested mobile preview under a parent display.
+set -eu
+case "${1-}:$#" in
+    :0|--headless-test:1) ;;
+    --help:1) echo "Usage: mainline-shell-mobile [--headless-test]"; exit 0 ;;
+    *) echo "Usage: mainline-shell-mobile [--headless-test]" >&2; exit 2 ;;
+esac
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Mainline Shell must run as your desktop user." >&2
+    exit 1
+fi
+libdir=${MAINLINE_SHELL_LIBDIR:-/usr/lib/mainline-shell}
+if [ ! -x "$libdir/mainline-compositor" ] || [ ! -x "$libdir/mobile-session-start" ]; then
+    echo "Install the Mainline compositor and mobile session to start this profile." >&2
+    exit 1
+fi
+export MAINLINE_SHELL_LIBDIR="$libdir" MAINLINE_SHELL_SESSION_PROFILE=mobile
+export XDG_CURRENT_DESKTOP=Mainline XDG_SESSION_DESKTOP=mainline-shell-mobile XDG_SESSION_TYPE=wayland
+unset MAINLINE_SHELL_DESKTOP MAINLINE_SHELL_DIRECT MAINLINE_SHELL_IDLE_PID MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK SWAYSOCK I3SOCK
+if [ "${1-}" = --headless-test ]; then
+    unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY
+    MAINLINE_SHELL_NESTED=1
+elif [ -n "${WAYLAND_DISPLAY-}${WAYLAND_SOCKET-}${DISPLAY-}" ]; then
+    MAINLINE_SHELL_NESTED=1
+elif [ "${MAINLINE_SHELL_ANDROID_PREVIEW:-0}" = 1 ]; then
+    echo "The Android preview requires a parent display." >&2
+    exit 2
+else
+    MAINLINE_SHELL_NESTED=0
+fi
+export MAINLINE_SHELL_NESTED
+set -- "$libdir/mainline-compositor" "$@" -- "$libdir/mobile-session-start"
+
+if [ "$MAINLINE_SHELL_NESTED" -eq 0 ]; then
+    # Hold the low-level inhibitor for the whole login. The compositor can
+    # handle a physical power key only after logind transfers that authority.
+    command -v systemd-inhibit >/dev/null 2>&1 || {
+        echo "The native mobile session needs systemd-inhibit to handle the power button." >&2
+        exit 1
+    }
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
+        set -- dbus-run-session -- "$@"
+    fi
+    exec systemd-inhibit --what=handle-power-key --mode=block --who="Mainline Shell" \
+        --why="Lock the mobile session on a short power-button press" \
+        env MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK=1 "$@"
+fi
+
+# Give this compositor and D-Bus-activated services their own runtime. The
+# nested backend still connects to its parent's original Wayland socket.
+outer_runtime=${XDG_RUNTIME_DIR:?A user runtime directory is required}
+case ${WAYLAND_DISPLAY-} in
+    /*) ;;
+    ?*) export WAYLAND_DISPLAY="$outer_runtime/$WAYLAND_DISPLAY" ;;
+esac
+unset AT_SPI_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS
+nested_runtime=$(mktemp -d "$outer_runtime/ml-mobile.XXXXXXXX")
+export XDG_RUNTIME_DIR="$nested_runtime" PIPEWIRE_RUNTIME_DIR="${PIPEWIRE_RUNTIME_DIR:-$outer_runtime}"
+export PULSE_RUNTIME_PATH="${PULSE_RUNTIME_PATH:-$outer_runtime/pulse}"
+cleanup_runtime() {
+    # Document portals can briefly hold a mount below the private runtime.
+    for delay in 1 1 1 1 0; do
+        find "$nested_runtime" -xdev -depth -delete 2>/dev/null && return
+        sleep "$delay"
+    done
+    echo "Mainline Shell: could not remove private runtime $nested_runtime" >&2
+}
+trap cleanup_runtime EXIT
+setsid --wait dbus-run-session -- "$@" &
+session_pid=$!
+stop_session() {
+    kill -TERM -"$session_pid" 2>/dev/null || :
+    wait "$session_pid" 2>/dev/null || :
+    exit 130
+}
+trap stop_session HUP INT TERM
+wait "$session_pid"

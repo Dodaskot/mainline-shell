@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Rotate the dedicated Sway session's internal display using SensorProxy."""
+"""Rotate the dedicated session's internal display using SensorProxy."""
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ import sys
 from gi.repository import Gio, GLib
 
 from common import atomic_json, private_directory
+from mobile_session import direct_mobile
 
 SERVICE = 'net.hadess.SensorProxy'
 PATH = '/net/hadess/SensorProxy'
@@ -58,12 +59,36 @@ def select_output(outputs, requested):
     return candidates[0] if len(candidates) == 1 else None
 
 
+def direct_outputs(line):
+    fields = line.rstrip(b'\n').decode('utf-8').split('\t')
+    return [{'name': name, 'active': True, 'transform': int(transform) * 90}
+            for name, transform in zip(fields[::2], fields[1::2])]
+
+
 class Orientation:
     def __init__(self):
         self.sensor = None
         self.claimed = False
         self.base = {}
         self.last = None
+        self.direct = direct_mobile()
+        libdir = Path(os.environ.get('MAINLINE_SHELL_LIBDIR', '/usr/lib/mainline-shell'))
+        self.output_helper = libdir / 'mainline-shell-output-modes'
+        self.outputs = []
+
+    def active_outputs(self):
+        if self.direct:
+            return self.outputs
+        result = subprocess.run(['swaymsg', '-rt', 'get_outputs'], check=True,
+                                capture_output=True, timeout=2, text=True)
+        return json.loads(result.stdout)
+
+    def set_transform(self, name, target):
+        if self.direct:
+            args = [self.output_helper, '--transform', name, str(target)]
+        else:
+            args = ['swaymsg', '-q', 'output', name, 'transform', str(target)]
+        subprocess.run(args, check=True, timeout=2)
 
     def claim(self, want):
         if self.claimed != want:
@@ -78,9 +103,7 @@ class Orientation:
                 present = self.sensor.get_cached_property('HasAccelerometer')
                 output = None
                 if present and present.unpack():
-                    result = subprocess.run(['swaymsg', '-rt', 'get_outputs'], check=True,
-                                            capture_output=True, timeout=2, text=True)
-                    output = select_output(json.loads(result.stdout), os.environ.get('MAINLINE_SHELL_ROTATION_OUTPUT'))
+                    output = select_output(self.active_outputs(), os.environ.get('MAINLINE_SHELL_ROTATION_OUTPUT'))
                 self.claim(bool(output) and enabled())
                 if output:
                     name = output['name']
@@ -94,8 +117,7 @@ class Orientation:
                         if reading in ANGLES:
                             target = (self.base[name] + ANGLES[reading]) % 360
                             if target != int(actual):
-                                subprocess.run(['swaymsg', '-q', 'output', name, 'transform', str(target)],
-                                               check=True, timeout=2)
+                                self.set_transform(name, target)
         except (GLib.Error, OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
             print('mainline-shell orientation:', error, file=sys.stderr)
         if state != self.last:
@@ -126,11 +148,18 @@ def main():
     watcher.connect('changed', config_changed)
     watch = Gio.bus_watch_name(Gio.BusType.SYSTEM, SERVICE, Gio.BusNameWatcherFlags.AUTO_START,
                                monitor.appeared, monitor.vanished)
-    events = subprocess.Popen(['swaymsg', '-mrt', 'subscribe', '["output","shutdown"]'], stdout=subprocess.PIPE, bufsize=0)
+    if monitor.direct:
+        command = [monitor.output_helper, '--watch']
+    else:
+        command = ['swaymsg', '-mrt', 'subscribe', '["output","shutdown"]']
+    events = subprocess.Popen(command, stdout=subprocess.PIPE, bufsize=0)
     def output_changed(_fd, condition):
-        if condition & (GLib.IO_HUP | GLib.IO_ERR) or not events.stdout.readline():
+        line = events.stdout.readline() if condition & GLib.IO_IN else b''
+        if not line:
             loop.quit()
             return False
+        if monitor.direct:
+            monitor.outputs = direct_outputs(line)
         monitor.update()
         return True
     GLib.io_add_watch(events.stdout.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, output_changed)

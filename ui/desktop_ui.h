@@ -607,7 +607,11 @@ static bool desktop_action(App*a,int id){
         qs_settle(a,(float)qs_compact_height(a));return true;
     }
     if(id==D_PANEL_KEYBOARD){
-        if(desktop_state.system_keyboard && desktop_spawn(a,"keyboard-toggle",NULL,NULL,NULL))qs_close(a);
+        if(desktop_state.system_keyboard && desktop_spawn(a,"keyboard-toggle",NULL,NULL,NULL)){
+            const char *profile=getenv("MAINLINE_SHELL_SESSION_PROFILE");
+            if(profile&&!strcmp(profile,"mobile")&&wayland_window_count()>0)desktop_state.hide_after=true;
+            qs_close(a);
+        }
         return true;
     }
     if(id==D_SETTINGS||id==A_TOOLS||id==A_QS_GEAR){desktop_settings_open(a);return true;}

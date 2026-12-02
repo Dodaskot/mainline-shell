@@ -15,17 +15,24 @@ class NavigationTouchTest(unittest.TestCase):
         self.navigation = Mock()
         self.touch = HandleTouch(self.navigation)
 
-    def send(self, kind, contact, x=64, y=20):
+    def send(self, kind, contact, x=64, y=20, page="home"):
         event = Mock(type=kind, x=x, y=y)
         event.get_event_sequence.return_value = contact
-        self.touch.event(None, event)
+        self.touch.event(None, event, page)
 
     def test_tap_navigates_only_on_release(self):
         self.send(Gdk.EventType.TOUCH_BEGIN, 1)
-        self.navigation.go_home.assert_not_called()
+        self.navigation.go_page.assert_not_called()
         self.send(Gdk.EventType.TOUCH_END, 1, 66, 21)
-        self.navigation.go_home.assert_called_once_with()
+        self.navigation.go_page.assert_called_once_with("home")
         self.navigation.swipe.assert_not_called()
+
+    def test_tap_selects_each_mobile_page(self):
+        for index, page in enumerate(("home", "launcher", "windows", "panel")):
+            with self.subTest(page=page):
+                self.send(Gdk.EventType.TOUCH_BEGIN, index, page=page)
+                self.send(Gdk.EventType.TOUCH_END, index, page=page)
+                self.navigation.go_page.assert_called_with(page)
 
     def test_cancel_during_swipe(self):
         self.send(Gdk.EventType.TOUCH_BEGIN, 1)

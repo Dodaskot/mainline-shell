@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Mainline Shell (Development)
-Name[uk]=Mainline Shell (розробка)
+Name=Mainline Shell (Sway test session)
+Name[uk]=Mainline Shell (тестовий сеанс Sway)
 Comment=Mobile shell development session using Sway
 Exec=mainline-shell-session
 TryExec=mainline-shell-session

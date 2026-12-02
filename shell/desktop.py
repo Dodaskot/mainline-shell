@@ -20,6 +20,7 @@ import unicodedata
 
 from locker import android_owns_lock, lock
 from common import ShellError, atomic_json, require, result_error, runtime_directory
+from mobile_session import control_endpoint, direct_mobile, send_action
 
 
 def gio():
@@ -51,14 +52,20 @@ def search_text(text):
 
 def session_capabilities():
     sway = os.environ.get("SWAYSOCK")
-    dedicated = os.environ.get("MAINLINE_SHELL_SESSION") == "1" and bool(sway and Path(sway).is_socket())
+    mobile = direct_mobile()
+    dedicated = os.environ.get("MAINLINE_SHELL_SESSION") == "1" and (mobile or bool(sway and Path(sway).is_socket()))
     notices = os.environ.get("MAINLINE_SHELL_NOTIFICATIONS_SOCKET")
     bundled = Path(os.environ.get("MAINLINE_SHELL_LIBDIR") or "/usr/lib/mainline-shell") / "mainline-shell-keyboard"
+    keyboard = os.access(bundled, os.X_OK)
+    if mobile:
+        control = control_endpoint()
+        keyboard = keyboard and control is not None and control.is_socket()
+    else:
+        keyboard = keyboard or bool(shutil.which("squeekboard") or shutil.which("wvkbd-mobintl"))
     return {"applications": True, "user_files": True, "user_terminal": True,
             "external_locker": not android_owns_lock() and bool(shutil.which("swaylock") or shutil.which("gtklock")),
             "notification_server": dedicated and bool(notices and Path(notices).is_socket()),
-            "system_keyboard": dedicated and (os.access(bundled, os.X_OK) or
-                                 bool(shutil.which("squeekboard") or shutil.which("wvkbd-mobintl")))}
+            "system_keyboard": dedicated and keyboard}
 
 
 def catalog(query="", page=0, limit=512, icons=False):
@@ -212,7 +219,10 @@ def main(argv=None):
         elif args.operation == "open-file": value = open_file(args.volume_id, args.expected_token, args.path)
         elif args.operation == "keyboard-toggle":
             require(session_capabilities()["system_keyboard"], "UNAVAILABLE", "System keyboard unavailable")
-            subprocess.run(["swaymsg", "-q", "-t", "send_tick", "mainline-keyboard"], timeout=4, check=True)
+            if direct_mobile():
+                send_action(b"keyboard-toggle")
+            else:
+                subprocess.run(["swaymsg", "-q", "-t", "send_tick", "mainline-keyboard"], timeout=4, check=True)
             value = {"ok": True, "mode": "desktop", "operation": "keyboard-toggle"}
         else: value = lock()
     except (ShellError, OSError, subprocess.SubprocessError) as error:

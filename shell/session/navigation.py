@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Shell navigation on external Sway workspaces, including fullscreen windows."""
+"""Mobile Shell navigation above external Wayland applications."""
 import json
 import locale
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 
@@ -73,22 +74,42 @@ class HandleTouch:
 
 
 class Navigation:
-    def __init__(self, shell_pid):
-        self.keyboard = Keyboard(visibility_changed=self.update_bars)
+    def __init__(self, shell_pid, *, direct=False):
+        self.direct = direct
+        self.keyboard = Keyboard(visibility_changed=self.update_bars, direct=direct)
         self.shell_pid = shell_pid
         self.shell_fd = os.pidfd_open(shell_pid)
         self.ready_file = Path(os.environ["XDG_RUNTIME_DIR"]) / "mainline-shell/shell.pid"
         self.display = Gdk.Display.get_default()
         self.windows = {}
-        self.subscription = Gio.Subprocess.new(
-            ["swaymsg", "-m", "-r", "-t", "subscribe", '["workspace","output","tick"]'],
-            Gio.SubprocessFlags.STDOUT_PIPE,
-        )
-        self.events = Gio.DataInputStream.new(self.subscription.get_stdout_pipe())
+        if direct:
+            self.supervisor_fd = os.pidfd_open(os.getppid())
+            self.control_path = Path(os.environ["MAINLINE_SHELL_MOBILE_CONTROL"])
+            self.control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            self.control.bind(str(self.control_path))
+            self.control_source = GLib.io_add_watch(self.control.fileno(), GLib.PRIORITY_DEFAULT,
+                                                    GLib.IO_IN, self.control_event)
+        else:
+            self.subscription = Gio.Subprocess.new(
+                ["swaymsg", "-m", "-r", "-t", "subscribe", '["workspace","output","tick"]'],
+                Gio.SubprocessFlags.STDOUT_PIPE,
+            )
+            self.events = Gio.DataInputStream.new(self.subscription.get_stdout_pipe())
+            self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
         self.display.connect("monitor-added", lambda *_: self.refresh())
         self.display.connect("monitor-removed", lambda *_: self.refresh())
-        self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
         self.refresh()
+
+    def control_event(self, _fd, _condition):
+        message = self.control.recv(64)
+        if message == b"keyboard-toggle":
+            self.keyboard.set_visible(not self.keyboard.shown)
+        elif message == b"logout":
+            try:
+                signal.pidfd_send_signal(self.supervisor_fd, signal.SIGTERM)
+            except ProcessLookupError:
+                Gtk.main_quit()
+        return True
 
     def select_page(self, page="home"):
         # The renderer publishes its pid after installing the page handlers. The pidfd
@@ -100,6 +121,11 @@ class Navigation:
             pass
 
     def go_page(self, page):
+        if self.direct:
+            if self.keyboard.shown:
+                self.keyboard.set_visible(False)
+            self.select_page(page)
+            return
         result = subprocess.run(["swaymsg", "-q", 'workspace "1: Home"'], check=False)
         if result.returncode == 0:
             # Sway delivers the focus event before this request. The page named
@@ -129,8 +155,14 @@ class Navigation:
         window.set_name("mainline-edge")
         window.set_title("Mainline Shell navigation")
         GtkLayerShell.init_for_window(window)
-        GtkLayerShell.set_namespace(window, "mainline-navigation")
-        GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+        if self.direct:
+            # The promoted shell overlay covers this bar. The compositor
+            # keeps the top layer visible over fullscreen mobile clients.
+            GtkLayerShell.set_namespace(window, "mainline-mobile-navigation")
+            GtkLayerShell.set_layer(window, GtkLayerShell.Layer.TOP)
+        else:
+            GtkLayerShell.set_namespace(window, "mainline-navigation")
+            GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_monitor(window, monitor)
         for edge in (GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
             GtkLayerShell.set_anchor(window, edge, True)
@@ -232,12 +264,14 @@ class Navigation:
         return False
 
     def refresh(self):
-        info = subprocess.run(["swaymsg", "-r", "-t", "get_outputs"],
-                              capture_output=True, check=False)
-        if info.returncode:
-            return
-        outputs = {(out["rect"]["x"], out["rect"]["y"]): out.get("current_workspace")
-                   for out in json.loads(info.stdout) if out["active"]}
+        outputs = {}
+        if not self.direct:
+            info = subprocess.run(["swaymsg", "-r", "-t", "get_outputs"],
+                                  capture_output=True, check=False)
+            if info.returncode:
+                return
+            outputs = {(out["rect"]["x"], out["rect"]["y"]): out.get("current_workspace")
+                       for out in json.loads(info.stdout) if out["active"]}
         monitors = {self.display.get_monitor(i) for i in range(self.display.get_n_monitors())}
         for removed in self.windows.keys() - monitors:
             self.windows.pop(removed).destroy()
@@ -275,15 +309,22 @@ class Navigation:
 
     def close(self):
         self.keyboard.close()
-        self.subscription.force_exit()
-        self.subscription.wait(None)
+        if self.direct:
+            GLib.source_remove(self.control_source)
+            self.control.close()
+            self.control_path.unlink(missing_ok=True)
+            os.close(self.supervisor_fd)
+        else:
+            self.subscription.force_exit()
+            self.subscription.wait(None)
         os.close(self.shell_fd)
 
 
 if __name__ == "__main__":
     if not GtkLayerShell.is_supported():
         sys.exit("Mainline Shell navigation requires the compositor layer-shell protocol.")
-    navigation = Navigation(int(sys.argv[1]))
+    direct = sys.argv[1] == "--mobile"
+    navigation = Navigation(int(sys.argv[2 if direct else 1]), direct=direct)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, Gtk.main_quit)
     try:
         Gtk.main()

@@ -100,7 +100,17 @@ guest-setup)
     id preview >/dev/null 2>&1 || useradd -m -s /bin/bash preview
     dpkg-query -W mainline-shell
     ;;
-start)
+start|start-direct)
+    if [ "$1" = start-direct ]; then
+        prefix=${2:-/usr}
+        case "$prefix" in /*) ;; *) echo "Use an absolute guest install prefix." >&2; exit 2 ;; esac
+        proot-distro login "$guest" --user preview -- sh -ec '
+            test -x "$1/bin/mainline-shell-mobile" && test -x "$1/lib/mainline-shell/mainline-compositor"
+        ' sh "$prefix" || {
+                echo "Install the direct mobile session and compositor in the guest first." >&2
+                exit 1
+            }
+    fi
     command -v termux-x11 >/dev/null || { echo "Run setup in Termux first." >&2; exit 1; }
     state="$HOME/.local/state/mainline-shell-preview"
     install -d -m700 "$state"
@@ -122,11 +132,21 @@ start)
     done
     am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null
     timezone=$(/system/bin/getprop persist.sys.timezone 2>/dev/null || :)
+    if [ "$1" = start-direct ]; then
+        # Feed the direct launcher into the guest without replacing the
+        # installed preview script used by the signed release.
+        proot-distro login "$guest" --user preview --shared-tmp -- env DISPLAY="$display" \
+            MAINLINE_SHELL_ANDROID_TIMEZONE="$timezone" sh -s -- guest-start-direct "$prefix" < "$0"
+        exit $?
+    fi
     proot-distro login "$guest" --user preview --shared-tmp -- env DISPLAY="$display" \
         MAINLINE_SHELL_ANDROID_TIMEZONE="$timezone" /usr/local/bin/mainline-android-preview guest-start
     ;;
 stop)
     exec proot-distro login "$guest" --user preview --shared-tmp -- /usr/local/bin/mainline-android-preview guest-stop
+    ;;
+stop-direct)
+    exec proot-distro login "$guest" --user preview --shared-tmp -- sh -s -- guest-stop-direct < "$0"
     ;;
 guest-stop)
     record="$HOME/.cache/mainline-android-preview/runtime"
@@ -138,7 +158,24 @@ guest-stop)
         swaymsg -s "$ipc" -q exit || [ ! -S "$ipc" ]
     done
     ;;
-guest-start)
+guest-stop-direct)
+    record="$HOME/.cache/mainline-android-preview/runtime-direct"
+    [ -r "$record" ] || exit 0
+    IFS= read -r run < "$record"
+    case "$run" in /tmp/ms-wayland.*) ;; *) exit 1 ;; esac
+    for endpoint in "$run"/ml-mobile.*/mainline-shell/mobile-*.sock; do
+        [ -S "$endpoint" ] || continue
+        python3 - "$endpoint" <<'PY'
+import socket
+import sys
+
+with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control:
+    control.settimeout(1)
+    control.sendto(b"logout", sys.argv[1])
+PY
+    done
+    ;;
+guest-start|guest-start-direct)
     [ "$(id -u)" != 0 ] || { echo "Start as the Debian preview user." >&2; exit 1; }
     : "${DISPLAY:?The Android X11 display is required}"
     timezone=${MAINLINE_SHELL_ANDROID_TIMEZONE-}
@@ -155,8 +192,10 @@ guest-start)
     unset WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK
     state="$HOME/.cache/mainline-android-preview"
     install -d -m700 "$state"
-    printf '%s\n' "$XDG_RUNTIME_DIR" > "$state/runtime"
-    trap 'rm -f -- "$state/runtime"; rm -rf --one-file-system -- "$XDG_RUNTIME_DIR"' EXIT
+    record="$state/runtime"
+    if [ "$1" = guest-start-direct ]; then record="$state/runtime-direct"; fi
+    printf '%s\n' "$XDG_RUNTIME_DIR" > "$record"
+    trap 'rm -f -- "$record"; rm -rf --one-file-system -- "$XDG_RUNTIME_DIR"' EXIT
     # The X server reports 1280x1024 until the Android activity attaches.
     n=0
     while [ "$n" -lt 24 ] && xdpyinfo | grep -q 'dimensions: *1280x1024 pixels'; do
@@ -164,26 +203,37 @@ guest-start)
     done
     dimensions=$(xdpyinfo | awk '/dimensions:/ {print $2; exit}')
     width=${dimensions%x*}; height=${dimensions#*x}
-    base_config=${MAINLINE_SHELL_SESSION_CONFIG:-/usr/share/mainline-shell/sway.conf}
-    MAINLINE_SHELL_SESSION_CONFIG="$XDG_RUNTIME_DIR/sway.conf"
-    export MAINLINE_SHELL_SESSION_CONFIG
     scale=$(awk -v w="$width" -v h="$height" 'BEGIN {s=int((w<h?w:h)/480); print (s>1?s:1)}')
-    if [ -x /usr/local/lib/mainline-android-preview/session-start ]; then
-        export MAINLINE_SHELL_LIBDIR=/usr/lib/mainline-shell
-        sed 's@^exec /usr/lib/mainline-shell/session-start$@exec /usr/local/lib/mainline-android-preview/session-start@' "$base_config" > "$MAINLINE_SHELL_SESSION_CONFIG"
+    if [ "$1" = guest-start-direct ]; then
+        prefix=${2:-/usr}
+        [ "$scale" -le 4 ] || scale=4
+        export MAINLINE_SHELL_LIBDIR="$prefix/lib/mainline-shell" MAINLINE_SHELL_MOBILE_SCALE="$scale"
+        export MAINLINE_SHELL_MOBILE_PARENT_SIZE="${width}x${height}"
     else
-        cat "$base_config" > "$MAINLINE_SHELL_SESSION_CONFIG"
+        base_config=${MAINLINE_SHELL_SESSION_CONFIG:-/usr/share/mainline-shell/sway.conf}
+        MAINLINE_SHELL_SESSION_CONFIG="$XDG_RUNTIME_DIR/sway.conf"
+        export MAINLINE_SHELL_SESSION_CONFIG
+        if [ -x /usr/local/lib/mainline-android-preview/session-start ]; then
+            export MAINLINE_SHELL_LIBDIR=/usr/lib/mainline-shell
+            sed 's@^exec /usr/lib/mainline-shell/session-start$@exec /usr/local/lib/mainline-android-preview/session-start@' "$base_config" > "$MAINLINE_SHELL_SESSION_CONFIG"
+        else
+            cat "$base_config" > "$MAINLINE_SHELL_SESSION_CONFIG"
+        fi
+        printf '\noutput * mode %sx%s scale %s\n' "$width" "$height" "$scale" >> "$MAINLINE_SHELL_SESSION_CONFIG"
     fi
-    printf '\noutput * mode %sx%s scale %s\n' "$width" "$height" "$scale" >> "$MAINLINE_SHELL_SESSION_CONFIG"
     parent_socket=mainline-android-parent
     weston --socket="$parent_socket" --no-config --backend=x11 --renderer=pixman --shell=kiosk-shell.so --width="$width" --height="$height" --idle-time=0 & parent_pid=$!
-    trap 'kill "$parent_pid" 2>/dev/null || :; wait "$parent_pid" 2>/dev/null || :; rm -f -- "$state/runtime"; rm -rf --one-file-system -- "$XDG_RUNTIME_DIR"' EXIT
+    trap 'kill "$parent_pid" 2>/dev/null || :; wait "$parent_pid" 2>/dev/null || :; rm -f -- "$record"; rm -rf --one-file-system -- "$XDG_RUNTIME_DIR"' EXIT
     n=0
     until [ -S "$XDG_RUNTIME_DIR/$parent_socket" ]; do
         kill -0 "$parent_pid" 2>/dev/null && [ "$n" -lt 100 ] || exit 1
         sleep .1; n=$((n+1))
     done
-    WAYLAND_DISPLAY="$parent_socket" mainline-shell-session
+    if [ "$1" = guest-start-direct ]; then
+        WAYLAND_DISPLAY="$parent_socket" "$prefix/bin/mainline-shell-mobile"
+    else
+        WAYLAND_DISPLAY="$parent_socket" mainline-shell-session
+    fi
     ;;
-*) echo "Usage: sh termux.sh setup | setup-gravity | start | stop" >&2; exit 2 ;;
+*) echo "Usage: sh termux.sh setup | setup-gravity | start | stop | start-direct [PREFIX] | stop-direct" >&2; exit 2 ;;
 esac

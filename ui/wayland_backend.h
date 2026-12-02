@@ -28,7 +28,7 @@ typedef struct {
 typedef struct {
     struct zwlr_foreign_toplevel_handle_v1 *handle;
     char title[256],app_id[192];
-    bool active;uint32_t id;
+    bool active,minimized;uint32_t id;
 } ShellWlWindow;
 typedef struct {
     struct wl_output *handle;
@@ -77,6 +77,7 @@ typedef struct {
     uint64_t repeat_at;
     double pointer_x,pointer_y,axis;
     bool configured,ready,closed,pointer_inside,pointer_pressed,overlay;
+    bool mobile,mobile_apps,mobile_activated;
     unsigned submitted,released,callbacks;
     char pid_path[PATH_LEN];
     int pid_fd;
@@ -86,6 +87,13 @@ static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps, shel
 
 static bool shell_wl_is_ours(const ShellWlWindow *w){
     return !strcmp(w->app_id,"org.dodaskot.MainlineShell");
+}
+static bool shell_wl_visible_apps(void){
+    for(int n=0;n<MS_WL_WINDOWS;n++){
+        const ShellWlWindow*w=&shell_wl.windows[n];
+        if(w->handle&&!w->minimized&&!shell_wl_is_ours(w))return true;
+    }
+    return false;
 }
 static ShellWlWindow *shell_wl_window(int index){
     if(index<0)return NULL;
@@ -123,13 +131,15 @@ static void shell_wl_layer_keyboard(bool overlay){
         (shell_wl.layer_version>=4?ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND:ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     zwlr_layer_surface_v1_set_keyboard_interactivity(shell_wl.layer_surface,mode);
 }
-static void wayland_home_hide(void){
+static void shell_wl_set_overlay(bool overlay){
     ShellWayland*w=&shell_wl;
-    if(!w->layer_surface||!w->overlay||w->layer_version<2)return;
-    w->overlay=false;
-    zwlr_layer_surface_v1_set_layer(w->layer_surface,ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
-    shell_wl_layer_keyboard(false);wl_surface_commit(w->surface);wl_display_flush(w->display);
+    if(!w->layer_surface||w->overlay==overlay||w->layer_version<2)return;
+    w->overlay=overlay;
+    zwlr_layer_surface_v1_set_layer(w->layer_surface,overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+                                   ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
+    shell_wl_layer_keyboard(overlay);wl_surface_commit(w->surface);wl_display_flush(w->display);
 }
+static void wayland_home_hide(void){shell_wl_set_overlay(false);}
 static bool wayland_window_activate(int index){
     ShellWlWindow*w=shell_wl_window(index);if(!w||!shell_wl.seat)return false;
     wayland_home_hide();
@@ -156,8 +166,13 @@ static void shell_wl_window_output(void*data,struct zwlr_foreign_toplevel_handle
     (void)data;(void)handle;(void)output;
 }
 static void shell_wl_window_state(void*data,struct zwlr_foreign_toplevel_handle_v1*handle,struct wl_array*states){
-    (void)handle;ShellWlWindow*w=data;w->active=false;uint32_t*state;
-    wl_array_for_each(state,states)if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED)w->active=true;
+    (void)handle;ShellWlWindow*w=data;bool was_active=w->active;uint32_t*state;
+    w->active=false;w->minimized=false;
+    wl_array_for_each(state,states){
+        if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED)w->active=true;
+        if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)w->minimized=true;
+    }
+    if(shell_wl.mobile&&w->active&&!was_active&&!shell_wl_is_ours(w))shell_wl.mobile_activated=true;
     shell_wl_windows_changed(false);
 }
 static void shell_wl_window_done(void*data,struct zwlr_foreign_toplevel_handle_v1*handle){(void)data;(void)handle;shell_wl_windows_changed(false);}
@@ -764,6 +779,8 @@ static unsigned desktop_window_index(const char *name){
 static bool shell_wl_open(App*a,bool layer){
     ShellWayland*w=&shell_wl;w->app=a;w->width=540;w->height=1200;w->scale=1;w->repeat_rate=25;w->repeat_delay=500;w->touch_id=-1;w->pid_fd=-1;
     const char*profile=getenv("MAINLINE_SHELL_PROFILE");shell_profile.enabled=profile&&!strcmp(profile,"1");
+    const char*session=getenv("MAINLINE_SHELL_SESSION_PROFILE"),*direct=getenv("MAINLINE_SHELL_DIRECT");
+    w->mobile=layer&&session&&!strcmp(session,"mobile")&&direct&&!strcmp(direct,"1");
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
     unsigned page=desktop_window_index(desktop_window_page);
     if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
@@ -779,11 +796,14 @@ static bool shell_wl_open(App*a,bool layer){
     w->surface=wl_compositor_create_surface(w->compositor);if(!w->surface)return false;
     wl_surface_add_listener(w->surface,&shell_wl_surface_listener,w);
     if(layer&&w->layer_shell){
-        w->layer_surface=zwlr_layer_shell_v1_get_layer_surface(w->layer_shell,w->surface,NULL,ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,"mainline-shell");
+        w->mobile_apps=w->mobile&&shell_wl_visible_apps();
+        w->overlay=w->mobile&&!w->mobile_apps;
+        w->layer_surface=zwlr_layer_shell_v1_get_layer_surface(w->layer_shell,w->surface,NULL,
+            w->overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,"mainline-shell");
         zwlr_layer_surface_v1_add_listener(w->layer_surface,&shell_wl_layer_listener,w);
         zwlr_layer_surface_v1_set_anchor(w->layer_surface,ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP|ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT|ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
         zwlr_layer_surface_v1_set_size(w->layer_surface,0,0);
-        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,0);shell_wl_layer_keyboard(false);
+        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,0);shell_wl_layer_keyboard(w->overlay);
     }else{
         if(layer)fprintf(stderr,"mainline-shell: layer-shell unavailable; using an xdg-shell preview window\n");
         if(!w->wm)return false;
@@ -970,25 +990,31 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         a->now=milliseconds();
         for(int events=0;events<16&&g_main_context_iteration(NULL,FALSE);events++){}
         if(smoke_frames&&a->now-began>20000u){fprintf(stderr,"mainline-shell: smoke timeout, submitted=%u callbacks=%u\n",w->submitted,w->callbacks);rc=1;break;}
+        if(w->mobile){
+            bool apps=shell_wl_visible_apps();
+            if(w->mobile_activated&&apps)wayland_home_hide();
+            if(w->mobile_apps&&!apps&&!w->overlay){
+                shell_wl_set_overlay(true);
+                desktop_show(a,0);
+            }
+            w->mobile_apps=apps;w->mobile_activated=false;
+        }
         if(shell_wl_home){
-            shell_wl_home=0;wayland_home_hide();tap_action(a,A_NAV_HOME);a->dirty=true;
+            shell_wl_home=0;shell_wl_set_overlay(w->mobile);tap_action(a,A_NAV_HOME);a->dirty=true;
         }
         if(shell_wl_apps){
-            shell_wl_apps=0;wayland_home_hide();desktop_show(a,1);
+            shell_wl_apps=0;shell_wl_set_overlay(w->mobile);desktop_show(a,1);
         }
         if(shell_wl_windows){
-            shell_wl_windows=0;wayland_home_hide();desktop_show(a,2);
+            shell_wl_windows=0;shell_wl_set_overlay(w->mobile);desktop_show(a,2);
         }
         if(shell_wl_panel){
-            shell_wl_panel=0;wayland_home_hide();desktop_show(a,0);render(a);qs_open(a,true);
+            shell_wl_panel=0;shell_wl_set_overlay(w->mobile);desktop_show(a,0);render(a);qs_open(a,true);
         }
         if(shell_wl_caption){shell_wl_caption=0;desktop_caption_maximized=!desktop_caption_maximized;a->dirty=true;}
         if(shell_wl_toggle){
             shell_wl_toggle=0;
-            if(w->layer_surface&&w->layer_version>=2){
-                w->overlay=!w->overlay;zwlr_layer_surface_v1_set_layer(w->layer_surface,w->overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
-                shell_wl_layer_keyboard(w->overlay);wl_surface_commit(w->surface);
-            }
+            shell_wl_set_overlay((w->mobile&&!w->mobile_apps)||!w->overlay);
             tap_action(a,A_NAV_HOME);a->dirty=true;
         }
         web_poll(a);web_tick(a);
