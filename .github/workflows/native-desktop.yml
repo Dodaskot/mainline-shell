@@ -67,6 +67,7 @@ jobs:
           /usr/bin/python -B shell/tests/test_desktop_quick_details.py \
             --compositor-dir "$lib" --artifacts "$out/quick-details"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
+          /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
           version=$(cat packaging/mainline-shell/VERSION)
           (cd "$out" && sha256sum "mainline-shell-desktop-$version"-*.pkg.tar.zst > package.sha256)
           RUN
@@ -85,4 +86,5 @@ jobs:
             ${{ runner.temp }}/native-arch/window-overview/
             ${{ runner.temp }}/native-arch/quick-details/
             ${{ runner.temp }}/native-arch/files/
+            ${{ runner.temp }}/native-arch/files-shortcuts/
           if-no-files-found: warn

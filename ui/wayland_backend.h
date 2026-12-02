@@ -582,12 +582,13 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
     bool editing=a->screen==TERMINAL||a->screen==FILE_EDIT||a->screen==FILE_PROMPT||
                  (a->screen==WEB_BROWSER&&a->web_mode)||(a->kb_drawn&&!desktop_apps_visible(a));
-    if(desktop_files_window()&&a->screen==FILE_BROWSER&&!a->qs.visible){
-        if(symbol==XKB_KEY_Left&&(a->hw_mods&HW_ALT)&&!(a->hw_mods&HW_CTRL)){
-            if(pressed)tap_action(a,A_BACK);
+    if(desktop_files_window()&&a->screen==FILE_BROWSER&&!editing&&!a->qs.visible&&
+       (!w->keys||xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_LOGO,XKB_STATE_MODS_EFFECTIVE)<=0)){
+        if((key==KEY_LEFT||key==KEY_RIGHT)&&a->hw_mods==HW_ALT){
+            if(pressed)desktop_file_history_go(a,key==KEY_LEFT?-1:1);
             return;
         }
-        if(symbol==XKB_KEY_Menu||(symbol==XKB_KEY_F10&&(a->hw_mods&HW_SHIFT))){
+        if((symbol==XKB_KEY_Menu&&!a->hw_mods)||(symbol==XKB_KEY_F10&&a->hw_mods==HW_SHIFT)){
             if(pressed)desktop_file_keyboard_context(a);
             return;
         }

@@ -15,8 +15,12 @@ typedef struct {
 static struct {
     enum FileMenu menu;
     FileEntry entry;
+    bool menu_focus_pending;
+    int menu_return_action,refocus_action;
     DesktopFolder folders[16];
     unsigned next_folder;
+    char history[32][PATH_LEN];
+    unsigned history_count,history_current;
     FileRequest clipboard;
     char last_volume[128], last_token[256], last_path[PATH_LEN], last_label[160];
 } desktop_files;
@@ -152,6 +156,17 @@ static bool desktop_file_folder(App *a,const char *path){
     FileRequest q=desktop_file_request(a,path);
     stop_inertia(a,"folder-change");
     return start_files_request(a,&q);
+}
+
+static void desktop_file_history_go(App *a,int direction){
+    if(!ui_free(a)||a->fs_select||desktop_files.menu!=FILE_MENU_NONE)return;
+    int target=(int)desktop_files.history_current+direction;
+    if(target<0||(unsigned)target>=desktop_files.history_count)return;
+    desktop_file_remember(a);
+    FileRequest q=desktop_file_request(a,desktop_files.history[target]);
+    q.history_target=(unsigned)target+1;
+    stop_inertia(a,"folder-history");
+    (void)start_files_request(a,&q);
 }
 
 static const struct {
@@ -327,10 +342,16 @@ static bool desktop_file_preview_key(App *a,uint32_t key,bool pressed){
 }
 
 static void desktop_file_keyboard_context(App *a){
-    int focused=a->focus>=0&&a->focus<a->button_count?
-        desktop_file_row_index(a->buttons[a->focus].action,D_FILE_PREVIEW_ROW,a->file_count):-1;
+    if(desktop_files.menu!=FILE_MENU_NONE)return;
+    int action=a->focus>=0&&a->focus<a->button_count?a->buttons[a->focus].action:0;
+    int focused=desktop_file_row_index(action,D_FILE_PREVIEW_ROW,a->file_count);
+    if(focused<0)focused=desktop_file_row_index(action,D_FILE_CONTEXT,a->file_count);
     int entry=focused>=0?focused:desktop_file_preview_index(a);
     tap_action(a,entry>=0?D_FILE_CONTEXT+entry:D_FILE_OPTIONS);
+    if(desktop_files.menu!=FILE_MENU_NONE){
+        desktop_files.menu_focus_pending=true;
+        desktop_files.menu_return_action=action?action:entry>=0?D_FILE_PREVIEW_ROW+entry:0;
+    }
 }
 
 static void desktop_file_sidebar(App *a){
@@ -396,6 +417,24 @@ static const char *desktop_file_resume_name(void){
     return desktop_files.last_path[0]?desktop_files.last_label:NULL;
 }
 
+static void desktop_file_history_update(const App *a,const FileVolume *volume,unsigned target){
+    unsigned count=desktop_files.history_count,current=desktop_files.history_current;
+    if(strcmp(desktop_files.last_volume,volume->id)||strcmp(desktop_files.last_token,volume->token))count=0;
+    if(target&&target<=count&&!strcmp(desktop_files.history[target-1],a->fs_path)){
+        desktop_files.history_current=target-1;
+        return;
+    }
+    if(count&&!strcmp(desktop_files.history[current],a->fs_path))return;
+    count=count?current+1:0;
+    if(count==G_N_ELEMENTS(desktop_files.history)){
+        memmove(desktop_files.history,desktop_files.history+1,(count-1)*sizeof(desktop_files.history[0]));
+        count--;
+    }
+    copy(desktop_files.history[count],sizeof(desktop_files.history[0]),a->fs_path);
+    desktop_files.history_current=count;
+    desktop_files.history_count=count+1;
+}
+
 static void desktop_file_list_ready(App *a){
     const FileRequest *q=&a->fs_request;
     if(q->folder_change){
@@ -410,6 +449,7 @@ static void desktop_file_list_ready(App *a){
     }
     FileVolume *volume=current_volume(a);
     if(!volume)return;
+    if(desktop_files_window())desktop_file_history_update(a,volume,q->history_target);
     copy(desktop_files.last_volume,sizeof(desktop_files.last_volume),volume->id);
     copy(desktop_files.last_token,sizeof(desktop_files.last_token),volume->token);
     copy(desktop_files.last_path,sizeof(desktop_files.last_path),a->fs_path);
@@ -420,6 +460,8 @@ static void desktop_file_list_ready(App *a){
 
 static void desktop_file_hide(App *a){
     desktop_files.menu=FILE_MENU_NONE;
+    desktop_files.menu_focus_pending=false;
+    desktop_files.menu_return_action=desktop_files.refocus_action=0;
     desktop_file_preview_clear();
     if(a->screen==FILE_BROWSER&&!a->job.pid)desktop_file_remember(a);
     if(a->job.pid&&a->job.kind==J_FS_INVENTORY&&a->fs_request.folder_change)a->job_orphan=true;
@@ -770,6 +812,11 @@ static void desktop_file_browser(App *a){
     if(sidebar)desktop_file_sidebar(a);
     if(desktop_file_preview_visible(a))desktop_file_preview_draw(a);
     if(desktop_files.menu!=FILE_MENU_NONE)desktop_file_menu(a);
+    else if(desktop_files.refocus_action){
+        for(int i=0;i<a->button_count;i++)
+            if(a->buttons[i].enabled&&a->buttons[i].action==desktop_files.refocus_action){a->focus=i;break;}
+        desktop_files.refocus_action=0;
+    }
 }
 
 static const char *const desktop_file_orders[]={"By name","Newest first","Oldest first","Largest first"};
@@ -811,6 +858,11 @@ static void desktop_file_menu(App *a){
         if(action==D_FILE_ALL)enabled=enabled&&a->file_total>0&&!browser_filtered(a);
         button(a,(Rect){48,y+header+i*step,624,desktop?52:76},label,action,enabled,
                sorting&&a->fs_filters.sort==(unsigned)i,0);
+    }
+    if(desktop_files.menu_focus_pending){
+        a->focus=0;
+        for(int i=1;i<a->button_count;i++)if(a->buttons[i].enabled){a->focus=i;break;}
+        desktop_files.menu_focus_pending=false;
     }
 }
 
@@ -905,7 +957,17 @@ static bool desktop_file_action(App *a,int id){
         return true;
     }
     if(id==D_FILE_MENU_CLOSE||(id==A_BACK&&desktop_files.menu!=FILE_MENU_NONE)){
-        desktop_files.menu=FILE_MENU_NONE;a->dirty=true;return true;
+        int restore=desktop_files.menu_return_action;
+        if(desktop_files.menu==FILE_MENU_ENTRY&&
+           (desktop_file_row_index(restore,D_FILE_PREVIEW_ROW,FILE_BATCH)>=0||
+            desktop_file_row_index(restore,D_FILE_CONTEXT,FILE_BATCH)>=0)){
+            int entry=desktop_file_entry_index(a);
+            restore=entry>=0?D_FILE_PREVIEW_ROW+entry:0;
+        }
+        desktop_files.refocus_action=restore;
+        desktop_files.menu_return_action=0;
+        desktop_files.menu_focus_pending=false;
+        desktop_files.menu=FILE_MENU_NONE;a->focus=-1;a->dirty=true;return true;
     }
     if(id==D_FILE_OPTIONS||id==D_FILE_SORT||(id>=D_FILE_CONTEXT&&id<D_FILE_CONTEXT+FILE_BATCH)){
         if(a->job.pid)return true;
@@ -921,6 +983,8 @@ static bool desktop_file_action(App *a,int id){
     }
     bool entry_menu=desktop_files.menu==FILE_MENU_ENTRY;
     if(desktop_files.menu!=FILE_MENU_NONE){
+        desktop_files.menu_return_action=0;
+        desktop_files.menu_focus_pending=false;
         desktop_files.menu=FILE_MENU_NONE;a->dirty=true;
     }
     if((id==D_FILE_HOME||id==A_FS_UP||id==D_FILE_PARENT||

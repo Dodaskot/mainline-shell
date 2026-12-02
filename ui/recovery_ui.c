@@ -301,6 +301,7 @@ typedef struct {
     unsigned int offset;
 #ifdef MAINLINE_SHELL
     bool folder_change;
+    unsigned history_target;
     BrowserFilters filters;
     char query[257];
     int64_t folder_scroll;
