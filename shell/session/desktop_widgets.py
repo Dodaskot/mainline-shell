@@ -60,18 +60,24 @@ def palette(settings):
 
 def style(settings):
     text, muted, accent, glass, shade, rim, background = palette(settings)
-    if settings.get("effects") == 0:
+    flat = settings.get("effects") == 0
+    if flat:
         glass = shade
         rim = shade
+    panel_light = "none" if flat else (
+        "linear-gradient(150deg, alpha(white, .19), alpha(white, 0) 48%), "
+        f"linear-gradient(132deg, alpha({glass}, .98), alpha({shade}, .91) 54%, alpha({glass}, .94))")
+    panel_rim = "none" if flat else (
+        f"inset 0 1px alpha(white, .53), inset 1px 0 alpha(white, .16), inset 0 -1px alpha({accent}, .32)")
+    button_light = "none" if flat else "linear-gradient(166deg, alpha(white, .22), alpha(white, 0) 76%)"
+    button_rim = "none" if flat else f"inset 0 1px alpha(white, .35), inset 0 -1px alpha({accent}, .22)"
     provider = Gtk.CssProvider()
     provider.load_from_data(f"""
         window.mainline-layer {{ background: transparent; }}
         .ml-top, .ml-handle, .ml-glass, .ml-caption {{
           color: {text}; border: 1px solid alpha({rim}, .95);
-          background-image: linear-gradient(132deg, alpha({glass}, .98) 0%,
-                                              alpha({shade}, .92) 46%, alpha({glass}, .94) 100%);
-          box-shadow: inset 0 1px alpha(white, .42), inset 1px 0 alpha(white, .12),
-                      inset 0 -1px alpha({accent}, .30);
+          background-color: alpha({shade}, .89);
+          background-image: {panel_light}; box-shadow: {panel_rim};
         }}
         .ml-top {{ border-radius: 0 0 10px 10px; padding: 1px 10px; }}
         .ml-handle {{ border-radius: 12px; padding: 0; }}
@@ -87,12 +93,13 @@ def style(settings):
         .ml-large {{ font-size: 1.1em; }}
         .ml-button {{ color: {text}; padding: 3px 8px; min-height: 0; min-width: 0;
           border: 1px solid alpha({rim}, .62); border-radius: 11px;
-          background: alpha({glass}, .45); box-shadow: inset 0 1px alpha(white, .22);
+          background-color: alpha({glass}, .58);
+          background-image: {button_light}; box-shadow: {button_rim};
           text-shadow: none; -gtk-icon-shadow: none;
           transition: background-color 140ms ease-out, border-color 140ms ease-out; }}
         .ml-top .ml-button {{ background: transparent; border-color: transparent; box-shadow: none; }}
-        .ml-button:hover {{ background-color: alpha({accent}, .13); border-color: alpha({accent}, .56); }}
-        .ml-button:active, .ml-button.ml-active {{ background-color: alpha({accent}, .24); border-color: {accent}; }}
+        .ml-button:hover {{ background-color: alpha({accent}, .22); border-color: alpha({accent}, .62); }}
+        .ml-button:active, .ml-button.ml-active {{ background-color: alpha({accent}, .34); border-color: {accent}; }}
         .ml-button:focus {{ outline-color: {accent}; outline-style: solid; outline-width: 2px; outline-offset: -2px; }}
         .ml-button:disabled {{ opacity: .50; }}
         .ml-button.ml-close:hover {{ background-color: alpha(#c42b41, .32); }}
