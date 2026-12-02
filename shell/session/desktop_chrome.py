@@ -112,7 +112,7 @@ class Desktop:
         self.apps_monitor = Gio.AppInfoMonitor.get()
         self.apps_monitor.connect("changed", self.reload_apps)
         self.display.connect("monitor-added", self.queue_refresh)
-        self.display.connect("monitor-removed", self.queue_refresh)
+        self.display.connect("monitor-removed", self.monitor_removed)
         events = '["workspace","output","window","tick"]'
         monitor = [str(self.direct.control), "watch"] if self.direct else ["swaymsg", "-s", self.sway.ipc, "-m", "-r", "-t", "subscribe", events]
         self.subscriber = Gio.Subprocess.new(monitor, Gio.SubprocessFlags.STDOUT_PIPE)
@@ -229,6 +229,12 @@ class Desktop:
     def queue_refresh(self, *_):
         if not self.pending_refresh:
             self.pending_refresh = GLib.timeout_add(45, self.refresh)
+
+    def monitor_removed(self, _display, monitor):
+        for name, bar in self.bars.items():
+            if bar.monitor == monitor:
+                self.applied.pop(name, None)
+        self.queue_refresh()
 
     def focused_output(self):
         if self.direct:

@@ -10,8 +10,13 @@ if [ "${1:-}" = --direct ]; then
     shift
     lib=${MAINLINE_SHELL_LIBDIR:-/usr/lib/mainline-shell}
     [ -x "$lib/mainline-compositor" ] || { echo "Install the Mainline compositor to use this session." >&2; exit 1; }
-    export MAINLINE_SHELL_LIBDIR="$lib" MAINLINE_SHELL_DESKTOP=1
-    if [ "${1:-}" = --headless-test ] || [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
+    export MAINLINE_SHELL_LIBDIR="$lib" MAINLINE_SHELL_DESKTOP=1 XDG_SESSION_DESKTOP=mainline-shell-desktop
+    if [ "${1:-}" = --headless-test ] || [ -n "${WAYLAND_DISPLAY-}${WAYLAND_SOCKET-}${DISPLAY-}" ]; then
+        export MAINLINE_SHELL_NESTED=1
+    else
+        export MAINLINE_SHELL_NESTED=0
+    fi
+    if [ "$MAINLINE_SHELL_NESTED" -eq 1 ] || [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
         exec dbus-run-session -- "$lib/mainline-compositor" "$@" -- "$lib/native-session-start"
     fi
     exec "$lib/mainline-compositor" "$@" -- "$lib/native-session-start"

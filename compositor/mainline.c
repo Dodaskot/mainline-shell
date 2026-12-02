@@ -1457,9 +1457,19 @@ static void window_state(struct mainline_toplevel *toplevel, bool maximized, boo
 		wlr_scene_node_reparent(node, parent);
 	}
 	if (expanded && !maximized && !fullscreen) {
-		const struct wlr_box *restore = &toplevel->restored;
-		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, restore->width, restore->height);
-		wlr_scene_node_set_position(node, restore->x, restore->y);
+		struct wlr_box restore = toplevel->restored;
+		if (toplevel->output) {
+			const struct wlr_box *area = &toplevel->output->usable;
+			if (area->width > 0 && restore.width > area->width) {
+				restore.width = area->width;
+			}
+			if (area->height > 0 && restore.height > area->height) {
+				restore.height = area->height;
+			}
+			relocate_box(&restore, area, area);
+		}
+		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, restore.width, restore.height);
+		wlr_scene_node_set_position(node, restore.x, restore.y);
 	}
 	arrange_all(toplevel->server);
 	desktop_changed(toplevel->server);
