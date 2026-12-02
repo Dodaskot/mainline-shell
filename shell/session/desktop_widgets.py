@@ -71,6 +71,7 @@ def style(settings):
         f"inset 0 1px alpha(white, .53), inset 1px 0 alpha(white, .16), inset 0 -1px alpha({accent}, .32)")
     button_light = "none" if flat else "linear-gradient(166deg, alpha(white, .22), alpha(white, 0) 76%)"
     button_rim = "none" if flat else f"inset 0 1px alpha(white, .35), inset 0 -1px alpha({accent}, .22)"
+    selection = f"mix({shade}, {accent}, .36)"
     provider = Gtk.CssProvider()
     provider.load_from_data(f"""
         window.mainline-layer {{ background: transparent; }}
@@ -99,6 +100,19 @@ def style(settings):
           color: {text}; background-color: alpha({shade}, .82); background-image: none;
           outline-color: {accent}; border-color: alpha({rim}, .65); text-shadow: none;
         }}
+        .ml-glass entry selection {{ color: {text}; background-color: {selection}; }}
+        .ml-glass checkbutton {{ color: {text}; }}
+        .ml-glass checkbutton check {{
+          color: {text}; background-color: {shade}; background-image: {button_light};
+          border: 1px solid mix({rim}, {text}, .28); border-radius: 4px;
+          box-shadow: {button_rim}; -gtk-icon-shadow: none;
+        }}
+        .ml-glass checkbutton check:checked, .ml-glass checkbutton check:indeterminate {{
+          background-color: {selection}; background-image: none; border-color: {accent};
+        }}
+        .ml-glass checkbutton:hover check {{ border-color: {accent}; }}
+        .ml-glass checkbutton:focus {{ outline: 1px solid {accent}; outline-offset: 1px; }}
+        .ml-glass checkbutton:disabled {{ opacity: .50; }}
         .ml-caption {{ border-radius: 13px 13px 0 0; min-height: 34px; padding: 2px 6px; }}
         .ml-top label, .ml-glass label, .ml-caption label {{ color: inherit; }}
         .ml-top .ml-accent, .ml-glass .ml-accent, .ml-caption .ml-accent {{ color: {accent}; }}
