@@ -198,7 +198,9 @@ static int desktop_file_canvas_width(const App *a){
 }
 
 static int desktop_file_body_bottom(const App *a){
-    const int minimum=660,maximum=DESKTOP_FILE_PLACES_TOP-10;
+    /* Keep a whole row of files visible and scroll the rest on short windows. */
+    const int minimum=FILE_LIST_TOP+(desktop_files_grid?134:46+72)+24;
+    const int maximum=DESKTOP_FILE_PLACES_TOP-10;
     const int remainder=DESKTOP_FILE_FOOTER+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
     int width=desktop_file_output_width-18,height=desktop_file_output_height-DESKTOP_FILE_MARGIN;
     if(width<=0||height<=0)return maximum;

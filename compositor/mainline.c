@@ -1999,6 +1999,13 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	window_decoration_draw(toplevel, false);
 	if (toplevel->xdg_toplevel->base->initial_commit) {
 		window_decoration_configure(toplevel);
+		struct mainline_output *output = preferred_output(toplevel->server);
+		if (!toplevel->server->mobile && output && output->usable.width > 0) {
+			int height = output->usable.height - window_decoration_configure_height(toplevel);
+			if (height > 0) {
+				wlr_xdg_toplevel_set_bounds(toplevel->xdg_toplevel, output->usable.width, height);
+			}
+		}
 		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
 	}
 }
@@ -2364,7 +2371,7 @@ int main(int argc, char *argv[]) {
 	}
 	window_light_init(&server);
 	server.foreign = wlr_foreign_toplevel_manager_v1_create(server.wl_display);
-	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
+	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 4);
 	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
 	server.new_xdg_popup.notify = server_new_xdg_popup;

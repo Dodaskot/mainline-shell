@@ -79,6 +79,7 @@ typedef struct {
     unsigned compositor_version,layer_version;
     uint32_t compositor_name,shm_name,wm_name,seat_name,next_window_id;
     int width,height,vx,vy,vw,vh,touch_id,touch_x,touch_y;
+    int bounds_width,bounds_height;
     unsigned touch_count;bool touch_blocked;
     int repeat_rate,repeat_delay;
     uint32_t repeat_key;
@@ -805,7 +806,7 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
             wl_output_add_listener(o->handle,&shell_wl_output_listener,o);break;
         }
     }
-    else if(!strcmp(interface,xdg_wm_base_interface.name)&&!w->wm){w->wm_name=name;w->wm=wl_registry_bind(r,name,&xdg_wm_base_interface,1);xdg_wm_base_add_listener(w->wm,&shell_wl_wm_listener,w);}
+    else if(!strcmp(interface,xdg_wm_base_interface.name)&&!w->wm){w->wm_name=name;w->wm=wl_registry_bind(r,name,&xdg_wm_base_interface,MIN(version,4));xdg_wm_base_add_listener(w->wm,&shell_wl_wm_listener,w);}
     else if(!strcmp(interface,wl_seat_interface.name)&&!w->seat){
         /* Version 4 avoids pointer frame events; keyboard repeat_info starts at v4. */
         w->seat_name=name;w->seat=wl_registry_bind(r,name,&wl_seat_interface,version<4?version:4);wl_seat_add_listener(w->seat,&shell_wl_seat_listener,w);
@@ -837,11 +838,19 @@ static void shell_wl_xdg_configure(void*data,struct xdg_surface*surface,uint32_t
 }
 static const struct xdg_surface_listener shell_wl_xdg_listener={.configure=shell_wl_xdg_configure};
 static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,int32_t width,int32_t height,struct wl_array*states){
-    (void)data;(void)toplevel;if(!shell_wl_size(width,height))shell_wl.closed=true;
+    (void)toplevel;ShellWayland*w=data;
+    if(!w->configured&&desktop_window_page){
+        if(width<=0&&w->bounds_width>0)width=MIN(w->width,w->bounds_width);
+        if(height<=0&&w->bounds_height>0)height=MIN(w->height,w->bounds_height);
+    }
+    if(!shell_wl_size(width,height))w->closed=true;
     if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
         uint32_t *state;desktop_caption_maximized=false;
         wl_array_for_each(state,states)if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED)desktop_caption_maximized=true;
     }
+}
+static void shell_wl_toplevel_bounds(void*data,struct xdg_toplevel*toplevel,int32_t width,int32_t height){
+    (void)toplevel;ShellWayland*w=data;w->bounds_width=width;w->bounds_height=height;
 }
 static void shell_wl_toplevel_close(void*data,struct xdg_toplevel*toplevel){
     (void)data;(void)toplevel;App*a=shell_wl.app;
@@ -869,7 +878,9 @@ static bool desktop_caption_action(App*a,int id){
     if(!g_spawn_async(NULL,args,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))toast(a,"The compositor action is unavailable");
     return true;
 }
-static const struct xdg_toplevel_listener shell_wl_xdg_toplevel_listener={.configure=shell_wl_toplevel_configure,.close=shell_wl_toplevel_close};
+static const struct xdg_toplevel_listener shell_wl_xdg_toplevel_listener={
+    .configure=shell_wl_toplevel_configure,.close=shell_wl_toplevel_close,.configure_bounds=shell_wl_toplevel_bounds
+};
 static void shell_wl_layer_configure(void*data,struct zwlr_layer_surface_v1*surface,uint32_t serial,uint32_t width,uint32_t height){
     (void)data;zwlr_layer_surface_v1_ack_configure(surface,serial);
     if(width>8192||height>8192||!shell_wl_size((int)width,(int)height)){shell_wl.closed=true;return;}
