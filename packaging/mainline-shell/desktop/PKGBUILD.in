@@ -9,9 +9,9 @@ license=('MIT' 'CC0-1.0')
 depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon'
          'python' 'python-gobject' 'glib2' 'dbus' 'wl-clipboard' 'webkit2gtk-4.1'
          'python-cairo' 'gtk3' 'gtk-layer-shell' 'vte3' 'mesa' 'libglvnd' 'wlroots0.20'
-         'json-c' 'gtklock' 'wlr-randr')
-makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'libdrm')
-optdepends=('xdg-desktop-portal-gtk: GTK file chooser')
+         'json-c' 'gtklock' 'wlr-randr' 'libinput')
+makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'libdrm' 'cmake' 'qt6-declarative')
+optdepends=('xdg-desktop-portal-gtk: GTK file chooser' 'sddm: Mainline graphical greeter')
 conflicts=('mainline-shell' 'mainline-shell-git')
 source=("mainline-shell-$pkgver.tar.xz")
 sha256sums=('@SOURCE_SHA256@')

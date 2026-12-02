@@ -149,11 +149,20 @@ static void desktop_manage_window(struct wl_client *client, struct wl_resource *
 	mainline_desktop_v1_send_result(resource, success);
 }
 
+static void desktop_configure_bindings(struct wl_client *client, struct wl_resource *resource, int32_t fd, uint32_t apply) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	char error[192] = "";
+	binding_configure(server, fd, apply != 0, error, sizeof(error));
+	close(fd);
+	mainline_desktop_v1_send_bindings_result(resource, !*error, error);
+}
+
 static const struct mainline_desktop_v1_interface desktop_impl = {
 	.destroy = desktop_destroy,
 	.get_state = desktop_get_state,
 	.focus_output = desktop_focus_output,
 	.manage_window = desktop_manage_window,
+	.configure_bindings = desktop_configure_bindings,
 };
 
 static void desktop_resource_destroy(struct wl_resource *resource) {

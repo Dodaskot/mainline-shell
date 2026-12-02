@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_desktop_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_desktop_v1" version="1">
+  <interface name="mainline_desktop_v1" version="2">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
       Window IDs belong to one compositor instance. The compositor uses the
@@ -68,6 +68,18 @@
     <event name="shortcut">
       <arg name="output" type="string"/>
       <arg name="action" type="string"/>
+    </event>
+    <request name="configure_bindings" since="2">
+      <description summary="validate a key profile and optionally commit it">
+        The descriptor refers to a regular file containing the compiled profile.
+        Validation and replacement do not activate any shortcuts.
+      </description>
+      <arg name="profile" type="fd"/>
+      <arg name="apply" type="uint"/>
+    </request>
+    <event name="bindings_result" since="2">
+      <arg name="success" type="uint"/>
+      <arg name="error" type="string"/>
     </event>
   </interface>
 </protocol>

@@ -4,14 +4,14 @@ CC ?= cc
 CFLAGS ?= -O2 -g
 CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -I.protocols
 WAYLAND_SCANNER ?= wayland-scanner
-COMPOSITOR_PKGS = wlroots-0.20 wayland-server xkbcommon
+COMPOSITOR_PKGS = wlroots-0.20 wayland-server xkbcommon json-c libinput
 COMPOSITOR_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(COMPOSITOR_PKGS))
 COMPOSITOR_LIBS = $(shell $(PKG_CONFIG) --libs $(COMPOSITOR_PKGS))
 
 .PHONY: all clean
 all: mainline-compositor mainline-desktop-control
 
-mainline-compositor: mainline.c desktop-protocol.h session-lock.h .protocols/mainline-desktop-v1.server.h .protocols/mainline-desktop-v1.c .protocols/wlr-layer-shell-unstable-v1-protocol.h
+mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h .protocols/mainline-desktop-v1.server.h .protocols/mainline-desktop-v1.c .protocols/wlr-layer-shell-unstable-v1-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c .protocols/mainline-desktop-v1.c $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)
 
 mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.client.h .protocols/mainline-desktop-v1.c

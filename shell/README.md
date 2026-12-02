@@ -152,6 +152,30 @@ after the Android activity supplied its portrait dimensions. The phone runs
 the Linux programs locally in PRoot. Android provides the display and owns
 the hardware. [Termux:X11 installation](https://github.com/termux/termux-x11#setup-instructions)
 
+## Desktop keyboard shortcuts
+
+Open **Configure panel → Keyboard shortcuts** in the Mainline desktop session.
+Import preview reads the selected i3 and Sway configurations and shows the
+supported entries in an editable profile. Diagnostics identify the source
+line and the definition that wins a duplicate. Apply validates and saves the
+profile in the Mainline configuration directory. The compositor uses the
+saved profile on subsequent desktop logins.
+
+The native profile supports XKB keycodes and keysyms, explicit layout groups,
+first-layout physical symbols with `--to-code`, keyboard device selectors,
+press/release and repeat control, shortcut inhibitors, and named modes.
+Escape returns to the default mode when the current mode has no Escape binding.
+Actions include focus and moving windows, display selection, relative pixel
+resize, fullscreen, close, and Mainline panel shortcuts such as `mainline dock`.
+An `exec` action takes an argument list. A shell expression can be placed in
+one quoted argument to an explicitly named shell. The command starts on
+activation of the applied shortcut.
+
+Workspace and tiling commands, window criteria, and bindings with `--locked`
+are shown in diagnostics when importing. Configuration autostart and dynamic
+include expressions are skipped. The direct Wayland compositor owns shortcut
+dispatch for this session.
+
 ## Mainline sign-in screen
 
 On a narrow portrait output, the Mainline greeter opens on a Recovery-style

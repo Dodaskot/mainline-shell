@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT */
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <json-c/json.h>
 #include <wayland-client.h>
 
@@ -102,16 +104,25 @@ static void shortcut_event(void *data, struct mainline_desktop_v1 *desktop,
 	}
 }
 
+static void bindings_result_event(void *data, struct mainline_desktop_v1 *desktop,
+		uint32_t success, const char *error) {
+	result_event(data, desktop, success);
+	if (!success) {
+		fprintf(stderr, "%s\n", error);
+	}
+}
+
 static const struct mainline_desktop_v1_listener desktop_listener = {
 	.output = output_event, .window = window_event, .done = done_event,
 	.changed = changed_event, .result = result_event, .shortcut = shortcut_event,
+	.bindings_result = bindings_result_event,
 };
 
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version) {
 	struct client *client = data;
 	if (strcmp(interface, mainline_desktop_v1_interface.name) == 0) {
-		client->desktop = wl_registry_bind(registry, name, &mainline_desktop_v1_interface, 1);
+		client->desktop = wl_registry_bind(registry, name, &mainline_desktop_v1_interface, version < 2 ? version : 2);
 		mainline_desktop_v1_add_listener(client->desktop, &desktop_listener, client);
 	}
 }
@@ -133,7 +144,7 @@ static int window_action(const char *action) {
 
 int main(int argc, char **argv) {
 	if (argc < 2) {
-		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT]\n", argv[0]);
+		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT] | check-bindings FILE | apply-bindings FILE\n", argv[0]);
 		return 2;
 	}
 	struct client client = {0};
@@ -180,6 +191,19 @@ int main(int argc, char **argv) {
 			mainline_desktop_v1_manage_window(client.desktop, (uint32_t)id, (uint32_t)action, argc == 5 ? argv[4] : "");
 			status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;
 		}
+	} else if (argc == 3 && (strcmp(argv[1], "check-bindings") == 0 || strcmp(argv[1], "apply-bindings") == 0)) {
+		if (mainline_desktop_v1_get_version(client.desktop) < MAINLINE_DESKTOP_V1_CONFIGURE_BINDINGS_SINCE_VERSION) {
+			fprintf(stderr, "This compositor cannot apply native key profiles\n");
+			goto finish;
+		}
+		int fd = open(argv[2], O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+		if (fd < 0) {
+			perror("Key profile");
+			goto finish;
+		}
+		mainline_desktop_v1_configure_bindings(client.desktop, fd, strcmp(argv[1], "apply-bindings") == 0);
+		close(fd);
+		status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;
 	} else {
 		status = 2;
 	}

@@ -25,7 +25,7 @@ KEYWORDS = {"focus", "move", "workspace", "layout", "floating", "fullscreen", "r
             "border", "focus_follows_mouse", "mark", "unmark", "swap", "focus_wrapping"}
 X11_PROGRAMS = {"xrandr", "xset", "xinput", "xdotool", "xprop", "i3-msg", "i3-nagbar", "i3lock", "xautolock", "arandr"}
 FLAGS = {"--release", "--locked", "--inhibited", "--no-repeat", "--no-warn", "--to-code"}
-MODIFIERS = {"shift": "Shift", "control": "Ctrl", "ctrl": "Ctrl",
+MODIFIERS = {"shift": "Shift", "lock": "Lock", "control": "Ctrl", "ctrl": "Ctrl",
              "alt": "Mod1", "mod1": "Mod1", "mod2": "Mod2", "mod3": "Mod3",
              "mod4": "Mod4", "super": "Mod4", "logo": "Mod4", "mod5": "Mod5"}
 
@@ -176,7 +176,7 @@ class Importer:
             self.read(Path(path), dialect, {})
         return self
 
-    def read(self, path, dialect, variables):
+    def read(self, path, dialect, variables, mode="default"):
         path = path.resolve()
         if path in self.visited:
             return
@@ -186,18 +186,18 @@ class Importer:
         try:
             if not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
                 raise OSError("the configuration is not a supported regular file")
-            self.parse(path, dialect, variables)
+            with path.open(encoding="utf-8") as stream:
+                self.parse(stream, path, dialect, variables, mode)
         except (OSError, UnicodeError) as error:
             self.diagnostic(path, 0, "source_unreadable", str(error))
 
-    def parse(self, path, dialect, variables):
-        mode = "default"
+    def parse(self, stream, path, dialect, variables, initial_mode="default"):
+        mode = initial_mode
         ignored = 0
-        with path.open(encoding="utf-8") as stream:
-            for number, raw in logical_lines(stream):
-                # Full-line comments are inert. Ignore unrelated Sway subtrees.
-                line = raw.strip()
-                if not line or line.startswith("#"):
+        for number, raw in logical_lines(stream):
+            try:
+                line = next(scan(raw.strip(), comments=True))
+                if not line:
                     continue
                 if ignored:
                     if line.endswith("{"):
@@ -206,32 +206,34 @@ class Importer:
                         ignored -= 1
                     continue
                 if line == "}":
-                    mode = "default"
+                    mode = initial_mode
                     continue
                 parts = line.split(maxsplit=1)
                 if len(parts) != 2:
                     continue
                 directive, rest = parts
                 rest = rest.strip()
-                try:
-                    if directive == "set":
-                        self.set_variable(rest, variables)
-                    elif directive == "include":
-                        self.include(rest, path, number, dialect, variables)
-                    elif directive == "mode" and rest.endswith("{"):
-                        mode, = shlex.split(static_expand(rest[:-1], variables))
-                        if not mode or "$" in mode:
-                            raise ValueError("mode requires a static name")
-                    elif directive in ("bindsym", "bindcode"):
-                        self.add_binding(path, number, mode, dialect, directive, rest, variables)
-                    elif directive in ("exec", "exec_always"):
-                        self.diagnostic(path, number, "autostart_ignored")
-                    elif directive in ("output", "input", "bar", "bindgesture", "bindswitch", "for_window"):
-                        self.diagnostic(path, number, "non_binding_ignored", directive)
-                    if directive != "mode" and rest.endswith("{"):
-                        ignored = 1
-                except (ValueError, IndexError) as error:
-                    self.diagnostic(path, number, "unsupported", str(error))
+                if directive == "set":
+                    self.set_variable(rest, variables)
+                elif directive == "include":
+                    self.include(rest, path, number, dialect, variables, mode)
+                elif directive == "mode" and rest.endswith("{"):
+                    mode_name, = shlex.split(static_expand(rest[:-1], variables))
+                    if not mode_name or "$" in mode_name or mode != initial_mode:
+                        raise ValueError("mode requires a static name at the top level")
+                    mode = mode_name
+                elif directive in ("bindsym", "bindcode"):
+                    self.add_binding(path, number, mode, dialect, directive, rest, variables)
+                elif directive in ("exec", "exec_always"):
+                    self.diagnostic(path, number, "autostart_ignored")
+                elif directive in ("output", "input", "bar", "bindgesture", "bindswitch", "for_window"):
+                    self.diagnostic(path, number, "non_binding_ignored", directive)
+                if directive != "mode" and rest.endswith("{"):
+                    ignored = 1
+            except (ValueError, IndexError) as error:
+                self.diagnostic(path, number, "unsupported", str(error))
+        if mode != initial_mode or ignored:
+            self.diagnostic(path, number, "unsupported", "unclosed configuration block")
 
     def set_variable(self, text, variables):
         pieces = text.split(maxsplit=1)
@@ -240,8 +242,10 @@ class Importer:
         name, value = pieces
         variables[name] = next(scan(value, comments=True))
 
-    def include(self, text, path, number, dialect, variables):
-        expanded = static_expand(next(scan(text, comments=True)), variables)
+    def include(self, text, path, number, dialect, variables, mode):
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        roots = {"$HOME": str(Path.home()), "$XDG_CONFIG_HOME": str(config)}
+        expanded = static_expand(text, {**roots, **variables})
         if not STATIC_PATH.fullmatch(expanded):
             self.diagnostic(path, number, "dynamic_include")
             return
@@ -256,7 +260,10 @@ class Importer:
             if not includes:
                 self.diagnostic(path, number, "include_missing", word)
             for included in includes:
-                self.read(Path(included), dialect, variables)
+                self.read(Path(included), dialect, variables, mode)
+
+    def check_binding(self, binding, dialect):
+        return binding.identity(), validate_actions(binding.command, dialect)
 
     def add_binding(self, path, number, mode, dialect, kind, text, variables):
         text = static_expand(next(scan(text, comments=True)), variables)
@@ -277,10 +284,10 @@ class Importer:
         if not SAFE_KEY.fullmatch(key) or not chain or "\x00" in chain:
             raise ValueError("invalid shortcut or empty command")
         binding = Binding(path, number, mode, kind, tuple(flags), key, chain)
-        for note in validate_actions(chain, dialect):
+        identity, notes = self.check_binding(binding, dialect)
+        for note in notes:
             self.diagnostic(path, number, note)
-        identity = binding.identity()
-        if old := self.final.get(identity):
+        if old := self.final.pop(identity, None):
             self.diagnostic(path, number, "conflict", f"{old.path}:{old.line}")
         self.final[identity] = binding
 

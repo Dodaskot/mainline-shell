@@ -29,6 +29,7 @@ from common import ShellError
 from controls import Controls, UNAVAILABLE
 from desktop import applications, search_text
 from desktop_bindings import Importer, apply_config, profile_path
+from desktop_native_bindings import NativeImporter, SKIPPED, apply_native, native_profile_path, shortcut_labels
 from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, ZONES, DockGesture, Profiles,
                            Sway, WaylandDesktop, panel_profile, read_settings)
 from desktop_state import placement, windows_in
@@ -86,6 +87,7 @@ class Desktop:
             raise ValueError("Mainline Shell requires layer-shell for desktop panels")
         self.direct = WaylandDesktop() if os.environ.get("MAINLINE_SHELL_DIRECT") == "1" else None
         self.sway = None if self.direct else Sway()
+        self.shortcuts = shortcut_labels(read_settings(native_profile_path()) if self.direct else {})
         self.profiles = Profiles()
         self.settings_path = self.profiles.path.with_name("settings.json")
         self.display = Gdk.Display.get_default()
@@ -219,6 +221,8 @@ class Desktop:
             self.launch(bar, "terminal")
         elif action == "settings":
             bar.open("editor")
+        elif action == "bindings":
+            bar.open("bindings")
         elif action in ("dock", "overview", "launcher", "quick"):
             bar.open(action, toggle=True)
 
@@ -430,7 +434,7 @@ class Output:
             Layer.set_exclusive_zone(window, height)
             window.set_size_request(-1 if window == self.top else 144, height)
             window.resize(1 if window == self.top else 144, height)
-        self.edge.set_tooltip_text(self.tr("Open dock (Super+D)", "Відкрити док (Super+D)"))
+        self.set_dock_tooltip()
         self.edge.get_accessible().set_name(self.tr("Open dock", "Відкрити док"))
 
     def refresh(self, output, fullscreen):
@@ -710,6 +714,11 @@ class Output:
         self.top.destroy()
         self.handle.destroy()
         self.wall.destroy()
+
+    def set_dock_tooltip(self):
+        title = self.tr("Open dock", "Відкрити док")
+        shortcut = self.desktop.shortcuts.get("dock")
+        self.edge.set_tooltip_text(f"{title} ({shortcut})" if shortcut else title)
 
     def close_button(self):
         return mark(button(self.tr("Close", "Закрити"), self.dismiss, "close"), "ml-close")
@@ -1172,9 +1181,10 @@ class Output:
 
     def editor(self):
         self.popup_body.set_size_request(min(560, self.output["rect"]["width"] - 24), -1)
-        self.heading(self.tr("Configure panel", "Налаштувати панель"),
-                     button(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"),
-                            "preferences-desktop-keyboard-shortcuts-symbolic"))
+        shortcuts = button(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"),
+                           "preferences-desktop-keyboard-shortcuts-symbolic")
+        shortcuts.set_tooltip_text(self.desktop.shortcuts.get("bindings"))
+        self.heading(self.tr("Configure panel", "Налаштувати панель"), shortcuts)
         self.edit_original = deepcopy(self.profile)
         self.edit_next = deepcopy(self.profile)
         self.edit_saved = deepcopy(self.desktop.profiles.data)
@@ -1333,7 +1343,10 @@ class Output:
         self.popup_body.set_size_request(min(780, self.output["rect"]["width"] - 24), 540)
         self.heading(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"))
         import_source = Gtk.Box(spacing=8)
-        path = Path.home() / ".config"
+        path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        direct = self.desktop.direct
+        importer = NativeImporter if direct else Importer
+        imported_preview = None
         source_checks = {}
         for dialect in ("i3", "sway"):
             source = path / dialect / "config"
@@ -1351,10 +1364,15 @@ class Output:
             scrolled.add(view)
             notebook.append_page(scrolled, label(title))
         message = label(wrap=True, xalign=0, max_width_chars=72)
-        try:
-            preview.get_buffer().set_text(profile_path().read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            pass
+        if direct:
+            saved = read_settings(native_profile_path()).get("text", "")
+            if isinstance(saved, str):
+                preview.get_buffer().set_text(saved)
+        else:
+            try:
+                preview.get_buffer().set_text(profile_path().read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                pass
 
         def display_report(imported):
             descriptions = {
@@ -1368,17 +1386,23 @@ class Output:
                 "unsupported": self.tr("Unsupported binding", "Непідтримувана прив’язка"),
             }
             lines = [f"{item.display()}  {descriptions[item.code]} {item.detail}" for item in imported.diagnostics]
+            if direct:
+                lines.extend(f"{binding.key}  →  {binding.path}:{binding.line}" for binding in imported.final.values())
             report.get_buffer().set_text("\n".join(lines))
             message.set_text(self.tr(f"{len(imported.final)} shortcuts in preview", f"Скорочень у перегляді: {len(imported.final)}"))
 
         def import_profiles():
+            nonlocal imported_preview
             sources = [(dialect, source) for dialect, (check, source) in source_checks.items() if check.get_active()]
             if not sources:
                 message.set_text(self.tr("Choose an i3 or Sway configuration", "Виберіть конфігурацію i3 або Sway"))
                 return
-            imported = Importer().import_files(sources)
-            preview.get_buffer().set_text(imported.render())
-            display_report(imported)
+            try:
+                imported_preview = importer().import_files(sources)
+                preview.get_buffer().set_text(imported_preview.render())
+                display_report(imported_preview)
+            except UI_ERRORS as error:
+                message.set_text(str(error))
 
         confirm = button(self.tr("Apply profile", "Застосувати профіль"), lambda: apply_profile())
 
@@ -1386,35 +1410,54 @@ class Output:
             import tempfile
             base = os.environ.get("MAINLINE_SHELL_DESKTOP_CONFIG")
             target = os.environ.get("MAINLINE_SHELL_DESKTOP_RUNTIME")
-            if not base or not target or not self.desktop.sway:
+            if not direct and (not base or not target or not self.desktop.sway):
                 message.set_text(self.tr("This compositor can preview the profile. Applying it is unavailable in this session.",
                                          "У цьому сеансі доступний перегляд профілю. Застосування поки недоступне."))
                 return
             editor = preview.get_buffer()
             text = editor.get_text(*editor.get_bounds(), False)
-            # Edited text passes through the same parser as both import sources.
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target, suffix=".conf") as candidate:
-                candidate.write(text)
-                candidate.flush()
-                imported = Importer().import_files((("sway", Path(candidate.name)),))
+            try:
+                if direct and imported_preview is not None and text == imported_preview.render():
+                    # Preserve original source locations for an unchanged generated preview.
+                    imported = imported_preview
+                elif direct:
+                    imported = NativeImporter().from_text(text)
+                else:
+                    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target, suffix=".conf") as candidate:
+                        candidate.write(text)
+                        candidate.flush()
+                        imported = Importer().import_files((("sway", Path(candidate.name)),))
+            except UI_ERRORS as error:
+                message.set_text(str(error))
+                return
             display_report(imported)
-            if any(item.code not in ("exec_on_activation", "conflict") for item in imported.diagnostics):
+            if imported is not imported_preview and any(item.code not in SKIPPED for item in imported.diagnostics):
                 notice = self.tr("Review unsupported configuration lines before applying", "Перевірте непідтримувані рядки перед застосуванням")
                 message.set_text(notice)
                 return
             confirm.set_sensitive(False)
-            future = self.desktop.pool.submit(apply_config, self.desktop.sway, Path(base), Path(target), imported.render())
+            if direct:
+                future = self.desktop.pool.submit(apply_native, direct.control, imported)
+            else:
+                future = self.desktop.pool.submit(apply_config, self.desktop.sway, Path(base), Path(target), imported.render())
 
             def finish():
-                if self.popup_kind == "bindings":
-                    confirm.set_sensitive(True)
-                    try:
-                        future.result()
+                try:
+                    future.result()
+                    if direct:
+                        self.desktop.shortcuts = shortcut_labels(read_settings(native_profile_path()))
+                        for bar in self.desktop.bars.values():
+                            bar.set_dock_tooltip()
+                    if self.popup_kind == "bindings":
                         message.set_text(self.tr("Shortcuts applied", "Клавіатурні скорочення застосовано"))
-                    except UI_ERRORS as error:
+                except UI_ERRORS as error:
+                    if self.popup_kind == "bindings":
                         report.get_buffer().set_text(str(error))
                         notebook.set_current_page(1)
-                        message.set_text(self.tr("Sway rejected the profile", "Sway відхилив профіль"))
+                        message.set_text(self.tr("The compositor rejected the profile", "Композитор відхилив профіль"))
+                finally:
+                    if self.popup_kind == "bindings":
+                        confirm.set_sensitive(True)
                 return GLib.SOURCE_REMOVE
 
             future.add_done_callback(lambda _: GLib.idle_add(finish))

@@ -20,7 +20,7 @@ static void focus_lock_surface(struct mainline_server *server, struct wlr_surfac
 	if (!server->locked || !surface || !wlr_session_lock_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(surface))) {
 		return;
 	}
-	focus_keyboard(server->seat, surface);
+	focus_keyboard(server, surface);
 }
 
 static void arrange_lock_surface(struct mainline_lock_surface *surface, const struct wlr_box *area) {
@@ -170,6 +170,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
 
 	bool already_locked = server->locked;
 	server->locked = true;
+	binding_cancel(server);
 	desktop_changed(server);
 	wlr_scene_node_set_enabled(&server->lock_backgrounds->node, true);
 	wlr_scene_node_set_enabled(&server->lock_surfaces->node, true);

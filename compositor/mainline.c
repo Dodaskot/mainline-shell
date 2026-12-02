@@ -1,7 +1,12 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /* Based on the wlroots 0.20.2 TinyWL example. See LICENSE.tinywl. */
 #include <assert.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <getopt.h>
+#include <json-c/json.h>
+#include <libinput.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -14,6 +19,7 @@
 #include <sys/wait.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/backend/libinput.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
@@ -23,6 +29,7 @@
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
@@ -45,6 +52,7 @@
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 #include "mainline-desktop-v1.server.h"
+#include "bindings-config.h"
 
 enum mainline_cursor_mode {
 	MAINLINE_CURSOR_PASSTHROUGH,
@@ -103,6 +111,10 @@ struct mainline_server {
 	struct wl_listener request_set_selection;
 	struct wl_listener request_primary_selection;
 	struct wl_list keyboards;
+	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *inhibitors;
+	struct wl_listener new_inhibitor, keyboard_focus_change;
+	struct binding_profile *bindings;
+	char binding_mode[BIND_MODE_LIMIT];
 	enum mainline_cursor_mode cursor_mode;
 	struct mainline_toplevel *grabbed_toplevel;
 	double grab_x, grab_y;
@@ -186,6 +198,10 @@ struct mainline_keyboard {
 	struct mainline_server *server;
 	struct wlr_keyboard *wlr_keyboard;
 	bool reserved[KEY_CNT];
+	uint16_t release_binding[KEY_CNT], repeat_entry;
+	uint32_t repeat_code;
+	struct wl_event_source *repeat;
+	char *identifier;
 	bool power_down;
 	uint32_t power_down_time;
 
@@ -205,6 +221,11 @@ static void focus_lock_surface(struct mainline_server *server, struct wlr_surfac
 static void arrange_lock(struct mainline_output *output);
 static void finish_lock_if_presented(struct mainline_server *server);
 static void launch_locker(struct mainline_server *server);
+static bool binding_key(struct mainline_keyboard *keyboard, const struct wlr_keyboard_key_event *event);
+static bool keyboard_inhibited(const struct mainline_server *server);
+static void binding_stop_repeat(struct mainline_keyboard *keyboard);
+static void binding_cancel(struct mainline_server *server);
+static void binding_configure(struct mainline_server *server, int fd, bool apply, char *error, size_t error_size);
 
 static void reset_child_signals(void) {
 	sigset_t signals;
@@ -223,14 +244,28 @@ static void set_input_capabilities(struct mainline_server *server) {
 	wlr_seat_set_capabilities(server->seat, caps);
 }
 
-static void focus_keyboard(struct wlr_seat *seat, struct wlr_surface *surface) {
-	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
-	/* Save the focused surface even on a touch-only seat. wlroots sends its
-	 * enter event when the client acquires a keyboard after the OSK starts. */
-	wlr_seat_keyboard_notify_enter(seat, surface,
-		keyboard ? keyboard->keycodes : NULL,
-		keyboard ? keyboard->num_keycodes : 0,
-		keyboard ? &keyboard->modifiers : NULL);
+static void focus_keyboard(struct mainline_server *server, struct wlr_surface *surface) {
+	struct wlr_keyboard *wlr = wlr_seat_get_keyboard(server->seat);
+	if (!wlr) {
+		/* Keep the target when the OSK adds a keyboard to a touch-only seat. */
+		wlr_seat_keyboard_notify_enter(server->seat, surface, NULL, 0, NULL);
+		return;
+	}
+	uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP];
+	size_t count = 0;
+	struct mainline_keyboard *keyboard;
+	wl_list_for_each(keyboard, &server->keyboards, link) {
+		if (keyboard->wlr_keyboard == wlr) {
+			break;
+		}
+	}
+	for (size_t n = 0; n < wlr->num_keycodes; n++) {
+		uint32_t code = wlr->keycodes[n];
+		if (&keyboard->link == &server->keyboards || code >= KEY_CNT || !keyboard->reserved[code]) {
+			keycodes[count++] = code;
+		}
+	}
+	wlr_seat_keyboard_notify_enter(server->seat, surface, keycodes, count, &wlr->modifiers);
 }
 
 static void focus_toplevel(struct mainline_toplevel *toplevel) {
@@ -270,7 +305,7 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 		wlr_foreign_toplevel_handle_v1_set_activated(toplevel->foreign, true);
 	}
 
-	focus_keyboard(seat, surface);
+	focus_keyboard(server, surface);
 	desktop_changed(server);
 }
 
@@ -346,24 +381,18 @@ static void keyboard_handle_key(
 
 	uint32_t keycode = event->keycode + 8;
 
-	const xkb_keysym_t *syms;
-	int nsyms = xkb_state_key_get_syms(
-			keyboard->wlr_keyboard->xkb_state, keycode, &syms);
-
-	bool handled = false;
+	bool handled = binding_key(keyboard, event);
 	uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard->wlr_keyboard);
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED && event->keycode < KEY_CNT) {
 		handled = keyboard->reserved[event->keycode];
 		keyboard->reserved[event->keycode] = false;
-	} else if (!server->locked && (modifiers & WLR_MODIFIER_LOGO)) {
-		const xkb_keysym_t *physical;
-		int first_group = xkb_keymap_key_get_syms_by_level(keyboard->wlr_keyboard->keymap, keycode, 0, 0, &physical);
-		if (first_group > 0) {
-			nsyms = first_group;
-			syms = physical;
-		}
-		for (int i = 0; i < nsyms; i++) {
-			handled |= handle_keybinding(server, syms[i], modifiers);
+	} else if (!handled && !server->locked && !keyboard_inhibited(server) &&
+			strcmp(server->binding_mode, "default") == 0 && (modifiers & WLR_MODIFIER_LOGO) &&
+			keyboard->wlr_keyboard->keymap) {
+		const xkb_keysym_t *syms;
+		int nsyms = xkb_keymap_key_get_syms_by_level(keyboard->wlr_keyboard->keymap, keycode, 0, 0, &syms);
+		for (int i = 0; i < nsyms && !handled; i++) {
+			handled = handle_keybinding(server, syms[i], modifiers);
 		}
 		if (event->keycode < KEY_CNT) {
 			keyboard->reserved[event->keycode] = handled;
@@ -387,7 +416,29 @@ static void keyboard_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&keyboard->destroy.link);
 	wl_list_remove(&keyboard->link);
 	set_input_capabilities(keyboard->server);
+	binding_stop_repeat(keyboard);
+	free(keyboard->identifier);
 	free(keyboard);
+}
+
+static char *keyboard_identifier(struct wlr_input_device *device) {
+	if (!wlr_input_device_is_libinput(device) || !device->name) {
+		return NULL;
+	}
+	struct libinput_device *handle = wlr_libinput_get_device_handle(device);
+	unsigned int vendor = libinput_device_get_id_vendor(handle);
+	unsigned int product = libinput_device_get_id_product(handle);
+	size_t size = strlen(device->name) + 32;
+	char *identifier = malloc(size);
+	if (identifier) {
+		snprintf(identifier, size, "%u:%u:%s", vendor, product, device->name);
+		for (char *p = identifier; *p; p++) {
+			if (isspace((unsigned char)*p)) {
+				*p = '_';
+			}
+		}
+	}
+	return identifier;
 }
 
 static void server_new_keyboard(struct mainline_server *server,
@@ -395,8 +446,12 @@ static void server_new_keyboard(struct mainline_server *server,
 	struct wlr_keyboard *wlr_keyboard = wlr_keyboard_from_input_device(device);
 
 	struct mainline_keyboard *keyboard = calloc(1, sizeof(*keyboard));
+	if (!keyboard) {
+		return;
+	}
 	keyboard->server = server;
 	keyboard->wlr_keyboard = wlr_keyboard;
+	keyboard->identifier = keyboard_identifier(device);
 
 	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	struct xkb_rule_names names = {.layout = "us,ua", .options = "grp:alt_shift_toggle"};
@@ -1022,7 +1077,7 @@ static void focus_layer(struct mainline_layer *layer) {
 	if (!layer || layer->server->locked) {
 		return;
 	}
-	focus_keyboard(layer->server->seat, layer->surface->surface);
+	focus_keyboard(layer->server, layer->surface->surface);
 }
 
 static void layer_commit(struct wl_listener *listener, void *data) {
@@ -1727,6 +1782,7 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 
 #include "session-lock.h"
 #include "desktop-protocol.h"
+#include "bindings-input.h"
 
 static int terminate_display(int sig, void *data) {
 	(void)sig;
@@ -1791,7 +1847,7 @@ int main(int argc, char *argv[]) {
 	struct wl_event_loop *event_loop = wl_display_get_event_loop(server.wl_display);
 	wl_list_init(&server.desktop_clients);
 	wl_display_set_global_filter(server.wl_display, allow_global, &server);
-	if (!wl_global_create(server.wl_display, &mainline_desktop_v1_interface, 1, &server, bind_desktop)) {
+	if (!wl_global_create(server.wl_display, &mainline_desktop_v1_interface, 2, &server, bind_desktop)) {
 		wl_display_destroy(server.wl_display);
 		return 1;
 	}
@@ -1897,9 +1953,18 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.cursor->events.touch_frame, &server.touch_frame);
 
 	wl_list_init(&server.keyboards);
+	binding_load(&server);
 	server.new_input.notify = server_new_input;
 	wl_signal_add(&server.backend->events.new_input, &server.new_input);
 	server.seat = wlr_seat_create(server.wl_display, "seat0");
+	server.inhibitors = wlr_keyboard_shortcuts_inhibit_v1_create(server.wl_display);
+	if (!server.inhibitors) {
+		return 1;
+	}
+	server.new_inhibitor.notify = keyboard_inhibitor_added;
+	wl_signal_add(&server.inhibitors->events.new_inhibitor, &server.new_inhibitor);
+	server.keyboard_focus_change.notify = keyboard_focus_changed;
+	wl_signal_add(&server.seat->keyboard_state.events.focus_change, &server.keyboard_focus_change);
 	server.request_cursor.notify = seat_request_cursor;
 	wl_signal_add(&server.seat->events.request_set_cursor,
 			&server.request_cursor);
@@ -1988,6 +2053,8 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.pointer_focus_change.link);
 	wl_list_remove(&server.request_set_selection.link);
 	wl_list_remove(&server.request_primary_selection.link);
+	wl_list_remove(&server.new_inhibitor.link);
+	wl_list_remove(&server.keyboard_focus_change.link);
 	if (testing) {
 		wl_list_remove(&server.virtual_pointer.link);
 	}
@@ -2000,6 +2067,7 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.output_test.link);
 
 	wlr_backend_destroy(server.backend);
+	binding_profile_free(server.bindings);
 	wlr_scene_node_destroy(&server.scene->tree.node);
 	wlr_xcursor_manager_destroy(server.cursor_mgr);
 	wlr_cursor_destroy(server.cursor);
