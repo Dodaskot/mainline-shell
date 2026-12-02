@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+/ui/.wayland-shell/
+/ui/mainline-shell
+/ui/mainline-shell-glass-gpu
+/ui/mainline-shell-player
+/ui/mainline-shell-keyboard
+/ui/mainline-shell-output-modes
+/ui/mainline-lock-keyboard*.so
+/ui/wayland-input-test
+*.a22xtheme
+/ui/font_w7.h
+/ui/app_icons_data.h

@@ -84,10 +84,13 @@ guest-setup)
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends ca-certificates curl gpg passwd
-    base=https://raw.githubusercontent.com/Dodaskot/mainline-recovery/mainline-shell-packages
+    base=https://raw.githubusercontent.com/Dodaskot/mainline-shell/mainline-shell-packages
     key=$(mktemp)
     trap 'rm -f "$key"' EXIT
-    curl -fsSL --retry 3 "$base/mainline-shell.asc" -o "$key"
+    if ! curl -fsSL --retry 1 "$base/mainline-shell.asc" -o "$key"; then
+        base=https://raw.githubusercontent.com/Dodaskot/mainline-recovery/mainline-shell-packages
+        curl -fsSL --retry 3 "$base/mainline-shell.asc" -o "$key"
+    fi
     actual=$(gpg --batch --with-colons --show-keys "$key" | awk -F: '$1=="pub"{primary=1; next} primary && $1=="fpr"{print $10; primary=0}')
     [ "$actual" = AF8FA89C6EF24A2CC551E6BEB527FBF797719246 ] || { echo "Unexpected package signing key." >&2; exit 1; }
     install -Dm644 "$key" /etc/apt/keyrings/mainline-shell.asc

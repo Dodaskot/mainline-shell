@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Mainline Shell
-Source: https://github.com/Dodaskot/mainline-recovery
+Source: https://github.com/Dodaskot/mainline-shell
 
 Files: *
 Copyright: 2026 Dodaskot and Mainline Recovery contributors

@@ -5,7 +5,7 @@ set -eu
 [ -f /.dockerenv ] && [ "$(id -u)" = 0 ] && [ "${MAINLINE_SHELL_CHANNEL_CI:-}" = 1 ] || exit 2
 target=$1
 case "$target" in *-arm64) test "$(uname -m)" = aarch64 ;; *-amd64) test "$(uname -m)" = x86_64 ;; *) exit 2 ;; esac
-raw=https://raw.githubusercontent.com/Dodaskot/mainline-recovery
+raw=https://raw.githubusercontent.com/Dodaskot/mainline-shell
 channel=$raw/mainline-shell-packages
 fingerprint=AF8FA89C6EF24A2CC551E6BEB527FBF797719246
 . /etc/os-release

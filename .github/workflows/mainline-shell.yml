@@ -2,9 +2,11 @@ name: Mainline Shell development packages
 
 on:
   push:
-    branches: [feature/mainline-shell-wayland-20261201]
+    branches: [main]
     tags: ['shell-v*']
     paths:
+      - 'Makefile'
+      - 'README.md'
       - 'ui/**'
       - 'media/a22x_media.c'
       - 'theme_codec.py'
@@ -162,9 +164,8 @@ jobs:
 
   publish:
     needs: [build, regression]
-    # The first feature-branch publication is authorized by the owner. Later branch
-    # commits publish only with an explicit [shell-release] marker; ordinary CI does not.
-    if: ${{ needs.build.result == 'success' && needs.regression.result == 'success' && (startsWith(github.ref, 'refs/tags/shell-v') || (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/mainline-shell-wayland-20261201' && (github.event.created || contains(github.event.head_commit.message, '[shell-release]')))) }}
+    # Publish only a requested preview after the complete matrix passes.
+    if: ${{ needs.build.result == 'success' && needs.regression.result == 'success' && (startsWith(github.ref, 'refs/tags/shell-v') || (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[shell-release]'))) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -196,11 +197,9 @@ jobs:
               exit 1
           fi
           cat > notes.md <<'EOF'
-          Development preview of the existing Recovery UI adapted to a regular Wayland user session.
-          Includes a separate Sway session and native package files. This is not a feature-complete
-          Plasma Mobile or Android replacement. No recovery image, flashing service, or system
-          display-manager configuration is installed. See the UI audit and package manifest.
-          Signed APT, DNF and pacman channels and installation instructions are available on the [package branch](https://github.com/Dodaskot/mainline-recovery/tree/mainline-shell-packages). Each channel publishes its version and public key.
+          Development preview of Mainline Shell for Wayland. The release includes a Sway session
+          and native packages. See the UI audit and package manifest for platform coverage.
+          Signed APT, DNF and pacman channels and installation instructions are available on the [package branch](https://github.com/Dodaskot/mainline-shell/tree/mainline-shell-packages). Each channel publishes its version and public key.
           EOF
           gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Mainline Shell development preview" --notes-file notes.md release/*

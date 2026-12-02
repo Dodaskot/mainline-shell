@@ -77,7 +77,7 @@ set -lx MAINLINE_SHELL_PLAYER "$PWD/ui/mainline-shell-player"
 Run from an existing **unprivileged Wayland session**. Do not pass `--device`,
 `--fixture-root`, `--allow-power-actions` or framebuffer/evdev paths to the
 shell. These are recovery controls and are rejected by the desktop target.
-The ordinary `make -C ui` recovery target retains its existing device mode.
+The root build target compiles the dedicated Wayland client and its session helpers.
 
 After installing a matching native package, `mainline-shell` opens the desktop
 preview. Select **Mainline Shell (Development)** at the login screen for the

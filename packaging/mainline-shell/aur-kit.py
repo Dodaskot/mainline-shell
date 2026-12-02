@@ -10,8 +10,8 @@ import subprocess
 import tempfile
 
 
-URL = 'https://github.com/Dodaskot/mainline-recovery.git'
-BRANCH = 'feature/mainline-shell-wayland-20261201'
+URL = 'https://github.com/Dodaskot/mainline-shell.git'
+BRANCH = 'main'
 RECIPE = Path('packaging/mainline-shell/aur/PKGBUILD')
 
 

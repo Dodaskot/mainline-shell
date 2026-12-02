@@ -4,7 +4,7 @@ Priority: optional
 Maintainer: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
 Build-Depends: libatk-bridge2.0-dev, libpango1.0-dev, libgtk-3-dev, libgtk-layer-shell-dev, libavcodec-dev, libavformat-dev, libavutil-dev, libswscale-dev, libswresample-dev, libasound2-dev, debhelper-compat (= 13), pkg-config, libwayland-dev, libxkbcommon-dev, libdrm-dev, wayland-protocols, python3
 Standards-Version: 4.7.0
-Homepage: https://github.com/Dodaskot/mainline-recovery
+Homepage: https://github.com/Dodaskot/mainline-shell
 Rules-Requires-Root: no
 
 Package: mainline-shell

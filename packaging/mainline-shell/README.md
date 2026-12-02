@@ -58,7 +58,7 @@ Arch is not a Debian or Fedora binary merely because it was rewrapped.
 
 For installation by package name, configure the signed repository for the
 exact target distribution and architecture. The package channel lists the signing
-fingerprint, repository URLs and consumer configuration. [Signed package channel](https://github.com/Dodaskot/mainline-recovery/tree/mainline-shell-packages)
+fingerprint, repository URLs and consumer configuration. [Standalone package channel](https://github.com/Dodaskot/mainline-shell/tree/mainline-shell-packages) · [Legacy package channel](https://github.com/Dodaskot/mainline-recovery/tree/mainline-shell-packages)
 
 The AUR recipe for `mainline-shell-git` is in `aur/`. After publishing a
 source update, run `python3 packaging/mainline-shell/aur-kit.py PUBLIC_COMMIT OUTPUT_DIRECTORY`

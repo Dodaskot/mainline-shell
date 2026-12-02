@@ -3,7 +3,7 @@ Version:        0.1.7
 Release:        1%{?dist}
 Summary:        Recovery UI adapted to Wayland (development preview)
 License:        MIT AND OFL-1.1 AND Apache-2.0 AND Bitstream-Vera
-URL:            https://github.com/Dodaskot/mainline-recovery
+URL:            https://github.com/Dodaskot/mainline-shell
 Source0:        mainline-shell-%{version}.tar.xz
 BuildRequires:  pkgconfig(gtk-layer-shell-0) pkgconfig(gtk+-3.0) pkgconfig(pangocairo) pkgconfig(atk-bridge-2.0)
 BuildRequires:  gcc

@@ -1,8 +1,8 @@
 pkgbase = mainline-shell-git
-	pkgdesc = Recovery UI adapted to Wayland; development preview with a Sway session
-	pkgver = 0.1.6
+	pkgdesc = Wayland shell and Sway session for Linux phones and computers
+	pkgver = 0.1.7
 	pkgrel = 1
-	url = https://github.com/Dodaskot/mainline-recovery
+	url = https://github.com/Dodaskot/mainline-shell
 	arch = x86_64
 	arch = aarch64
 	license = MIT
@@ -55,7 +55,7 @@ pkgbase = mainline-shell-git
 	provides = mainline-shell
 	conflicts = mainline-shell
 	options = !debug
-	source = mainline-shell::git+https://github.com/Dodaskot/mainline-recovery.git#branch=feature/mainline-shell-wayland-20261201
+	source = mainline-shell::git+https://github.com/Dodaskot/mainline-shell.git#branch=main
 	sha256sums = SKIP
 
 pkgname = mainline-shell-git

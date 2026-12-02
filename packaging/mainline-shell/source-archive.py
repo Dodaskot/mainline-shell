@@ -12,13 +12,12 @@ import subprocess
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = (ROOT / 'packaging/mainline-shell/VERSION').read_text().strip()
 
 def selected(name: str) -> bool:
     p = Path(name)
     if any(part.startswith('.') for part in p.parts):
-        return name in ('.github/workflows/mainline-shell.yml', 'packaging/mainline-shell/aur/.SRCINFO')
-    if name in ('archive_members.py', 'file_types.py', 'media/a22x_media.c', 'LICENSE', 'terminal.py', 'theme_codec.py', 'operation_lock.py', 'keys/archlinuxarm.asc'):
+        return name in ('.gitignore', '.github/workflows/mainline-shell.yml', 'packaging/mainline-shell/aur/.SRCINFO')
+    if name in ('archive_members.py', 'file_types.py', 'media/a22x_media.c', 'LICENSE', 'README.md', 'Makefile', 'terminal.py', 'theme_codec.py', 'operation_lock.py', 'keys/archlinuxarm.asc'):
         return True
     if name.startswith('packaging/mainline-shell/'):
         return name.removeprefix('packaging/mainline-shell/') in {
@@ -43,33 +42,48 @@ def selected(name: str) -> bool:
     if len(p.parts) == 3 and p.parts[:2] == ('ui', 'gpu'):
         return p.suffix in ('.c', '.h')
     # Preserve the font/icon provenance generators, without importing their host assets.
-    return name in ('ui/tools/generate_app_icons.py', 'ui/tools/generate_native_fonts.py', 'ui/tools/generate_glass_fonts.py')
+    return name in ('ui/tools/generate_app_icons.py', 'ui/tools/generate_native_fonts.py', 'ui/tools/generate_glass_fonts.py', 'ui/tools/generate_i18n.py')
+
+def git(*args: str) -> bytes:
+    return subprocess.check_output(['git', *args], cwd=ROOT)
+
 
 def archive(output: Path) -> Path:
-    tracked = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=ROOT).decode().split('\0')
-    files = sorted({name for name in tracked if name and selected(name)})
-    for needed in ('ui/recovery_ui.c', 'ui/wayland_backend.h', 'shell/desktop.py', 'terminal.py', 'operation_lock.py'):
-        if needed not in files:
+    commit = git('rev-parse', 'HEAD').decode().strip()
+    version = git('show', commit + ':packaging/mainline-shell/VERSION').decode().strip()
+    entries = {}
+    for entry in git('ls-tree', '-rz', commit).decode().split('\0'):
+        if not entry:
+            continue
+        metadata, name = entry.split('\t', 1)
+        if not selected(name):
+            continue
+        mode, kind, oid = metadata.split()
+        if kind != 'blob' or mode not in ('100644', '100755'):
+            raise SystemExit('Source must be a regular tracked file: ' + name)
+        entries[name] = (mode, oid)
+    for needed in ('Makefile', 'ui/recovery_ui.c', 'ui/wayland_backend.h',
+                   'shell/desktop.py', 'terminal.py', 'operation_lock.py'):
+        if needed not in entries:
             raise SystemExit('Missing required desktop source: ' + needed)
-    epoch = int(os.environ.get('SOURCE_DATE_EPOCH') or subprocess.check_output(['git', 'log', '-1', '--format=%ct'], cwd=ROOT))
-    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+
+    epoch = int(os.environ.get('SOURCE_DATE_EPOCH') or git('log', '-1', '--format=%ct', commit))
+    directory = 'mainline-shell-' + version
     output.mkdir(parents=True, exist_ok=True)
-    target = output / ('mainline-shell-' + VERSION + '.tar.xz')
-    manifest = {'schema': 'mainline-shell.sources.v1', 'version': VERSION, 'base_commit': commit, 'source_date_epoch': epoch, 'files': {}}
+    target = output / (directory + '.tar.xz')
+    manifest = {'schema': 'mainline-shell.sources.v1', 'version': version,
+                'base_commit': commit, 'source_date_epoch': epoch, 'files': {}}
     with tarfile.open(target, 'w:xz', format=tarfile.PAX_FORMAT) as tar:
-        for name in files:
-            path = ROOT / name
-            if path.is_symlink() or not path.is_file():
-                raise SystemExit('Source must be a regular file: ' + name)
-            data = path.read_bytes()
-            info = tarfile.TarInfo('mainline-shell-' + VERSION + '/' + name)
+        for name, (mode, oid) in sorted(entries.items()):
+            data = git('cat-file', 'blob', oid)
+            info = tarfile.TarInfo(directory + '/' + name)
             info.size, info.mtime, info.uid, info.gid = len(data), epoch, 0, 0
             info.uname = info.gname = 'root'
-            info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+            info.mode = int(mode[-3:], 8)
             tar.addfile(info, io.BytesIO(data))
             manifest['files'][name] = hashlib.sha256(data).hexdigest()
         data = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
-        info = tarfile.TarInfo('mainline-shell-' + VERSION + '/SOURCE_MANIFEST.json')
+        info = tarfile.TarInfo(directory + '/SOURCE_MANIFEST.json')
         info.size, info.mtime, info.mode = len(data), epoch, 0o644
         info.uname = info.gname = 'root'
         tar.addfile(info, io.BytesIO(data))

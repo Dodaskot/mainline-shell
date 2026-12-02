@@ -1,3 +1,4 @@
+.DEFAULT_GOAL := wayland
 CC ?= cc
 CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Werror -Wno-format-truncation -fstack-protector-strong -D_FORTIFY_SOURCE=2
 LDFLAGS ?= -Wl,--build-id=none
