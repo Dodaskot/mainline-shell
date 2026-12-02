@@ -32,19 +32,18 @@ def child(parent, name, role):
     return None
 
 
-def heading_bounds(frame, search):
-    # Daylight's dark heading should form a complete line above the search.
-    field_x, field_y, field_width, _ = search
-    scale = field_width / 664
-    origin_x = field_x - 28 * scale
-    origin_y = field_y - 197 * scale
-    box = tuple(round(v) for v in (origin_x + 110 * scale, origin_y + 90 * scale,
-                                   origin_x + 690 * scale, field_y))
+def heading_bounds(frame, back):
+    # The heading keeps its relationship to Back when search moves columns.
+    x, y, width, height = back
+    sx, sy = width / 76, height / 84
+    origin_x, origin_y = x - 16 * sx, y - 84 * sy
+    box = tuple(round(v) for v in (origin_x + 99 * sx, origin_y + 84 * sy,
+                                   origin_x + 690 * sx, origin_y + 172 * sy))
     with Image.open(frame) as image:
         ink = image.convert("RGB").crop(box).convert("L").point(lambda value: 255 if value < 80 else 0)
         bounds = ink.getbbox()
-    assert bounds and bounds[2] - bounds[0] > 170 * scale, (box, bounds)
-    assert box[1] + bounds[3] < field_y - 2, (box, bounds, field_y)
+    assert bounds and bounds[2] - bounds[0] > 170 * sx, (box, bounds)
+    assert 0 < bounds[1] < bounds[3] < box[3] - box[1], (box, bounds)
     return [box[0] + bounds[0], box[1] + bounds[1], box[0] + bounds[2], box[1] + bounds[3]]
 
 
@@ -93,15 +92,19 @@ def exercise(out):
                     home = get(app,"Домівка",Atspi.Role.FRAME)
                     tap(get(home,"Налаштування",Atspi.Role.PUSH_BUTTON))
                     settings = get(app,"Налаштування",Atspi.Role.FRAME)
+                    back_box = bounds(get(settings,"Назад",Atspi.Role.PUSH_BUTTON))
                     search_box = bounds(get(settings,"Пошук налаштувань",Atspi.Role.ENTRY))
                     screen_box = bounds(get(settings,"Екран",Atspi.Role.PUSH_BUTTON))
                     appearance = get(settings,"Оформлення",Atspi.Role.PUSH_BUTTON)
                     appearance_box = bounds(appearance)
                     assert search_box[1]+search_box[3]<=screen_box[1]
-                    assert screen_box[1]+screen_box[3]<=appearance_box[1]
-                    assert screen_box[0]==appearance_box[0] and screen_box[2]==appearance_box[2]
+                    if width>height:
+                        assert screen_box[0]+screen_box[2]<=appearance_box[0]
+                    else:
+                        assert screen_box[1]+screen_box[3]<=appearance_box[1]
+                        assert screen_box[0]==appearance_box[0] and screen_box[2]==appearance_box[2]
                     capture("settings")
-                    title = heading_bounds(out / f"{label}-settings.png", search_box)
+                    title = heading_bounds(out / f"{label}-settings.png", back_box)
                     tap(appearance)
                     appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
                     tap(get(appearance_page,"Скло",Atspi.Role.PUSH_BUTTON))
@@ -137,7 +140,7 @@ def exercise(out):
                     if width>height:
                         assert targets[-1][0]+targets[-1][2]<=gpu[0], (targets,gpu)
                     receipt[label]={"size":[width,height],"screen":screen_box,"appearance":appearance_box,
-                                    "title_ink_xyxy":title,"gap_above_search":search_box[1]-title[3],
+                                    "title_ink_xyxy":title,"search_box":search_box,
                                     "effect_radio_controls":targets,"gpu":gpu,"initial_effect":initial,"saved":2}
                 wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",sway)
     (out/"result.json").write_text(json.dumps(receipt,indent=2)+"\n")
