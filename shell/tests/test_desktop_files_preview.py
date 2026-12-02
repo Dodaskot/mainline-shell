@@ -72,12 +72,17 @@ def exercise(stage, output):
             for app in children(registry):
                 if app:
                     for frame in children(app):
-                        if frame and frame.get_name() == "Files":
+                        if frame and frame.get_name() in ("Files", "New folder"):
                             return frame
 
         def node(name):
-            page = files()
-            return next((child for child in children(page) if child and child.get_name() == name), None) if page else None
+            try:
+                page = files()
+                return next((child for child in children(page) if child and child.get_name() == name), None) if page else None
+            except GLib.Error as error:
+                if "does not exist" in error.message:
+                    return None
+                raise
 
         def rect():
             state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=3))
@@ -99,9 +104,9 @@ def exercise(stage, output):
             pointer.send(prefix + "press")
             pointer.send(prefix + "release")
 
-        def key(code):
-            for state in (1, 0):
-                keyboard.stdin.write(f"k {code} {state}\n")
+        def key(code, mods=0):
+            for command in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
+                keyboard.stdin.write(command + "\n")
                 keyboard.stdin.flush()
                 assert select.select([keyboard.stdout], [], [], 3)[0] and keyboard.stdout.readline().strip() == "ok"
 
@@ -168,6 +173,10 @@ def exercise(stage, output):
             capture("right-click")
             key(1)  # Escape
             wait_for(lambda: node("List"), "dismiss context menu", client)
+            key(68, 1)  # Shift+F10
+            wait_for(lambda: node("Properties"), "keyboard opens file context", client)
+            key(1)
+            wait_for(lambda: node("List"), "dismiss keyboard context", client)
             click("Details")
             wait_for(lambda: not node("Open") and counts("hidden-preview") == [0, 0],
                      "independent preview toggle", client)
@@ -187,6 +196,8 @@ def exercise(stage, output):
             key(30)  # a
             click("Create folder")
             wait_for(lambda: node("qa"), "native keyboard creates the folder", client)
+            key(105, 8)  # Alt+Left
+            wait_for(lambda: node(NAMES[0]), "keyboard returns to the previous folder", client)
 
         with process(command, dict(env, MAINLINE_SHELL_SIZE="580x650"), output / "narrow.log") as client:
             wait_for(lambda: rect() and rect()["width"] == 580 and node(NAMES[0]), "narrow Files", client)
