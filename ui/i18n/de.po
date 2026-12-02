@@ -9096,3 +9096,12 @@ msgstr "Hintergrundbild"
 
 msgid "Undo"
 msgstr "Rückgängig"
+
+msgid "History"
+msgstr "Verlauf"
+
+msgid "Clear history"
+msgstr "Verlauf leeren"
+
+msgid "No notifications"
+msgstr "Keine Benachrichtigungen"

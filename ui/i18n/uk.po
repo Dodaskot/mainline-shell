@@ -9198,3 +9198,12 @@ msgstr "Ця назва вже використовується. Виберіт�
 
 msgid "Undo"
 msgstr "Скасувати зміну"
+
+msgid "History"
+msgstr "Журнал"
+
+msgid "Clear history"
+msgstr "Очистити журнал"
+
+msgid "No notifications"
+msgstr "Немає сповіщень"

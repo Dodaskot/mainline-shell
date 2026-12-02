@@ -9096,3 +9096,12 @@ msgstr "Tapeta"
 
 msgid "Undo"
 msgstr "Cofnij"
+
+msgid "History"
+msgstr "Historia"
+
+msgid "Clear history"
+msgstr "Wyczyść historię"
+
+msgid "No notifications"
+msgstr "Brak powiadomień"

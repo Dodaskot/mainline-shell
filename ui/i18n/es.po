@@ -9096,3 +9096,12 @@ msgstr "Fondo de pantalla"
 
 msgid "Undo"
 msgstr "Deshacer"
+
+msgid "History"
+msgstr "Historial"
+
+msgid "Clear history"
+msgstr "Borrar historial"
+
+msgid "No notifications"
+msgstr "No hay notificaciones"

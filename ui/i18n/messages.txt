@@ -3065,3 +3065,6 @@ Enter a folder name without a slash
 Folder name
 Resume Files
 Undo
+History
+Clear history
+No notifications
