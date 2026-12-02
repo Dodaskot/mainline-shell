@@ -10,6 +10,7 @@ import re
 import select
 import subprocess
 import sys
+import time
 
 from PIL import Image
 
@@ -115,7 +116,8 @@ def exercise(artifacts, compositor, chrome):
         expected = []
         for label, minimum in (("width", (460, 420)), ("height", (220, 812))):
             run(control, "focus-output", NARROW)
-            with (artifacts / f"client-{label}.log").open("w") as trace, subprocess.Popen(
+            trace_path = artifacts / f"client-{label}.log"
+            with trace_path.open("w") as trace, subprocess.Popen(
                     [fixture, *map(str, minimum)], env=dict(env, WAYLAND_DEBUG="client"), text=True, bufsize=1,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=trace) as client:
                 def step(command=None):
@@ -177,6 +179,16 @@ def exercise(artifacts, compositor, chrome):
                 assert packed.getpixel((660, TOP + FRAME_HEIGHT + 5)) == CONTENT
                 assert packed.getpixel((660, TOP - 1)) != CONTENT
                 assert packed.getpixel((660, packed.height - BOTTOM)) != CONTENT
+
+                configure = re.compile(r"xdg_toplevel#\d+\.configure\(")
+                count_before = len(configure.findall(trace_path.read_text()))
+                for _ in range(8):
+                    assert not step("paint")[2], "unchanged content commit produced a configure"
+                time.sleep(.25)
+                assert not step("sync")[2], "idle snap produced a configure"
+                count_after = len(configure.findall(trace_path.read_text()))
+                assert count_after == count_before, (count_before, count_after)
+                receipt[label]["idle_configure_counts"] = [count_before, count_after]
 
                 key(108, 64)  # First restore reaches the client through the compositor shortcut.
                 restored = settle()

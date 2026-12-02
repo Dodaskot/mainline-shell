@@ -2104,9 +2104,13 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 			relocate_window_box(toplevel, &geometry, area, area);
 			wlr_scene_node_set_position(node, geometry.x, geometry.y);
 		}
-	}
-	if (decoration_changed || toplevel->snap) {
 		update_window_layout(toplevel);
+	} else if (toplevel->snap && !toplevel->maximized && !toplevel->fullscreen && toplevel->output) {
+		/* Content commits only affect placement when the client outgrows its half. */
+		struct wlr_box area = snap_area(toplevel->output, toplevel->snap);
+		if (!fits_snap_area(toplevel, &area)) {
+			update_window_layout(toplevel);
+		}
 	}
 	window_decoration_draw(toplevel, false);
 	if (toplevel->xdg_toplevel->base->initial_commit) {
