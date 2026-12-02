@@ -27,6 +27,7 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -2023,6 +2024,7 @@ int main(int argc, char *argv[]) {
 	wlr_data_device_manager_create(server.wl_display);
 	wlr_primary_selection_v1_device_manager_create(server.wl_display);
 	wlr_viewporter_create(server.wl_display);
+	wlr_fractional_scale_manager_v1_create(server.wl_display, 1);
 	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
 	if (!server.idle_notifier) {
 		return 1;
