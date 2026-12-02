@@ -1,0 +1,9 @@
+[SddmGreeterTheme]
+Name=Mainline Shell
+Description=Mainline Shell sign-in
+Type=sddm-theme
+Version=0.1
+MainScript=Main.qml
+Theme-Id=mainline-shell
+QtVersion=6
+License=MIT

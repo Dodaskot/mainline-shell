@@ -150,3 +150,24 @@ On the OnePlus 15, Settings rendered at 1272×2772 in the outer X11 window
 after the Android activity supplied its portrait dimensions. The phone runs
 the Linux programs locally in PRoot. Android provides the display and owns
 the hardware. [Termux:X11 installation](https://github.com/termux/termux-x11#setup-instructions)
+
+## Mainline sign-in screen
+
+The Mainline greeter uses the lock screen's graphite palette, compact clock and
+touch keyboard with two alphabetic layouts and symbols. SDDM supplies the list
+of users and desktop sessions, handles PAM authentication and starts the chosen
+session. The greeter can also accept a manually entered user name.
+
+The native packages install the theme at `/usr/share/sddm/themes/mainline-shell`.
+Use SDDM 0.21 built with Qt 6 and the Qt Quick Controls module. On a
+Wayland SDDM installation, select the theme in an SDDM configuration drop-in:
+
+    [General]
+    InputMethod=
+    [Theme]
+    Current=mainline-shell
+
+The empty input method lets the theme present its own touch keyboard. To preview
+from an existing Wayland session, run
+`sddm-greeter-qt6 --test-mode --theme "$PWD/shell/greeter"` in the source checkout.
+[SDDM theme interface](https://github.com/sddm/sddm/wiki/Theming)

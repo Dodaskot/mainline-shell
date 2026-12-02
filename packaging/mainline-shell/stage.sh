@@ -40,6 +40,10 @@ install -Dm644 "$root/shell/session/sway.conf" "$share/mainline-shell/sway.conf"
 install -Dm644 "$root/shell/session/mainline-shell.desktop" "$share/applications/org.dodaskot.MainlineShell.desktop"
 install -Dm644 "$root/shell/session/mainline-shell-session.desktop" "$share/wayland-sessions/mainline-shell.desktop"
 install -Dm644 "$root/shell/session/mainline-shell.svg" "$share/icons/hicolor/scalable/apps/mainline-shell.svg"
+greeter="$share/sddm/themes/mainline-shell"
+for file in Main.qml GlassButton.qml TouchKeyboard.qml metadata.desktop; do
+    install -Dm644 "$root/shell/greeter/$file" "$greeter/$file"
+done
 licenses="$share/licenses/mainline-shell"
 install -Dm644 "$root/LICENSE" "$licenses/LICENSE"
 install -m644 "$root/ui/LICENSE" "$licenses/LICENSE.ui"

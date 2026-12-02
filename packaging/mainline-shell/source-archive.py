@@ -29,6 +29,12 @@ def selected(name: str) -> bool:
         }
     if name == 'shell/preview/android_gravity.c':
         return True
+    if p.parts[:2] == ('shell', 'greeter'):
+        return len(p.parts) == 3 and p.name in {
+            'Main.qml', 'GlassButton.qml', 'TouchKeyboard.qml', 'metadata.desktop',
+        }
+    if name == 'shell/tests/tst_greeter.qml':
+        return True
     if name.startswith('shell/'):
         return '__pycache__' not in p.parts and (p.suffix in ('.py', '.md', '.json', '.sh') or p.parts[1] == 'session')
     if name.startswith('docs/mainline-shell'):

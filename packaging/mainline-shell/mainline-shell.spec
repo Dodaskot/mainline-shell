@@ -71,6 +71,7 @@ sh packaging/mainline-shell/stage.sh "%{buildroot}" /usr
 %{_datadir}/xdg-desktop-portal/mainline-portals.conf
 %{_datadir}/applications/org.dodaskot.MainlineShell.desktop
 %{_datadir}/wayland-sessions/mainline-shell.desktop
+%{_datadir}/sddm/themes/mainline-shell/
 %{_datadir}/icons/hicolor/scalable/apps/mainline-shell.svg
 %{_datadir}/doc/mainline-shell/
 %license %{_datadir}/licenses/mainline-shell/
