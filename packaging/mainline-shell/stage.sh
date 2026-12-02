@@ -64,7 +64,8 @@ if command -v cmake >/dev/null && pkg-config --exists Qt6Qml Qt6Concurrent Qt6DB
         trap 'rm -rf -- "$greeter_build"' EXIT
         cmake -S "$root/shell/greeter/providers" -B "$greeter_build" -DCMAKE_BUILD_TYPE=Release
         cmake --build "$greeter_build"
-        cmake --install "$greeter_build" --prefix "$greeter"
+        # The target is already inside the staging root, including under make install.
+        DESTDIR= cmake --install "$greeter_build" --prefix "$greeter"
         sed -i 's/^SystemStatus=false$/SystemStatus=true/' "$greeter/theme.conf"
     )
 fi
