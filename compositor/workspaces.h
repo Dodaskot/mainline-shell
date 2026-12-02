@@ -51,7 +51,9 @@ static bool workspace_window_visible(const struct mainline_toplevel *window) {
 
 static void workspace_place_window(struct mainline_toplevel *window) {
 	struct mainline_server *server = window->server;
-	struct wlr_scene_tree *parent = window->fullscreen ? server->fullscreen_tree : server->app_tree;
+	/* Mobile keeps all apps in focus order under the navigation and keyboard layers. */
+	struct wlr_scene_tree *parent = window->fullscreen && !server->mobile
+		? server->fullscreen_tree : server->app_tree;
 	if (window->output && window->output->workspaces[0].windows) {
 		struct mainline_workspace *workspace = &window->output->workspaces[window->workspace];
 		parent = window->fullscreen ? workspace->fullscreen : workspace->windows;
