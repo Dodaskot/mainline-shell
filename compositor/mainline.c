@@ -1747,13 +1747,34 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 }
 
 static void xdg_popup_commit(struct wl_listener *listener, void *data) {
-
 	struct mainline_popup *popup = wl_container_of(listener, popup, commit);
-
-	if (popup->xdg_popup->base->initial_commit) {
-
-		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+	struct wlr_xdg_popup *xdg_popup = popup->xdg_popup;
+	if (!xdg_popup->base->initial_commit) {
+		return;
 	}
+	if (xdg_popup->base->data) {
+		wlr_xdg_surface_schedule_configure(xdg_popup->base);
+		return;
+	}
+	/* Layer-shell clients attach their parent after creating the XDG popup. */
+	struct wlr_surface *surface = xdg_popup->parent;
+	struct wlr_scene_tree *parent_tree = NULL;
+	if (surface) {
+		struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(surface);
+		struct wlr_layer_surface_v1 *layer_shell = wlr_layer_surface_v1_try_from_wlr_surface(surface);
+		struct mainline_layer *layer = layer_shell ? layer_shell->data : NULL;
+		parent_tree = parent ? parent->data : layer ? layer->scene->tree : NULL;
+	}
+	if (!parent_tree) {
+		wlr_xdg_popup_destroy(xdg_popup);
+		return;
+	}
+	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent_tree, xdg_popup->base);
+	if (!xdg_popup->base->data) {
+		wl_resource_post_no_memory(xdg_popup->resource);
+		return;
+	}
+	wlr_xdg_surface_schedule_configure(xdg_popup->base);
 }
 
 static void xdg_popup_destroy(struct wl_listener *listener, void *data) {
@@ -1767,21 +1788,13 @@ static void xdg_popup_destroy(struct wl_listener *listener, void *data) {
 }
 
 static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
-
 	struct wlr_xdg_popup *xdg_popup = data;
-
 	struct mainline_popup *popup = calloc(1, sizeof(*popup));
-	popup->xdg_popup = xdg_popup;
-
-	struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent);
-	struct wlr_layer_surface_v1 *layer_shell = wlr_layer_surface_v1_try_from_wlr_surface(xdg_popup->parent);
-	struct mainline_layer *layer = layer_shell ? layer_shell->data : NULL;
-	struct wlr_scene_tree *parent_tree = parent ? parent->data : layer ? layer->scene->tree : NULL;
-	if (!parent_tree) {
-		free(popup);
+	if (!popup) {
+		wl_resource_post_no_memory(xdg_popup->resource);
 		return;
 	}
-	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent_tree, xdg_popup->base);
+	popup->xdg_popup = xdg_popup;
 
 	popup->commit.notify = xdg_popup_commit;
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);

@@ -397,6 +397,7 @@ class Output:
         self.popup_kind = ""
         self.popup_preview = False
         self.popup_key = ()
+        self.dock_cue_update = 0
         self.gesture = None
         self.contacts = set()
         self.gesture_source = 0
@@ -708,6 +709,9 @@ class Output:
         widget.add_tick_callback(animate)
 
     def dismiss(self):
+        if self.dock_cue_update:
+            GLib.source_remove(self.dock_cue_update)
+            self.dock_cue_update = 0
         if self.popup:
             window = self.popup
             self.popup = None
@@ -809,6 +813,13 @@ class Output:
         self.fill_dock()
 
     def scroll_cues(self, *_):
+        # Visibility changes invalidate the GtkBox layout. Wait for the
+        # allocation that updates the scroller's adjustment to finish.
+        if self.popup_kind == "dock" and not self.dock_cue_update:
+            self.dock_cue_update = GLib.idle_add(self.apply_scroll_cues)
+
+    def apply_scroll_cues(self):
+        self.dock_cue_update = 0
         value = self.adjust.get_value()
         maximum = self.adjust.get_upper() - self.adjust.get_page_size()
         overflow = maximum > 1
@@ -816,6 +827,7 @@ class Output:
         self.after.set_visible(overflow)
         self.before.set_sensitive(value > 1)
         self.after.set_sensitive(value < maximum - 1)
+        return GLib.SOURCE_REMOVE
 
     def dock_scroll(self, direction):
         advance = max(80, self.adjust.get_page_size() * .7)
