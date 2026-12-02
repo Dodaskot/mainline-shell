@@ -69,7 +69,10 @@ jobs:
             --compositor-dir "$lib" --artifacts "$out/quick-details"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
           /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
-          /usr/bin/python -B shell/tests/test_desktop_session_portals.py --stage "$stage" --artifacts "$out/session-portals"
+          # Arch gives Sway CAP_SYS_NICE. A plain copy can run headless in the container's bounding set.
+          install -Dm755 /usr/bin/sway "$out/portal-fixture/bin/sway"
+          PATH="$out/portal-fixture/bin:$PATH" /usr/bin/python -B shell/tests/test_desktop_session_portals.py \
+            --stage "$stage" --artifacts "$out/session-portals"
           /usr/bin/python -B shell/tests/test_desktop_gtk_palette.py --stage "$stage" --artifacts "$out/gtk-palette"
           version=$(cat packaging/mainline-shell/VERSION)
           (cd "$out" && sha256sum "mainline-shell-desktop-$version"-*.pkg.tar.zst > package.sha256)
