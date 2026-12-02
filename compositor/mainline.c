@@ -19,7 +19,9 @@
 #include <sys/wait.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/backend/drm.h>
 #include <wlr/backend/libinput.h>
+#include <wlr/backend/session.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
@@ -36,6 +38,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wlr_output_swapchain_manager.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
@@ -53,6 +56,7 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/util/log.h>
+#include <xf86drmMode.h>
 #include <xkbcommon/xkbcommon.h>
 #include "mainline-desktop-v1.server.h"
 
@@ -94,6 +98,7 @@ struct mainline_contact {
 struct mainline_server {
 	struct wl_display *wl_display;
 	struct wlr_backend *backend;
+	struct wlr_session *session;
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
 	struct wlr_scene *scene;
@@ -194,6 +199,7 @@ struct mainline_output {
 	struct wl_listener present;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
+	struct wl_listener drm_change;
 	struct wlr_box usable;
 	struct mainline_workspace workspaces[MAINLINE_WORKSPACE_COUNT];
 	uint32_t active_workspace;
@@ -1647,6 +1653,72 @@ static void queue_layout(struct mainline_server *server) {
 	}
 }
 
+static void output_drm_change(struct wl_listener *listener, void *data) {
+	struct mainline_output *output = wl_container_of(listener, output, drm_change);
+	const struct wlr_device_change_event *event = data;
+	if (event->type != WLR_DEVICE_HOTPLUG || !output->server->session->active) {
+		return;
+	}
+	struct wlr_output *handle = output->wlr_output;
+	uint32_t id = wlr_drm_connector_get_id(handle);
+	if (event->hotplug.connector_id && event->hotplug.connector_id != id) {
+		return;
+	}
+	drmModeConnector *connector = drmModeGetConnectorCurrent(wlr_backend_get_drm_fd(handle->backend), id);
+	if (!connector) {
+		return;
+	}
+	bool added = false;
+	if (connector->connection == DRM_MODE_CONNECTED) {
+		for (int i = 0; i < connector->count_modes; ++i) {
+			drmModeModeInfo info = connector->modes[i];
+			if (!(info.type & DRM_MODE_TYPE_PREFERRED) || (info.flags & DRM_MODE_FLAG_INTERLACE)) {
+				continue;
+			}
+			bool known = false;
+			struct wlr_output_mode *mode;
+			wl_list_for_each(mode, &handle->modes, link) {
+				drmModeModeInfo existing = *wlr_drm_mode_get_info(mode);
+				existing.type = info.type;
+				if (memcmp(&existing, &info, sizeof(info)) == 0) {
+					known = true;
+					break;
+				}
+			}
+			if (!known) {
+				/* wlroots 0.20 loads the list on connect. Publish the exact
+				 * kernel timing when the preferred mode changes in place. */
+				info.type = DRM_MODE_TYPE_USERDEF;
+				added |= wlr_drm_connector_add_mode(handle, &info) != NULL;
+			}
+		}
+	}
+	drmModeFreeConnector(connector);
+	if (added) {
+		/* Complete the output-manager batch even when only the mode list changed. */
+		output->server->output_manager->current_configuration_dirty = true;
+		queue_layout(output->server);
+	}
+}
+
+static void watch_output_drm(struct mainline_output *output) {
+	wl_list_init(&output->drm_change.link);
+	struct wlr_session *session = output->server->session;
+	struct wlr_output *handle = output->wlr_output;
+	if (!session || output->server->mobile || !wlr_output_is_drm(handle)) {
+		return;
+	}
+	int fd = wlr_backend_get_drm_fd(handle->backend);
+	struct wlr_device *device;
+	wl_list_for_each(device, &session->devices, link) {
+		if (device->fd == fd) {
+			output->drm_change.notify = output_drm_change;
+			wl_signal_add(&device->events.change, &output->drm_change);
+			return;
+		}
+	}
+}
+
 static void update_outputs(struct mainline_server *server, struct wlr_output_configuration_v1 *config, bool apply) {
 	if (server->locked) {
 		wlr_output_configuration_v1_send_failed(config);
@@ -1655,10 +1727,25 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 	}
 	size_t count = 0;
 	struct wlr_backend_output_state *states = wlr_output_configuration_v1_build_state(config, &count);
-	bool ok = states && count && wlr_backend_test(server->backend, states, count);
+	/* KMS must test with framebuffers sized for the requested modes. */
+	struct wlr_output_swapchain_manager swapchains;
+	wlr_output_swapchain_manager_init(&swapchains, server->backend);
+	bool ok = states && count && wlr_output_swapchain_manager_prepare(&swapchains, states, count);
 	if (apply && ok) {
-		ok = wlr_backend_commit(server->backend, states, count);
+		for (size_t i = 0; i < count && ok; ++i) {
+			struct wlr_backend_output_state *state = &states[i];
+			if (!state->base.enabled) {
+				continue;
+			}
+			struct wlr_scene_output *scene = wlr_scene_get_scene_output(server->scene, state->output);
+			struct wlr_scene_output_state_options options = {
+				.swapchain = wlr_output_swapchain_manager_get_swapchain(&swapchains, state->output),
+			};
+			ok = scene && options.swapchain && wlr_scene_output_build_state(scene, &state->base, &options);
+		}
+		ok = ok && wlr_backend_commit(server->backend, states, count);
 		if (ok) {
+			wlr_output_swapchain_manager_apply(&swapchains);
 			struct wlr_output_configuration_head_v1 *item;
 			wl_list_for_each(item, &config->heads, link) {
 				struct wlr_output *output = item->state.output;
@@ -1695,6 +1782,7 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 		}
 		free(states);
 	}
+	wlr_output_swapchain_manager_finish(&swapchains);
 	wlr_output_configuration_v1_destroy(config);
 }
 
@@ -1746,6 +1834,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->present.link);
 	wl_list_remove(&output->request_state.link);
+	wl_list_remove(&output->drm_change.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
 	if (output->lock_background) {
@@ -1807,6 +1896,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 
 	output->destroy.notify = output_destroy;
 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
+	watch_output_drm(output);
 
 	wl_list_insert(&server->outputs, &output->link);
 
@@ -2433,7 +2523,7 @@ int main(int argc, char *argv[]) {
 		wl_display_destroy(server.wl_display);
 		return 1;
 	}
-	server.backend = wlr_backend_autocreate(event_loop, NULL);
+	server.backend = wlr_backend_autocreate(event_loop, &server.session);
 	if (server.backend == NULL) {
 		wlr_log(WLR_ERROR, "failed to create wlr_backend");
 		return 1;

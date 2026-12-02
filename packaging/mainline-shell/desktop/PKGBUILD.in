@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=mainline-shell-desktop
 pkgver=@VERSION@
-pkgrel=13
+pkgrel=14
 pkgdesc='Mainline Shell desktop session with its own Wayland compositor'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
@@ -9,8 +9,8 @@ license=('MIT' 'CC0-1.0')
 depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon'
          'python' 'python-gobject' 'glib2' 'dbus' 'wl-clipboard' 'webkit2gtk-4.1'
          'python-cairo' 'gtk3' 'gtk-layer-shell' 'vte3' 'mesa' 'libglvnd' 'wlroots0.20'
-         'json-c' 'gtklock' 'wlr-randr' 'libinput' 'cairo' 'util-linux')
-makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'libdrm' 'cmake' 'qt6-declarative')
+         'json-c' 'gtklock' 'wlr-randr' 'libdrm' 'libinput' 'cairo' 'util-linux')
+makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'cmake' 'qt6-declarative')
 optdepends=('xdg-desktop-portal-gtk: GTK file chooser' 'sddm: Mainline graphical greeter'
             'grim: local screenshots' 'wireplumber: audio output and application volume')
 conflicts=('mainline-shell' 'mainline-shell-git')
