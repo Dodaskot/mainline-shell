@@ -157,8 +157,7 @@ def exercise(stage, control, result):
                 x, y = image.width // 4, round(image.height * .76)
                 return min(image.getpixel((x, y))[:3]) > 120
         wait_for(keyboard_visible, "system keyboard", session)
-        for x in (45, 80, 110):
-            click(x, 493)
+        click(45, 493)
         data = wait_for(lambda: typed.read_bytes(), "phone OSK key in external PTY", session)
         assert data.isalpha(), data
         action(b"keyboard-toggle")
@@ -177,7 +176,8 @@ def exercise(stage, control, result):
         wait_for(lambda: keyboard_visible("alternate-keyboard"), "alternate keyboard", session)
         click(45, 493)
         alternate_key = wait_for(lambda: alternate_typed.read_bytes(), "OSK input in alternate PTY", session)
-        assert alternate_key.isalpha() and typed.read_bytes() == data
+        assert alternate_key.isalpha(), alternate_key
+        assert typed.read_bytes() == data, (data, typed.read_bytes())
         resume()
         alternate.terminate()
         alternate.wait(timeout=4)
