@@ -105,7 +105,9 @@ class Terminal(Gtk.Application):
             size = 11
         if type(scrollback) is not int or not 100 <= scrollback <= 500000:
             scrollback = 10000
-        self.term.set_font(Pango.FontDescription.from_string(f"{name} {size}"))
+        font = Pango.FontDescription.from_string(name)
+        font.set_size(size * Pango.SCALE)
+        self.term.set_font(font)
         self.term.set_scrollback_lines(scrollback)
         colours = read_settings(self.colours)
         chosen = (colours.get("scheme", {}).get(shell.get("terminal_scheme"))
@@ -174,6 +176,10 @@ class Terminal(Gtk.Application):
             self.failure(self.tr("Could not save terminal preferences", "Не вдалося зберегти налаштування термінала"))
 
     def keys(self, _term, event):
+        modifiers = event.state & Gtk.accelerator_get_default_mod_mask()
+        if (event.keyval, modifiers) in ((Gdk.KEY_Menu, 0), (Gdk.KEY_F10, Gdk.ModifierType.SHIFT_MASK)):
+            self.show_menu(event, keyboard=True)
+            return True
         control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
         if not control:
@@ -200,6 +206,10 @@ class Terminal(Gtk.Application):
     def menu(self, _term, event):
         if event.button != 3:
             return False
+        self.show_menu(event)
+        return True
+
+    def show_menu(self, event, *, keyboard=False):
         menu = Gtk.Menu()
         for title, action in (
                 (self.tr("Copy", "Копіювати"), self.copy),
@@ -210,8 +220,11 @@ class Terminal(Gtk.Application):
             item.connect("activate", lambda _, run=action: run())
             menu.append(item)
         menu.show_all()
-        menu.popup_at_pointer(event)
-        return True
+        if keyboard:
+            menu.popup_at_widget(self.term, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.NORTH_WEST, event)
+            menu.select_first(True)
+        else:
+            menu.popup_at_pointer(event)
 
     def configure(self):
         dialog = Gtk.Dialog(title=self.tr("Terminal preferences", "Налаштування термінала"), transient_for=self.window, modal=True)
@@ -221,6 +234,8 @@ class Terminal(Gtk.Application):
         prefs = read_settings(self.preferences)
         font = Gtk.FontButton(font_name=self.term.get_font().to_string())
         font.set_use_font(True)
+        # VTE keeps the base font upright and applies italics through terminal attributes.
+        font.set_filter_func(lambda _family, face, _data: face.describe().get_style() == Pango.Style.NORMAL, None)
         lines = Gtk.SpinButton.new_with_range(100, 500000, 100)
         lines.set_value(self.term.get_scrollback_lines())
         grid.attach(label(self.tr("Font", "Шрифт"), xalign=0), 0, 0, 1, 1)
@@ -231,9 +246,10 @@ class Terminal(Gtk.Application):
 
         def response(popup, code):
             if code == Gtk.ResponseType.APPLY:
-                desc = Pango.FontDescription.from_string(font.get_font_name())
-                prefs.update(font=desc.get_family(), size=round(desc.get_size() / Pango.SCALE),
-                             scrollback=lines.get_value_as_int())
+                desc = font.get_font_desc() or self.term.get_font().copy()
+                size = max(7, min(30, round(desc.get_size() / Pango.SCALE)))
+                desc.unset_fields(Pango.FontMask.SIZE | Pango.FontMask.STYLE)
+                prefs.update(font=desc.to_string(), size=size, scrollback=lines.get_value_as_int())
                 try:
                     atomic_json(self.preferences, prefs)
                     self.refresh()
