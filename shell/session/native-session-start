@@ -3,11 +3,7 @@
 set -eu
 libdir=${MAINLINE_SHELL_LIBDIR:?}
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    set -- WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
-    if [ "${MAINLINE_SHELL_NESTED:-1}" = 0 ]; then
-        set -- --systemd "$@"
-    fi
-    dbus-update-activation-environment "$@" || :
+    dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE || :
 fi
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$XDG_RUNTIME_DIR/mainline-shell/notifications-$$.sock"
 python3 -B "$libdir/notifications.py" &

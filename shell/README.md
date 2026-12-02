@@ -95,6 +95,11 @@ On a system with a graphical login, choose your Linux account and desktop sessio
 
 ## Desktop integration and hardware qualification
 
+Native Desktop starts a separate Wayland runtime and D-Bus session at login.
+FileChooser and its permissions belong to that login. Portal grants expire
+at logout. Audio continues to use the user's PipeWire session. ScreenCast
+is unavailable in the direct desktop profile.
+
 Native Desktop supplies a themed titlebar to Wayland applications that request
 server-side decoration through `xdg-decoration`. The app's content and any
 client-side decoration remain under the client's control. The titlebar has

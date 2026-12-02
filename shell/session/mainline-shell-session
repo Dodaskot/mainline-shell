@@ -16,10 +16,36 @@ if [ "${1:-}" = --direct ]; then
     else
         export MAINLINE_SHELL_NESTED=0
     fi
-    if [ "$MAINLINE_SHELL_NESTED" -eq 1 ] || [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
+    if [ "$MAINLINE_SHELL_NESTED" -eq 1 ]; then
         exec dbus-run-session -- "$lib/mainline-compositor" "$@" -- "$lib/native-session-start"
     fi
-    exec "$lib/mainline-compositor" "$@" -- "$lib/native-session-start"
+    # A second login for this user must have its own Wayland and D-Bus services.
+    # Keep the host audio sockets, which are shared by the user's sessions.
+    outer_runtime=${XDG_RUNTIME_DIR:?A user runtime directory is required}
+    session_runtime=$(mktemp -d "$outer_runtime/ml-desktop.XXXXXXXX")
+    cleanup_desktop() {
+        # Document portal teardown can outlive the session bus briefly.
+        for delay in 1 1 1 1 0; do
+            find "$session_runtime" -xdev -depth -delete 2>/dev/null && return
+            sleep "$delay"
+        done
+        echo "Mainline Shell: could not remove private runtime $session_runtime" >&2
+    }
+    trap cleanup_desktop EXIT
+    unset AT_SPI_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS
+    export XDG_RUNTIME_DIR="$session_runtime" PIPEWIRE_RUNTIME_DIR="${PIPEWIRE_RUNTIME_DIR:-$outer_runtime}"
+    export PULSE_RUNTIME_PATH="${PULSE_RUNTIME_PATH:-$outer_runtime/pulse}"
+    python3 -B "$lib/desktop_portal_runtime.py"
+    setsid --wait dbus-run-session -- "$lib/mainline-compositor" "$@" -- "$lib/native-session-start" &
+    session_pid=$!
+    stop_desktop() {
+        kill -TERM -"$session_pid" 2>/dev/null || :
+        wait "$session_pid" 2>/dev/null || :
+        exit 130
+    }
+    trap stop_desktop HUP INT TERM
+    wait "$session_pid"
+    exit $?
 fi
 backend=sway
 profile=sway.conf

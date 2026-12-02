@@ -39,7 +39,8 @@ jobs:
         run: |
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
-            adwaita-icon-theme foot grim pipewire-audio python-pillow ttf-dejavu wayland-utils wireplumber
+            adwaita-icon-theme foot grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
+            xdg-desktop-portal-gtk
       - name: Build and verify the desktop package as an ordinary user
         run: |
           useradd --create-home builder
@@ -68,6 +69,7 @@ jobs:
             --compositor-dir "$lib" --artifacts "$out/quick-details"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
           /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
+          /usr/bin/python -B shell/tests/test_desktop_session_portals.py --stage "$stage" --artifacts "$out/session-portals"
           version=$(cat packaging/mainline-shell/VERSION)
           (cd "$out" && sha256sum "mainline-shell-desktop-$version"-*.pkg.tar.zst > package.sha256)
           RUN
@@ -87,4 +89,5 @@ jobs:
             ${{ runner.temp }}/native-arch/quick-details/
             ${{ runner.temp }}/native-arch/files/
             ${{ runner.temp }}/native-arch/files-shortcuts/
+            ${{ runner.temp }}/native-arch/session-portals/
           if-no-files-found: warn
