@@ -57,7 +57,7 @@ if [ -n "${WAYLAND_DISPLAY-}" ] || [ -n "${DISPLAY-}" ]; then
 else
     MAINLINE_SHELL_NESTED=0
 fi
-XDG_CURRENT_DESKTOP=Mainline:Sway
+XDG_CURRENT_DESKTOP=Sway:Mainline
 XDG_SESSION_DESKTOP=mainline-shell
 XDG_SESSION_TYPE=wayland
 MAINLINE_SHELL_SESSION=1
