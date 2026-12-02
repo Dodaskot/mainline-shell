@@ -110,6 +110,22 @@ static void shortcut_event(void *data, struct mainline_desktop_v1 *desktop,
 	}
 }
 
+static void window_menu_event(void *data, struct mainline_desktop_v1 *desktop,
+		const char *output, uint32_t id, int32_t x, int32_t y) {
+	struct client *client = data;
+	if (client->watching) {
+		struct json_object *message = json_object_new_object();
+		STRING(message, "action", "window-menu");
+		STRING(message, "output", output);
+		INTEGER(message, "id", id);
+		INTEGER(message, "x", x);
+		INTEGER(message, "y", y);
+		puts(json_object_to_json_string_ext(message, JSON_C_TO_STRING_PLAIN));
+		fflush(stdout);
+		json_object_put(message);
+	}
+}
+
 static void bindings_result_event(void *data, struct mainline_desktop_v1 *desktop,
 		uint32_t success, const char *error) {
 	result_event(data, desktop, success);
@@ -143,6 +159,7 @@ static const struct mainline_desktop_v1_listener desktop_listener = {
 	.changed = changed_event, .result = result_event, .shortcut = shortcut_event,
 	.bindings_result = bindings_result_event,
 	.workspace = workspace_event, .window_workspace = window_workspace_event,
+	.window_menu = window_menu_event,
 };
 
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,

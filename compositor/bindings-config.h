@@ -96,7 +96,7 @@ static bool binding_action_parse(struct json_object *object, struct binding_acti
 	static const char *const axes[] = {"width", "height"};
 	static const char *const switches[] = {"toggle", "enable", "disable"};
 	static const char *const snaps[] = {"restore", "left", "right"};
-	static const char *const panels[] = {"launcher", "dock", "overview", "quick", "settings", "terminal", "bindings"};
+	static const char *const panels[] = {"launcher", "dock", "overview", "quick", "settings", "terminal", "bindings", "window-menu"};
 	int op = binding_option(binding_text(object, "op", 32, false), operations,
 		sizeof(operations) / sizeof(*operations));
 	if (op < 0) {

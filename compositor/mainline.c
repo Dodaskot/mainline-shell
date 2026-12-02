@@ -115,6 +115,7 @@ struct mainline_server {
 	struct mainline_toplevel *caption_hover, *caption_press;
 	enum caption_target caption_hover_target, caption_press_target;
 	struct wlr_input_device *caption_input;
+	uint32_t caption_button;
 	struct wl_listener caption_input_destroy;
 	struct wl_event_source *caption_tooltip_timer;
 	struct wlr_scene_buffer *caption_tooltip;
@@ -294,6 +295,8 @@ static void focus_layer(struct mainline_layer *layer);
 static void desktop_changed(struct mainline_server *server);
 static bool send_shortcut(struct mainline_server *server, const char *action);
 static bool send_shortcut_to(struct mainline_server *server, struct mainline_output *output, const char *action);
+static bool send_window_menu(struct mainline_toplevel *window, int x, int y);
+static bool shortcut_window_menu(struct mainline_toplevel *window);
 static void focus_lock_surface(struct mainline_server *server, struct wlr_surface *surface);
 static void arrange_lock(struct mainline_output *output);
 static void finish_lock_if_presented(struct mainline_server *server);
@@ -496,12 +499,15 @@ static void keyboard_handle_key(
 		handled = keyboard->reserved[event->keycode];
 		keyboard->reserved[event->keycode] = false;
 	} else if (!handled && !server->locked && !keyboard_inhibited(server) &&
-			strcmp(server->binding_mode, "default") == 0 && (modifiers & WLR_MODIFIER_LOGO) &&
-			keyboard->wlr_keyboard->keymap) {
-		const xkb_keysym_t *syms;
-		int nsyms = xkb_keymap_key_get_syms_by_level(keyboard->wlr_keyboard->keymap, keycode, 0, 0, &syms);
-		for (int i = 0; i < nsyms && !handled; i++) {
-			handled = handle_keybinding(server, syms[i], modifiers);
+			strcmp(server->binding_mode, "default") == 0 && keyboard->wlr_keyboard->keymap) {
+		if (event->keycode == KEY_SPACE && (modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2)) == WLR_MODIFIER_ALT) {
+			handled = shortcut_window_menu(server->focused);
+		} else if (modifiers & WLR_MODIFIER_LOGO) {
+			const xkb_keysym_t *syms;
+			int nsyms = xkb_keymap_key_get_syms_by_level(keyboard->wlr_keyboard->keymap, keycode, 0, 0, &syms);
+			for (int i = 0; i < nsyms && !handled; i++) {
+				handled = handle_keybinding(server, syms[i], modifiers);
+			}
 		}
 		if (event->keycode < KEY_CNT) {
 			keyboard->reserved[event->keycode] = handled;
@@ -1085,7 +1091,7 @@ static bool caption_pointer_button(struct mainline_server *server,
 	enum caption_target target;
 	if (server->caption_input) {
 		if (&event->pointer->base != server->caption_input ||
-				event->button != BTN_LEFT || event->state != WL_POINTER_BUTTON_STATE_RELEASED) {
+				event->button != server->caption_button || event->state != WL_POINTER_BUTTON_STATE_RELEASED) {
 			return true;
 		}
 		struct mainline_toplevel *window = server->caption_press;
@@ -1096,7 +1102,9 @@ static bool caption_pointer_button(struct mainline_server *server,
 		if (window) {
 			window_decoration_cancel(window);
 		}
-		if (window && under == window && pressed == target && workspace_window_visible(window)) {
+		if (window && under == window && event->button == BTN_RIGHT) {
+			send_window_menu(window, server->cursor->x, server->cursor->y);
+		} else if (window && under == window && pressed == target && workspace_window_visible(window)) {
 			switch (pressed) {
 			case CAPTION_TARGET_MINIMIZE:
 				set_window_minimized(window, true);
@@ -1123,16 +1131,20 @@ static bool caption_pointer_button(struct mainline_server *server,
 		return false;
 	}
 	wlr_seat_pointer_notify_clear_focus(server->seat);
-	if (event->button != BTN_LEFT) {
+	if (event->button != BTN_LEFT && event->button != BTN_RIGHT) {
 		return true;
 	}
 	dismiss_popup_on_click(server, server->seat->keyboard_state.focused_surface, NULL);
 	focus_toplevel(window);
-	window_decoration_hover(server, window, target);
 	server->caption_input = &event->pointer->base;
+	server->caption_button = event->button;
 	server->caption_input_destroy.notify = caption_pointer_device_destroyed;
 	wl_signal_add(&server->caption_input->events.destroy, &server->caption_input_destroy);
 	server->caption_press = window;
+	if (event->button == BTN_RIGHT) {
+		return true;
+	}
+	window_decoration_hover(server, window, target);
 	server->caption_press_target = target;
 	window_decoration_clear_tooltip(server);
 	window_decoration_draw(window, false);

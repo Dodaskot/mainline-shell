@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_desktop_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_desktop_v1" version="4">
+  <interface name="mainline_desktop_v1" version="5">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
       Window IDs belong to one compositor instance. The compositor uses the
@@ -108,6 +108,13 @@
       <arg name="id" type="uint"/>
       <arg name="number" type="uint"/>
       <arg name="active" type="uint"/>
+    </event>
+    <event name="window_menu" since="5">
+      <description summary="show actions for the requested window on its display"/>
+      <arg name="output" type="string"/>
+      <arg name="id" type="uint"/>
+      <arg name="x" type="int" summary="logical horizontal position in the output layout"/>
+      <arg name="y" type="int" summary="logical vertical position in the output layout"/>
     </event>
   </interface>
 </protocol>

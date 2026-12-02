@@ -36,6 +36,29 @@ static bool send_shortcut_to(struct mainline_server *server, struct mainline_out
 	return true;
 }
 
+static bool send_window_menu(struct mainline_toplevel *window, int x, int y) {
+	if (!window || window->server->locked || window->server->mobile || !workspace_window_visible(window)) {
+		return false;
+	}
+	bool delivered = false;
+	struct wl_resource *client;
+	wl_resource_for_each(client, &window->server->desktop_clients) {
+		if (wl_resource_get_version(client) >= MAINLINE_DESKTOP_V1_WINDOW_MENU_SINCE_VERSION) {
+			mainline_desktop_v1_send_window_menu(client, window->output->wlr_output->name, window->id, x, y);
+			delivered = true;
+		}
+	}
+	return delivered;
+}
+
+static bool shortcut_window_menu(struct mainline_toplevel *window) {
+	if (!window) {
+		return false;
+	}
+	const struct wlr_scene_node *node = &window->scene_tree->node;
+	return send_window_menu(window, node->x + 8, node->y + 4);
+}
+
 static struct mainline_output *named_output(struct mainline_server *server, const char *name) {
 	struct mainline_output *output;
 	wl_list_for_each(output, &server->outputs, link) {

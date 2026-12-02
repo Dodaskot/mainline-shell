@@ -222,7 +222,14 @@ class Desktop:
             if self.direct and event.get("action"):
                 bar = self.bars.get(event["output"])
                 if bar:
-                    self.open_shortcut(bar, event["action"])
+                    if event["action"] == "window-menu":
+                        _, _, windows, _ = self.direct.snapshot()
+                        window = next((w for w in windows if w.id == event["id"] and w.output == bar.name
+                                       and w.workspace_active and not w.hidden), None)
+                        if window:
+                            bar.open("window-menu", toggle=True, menu=(window, event["x"], event["y"]))
+                    else:
+                        self.open_shortcut(bar, event["action"])
             elif action.startswith("mainline-desktop-window-"):
                 self.caption_event(action.removeprefix("mainline-desktop-window-"))
             elif action.startswith("mainline-desktop-"):
@@ -457,6 +464,7 @@ class Output:
         self.output = output
         self.fullscreen = None
         self.popup = None
+        self.popup_menu_target = None
         self.details = None
         self.popup_kind = ""
         self.popup_preview = False
@@ -557,7 +565,7 @@ class Output:
     def refresh(self, output, fullscreen):
         resized = output["rect"] != self.output["rect"]
         self.output = output
-        if resized and self.details:
+        if resized and (self.details or self.popup_menu_target):
             self.position_popup()
         if self.desktop.direct:
             current = next((ws["num"] for ws in self.desktop.workspaces
@@ -574,6 +582,11 @@ class Output:
         key = self.window_key()
         if self.popup_kind in ("dock", "overview") and not self.popup_preview and key != self.popup_key:
             self.update_popup_windows()
+        if self.popup_menu_target:
+            target = self.popup_menu_target[0]
+            if not any(w.id == target.id and w.output == self.name and w.workspace_active and not w.hidden
+                       and w.maximized == target.maximized and w.fullscreen == target.fullscreen for w in key):
+                self.dismiss(immediate=True)
         if fullscreen != self.fullscreen:
             initial = self.fullscreen is None
             self.fullscreen = fullscreen
@@ -820,14 +833,14 @@ class Output:
         elif self.popup_kind == "overview":
             self.fill_overview()
 
-    def open(self, kind, *, toggle=False, preview=False):
+    def open(self, kind, *, toggle=False, preview=False, menu=None):
         active = self.desktop.active_popup
         if active and active != self:
             active.cancel_gesture(immediate=True)
             active.dismiss(immediate=True)
         if self.gesture is not None and not preview:
             self.cancel_gesture(immediate=True)
-        if self.popup and self.popup_kind == kind:
+        if self.popup and self.popup_kind == kind and (not menu or self.popup_menu_target[0].id == menu[0].id):
             if kind == "dock" and self.dock_closing:
                 self.dock_closing = False
                 self.popup_preview = preview
@@ -843,14 +856,16 @@ class Output:
         self.dismiss(immediate=True)
         self.desktop.active_popup = self
         self.popup_kind = kind
+        self.popup_menu_target = menu
         self.popup_preview = preview
         from_top = kind in DETAILS or kind in ("quick", "notifications", "editor", "bindings")
-        anchors = ("TOP", "RIGHT") if from_top else ("BOTTOM",)
+        anchors = ("TOP", "LEFT") if menu else ("TOP", "RIGHT") if from_top else ("BOTTOM",)
         keyboard = Layer.KeyboardMode.NONE if preview else Layer.KeyboardMode.EXCLUSIVE
         self.popup = layer(f"mainline-{kind}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
         self.popup.connect("key-press-event", self.popup_key_pressed)
         self.popup_edge = Layer.Edge.TOP if from_top else Layer.Edge.BOTTOM
-        self.position_popup()
+        if not menu:
+            self.position_popup()
         if from_top:
             Layer.set_margin(self.popup, Layer.Edge.RIGHT, 8)
         self.popup_body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
@@ -868,7 +883,7 @@ class Output:
             self.popup.add(self.popup_body)
         builds = {"dock": self.dock, "overview": self.overview, "launcher": self.launcher,
                   "quick": self.quick_settings, "notifications": self.notifications, "editor": self.editor,
-                  "bindings": self.bindings}
+                  "bindings": self.bindings, "window-menu": self.build_window_menu}
         if kind in DETAILS:
             self.details = QuickDetails(self, kind)
             self.desktop.change_control(["radio-page", kind], self.details.error_text)
@@ -881,6 +896,8 @@ class Output:
         else:
             natural = self.popup_body.get_preferred_size()[1]
             self.popup.set_default_size(max(1, natural.width), max(1, natural.height))
+            if menu:
+                self.position_popup()
         self.popup.show_all()
         if kind != "dock":
             self.fade(self.popup_body, 0.18, 1.0, self.desktop.duration(self))
@@ -902,6 +919,17 @@ class Output:
             Layer.set_margin(self.popup, Layer.Edge.BOTTOM, 0)
             if self.dock_canvas:
                 self.size_dock()
+            return
+        if self.popup_menu_target:
+            _, x, y = self.popup_menu_target
+            rect = self.output["rect"]
+            natural = self.popup_body.get_preferred_size()[1]
+            top = 8 if self.fullscreen else self.profile["height"] + 8
+            bottom = 8 if self.fullscreen else self.bottom_size[1] + 8
+            left = max(8, min(x - rect["x"], rect["width"] - natural.width - 8))
+            top = max(top, min(y - rect["y"], rect["height"] - natural.height - bottom))
+            Layer.set_margin(self.popup, Layer.Edge.LEFT, left)
+            Layer.set_margin(self.popup, Layer.Edge.TOP, top)
             return
         reserve = self.profile["height"] if self.popup_edge == Layer.Edge.TOP else self.bottom_size[1]
         thickness = 0 if self.fullscreen else reserve
@@ -1010,6 +1038,10 @@ class Output:
             self.cancel_gesture()
             self.dismiss()
             return True
+        if self.popup_menu_target and event.keyval in (Gdk.KEY_Up, Gdk.KEY_Down):
+            direction = Gtk.DirectionType.TAB_BACKWARD if event.keyval == Gdk.KEY_Up else Gtk.DirectionType.TAB_FORWARD
+            self.popup.child_focus(direction)
+            return True
         return False
 
     @staticmethod
@@ -1047,6 +1079,7 @@ class Output:
                 if self.desktop.live:
                     self.desktop.change_control(["radio-page", "home"], lambda _: None)
             self.popup = None
+            self.popup_menu_target = None
             self.popup_kind = ""
             self.popup_preview = False
             self.dock_canvas = None
@@ -1310,10 +1343,41 @@ class Output:
         self.overview_actions = {}
         self.fill_overview()
 
-    def overview_action(self, window, change, en, uk, symbol):
-        tooltip = "Restore size" if symbol == "restore" else en
-        action = button(self.tr(tooltip, uk), lambda: self.desktop.change_window(window, change), f"caption-{symbol}")
+    def build_window_menu(self):
+        window, _, _ = self.popup_menu_target
+        self.popup.set_focus_visible(True)
+        self.popup.get_accessible().set_name(self.tr("Window actions", "Дії з вікном"))
+        self.popup_body.set_size_request(max(1, min(260, self.output["rect"]["width"] - 16)), -1)
+        title = mark(label(window.title, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=24), "ml-heading")
+        self.popup_body.add(title)
+
+        def act(change):
+            self.desktop.change_window(window, change)
+            self.dismiss()
+
+        actions = [("minimize", "Minimize", "Згорнути", "minimize")]
+        if window.fullscreen:
+            actions.append(("fullscreen", "Exit fullscreen", "Вийти з повноекранного режиму", "restore"))
+        elif window.maximized:
+            actions.append(("maximize", "Restore size", "Відновити розмір", "restore"))
+        else:
+            actions.append(("maximize", "Maximize", "Розгорнути", "maximize"))
+        actions.append(("close", "Close", "Закрити", "close"))
+        for change, en, uk, symbol in actions:
+            action = self.caption_action(window, en, uk, symbol, lambda change=change: act(change), show_label=True)
+            self.popup_body.add(action)
+            if change == "minimize":
+                self.popup_focus = action
+
+    def caption_action(self, window, en, uk, symbol, activate, *, show_label=False):
+        tooltip = "Restore size" if en == "Restore size of" else en
+        action = button(self.tr(tooltip, uk), activate, f"caption-{symbol}",
+                        show_label=show_label)
         action.get_accessible().set_name(self.tr(f"{en} {window.title}", f"{uk} «{window.title}»"))
+        return action
+
+    def overview_action(self, window, change, en, uk, symbol):
+        action = self.caption_action(window, en, uk, symbol, lambda: self.desktop.change_window(window, change))
         self.overview_actions[window.id, change] = action
         return action
 

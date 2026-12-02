@@ -65,8 +65,8 @@ def exercise(artifacts, stage):
         desktop = stack.enter_context(process([sys.executable, "-B", chrome], env, artifacts / "desktop.log"))
         foot_trace = artifacts / "foot.log"
 
-        def foot(app, title, log):
-            stack.enter_context(process(["foot", "-o", "csd.preferred=server", "-o", "main.initial-window-size-pixels=640x380",
+        def foot(app, title, log, preferred="server"):
+            stack.enter_context(process(["foot", "-o", f"csd.preferred={preferred}", "-o", "main.initial-window-size-pixels=640x380",
                                          "--title", title, "--app-id", app, "/usr/bin/sleep", "300"],
                                         dict(env, WAYLAND_DEBUG="client"), log))
 
@@ -284,6 +284,91 @@ def exercise(artifacts, stage):
                   "profile_shortcut_precedence": True, "caption_drag_restores": True}
         (artifacts / "snap-receipt.json").write_text(json.dumps(result, indent=2) + "\n")
         print("PASS real SSD overview controls, pointer snap, keyboard snap and restore, 100%/200% outputs, fullscreen, maximize and drag")
+
+        command("wlr-randr", "--output", primary, "--custom-mode", "2560x1440@60Hz", "--pos", "0,240",
+                "--output", secondary, "--custom-mode", "3840x2160@60Hz", "--scale", "1.5",
+                "--transform", "90", "--pos", "2560,0")
+        outputs = {output["name"]: output for output in state()["outputs"]}
+        portrait = outputs[secondary]["rect"]
+        assert portrait == {"x": 2560, "y": 0, "width": 1440, "height": 2560}, outputs
+        assert outputs[secondary]["scale"] == 1.5 and outputs[primary]["rect"]["width"] == 2560
+        layout_width, layout_height = portrait["x"] + portrait["width"], portrait["height"]
+        manage("move", secondary)
+        manage("focus")
+        wait_for(lambda: window(right)["output"] == secondary, "right client on portrait 4K output", server)
+        time.sleep(.25)
+
+        def menu_from_shortcut(code=57, mods=8, title="Right Terminal"):
+            key(code, mods)
+            wait_for(lambda: item("Window actions") and has_focus(f"Minimize {title}"), "focused window actions", desktop)
+
+        menu_from_shortcut()
+        capture("window-menu-alt-space-4k", secondary)
+        key(108)  # Down selects Maximize.
+        wait_for(lambda: has_focus("Maximize Right Terminal"), "menu arrow focus", desktop)
+        time.sleep(.20)
+        capture("window-menu-arrow-focus-4k", secondary)
+        key(28)
+        wait_for(lambda: window(right)["maximized"] and not item("Window actions"), "menu maximize and dismiss", desktop)
+        menu_from_shortcut()
+        activate("Restore size Right Terminal")
+        wait_for(lambda: not window(right)["maximized"] and not item("Window actions"), "menu AT-SPI restore", desktop)
+
+        manage("fullscreen")
+        wait_for(lambda: window(right)["fullscreen"], "right client fullscreen", server)
+        time.sleep(.18)
+        menu_from_shortcut()
+        activate("Exit fullscreen Right Terminal")
+        wait_for(lambda: not window(right)["fullscreen"] and not item("Window actions"), "menu exits fullscreen", desktop)
+        menu_from_shortcut()
+        key(28)
+        wait_for(lambda: window(right)["hidden"] and not item("Window actions"), "menu minimizes its target", desktop)
+        manage("focus")
+        wait_for(lambda: window(right)["focused"] and not window(right)["hidden"], "same client restored", server)
+
+        menu_from_shortcut()
+        key(1)
+        wait_for(lambda: not item("Window actions"), "Escape closes window actions", desktop)
+        right_log = artifacts / "snap-right-client.log"
+        last_key = right_log.read_text().count(", 30, 1)")
+        key(30)
+        wait_for(lambda: right_log.read_text().count(", 30, 1)") > last_key, "keyboard back in the same Wayland window", server)
+
+        profile = NativeImporter().from_text("bindsym Mod1+Space nop\nbindsym Mod4+F9 mainline window-menu\n")
+        assert not profile.diagnostics, profile.diagnostics
+        apply_native(control, profile)
+        key(57, 8)
+        time.sleep(.15)
+        assert not item("Window actions")
+        menu_from_shortcut(67, 64)  # Super+F9 overrides the default shortcut.
+        key(1)
+        wait_for(lambda: not item("Window actions"), "custom shortcut menu dismissed", desktop)
+
+        client = window(right)["rect"]
+        pointer_move(client["x"] + 45, client["y"] - caption // 2)
+        pointer.send("right-press")
+        pointer.send("right-release")
+        wait_for(lambda: has_focus("Minimize Right Terminal"), "right-click real server caption", desktop)
+        capture("window-menu-right-click-4k", secondary)
+        activate("Close Right Terminal")
+        wait_for(lambda: not window(right) and not item("Window actions"), "menu closes only its target", desktop)
+        assert window(left)["id"] == initial_left["id"]
+
+        csd_app = APP + ".csd"
+        csd_trace = artifacts / "window-menu-csd-client.log"
+        foot(csd_app, "Client Decorated Terminal", csd_trace, preferred="client")
+        wait_for(lambda: (entry := window(csd_app)) and entry["focused"], "client-decorated window", server)
+        menu_from_shortcut(67, 64, "Client Decorated Terminal")
+        assert ".configure(1)" in "".join(line for line in csd_trace.read_text().splitlines()
+                                         if "zxdg_toplevel_decoration_v1" in line)
+        activate("Close Client Decorated Terminal")
+        wait_for(lambda: not window(csd_app), "menu manages a CSD window", desktop)
+        (artifacts / "window-menu-receipt.json").write_text(json.dumps({
+            "outputs": outputs, "keyboard_maximize": True, "atspi_restore_and_close": True,
+            "escape_returns_input_to_same_wayland_client": True, "profile_shortcut_precedence": True,
+            "caption_context_menu": True, "fullscreen_exit_and_minimize": True, "client_decoration_preserved": True,
+        }, indent=2) + "\n")
+        print("PASS focused window actions, keyboard and AT-SPI, profile override and SSD right-click on rotated 4K")
 
 
 if __name__ == "__main__":

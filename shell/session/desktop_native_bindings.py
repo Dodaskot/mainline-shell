@@ -18,7 +18,7 @@ MOD_BITS = {name: 1 << index for index, name in enumerate(
 DIRECTIONS = {"left", "right", "up", "down"}
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 DEVICE_ID = re.compile(r"[0-9]+:[0-9]+:[^\s\x00]+\Z")
-APP_ACTIONS = {"launcher", "dock", "overview", "quick", "settings", "terminal", "bindings"}
+APP_ACTIONS = {"launcher", "dock", "overview", "quick", "settings", "terminal", "bindings", "window-menu"}
 TILING_ACTIONS = {"layout", "split", "floating", "sticky", "scratchpad", "swap", "mark", "unmark",
                   "border", "focus_follows_mouse", "focus_wrapping"}
 SKIPPED = {"exec_on_activation", "conflict"}

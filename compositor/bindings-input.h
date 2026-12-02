@@ -198,7 +198,11 @@ static void binding_run(struct mainline_server *server, const struct native_bind
 			snprintf(server->binding_mode, sizeof(server->binding_mode), "%s", action->target);
 			break;
 		case BIND_SHELL:
-			send_shortcut(server, action->target);
+			if (strcmp(action->target, "window-menu") == 0) {
+				shortcut_window_menu(window);
+			} else {
+				send_shortcut(server, action->target);
+			}
 			break;
 		case BIND_EXEC: {
 			pid_t child = fork();
