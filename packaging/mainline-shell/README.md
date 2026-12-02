@@ -1,9 +1,9 @@
 # Mainline Shell 0.1 — development preview
 
-This is the existing Mainline Recovery interface adapted for a normal user
-Wayland session. The renderer, themes, glass effects, text, controls and
-internal application interfaces are reused. The separate Sway session
-provides window management for external applications.
+Mainline Shell adapts the Mainline Recovery renderer, themes, glass effects
+and application interfaces for a normal user Wayland session. The direct
+desktop and mobile sessions run the Mainline compositor on wlroots. The
+signed preview packages use the Sway session described below.
 
 The dedicated session uses a compositor session locker and PAM. The readiness
 matrix records which workflows have run in a virtual machine or on hardware.
@@ -43,6 +43,13 @@ matches the focused output by EDID and rechecks the target when the slider
 is released.
 
 ## Package formats and installation
+
+The [direct Arch desktop recipe](desktop/PKGBUILD.in) builds
+`mainline-shell-desktop` with its own SDDM entry. From a Git checkout, run
+`sh packaging/mainline-shell/desktop/build-arch.sh /absolute/build/directory`
+as an ordinary Arch user. For the direct mobile source stage, run
+`make install-mobile DESTDIR=/absolute/staging/directory PREFIX=/usr` on a
+system with the compositor build dependencies.
 
 A matching, built package can be installed with:
 
