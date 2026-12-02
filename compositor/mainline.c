@@ -87,6 +87,8 @@ struct mainline_server {
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
 	struct wl_list toplevels;
+	struct wl_list transitions;
+	struct wl_event_source *transition_timer;
 	struct wlr_foreign_toplevel_manager_v1 *foreign;
 	struct mainline_toplevel *focused;
 
@@ -159,6 +161,7 @@ struct mainline_toplevel {
 	struct mainline_server *server;
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct wlr_scene_tree *scene_tree;
+	struct window_transition *transition, *closing;
 	struct mainline_output *output;
 	uint32_t id;
 	struct wlr_box restored;
@@ -227,6 +230,8 @@ static bool keyboard_inhibited(const struct mainline_server *server);
 static void binding_stop_repeat(struct mainline_keyboard *keyboard);
 static void binding_cancel(struct mainline_server *server);
 static void binding_configure(struct mainline_server *server, int fd, bool apply, char *error, size_t error_size);
+
+#include "window-transitions.h"
 
 static void reset_child_signals(void) {
 	sigset_t signals;
@@ -338,7 +343,7 @@ static bool handle_keybinding(struct mainline_server *server, xkb_keysym_t sym, 
 	case XKB_KEY_q:
 	case XKB_KEY_Q:
 		if ((modifiers & WLR_MODIFIER_SHIFT) && server->focused) {
-			wlr_xdg_toplevel_send_close(server->focused->xdg_toplevel);
+			request_window_close(server->focused);
 			return true;
 		}
 		return false;
@@ -1208,6 +1213,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	if (output->server->locked && !output->lock_presented) {
 		output->lock_commit = output->wlr_output->commit_seq + 1;
 	}
+	window_transitions_prepare_frame(output->server);
 	wlr_scene_output_commit(scene_output, NULL);
 
 	struct timespec now;
@@ -1439,8 +1445,15 @@ static void focus_next(struct mainline_server *server) {
 }
 
 static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimized) {
+	bool transition = !toplevel->server->mobile && toplevel->minimized != minimized;
+	if (transition && minimized) {
+		window_animate_visibility(toplevel, false);
+	}
 	toplevel->minimized = minimized;
 	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, !minimized);
+	if (transition && !minimized) {
+		window_animate_visibility(toplevel, true);
+	}
 	if (toplevel->foreign) {
 		wlr_foreign_toplevel_handle_v1_set_minimized(toplevel->foreign, minimized);
 	}
@@ -1471,6 +1484,9 @@ static void window_state(struct mainline_toplevel *toplevel, bool maximized, boo
 	}
 	toplevel->maximized = maximized;
 	toplevel->fullscreen = fullscreen;
+	if (fullscreen) {
+		window_transition_finish(toplevel->transition);
+	}
 	wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, maximized);
 	wlr_xdg_toplevel_set_fullscreen(toplevel->xdg_toplevel, fullscreen);
 	if (toplevel->foreign) {
@@ -1536,7 +1552,7 @@ static void foreign_close(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_toplevel *window = wl_container_of(listener, window, foreign_close);
 	if (!window->server->locked) {
-		wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+		request_window_close(window);
 	}
 }
 
@@ -1592,11 +1608,15 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 		window_state(toplevel, maximize, requested->fullscreen, find_output(toplevel->server, requested->fullscreen_output));
 	}
 	focus_toplevel(toplevel);
+	if (!toplevel->server->mobile && !toplevel->transition) {
+		window_animate_visibility(toplevel, true);
+	}
 }
 
 static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	window_transition_unmap(toplevel);
 
 	if (toplevel == toplevel->server->grabbed_toplevel) {
 		reset_cursor_mode(toplevel->server);
@@ -1633,6 +1653,8 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
+	window_transition_finish(toplevel->transition);
+	window_transition_finish(toplevel->closing);
 
 	wl_list_remove(&toplevel->map.link);
 	wl_list_remove(&toplevel->unmap.link);
@@ -1965,6 +1987,10 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&layer_shell->events.new_surface, &server.new_layer_surface);
 
 	wl_list_init(&server.toplevels);
+	wl_list_init(&server.transitions);
+	if (!server.mobile) {
+		server.transition_timer = wl_event_loop_add_timer(event_loop, window_transition_tick, &server);
+	}
 	server.foreign = wlr_foreign_toplevel_manager_v1_create(server.wl_display);
 	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
 	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;
@@ -2078,6 +2104,10 @@ int main(int argc, char *argv[]) {
 	wl_display_run(server.wl_display);
 
 	wl_display_destroy_clients(server.wl_display);
+	window_transitions_reset(&server);
+	if (server.transition_timer) {
+		wl_event_source_remove(server.transition_timer);
+	}
 	if (server.shell_pid > 0) {
 		kill(server.shell_pid, SIGTERM);
 	}

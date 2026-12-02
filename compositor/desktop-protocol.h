@@ -115,7 +115,7 @@ static void desktop_manage_window(struct wl_client *client, struct wl_resource *
 			focus_toplevel(window);
 			break;
 		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_CLOSE:
-			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+			request_window_close(window);
 			break;
 		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_MINIMIZE:
 			set_window_minimized(window, true);

@@ -170,6 +170,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
 
 	bool already_locked = server->locked;
 	server->locked = true;
+	window_transitions_reset(server);
 	binding_cancel(server);
 	desktop_changed(server);
 	wlr_scene_node_set_enabled(&server->lock_backgrounds->node, true);

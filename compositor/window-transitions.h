@@ -1,0 +1,323 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MAINLINE_WINDOW_TRANSITIONS_H
+#define MAINLINE_WINDOW_TRANSITIONS_H
+
+#include <limits.h>
+#include <wlr/types/wlr_buffer.h>
+
+enum {
+    WINDOW_MOTION_DEFAULT_MS = 180,
+    WINDOW_MOTION_MAX_MS = 450,
+    WINDOW_MOTION_TICK_MS = 12,
+    WINDOW_CLOSE_GRACE_MS = 240,
+    WINDOW_MOTION_MAX_JOBS = 24,
+    WINDOW_SNAPSHOT_MAX_BUFFERS = 32,
+    WINDOW_SNAPSHOT_MAX_PIXELS = 8 * 1024 * 1024,
+};
+
+struct window_transition {
+    struct wl_list link;
+    struct wlr_scene_tree *tree;
+    struct window_transition **slot;
+    struct wl_listener tree_destroy;
+    uint64_t started;
+    unsigned duration;
+    float from, to, opacity;
+    bool snapshot, awaiting_unmap;
+};
+
+static uint64_t window_motion_clock(void) {
+    struct timespec time;
+    clock_gettime(CLOCK_MONOTONIC, &time);
+    return (uint64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
+}
+
+static json_object *window_motion_config(const char *file) {
+    const char *base = getenv("XDG_CONFIG_HOME"), *suffix = "";
+    if (!base || base[0] != '/') {
+        base = getenv("HOME");
+        suffix = "/.config";
+    }
+    if (!base || base[0] != '/') {
+        return NULL;
+    }
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s%s/mainline-shell/%s", base, suffix, file) >= (int)sizeof(path)) {
+        return NULL;
+    }
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        return NULL;
+    }
+    size_t length;
+    char *bytes = binding_profile_read(fd, &length);
+    close(fd);
+    if (!bytes) {
+        return NULL;
+    }
+    json_tokener *parser = json_tokener_new();
+    json_object *value = parser ? json_tokener_parse_ex(parser, bytes, (int)length) : NULL;
+    if (parser) {
+        json_tokener_free(parser);
+    }
+    free(bytes);
+    return value;
+}
+
+static unsigned window_motion_duration(const struct mainline_toplevel *window) {
+    const struct mainline_server *server = window->server;
+    if (server->mobile || !server->transition_timer || server->locked || window->fullscreen) {
+        return 0;
+    }
+    json_object *preferences = window_motion_config("settings.json"), *value;
+    bool off = json_object_object_get_ex(preferences, "animation", &value) &&
+        ((json_object_is_type(value, json_type_string) && strcmp(json_object_get_string(value), "off") == 0) ||
+         (json_object_is_type(value, json_type_int) && json_object_get_int(value) == 5));
+    json_object_put(preferences);
+    if (off) {
+        return 0;
+    }
+    unsigned duration = WINDOW_MOTION_DEFAULT_MS;
+    json_object *desktop = window_motion_config("desktop.json"), *defaults;
+    if (json_object_object_get_ex(desktop, "panel_defaults", &defaults) &&
+            json_object_object_get_ex(defaults, "motion_ms", &value) &&
+            (json_object_is_type(value, json_type_int) || json_object_is_type(value, json_type_double))) {
+        double milliseconds = json_object_get_double(value);
+        if (milliseconds >= 0 && milliseconds <= WINDOW_MOTION_MAX_MS) {
+            duration = (unsigned)(milliseconds + .5);
+        }
+    }
+    json_object_put(desktop);
+    return duration;
+}
+
+static void window_tree_opacity(struct wlr_scene_node *node, float opacity) {
+    if (node->type == WLR_SCENE_NODE_BUFFER) {
+        wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node), opacity);
+    } else if (node->type == WLR_SCENE_NODE_TREE) {
+        struct wlr_scene_tree *tree = wl_container_of(node, tree, node);
+        struct wlr_scene_node *child;
+        wl_list_for_each(child, &tree->children, link) {
+            window_tree_opacity(child, opacity);
+        }
+    }
+}
+
+static void window_transition_finish(struct window_transition *transition) {
+    if (!transition) {
+        return;
+    }
+    if (transition->slot) {
+        *transition->slot = NULL;
+    }
+    wl_list_remove(&transition->link);
+    wl_list_remove(&transition->tree_destroy.link);
+    if (transition->snapshot) {
+        wlr_scene_node_destroy(&transition->tree->node);
+    } else if (transition->tree) {
+        window_tree_opacity(&transition->tree->node, 1);
+    }
+    free(transition);
+}
+
+static void window_transition_tree_destroy(struct wl_listener *listener, void *data) {
+    struct window_transition *transition = wl_container_of(listener, transition, tree_destroy);
+    transition->tree = NULL;
+    window_transition_finish(transition);
+}
+
+static int window_transition_tick(void *data) {
+    struct mainline_server *server = data;
+    uint64_t now = window_motion_clock();
+    struct window_transition *transition, *next;
+    wl_list_for_each_safe(transition, next, &server->transitions, link) {
+        uint64_t elapsed = now - transition->started;
+        if (elapsed >= transition->duration) {
+            window_transition_finish(transition);
+        } else if (!transition->awaiting_unmap) {
+            float t = (float)elapsed / (float)transition->duration;
+            float eased = t * t * (3.f - 2.f * t);
+            transition->opacity = transition->from + (transition->to - transition->from) * eased;
+            window_tree_opacity(&transition->tree->node, transition->opacity);
+        }
+    }
+    if (!wl_list_empty(&server->transitions)) {
+        wl_event_source_timer_update(server->transition_timer, WINDOW_MOTION_TICK_MS);
+    }
+    return 0;
+}
+
+static struct window_transition *window_transition_start(struct mainline_server *server,
+        struct window_transition **slot, struct wlr_scene_tree *tree, bool snapshot,
+        bool awaiting_unmap, unsigned duration, float from, float to) {
+    struct window_transition *transition = calloc(1, sizeof(*transition));
+    if (!transition) {
+        if (snapshot) {
+            wlr_scene_node_destroy(&tree->node);
+        }
+        return NULL;
+    }
+    transition->tree = tree;
+    transition->slot = slot;
+    *slot = transition;
+    transition->snapshot = snapshot;
+    transition->awaiting_unmap = awaiting_unmap;
+    transition->duration = duration;
+    transition->started = window_motion_clock();
+    transition->from = transition->opacity = from;
+    transition->to = to;
+    wl_list_init(&transition->tree_destroy.link);
+    if (!snapshot) {
+        transition->tree_destroy.notify = window_transition_tree_destroy;
+        wl_signal_add(&tree->node.events.destroy, &transition->tree_destroy);
+    }
+    bool schedule = wl_list_empty(&server->transitions);
+    wl_list_insert(&server->transitions, &transition->link);
+    window_tree_opacity(&tree->node, from);
+    if (schedule) {
+        wl_event_source_timer_update(server->transition_timer, WINDOW_MOTION_TICK_MS);
+    }
+    return transition;
+}
+
+struct window_snapshot {
+    struct wlr_scene_tree *tree;
+    uint64_t pixels;
+    unsigned buffers;
+    bool unsupported;
+};
+
+static bool snapshot_accepts_input(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
+    return false;
+}
+
+static void snapshot_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+    struct window_snapshot *snapshot = data;
+    if (snapshot->unsupported || !buffer->buffer) {
+        return;
+    }
+    struct wlr_client_buffer *client = wlr_client_buffer_get(buffer->buffer);
+    struct wlr_buffer *producer = client ? client->source : buffer->buffer;
+    struct wlr_shm_attributes attributes;
+    uint64_t pixels = (uint64_t)buffer->buffer->width * (uint64_t)buffer->buffer->height;
+    /* A shared-memory buffer can safely outlive its client through a scene
+     * reference. Avoid cloning GPU buffers with producer synchronization. */
+    if (!producer || !wlr_buffer_get_shm(producer, &attributes) ||
+            snapshot->buffers >= WINDOW_SNAPSHOT_MAX_BUFFERS ||
+            pixels > WINDOW_SNAPSHOT_MAX_PIXELS - snapshot->pixels) {
+        snapshot->unsupported = true;
+        return;
+    }
+    struct wlr_scene_buffer *copy = wlr_scene_buffer_create(snapshot->tree, buffer->buffer);
+    if (!copy) {
+        snapshot->unsupported = true;
+        return;
+    }
+    snapshot->buffers++;
+    snapshot->pixels += pixels;
+    copy->point_accepts_input = snapshot_accepts_input;
+    wlr_scene_node_set_position(&copy->node, x, y);
+    wlr_scene_buffer_set_source_box(copy, &buffer->src_box);
+    wlr_scene_buffer_set_dest_size(copy, buffer->dst_width, buffer->dst_height);
+    wlr_scene_buffer_set_transform(copy, buffer->transform);
+    wlr_scene_buffer_set_filter_mode(copy, buffer->filter_mode);
+    wlr_scene_buffer_set_transfer_function(copy, buffer->transfer_function);
+    wlr_scene_buffer_set_primaries(copy, buffer->primaries);
+    wlr_scene_buffer_set_color_encoding(copy, buffer->color_encoding);
+    wlr_scene_buffer_set_color_range(copy, buffer->color_range);
+}
+
+static struct wlr_scene_tree *window_snapshot_create(struct mainline_toplevel *window) {
+    struct wlr_scene_node *live = &window->scene_tree->node;
+    struct window_snapshot snapshot = { .tree = wlr_scene_tree_create(live->parent) };
+    if (!snapshot.tree) {
+        return NULL;
+    }
+    wlr_scene_node_set_enabled(&snapshot.tree->node, false);
+    wlr_scene_node_place_above(&snapshot.tree->node, live);
+    int x, y;
+    wlr_scene_node_coords(&live->parent->node, &x, &y);
+    wlr_scene_node_set_position(&snapshot.tree->node, -x, -y);
+    wlr_scene_node_for_each_buffer(live, snapshot_buffer, &snapshot);
+    if (snapshot.unsupported || !snapshot.buffers) {
+        wlr_scene_node_destroy(&snapshot.tree->node);
+        return NULL;
+    }
+    return snapshot.tree;
+}
+
+static void window_animate_visibility(struct mainline_toplevel *window, bool show) {
+    struct mainline_server *server = window->server;
+    unsigned duration = window_motion_duration(window);
+    float opacity = window->transition ? window->transition->opacity : (show ? 0.f : 1.f);
+    window_transition_finish(window->transition);
+    if (!duration || wl_list_length(&server->transitions) >= WINDOW_MOTION_MAX_JOBS) {
+        return;
+    }
+    struct wlr_scene_tree *tree = show ? window->scene_tree : window_snapshot_create(window);
+    if (!tree) {
+        return;
+    }
+    if (window_transition_start(server, &window->transition, tree, !show, false,
+            duration, opacity, show ? 1.f : 0.f) && !show) {
+        wlr_scene_node_set_enabled(&tree->node, true);
+    }
+}
+
+static void request_window_close(struct mainline_toplevel *window) {
+    if (window->closing) {
+        return;
+    }
+    if (!window->minimized && window_motion_duration(window) &&
+            wl_list_length(&window->server->transitions) < WINDOW_MOTION_MAX_JOBS) {
+        struct wlr_scene_tree *tree = window_snapshot_create(window);
+        if (tree) {
+            float opacity = window->transition ? window->transition->opacity : 1.f;
+            window_transition_start(window->server, &window->closing, tree, true, true,
+                WINDOW_CLOSE_GRACE_MS, opacity, 0.f);
+        }
+    }
+    wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+}
+
+static void window_transition_unmap(struct mainline_toplevel *window) {
+    window_transition_finish(window->transition);
+    if (!window->closing) {
+        return;
+    }
+    struct window_transition *transition = window->closing;
+    uint64_t now = window_motion_clock();
+    unsigned duration = window_motion_duration(window);
+    if (!duration || window->minimized || now - transition->started >= WINDOW_CLOSE_GRACE_MS) {
+        window_transition_finish(transition);
+        return;
+    }
+    window->closing = NULL;
+    transition->slot = NULL;
+    transition->started = now;
+    transition->duration = duration;
+    transition->awaiting_unmap = false;
+    wlr_scene_node_set_enabled(&transition->tree->node, true);
+}
+
+static void window_transitions_reset(struct mainline_server *server) {
+    struct window_transition *transition, *next;
+    wl_list_for_each_safe(transition, next, &server->transitions, link) {
+        window_transition_finish(transition);
+    }
+    if (server->transition_timer) {
+        wl_event_source_timer_update(server->transition_timer, 0);
+    }
+}
+
+static void window_transitions_prepare_frame(struct mainline_server *server) {
+    /* A client can commit newly attached subsurfaces between timer ticks. */
+    struct window_transition *transition;
+    wl_list_for_each(transition, &server->transitions, link) {
+        if (!transition->snapshot) {
+            window_tree_opacity(&transition->tree->node, transition->opacity);
+        }
+    }
+}
+
+#endif

@@ -95,6 +95,15 @@ On a system with a graphical login, choose your Linux account and desktop sessio
 
 ## Desktop integration and hardware qualification
 
+The direct desktop compositor fades new and restored windows. Minimizing a
+shared-memory window shows a short fading snapshot while input and focus move
+immediately. A compositor close request reaches the app immediately. When the
+app promptly unmaps a supported shared-memory window, the frame captured at
+the request fades away. App-initiated closes, fullscreen windows, and
+unsupported snapshots settle immediately.
+Choose **Animations → Off** or set **Motion duration** to zero for all outputs
+to disable these transitions.
+
 The dedicated session owns notifications and DND, an on-screen keyboard,
 desktop portals and a compositor session lock. Auto-rotation uses SensorProxy
 and output management for a single active internal panel. Enable it from Settings. Panel

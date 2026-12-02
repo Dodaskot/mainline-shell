@@ -180,7 +180,7 @@ static void binding_run(struct mainline_server *server, const struct native_bind
 			break;
 		case BIND_KILL:
 			if (binding_window_visible(window)) {
-				wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+				request_window_close(window);
 			}
 			break;
 		case BIND_MODE:
