@@ -198,11 +198,13 @@ static void snapshot_buffer(struct wlr_scene_buffer *buffer, int x, int y, void 
     }
     struct wlr_client_buffer *client = wlr_client_buffer_get(buffer->buffer);
     struct wlr_buffer *producer = client ? client->source : buffer->buffer;
-    struct wlr_shm_attributes attributes;
+    struct wlr_shm_attributes shm;
+    struct wlr_dmabuf_attributes dmabuf;
     uint64_t pixels = (uint64_t)buffer->buffer->width * (uint64_t)buffer->buffer->height;
-    /* A shared-memory buffer can safely outlive its client through a scene
-     * reference. Avoid cloning GPU buffers with producer synchronization. */
-    if (!producer || !wlr_buffer_get_shm(producer, &attributes) ||
+    /* Scene nodes retain a buffer until the transition ends. Native Mainline
+     * advertises implicit DMA-BUF synchronization only. */
+    if (!producer || (!wlr_buffer_get_shm(producer, &shm) &&
+            !wlr_buffer_get_dmabuf(producer, &dmabuf)) ||
             snapshot->buffers >= WINDOW_SNAPSHOT_MAX_BUFFERS ||
             pixels > WINDOW_SNAPSHOT_MAX_PIXELS - snapshot->pixels) {
         snapshot->unsupported = true;
