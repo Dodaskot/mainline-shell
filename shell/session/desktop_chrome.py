@@ -249,6 +249,18 @@ class Desktop:
             print(f"mainline-shell: desktop refresh: {error}", file=sys.stderr)
             return GLib.SOURCE_REMOVE
         outputs = {item["name"]: item for item in self.outputs if item.get("active") and not item.get("non_desktop")}
+        pending = {name: keys[name] for name in outputs if self.applied.get(name) != keys[name]}
+        self.applied = {key: value for key, value in self.applied.items() if key in outputs} | pending
+        if self.direct:
+            try:
+                self.direct.apply_display_profiles({name: fields for name, identity in pending.items()
+                    if (fields := self.profiles.display_changes(outputs[name], identity))})
+            except UI_ERRORS as error:
+                print(f"mainline-shell: could not restore display layout: {error}", file=sys.stderr)
+        else:
+            for name, identity in pending.items():
+                if change := self.profiles.display_command(outputs[name], identity):
+                    self.action(change)
         monitors = [self.display.get_monitor(i) for i in range(self.display.get_n_monitors())]
         matches = {}
         for name, output in outputs.items():
@@ -264,15 +276,9 @@ class Desktop:
                 matches[name] = monitor
         for name in set(self.bars) - set(matches):
             self.bars.pop(name).destroy()
-        self.applied = {key: value for key, value in self.applied.items() if key in outputs}
         for name, monitor in matches.items():
             output = outputs[name]
             identity = keys[name]
-            if self.applied.get(name) != identity:
-                self.applied[name] = identity
-                change = self.profiles.display_command(output, identity)
-                if change and self.sway:
-                    self.action(change)
             bar = self.bars.get(name)
             if bar is None or bar.monitor != monitor or bar.identity != identity:
                 if bar:

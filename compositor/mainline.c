@@ -896,12 +896,28 @@ static struct mainline_output *preferred_output(struct mainline_server *server) 
 	return output;
 }
 
+static void relocate_box(struct wlr_box *window, const struct wlr_box *previous,
+		const struct wlr_box *area) {
+	if (previous->width <= 0 || previous->height <= 0 || area->width <= 0 || area->height <= 0) {
+		return;
+	}
+	int max_x = area->width > window->width ? area->width - window->width : 0;
+	int max_y = area->height > window->height ? area->height - window->height : 0;
+	int x = window->x - previous->x;
+	int y = window->y - previous->y;
+	window->x = area->x + (x < 0 ? 0 : x > max_x ? max_x : x);
+	window->y = area->y + (y < 0 ? 0 : y > max_y ? max_y : y);
+}
+
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output) {
 	if (toplevel->output == output) {
 		return;
 	}
 	if (toplevel->foreign && toplevel->output) {
 		wlr_foreign_toplevel_handle_v1_output_leave(toplevel->foreign, toplevel->output->wlr_output);
+	}
+	if (toplevel->output && output && toplevel->restored.width > 0) {
+		relocate_box(&toplevel->restored, &toplevel->output->usable, &output->usable);
 	}
 	toplevel->output = output;
 	if (toplevel->foreign && output) {
@@ -972,10 +988,24 @@ static void arrange_layers(struct mainline_output *output) {
 			}
 		}
 	}
+	struct wlr_box previous = output->usable;
+	bool changed = !wlr_box_equal(&previous, &usable);
 	output->usable = usable;
 	arrange_lock(output);
 	wl_list_for_each(window, &server->toplevels, link) {
 		if (window->output == output) {
+			if (changed && window != server->grabbed_toplevel) {
+				if (window->maximized || window->fullscreen) {
+					relocate_box(&window->restored, &previous, &usable);
+				} else {
+					struct wlr_scene_node *node = &window->scene_tree->node;
+					struct wlr_box box = window->xdg_toplevel->base->geometry;
+					box.x = node->x;
+					box.y = node->y;
+					relocate_box(&box, &previous, &usable);
+					wlr_scene_node_set_position(node, box.x, box.y);
+				}
+			}
 			update_window_layout(window);
 		}
 	}

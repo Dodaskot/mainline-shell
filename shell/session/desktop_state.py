@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Sway session state, persistent monitor identities and the edge gesture."""
+"""Wayland session state, persistent monitor identities and the edge gesture."""
 
 from collections import Counter
 from copy import deepcopy
@@ -100,6 +100,33 @@ class WaylandDesktop:
 
     def command(self, *args):
         subprocess.run([self.control, *args], capture_output=True, timeout=1, check=True)
+
+    def apply_display_profiles(self, changes):
+        if not changes:
+            return
+        modes = {}
+        if any("mode" in fields for fields in changes.values()):
+            result = subprocess.run(["wlr-randr", "--json"], capture_output=True, timeout=2, check=True)
+            for output in json.loads(result.stdout):
+                modes[output["name"]] = {(mode["width"], mode["height"], round(mode["refresh"] * 1000))
+                                         for mode in output["modes"]}
+        arguments = []
+        for name, fields in changes.items():
+            options = []
+            if fields.get("mode") in modes.get(name, ()):
+                width, height, refresh = fields["mode"]
+                options.extend(("--mode", f"{width}x{height}@{refresh/1000:.3f}Hz"))
+            if "scale" in fields:
+                options.extend(("--scale", f"{fields['scale']:.5f}"))
+            if "transform" in fields:
+                options.extend(("--transform", fields["transform"]))
+            if "position" in fields:
+                x, y = fields["position"]
+                options.extend(("--pos", f"{x},{y}"))
+            if options:
+                arguments.extend(("--output", name, *options))
+        if arguments:
+            subprocess.run(["wlr-randr", *arguments], capture_output=True, timeout=2, check=True)
 
 
 def hardware_name(value):
@@ -257,26 +284,44 @@ class Profiles:
                 }
         self.write(displays=displays)
 
-    def display_command(self, output, identity):
-        record = self.data.get("displays", {}).get(identity)
-        name = output["name"]
-        if not isinstance(record, dict) or not OUTPUT_NAME.fullmatch(name):
-            return None
-        parts = []
-        mode = tuple(record.get("mode") or ())
-        if mode and mode != mode_tuple(output.get("current_mode")) and mode in map(mode_tuple, output.get("modes", [])):
-            parts.append(f"mode {mode[0]}x{mode[1]}@{mode[2]/1000:.3f}Hz")
+    def display_changes(self, output, identity):
+        displays = self.data.get("displays")
+        record = displays.get(identity) if isinstance(displays, dict) else None
+        if not isinstance(record, dict) or not OUTPUT_NAME.fullmatch(output["name"]):
+            return {}
+        fields = {}
+        mode = record.get("mode")
+        if (isinstance(mode, (list, tuple)) and len(mode) == 3 and all(type(value) is int for value in mode)
+                and 0 < mode[0] <= 8192 and 0 < mode[1] <= 8192 and 0 <= mode[2] <= 1000000
+                and tuple(mode) != mode_tuple(output.get("current_mode"))):
+            fields["mode"] = tuple(mode)
         scale = record.get("scale")
         if type(scale) in (float, int) and 0.5 <= scale <= 5 and not math.isclose(output["scale"], scale, abs_tol=.001):
-            parts.append(f"scale {scale:.5f}")
+            fields["scale"] = scale
         transform = record.get("transform")
         if transform in TRANSFORMS and transform != output["transform"]:
-            parts.append(f"transform {transform}")
+            fields["transform"] = transform
         position = record.get("position")
-        if (isinstance(position, list) and len(position) == 2 and all(type(value) is int for value in position)
+        if (isinstance(position, list) and len(position) == 2
+                and all(type(value) is int and -32768 <= value <= 32768 for value in position)
                 and position != [output["rect"]["x"], output["rect"]["y"]]):
-            parts.append(f"position {position[0]} {position[1]}")
-        return f"output {name} " + " ".join(parts) if parts else None
+            fields["position"] = position
+        return fields
+
+    def display_command(self, output, identity):
+        fields = self.display_changes(output, identity)
+        parts = []
+        mode = fields.get("mode")
+        if mode and mode in map(mode_tuple, output.get("modes", [])):
+            parts.append(f"mode {mode[0]}x{mode[1]}@{mode[2]/1000:.3f}Hz")
+        if "scale" in fields:
+            parts.append(f"scale {fields['scale']:.5f}")
+        if "transform" in fields:
+            parts.append(f"transform {fields['transform']}")
+        if "position" in fields:
+            x, y = fields["position"]
+            parts.append(f"position {x} {y}")
+        return f"output {output['name']} " + " ".join(parts) if parts else None
 
 
 def mode_tuple(mode):
