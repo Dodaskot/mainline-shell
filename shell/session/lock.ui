@@ -18,6 +18,7 @@
             <property name="spacing">14</property>
             <child>
               <object class="GtkBox" id="info-box">
+                <property name="name">info-box</property>
                 <property name="valign">center</property>
                 <property name="orientation">vertical</property>
                 <property name="spacing">4</property>

@@ -17,7 +17,7 @@ from private_bus import start_private_test
 from test_sway_session import ROOT, VirtualPointer, verify_lock_key_input, wait_for
 
 
-def exercise(libdir, out, width, height, ukrainian):
+def exercise(libdir, out, width, height, ukrainian, mobile_cover):
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
     config = runtime / 'sway.conf'
     config.write_text(f'xwayland disable\noutput * mode {width}x{height}\nseat seat0 fallback true\n')
@@ -28,6 +28,8 @@ def exercise(libdir, out, width, height, ukrainian):
     env = dict(os.environ, WLR_BACKENDS='headless', WLR_RENDERER='pixman', WLR_LIBINPUT_NO_DEVICES='1',
                GDK_BACKEND='wayland', XDG_CURRENT_DESKTOP='sway', MAINLINE_SHELL_ANDROID_PREVIEW='0',
                DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={runtime}/absent-system')
+    if mobile_cover:
+        env.update(MAINLINE_SHELL_DIRECT='1', MAINLINE_SHELL_SESSION_PROFILE='mobile')
     version = subprocess.check_output(['gtklock', '--version'], env=env, text=True).strip()
     major = int(version.rsplit('v', 1)[1].split('.')[0])
     assert major in (4, 5), version
@@ -39,7 +41,8 @@ def exercise(libdir, out, width, height, ukrainian):
         try:
             env['WAYLAND_DISPLAY'] = wait_for(lambda: next((s.name for s in runtime.glob('wayland-*') if s.is_socket()), None), 'private display', sway)
             with closing(VirtualPointer(runtime, env)) as pointer:
-                subprocess.run([sys.executable, '-B', ROOT / 'shell/tests/test_lock_keyboard.py', libdir / module], env=env, check=True)
+                subprocess.run([sys.executable, '-B', ROOT / 'shell/tests/test_lock_keyboard.py', libdir / module],
+                               env=dict(env, MAINLINE_SHELL_SESSION_PROFILE='desktop'), check=True)
                 trace = out / 'lock-protocol.log'
                 with trace.open('w') as log:
                     response = subprocess.run([sys.executable, '-Bc', 'import json, locker; print(json.dumps(locker.lock()))'],
@@ -65,6 +68,13 @@ def exercise(libdir, out, width, height, ukrainian):
                     subprocess.run(['grim', '-o', 'HEADLESS-1', out / name], env=env, check=True)
 
                 time.sleep(.25)
+                if mobile_cover:
+                    snap('cover.png')
+                    pointer.send(f'move {width // 2} {height * 3 // 4} {width} {height}')
+                    pointer.send('press')
+                    pointer.send(f'move {width // 2} {height // 2} {width} {height}')
+                    pointer.send('release')
+                    time.sleep(.35)
                 snap('locked.png')
                 geometry = verify_lock_key_input(out, pointer, snap, [0x0e1013, 0x191c21, 0xf4f5f7, 0xff9a4b, 0x2b1605])
                 assert geometry['numeric_row_width'] >= min(width * .65, 600), geometry
@@ -89,6 +99,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--size', default='540x960', help='Logical dimensions of the private Sway output')
     parser.add_argument('--ukrainian', action='store_true', help='Use the explicit Ukrainian shell preference')
+    parser.add_argument('--mobile-cover', action='store_true', help='Swipe up from the direct mobile lock cover')
     parser.add_argument('--libdir', type=Path, help='Staged shell library directory containing both ABI modules')
     parser.add_argument('--artifacts', type=Path)
     args = parser.parse_args()
@@ -105,4 +116,4 @@ if __name__ == '__main__':
             for name in ('lock-keyboard.so', 'lock-keyboard-4.so'):
                 shutil.copyfile(ROOT / 'ui' / ('mainline-' + name), libdir / name)
         width, height = map(int, args.size.split('x'))
-        exercise(libdir.resolve(), out.resolve(), width, height, args.ukrainian)
+        exercise(libdir.resolve(), out.resolve(), width, height, args.ukrainian, args.mobile_cover)

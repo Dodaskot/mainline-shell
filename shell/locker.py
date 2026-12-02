@@ -61,6 +61,15 @@ def gtk_lock(executable, runtime, wallpaper, colors, language=None):
                         background: #{panel}; color: #{text}; padding: 8px; }}
         #unlock-button {{ border-radius: 12px; background: #{accent};
                           color: #{on_accent}; padding: 7px 18px; }}
+        #mobile-lock-mark {{ color: #{accent}; }}
+        #mobile-lock-status label {{ font-size: 15px; }}
+        #mobile-lock-bluetooth.connected {{ background: #{accent}; color: #{on_accent};
+                                             border-radius: 12px; padding: 2px 6px; }}
+        #mobile-lock-clock {{ font-family: Inter, Sans; font-weight: 300; font-size: 110px; }}
+        .compact-cover #mobile-lock-clock {{ font-size: 76px; }}
+        #mobile-lock-date {{ font-size: 18px; margin: 0 12px; }}
+        #mobile-lock-open {{ background: #{panel}; color: #{text}; border-radius: 12px;
+                             min-height: 44px; padding: 2px 16px; }}
     """
     layout = Path(__file__).with_name("lock.ui")
     if not layout.is_file():

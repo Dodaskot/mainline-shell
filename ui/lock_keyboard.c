@@ -39,6 +39,8 @@ static GtkWidget *named_child(GtkWidget *widget, const char *name) {
     return found;
 }
 
+#include "lock_cover.h"
+
 static void build_rows(LockKeyboard *keyboard);
 
 static void press_key(GtkButton *button, gpointer data) {
@@ -204,6 +206,7 @@ G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) 
         gtk_container_add(GTK_CONTAINER(revealer), keyboard->rows);
         build_rows(keyboard);
         g_signal_connect(toggle, "toggled", G_CALLBACK(toggle_keys), revealer);
+        add_mobile_cover(item->data, entry, grid, toggle, keyboard->labels);
     }
     g_list_free(windows);
 }
