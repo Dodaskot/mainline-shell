@@ -145,6 +145,10 @@ struct mainline_server {
 	struct wl_listener new_output;
 	pid_t shell_pid;
 	pid_t locker_pid;
+	pid_t screenshot_pid;
+	char screenshot_path[4096];
+	struct wlr_screencopy_manager_v1 *screencopy;
+	bool restrict_capture;
 	int shell_status;
 	bool mobile, power_button_lock;
 	bool trace_input;
@@ -253,6 +257,7 @@ static void focus_lock_surface(struct mainline_server *server, struct wlr_surfac
 static void arrange_lock(struct mainline_output *output);
 static void finish_lock_if_presented(struct mainline_server *server);
 static void launch_locker(struct mainline_server *server);
+static void capture_output(struct mainline_server *server);
 static bool binding_key(struct mainline_keyboard *keyboard, const struct wlr_keyboard_key_event *event);
 static bool keyboard_inhibited(const struct mainline_server *server);
 static void binding_stop_repeat(struct mainline_keyboard *keyboard);
@@ -373,6 +378,12 @@ static bool handle_keybinding(struct mainline_server *server, xkb_keysym_t sym, 
 	case XKB_KEY_p: return send_shortcut(server, "quick");
 	case XKB_KEY_comma: return send_shortcut(server, "settings");
 	case XKB_KEY_Return: return send_shortcut(server, "terminal");
+	case XKB_KEY_Print:
+		if (!server->mobile) {
+			capture_output(server);
+			return true;
+		}
+		return false;
 	case XKB_KEY_l:
 		launch_locker(server);
 		return true;
@@ -630,6 +641,12 @@ static bool allow_global(const struct wl_client *client, const struct wl_global 
 	const struct mainline_server *server = data;
 	if (global == server->window_light_global) {
 		return client_is_shell_program(client, "mainline-shell");
+	}
+	if (server->restrict_capture && server->screencopy && global == server->screencopy->global) {
+		pid_t pid;
+		uid_t uid;
+		wl_client_get_credentials((struct wl_client *)client, &pid, &uid, NULL);
+		return !server->locked && uid == geteuid() && pid > 0 && pid == server->screenshot_pid;
 	}
 	if (!server->testing && server->virtual_keyboard_manager && global == server->virtual_keyboard_manager->global) {
 		return client_is_shell_program(client, "mainline-shell-keyboard");
@@ -1034,6 +1051,8 @@ static struct mainline_output *preferred_output(struct mainline_server *server) 
 	}
 	return output;
 }
+
+#include "screenshot.h"
 
 static void relocate_box(struct wlr_box *window, const struct wlr_box *previous,
 		const struct wlr_box *area) {
@@ -1948,6 +1967,8 @@ static int child_exit(int sig, void *data) {
 			wl_display_terminate(server->wl_display);
 		} else if (exited == server->locker_pid) {
 			server->locker_pid = 0;
+		} else if (exited == server->screenshot_pid) {
+			screenshot_finished(server, status);
 		}
 	}
 	return 0;
@@ -1981,6 +2002,7 @@ int main(int argc, char *argv[]) {
 
 	struct mainline_server server = {0};
 	server.testing = testing;
+	server.restrict_capture = !testing || getenv("MAINLINE_TEST_RESTRICT_SCREENSHOT") != NULL;
 	const char *profile = getenv("MAINLINE_SHELL_SESSION_PROFILE");
 	server.mobile = profile && strcmp(profile, "mobile") == 0;
 	const char *power = getenv("MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK");
@@ -2029,8 +2051,8 @@ int main(int argc, char *argv[]) {
 	if (!server.idle_notifier) {
 		return 1;
 	}
-	if (testing) {
-		wlr_screencopy_manager_v1_create(server.wl_display);
+	if (testing || !server.mobile) {
+		server.screencopy = wlr_screencopy_manager_v1_create(server.wl_display);
 	}
 
 	server.output_layout = wlr_output_layout_create(server.wl_display);
@@ -2186,6 +2208,10 @@ int main(int argc, char *argv[]) {
 	wlr_log(WLR_INFO, "Mainline compositor ready on WAYLAND_DISPLAY=%s", socket);
 	wl_display_run(server.wl_display);
 
+	cancel_screenshot(&server);
+	if (server.screenshot_pid) {
+		unlink(server.screenshot_path);
+	}
 	wl_display_destroy_clients(server.wl_display);
 	window_transitions_reset(&server);
 	if (server.transition_timer) {

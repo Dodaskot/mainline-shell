@@ -169,6 +169,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
 	wl_signal_add(&handle->events.destroy, &lock->destroy);
 
 	bool already_locked = server->locked;
+	cancel_screenshot(server);
 	server->locked = true;
 	window_transitions_reset(server);
 	binding_cancel(server);

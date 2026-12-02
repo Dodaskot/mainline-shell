@@ -11,7 +11,7 @@ depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'li
          'python-cairo' 'gtk3' 'gtk-layer-shell' 'vte3' 'mesa' 'libglvnd' 'wlroots0.20'
          'json-c' 'gtklock' 'wlr-randr' 'libinput')
 makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'libdrm' 'cmake' 'qt6-declarative')
-optdepends=('xdg-desktop-portal-gtk: GTK file chooser' 'sddm: Mainline graphical greeter')
+optdepends=('xdg-desktop-portal-gtk: GTK file chooser' 'sddm: Mainline graphical greeter' 'grim: local screenshots')
 conflicts=('mainline-shell' 'mainline-shell-git')
 source=("mainline-shell-$pkgver.tar.xz")
 sha256sums=('@SOURCE_SHA256@')

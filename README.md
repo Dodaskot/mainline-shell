@@ -17,7 +17,7 @@ The direct sessions also require wlroots 0.20 and their platform dependencies. `
 
 On mobile, the bottom navigation opens Home, Apps, Windows and Panel. Home opens pinned tools and resumes recent tasks. A short power-button press locks the native mobile session. On a desktop, each display has a top panel and a visible dock. Open Configure panel to switch to a gesture handle or set a display’s rotation. In Files, use a row menu or long press to select items, then use Copy or Move and paste into the destination folder. Move uses an atomic rename within a filesystem.
 
-The native desktop supports the GTK FileChooser portal. Portal screen sharing and screenshots are unavailable in this preview. A separate Sway login uses its own portal configuration.
+The native desktop supports the GTK FileChooser portal. With Grim installed, Super+Print saves an image of the focused display in your private runtime directory. Portal screen sharing and screenshots are unavailable in this preview. A separate Sway login uses its own portal configuration.
 
 Settings groups the controls by task. In Appearance, choose a theme from the previews and use Undo to return to the previous theme. The SDDM sign-in theme can be selected on systems that run SDDM with a Qt 6 Wayland greeter. [Session and sign-in setup](shell/README.md)
 
