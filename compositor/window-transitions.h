@@ -112,10 +112,12 @@ static void window_transition_finish(struct window_transition *transition) {
     }
     wl_list_remove(&transition->link);
     wl_list_remove(&transition->tree_destroy.link);
-    if (transition->snapshot) {
-        wlr_scene_node_destroy(&transition->tree->node);
-    } else if (transition->tree) {
-        window_tree_opacity(&transition->tree->node, 1);
+    if (transition->tree) {
+        if (transition->snapshot) {
+            wlr_scene_node_destroy(&transition->tree->node);
+        } else {
+            window_tree_opacity(&transition->tree->node, 1);
+        }
     }
     free(transition);
 }
@@ -166,11 +168,9 @@ static struct window_transition *window_transition_start(struct mainline_server 
     transition->started = window_motion_clock();
     transition->from = transition->opacity = from;
     transition->to = to;
-    wl_list_init(&transition->tree_destroy.link);
-    if (!snapshot) {
-        transition->tree_destroy.notify = window_transition_tree_destroy;
-        wl_signal_add(&tree->node.events.destroy, &transition->tree_destroy);
-    }
+    /* A workspace can destroy its scene, including snapshots, when an output is removed. */
+    transition->tree_destroy.notify = window_transition_tree_destroy;
+    wl_signal_add(&tree->node.events.destroy, &transition->tree_destroy);
     bool schedule = wl_list_empty(&server->transitions);
     wl_list_insert(&server->transitions, &transition->link);
     window_tree_opacity(&tree->node, from);
