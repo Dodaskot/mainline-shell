@@ -69,27 +69,28 @@ def verify_pages(shell, env, size, click, capture):
     report = {}
     press(home(), 'Settings')
     settings = page('Settings')
-    glass = center(button(settings, 'Glass'))
-    theme = center(button(settings, 'Theme'))
+    connections = center(button(settings, 'Connections'))
+    appearance = center(button(settings, 'Appearance'))
     if wide:
-        assert theme[0] < width // 2 < glass[0] and abs(theme[1]-glass[1]) <= 1
+        assert connections[0] < width // 2 < appearance[0] and abs(connections[1]-appearance[1]) <= 1
     else:
-        assert abs(theme[0]-glass[0]) <= 1 and theme[1] < glass[1]
+        assert abs(connections[0]-appearance[0]) <= 1 and connections[1] < appearance[1]
     report['settings_png'] = capture('settings')
-    click(*glass)
+    click(*appearance)
+    appearance_page = page('Appearance')
+    button(appearance_page, 'Theme')
+    glass = press(appearance_page, 'Glass')
     page('Glass')
     report['settings_glass'] = glass
 
     press(home(), 'Files')
-    volumes = page('Storage volumes')
-    volume = press(volumes, 'Home')
     files = page('Files')
-    refresh = center(button(files, 'Refresh'))
+    options = center(button(files, 'Folder actions'))
     directory = center(button(files, '000 Adaptive fixture'))
     if wide:
-        assert refresh[0] < width // 2 < directory[0] and volume[0] > width // 2
+        assert options[0] < width // 2 < directory[0]
     else:
-        assert directory[1] > refresh[1]
+        assert directory[1] > options[1]
     report['files_png'] = capture('files')
     click(*directory)
     button(files, 'inside.txt')
@@ -102,7 +103,7 @@ def verify_pages(shell, env, size, click, capture):
                                         '/usr/bin/sleep', '120'], env=env, stderr=subprocess.DEVNULL)
             clients.append(process)
             wait_for(lambda: any(n.get('app_id') == f'adaptive-{i}' for n in tree()), 'foot window', shell)
-        press(home(), 'Running apps')
+        press(home(), 'Windows')
         tasks = page('Running applications')
         positions = [(center(button(tasks, f'Adaptive {i}')), i) for i in range(2)]
         (left, _), (right, index) = sorted(positions, key=lambda row: row[0][0 if wide else 1])
@@ -114,7 +115,7 @@ def verify_pages(shell, env, size, click, capture):
         click(*right)
         wait_for(lambda: any(n.get('app_id') == f'adaptive-{index}' and n['focused'] for n in tree()),
                  'selected window focused', shell)
-        press(home(), 'Running apps')
+        press(home(), 'Windows')
         tasks = page('Running applications')
         close_buttons = [node for node in children(tasks) if node and node.get_name() == '×']
         assert len(close_buttons) == 2

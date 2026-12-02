@@ -13,21 +13,12 @@ import tempfile
 import time
 
 from test_sway_session import ROOT, VirtualPointer, wait_for
+from test_glass_effects import child
 
 import gi
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf
-
-
-def point(width,height,apps,x,y):
-    height_units=1000 if apps else 938
-    scale=min((width-16)/1464,(height-8)/height_units)
-    return (round((width-1464*scale)/2+x*scale),round((height-height_units*scale)/2+y*scale))
-
-
-def portrait_point(width,height,x,y):
-    scale=min(width/720,height/1600)
-    return round((width-720*scale)/2+x*scale),round((height-1600*scale)/2+y*scale)
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, GdkPixbuf
 
 
 def sample(pid):
@@ -103,6 +94,8 @@ def run(artifacts,gpu):
                 wait_for(lambda:'presented frame=' in (artifacts/'renderer.log').read_text(),'first frame',shell)
                 pointer=VirtualPointer(work,env)
                 from adaptive_pages import verify_pages
+                Atspi.init()
+                app=wait_for(lambda:child(Atspi.get_desktop(0),'Mainline Shell',Atspi.Role.APPLICATION),'shell accessibility',shell)
                 for label,width,height,scale in [('desktop',1280,720,1),('tablet',820,900,1),
                                                   ('landscape-phone',680,360,1),('portrait-phone',540,960,2)]:
                     mode=f'{width*scale}x{height*scale}'
@@ -112,7 +105,6 @@ def run(artifacts,gpu):
                         outputs=json.loads(subprocess.check_output(['swaymsg','-rt','get_outputs'],env=env))
                         return any(o['rect']['width']==width and o['rect']['height']==height and o['scale']==scale for o in outputs)
                     wait_for(configured,mode,shell)
-                    wide=width>=600 and width*5>=height*4
                     def click(x,y):
                         pointer.send(f'move {x} {y} {width} {height}');pointer.send('press');pointer.send('release')
                     def shot(page):
@@ -126,27 +118,42 @@ def run(artifacts,gpu):
                     pointer.send('press')
                     pointer.send(f'move {width//2} {height*2//3} {width} {height}')
                     pointer.send('release')
-                    time.sleep(.85)
-                    # The GPU glass transmits and tints the pixels below its surface.
-                    # Sample both known icon centers so a generic fallback cannot pass.
+                    catalog_page=wait_for(lambda:child(app,'Applications',Atspi.Role.FRAME),'Applications from the bottom edge',shell)
+                    time.sleep(.45)
+                    def icon_box(name):
+                        button=child(catalog_page,name,Atspi.Role.PUSH_BUTTON)
+                        if not button:
+                            return None
+                        box=button.get_extents(Atspi.CoordType.WINDOW)
+                        if 0<=box.x<box.x+box.width<=width and 0<=box.y<box.y+box.height<=height:
+                            return box
+                    boxes=[wait_for(lambda:icon_box(name),name,shell) for name in ('Application 0','Application 2')]
+                    # Check the icon colors within their actual reflowed tiles.
                     def rendered_icons():
                         shot('apps')
                         image=GdkPixbuf.Pixbuf.new_from_file(str(artifacts/(label+'-apps.png')))
                         pixels=image.get_pixels()
-                        for index, rgb in [(0,(197,41,183)),(2,(26,205,138))]:
-                            x,y=(point(width,height,True,(744 if index else 0)+78,392)
-                                 if wide else portrait_point(width,height,78,392+(index//2)*226))
-                            px=x*image.get_width()//width;py=y*image.get_height()//height
-                            offset=py*image.get_rowstride()+px*image.get_n_channels()
-                            color=pixels[offset:offset+3]
-                            if any(abs(actual-wanted)>(60 if gpu else 0) for actual,wanted in zip(color,rgb)):
+                        stride=image.get_rowstride()
+                        channels=image.get_n_channels()
+                        tolerance=60 if gpu else 0
+                        for box,rgb in zip(boxes,((197,41,183),(26,205,138))):
+                            left, right=box.x*scale,(box.x+box.width)*scale
+                            top, bottom=box.y*scale,(box.y+box.height//2)*scale
+                            matches=0
+                            for y in range(top,bottom):
+                                for x in range(left,right):
+                                    offset=y*stride+x*channels
+                                    if all(abs(actual-wanted)<=tolerance for actual,wanted in zip(pixels[offset:offset+3],rgb)):
+                                        matches+=1
+                            if matches<12:
                                 return False
                         return True
                     wait_for(rendered_icons,'themed and absolute application icons',shell)
                     catalog=hashlib.sha256((artifacts/(label+'-apps.png')).read_bytes()).hexdigest()
                     assert home!=catalog
 
-                    click(*(point(width,height,True,744+165,336+110) if wide else portrait_point(width,height,180,680)))
+                    third=boxes[1]
+                    click(third.x+third.width//2,third.y+third.height//2)
                     marker=work/'launched2'
                     wait_for(marker.exists,'third desktop entry launched',shell)
                     marker.unlink()

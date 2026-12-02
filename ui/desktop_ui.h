@@ -37,7 +37,7 @@ typedef struct {
 static struct {
     DesktopAppBatch catalog[3];
     DesktopApp *visible_apps[APP_VISIBLE];
-    int total,matched,view,page,task_count;
+    int total,matched,view,page,task_count,favorites_y;
     char query[192];
     bool search_keyboard,catalog_pending,catalog_failed,edit_pins;
     unsigned pins[HOME_PIN_COUNT], selected_pin;
@@ -519,6 +519,7 @@ static void desktop_home(App*a){
     }
 
     if (y < 404) y = 404;
+    desktop_state.favorites_y=y;
     text(a, 30, y+17, 1, TEXT, "Favorites");
     button(a, (Rect){486,y,206,74}, desktop_state.edit_pins ? "Done" : "Edit favorites",
            D_EDIT_PINS, true, false, 0);

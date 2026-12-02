@@ -15,6 +15,18 @@ static void layout_group(ShellLayout *layout,int y,int height,int x,int top,
                               (int)lround(CW*scale),(int)lround(height*scale)};
 }
 
+static int layout_list_height(Rect view,int64_t remaining,int minimum){
+    return (int)MIN(view.h,MAX(remaining,minimum));
+}
+
+/* The next column starts at a row boundary in the scrolled canvas. */
+static int layout_column_break(int height,int stride,int64_t scroll){
+    if(height<2*stride)return height;
+    int offset=(int)(scroll%stride);
+    int split=((height/2+offset+stride/2)/stride)*stride-offset;
+    return split>0&&split<height?split:height;
+}
+
 static ShellLayout layout_home(const App *a,int width,int height){
     ShellLayout layout={0};
     if(width<600 || (int64_t)width*5<(int64_t)height*4 || a->qs.visible || a->tr.active ||
@@ -27,11 +39,26 @@ static ShellLayout layout_home(const App *a,int width,int height){
     bool settings=a->screen==TOOLS,glass=a->screen==GLASS_SETTINGS,display=a->screen==DISPLAY_SETTINGS;
     bool volumes=a->screen==FILE_VOLUMES;
     bool files=volumes||a->screen==FILE_BROWSER;
+    if((settings&&desktop_settings_keyboard(a))||(files&&desktop_files.menu!=FILE_MENU_NONE))return layout;
     if(!(home&&desktop_state.view==0)&&!apps&&!tasks&&!history&&!settings&&!glass&&!display&&!files)return layout;
     const int columns=1464;
     int list_top=volumes?VOLUME_LIST_TOP:FILE_LIST_TOP;
     int list_bottom=volumes?VOLUME_LIST_BOTTOM-volume_shift(a):file_list_bottom(a);
-    int total=history?980:apps?1000:settings?1080:glass?880:display?940:tasks?950:files?MAX(1040,list_bottom-list_top+38):938;
+    int nav_y=tab_top(a)-6,nav_height=CH-nav_y;
+    int favorites=desktop_state.favorites_y>0?desktop_state.favorites_y:404;
+    Rect view={0};
+    int content=0,split=0,list_y=0;
+    if(apps||settings){
+        view=apps?desktop_apps_viewport(a):tools_viewport(a);
+        int64_t scroll=apps?a->app_list_scroll:a->tools_scroll;
+        int64_t extent=apps?a->home_content:a->tools_content;
+        int stride=apps?APP_GRID_STEP:SETTINGS_ROW_STEP;
+        content=layout_list_height(view,extent-scroll,stride);
+        split=layout_column_break(content,stride,scroll);
+        list_y=apps?252:236;
+    }
+    int total=history?980:glass?880:display?940:tasks?950:files?MAX(1040,list_bottom-list_top+38):
+        apps||settings?list_y+MAX(split,content-split)+nav_height+24:MAX(favorites+346,670)+nav_height;
     double scale=fmin((double)(width-16)/columns,(double)(height-8)/total);
     int ox=(width-(int)lround(columns*scale))/2,oy=(height-(int)lround(total*scale))/2;
     if(history){
@@ -72,16 +99,6 @@ static ShellLayout layout_home(const App *a,int width,int height){
         layout_group(&layout,1510,CH-1510,372,total-(CH-1510),scale,ox,oy);
         return layout;
     }
-    if(settings){
-        layout_group(&layout,0,262,0,0,scale,ox,oy);
-        for(int row=0;row<6;row++)
-            layout_group(&layout,262+122*row,122,(row%2)*744,258+(row/2)*122,scale,ox,oy);
-        layout_group(&layout,998,146,0,636,scale,ox,oy);     /* navigation modes */
-        layout_group(&layout,1144,180,744,636,scale,ox,oy); /* network, sound and lock */
-        layout_group(&layout,1324,86,0,800,scale,ox,oy);    /* rotation and suspend */
-        layout_group(&layout,1410,190,372,890,scale,ox,oy);
-        return layout;
-    }
     if(tasks){
         layout_group(&layout,0,250,0,0,scale,ox,oy);
         layout_group(&layout,1296,104,744,128,scale,ox,oy);
@@ -92,18 +109,22 @@ static ShellLayout layout_home(const App *a,int width,int height){
         layout_group(&layout,1400,200,372,750,scale,ox,oy);
         return layout;
     }
-    if(apps){
-        layout_group(&layout,0,324,0,0,scale,ox,oy);          /* heading, search */
-        layout_group(&layout,1280,120,744,204,scale,ox,oy);  /* pagination */
-        /* Each original row holds two entries. Preserve row-major catalog order. */
-        for(int row=0;row<4;row++)
-            layout_group(&layout,336+row*226,222,(row%2)*744,336+(row/2)*230,scale,ox,oy);
+    if(apps||settings){
+        int search_top=apps?224:184;
+        layout_group(&layout,0,search_top,0,0,scale,ox,oy);
+        layout_group(&layout,search_top,view.y-search_top,744,104,scale,ox,oy);
+        layout_group(&layout,view.y,split,0,list_y,scale,ox,oy);
+        if(content>split)
+            layout_group(&layout,view.y+split,content-split,744,list_y,scale,ox,oy);
+        if(apps&&desktop_state.catalog_failed)
+            layout_group(&layout,view.y+view.h-84,84,744,list_y+MAX(split,content-split)-84,scale,ox,oy);
     }else{
-        layout_group(&layout,0,494,0,36,scale,ox,oy);        /* heading and clock */
-        layout_group(&layout,1224,148,0,542,scale,ox,oy);    /* theme action */
-        layout_group(&layout,502,718,744,20,scale,ox,oy);    /* six Home tiles */
+        layout_group(&layout,0,favorites,0,0,scale,ox,oy);
+        layout_group(&layout,favorites,458,744,106,scale,ox,oy);
+        int bottom=shell_bottom(a),controls=96+(a->media.playing?112:0);
+        layout_group(&layout,bottom-controls,controls,0,favorites+44,scale,ox,oy);
     }
-    layout_group(&layout,1400,200,372,total-200,scale,ox,oy);
+    layout_group(&layout,nav_y,nav_height,372,total-nav_height,scale,ox,oy);
     return layout;
 }
 

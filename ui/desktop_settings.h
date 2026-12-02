@@ -2,6 +2,8 @@
 #ifndef MAINLINE_DESKTOP_SETTINGS_H
 #define MAINLINE_DESKTOP_SETTINGS_H
 
+#define SETTINGS_ROW_STEP 120
+
 enum SettingsGroup {
     SETTINGS_CONNECTIONS, SETTINGS_DISPLAY, SETTINGS_SOUND, SETTINGS_APPEARANCE,
     SETTINGS_INPUT, SETTINGS_SESSION, SETTINGS_GROUPS
@@ -148,7 +150,7 @@ static void desktop_tools(App *a){
         g_strfreev(words);g_free(folded);
     }
     Rect view=tools_viewport(a);
-    const int stride=120;
+    const int stride=SETTINGS_ROW_STEP;
     a->tools_content=count?count*stride:1;
     int64_t limit=tools_max_scroll(a);
     if(a->tools_scroll>limit)a->tools_scroll=limit;
