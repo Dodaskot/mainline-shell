@@ -27,6 +27,7 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
@@ -110,6 +111,7 @@ struct mainline_server {
 	bool testing;
 
 	struct wlr_seat *seat;
+	struct wlr_idle_notifier_v1 *idle_notifier;
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
 	struct wl_listener pointer_focus_change;
@@ -396,6 +398,7 @@ static void keyboard_handle_key(
 
 	struct mainline_keyboard *keyboard =
 		wl_container_of(listener, keyboard, key);
+	wlr_idle_notifier_v1_notify_activity(keyboard->server->idle_notifier, keyboard->server->seat);
 	struct mainline_server *server = keyboard->server;
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *seat = server->seat;
@@ -712,6 +715,7 @@ static int locate_contact(struct mainline_server *server, struct wlr_touch *touc
 
 static void touch_down(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, touch_down);
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 	struct wlr_touch_down_event *event = data;
 	int slot = 0;
 	while (slot < 32 && server->contacts[slot].device) {
@@ -737,6 +741,7 @@ static void touch_down(struct wl_listener *listener, void *data) {
 
 static void touch_motion(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, touch_motion);
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 	struct wlr_touch_motion_event *event = data;
 	int slot = locate_contact(server, event->touch, event->touch_id);
 	if (slot >= 0) {
@@ -759,6 +764,7 @@ static void touch_motion(struct wl_listener *listener, void *data) {
 
 static void touch_up(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, touch_up);
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 	struct wlr_touch_up_event *event = data;
 	int slot = locate_contact(server, event->touch, event->touch_id);
 	if (slot >= 0) {
@@ -884,6 +890,7 @@ static void server_cursor_motion(struct wl_listener *listener, void *data) {
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 
 	wlr_cursor_move(server->cursor, &event->pointer->base,
 			event->delta_x, event->delta_y);
@@ -896,6 +903,7 @@ static void server_cursor_motion_absolute(
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x,
 		event->y);
 	process_cursor_motion(server, event->time_msec);
@@ -906,6 +914,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 	struct wlr_seat_pointer_state *pointer = &server->seat->pointer_state;
 	bool was_held = pointer->button_count > 0;
 	if (!was_held && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
@@ -964,6 +973,7 @@ static void server_cursor_axis(struct wl_listener *listener, void *data) {
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
 
 	wlr_seat_pointer_notify_axis(server->seat,
 			event->time_msec, event->orientation, event->delta,
@@ -1983,6 +1993,10 @@ int main(int argc, char *argv[]) {
 	wlr_data_device_manager_create(server.wl_display);
 	wlr_primary_selection_v1_device_manager_create(server.wl_display);
 	wlr_viewporter_create(server.wl_display);
+	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
+	if (!server.idle_notifier) {
+		return 1;
+	}
 	if (testing) {
 		wlr_screencopy_manager_v1_create(server.wl_display);
 	}
