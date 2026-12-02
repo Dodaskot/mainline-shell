@@ -6706,6 +6706,7 @@ static void render_keyboard(App*a){
     /* kb_offset: a page may place the keyboard lower (the browser, at the navigation row) or slide it in. */
     const int o=a->kb_offset;
     const char *shift="Shift",*enter="Enter";
+    int shift_width=74;
 #ifdef MAINLINE_SHELL
     if(desktop_mobile_session&&(a->screen==FILE_EDIT||
        (a->screen==FILE_PROMPT&&a->fs_prompt_kind==D_FILE_PATH))){
@@ -6713,11 +6714,12 @@ static void render_keyboard(App*a){
         static const char *const enter_keys[LANGUAGE_COUNT]={"Enter","Ввід","Eingabe","Intro","Entrée","Enter"};
         shift=mobile_files_label(shift_keys);
         enter=mobile_files_label(enter_keys);
+        shift_width=MAX(shift_width,text_width(shift,0)+16);
     }
 #endif
     keyboard_row(a,rows[0],930+o,28,664);keyboard_row(a,rows[1],1010+o,28,664);keyboard_row(a,rows[2],1090+o,28,664);
-    button(a,(Rect){28,1170+o,74,70},a->kb_shift?"ABC":shift,A_KB_SHIFT,keyboard_enabled(a),a->kb_shift,0);
-    keyboard_row(a,rows[3],1170+o,108,474);
+    button(a,(Rect){28,1170+o,shift_width,70},a->kb_shift?"ABC":shift,A_KB_SHIFT,keyboard_enabled(a),a->kb_shift,0);
+    keyboard_row(a,rows[3],1170+o,34+shift_width,548-shift_width);
     /* Delete is wide, drawn as a key and repeats when held. A prompt has its own Next button below
      * the keyboard, so no key under Delete moves on to the next page (2026-11-08). */
     Rect erase={590,1170+o,102,70};button(a,erase,"",A_KB_BACKSPACE,keyboard_enabled(a),false,0);
