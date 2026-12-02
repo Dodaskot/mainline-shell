@@ -65,6 +65,8 @@ jobs:
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
           /usr/bin/python -B shell/tests/test_desktop_window_overview.py \
             --stage "$stage" --artifacts "$out/window-overview"
+          /usr/bin/python -B shell/tests/test_desktop_snap_limits.py \
+            --compositor "$lib/mainline-compositor" --chrome "$lib/desktop_chrome.py" --artifacts "$out/snap-limits"
           /usr/bin/python -B shell/tests/test_desktop_quick_details.py \
             --compositor-dir "$lib" --artifacts "$out/quick-details"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
@@ -90,6 +92,7 @@ jobs:
             ${{ runner.temp }}/native-arch/light/
             ${{ runner.temp }}/native-arch/decoration/
             ${{ runner.temp }}/native-arch/window-overview/
+            ${{ runner.temp }}/native-arch/snap-limits/
             ${{ runner.temp }}/native-arch/quick-details/
             ${{ runner.temp }}/native-arch/files/
             ${{ runner.temp }}/native-arch/files-shortcuts/

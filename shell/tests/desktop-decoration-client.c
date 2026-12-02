@@ -24,6 +24,7 @@ struct client {
 	struct zxdg_toplevel_decoration_v1 *decoration;
 	uint32_t serial, mode;
 	int width, height;
+	int min_width, min_height;
 };
 
 static void global(void *data, struct wl_registry *registry, uint32_t name,
@@ -34,7 +35,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 	} else if (!strcmp(interface, wl_shm_interface.name)) {
 		client->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
 	} else if (!strcmp(interface, xdg_wm_base_interface.name)) {
-		client->wm = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
+		uint32_t supported = client->min_width ? 2 : 1;
+		client->wm = wl_registry_bind(registry, name, &xdg_wm_base_interface, version < supported ? version : supported);
 	} else if (!strcmp(interface, zxdg_decoration_manager_v1_interface.name)) {
 		client->manager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
 	}
@@ -63,8 +65,8 @@ static const struct xdg_surface_listener surface_listener = {.configure = surfac
 static void toplevel_configure(void *data, struct xdg_toplevel *toplevel, int32_t width,
 		int32_t height, struct wl_array *states) {
 	struct client *client = data;
-	if (width > 0) client->width = width;
-	if (height > 0) client->height = height;
+	if (width > 0) client->width = width < client->min_width ? client->min_width : width;
+	if (height > 0) client->height = height < client->min_height ? client->min_height : height;
 }
 
 static void toplevel_close(void *data, struct xdg_toplevel *toplevel) {
@@ -138,8 +140,15 @@ static bool sync_state(struct client *client) {
 	return wl_display_roundtrip(client->display) >= 0 && wl_display_roundtrip(client->display) >= 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
 	struct client client = {.width = 440, .height = 220};
+	if (argc == 3) {
+		client.min_width = client.width = atoi(argv[1]);
+		client.min_height = client.height = atoi(argv[2]);
+		if (client.width < 1 || client.width > 2048 || client.height < 1 || client.height > 2048) return 2;
+	} else if (argc != 1) {
+		return 2;
+	}
 	client.display = wl_display_connect(NULL);
 	if (!client.display) return 1;
 	struct wl_registry *registry = wl_display_get_registry(client.display);
@@ -153,14 +162,17 @@ int main(void) {
 	xdg_toplevel_add_listener(client.toplevel, &toplevel_listener, &client);
 	xdg_toplevel_set_title(client.toplevel, "Configure and commit");
 	xdg_toplevel_set_app_id(client.toplevel, "mainline.test.decoration-fixture");
+	if (argc == 3) xdg_toplevel_set_min_size(client.toplevel, client.min_width, client.min_height);
 	client.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(client.manager, client.toplevel);
 	zxdg_toplevel_decoration_v1_add_listener(client.decoration, &decoration_listener, &client);
+	if (argc == 3) zxdg_toplevel_decoration_v1_set_mode(client.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	wl_surface_commit(client.surface);
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (!sync_state(&client)) return 1;
 	state(&client);
 	char line[64];
 	while (fgets(line, sizeof(line), stdin)) {
+		int min_width, min_height;
 		if (!strcmp(line, "server\n")) {
 			zxdg_toplevel_decoration_v1_set_mode(client.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 		} else if (!strcmp(line, "client\n")) {
@@ -177,6 +189,12 @@ int main(void) {
 			zxdg_toplevel_decoration_v1_destroy(client.decoration);
 			client.decoration = NULL;
 			client.mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+		} else if (sscanf(line, "minimum %d %d", &min_width, &min_height) == 2) {
+			if (min_width < 1 || min_width > 2048 || min_height < 1 || min_height > 2048) return 2;
+			client.min_width = min_width;
+			client.min_height = min_height;
+			xdg_toplevel_set_min_size(client.toplevel, min_width, min_height);
+			wl_surface_commit(client.surface);
 		} else if (strcmp(line, "sync\n")) {
 			return 2;
 		}

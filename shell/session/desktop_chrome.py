@@ -411,7 +411,8 @@ class Desktop:
                 self.direct.window(window, change, output)
             except UI_ERRORS as error:
                 print(f"mainline-shell: desktop action: {error}", file=sys.stderr)
-            return
+                return False
+            return True
         prefix = f"[con_id={window.id}]"
         if change == "focus":
             command = "scratchpad show" if window.hidden else "focus"
@@ -1339,6 +1340,9 @@ class Output:
                                  min_children_per_line=1, max_children_per_line=max(1, min(4, self.output["rect"]["width"] // 230)))
         scrolled.add(self.cards)
         self.popup_body.pack_start(scrolled, True, True, 0)
+        self.overview_feedback = mark(label(wrap=True, xalign=0), "ml-muted")
+        self.overview_feedback.set_no_show_all(True)
+        self.popup_body.pack_start(self.overview_feedback, False, False, 0)
         self.popup_focus = all_screens
         self.overview_actions = {}
         self.fill_overview()
@@ -1377,7 +1381,15 @@ class Output:
         return action
 
     def overview_action(self, window, change, en, uk, symbol):
-        action = self.caption_action(window, en, uk, symbol, lambda: self.desktop.change_window(window, change))
+        def activate():
+            applied = self.desktop.change_window(window, change)
+            failed_snap = change in ("snap-left", "snap-right") and applied is False
+            if failed_snap:
+                self.overview_feedback.set_text(self.tr("This window could not fit in that half of the display.",
+                                                        "Це вікно не помістилося в цій половині екрана."))
+            self.overview_feedback.set_visible(failed_snap)
+
+        action = self.caption_action(window, en, uk, symbol, activate)
         self.overview_actions[window.id, change] = action
         return action
 

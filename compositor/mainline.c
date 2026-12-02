@@ -286,6 +286,8 @@ static bool workspace_move_window(struct mainline_toplevel *window, uint32_t num
 static void clear_parked_window(struct mainline_toplevel *window);
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output);
 static void update_window_layout(struct mainline_toplevel *window);
+static bool apply_window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen,
+		enum window_snap snap, struct mainline_output *output);
 static void window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen, struct mainline_output *output);
 static bool snap_window(struct mainline_toplevel *window, enum window_snap snap);
 static void begin_interactive(struct mainline_toplevel *window, enum mainline_cursor_mode mode, uint32_t edges);
@@ -1329,6 +1331,25 @@ static void assign_output(struct mainline_toplevel *toplevel, struct mainline_ou
 	attach_output(toplevel, output);
 }
 
+static struct wlr_box snap_area(const struct mainline_output *output, enum window_snap snap) {
+	struct wlr_box area = output->usable;
+	int left_width = area.width / 2;
+	if (snap == WINDOW_SNAP_LEFT) {
+		area.width = left_width;
+	} else {
+		area.x += left_width;
+		area.width -= left_width;
+	}
+	return area;
+}
+
+static bool fits_snap_area(const struct mainline_toplevel *window, const struct wlr_box *area) {
+	/* xdg-shell allows ignoring this hint, but some clients commit their minimum. */
+	const struct wlr_xdg_toplevel_state *limits = &window->xdg_toplevel->current;
+	int height = area->height - window_decoration_configure_height(window);
+	return area->width > 0 && height > 0 && area->width >= limits->min_width && height >= limits->min_height;
+}
+
 static void update_window_layout(struct mainline_toplevel *toplevel) {
 	struct mainline_output *output = toplevel->output;
 	if (!output || !window_is_placed(toplevel)) {
@@ -1338,12 +1359,15 @@ static void update_window_layout(struct mainline_toplevel *toplevel) {
 	if (toplevel->fullscreen) {
 		wlr_output_layout_get_box(toplevel->server->output_layout, output->wlr_output, &area);
 	} else if (!toplevel->maximized && toplevel->snap) {
-		int left_width = area.width / 2;
-		if (toplevel->snap == WINDOW_SNAP_LEFT) {
-			area.width = left_width;
-		} else {
-			area.x += left_width;
-			area.width -= left_width;
+		if (area.width <= 0 || area.height <= 0) {
+			return;
+		}
+		area = snap_area(output, toplevel->snap);
+		if (!fits_snap_area(toplevel, &area)) {
+			/* Panel reservations, the output or a client minimum may have changed. */
+			apply_window_state(toplevel, false, false, WINDOW_FLOATING, NULL);
+			desktop_changed(toplevel->server);
+			return;
 		}
 	}
 	if (area.width <= 0 || area.height <= 0) {
@@ -1831,10 +1855,10 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 	desktop_changed(toplevel->server);
 }
 
-static void apply_window_state(struct mainline_toplevel *toplevel, bool maximized, bool fullscreen,
+static bool apply_window_state(struct mainline_toplevel *toplevel, bool maximized, bool fullscreen,
 		enum window_snap snap, struct mainline_output *output) {
 	if (!toplevel->xdg_toplevel->base->initialized) {
-		return;
+		return false;
 	}
 	struct wlr_box geometry = toplevel->xdg_toplevel->base->geometry;
 	struct wlr_scene_node *node = &toplevel->scene_tree->node;
@@ -1896,13 +1920,15 @@ static void apply_window_state(struct mainline_toplevel *toplevel, bool maximize
 			wlr_scene_node_set_position(node, restore.x, restore.y);
 		}
 	}
-	arrange_all(toplevel->server);
-	desktop_changed(toplevel->server);
+	return true;
 }
 
 static void window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen,
 		struct mainline_output *output) {
-	apply_window_state(window, maximized, fullscreen, window->snap, output);
+	if (apply_window_state(window, maximized, fullscreen, window->snap, output)) {
+		arrange_all(window->server);
+		desktop_changed(window->server);
+	}
 }
 
 static bool snap_window(struct mainline_toplevel *window, enum window_snap snap) {
@@ -1910,9 +1936,17 @@ static bool snap_window(struct mainline_toplevel *window, enum window_snap snap)
 			(!snap && !window->snap)) {
 		return false;
 	}
+	if (snap) {
+		const struct wlr_box area = snap_area(window->output, snap);
+		if (!fits_snap_area(window, &area)) {
+			return false;
+		}
+	}
 	if (window->snap != snap || window->maximized || window->fullscreen) {
 		clear_parked_window(window);
 		apply_window_state(window, false, false, snap, NULL);
+		arrange_all(window->server);
+		desktop_changed(window->server);
 	}
 	return true;
 }
@@ -2058,7 +2092,8 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		wlr_scene_node_set_position(&toplevel->scene_tree->node, toplevel->restored.x, toplevel->restored.y);
 		desktop_changed(toplevel->server);
 	}
-	if (window_decoration_sync_mode(toplevel)) {
+	bool decoration_changed = window_decoration_sync_mode(toplevel);
+	if (decoration_changed) {
 		window_decoration_cancel(toplevel);
 		if (toplevel->output && !window_is_placed(toplevel)) {
 			const struct wlr_box *area = &toplevel->output->usable;
@@ -2069,6 +2104,8 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 			relocate_window_box(toplevel, &geometry, area, area);
 			wlr_scene_node_set_position(node, geometry.x, geometry.y);
 		}
+	}
+	if (decoration_changed || toplevel->snap) {
 		update_window_layout(toplevel);
 	}
 	window_decoration_draw(toplevel, false);
