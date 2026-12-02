@@ -20,14 +20,8 @@ Run from the root of a clean Git checkout or the project source archive. The pri
 packaging=packaging/mainline-shell/mobile-native
 work=$(mktemp -d)
 "$packaging/build-private.sh" "$work/downloads" "$work/deps"
-make -C ui -j4 wayland
-private="$work/deps/root/usr"
-PKG_CONFIG_PATH="$private/lib/aarch64-linux-gnu/pkgconfig:$private/share/pkgconfig" \
-make -C compositor -j4 mainline-compositor \
-    CFLAGS='-O2' WAYLAND_SCANNER="$private/bin/wayland-scanner" \
-    LDFLAGS="-Wl,-rpath-link,$private/lib/aarch64-linux-gnu -Wl,--disable-new-dtags,-z,origin,-rpath,'\$\$ORIGIN/compositor-libs'"
-"$packaging/build-deb.sh" "$work/deps/root" "$work/downloads" "$work/out" \
-    "$(pkg-config --variable=pkgdatadir wayland-protocols)"
+artifacts=$("$packaging/build-shell.sh" "$work/deps/root" "$work/build")
+"$packaging/build-deb.sh" "$work/deps/root" "$work/downloads" "$work/out" "$artifacts"
 ```
 
-The `build-deb.sh` staging step uses `SOURCE_DATE_EPOCH` or the source revision timestamp and produces identical packages from identical build inputs. The package uses the Debian ARM64 runtime. The Wayland client, Wayland server, xkbcommon, libdrm, Pixman and wlroots copies under the private compositor directory serve the compositor process. The renderer and keyboard resolve Debian's system libraries. The package includes upstream notices, archive input hashes and a manifest of the installed private library hashes. The corresponding Wayland and xkbcommon sources are available in [Debian Sources](https://sources.debian.org/) at versions `1.26.0-1~bpo13+1` and `1.13.1-1~bpo13+1`.
+The shell build uses a fresh source copy and records its revision and the SHA-256 hashes of the compiled artifacts. The staging step verifies the files against that receipt and installs it alongside the license notices. `build-deb.sh` uses `SOURCE_DATE_EPOCH` or the source revision timestamp and produces identical packages from identical build inputs. The package uses the Debian ARM64 runtime. The Wayland client, Wayland server, xkbcommon, libdrm, Pixman and wlroots copies under the private compositor directory serve the compositor process. The renderer and keyboard resolve Debian's system libraries. The package includes upstream notices, archive input hashes and a manifest of the installed private library hashes. The corresponding Wayland and xkbcommon sources are available in [Debian Sources](https://sources.debian.org/) at versions `1.26.0-1~bpo13+1` and `1.13.1-1~bpo13+1`.

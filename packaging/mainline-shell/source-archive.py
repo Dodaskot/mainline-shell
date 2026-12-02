@@ -30,6 +30,7 @@ def selected(name: str) -> bool:
             'desktop/PKGBUILD.in', 'desktop/build-arch.sh',
             'mobile-native/README.md', 'mobile-native/control.in', 'mobile-native/sources.sha256',
             'mobile-native/fetch-sources.sh', 'mobile-native/build-private.sh', 'mobile-native/build-deb.sh',
+            'mobile-native/build-shell.sh', 'mobile-native/build-receipt.py',
         }
     if name == 'shell/preview/android_gravity.c':
         return True

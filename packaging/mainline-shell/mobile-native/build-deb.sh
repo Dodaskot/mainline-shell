@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 set -eu
 [ "$#" -eq 4 ] || {
-    echo "Usage: $0 PRIVATE_SYSROOT DOWNLOAD_DIRECTORY OUTPUT_DIRECTORY WAYLAND_PROTOCOLS" >&2
+    echo "Usage: $0 PRIVATE_SYSROOT DOWNLOAD_DIRECTORY OUTPUT_DIRECTORY BUILT_ARTIFACTS" >&2
     exit 2
 }
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -11,7 +11,7 @@ private=$(realpath "$1")
 inputs=$(realpath "$2")
 mkdir -p "$3"
 out=$(realpath "$3")
-protocols=$(realpath "$4")
+artifacts=$(realpath "$4")
 export LC_ALL=C
 umask 022
 for asset in font_w7.h app_icons_data.h; do
@@ -21,20 +21,18 @@ for asset in font_w7.h app_icons_data.h; do
     }
 done
 "$here/fetch-sources.sh" "$inputs" >&2
-if [ -f "$root/SOURCE_MANIFEST.json" ]; then
-    revision=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_commit"])' "$root/SOURCE_MANIFEST.json")
-    epoch=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_date_epoch"])' "$root/SOURCE_MANIFEST.json")
-else
-    revision=$(git -C "$root" rev-parse HEAD)
-    epoch=$(git -C "$root" show -s --format=%ct HEAD)
-fi
-export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$epoch}
 package=mainline-shell-mobile-native
 version="$(cat "$here/../VERSION")-1"
 stage=$(mktemp -d)
 work=$(mktemp -d)
 trap 'rm -rf -- "$stage" "$work"' EXIT
 trap 'exit 1' HUP INT TERM
+# Validate the private copies that will be installed below.
+cp -R "$artifacts" "$work/artifacts"
+artifacts="$work/artifacts"
+source_info=$(python3 "$here/build-receipt.py" verify "$root" "$artifacts")
+revision=${source_info%% *}
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-${source_info#* }}
 lib="$stage/usr/lib/$package"
 libs="$lib/compositor-libs"
 doc="$stage/usr/share/doc/$package"
@@ -42,12 +40,12 @@ licenses="$doc/third-party"
 install -d "$stage/DEBIAN" "$libs" "$licenses/wayland-protocols"
 
 for part in mainline-shell mainline-shell-keyboard mainline-shell-output-modes mainline-shell-player; do
-    install -m755 "$root/ui/$part" "$lib/$part"
+    install -m755 "$artifacts/$part" "$lib/$part"
 done
-install -m755 "$root/ui/mainline-shell-glass-gpu" "$lib/glass_gpu"
-install -m644 "$root/ui/mainline-lock-keyboard.so" "$lib/lock-keyboard.so"
-install -m644 "$root/ui/mainline-lock-keyboard-4.so" "$lib/lock-keyboard-4.so"
-install -m755 "$root/compositor/mainline-compositor" "$root/shell/session/mobile-session-start" "$lib/"
+install -m755 "$artifacts/mainline-shell-glass-gpu" "$lib/glass_gpu"
+install -m644 "$artifacts/mainline-lock-keyboard.so" "$lib/lock-keyboard.so"
+install -m644 "$artifacts/mainline-lock-keyboard-4.so" "$lib/lock-keyboard-4.so"
+install -m755 "$artifacts/mainline-compositor" "$root/shell/session/mobile-session-start" "$lib/"
 install -m644 "$root"/shell/*.py "$root"/archive_members.py "$root"/file_types.py \
     "$root"/theme_codec.py "$root"/terminal.py "$root"/operation_lock.py "$lib/"
 install -m644 "$root/shell/session/lock.ui" "$root/shell/session/keyboard.py" "$root/shell/session/navigation.py" "$lib/"
@@ -100,14 +98,15 @@ install -m644 "$root/LICENSE" "$doc/copyright"
 install -m644 "$root/ui/LICENSE" "$licenses/LICENSE.ui"
 install -m644 "$root/ui/LICENSE.fonts" "$licenses/LICENSE.fonts"
 install -m644 "$root/compositor/LICENSE.tinywl" "$licenses/LICENSE.tinywl"
-install -m644 "$here/../THIRD_PARTY.md" "$here/sources.sha256" "$licenses/"
+install -m644 "$here/sources.sha256" "$licenses/"
+sed '/^System libraries, Mesa and Sway /,$d' "$here/../THIRD_PARTY.md" > "$licenses/THIRD_PARTY.md"
 sed -n '/^This software is available under 2 licenses/,$p' "$root/ui/stb_image.h" > "$licenses/LICENSE.stb_image"
-install -m644 "$root/ui/wayland-protocols/"*.xml "$protocols/stable/xdg-shell/xdg-shell.xml" \
-    "$protocols/stable/presentation-time/presentation-time.xml" "$licenses/wayland-protocols/"
+install -m644 "$root/ui/wayland-protocols/"*.xml "$artifacts/xdg-shell.xml" \
+    "$artifacts/presentation-time.xml" "$licenses/wayland-protocols/"
 tar -xOf "$inputs/libdrm_2.4.134-3.debian.tar.xz" debian/copyright > "$licenses/libdrm.copyright"
 tar --wildcards -xOf "$inputs/pixman_0.46.4.orig.tar.gz" '*/COPYING' > "$licenses/pixman.copyright"
 tar -xOf "$inputs/wlroots_0.20.2.orig.tar.bz2" wlroots-0.20.2/LICENSE > "$licenses/wlroots.copyright"
-install -m644 "$here/README.md" "$doc/README.md"
+install -m644 "$here/README.md" "$artifacts/build-receipt.json" "$doc/"
 printf '%s\n' "$revision" > "$doc/source.rev"
 (cd "$libs" && sha256sum ./*.so* > "$doc/private-libraries.sha256")
 
