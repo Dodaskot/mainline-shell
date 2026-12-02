@@ -550,35 +550,75 @@ static void desktop_show(App*a,int view){
     desktop_state.view=view;desktop_state.page=0;a->qs.visible=false;a->home_scroll=0;cancel_pointer(a);screen(a,HOME);a->shell.tab=desktop_selected_tab(a);a->dirty=true;
 }
 #include "desktop_files.h"
-static void desktop_caption(App*a){
-    const char *title=!strcmp(desktop_window_page,"files")?"Files":
-        !strcmp(desktop_window_page,"browser")?"Browser":!strcmp(desktop_window_page,"player")?"Player":"Settings";
-    int title_icon=!strcmp(desktop_window_page,"files")?A_FILES:
-        !strcmp(desktop_window_page,"browser")?ICON_BROWSER:!strcmp(desktop_window_page,"player")?ICON_PLAY:ICON_GEAR;
-    const char *labels[]={"Minimize",desktop_caption_maximized?"Restore size":"Maximize","Close window"};
-    shell_glass(a,(Rect){8,4,CW-16,82},24);
-    icon(a,title_icon,26,25,38,ORANGE);
-    text(a,78,26,1,TEXT,title);
-    for(int n=0;n<3;n++){
-        int action=D_CAPTION_MIN+n;
-        Rect r={CW-230+72*n,13,64,62};
-        surface(a,r,17,chosen_fill(a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y),PANEL),action);
-        int x=r.x+32,y=r.y+30;
-        if(n==0){
-            vector_line(a,x-11,y,x+11,y,3,TEXT);
-        }else if(n==1&&desktop_caption_maximized){
-            vector_line(a,x-11,y-6,x+6,y-6,3,TEXT);vector_line(a,x+6,y-6,x+6,y+11,3,TEXT);
-            vector_line(a,x+6,y+11,x-11,y+11,3,TEXT);vector_line(a,x-11,y+11,x-11,y-6,3,TEXT);
-            vector_line(a,x-5,y-12,x+12,y-12,3,TEXT);vector_line(a,x+12,y-12,x+12,y+5,3,TEXT);
-        }else if(n==1){
-            vector_line(a,x-10,y-10,x+10,y-10,3,TEXT);vector_line(a,x+10,y-10,x+10,y+10,3,TEXT);
-            vector_line(a,x+10,y+10,x-10,y+10,3,TEXT);vector_line(a,x-10,y+10,x-10,y-10,3,TEXT);
-        }else icon(a,ICON_CLOSE,x-17,y-17,34,TEXT);
-        register_labeled_button(a,r,action,true,0,tr(labels[n]));
-        if(a->mouse_shown&&!a->mouse_down&&inside(r,a->mouse_x,a->mouse_y)){
-            Rect hint={CW-255,85,227,40};
-            surface(a,hint,13,PANEL,0);centered(a,hint,0,TEXT,labels[n]);
+static void desktop_caption_icon(App *a, Rect button, int action, uint32_t c)
+{
+    int size = 34, x = button.x + (button.w - size) / 2, y = button.y + (button.h - size) / 2;
+    switch (action) {
+    case D_CAPTION_MIN:
+        ICON_PATH(24,10,24,28);
+        ICON_PATH(16,22,24,30,32,22);
+        ICON_PATH(12,39,36,39);
+        break;
+    case D_CAPTION_MAX:
+        if (desktop_caption_maximized) {
+            ICON_PATH(10,10,20,20);
+            ICON_PATH(12,20,20,20,20,12);
+            ICON_PATH(38,38,28,28);
+            ICON_PATH(36,28,28,28,28,36);
+        } else {
+            ICON_PATH(28,10,38,10,38,20);
+            ICON_PATH(38,10,28,20);
+            ICON_PATH(20,38,10,38,10,28);
+            ICON_PATH(10,38,20,28);
         }
+        break;
+    case D_CAPTION_CLOSE:
+        ICON_PATH(13,13,35,35);
+        ICON_PATH(35,13,13,35);
+        break;
+    }
+}
+
+static void desktop_caption(App *a)
+{
+    const char *title = !strcmp(desktop_window_page, "files") ? "Files" :
+        !strcmp(desktop_window_page, "browser") ? "Browser" :
+        !strcmp(desktop_window_page, "player") ? "Player" : "Settings";
+    int title_icon = !strcmp(desktop_window_page, "files") ? A_FILES :
+        !strcmp(desktop_window_page, "browser") ? ICON_BROWSER :
+        !strcmp(desktop_window_page, "player") ? ICON_PLAY : ICON_GEAR;
+    const char *labels[] = {"Minimize", desktop_caption_maximized ? "Restore size" : "Maximize", "Close window"};
+    const char *hint = NULL;
+    shell_glass(a, (Rect){8,4,CW-16,82}, 24);
+    icon(a, title_icon, 26, 25, 38, ORANGE);
+    text(a, 78, 26, 1, TEXT, title);
+    for (int n = 0; n < 3; n++) {
+        int action = D_CAPTION_MIN + n;
+        Rect key = {CW - 230 + 72*n,13,64,62};
+        bool hover = a->mouse_shown && inside(key, a->mouse_x, a->mouse_y);
+        bool down = pressed(a, action);
+        bool close = action == D_CAPTION_CLOSE;
+        uint32_t ink = TEXT;
+        if (close && (hover || down)) {
+            gradient(a, key, 18, down ? 0x952237u : 0xbc2a44u, 0x79192bu);
+            ink = 0xffffffu;
+        } else {
+            shell_glass(a, key, 18);
+            if (hover || down)
+                veil(a, key, 18, ORANGE, down ? 94u : 52u);
+        }
+        if (ui_effects != FX_OFF)
+            veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
+        desktop_caption_icon(a, key, action, ink);
+        register_labeled_button(a, key, action, true, 0, tr(labels[n]));
+        if (hover && !a->mouse_down) hint = labels[n];
+    }
+    if (hint) {
+        /* Wide Files samples the caption and its toolbar from separate canvas bands. */
+        int y = desktop_file_has_sidebar(a) ? 108 : 85;
+        Rect tooltip = {CW-255,y,227,40};
+        shell_glass(a, tooltip, 13);
+        centered(a, tooltip, 0, TEXT, hint);
     }
 }
 static bool desktop_action(App*a,int id){

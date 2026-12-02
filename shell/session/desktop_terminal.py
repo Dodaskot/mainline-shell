@@ -11,7 +11,7 @@ import sys
 import gi
 
 gi.require_version("Vte", "2.91")
-from desktop_widgets import Gdk, Gtk, Pango, button, icon, label, mark, style
+from desktop_widgets import Gdk, Gtk, Pango, caption_button, icon, label, mark, style
 from gi.repository import Gio, GLib, Vte
 
 source_dir = Path(__file__).resolve().parent
@@ -44,14 +44,15 @@ class Terminal(Gtk.Application):
         title = self.tr("Terminal", "Термінал")
         self.window = mark(Gtk.ApplicationWindow(application=self, title=title), "ml-window")
         self.window.set_default_size(710, 440)
-        caption = mark(Gtk.HeaderBar(title=title, show_close_button=False), "ml-caption")
+        caption = mark(Gtk.HeaderBar(title=title, show_close_button=False, spacing=5), "ml-caption")
         caption.pack_start(mark(icon("utilities-terminal-symbolic"), "ml-accent"))
-        self.close_button = mark(button(self.tr("Close", "Закрити"), self.window.close, "close"), "ml-close")
-        caption.pack_end(self.close_button)
-        self.maximize = button(self.tr("Maximize", "Розгорнути"), self.toggle_size, "maximize")
+        close = caption_button(self.tr("Close window", "Закрити вікно"), self.window.close, "close")
+        caption.pack_end(mark(close, "ml-close"))
+        self.maximize = caption_button(self.tr("Maximize", "Розгорнути"), self.toggle_size, "maximize")
         caption.pack_end(self.maximize)
-        caption.pack_end(button(self.tr("Minimize", "Згорнути"), self.minimize, "minimize"))
+        caption.pack_end(caption_button(self.tr("Minimize", "Згорнути"), self.minimize, "minimize"))
         self.window.set_titlebar(caption)
+        self.window.connect("window-state-event", self.window_state_changed)
 
         self.term = Vte.Terminal()
         self.term.set_word_char_exceptions("-_./?%&#:@~")
@@ -139,10 +140,15 @@ class Terminal(Gtk.Application):
             return
         self.update_caption(self.previous is not None)
 
+    def window_state_changed(self, _window, event):
+        if self.sway is None and event.changed_mask & Gdk.WindowState.MAXIMIZED:
+            self.update_caption(bool(event.new_window_state & Gdk.WindowState.MAXIMIZED))
+        return False
+
     def update_caption(self, maximized):
         caption = self.tr("Restore size", "Відновити розмір") if maximized else self.tr("Maximize", "Розгорнути")
         self.maximize.get_child().destroy()
-        self.maximize.add(icon("restore" if maximized else "maximize"))
+        self.maximize.add(icon("caption-restore" if maximized else "caption-maximize"))
         self.maximize.get_child().show()
         self.maximize.set_tooltip_text(caption)
         self.maximize.get_accessible().set_name(caption)

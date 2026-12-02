@@ -26,6 +26,13 @@ PATHS = {
     "maximize": (((5, 5), (19, 5), (19, 19), (5, 19), (5, 5)),),
     "minimize": (((5, 12), (19, 12)),),
     "close": (((6, 6), (18, 18)), ((6, 18), (18, 6))),
+    "caption-minimize": (((12, 5), (12, 14)), ((8, 11), (12, 15), (16, 11)),
+                         ((6, 19.5), (18, 19.5))),
+    "caption-maximize": (((14, 5), (19, 5), (19, 10)), ((19, 5), (14, 10)),
+                         ((10, 19), (5, 19), (5, 14)), ((5, 19), (10, 14))),
+    "caption-restore": (((5, 5), (10, 10)), ((6, 10), (10, 10), (10, 6)),
+                        ((19, 19), (14, 14)), ((18, 14), (14, 14), (14, 18))),
+    "caption-close": (((6.5, 6.5), (17.5, 17.5)), ((17.5, 6.5), (6.5, 17.5))),
     "workspaces": (((8, 6), (4, 9), (4, 20), (20, 20), (20, 9), (16, 6)),
                   ((8, 6), (8, 4), (16, 4), (16, 6), (8, 6))),
     "sliders": (((3, 6), (21, 6)), ((3, 12), (21, 12)), ((3, 18), (21, 18)),
@@ -89,6 +96,24 @@ def style(settings):
         .ml-button:focus {{ outline-color: {accent}; outline-style: solid; outline-width: 2px; outline-offset: -2px; }}
         .ml-button:disabled {{ opacity: .50; }}
         .ml-button.ml-close:hover {{ background-color: alpha(#c42b41, .32); }}
+        .ml-caption .ml-caption-button {{ min-width: 32px; min-height: 28px; padding: 1px 5px;
+          border-radius: 9px; color: {text};
+          background-image: linear-gradient(172deg, alpha({glass}, .88), alpha({shade}, .88));
+          box-shadow: inset 0 1px alpha(white, .32), inset 0 -1px alpha({accent}, .18); }}
+        .ml-caption .ml-caption-button:hover {{
+          background-image: linear-gradient(172deg, alpha({accent}, .34), alpha({shade}, .88));
+          border-color: alpha({accent}, .72);
+        }}
+        .ml-caption .ml-caption-button:active {{
+          background-image: linear-gradient(172deg, alpha({accent}, .45), alpha({shade}, .96));
+        }}
+        .ml-caption .ml-caption-button.ml-close:hover {{
+          color: white; border-color: #b1223c;
+          background-image: linear-gradient(172deg, #bc2a44, #79192b);
+        }}
+        .ml-caption .ml-caption-button.ml-close:active {{
+          color: white; background-image: linear-gradient(172deg, #952237, #79192b);
+        }}
         .ml-dot {{ min-width: 6px; min-height: 4px; border-radius: 3px; margin: 0 1px; }}
         .ml-dot.ml-running {{ background: {muted}; }} .ml-dot.ml-active {{ background: {accent}; }}
         .ml-displays, .ml-entry {{ color: {text}; background: {shade}; }}
@@ -164,6 +189,10 @@ def button(text, activate, symbol=None, *, show_label=False, focus=True):
     widget.get_accessible().set_name(text)
     widget.connect("clicked", lambda w: activate())
     return widget
+
+
+def caption_button(text, activate, symbol):
+    return mark(button(text, activate, f"caption-{symbol}"), "ml-caption-button")
 
 
 def replace_contents(box):
