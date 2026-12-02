@@ -72,7 +72,7 @@ static void remember_window_output(struct mainline_toplevel *window) {
 	parked->active_workspace = home->active_workspace;
 	parked->area = home->usable;
 	parked->geometry = window->restored;
-	if (!window->maximized && !window->fullscreen) {
+	if (!window_is_placed(window)) {
 		parked->geometry = window->xdg_toplevel->base->geometry;
 		parked->geometry.x = window->scene_tree->node.x;
 		parked->geometry.y = window->scene_tree->node.y;
@@ -86,7 +86,7 @@ static void fit_parked_window(struct mainline_toplevel *window, const struct wlr
 		return;
 	}
 	relocate_window_box(window, &geometry, previous, area);
-	if (window->maximized || window->fullscreen) {
+	if (window_is_placed(window)) {
 		window->restored = geometry;
 		update_window_layout(window);
 		return;

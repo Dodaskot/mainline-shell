@@ -1376,6 +1376,13 @@ class Output:
             close = self.overview_action(window, "close", "Close", "Закрити", "close")
             buttons.pack_end(mark(close, "ml-close"), False, False, 0)
             card.add(buttons)
+            if self.desktop.direct and self.desktop.direct.supports_snap and window.workspace_active and not window.hidden:
+                placement = Gtk.Box(spacing=5)
+                placement.add(self.overview_action(window, "snap-left", "Snap left", "Прикріпити ліворуч", "snap-left"))
+                placement.add(self.overview_action(window, "snap-right", "Snap right", "Прикріпити праворуч", "snap-right"))
+                if window.snap:
+                    placement.add(self.overview_action(window, "unsnap", "Restore floating size of", "Повернути вільний розмір", "unsnap"))
+                card.add(placement)
             self.cards.add(card)
         if not windows:
             self.cards.add(label(self.tr("No open windows", "Немає відкритих вікон")))
@@ -1983,6 +1990,13 @@ class Output:
         import_source.pack_end(confirm, False, False, 0)
         self.popup_body.pack_start(import_source, False, False, 0)
         self.popup_body.pack_start(notebook, True, True, 0)
+        if direct and direct.supports_snap:
+            snap_help = self.tr(
+                "Window placement uses mainline snap left, mainline snap right and mainline snap restore. "
+                "Their default shortcuts are Super+Left, Super+Right and Super+Down.",
+                "Для розміщення вікон використовуйте mainline snap left, mainline snap right і mainline snap restore. "
+                "Типові скорочення — Super+←, Super+→ і Super+↓.")
+            self.popup_body.pack_start(mark(label(snap_help, wrap=True, xalign=0, max_width_chars=72), "ml-muted"), False, False, 0)
         self.popup_body.pack_start(message, False, False, 0)
         self.popup_focus = import_button
 

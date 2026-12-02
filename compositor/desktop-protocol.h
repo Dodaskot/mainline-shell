@@ -74,6 +74,7 @@ static void desktop_get_state(struct wl_client *client, struct wl_resource *reso
 
 	struct mainline_toplevel *window;
 	bool has_workspaces = wl_resource_get_version(resource) >= MAINLINE_DESKTOP_V1_WORKSPACE_SINCE_VERSION;
+	bool has_snap = wl_resource_get_version(resource) >= MAINLINE_DESKTOP_V1_WINDOW_STATE_SNAP_LEFT_SINCE_VERSION;
 	if (has_workspaces) {
 		wl_list_for_each(output, &server->outputs, link) {
 			if (!workspace_available(output)) {
@@ -101,6 +102,13 @@ static void desktop_get_state(struct wl_client *client, struct wl_resource *reso
 			| (window->maximized ? MAINLINE_DESKTOP_V1_WINDOW_STATE_MAXIMIZED : 0)
 			| (window->fullscreen ? MAINLINE_DESKTOP_V1_WINDOW_STATE_FULLSCREEN : 0)
 			| (window->minimized ? MAINLINE_DESKTOP_V1_WINDOW_STATE_MINIMIZED : 0);
+		if (has_snap) {
+			if (window->snap == WINDOW_SNAP_LEFT) {
+				flags |= MAINLINE_DESKTOP_V1_WINDOW_STATE_SNAP_LEFT;
+			} else if (window->snap == WINDOW_SNAP_RIGHT) {
+				flags |= MAINLINE_DESKTOP_V1_WINDOW_STATE_SNAP_RIGHT;
+			}
+		}
 		pid_t pid = 0;
 		wl_client_get_credentials(window->xdg_toplevel->base->client->client, &pid, NULL, NULL);
 		mainline_desktop_v1_send_window(resource, window->id, pid, string_or_empty(window->xdg_toplevel->title),
@@ -154,6 +162,13 @@ static void desktop_manage_window(struct wl_client *client, struct wl_resource *
 		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_FULLSCREEN:
 			window_state(window, window->maximized, !window->fullscreen, NULL);
 			break;
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_LEFT:
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_RIGHT:
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_UNSNAP:
+			success = wl_resource_get_version(resource) >= MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_LEFT_SINCE_VERSION
+				&& snap_window(window, action == MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_LEFT ? WINDOW_SNAP_LEFT :
+					action == MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_RIGHT ? WINDOW_SNAP_RIGHT : WINDOW_FLOATING);
+			break;
 		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_MOVE_TO_OUTPUT: {
 			struct mainline_output *output = named_output(server, output_name);
 			if (!output) {
@@ -161,7 +176,9 @@ static void desktop_manage_window(struct wl_client *client, struct wl_resource *
 				break;
 			}
 			assign_output(window, output);
-			center_window(window);
+			if (!window->snap) {
+				center_window(window);
+			}
 			update_window_layout(window);
 			arrange_all(server);
 			if (server->focused == window) {

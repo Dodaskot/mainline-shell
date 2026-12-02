@@ -408,7 +408,7 @@ static struct mainline_toplevel *window_decoration_at(struct mainline_server *se
 	struct mainline_toplevel *window = node->parent->node.data;
 	int width = window->caption_visual.width;
 	*target = CAPTION_TARGET_MOVE;
-	if (!window->maximized && sy < CAPTION_GRIP) {
+	if (!window->maximized && !window->snap && sy < CAPTION_GRIP) {
 		*target = sx < 12 ? CAPTION_TARGET_RESIZE_NW : sx >= width - 12 ? CAPTION_TARGET_RESIZE_NE : CAPTION_TARGET_RESIZE_N;
 	}
 	double top = (CAPTION_HEIGHT - CAPTION_BUTTON_HEIGHT) / 2.0;

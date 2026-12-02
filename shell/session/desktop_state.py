@@ -82,16 +82,19 @@ class WaylandDesktop:
     def __init__(self):
         libdir = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", "/usr/lib/mainline-shell"))
         self.control = libdir / "mainline-desktop-control"
+        self.supports_snap = False
 
     def snapshot(self):
         result = subprocess.run([self.control, "state"], capture_output=True, timeout=1, check=True)
         state = json.loads(result.stdout)
+        self.supports_snap = state.get("snap_supported", False)
         workspaces = [dict(item, name=str(item["num"])) for item in state.get("workspaces", [])]
         windows = [Window(item["id"], item["pid"], item["title"], item["app"], item["output"],
                           str(item.get("workspace", "")),
                           item["focused"], int(item["fullscreen"]), True, item["hidden"],
                           tuple(item["rect"][key] for key in ("x", "y", "width", "height")),
-                          item.get("workspace_active", True), maximized=item.get("maximized", False))
+                          item.get("workspace_active", True), maximized=item.get("maximized", False),
+                          snap=item.get("snap", ""))
                    for item in state["windows"]]
         fullscreen = {window.output for window in windows if window.fullscreen and not window.hidden and window.workspace_active}
         return state["outputs"], workspaces, windows, fullscreen
@@ -183,6 +186,7 @@ class Window:
     rect: tuple[int, int, int, int]
     workspace_active: bool = True
     maximized: bool = False
+    snap: str = ""
 
 
 def windows_in(root, previous=()):

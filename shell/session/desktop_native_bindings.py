@@ -200,6 +200,8 @@ def action(command):
         return {"op": "mode", "target": clean_text(args[0], 128)}
     if op == "mainline" and len(args) == 1 and args[0] in APP_ACTIONS:
         return {"op": "shell", "target": args[0]}
+    if op == "mainline" and len(args) == 2 and args[0] == "snap" and args[1] in {"left", "right", "restore"}:
+        return {"op": "snap", "target": args[1]}
     if op == "exec":
         return exec_action(command.lstrip()[len(parts[0][1]):])
     if op == "nop" or (op in {"kill", "reload"} and not args):

@@ -73,10 +73,12 @@ static void binding_move_output(struct mainline_toplevel *window, struct mainlin
 	}
 	struct mainline_server *server = window->server;
 	assign_output(window, output);
-	center_window(window);
-	if (window->maximized || window->fullscreen) {
-		window->restored.x = window->scene_tree->node.x;
-		window->restored.y = window->scene_tree->node.y;
+	if (!window->snap) {
+		center_window(window);
+		if (window->maximized || window->fullscreen) {
+			window->restored.x = window->scene_tree->node.x;
+			window->restored.y = window->scene_tree->node.y;
+		}
 	}
 	server->active_output = output;
 	arrange_all(server);
@@ -88,7 +90,7 @@ static int binding_clamp(int64_t value, int lower, int upper) {
 }
 
 static void binding_move(struct mainline_toplevel *window, const struct binding_action *action) {
-	if (!workspace_window_visible(window) || window->fullscreen || window->maximized) {
+	if (!workspace_window_visible(window) || window_is_placed(window)) {
 		return;
 	}
 	clear_parked_window(window);
@@ -118,7 +120,7 @@ static void binding_move(struct mainline_toplevel *window, const struct binding_
 }
 
 static void binding_resize(struct mainline_toplevel *window, const struct binding_action *action) {
-	if (!workspace_window_visible(window) || window->fullscreen || window->maximized) {
+	if (!workspace_window_visible(window) || window_is_placed(window)) {
 		return;
 	}
 	clear_parked_window(window);
@@ -182,6 +184,10 @@ static void binding_run(struct mainline_server *server, const struct native_bind
 				bool enable = action->target[0] == 't' ? !window->fullscreen : action->target[0] == 'e';
 				window_state(window, window->maximized, enable, NULL);
 			}
+			break;
+		case BIND_SNAP:
+			snap_window(window, !strcmp(action->target, "left") ? WINDOW_SNAP_LEFT :
+				!strcmp(action->target, "right") ? WINDOW_SNAP_RIGHT : WINDOW_FLOATING);
 			break;
 		case BIND_KILL:
 			if (workspace_window_visible(window)) {

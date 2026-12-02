@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_desktop_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_desktop_v1" version="3">
+  <interface name="mainline_desktop_v1" version="4">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
       Window IDs belong to one compositor instance. The compositor uses the
@@ -14,6 +14,9 @@
       <entry name="maximize" value="3"/>
       <entry name="move_to_output" value="4"/>
       <entry name="fullscreen" value="5"/>
+      <entry name="snap_left" value="6" since="4"/>
+      <entry name="snap_right" value="7" since="4"/>
+      <entry name="unsnap" value="8" since="4"/>
     </enum>
     <request name="destroy" type="destructor"/>
     <request name="get_state"/>
@@ -47,6 +50,8 @@
       <entry name="maximized" value="2"/>
       <entry name="fullscreen" value="4"/>
       <entry name="minimized" value="8"/>
+      <entry name="snap_left" value="16" since="4" summary="left half, retained under maximize or fullscreen"/>
+      <entry name="snap_right" value="32" since="4" summary="right half, retained under maximize or fullscreen"/>
     </enum>
     <event name="window">
       <arg name="id" type="uint"/>

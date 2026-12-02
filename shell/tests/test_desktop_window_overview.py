@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Drive a real SSD window through the GTK overview's keyboard and AT-SPI actions."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
@@ -14,7 +14,10 @@ import time
 from private_bus import start_private_test
 from test_motion_wayland import process
 from test_native_bindings import build_input
-from test_sway_session import ROOT, wait_for
+from test_sway_session import ROOT, VirtualPointer, wait_for
+
+sys.path.insert(0, str(ROOT / "shell/session"))
+from desktop_native_bindings import NativeImporter, apply_native
 
 
 TITLE = "Foot Overview Controls"
@@ -30,10 +33,13 @@ def exercise(artifacts, stage):
     chrome = lib / "desktop_chrome.py" if stage else ROOT / "shell/session/desktop_chrome.py"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
-    settings.mkdir(parents=True)
+    settings.mkdir(parents=True, mode=0o700)
     (settings / "settings.json").write_text('{"theme":"graphite","language":0,"animation":"off"}')
+    top, bottom, caption = 46, 28, 38
+    (settings / "desktop.json").write_text(json.dumps({"panel_defaults": {
+        "height": top, "handle": bottom, "dock_mode": "gesture"}}))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
-               WLR_HEADLESS_OUTPUTS="1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
+               WLR_HEADLESS_OUTPUTS="2", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
     env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
@@ -46,14 +52,30 @@ def exercise(artifacts, stage):
                                               env, artifacts / "compositor.log"))
         env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*")
                                                         if path.is_socket()), None), "private Wayland socket", server)
+        os.environ["WAYLAND_DISPLAY"] = env["WAYLAND_DISPLAY"]
+        control = lib / "mainline-desktop-control"
+
+        def command(*args):
+            return subprocess.check_output(args, env=env, timeout=4)
+
+        primary, secondary = "HEADLESS-2", "HEADLESS-1"
+        command("wlr-randr", "--output", primary, "--custom-mode", "1281x800@60Hz", "--scale", "1", "--pos", "0,0",
+                "--output", secondary, "--custom-mode", "2560x1600@60Hz", "--scale", "2", "--pos", "1281,0")
+        command(control, "focus-output", primary)
         desktop = stack.enter_context(process([sys.executable, "-B", chrome], env, artifacts / "desktop.log"))
         foot_trace = artifacts / "foot.log"
-        stack.enter_context(process(["foot", "-o", "csd.preferred=server", "--title", TITLE, "--app-id", APP,
-                                     "/usr/bin/sleep", "300"], dict(env, WAYLAND_DEBUG="client"), foot_trace))
+
+        def foot(app, title, log):
+            stack.enter_context(process(["foot", "-o", "csd.preferred=server", "-o", "main.initial-window-size-pixels=640x380",
+                                         "--title", title, "--app-id", app, "/usr/bin/sleep", "300"],
+                                        dict(env, WAYLAND_DEBUG="client"), log))
+
+        foot(APP, TITLE, foot_trace)
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
         assert select.select([keyboard.stdout], [], [], 3)[0] and keyboard.stdout.readline().strip() == "ready"
+        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
 
         def item(name, focused=False):
             while GLib.MainContext.default().iteration(False):
@@ -77,9 +99,11 @@ def exercise(artifacts, stage):
                 if app and (match := visit(app)):
                     return match
 
-        def window():
-            state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=3))
-            return next((entry for entry in state["windows"] if entry["app"] == APP), None)
+        def state():
+            return json.loads(command(control, "state"))
+
+        def window(app=APP):
+            return next((entry for entry in state()["windows"] if entry["app"] == app), None)
 
         def key(code, mods=0):
             for command in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
@@ -104,8 +128,8 @@ def exercise(artifacts, stage):
             actions = widget.get_action_iface()
             assert actions and actions.get_n_actions() and actions.do_action(0), name
 
-        def capture(name):
-            subprocess.run(["grim", artifacts / f"{name}.png"], env=env, check=True, timeout=4)
+        def capture(name, output=primary):
+            command("grim", "-o", output, artifacts / f"{name}.png")
 
         wait_for(window, TITLE, server)
         wait_for(lambda: root.get_child_count(), "desktop accessibility registration", desktop)
@@ -142,7 +166,124 @@ def exercise(artifacts, stage):
         activate(close)
         wait_for(lambda: not window() and has_focus("All displays"),
                  "close the actual window and keep overview keyboard focus", desktop)
-        print("PASS real SSD window maximize, restore size, minimize, activate and close via GTK overview keyboard and AT-SPI")
+        key(1)
+
+        left, right = APP + ".left", APP + ".right"
+        foot(left, "Left Terminal", artifacts / "snap-left-client.log")
+        initial_left = wait_for(lambda: window(left), "first snap client", server)
+        outputs = {output["name"]: output for output in state()["outputs"]}
+        primary_area = outputs[primary]["rect"]
+        secondary_area = outputs[secondary]["rect"]
+        assert outputs[primary]["scale"] == 1 and outputs[secondary]["scale"] == 2, outputs
+        layout_width = secondary_area["x"] + secondary_area["width"]
+        layout_height = max(primary_area["height"], secondary_area["height"])
+
+        def pointer_move(x, y):
+            pointer.send(f"move {x} {y} {layout_width} {layout_height}")
+
+        def snap_rect(area, side):
+            split = area["width"] // 2
+            return dict(x=area["x"] + (split if side == "right" else 0), y=area["y"] + top + caption,
+                        width=area["width"] - split if side == "right" else split,
+                        height=area["height"] - top - bottom - caption)
+
+        def tiled(app, output, side):
+            expected = snap_rect(outputs[output]["rect"], side)
+
+            def poll():
+                client = window(app)
+                return (client if client and client["output"] == output and client["snap"] == side and
+                        not client["fullscreen"] and not client["maximized"] and client["rect"] == expected else None)
+
+            return wait_for(poll, f"{side} half of {output}, expected {expected}", server, timeout=8)
+
+        overview()
+        snap_button = wait_for(lambda: item("Snap left Left Terminal"), "visible snap button", desktop)
+        box = snap_button.get_extents(Atspi.CoordType.WINDOW)
+        frame = item("Window overview").get_extents(Atspi.CoordType.WINDOW)
+        capture("snap-overview-actions")
+        pointer_move((primary_area["width"] - frame.width) // 2 + box.x + box.width // 2,
+                     primary_area["height"] - bottom - 8 - frame.height + box.y + box.height // 2)
+        pointer.send("press")
+        pointer.send("release")
+        left_rect = tiled(left, primary, "left")["rect"]
+        key(1)
+
+        foot(right, "Right Terminal", artifacts / "snap-right-client.log")
+        initial_right = wait_for(lambda: (client := window(right)) and client["focused"] and client,
+                                 "focused second snap client", server)
+        key(106, 64)  # Super+Right
+        right_rect = tiled(right, primary, "right")["rect"]
+        assert left_rect["x"] + left_rect["width"] == right_rect["x"]
+        assert right_rect["x"] + right_rect["width"] == primary_area["width"]
+        capture("snap-two-columns-100-percent")
+
+        def manage(action, *args):
+            command(control, "window", str(initial_right["id"]), action, *args)
+
+        def floating_size(client):
+            # Foot rounds a floating window to its character grid after a DPI change.
+            return not client["snap"] and all(abs(client["rect"][dimension] - initial_right["rect"][dimension]) <= 18
+                                              for dimension in ("width", "height"))
+
+        manage("move", secondary)
+        scaled_rect = tiled(right, secondary, "right")["rect"]
+        capture("snap-right-200-percent", secondary)
+        manage("fullscreen")
+        wait_for(lambda: (client := window(right))["fullscreen"] and client["snap"] == "right" and
+                 client["rect"] == secondary_area, "fullscreen keeps snap side for restore", server)
+        manage("fullscreen")
+        tiled(right, secondary, "right")
+        manage("maximize")
+        wait_for(lambda: (client := window(right))["maximized"] and client["snap"] == "right" and
+                 client["rect"]["width"] == secondary_area["width"], "maximized on the scaled work area", server)
+        manage("maximize")
+        tiled(right, secondary, "right")
+        command("wlr-randr", "--output", secondary, "--off")
+        tiled(right, primary, "right")
+        command("wlr-randr", "--output", secondary, "--on", "--custom-mode", "2560x1600@60Hz",
+                "--scale", "2", "--pos", "1281,0")
+        tiled(right, secondary, "right")
+
+        profile = NativeImporter().from_text("bindsym Mod4+Left nop\n"
+                                             "bindsym --no-repeat Mod4+F7 mainline snap left\n"
+                                             "bindsym --no-repeat Mod4+F8 mainline snap restore\n")
+        assert not profile.diagnostics, profile.diagnostics
+        apply_native(control, profile)
+        key(105, 64)  # Imported chord keeps precedence over the built-in Super+Left.
+        assert window(right)["snap"] == "right"
+        key(65, 64)  # Super+F7
+        tiled(right, secondary, "left")
+        key(66, 64)  # Super+F8
+        floating = wait_for(lambda: (client := window(right)) and floating_size(client) and client,
+                            "custom restore returns to pre-snap size", server)["rect"]
+        saved = initial_right["rect"]
+        trace = (artifacts / "snap-right-client.log").read_text()
+        assert f".configure({saved['width']}, {saved['height']}, array[4])" in trace, trace[-2400:]
+        capture("snap-restored-200-percent", secondary)
+        key(106, 64)
+        tiled(right, secondary, "right")
+        key(108, 64)  # Super+Down
+        wait_for(lambda: window(right)["snap"] == "", "built-in keyboard restore", server)
+
+        key(106, 64)
+        tiled(right, secondary, "right")
+        pointer_move(scaled_rect["x"] + 150, scaled_rect["y"] - caption // 2)
+        pointer.send("press")
+        pointer.send("release")
+        assert window(right)["snap"] == "right"
+        pointer.send("press")
+        pointer_move(600, 300)
+        pointer.send("release")
+        wait_for(lambda: (client := window(right))["output"] == primary and floating_size(client),
+                 "caption drag restores and moves", server)
+        assert window(left)["id"] == initial_left["id"] and window(left)["rect"] == left_rect
+        result = {"left": left_rect, "right": right_rect, "scaled": scaled_rect, "restored": floating,
+                  "pre_snap_size": [saved["width"], saved["height"]], "hotplug_returns_to_snap": True,
+                  "scale": [1, 2], "fullscreen_and_maximize_return_to_snap": True,
+                  "profile_shortcut_precedence": True, "caption_drag_restores": True}
+        (artifacts / "snap-receipt.json").write_text(json.dumps(result, indent=2) + "\n")
+        print("PASS real SSD overview controls, pointer snap, keyboard snap and restore, 100%/200% outputs, fullscreen, maximize and drag")
 
 
 if __name__ == "__main__":

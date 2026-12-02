@@ -70,6 +70,8 @@ static void window_event(void *data, struct mainline_desktop_v1 *desktop, uint32
 	BOOLEAN(window, "maximized", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_MAXIMIZED);
 	BOOLEAN(window, "fullscreen", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_FULLSCREEN);
 	BOOLEAN(window, "hidden", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_MINIMIZED);
+	STRING(window, "snap", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_SNAP_LEFT ? "left" :
+		state & MAINLINE_DESKTOP_V1_WINDOW_STATE_SNAP_RIGHT ? "right" : "");
 	json_object_object_add(window, "rect", rectangle(x, y, width, height));
 	json_object_array_add(client->windows, window);
 	client->last_window = window;
@@ -160,7 +162,8 @@ static void registry_remove(void *data, struct wl_registry *registry, uint32_t n
 static const struct wl_registry_listener registry_listener = {registry_global, registry_remove};
 
 static int window_action(const char *action) {
-	static const char *const names[] = {"focus", "close", "minimize", "maximize", "move", "fullscreen"};
+	static const char *const names[] = {"focus", "close", "minimize", "maximize", "move", "fullscreen",
+		"snap-left", "snap-right", "unsnap"};
 	for (int n = 0; n < (int)(sizeof(names) / sizeof(*names)); n++) {
 		if (strcmp(action, names[n]) == 0) {
 			return n;
@@ -201,6 +204,7 @@ int main(int argc, char **argv) {
 		fprintf(stderr, "This display has no Mainline desktop protocol\n");
 		goto finish;
 	}
+	bool has_snap = mainline_desktop_v1_get_version(client.desktop) >= MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_LEFT_SINCE_VERSION;
 
 	if (strcmp(argv[1], "state") == 0 && argc == 2) {
 		struct json_object *state = json_object_new_object();
@@ -210,6 +214,7 @@ int main(int argc, char **argv) {
 		json_object_object_add(state, "outputs", client.outputs);
 		json_object_object_add(state, "windows", client.windows);
 		json_object_object_add(state, "workspaces", client.workspaces);
+		BOOLEAN(state, "snap_supported", has_snap);
 		mainline_desktop_v1_get_state(client.desktop);
 		if (wl_display_roundtrip(display) >= 0 && client.done) {
 			puts(json_object_to_json_string_ext(state, JSON_C_TO_STRING_PLAIN));
@@ -227,7 +232,8 @@ int main(int argc, char **argv) {
 	} else if (strcmp(argv[1], "window") == 0 && (argc == 4 || argc == 5)) {
 		uint32_t id;
 		int action = window_action(argv[3]);
-		if (!positive_uint(argv[2], &id) || action < 0) {
+		if (!positive_uint(argv[2], &id) || action < 0 ||
+				(!has_snap && action >= MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_LEFT)) {
 			status = 2;
 		} else {
 			mainline_desktop_v1_manage_window(client.desktop, id, (uint32_t)action, argc == 5 ? argv[4] : "");

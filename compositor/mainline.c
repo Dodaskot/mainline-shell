@@ -66,6 +66,8 @@ enum mainline_cursor_mode {
 	MAINLINE_CURSOR_RESIZE,
 };
 
+enum window_snap { WINDOW_FLOATING, WINDOW_SNAP_LEFT, WINDOW_SNAP_RIGHT };
+
 enum caption_target {
 	CAPTION_TARGET_NONE,
 	CAPTION_TARGET_MOVE,
@@ -218,6 +220,7 @@ struct mainline_toplevel {
 	bool restore_pending;
 	struct parked_window *parked;
 	bool maximized, fullscreen, minimized;
+	enum window_snap snap;
 	struct wlr_foreign_toplevel_handle_v1 *foreign;
 	struct wl_listener foreign_activate, foreign_minimize, foreign_maximize, foreign_fullscreen, foreign_close;
 	struct wl_listener set_title, set_app_id;
@@ -283,6 +286,7 @@ static void clear_parked_window(struct mainline_toplevel *window);
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output);
 static void update_window_layout(struct mainline_toplevel *window);
 static void window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen, struct mainline_output *output);
+static bool snap_window(struct mainline_toplevel *window, enum window_snap snap);
 static void begin_interactive(struct mainline_toplevel *window, enum mainline_cursor_mode mode, uint32_t edges);
 static bool window_decoration_owns_buffer(const struct wlr_buffer *buffer);
 static struct mainline_output *find_output(struct mainline_server *server, struct wlr_output *handle);
@@ -305,6 +309,10 @@ static bool client_is_shell_program(const struct wl_client *client, const char *
 #include "window-transitions.h"
 #include "window-light.h"
 #include "window-decoration.h"
+
+static bool window_is_placed(const struct mainline_toplevel *window) {
+	return window->maximized || window->fullscreen || window->snap != WINDOW_FLOATING;
+}
 
 static void reset_child_signals(void) {
 	sigset_t signals;
@@ -416,6 +424,14 @@ static bool handle_keybinding(struct mainline_server *server, xkb_keysym_t sym, 
 	case XKB_KEY_p: return send_shortcut(server, "quick");
 	case XKB_KEY_comma: return send_shortcut(server, "settings");
 	case XKB_KEY_Return: return send_shortcut(server, "terminal");
+	case XKB_KEY_Left:
+	case XKB_KEY_Right:
+	case XKB_KEY_Down:
+		if (modifiers & WLR_MODIFIER_SHIFT) {
+			return false;
+		}
+		return snap_window(server->focused, sym == XKB_KEY_Left ? WINDOW_SNAP_LEFT :
+			sym == XKB_KEY_Right ? WINDOW_SNAP_RIGHT : WINDOW_FLOATING);
 	case XKB_KEY_Print:
 		if (!server->mobile) {
 			capture_output(server);
@@ -874,6 +890,18 @@ static void reset_cursor_mode(struct mainline_server *server) {
 static void process_cursor_move(struct mainline_server *server) {
 
 	struct mainline_toplevel *toplevel = server->grabbed_toplevel;
+	if (toplevel->snap) {
+		const struct wlr_scene_node *node = &toplevel->scene_tree->node;
+		double dx = server->cursor->x - node->x - server->grab_x;
+		double dy = server->cursor->y - node->y - server->grab_y;
+		if (dx * dx + dy * dy < 16 || !snap_window(toplevel, WINDOW_FLOATING)) {
+			return;
+		}
+		int width = toplevel->xdg_toplevel->base->geometry.width;
+		double alignment = width > 0 ? server->grab_x / width : 0.5;
+		server->grab_x = alignment * toplevel->xdg_toplevel->scheduled.width;
+		toplevel->restore_pending = false;
+	}
 	clear_parked_window(toplevel);
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
 		server->cursor->x - server->grab_x,
@@ -1009,7 +1037,7 @@ static void server_cursor_motion_absolute(
 }
 
 static void finish_cursor_interaction(struct mainline_server *server, uint32_t time) {
-	if (server->grabbed_toplevel) {
+	if (server->grabbed_toplevel && !server->grabbed_toplevel->snap) {
 		struct wlr_output *under = wlr_output_layout_output_at(server->output_layout, server->cursor->x, server->cursor->y);
 		struct mainline_output *output = find_output(server, under);
 		if (output) {
@@ -1291,12 +1319,20 @@ static void assign_output(struct mainline_toplevel *toplevel, struct mainline_ou
 
 static void update_window_layout(struct mainline_toplevel *toplevel) {
 	struct mainline_output *output = toplevel->output;
-	if (!output || (!toplevel->fullscreen && !toplevel->maximized)) {
+	if (!output || !window_is_placed(toplevel)) {
 		return;
 	}
 	struct wlr_box area = output->usable;
 	if (toplevel->fullscreen) {
 		wlr_output_layout_get_box(toplevel->server->output_layout, output->wlr_output, &area);
+	} else if (!toplevel->maximized && toplevel->snap) {
+		int left_width = area.width / 2;
+		if (toplevel->snap == WINDOW_SNAP_LEFT) {
+			area.width = left_width;
+		} else {
+			area.x += left_width;
+			area.width -= left_width;
+		}
 	}
 	if (area.width <= 0 || area.height <= 0) {
 		return;
@@ -1367,7 +1403,7 @@ static void arrange_layers(struct mainline_output *output) {
 	wl_list_for_each(window, &server->toplevels, link) {
 		if (window->output == output) {
 			if (changed && window != server->grabbed_toplevel) {
-				if (window->maximized || window->fullscreen || window->restore_pending) {
+				if (window_is_placed(window) || window->restore_pending) {
 					relocate_window_box(window, &window->restored, &previous, &usable);
 				} else {
 					struct wlr_scene_node *node = &window->scene_tree->node;
@@ -1783,14 +1819,17 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 	desktop_changed(toplevel->server);
 }
 
-static void window_state(struct mainline_toplevel *toplevel, bool maximized, bool fullscreen, struct mainline_output *output) {
+static void apply_window_state(struct mainline_toplevel *toplevel, bool maximized, bool fullscreen,
+		enum window_snap snap, struct mainline_output *output) {
 	if (!toplevel->xdg_toplevel->base->initialized) {
 		return;
 	}
 	struct wlr_box geometry = toplevel->xdg_toplevel->base->geometry;
 	struct wlr_scene_node *node = &toplevel->scene_tree->node;
-	bool expanded = toplevel->maximized || toplevel->fullscreen;
-	if (!expanded && (maximized || fullscreen)) {
+	bool was_placed = window_is_placed(toplevel);
+	bool was_snapped = toplevel->snap != WINDOW_FLOATING;
+	bool placed = maximized || fullscreen || snap;
+	if (!was_placed && placed) {
 		if (!toplevel->restore_pending) {
 			toplevel->restored = (struct wlr_box){node->x, node->y, geometry.width, geometry.height};
 		}
@@ -1800,22 +1839,28 @@ static void window_state(struct mainline_toplevel *toplevel, bool maximized, boo
 		assign_output(toplevel, output);
 	}
 	window_decoration_cancel(toplevel);
-	if ((fullscreen || maximized) && toplevel->server->grabbed_toplevel == toplevel) {
+	if (placed && toplevel->server->grabbed_toplevel == toplevel) {
 		reset_cursor_mode(toplevel->server);
 	}
 	toplevel->maximized = maximized;
 	toplevel->fullscreen = fullscreen;
+	toplevel->snap = snap;
 	if (fullscreen) {
 		window_transition_finish(toplevel->transition);
 	}
 	wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, maximized);
 	wlr_xdg_toplevel_set_fullscreen(toplevel->xdg_toplevel, fullscreen);
+	if (was_snapped || snap) {
+		uint32_t edges = snap && !maximized && !fullscreen ?
+			WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT : 0;
+		wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, edges);
+	}
 	if (toplevel->foreign) {
 		wlr_foreign_toplevel_handle_v1_set_maximized(toplevel->foreign, maximized);
 		wlr_foreign_toplevel_handle_v1_set_fullscreen(toplevel->foreign, fullscreen);
 	}
 	workspace_place_window(toplevel);
-	if (expanded && !maximized && !fullscreen) {
+	if (was_placed && !placed) {
 		struct wlr_box restore = toplevel->restored;
 		if (toplevel->output) {
 			const struct wlr_box *area = &toplevel->output->usable;
@@ -1841,6 +1886,23 @@ static void window_state(struct mainline_toplevel *toplevel, bool maximized, boo
 	}
 	arrange_all(toplevel->server);
 	desktop_changed(toplevel->server);
+}
+
+static void window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen,
+		struct mainline_output *output) {
+	apply_window_state(window, maximized, fullscreen, window->snap, output);
+}
+
+static bool snap_window(struct mainline_toplevel *window, enum window_snap snap) {
+	if (!window || window->server->mobile || !workspace_window_visible(window) ||
+			(!snap && !window->snap)) {
+		return false;
+	}
+	if (window->snap != snap || window->maximized || window->fullscreen) {
+		clear_parked_window(window);
+		apply_window_state(window, false, false, snap, NULL);
+	}
+	return true;
 }
 
 static void foreign_activate(struct wl_listener *listener, void *data) {
@@ -1946,6 +2008,7 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
 	toplevel->restore_pending = false;
+	toplevel->snap = WINDOW_FLOATING;
 	window_transition_unmap(toplevel);
 	window_decoration_cancel(toplevel);
 	window_decoration_draw(toplevel, false);
@@ -1985,7 +2048,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	}
 	if (window_decoration_sync_mode(toplevel)) {
 		window_decoration_cancel(toplevel);
-		if (toplevel->output && !toplevel->maximized && !toplevel->fullscreen) {
+		if (toplevel->output && !window_is_placed(toplevel)) {
 			const struct wlr_box *area = &toplevel->output->usable;
 			struct wlr_scene_node *node = &toplevel->scene_tree->node;
 			struct wlr_box geometry = toplevel->xdg_toplevel->base->geometry;
@@ -2045,6 +2108,9 @@ static void begin_interactive(struct mainline_toplevel *toplevel,
 	if (server->locked) {
 		return;
 	}
+	if (toplevel->snap && mode == MAINLINE_CURSOR_RESIZE) {
+		return;
+	}
 
 	server->grabbed_toplevel = toplevel;
 	toplevel->restore_pending = false;
@@ -2087,7 +2153,7 @@ static void xdg_toplevel_request_resize(
 
 	struct wlr_xdg_toplevel_resize_event *event = data;
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, request_resize);
-	if (!toplevel->fullscreen && !toplevel->maximized && wlr_seat_validate_pointer_grab_serial(
+	if (!toplevel->fullscreen && !toplevel->maximized && !toplevel->snap && wlr_seat_validate_pointer_grab_serial(
 			toplevel->server->seat, toplevel->xdg_toplevel->base->surface, event->serial)) {
 		begin_interactive(toplevel, MAINLINE_CURSOR_RESIZE, event->edges);
 	}
