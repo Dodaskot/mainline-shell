@@ -12,7 +12,7 @@ compositor=${3:-$root/compositor}
     echo "Build the Mainline compositor before staging the mobile session." >&2
     exit 1
 }
-sh "$here/stage.sh" "$dest" "$prefix"
+sh "$here/stage.sh" "$dest" "$prefix" mobile-direct
 lib="$dest$prefix/lib/mainline-shell"
 install -m755 "$compositor/mainline-compositor" "$root/shell/session/mobile-session-start" "$lib/"
 install -Dm755 "$root/shell/session/mainline-shell-mobile" "$dest$prefix/bin/mainline-shell-mobile"

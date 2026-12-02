@@ -1,14 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Install only the desktop port into a staging root. Never installs recovery backends.
+# Stage the shared Shell components and the selected Wayland session.
 set -eu
-[ "$#" -ge 1 ] && [ -n "$1" ] && [ "$1" != / ] || { echo "usage: stage.sh ABSOLUTE_STAGING_ROOT [PREFIX] [mobile|desktop]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ -n "$1" ] && [ "$1" != / ] || { echo "usage: stage.sh ABSOLUTE_STAGING_ROOT [PREFIX] [mobile|mobile-direct|desktop]" >&2; exit 2; }
 case "$1" in /*) ;; *) echo "Use an absolute staging root." >&2; exit 2 ;; esac
 dest=$1
 prefix=${2:-/usr}
 profile=${3:-mobile}
 case "$prefix" in /*) ;; *) echo "Use an absolute install prefix." >&2; exit 2 ;; esac
-case "$profile" in mobile|desktop) ;; *) echo "Choose the mobile or desktop stage." >&2; exit 2 ;; esac
+case "$profile" in mobile|mobile-direct|desktop) ;; *) echo "Choose a supported session stage." >&2; exit 2 ;; esac
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../.." && pwd)
 [ ! -e "$root/ui/font_w7.h" ] || { echo "Refusing to package a build containing the private Windows font." >&2; exit 1; }
@@ -30,9 +30,10 @@ install -m644 "$root/archive_members.py" "$root/file_types.py" "$lib/"
 install -m644 "$root/theme_codec.py" "$lib/theme_codec.py"
 install -m644 "$root/terminal.py" "$lib/terminal.py"
 install -m644 "$root/operation_lock.py" "$lib/operation_lock.py"
-for source in mainline-shell mainline-shell-session; do
-    install -Dm755 "$root/shell/session/$source" "$dest$prefix/bin/$source"
-done
+install -Dm755 "$root/shell/session/mainline-shell" "$dest$prefix/bin/mainline-shell"
+if [ "$profile" != mobile-direct ]; then
+    install -Dm755 "$root/shell/session/mainline-shell-session" "$dest$prefix/bin/mainline-shell-session"
+fi
 install -m644 "$root/shell/session/lock.ui" "$lib/lock.ui"
 install -m644 "$root/shell/session/keyboard.py" "$lib/keyboard.py"
 install -Dm644 "$root/shell/session/mainline-portals.conf" "$share/xdg-desktop-portal/mainline-portals.conf"
@@ -46,9 +47,11 @@ if [ "$profile" = desktop ]; then
     install -Dm644 "$root/compositor/LICENSE.tinywl" "$share/licenses/mainline-shell/LICENSE.tinywl"
 else
     install -m644 "$root/shell/session/navigation.py" "$lib/navigation.py"
-    install -m755 "$root/shell/session/session-start" "$lib/session-start"
-    install -Dm644 "$root/shell/session/sway.conf" "$share/mainline-shell/sway.conf"
-    install -Dm644 "$root/shell/session/mainline-shell-session.desktop" "$share/wayland-sessions/mainline-shell.desktop"
+    if [ "$profile" = mobile ]; then
+        install -m755 "$root/shell/session/session-start" "$lib/session-start"
+        install -Dm644 "$root/shell/session/sway.conf" "$share/mainline-shell/sway.conf"
+        install -Dm644 "$root/shell/session/mainline-shell-session.desktop" "$share/wayland-sessions/mainline-shell.desktop"
+    fi
 fi
 install -Dm644 "$root/shell/session/mainline-shell.svg" "$share/icons/hicolor/scalable/apps/mainline-shell.svg"
 greeter="$share/sddm/themes/mainline-shell"
