@@ -6,9 +6,45 @@ if [ "$(id -u)" -eq 0 ]; then
     echo "Mainline Shell must run as your desktop user, not root." >&2
     exit 1
 fi
-command -v sway >/dev/null 2>&1 || { echo "Install Sway to start this session." >&2; exit 1; }
-config=${MAINLINE_SHELL_SESSION_CONFIG:-/usr/share/mainline-shell/sway.conf}
+if [ "${1:-}" = --direct ]; then
+    shift
+    lib=${MAINLINE_SHELL_LIBDIR:-/usr/lib/mainline-shell}
+    [ -x "$lib/mainline-compositor" ] || { echo "Install the Mainline compositor to use this session." >&2; exit 1; }
+    export MAINLINE_SHELL_LIBDIR="$lib" MAINLINE_SHELL_DESKTOP=1
+    if [ "${1:-}" = --headless-test ] || [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
+        exec dbus-run-session -- "$lib/mainline-compositor" "$@" -- "$lib/native-session-start"
+    fi
+    exec "$lib/mainline-compositor" "$@" -- "$lib/native-session-start"
+fi
+backend=sway
+profile=sway.conf
+if [ "${1:-}" = --desktop ]; then
+    shift
+    MAINLINE_SHELL_DESKTOP=1
+    export MAINLINE_SHELL_DESKTOP
+    profile=desktop-sway.conf
+    backend=${MAINLINE_SHELL_COMPOSITOR:-sway}
+fi
+command -v "$backend" >/dev/null 2>&1 || { echo "Install Sway to start this session." >&2; exit 1; }
+config=${MAINLINE_SHELL_SESSION_CONFIG:-/usr/share/mainline-shell/$profile}
 [ -r "$config" ] || { echo "Missing Mainline Shell session configuration: $config" >&2; exit 1; }
+profile_dir=
+cleanup_profile() {
+    if [ -n "$profile_dir" ]; then
+        unlink "$profile_dir/keys.conf" 2>/dev/null || :
+        unlink "$profile_dir/desktop.conf" 2>/dev/null || :
+        rmdir "$profile_dir" 2>/dev/null || :
+    fi
+}
+if [ "${MAINLINE_SHELL_DESKTOP:-0}" = 1 ]; then
+    lib=${MAINLINE_SHELL_LIBDIR:-/usr/lib/mainline-shell}
+    MAINLINE_SHELL_DESKTOP_CONFIG=$config
+    config=$(python3 -B "$lib/desktop_bindings.py" --launch-config "$config" --runtime "${XDG_RUNTIME_DIR:?}")
+    profile_dir=$(dirname -- "$config")
+    MAINLINE_SHELL_DESKTOP_RUNTIME=$profile_dir
+    export MAINLINE_SHELL_DESKTOP_CONFIG MAINLINE_SHELL_DESKTOP_RUNTIME
+    trap cleanup_profile EXIT
+fi
 # A nested preview has its own bus and must not replace the outer session's
 # systemd/DBus activation environment.
 if [ -n "${WAYLAND_DISPLAY-}" ] || [ -n "${DISPLAY-}" ]; then
@@ -40,8 +76,8 @@ if [ "$MAINLINE_SHELL_NESTED" -eq 1 ]; then
             sleep 1
         done
     }
-    trap cleanup_runtime EXIT
-    set -- sway --config "$config" "$@"
+    trap 'cleanup_runtime; cleanup_profile' EXIT
+    set -- "$backend" --config "$config" "$@"
     case ${WAYLAND_DISPLAY-} in
         /*) set -- env "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" "$@" ;;
         ?*) set -- env "WAYLAND_DISPLAY=$outer_runtime/$WAYLAND_DISPLAY" "$@" ;;
@@ -56,6 +92,12 @@ if [ "$MAINLINE_SHELL_NESTED" -eq 1 ]; then
     exit $?
 fi
 if [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
-    exec dbus-run-session -- sway --config "$config" "$@"
+    set -- dbus-run-session -- "$backend" --config "$config" "$@"
+else
+    set -- "$backend" --config "$config" "$@"
 fi
-exec sway --config "$config" "$@"
+if [ -n "$profile_dir" ]; then
+    "$@"
+else
+    exec "$@"
+fi

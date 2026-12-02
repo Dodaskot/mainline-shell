@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="mainline_desktop_v1">
+  <copyright>SPDX-License-Identifier: MIT</copyright>
+  <interface name="mainline_desktop_v1" version="1">
+    <description summary="desktop state and policy for the Mainline session">
+      One snapshot contains output and toplevel events followed by done.
+      Window IDs belong to one compositor instance. The compositor uses the
+      standard layer-shell and xdg-shell protocols to display the surfaces.
+    </description>
+    <enum name="window_action">
+      <entry name="focus" value="0"/>
+      <entry name="close" value="1"/>
+      <entry name="minimize" value="2"/>
+      <entry name="maximize" value="3"/>
+      <entry name="move_to_output" value="4"/>
+      <entry name="fullscreen" value="5"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="get_state"/>
+    <request name="focus_output">
+      <arg name="name" type="string"/>
+    </request>
+    <request name="manage_window">
+      <arg name="id" type="uint"/>
+      <arg name="action" type="uint" enum="window_action"/>
+      <arg name="output" type="string"/>
+    </request>
+    <event name="output">
+      <arg name="name" type="string"/>
+      <arg name="make" type="string"/>
+      <arg name="model" type="string"/>
+      <arg name="serial" type="string"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="physical_width" type="int"/>
+      <arg name="physical_height" type="int"/>
+      <arg name="refresh" type="int"/>
+      <arg name="scale" type="fixed"/>
+      <arg name="transform" type="uint"/>
+      <arg name="active" type="uint"/>
+      <arg name="focused" type="uint"/>
+    </event>
+    <enum name="window_state" bitfield="true">
+      <entry name="focused" value="1"/>
+      <entry name="maximized" value="2"/>
+      <entry name="fullscreen" value="4"/>
+      <entry name="minimized" value="8"/>
+    </enum>
+    <event name="window">
+      <arg name="id" type="uint"/>
+      <arg name="pid" type="int"/>
+      <arg name="title" type="string"/>
+      <arg name="app_id" type="string"/>
+      <arg name="output" type="string"/>
+      <arg name="state" type="uint" enum="window_state"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="done"/>
+    <event name="changed"/>
+    <event name="result">
+      <arg name="success" type="uint"/>
+    </event>
+    <event name="shortcut">
+      <arg name="output" type="string"/>
+      <arg name="action" type="string"/>
+    </event>
+  </interface>
+</protocol>

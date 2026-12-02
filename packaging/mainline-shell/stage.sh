@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 # Install only the desktop port into a staging root. Never installs recovery backends.
 set -eu
-[ "$#" -ge 1 ] && [ -n "$1" ] && [ "$1" != / ] || { echo "usage: stage.sh ABSOLUTE_STAGING_ROOT [PREFIX]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ -n "$1" ] && [ "$1" != / ] || { echo "usage: stage.sh ABSOLUTE_STAGING_ROOT [PREFIX] [mobile|desktop]" >&2; exit 2; }
 case "$1" in /*) ;; *) echo "Use an absolute staging root." >&2; exit 2 ;; esac
 dest=$1
 prefix=${2:-/usr}
+profile=${3:-mobile}
 case "$prefix" in /*) ;; *) echo "Use an absolute install prefix." >&2; exit 2 ;; esac
+case "$profile" in mobile|desktop) ;; *) echo "Choose the mobile or desktop stage." >&2; exit 2 ;; esac
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../.." && pwd)
 [ ! -e "$root/ui/font_w7.h" ] || { echo "Refusing to package a build containing the private Windows font." >&2; exit 1; }
@@ -31,14 +33,23 @@ install -m644 "$root/operation_lock.py" "$lib/operation_lock.py"
 for source in mainline-shell mainline-shell-session; do
     install -Dm755 "$root/shell/session/$source" "$dest$prefix/bin/$source"
 done
-install -m644 "$root/shell/session/navigation.py" "$lib/navigation.py"
 install -m644 "$root/shell/session/lock.ui" "$lib/lock.ui"
 install -m644 "$root/shell/session/keyboard.py" "$lib/keyboard.py"
 install -Dm644 "$root/shell/session/mainline-portals.conf" "$share/xdg-desktop-portal/mainline-portals.conf"
-install -m755 "$root/shell/session/session-start" "$lib/session-start"
-install -Dm644 "$root/shell/session/sway.conf" "$share/mainline-shell/sway.conf"
 install -Dm644 "$root/shell/session/mainline-shell.desktop" "$share/applications/org.dodaskot.MainlineShell.desktop"
-install -Dm644 "$root/shell/session/mainline-shell-session.desktop" "$share/wayland-sessions/mainline-shell.desktop"
+if [ "$profile" = desktop ]; then
+    install -m755 "$root/compositor/mainline-compositor" "$root/compositor/mainline-desktop-control" "$lib/"
+    install -m755 "$root/shell/session/native-session-start" "$lib/native-session-start"
+    install -m644 "$root"/shell/session/desktop_*.py "$lib/"
+    python3 "$root/shell/session/build_theme_assets.py" "$root/ui" "$lib"
+    install -Dm644 "$root/shell/session/mainline-shell-desktop.desktop" "$share/wayland-sessions/mainline-shell-desktop.desktop"
+    install -Dm644 "$root/compositor/LICENSE.tinywl" "$share/licenses/mainline-shell/LICENSE.tinywl"
+else
+    install -m644 "$root/shell/session/navigation.py" "$lib/navigation.py"
+    install -m755 "$root/shell/session/session-start" "$lib/session-start"
+    install -Dm644 "$root/shell/session/sway.conf" "$share/mainline-shell/sway.conf"
+    install -Dm644 "$root/shell/session/mainline-shell-session.desktop" "$share/wayland-sessions/mainline-shell.desktop"
+fi
 install -Dm644 "$root/shell/session/mainline-shell.svg" "$share/icons/hicolor/scalable/apps/mainline-shell.svg"
 greeter="$share/sddm/themes/mainline-shell"
 for file in Main.qml GlassButton.qml TouchKeyboard.qml metadata.desktop; do
@@ -74,6 +85,7 @@ import pathlib, sys
 dest, prefix = sys.argv[1:]
 for rel in ('bin/mainline-shell', 'bin/mainline-shell-session', 'share/mainline-shell/sway.conf'):
     path = pathlib.Path(dest + prefix) / rel
-    path.write_text(path.read_text().replace('/usr/lib/mainline-shell', prefix + '/lib/mainline-shell').replace('/usr/share/mainline-shell', prefix + '/share/mainline-shell'))
+    if path.is_file():
+        path.write_text(path.read_text().replace('/usr/lib/mainline-shell', prefix + '/lib/mainline-shell').replace('/usr/share/mainline-shell', prefix + '/share/mainline-shell'))
 PY
 fi

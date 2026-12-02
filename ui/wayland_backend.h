@@ -82,7 +82,7 @@ typedef struct {
     int pid_fd;
 } ShellWayland;
 static ShellWayland shell_wl={.touch_id=-1,.pid_fd=-1};
-static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps, shell_wl_windows, shell_wl_panel;
+static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps, shell_wl_windows, shell_wl_panel, shell_wl_caption;
 
 static bool shell_wl_is_ours(const ShellWlWindow *w){
     return !strcmp(w->app_id,"org.dodaskot.MainlineShell");
@@ -377,6 +377,9 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
     (void)data;(void)p;(void)serial;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
     int x,y;bool inside=shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
     if(button==BTN_LEFT){
+        if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside&&desktop_window_page&&y<84&&x<CW-240&&w->xdg_toplevel&&w->seat){
+            xdg_toplevel_move(w->xdg_toplevel,w->seat,serial);return;
+        }
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside&&!a->pointer_down&&w->touch_count==0){
             w->pointer_pressed=true;a->mouse_down=true;pointer(a,true,x,y,a->now);
         }else if(state==WL_POINTER_BUTTON_STATE_RELEASED&&w->pointer_pressed){
@@ -701,7 +704,11 @@ static void shell_wl_xdg_configure(void*data,struct xdg_surface*surface,uint32_t
 }
 static const struct xdg_surface_listener shell_wl_xdg_listener={.configure=shell_wl_xdg_configure};
 static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,int32_t width,int32_t height,struct wl_array*states){
-    (void)data;(void)toplevel;(void)states;if(!shell_wl_size(width,height))shell_wl.closed=true;
+    (void)data;(void)toplevel;if(!shell_wl_size(width,height))shell_wl.closed=true;
+    if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
+        uint32_t *state;desktop_caption_maximized=false;
+        wl_array_for_each(state,states)if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED)desktop_caption_maximized=true;
+    }
 }
 static void shell_wl_toplevel_close(void*data,struct xdg_toplevel*toplevel){
     (void)data;(void)toplevel;App*a=shell_wl.app;
@@ -709,6 +716,25 @@ static void shell_wl_toplevel_close(void*data,struct xdg_toplevel*toplevel){
         a->qs.visible=false;screen(a,FILE_EDIT);toast(a,"Save or discard this text before closing");return;
     }
     shell_wl.closed=true;
+}
+static bool desktop_caption_action(App*a,int id){
+    if(id==D_CAPTION_CLOSE){shell_wl_toplevel_close(NULL,shell_wl.xdg_toplevel);return true;}
+    if(id!=D_CAPTION_MIN&&id!=D_CAPTION_MAX&&id!=D_DESKTOP_PANELS)return false;
+    if(getenv("MAINLINE_SHELL_DIRECT")){
+        if(id==D_CAPTION_MIN)xdg_toplevel_set_minimized(shell_wl.xdg_toplevel);
+        else if(id==D_CAPTION_MAX){
+            if(desktop_caption_maximized)xdg_toplevel_unset_maximized(shell_wl.xdg_toplevel);
+            else xdg_toplevel_set_maximized(shell_wl.xdg_toplevel);
+        }
+        return true;
+    }
+    if(!getenv("MAINLINE_SHELL_DESKTOP"))return true;
+    char payload[96];
+    if(id==D_DESKTOP_PANELS)snprintf(payload,sizeof(payload),"mainline-desktop-settings");
+    else snprintf(payload,sizeof(payload),"mainline-desktop-window-%s:%ld",id==D_CAPTION_MIN?"minimize":"maximize",(long)getpid());
+    char *args[]={"swaymsg","-q","-t","send_tick",payload,NULL};
+    if(!g_spawn_async(NULL,args,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))toast(a,"The compositor action is unavailable");
+    return true;
 }
 static const struct xdg_toplevel_listener shell_wl_xdg_toplevel_listener={.configure=shell_wl_toplevel_configure,.close=shell_wl_toplevel_close};
 static void shell_wl_layer_configure(void*data,struct zwlr_layer_surface_v1*surface,uint32_t serial,uint32_t width,uint32_t height){
@@ -719,10 +745,26 @@ static void shell_wl_layer_configure(void*data,struct zwlr_layer_surface_v1*surf
 static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface){(void)data;(void)surface;shell_wl.closed=true;}
 static const struct zwlr_layer_surface_v1_listener shell_wl_layer_listener={.configure=shell_wl_layer_configure,.closed=shell_wl_layer_closed};
 
+static const struct { const char *name,*title,*id; int action,width,height; } desktop_windows[] = {
+    {NULL,"Mainline Shell","org.dodaskot.MainlineShell",0,540,1200},
+    {"files","Files","org.dodaskot.MainlineShell.Files",D_OPEN_FILES,1040,712},
+    {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
+    {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
+    {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,860,670},
+};
+
+static unsigned desktop_window_index(const char *name){
+    for(unsigned n=1;name&&n<sizeof(desktop_windows)/sizeof(*desktop_windows);n++)
+        if(!strcmp(name,desktop_windows[n].name))return n;
+    return 0;
+}
+
 static bool shell_wl_open(App*a,bool layer){
     ShellWayland*w=&shell_wl;w->app=a;w->width=540;w->height=1200;w->scale=1;w->repeat_rate=25;w->repeat_delay=500;w->touch_id=-1;w->pid_fd=-1;
     const char*profile=getenv("MAINLINE_SHELL_PROFILE");shell_profile.enabled=profile&&!strcmp(profile,"1");
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
+    unsigned page=desktop_window_index(desktop_window_page);
+    if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
     if(size&&sscanf(size,"%dx%d",&sw,&sh)==2&&!shell_wl_size(sw,sh))return false;
     if(!shell_wl_size(w->width,w->height))return false;
     w->xkb=xkb_context_new(XKB_CONTEXT_NO_FLAGS);if(!w->xkb)return false;
@@ -745,7 +787,8 @@ static bool shell_wl_open(App*a,bool layer){
         if(!w->wm)return false;
         w->xdg_surface=xdg_wm_base_get_xdg_surface(w->wm,w->surface);xdg_surface_add_listener(w->xdg_surface,&shell_wl_xdg_listener,w);
         w->xdg_toplevel=xdg_surface_get_toplevel(w->xdg_surface);xdg_toplevel_add_listener(w->xdg_toplevel,&shell_wl_xdg_toplevel_listener,w);
-        xdg_toplevel_set_title(w->xdg_toplevel,"Mainline Shell");xdg_toplevel_set_app_id(w->xdg_toplevel,"org.dodaskot.MainlineShell");
+        xdg_toplevel_set_title(w->xdg_toplevel,tr(desktop_windows[page].title));
+        xdg_toplevel_set_app_id(w->xdg_toplevel,desktop_windows[page].id);
         xdg_toplevel_set_min_size(w->xdg_toplevel,240,400);
     }
     wl_surface_commit(w->surface);wl_display_flush(w->display);
@@ -831,6 +874,7 @@ static void shell_wl_signal(int sig){
     if(sig==SIGRTMIN)shell_wl_apps=1;
     else if(sig==SIGRTMIN+1)shell_wl_windows=1;
     else if(sig==SIGRTMIN+2)shell_wl_panel=1;
+    else if(sig==SIGRTMIN+3)shell_wl_caption=1;
     else if(sig==SIGUSR2)shell_wl_home=1;
     else shell_wl_toggle=1;
 }
@@ -906,12 +950,15 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
     if(desktop_gpu_available())desktop_gpu_apply(a);
     else fprintf(stderr,"mainline-shell: CPU material (GPU helper disabled or unavailable)\n");
     signal(SIGINT,on_signal);signal(SIGTERM,on_signal);signal(SIGUSR1,shell_wl_signal);
+    if(desktop_window_page)signal(SIGRTMIN+3,shell_wl_signal);
     a->screen=HOME;a->dirty=true;a->now=milliseconds();a->last_activity=a->now;
     a->tr.from=malloc((size_t)NW*NH*sizeof(uint32_t));a->tr.to=malloc((size_t)NW*NH*sizeof(uint32_t));a->animate=a->animation!=ANIM_OFF&&a->tr.from&&a->tr.to;
     notices.session=layer&&getenv("MAINLINE_SHELL_NOTIFICATIONS_SOCKET");
     controls_start(a,layer);
     accessible_start(a);
     desktop_motion_start();
+    unsigned page=desktop_window_index(desktop_window_page);
+    if(page)tap_action(a,desktop_windows[page].action);
     uint64_t began=a->now;int rc=0;
     while(a->running&&!w->closed&&!stop_signal){
         /* Discard input which finished without scheduling a repaint, such
@@ -933,6 +980,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(shell_wl_panel){
             shell_wl_panel=0;wayland_home_hide();desktop_show(a,0);render(a);qs_open(a,true);
         }
+        if(shell_wl_caption){shell_wl_caption=0;desktop_caption_maximized=!desktop_caption_maximized;a->dirty=true;}
         if(shell_wl_toggle){
             shell_wl_toggle=0;
             if(w->layer_surface&&w->layer_version>=2){

@@ -672,6 +672,11 @@ typedef struct {
 #ifdef MAINLINE_SHELL
 /* Display/session adapters live outside the recovery startup path. */
 static bool desktop_mode;
+#ifdef MAINLINE_SHELL
+static const char *desktop_window_page;
+static bool desktop_caption_maximized;
+enum { D_CAPTION_MIN=53900,D_CAPTION_MAX,D_CAPTION_CLOSE,D_DESKTOP_PANELS };
+#endif
 enum { DESKTOP_GLASS_SAMPLE_Y=296, DESKTOP_GLASS_ROW_STEP=120,
        DESKTOP_GLASS_SPLIT_Y=DESKTOP_GLASS_SAMPLE_Y+148+100+2*DESKTOP_GLASS_ROW_STEP };
 static bool accessible_protected(const App *a);
@@ -717,6 +722,8 @@ static int desktop_file_open_inventory(App *a);
 static int desktop_file_transfer_done(App *a,const Json *doc);
 static void desktop_file_discard_clipboard(void);
 static bool desktop_action(App*a,int action);
+static bool desktop_caption_action(App*a,int action);
+static void desktop_caption(App*a);
 static bool desktop_radio_action(App*,int);
 static bool desktop_wifi_request(App*,int);
 static bool desktop_initialize(App*a);
@@ -4390,6 +4397,9 @@ static bool w7_on(void);
 static bool w7_trackbar(App*a,int x0,int x1,int y,int knob,bool enabled,bool down);
 
 static void status_row(App *a) {
+#ifdef MAINLINE_SHELL
+    if(desktop_window_page)return;
+#endif
     char now[16], date[96];
     clock_text(a, now, sizeof(now), date, sizeof(date));
     icon(a, A_OS, 30, 28, 30, ORANGE);
@@ -7335,6 +7345,7 @@ static void render(App*a){
     /* The moment a screenshot is taken: the page lights up and settles (the picture itself was composed before). */
     if(a->shot_flash&&a->now>=a->shot_flash&&a->now-a->shot_flash<SHOT_FLASH_MS)veil(a,(Rect){0,0,CW,CH},0,0xffffffu,(int)(96-96*(a->now-a->shot_flash)/SHOT_FLASH_MS));
 #ifdef MAINLINE_SHELL
+    if(desktop_window_page)desktop_caption(a);
     desktop_focus_ring(a);
 #else
     if(a->focus>=0&&a->focus<a->button_count){Rect r=a->buttons[a->focus].r;line(a,r.x+10,r.y+5,r.x+r.w-10,r.y+5,2,ORANGE);line(a,r.x+10,r.y+r.h-5,r.x+r.w-10,r.y+r.h-5,2,ORANGE);}
@@ -16146,7 +16157,7 @@ static void sample_system(App*a){
 }
 static void usage(FILE*f){
 #ifdef MAINLINE_SHELL
-    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
+    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page files|browser|player|settings\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
 #endif
     fputs("A22x native recovery UI\n  --device | --fixture-root DIR\n  --repository DIR (repeat up to 6) --backend FILE --python FILE\n  --workdir PRIVATE_DIR --fb /dev/fb0 --input /dev/input/eventN\n  --storage-helper FILE (device mode; Python helper inventory|mount|umount)\n  --filesystem-helper FILE (mount/browser/editor backend)\n  --management-helper FILE (USB SSH status and diagnostic export)\n  --display-helper FILE (reported panel refresh status and 60/90 Hz selection)\n  --usb-files-helper FILE (explicit mounted-volume MTP sharing)\n  --terminal-helper FILE (explicit local PTY shell)\n  --distro-helper FILE (reviewed ARM64 bundle install and system switch)\n  --install-helper FILE (reviewed BOOT / fixed stock image installer)\n  --profile-render (log aggregate kinetic frame costs)\n  --allow-power-actions (exit 200=system, 201=off, 202=recovery, 203=Download)\n  --preview home|backup|plan|device-restore|restore|storage|system|files|file-browser|file-editor|file-confirm|file-locked|file-info|file-symlink|file-permissions|power|download-confirm|tools|tools-export|display|display-unavailable|file-scroll|volume-scroll|editor-scroll|text-scroll|linux-prepare|linux-plan|linux-space-blocked|linux-wipe|linux-restore|usb-files|usb-active|usb-unavailable|terminal|terminal-unicode|terminal-scroll|terminal-ready|terminal-close|systems|systems-scroll|systems-unmounted|systems-pending|systems-import|systems-switch|systems-resume|systems-manifest\n  --press ACTION (with --preview: that control's action held down)\n"
         "  --light AZIMUTH[,HEIGHT[,POWER]] (with --preview: where the glass's light stands, degrees; as the phone's turn would put it)\n  --gpu HELPER [--gpu-libs DIR] (with --preview: the maximum's glass by the GPU helper, gpu/glass_gpu)\n     --render OUTPUT.ppm (720x1600) | --render-native OUTPUT.ppm (1080x2408)\n  --workflow inventory|backup-linux|backup-android|verify-first|restore-first|files-scroll|files-roundtrip|files-stale-write|files-large-read|files-metadata|files-stale-metadata|files-link|files-link-escape|files-copy-tree|files-stale-tree|tools-status|tools-export|tools-stale-export|tools-no-volume|display-roundtrip|display-unsupported|display-no-service|display-not-applied|display-set-error|volumes-motion|files-fling-60|files-fling-90|files-editor-motion|linux-backup|linux-wipe|linux-restore|linux-prep-stale|usb-roundtrip|usb-stale-start|usb-stale-stop\n     (regular-file fixtures only; uses the real backend and confirmation flow)\n  --self-test\n",f);}
@@ -16172,6 +16183,12 @@ int main(int argc,char**argv){
         }
         if(!strcmp(arg,"--shell")){desktop_mode=true;shell_layer=true;continue;}
         if(!strcmp(arg,"--wayland")){desktop_mode=true;shell_layer=false;continue;}
+        if(!strcmp(arg,"--desktop-page")){
+            if(n+1>=argc||!desktop_window_index(argv[n+1])){
+                fprintf(stderr,"Choose files, browser, player or settings for --desktop-page\n");return 2;
+            }
+            desktop_window_page=argv[++n];desktop_mode=true;continue;
+        }
         if(!strcmp(arg,"--shell-helper")||!strcmp(arg,"--smoke-frames")){
             if(n+1>=argc){fprintf(stderr,"Missing Wayland argument value\n");return 2;}
             const char*v=argv[++n];
@@ -16201,7 +16218,7 @@ int main(int argc,char**argv){
         if(a->device||a->fixture[0]||a->allow_power||preview_name||workflow_name||render_path||splash_pictures||boot_theme){
             fprintf(stderr,"Wayland sessions cannot use recovery device, fixture, power or framebuffer modes\n");return 2;
         }
-        int rc=wayland_run(a,shell_layer,shell_smoke,gpu_helper,gpu_libs);
+        int rc=wayland_run(a,shell_layer&&!desktop_window_page,shell_smoke,gpu_helper,gpu_libs);
         free(a->theme_image);free(a->backdrop);free(a->pixels);free(a);return rc;
     }
 #endif

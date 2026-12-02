@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Mainline Shell (Desktop)
+Name[uk]=Mainline Shell (Робочий стіл)
+Comment=Mainline Shell Wayland desktop session
+Comment[uk]=Сеанс робочого столу Mainline Shell для Wayland
+Exec=mainline-shell-session --direct
+TryExec=mainline-shell-session
+Type=Application
+DesktopNames=Mainline;Sway;

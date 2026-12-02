@@ -1,0 +1,180 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MAINLINE_DESKTOP_PROTOCOL_H
+#define MAINLINE_DESKTOP_PROTOCOL_H
+
+static void emit_desktop_changed(void *data) {
+	struct mainline_server *server = data;
+	server->desktop_update = NULL;
+	struct wl_resource *client;
+	wl_resource_for_each(client, &server->desktop_clients) {
+		mainline_desktop_v1_send_changed(client);
+	}
+}
+
+static void desktop_changed(struct mainline_server *server) {
+	if (!server->desktop_update && !wl_list_empty(&server->desktop_clients)) {
+		server->desktop_update = wl_event_loop_add_idle(wl_display_get_event_loop(server->wl_display),
+			emit_desktop_changed, server);
+	}
+}
+
+static bool send_shortcut(struct mainline_server *server, const char *action) {
+	if (server->locked) {
+		return false;
+	}
+	struct mainline_output *output = preferred_output(server);
+	if (!output || wl_list_empty(&server->desktop_clients)) {
+		return false;
+	}
+	struct wl_resource *client;
+	wl_resource_for_each(client, &server->desktop_clients) {
+		mainline_desktop_v1_send_shortcut(client, output->wlr_output->name, action);
+	}
+	return true;
+}
+
+static struct mainline_output *named_output(struct mainline_server *server, const char *name) {
+	struct mainline_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output->enabled && strcmp(output->wlr_output->name, name) == 0) {
+			return output;
+		}
+	}
+	return NULL;
+}
+
+static void desktop_destroy(struct wl_client *client, struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const char *string_or_empty(const char *text) {
+	return text ? text : "";
+}
+
+static void desktop_get_state(struct wl_client *client, struct wl_resource *resource) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	struct mainline_output *output;
+	struct mainline_output *focused = preferred_output(server);
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_output *handle = output->wlr_output;
+		struct wlr_box area;
+		wlr_output_layout_get_box(server->output_layout, handle, &area);
+		mainline_desktop_v1_send_output(resource, handle->name, string_or_empty(handle->make),
+			string_or_empty(handle->model), string_or_empty(handle->serial), area.x, area.y, area.width, area.height,
+			handle->width, handle->height, handle->refresh, wl_fixed_from_double(handle->scale),
+			handle->transform, handle->enabled, output == focused);
+	}
+	if (server->locked) {
+		mainline_desktop_v1_send_done(resource);
+		return;
+	}
+
+	struct mainline_toplevel *window;
+	wl_list_for_each(window, &server->toplevels, link) {
+		struct wlr_box geometry = window->xdg_toplevel->base->geometry;
+		struct wlr_scene_node *node = &window->scene_tree->node;
+		uint32_t flags = (window == server->focused ? MAINLINE_DESKTOP_V1_WINDOW_STATE_FOCUSED : 0)
+			| (window->maximized ? MAINLINE_DESKTOP_V1_WINDOW_STATE_MAXIMIZED : 0)
+			| (window->fullscreen ? MAINLINE_DESKTOP_V1_WINDOW_STATE_FULLSCREEN : 0)
+			| (window->minimized ? MAINLINE_DESKTOP_V1_WINDOW_STATE_MINIMIZED : 0);
+		pid_t pid = 0;
+		wl_client_get_credentials(window->xdg_toplevel->base->client->client, &pid, NULL, NULL);
+		mainline_desktop_v1_send_window(resource, window->id, pid, string_or_empty(window->xdg_toplevel->title),
+			string_or_empty(window->xdg_toplevel->app_id), window->output ? window->output->wlr_output->name : "",
+			flags, node->x, node->y, geometry.width, geometry.height);
+	}
+	mainline_desktop_v1_send_done(resource);
+}
+
+static void desktop_focus_output(struct wl_client *client, struct wl_resource *resource, const char *name) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	struct mainline_output *output = server->locked ? NULL : named_output(server, name);
+	if (output) {
+		server->active_output = output;
+		desktop_changed(server);
+	}
+	mainline_desktop_v1_send_result(resource, output != NULL);
+}
+
+static void desktop_manage_window(struct wl_client *client, struct wl_resource *resource,
+		uint32_t id, uint32_t action, const char *output_name) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	if (server->locked) {
+		mainline_desktop_v1_send_result(resource, 0);
+		return;
+	}
+	struct mainline_toplevel *window;
+	bool success = false;
+	wl_list_for_each(window, &server->toplevels, link) {
+		if (window->id != id) {
+			continue;
+		}
+		success = true;
+		switch (action) {
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_FOCUS:
+			focus_toplevel(window);
+			break;
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_CLOSE:
+			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+			break;
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_MINIMIZE:
+			set_window_minimized(window, true);
+			break;
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_MAXIMIZE:
+			window_state(window, !window->maximized, window->fullscreen, NULL);
+			break;
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_FULLSCREEN:
+			window_state(window, window->maximized, !window->fullscreen, NULL);
+			break;
+		case MAINLINE_DESKTOP_V1_WINDOW_ACTION_MOVE_TO_OUTPUT: {
+			struct mainline_output *output = named_output(server, output_name);
+			if (!output) {
+				success = false;
+				break;
+			}
+			assign_output(window, output);
+			center_window(window);
+			update_window_layout(window);
+			arrange_all(server);
+			if (server->focused == window) {
+				server->active_output = output;
+			}
+			break;
+		}
+		default:
+			success = false;
+		}
+		break;
+	}
+	mainline_desktop_v1_send_result(resource, success);
+}
+
+static const struct mainline_desktop_v1_interface desktop_impl = {
+	.destroy = desktop_destroy,
+	.get_state = desktop_get_state,
+	.focus_output = desktop_focus_output,
+	.manage_window = desktop_manage_window,
+};
+
+static void desktop_resource_destroy(struct wl_resource *resource) {
+	wl_list_remove(wl_resource_get_link(resource));
+}
+
+static void bind_desktop(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+	uid_t uid;
+	wl_client_get_credentials(client, NULL, &uid, NULL);
+	if (uid != geteuid()) {
+		wl_client_post_implementation_error(client, "Mainline desk actions belong to the desktop user");
+		return;
+	}
+	struct mainline_server *server = data;
+	struct wl_resource *resource = wl_resource_create(client, &mainline_desktop_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_list_insert(&server->desktop_clients, wl_resource_get_link(resource));
+	wl_resource_set_implementation(resource, &desktop_impl, server, desktop_resource_destroy);
+}
+
+#endif

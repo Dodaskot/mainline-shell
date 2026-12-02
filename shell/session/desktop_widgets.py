@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Shared GTK surfaces, icons and palette for the desk and its own windows."""
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, Gtk, GtkLayerShell, Pango
+
+
+# Match the accent and foreground used by the Shell renderer for each palette.
+# GTK widgets provide accessibility and native text input on the desktop.
+PALETTES = {
+    "daylight": ("#1c1c2e", "#58586e", "#4a41e4", "#eee9fc", "#cedef3", "#9b9bb6", "#f7f4fd"),
+    "graphite": ("#f4f5f7", "#a0a8b5", "#ff9a4b", "#2c3037", "#14161b", "#646871", "#0e1013"),
+    "aurora": ("#eff7ff", "#a2bdd8", "#50e5df", "#173a53", "#22164b", "#60859f", "#090f2d"),
+    "amoled": ("#f5f5f5", "#a6a6a6", "#4ae6d6", "#161d1e", "#040506", "#566665", "#000000"),
+}
+PATHS = {
+    "stack": (((3, 8), (12, 3), (21, 8), (12, 13), (3, 8)),
+              ((3, 12), (12, 17), (21, 12)), ((3, 16), (12, 21), (21, 16))),
+    "restore": (((5, 8), (16, 8), (16, 19), (5, 19), (5, 8)),
+                ((9, 8), (9, 4), (20, 4), (20, 15), (16, 15))),
+    "maximize": (((4, 10), (4, 4), (10, 4)), ((4, 4), (10, 10)),
+                 ((14, 14), (20, 20)), ((14, 20), (20, 20), (20, 14))),
+    "minimize": (((12, 4), (12, 14)), ((8, 10), (12, 14), (16, 10)), ((5, 19), (19, 19))),
+    "close": (((6, 6), (18, 18)), ((6, 18), (18, 6))),
+    "workspaces": (((8, 6), (4, 9), (4, 20), (20, 20), (20, 9), (16, 6)),
+                  ((8, 6), (8, 4), (16, 4), (16, 6), (8, 6))),
+    "sliders": (((3, 6), (21, 6)), ((3, 12), (21, 12)), ((3, 18), (21, 18)),
+                ((8, 4), (8, 8)), ((16, 10), (16, 14)), ((10, 16), (10, 20))),
+}
+
+
+def palette(settings):
+    return PALETTES.get(settings.get("theme"), PALETTES["graphite"])
+
+
+def style(settings):
+    text, muted, accent, glass, shade, rim, background = palette(settings)
+    if settings.get("effects") == 0:
+        glass = shade
+        rim = shade
+    provider = Gtk.CssProvider()
+    provider.load_from_data(f"""
+        window.mainline-layer {{ background: transparent; }}
+        .ml-top, .ml-handle, .ml-glass, .ml-caption {{
+          color: {text}; border: 1px solid alpha({rim}, .95);
+          background-image: linear-gradient(132deg, alpha({glass}, .98) 0%,
+                                              alpha({shade}, .92) 46%, alpha({glass}, .94) 100%);
+          box-shadow: inset 0 1px alpha(white, .42), inset 1px 0 alpha(white, .12),
+                      inset 0 -1px alpha({accent}, .30);
+        }}
+        .ml-top {{ border-radius: 0 0 10px 10px; padding: 1px 10px; }}
+        .ml-handle {{ border-radius: 12px; padding: 0; }}
+        .ml-grip {{ background-color: alpha({text}, .62); min-height: 4px; border-radius: 2px; }}
+        .ml-glass {{ border-radius: 20px; padding: 12px; }}
+        .ml-caption {{ border-radius: 13px 13px 0 0; min-height: 34px; padding: 2px 6px; }}
+        .ml-top label, .ml-glass label, .ml-caption label {{ color: inherit; }}
+        .ml-top .ml-accent, .ml-glass .ml-accent, .ml-caption .ml-accent {{ color: {accent}; }}
+        .ml-top .ml-muted, .ml-glass .ml-muted, .ml-caption .ml-muted {{ color: {muted}; }}
+        .ml-heading {{ font-weight: bold; font-size: 1.16em; }}
+        .ml-clock {{ font-weight: 600; }}
+        .ml-compact {{ font-size: .9em; }}
+        .ml-large {{ font-size: 1.1em; }}
+        .ml-button {{ color: {text}; padding: 3px 8px; min-height: 0; min-width: 0;
+          border: 1px solid alpha({rim}, .62); border-radius: 11px;
+          background: alpha({glass}, .45); box-shadow: inset 0 1px alpha(white, .22);
+          text-shadow: none; -gtk-icon-shadow: none;
+          transition: background-color 140ms ease-out, border-color 140ms ease-out; }}
+        .ml-top .ml-button {{ background: transparent; border-color: transparent; box-shadow: none; }}
+        .ml-button:hover {{ background-color: alpha({accent}, .13); border-color: alpha({accent}, .56); }}
+        .ml-button:active, .ml-button.ml-active {{ background-color: alpha({accent}, .24); border-color: {accent}; }}
+        .ml-button:focus {{ outline-color: {accent}; outline-style: solid; outline-width: 2px; outline-offset: -2px; }}
+        .ml-button:disabled {{ opacity: .50; }}
+        .ml-button.ml-close:hover {{ background-color: alpha(#c42b41, .32); }}
+        .ml-dot {{ min-width: 6px; min-height: 4px; border-radius: 3px; margin: 0 1px; }}
+        .ml-dot.ml-running {{ background: {muted}; }} .ml-dot.ml-active {{ background: {accent}; }}
+        .ml-displays, .ml-entry {{ color: {text}; background: {shade}; }}
+        .ml-glass treeview {{ color: {text}; background: {shade}; }}
+        .ml-glass list {{ color: {text}; background: transparent; }}
+        .ml-glass row:selected {{ background: alpha({accent}, .22); color: {text}; }}
+        .ml-glass row:focus {{ outline-color: {accent}; }}
+        .ml-glass trough highlight, .ml-glass switch:checked {{ background-color: {accent}; }}
+        .ml-scroll, .ml-scroll viewport {{ background-color: transparent; }}
+        window.ml-window, .ml-window decoration {{ background: {background}; color: {text}; }}
+        """.encode())
+    return provider
+
+
+def mark(widget, *names):
+    context = widget.get_style_context()
+    for name in names:
+        context.add_class(name)
+    return widget
+
+
+def label(text="", **properties):
+    return Gtk.Label(label=text, **properties)
+
+
+def icon(name, size=20):
+    if name not in PATHS:
+        image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
+        image.set_pixel_size(size)
+        return image
+    drawing = Gtk.DrawingArea()
+    drawing.set_size_request(size, size)
+
+    def draw(widget, cr):
+        cr.translate((widget.get_allocated_width() - size) / 2, (widget.get_allocated_height() - size) / 2)
+        cr.scale(size / 24, size / 24)
+        color = widget.get_style_context().get_color(widget.get_state_flags())
+        cr.set_source_rgba(color.red, color.green, color.blue, color.alpha)
+        cr.set_line_width(1.7)
+        cr.set_line_cap(1)
+        cr.set_line_join(1)
+        for (start, *points) in PATHS[name]:
+            cr.move_to(*start)
+            for point in points:
+                cr.line_to(*point)
+            cr.stroke()
+        return False
+
+    drawing.connect("draw", draw)
+    return drawing
+
+
+def app_icon(app, fallback, size=24):
+    if app is None or app.get_icon() is None:
+        return icon(fallback, size)
+    image = Gtk.Image.new_from_gicon(app.get_icon(), Gtk.IconSize.BUTTON)
+    image.set_pixel_size(size)
+    return image
+
+
+def button(text, activate, symbol=None, *, show_label=False, focus=True):
+    widget = mark(Gtk.Button(can_focus=focus), "ml-button")
+    if symbol and show_label:
+        box = Gtk.Box(spacing=8)
+        box.add(icon(symbol))
+        box.add(label(text, xalign=0, ellipsize=Pango.EllipsizeMode.END))
+        widget.add(box)
+    elif symbol:
+        widget.add(icon(symbol))
+    else:
+        widget.set_label(text)
+    widget.set_tooltip_text(text)
+    widget.get_accessible().set_name(text)
+    widget.connect("clicked", lambda w: activate())
+    return widget
+
+
+def replace_contents(box):
+    for child in box.get_children():
+        child.destroy()
+
+
+def layer(name, monitor, layer_type, anchors, zone, keyboard=GtkLayerShell.KeyboardMode.NONE):
+    window = mark(Gtk.Window(decorated=False), "mainline-layer")
+    visual = window.get_screen().get_rgba_visual()
+    if visual:
+        window.set_visual(visual)
+    GtkLayerShell.init_for_window(window)
+    GtkLayerShell.set_namespace(window, name)
+    GtkLayerShell.set_monitor(window, monitor)
+    GtkLayerShell.set_layer(window, layer_type)
+    for edge in anchors:
+        GtkLayerShell.set_anchor(window, getattr(GtkLayerShell.Edge, edge), True)
+    GtkLayerShell.set_exclusive_zone(window, zone)
+    GtkLayerShell.set_keyboard_mode(window, keyboard)
+    return window

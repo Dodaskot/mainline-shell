@@ -26,6 +26,7 @@ def selected(name: str) -> bool:
             'channel/verify.yml', 'channel/consume.sh', 'channel/previous.py', 'channel/stage.sh',
             'aur/PKGBUILD', 'aur/.SRCINFO', 'aur-kit.py', 'debian/control', 'debian/rules',
             'debian/changelog', 'debian/copyright', 'debian/source/format',
+            'desktop/PKGBUILD.in', 'desktop/build-arch.sh',
         }
     if name == 'shell/preview/android_gravity.c':
         return True
@@ -43,6 +44,8 @@ def selected(name: str) -> bool:
         return p.name.startswith(('test_mainline_shell', 'test_desktop_shell')) and p.suffix == '.py'
     if p.parts[:2] == ('ui', 'i18n') and len(p.parts) == 3:
         return p.suffix == '.po' or p.name == 'messages.txt'
+    if p.parts[0] == 'compositor' and len(p.parts) == 2:
+        return p.suffix in ('.c', '.h', '.xml') or p.name in ('Makefile', 'LICENSE.tinywl')
     if name.startswith('ui/wayland-protocols/'):
         return p.suffix == '.xml' or p.name.startswith(('LICENSE', 'COPYING'))
     if len(p.parts) == 2 and p.parts[0] == 'ui':

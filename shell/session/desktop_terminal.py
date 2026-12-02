@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Mainline's desktop terminal window, using a local PTY and a VTE terminal grid."""
+
+import argparse
+import os
+from pathlib import Path
+import pwd
+import sys
+
+import gi
+
+gi.require_version("Vte", "2.91")
+from desktop_widgets import Gdk, Gtk, Pango, button, icon, label, mark, style
+from gi.repository import Gio, GLib, Vte
+
+source_dir = Path(__file__).resolve().parent
+if not (source_dir / "desktop.py").exists():
+    sys.path.insert(0, str(source_dir.parent))
+
+from common import ShellError, atomic_json
+from desktop_state import Sway, placement, read_settings, settings_dir
+
+
+class Terminal(Gtk.Application):
+    def __init__(self, directory):
+        super().__init__(application_id="org.dodaskot.MainlineShell.Terminal", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.directory = directory
+        self.base = settings_dir()
+        self.preferences = self.base / "desktop-terminal.json"
+        self.colours = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", source_dir)) / "desktop-terminal-colours.json"
+        self.previous = None
+        self.last_settings = None
+        self.shell = pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
+        self.sway = None if os.environ.get("MAINLINE_SHELL_DIRECT") == "1" else Sway()
+        self.css = None
+        self.term = None
+
+    def tr(self, english, ukrainian):
+        chosen = read_settings(self.base / "settings.json").get("language")
+        return ukrainian if chosen == 1 or (chosen is None and (os.environ.get("LANGUAGE") or os.environ.get("LANG", "")).startswith("uk")) else english
+
+    def do_activate(self):
+        title = self.tr("Terminal", "Термінал")
+        self.window = mark(Gtk.ApplicationWindow(application=self, title=title), "ml-window")
+        self.window.set_default_size(710, 440)
+        caption = mark(Gtk.HeaderBar(title=title, show_close_button=False), "ml-caption")
+        caption.pack_start(mark(icon("utilities-terminal-symbolic"), "ml-accent"))
+        self.close_button = mark(button(self.tr("Close", "Закрити"), self.window.close, "close"), "ml-close")
+        caption.pack_end(self.close_button)
+        self.maximize = button(self.tr("Maximize", "Розгорнути"), self.toggle_size, "maximize")
+        caption.pack_end(self.maximize)
+        caption.pack_end(button(self.tr("Minimize", "Згорнути"), self.minimize, "minimize"))
+        self.window.set_titlebar(caption)
+
+        self.term = Vte.Terminal()
+        self.term.set_word_char_exceptions("-_./?%&#:@~")
+        self.term.set_scroll_on_output(False)
+        self.term.set_scroll_on_keystroke(True)
+        self.term.get_accessible().set_name(title)
+        self.term.connect("key-press-event", self.keys)
+        self.term.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.term.connect("button-press-event", self.menu)
+        self.term.connect("window-title-changed", self.title_changed, caption)
+        self.term.connect("child-exited", lambda *_: self.window.close())
+        row = Gtk.Box()
+        row.pack_start(self.term, True, True, 0)
+        row.pack_end(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL, adjustment=self.term.get_vadjustment()), False, False, 0)
+        self.window.add(row)
+        self.refresh()
+        GLib.timeout_add_seconds(1, self.refresh)
+        self.window.show_all()
+        self.term.grab_focus()
+        self.term.spawn_async(Vte.PtyFlags.DEFAULT, self.directory, [self.shell, "-i"], None,
+                              GLib.SpawnFlags.DEFAULT, None, None, -1, None, self.spawned, None)
+
+    def title_changed(self, term, caption):
+        name = (term.get_property("window-title") or self.tr("Terminal", "Термінал")).strip()[:256]
+        self.window.set_title(name)
+        caption.set_title(name)
+
+    def spawned(self, _term, pid, error, _data):
+        if error or pid <= 0:
+            self.failure(self.tr("Could not start the login shell", "Не вдалося запустити оболонку входу"))
+
+    def refresh(self):
+        shell = read_settings(self.base / "settings.json")
+        terminal = read_settings(self.preferences)
+        state = (shell, terminal)
+        if state == self.last_settings:
+            return GLib.SOURCE_CONTINUE
+        self.last_settings = state
+        if self.css is not None:
+            Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.css)
+        self.css = style(shell)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        name = terminal.get("font", "Monospace")
+        size = terminal.get("size", 11)
+        scrollback = terminal.get("scrollback", 10000)
+        if not isinstance(name, str) or not name:
+            name = "Monospace"
+        if type(size) is not int or not 7 <= size <= 30:
+            size = 11
+        if type(scrollback) is not int or not 100 <= scrollback <= 500000:
+            scrollback = 10000
+        self.term.set_font(Pango.FontDescription.from_string(f"{name} {size}"))
+        self.term.set_scrollback_lines(scrollback)
+        colours = read_settings(self.colours)
+        chosen = (colours.get("scheme", {}).get(shell.get("terminal_scheme"))
+                  or colours.get("theme", {}).get(shell.get("theme"))
+                  or {"bg": "#0b0e13", "fg": "#e5e9ef", "ansi": []})
+
+        def rgba(text):
+            value = Gdk.RGBA()
+            value.parse(text)
+            return value
+
+        self.term.set_colors(rgba(chosen["fg"]), rgba(chosen["bg"]), [rgba(color) for color in chosen["ansi"]])
+        return GLib.SOURCE_CONTINUE
+
+    def failure(self, message):
+        popup = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.INFO,
+                                  buttons=Gtk.ButtonsType.CLOSE, text=message)
+        popup.connect("response", lambda widget, _: widget.destroy())
+        popup.show()
+
+    def toggle_size(self):
+        if self.sway is None:
+            if self.window.is_maximized():
+                self.window.unmaximize()
+            else:
+                self.window.maximize()
+            return
+        try:
+            self.previous = placement(self.sway, os.getpid(), "maximize", self.previous)
+        except (OSError, ValueError):
+            self.failure(self.tr("Could not change window size", "Не вдалося змінити розмір вікна"))
+            return
+        self.update_caption(self.previous is not None)
+
+    def update_caption(self, maximized):
+        caption = self.tr("Restore size", "Відновити розмір") if maximized else self.tr("Maximize", "Розгорнути")
+        self.maximize.get_child().destroy()
+        self.maximize.add(icon("restore" if maximized else "maximize"))
+        self.maximize.get_child().show()
+        self.maximize.set_tooltip_text(caption)
+        self.maximize.get_accessible().set_name(caption)
+
+    def minimize(self):
+        if self.sway is None:
+            self.window.iconify()
+            return
+        try:
+            placement(self.sway, os.getpid(), "minimize", self.previous)
+        except (OSError, ValueError):
+            self.failure(self.tr("Could not minimize the window", "Не вдалося згорнути вікно"))
+
+    def resize_font(self, amount):
+        preferences = read_settings(self.preferences)
+        size = preferences.get("size", 11)
+        size = size if type(size) is int else 11
+        size = max(7, min(30, size + amount)) if amount else 11
+        try:
+            atomic_json(self.preferences, preferences | {"size": size})
+            self.refresh()
+        except (OSError, ShellError):
+            self.failure(self.tr("Could not save terminal preferences", "Не вдалося зберегти налаштування термінала"))
+
+    def keys(self, _term, event):
+        control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+        if not control:
+            return False
+        key = Gdk.keyval_to_lower(event.keyval)
+        if shift and key == Gdk.KEY_c:
+            self.copy()
+        elif shift and key == Gdk.KEY_v:
+            self.term.paste_clipboard()
+        elif key in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self.resize_font(1)
+        elif key in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
+            self.resize_font(-1)
+        elif key == Gdk.KEY_0:
+            self.resize_font(0)
+        else:
+            return False
+        return True
+
+    def copy(self):
+        if self.term.get_has_selection():
+            self.term.copy_clipboard_format(Vte.Format.TEXT)
+
+    def menu(self, _term, event):
+        if event.button != 3:
+            return False
+        menu = Gtk.Menu()
+        for title, action in (
+                (self.tr("Copy", "Копіювати"), self.copy),
+                (self.tr("Paste", "Вставити"), self.term.paste_clipboard),
+                (self.tr("Select all", "Вибрати все"), self.term.select_all),
+                (self.tr("Preferences", "Налаштування"), self.configure)):
+            item = Gtk.MenuItem(label=title)
+            item.connect("activate", lambda _, run=action: run())
+            menu.append(item)
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
+
+    def configure(self):
+        dialog = Gtk.Dialog(title=self.tr("Terminal preferences", "Налаштування термінала"), transient_for=self.window, modal=True)
+        dialog.add_button(self.tr("Cancel", "Скасувати"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(self.tr("Apply", "Застосувати"), Gtk.ResponseType.APPLY)
+        grid = Gtk.Grid(row_spacing=8, column_spacing=8, margin=12)
+        prefs = read_settings(self.preferences)
+        font = Gtk.FontButton(font_name=self.term.get_font().to_string())
+        font.set_use_font(True)
+        lines = Gtk.SpinButton.new_with_range(100, 500000, 100)
+        lines.set_value(self.term.get_scrollback_lines())
+        grid.attach(label(self.tr("Font", "Шрифт"), xalign=0), 0, 0, 1, 1)
+        grid.attach(font, 1, 0, 1, 1)
+        grid.attach(label(self.tr("Scrollback lines", "Рядків історії"), xalign=0), 0, 1, 1, 1)
+        grid.attach(lines, 1, 1, 1, 1)
+        dialog.get_content_area().add(grid)
+
+        def response(popup, code):
+            if code == Gtk.ResponseType.APPLY:
+                desc = Pango.FontDescription.from_string(font.get_font_name())
+                prefs.update(font=desc.get_family(), size=round(desc.get_size() / Pango.SCALE),
+                             scrollback=lines.get_value_as_int())
+                try:
+                    atomic_json(self.preferences, prefs)
+                    self.refresh()
+                except (OSError, ShellError):
+                    self.failure(self.tr("Could not save terminal preferences", "Не вдалося зберегти налаштування термінала"))
+            popup.destroy()
+
+        dialog.connect("response", response)
+        dialog.show_all()
+
+
+def main():
+    GLib.set_prgname("org.dodaskot.MainlineShell.Terminal")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, default=Path.home())
+    args = parser.parse_args()
+    if not args.directory.is_dir():
+        parser.error("Choose an existing working directory")
+    instance = Terminal(str(args.directory.resolve()))
+    return instance.run(["mainline-terminal"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

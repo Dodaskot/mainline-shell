@@ -33,6 +33,7 @@ static const DesktopSetting desktop_setting_items[]={
     {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER,ICON_IMAGE,"Wallpaper",NULL},
     {SETTINGS_APPEARANCE,A_GLASS,ICON_SUN,"Glass",NULL},
     {SETTINGS_APPEARANCE,A_ANIMATIONS,ICON_ANIMATION,"Animations",NULL},
+    {SETTINGS_APPEARANCE,D_DESKTOP_PANELS,ICON_TUNE,"Configure panel",NULL},
     {SETTINGS_APPEARANCE,A_TERMINAL_THEME,ICON_TERM_COLORS,"Terminal colors",NULL},
     {SETTINGS_INPUT,A_NAV_MODE,ICON_NAV,"Gestures","Navigation"},
     {SETTINGS_INPUT,A_NAV_MODE+1,ICON_NAV,"Buttons","Navigation"},
@@ -145,6 +146,7 @@ static void desktop_tools(App *a){
         char **words=searching?g_strsplit_set(folded," \t\r\n",-1):NULL;
         for(unsigned n=0;n<sizeof(desktop_setting_items)/sizeof(*desktop_setting_items);n++){
             const DesktopSetting *item=&desktop_setting_items[n];
+            if(item->id==D_DESKTOP_PANELS&&!desktop_window_page)continue;
             if(searching?desktop_setting_matches(item,words):item->group==desktop_settings.group)shown[count++]=item;
         }
         g_strfreev(words);g_free(folded);

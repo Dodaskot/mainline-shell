@@ -109,7 +109,8 @@ def catalog(query="", page=0, limit=512, icons=False):
 def application_workspace():
     # This is session policy, not arbitrary command construction. Other
     # compositors simply use their normal activation policy.
-    if os.environ.get("MAINLINE_SHELL_SESSION") == "1" and os.environ.get("SWAYSOCK") and shutil.which("swaymsg"):
+    if (os.environ.get("MAINLINE_SHELL_SESSION") == "1" and os.environ.get("MAINLINE_SHELL_DESKTOP") != "1"
+            and os.environ.get("SWAYSOCK") and shutil.which("swaymsg")):
         run = subprocess.run(["swaymsg", "-t", "command", 'workspace "2: Apps"'],
                              stdin=subprocess.DEVNULL, capture_output=True, timeout=3, check=False)
         require(run.returncode == 0, "WORKSPACE_FAILED", "The compositor could not show the applications workspace")

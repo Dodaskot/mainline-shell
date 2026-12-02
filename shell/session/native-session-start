@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+libdir=${MAINLINE_SHELL_LIBDIR:?}
+export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$XDG_RUNTIME_DIR/mainline-shell/notifications-$$.sock"
+python3 -B "$libdir/notifications.py" &
+notifications=$!
+trap 'kill "$notifications" 2>/dev/null || :; wait "$notifications" 2>/dev/null || :' EXIT
+python3 -B "$libdir/desktop_chrome.py"

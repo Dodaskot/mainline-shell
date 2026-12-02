@@ -1,0 +1,1437 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Persistent desktop panels and monitor-local launcher, dock and window overview."""
+
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import datetime
+import json
+import locale
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+# Installed sessions share a directory with the service modules. Source tests
+# run the entry point directly from shell/session.
+source_dir = Path(__file__).resolve().parent
+if not (source_dir / "desktop.py").exists():
+    sys.path.insert(0, str(source_dir.parent))
+
+from desktop_widgets import Gdk, Gtk, GtkLayerShell as Layer, Pango
+from gi.repository import Gio, GLib
+import cairo
+
+from common import ShellError
+from controls import Controls, UNAVAILABLE
+from desktop import applications, search_text
+from desktop_bindings import Importer, apply_config, profile_path
+from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, ZONES, DockGesture, Profiles,
+                           Sway, WaylandDesktop, panel_profile, read_settings)
+from desktop_state import placement, windows_in
+from desktop_widgets import app_icon, button, icon, label, layer, mark, palette, replace_contents, style
+
+
+BUILTINS = {
+    "files": ("Files", "Файли", "folder-symbolic", "org.dodaskot.MainlineShell.Files"),
+    "browser": ("Browser", "Браузер", "web-browser-symbolic", "org.dodaskot.MainlineShell.Browser"),
+    "terminal": ("Terminal", "Термінал", "utilities-terminal-symbolic", "org.dodaskot.MainlineShell.Terminal"),
+    "player": ("Player", "Плеєр", "media-playback-start-symbolic", "org.dodaskot.MainlineShell.Player"),
+    "settings": ("Settings", "Налаштування", "preferences-system-symbolic", "org.dodaskot.MainlineShell.Settings"),
+}
+NATIVE_APP_IDS = {details[3].casefold(): key for key, details in BUILTINS.items()}
+MOD_NAMES = {
+    "clock": ("Clock", "Годинник"), "workspaces": ("Workspaces", "Робочі столи"),
+    "wifi": ("Wi-Fi", "Wi-Fi"), "bluetooth": ("Bluetooth", "Bluetooth"),
+    "volume": ("Volume", "Гучність"), "battery": ("Battery", "Акумулятор"),
+    "notifications": ("Notifications", "Сповіщення"), "panel": ("Quick settings", "Швидкі налаштування"),
+}
+SIDE_NAMES = {"left": ("Left", "Ліворуч"), "center": ("Center", "Посередині"), "right": ("Right", "Праворуч")}
+PANEL_KEYS = {
+    "height": ("Top panel height", "Висота верхньої панелі"), "handle": ("Handle height", "Висота смуги"),
+    "hold_ms": ("Hold (ms)", "Утримання (мс)"), "dock_mm": ("Dock threshold (mm)", "Поріг дока (мм)"),
+    "overview_mm": ("Overview threshold (mm)", "Поріг огляду (мм)"),
+    "px_per_mm": ("Logical pixels per mm (0 = default)", "Логічних пікселів на мм (0 = типово)"),
+    "motion_ms": ("Motion duration (ms)", "Тривалість анімацій (мс)"),
+}
+DIGITS = (0, 0, 0, 1, 1, 2, 0)
+UI_ERRORS = (ValueError, OSError, ShellError, GLib.Error, subprocess.SubprocessError)
+
+
+def quoted(value):
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+
+
+def check_input(window, enabled):
+    def apply(widget, *_):
+        target = widget.get_window()
+        if target is not None:
+            region = cairo.Region()
+            if widget.accept_input:
+                region.union(cairo.RectangleInt(0, 0, widget.get_allocated_width(), widget.get_allocated_height()))
+            target.input_shape_combine_region(region, 0, 0)
+
+    if not hasattr(window, "accept_input"):
+        window.connect("size-allocate", apply)
+    window.accept_input = enabled
+    apply(window)
+
+
+class Desktop:
+    def __init__(self):
+        if not Layer.is_supported():
+            raise ValueError("Mainline Shell requires layer-shell for desktop panels")
+        self.direct = WaylandDesktop() if os.environ.get("MAINLINE_SHELL_DIRECT") == "1" else None
+        self.sway = None if self.direct else Sway()
+        self.profiles = Profiles()
+        self.settings_path = self.profiles.path.with_name("settings.json")
+        self.display = Gdk.Display.get_default()
+        self.bars = {}
+        self.outputs = []
+        self.workspaces = []
+        self.fullscreen = set()
+        self.windows = []
+        self.window_sizes = {}
+        self.applied = {}
+        self.active_popup = None
+        self.settings = {}
+        self.wallpaper = None
+        self.css = None
+        self.pending_refresh = 0
+        self.controls = Controls()
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mainline-controls")
+        self.control_future = None
+        self.device = {}
+        self.live = True
+        self.apps = applications()
+        self.apps_monitor = Gio.AppInfoMonitor.get()
+        self.apps_monitor.connect("changed", self.reload_apps)
+        self.display.connect("monitor-added", self.queue_refresh)
+        self.display.connect("monitor-removed", self.queue_refresh)
+        events = '["workspace","output","window","tick"]'
+        monitor = [str(self.direct.control), "watch"] if self.direct else ["swaymsg", "-s", self.sway.ipc, "-m", "-r", "-t", "subscribe", events]
+        self.subscriber = Gio.Subprocess.new(monitor, Gio.SubprocessFlags.STDOUT_PIPE)
+        self.events = Gio.DataInputStream.new(self.subscriber.get_stdout_pipe())
+        self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
+        self.tick()
+        self.refresh()
+        self.refresh_controls()
+        GLib.timeout_add_seconds(1, self.tick)
+        GLib.timeout_add_seconds(4, self.refresh_controls)
+
+    def tr(self, english, ukrainian):
+        chosen = self.settings.get("language")
+        if chosen is None:
+            code = (os.environ.get("LANGUAGE") or locale.getlocale()[0] or "").split(":")[0]
+            chosen = 1 if code.startswith("uk") else 0
+        return ukrainian if chosen == 1 else english
+
+    def reload_apps(self, *_):
+        self.apps = applications()
+
+    def tick(self):
+        new = read_settings(self.settings_path)
+        if self.css is None or self.settings != new:
+            if self.css is not None:
+                Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.css)
+            self.settings = new
+            code = self.settings.get("theme")
+            path = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", source_dir)) / f"wallpaper-{code}.png"
+            self.wallpaper = (cairo.ImageSurface.create_from_png(str(path))
+                              if code in ("daylight", "aurora") and path.is_file() else None)
+            self.css = style(self.settings)
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            for bar in self.bars.values():
+                bar.rebuild_top()
+                bar.wall.queue_draw()
+        for bar in self.bars.values():
+            bar.update_clock()
+        return GLib.SOURCE_CONTINUE
+
+    def duration(self, bar):
+        return (bar.profile["motion_ms"] if self.settings.get("animation") not in (5, "off")
+                and Gtk.Settings.get_default().get_property("gtk-enable-animations") else 0)
+
+    def refresh_controls(self):
+        if self.control_future is None:
+            self.control_future = self.pool.submit(self.controls.snapshot)
+            self.control_future.add_done_callback(lambda future: GLib.idle_add(self.control_result, future))
+        return GLib.SOURCE_CONTINUE
+
+    def control_result(self, future):
+        self.control_future = None
+        if not self.live:
+            return GLib.SOURCE_REMOVE
+        try:
+            self.device = future.result()
+        except UNAVAILABLE as error:
+            print(f"mainline-shell: desktop controls: {error}", file=sys.stderr)
+        for bar in self.bars.values():
+            bar.update_status()
+        return GLib.SOURCE_REMOVE
+
+    def change_control(self, words, failed):
+        future = self.pool.submit(self.controls.change, words)
+
+        def finish():
+            try:
+                future.result()
+            except UNAVAILABLE:
+                failed(self.tr("This control is unavailable or changed", "Ця дія зараз недоступна або стан змінився"))
+            self.refresh_controls()
+            return GLib.SOURCE_REMOVE
+
+        future.add_done_callback(lambda _: GLib.idle_add(finish))
+
+    def event(self, stream, result):
+        try:
+            line, size = stream.read_line_finish_utf8(result)
+            if not size:
+                Gtk.main_quit()
+                return
+            event = json.loads(line)
+            action = event.get("payload", "")
+            if self.direct and event.get("action"):
+                bar = self.bars.get(event["output"])
+                if bar:
+                    self.open_shortcut(bar, event["action"])
+            elif action.startswith("mainline-desktop-window-"):
+                self.caption_event(action.removeprefix("mainline-desktop-window-"))
+            elif action.startswith("mainline-desktop-"):
+                popup = action.removeprefix("mainline-desktop-")
+                bar = self.bars.get(self.focused_output())
+                if bar:
+                    self.open_shortcut(bar, popup)
+            elif event.get("change") == "focus" and self.active_popup:
+                output = self.focused_output()
+                if self.active_popup.name != output or event.get("container"):
+                    self.active_popup.dismiss()
+            self.queue_refresh()
+        except UI_ERRORS as error:
+            print(f"mainline-shell: desktop IPC: {error}", file=sys.stderr)
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
+
+    def open_shortcut(self, bar, action):
+        if action == "terminal":
+            self.launch(bar, "terminal")
+        elif action == "settings":
+            bar.open("editor")
+        elif action in ("dock", "overview", "launcher", "quick"):
+            bar.open(action, toggle=True)
+
+    def queue_refresh(self, *_):
+        if not self.pending_refresh:
+            self.pending_refresh = GLib.timeout_add(45, self.refresh)
+
+    def focused_output(self):
+        if self.direct:
+            return next((output["name"] for output in self.outputs if output.get("focused")), next(iter(self.bars), ""))
+        workspaces = self.sway.request("get_workspaces")
+        fallback = next(iter(self.bars), "")
+        return next((entry["output"] for entry in workspaces if entry.get("focused")), fallback)
+
+    def refresh(self):
+        self.pending_refresh = 0
+        try:
+            if self.direct:
+                self.outputs, self.workspaces, self.windows, self.fullscreen = self.direct.snapshot()
+            else:
+                self.outputs = self.sway.request("get_outputs")
+                self.workspaces = self.sway.request("get_workspaces")
+                self.windows, self.fullscreen = windows_in(self.sway.request("get_tree"), self.windows)
+            live_pids = {window.pid for window in self.windows}
+            self.window_sizes = {pid: saved for pid, saved in self.window_sizes.items() if pid in live_pids}
+            keys = self.profiles.keys(self.outputs)
+        except UI_ERRORS as error:
+            print(f"mainline-shell: desktop refresh: {error}", file=sys.stderr)
+            return GLib.SOURCE_REMOVE
+        outputs = {item["name"]: item for item in self.outputs if item.get("active") and not item.get("non_desktop")}
+        monitors = [self.display.get_monitor(i) for i in range(self.display.get_n_monitors())]
+        matches = {}
+        for name, output in outputs.items():
+            rect = output["rect"]
+            # Use coordinates from the compositor's logical layout, not the
+            # connector index or integer buffer scale used by GTK3.
+            same_origin = [monitor for monitor in monitors
+                           if (monitor.get_geometry().x, monitor.get_geometry().y) == (rect["x"], rect["y"])]
+            if same_origin:
+                monitor = min(same_origin, key=lambda m: abs(m.get_geometry().width - rect["width"])
+                              + abs(m.get_geometry().height - rect["height"]))
+                monitors.remove(monitor)
+                matches[name] = monitor
+        for name in set(self.bars) - set(matches):
+            self.bars.pop(name).destroy()
+        self.applied = {key: value for key, value in self.applied.items() if key in outputs}
+        for name, monitor in matches.items():
+            output = outputs[name]
+            identity = keys[name]
+            if self.applied.get(name) != identity:
+                self.applied[name] = identity
+                change = self.profiles.display_command(output, identity)
+                if change and self.sway:
+                    self.action(change)
+            bar = self.bars.get(name)
+            if bar is None or bar.monitor != monitor or bar.identity != identity:
+                if bar:
+                    bar.destroy()
+                self.bars[name] = bar = Output(self, monitor, output, identity)
+            bar.refresh(output, name in self.fullscreen or "*" in self.fullscreen)
+        return GLib.SOURCE_REMOVE
+
+    def action(self, command):
+        try:
+            self.sway.command(command)
+            return True
+        except UI_ERRORS as error:
+            print(f"mainline-shell: {error}", file=sys.stderr)
+            return False
+
+    def launch(self, bar, key):
+        if bar:
+            if self.direct:
+                self.direct.focus(bar.name)
+            else:
+                self.action(f"focus output {bar.name}")
+            bar.dismiss()
+        if key in BUILTINS:
+            arguments = ["mainline-shell", "--desktop-page", key]
+            if key == "terminal":
+                arguments = [sys.executable, "-B", str(Path(__file__).with_name("desktop_terminal.py"))]
+            subprocess.Popen(arguments, stdin=subprocess.DEVNULL, start_new_session=True)
+        elif key in self.apps:
+            self.apps[key].launch([], None)
+
+    def app_key(self, window):
+        identifier = (window.app or "").casefold()
+        if identifier in NATIVE_APP_IDS:
+            return NATIVE_APP_IDS[identifier]
+        return next((key for key in self.apps if key.removesuffix(".desktop").casefold() == identifier),
+                    "window:" + identifier)
+
+    def app_details(self, key, window=None):
+        if key in BUILTINS:
+            en, uk, symbol, _ = BUILTINS[key]
+            return self.tr(en, uk), symbol, None
+        app = self.apps.get(key)
+        name = app.get_display_name() if app else (window.app or window.title if window else key)
+        return name, "application-x-executable-symbolic", app
+
+    def change_window(self, window, change, output=None):
+        if self.direct:
+            try:
+                self.direct.window(window, change, output)
+            except UI_ERRORS as error:
+                print(f"mainline-shell: desktop action: {error}", file=sys.stderr)
+            return
+        prefix = f"[con_id={window.id}]"
+        if change == "focus":
+            command = "scratchpad show" if window.hidden else "focus"
+        elif change == "move" and output in self.bars and OUTPUT_NAME.fullmatch(output):
+            command = f"move container to output {output}"
+        elif change == "minimize":
+            command = "move scratchpad"
+        elif change == "close":
+            command = "kill"
+        else:
+            return
+        if self.action(f"{prefix} {command}"):
+            self.queue_refresh()
+
+    def caption_event(self, message):
+        operation, _, process = message.partition(":")
+        if operation not in ("minimize", "maximize") or not process.isdecimal():
+            return
+        pid = int(process)
+        live, _ = windows_in(self.sway.request("get_tree"), self.windows)
+        if not any(w.pid == pid and w.app.casefold() in NATIVE_APP_IDS and NATIVE_APP_IDS[w.app.casefold()] != "terminal"
+                   for w in live):
+            return
+        descriptor = os.pidfd_open(pid)
+        try:
+            saved = placement(self.sway, pid, operation, self.window_sizes.get(pid))
+            self.window_sizes[pid] = saved
+            if operation == "maximize":
+                signal.pidfd_send_signal(descriptor, signal.SIGRTMIN + 3)
+        finally:
+            os.close(descriptor)
+
+    def close(self):
+        self.live = False
+        for screen in list(self.bars.values()):
+            screen.destroy()
+        self.subscriber.force_exit()
+        self.subscriber.wait(None)
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+class Output:
+    def __init__(self, desktop, monitor, output, identity):
+        self.desktop = desktop
+        self.tr = desktop.tr
+        self.monitor = monitor
+        self.name = output["name"]
+        self.identity = identity
+        self.profile = desktop.profiles.panel(identity)
+        self.output = output
+        self.fullscreen = None
+        self.popup = None
+        self.popup_kind = ""
+        self.popup_preview = False
+        self.popup_key = ()
+        self.gesture = None
+        self.contacts = set()
+        self.gesture_source = 0
+        self.preview = None
+        self.wall = layer("mainline-wallpaper", monitor, Layer.Layer.BACKGROUND, ("TOP", "RIGHT", "BOTTOM", "LEFT"), -1)
+        self.wall.connect("draw", self.draw_wallpaper)
+        self.wall.show()
+        check_input(self.wall, False)
+        self.top = layer("mainline-topbar", monitor, Layer.Layer.TOP, ("TOP", "LEFT", "RIGHT"), self.profile["height"])
+        self.top.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.top.connect("button-press-event", self.top_menu)
+        self.row = mark(Gtk.Box(spacing=8), "ml-top")
+        self.top.add(self.row)
+        self.handle = layer("mainline-handle", monitor, Layer.Layer.TOP, ("BOTTOM",), self.profile["handle"])
+        self.edge = mark(Gtk.Button(can_focus=False), "ml-handle")
+        self.grip = mark(Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER), "ml-grip")
+        self.grip.set_size_request(65, 4)
+        self.edge.add(self.grip)
+        self.edge.add_events(Gdk.EventMask.TOUCH_MASK)
+        self.edge.connect("clicked", lambda _: self.open("dock", toggle=True))
+        self.edge.connect("touch-event", self.touch)
+        self.handle.connect("unmap", lambda _: self.cancel_gesture())
+        self.handle.add(self.edge)
+        self.rebuild_top()
+        self.resize()
+
+    def draw_wallpaper(self, widget, cr):
+        image = self.desktop.wallpaper
+        if image is None:
+            color = Gdk.RGBA()
+            color.parse(palette(self.desktop.settings)[-1])
+            cr.set_source_rgb(color.red, color.green, color.blue)
+        else:
+            cr.scale(widget.get_allocated_width() / image.get_width(), widget.get_allocated_height() / image.get_height())
+            cr.set_source_surface(image)
+        cr.paint()
+        return False
+
+    def resize(self):
+        for window, height in ((self.top, self.profile["height"]), (self.handle, self.profile["handle"])):
+            Layer.set_exclusive_zone(window, height)
+            window.set_size_request(-1 if window == self.top else 144, height)
+            window.resize(1 if window == self.top else 144, height)
+        self.edge.set_tooltip_text(self.tr("Open dock (Super+D)", "Відкрити док (Super+D)"))
+        self.edge.get_accessible().set_name(self.tr("Open dock", "Відкрити док"))
+
+    def refresh(self, output, fullscreen):
+        self.output = output
+        self.update_workspaces()
+        key = self.window_key()
+        if self.popup_kind in ("dock", "overview") and not self.popup_preview and key != self.popup_key:
+            self.update_popup_windows()
+        if fullscreen != self.fullscreen:
+            self.fullscreen = fullscreen
+            if fullscreen:
+                self.cancel_gesture()
+                self.dismiss()
+                self.top.hide()
+                self.handle.hide()
+            else:
+                self.top.show_all()
+                self.handle.show_all()
+                self.update_status()
+
+    def set_profile(self, profile):
+        self.profile = panel_profile(profile)
+        self.resize()
+        self.rebuild_top()
+
+    def rebuild_top(self):
+        replace_contents(self.row)
+        self.clock = None
+        self.workspaces = None
+        self.status = {}
+        for zone in ZONES:
+            items = Gtk.Box(spacing=5)
+            if zone == "center":
+                self.row.set_center_widget(items)
+            elif zone == "left":
+                self.row.pack_start(items, False, False, 0)
+            else:
+                self.row.pack_end(items, False, False, 0)
+            for name in self.profile[zone]:
+                if name == "clock":
+                    parts = Gtk.Box(spacing=8)
+                    parts.add(mark(icon("stack"), "ml-accent"))
+                    self.clock = mark(label(), "ml-clock")
+                    parts.add(self.clock)
+                    items.add(parts)
+                elif name == "workspaces":
+                    self.workspaces = Gtk.Box(spacing=5)
+                    items.add(self.workspaces)
+                else:
+                    self.status[name] = Gtk.Box()
+                    items.add(self.status[name])
+        for item in ("compact", "regular", "large"):
+            context = self.row.get_style_context()
+            (context.add_class if item == self.profile["density"] else context.remove_class)("ml-" + item)
+        self.row.show_all()
+        self.update_clock()
+        self.update_workspaces(force=True)
+        self.update_status()
+
+    def top_menu(self, _widget, event):
+        if event.button != 3:
+            return False
+        menu = Gtk.Menu()
+        edit = Gtk.MenuItem(label=self.tr("Configure panel", "Налаштувати панель"))
+        edit.connect("activate", lambda _: self.open("editor"))
+        menu.append(edit)
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
+
+    def update_clock(self):
+        if self.clock is None:
+            return
+        fmt = self.profile["time"]
+        now = datetime.now()
+        clock = now.strftime("%-I:%M %p" if fmt.startswith("12") else "%H:%M")
+        if fmt.endswith("date"):
+            clock += " · " + now.strftime("%a, %-d %b")
+        if self.clock.get_text() != clock:
+            self.clock.set_text(clock)
+
+    def update_workspaces(self, *, force=False):
+        if self.workspaces is None:
+            return
+        relevant = [(ws["name"], ws.get("num", -1), ws.get("visible", False))
+                    for ws in self.desktop.workspaces if ws["output"] == self.name]
+        if not force and getattr(self, "workspace_key", None) == relevant:
+            return
+        self.workspace_key = relevant
+        replace_contents(self.workspaces)
+        for name, number, active in relevant:
+            caption = str(number) if number >= 0 else name
+            item = button(caption, lambda target=name: self.desktop.action(f"workspace {quoted(target)}"), focus=False)
+            item.set_tooltip_text(name)
+            item.get_accessible().set_name(name)
+            if active:
+                mark(item, "ml-active")
+            self.workspaces.add(item)
+        self.workspaces.show_all()
+
+    def update_status(self):
+        data = self.desktop.device
+        wifi = data.get("wifi")
+        bt = data.get("bluetooth")
+        volume = data.get("sound")
+        battery = data.get("battery")
+        icons = {"panel": ("sliders", ""), "notifications": ("preferences-system-notifications-symbolic", "")}
+        if wifi:
+            strength = wifi.get("strength") or 0
+            levels = ("none", "weak", "ok", "good", "excellent")
+            signal_name = f"network-wireless-signal-{levels[min(4, strength // 20)]}-symbolic"
+            icons["wifi"] = (signal_name if wifi["enabled"] else "network-wireless-offline-symbolic", wifi.get("ssid", ""))
+        if bt:
+            icons["bluetooth"] = ("bluetooth-active-symbolic" if bt["powered"] else "bluetooth-disabled-symbolic",
+                                  ", ".join(item["name"] for item in bt["devices"]))
+        if volume:
+            icons["volume"] = ("audio-volume-muted-symbolic" if volume["muted"] else "audio-volume-high-symbolic", f'{volume["percent"]}%')
+        if battery:
+            charge = min(100, max(0, 10 * round(battery["percent"] / 10)))
+            suffix = "-charging" if battery["charging"] else ""
+            icons["battery"] = (f"battery-level-{charge}{suffix}-symbolic", f'{battery["percent"]}%')
+        for name, module in self.status.items():
+            wanted = icons.get(name)
+            if getattr(module, "icon_key", None) == wanted:
+                continue
+            module.icon_key = wanted
+            replace_contents(module)
+            if wanted:
+                symbol, detail = wanted
+                text = self.tr(*MOD_NAMES[name]) + (f" · {detail}" if detail else "")
+                target = "notifications" if name == "notifications" else "quick"
+                module.add(button(text, lambda destination=target: self.open(destination, toggle=True), symbol, focus=False))
+                module.show_all()
+
+    def touch(self, _widget, event):
+        kind = event.type
+        sequence = event.get_event_sequence()
+        if kind == Gdk.EventType.TOUCH_BEGIN:
+            self.contacts.add(sequence)
+            if len(self.contacts) != 1:
+                self.cancel_gesture()
+                return True
+            self.gesture = DockGesture(self.profile)
+            self.origin = (event.x, event.y)
+            self.gesture_source = GLib.timeout_add(16, self.touch_frame)
+        elif sequence in self.contacts:
+            if kind in (Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END) and self.gesture:
+                self.gesture.update(event.x - self.origin[0], event.y - self.origin[1], time.monotonic())
+            if kind in (Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
+                self.contacts.discard(sequence)
+                if kind == Gdk.EventType.TOUCH_END and self.gesture:
+                    result = self.gesture.state(time.monotonic())
+                    tap = not self.gesture.cancelled and abs(event.x - self.origin[0]) < 8 and abs(event.y - self.origin[1]) < 8
+                    self.cancel_gesture(keep=bool(result))
+                    if result or tap:
+                        self.open(result or "dock")
+                else:
+                    self.cancel_gesture()
+        return True
+
+    def touch_frame(self):
+        if self.gesture is None:
+            self.gesture_source = 0
+            return GLib.SOURCE_REMOVE
+        size = 65 + round(self.gesture.progress() * 64)
+        self.grip.set_size_request(size, 4)
+        state = self.gesture.state(time.monotonic())
+        if self.preview != state:
+            self.preview = state
+            if state:
+                self.open(state, preview=True)
+            elif self.popup_preview:
+                self.dismiss()
+        return GLib.SOURCE_CONTINUE
+
+    def cancel_gesture(self, *, keep=False):
+        if self.gesture_source:
+            GLib.source_remove(self.gesture_source)
+            self.gesture_source = 0
+        self.gesture = None
+        self.preview = None
+        self.grip.set_size_request(65, 4)
+        if self.popup_preview and not keep:
+            self.dismiss()
+
+    def window_key(self):
+        return tuple(self.desktop.windows)
+
+    def update_popup_windows(self):
+        key = self.window_key()
+        self.popup_key = key
+        if self.popup_kind == "dock":
+            self.fill_dock()
+        elif self.popup_kind == "overview":
+            self.fill_overview()
+
+    def open(self, kind, *, toggle=False, preview=False):
+        if self.desktop.active_popup and self.desktop.active_popup != self:
+            self.desktop.active_popup.dismiss()
+        if self.popup and self.popup_kind == kind:
+            if toggle:
+                self.dismiss()
+            elif self.popup_preview and not preview:
+                self.popup_preview = False
+                Layer.set_keyboard_mode(self.popup, Layer.KeyboardMode.EXCLUSIVE)
+                check_input(self.popup, True)
+                self.popup_focus.grab_focus()
+            return
+        self.dismiss()
+        self.desktop.active_popup = self
+        self.popup_kind = kind
+        self.popup_preview = preview
+        from_top = kind in ("quick", "notifications", "editor", "bindings")
+        anchors = ("TOP", "RIGHT") if from_top else ("BOTTOM",)
+        keyboard = Layer.KeyboardMode.NONE if preview else Layer.KeyboardMode.EXCLUSIVE
+        self.popup = layer(f"mainline-{kind}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
+        self.popup.connect("key-press-event", self.popup_key_pressed)
+        gap = (0 if self.fullscreen else (self.profile["height"] if from_top else self.profile["handle"])) + 8
+        edge = Layer.Edge.TOP if from_top else Layer.Edge.BOTTOM
+        Layer.set_margin(self.popup, edge, gap)
+        if from_top:
+            Layer.set_margin(self.popup, Layer.Edge.RIGHT, 8)
+        self.popup_body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
+        self.popup_focus = self.popup_body
+        self.popup.add(self.popup_body)
+        builds = {"dock": self.dock, "overview": self.overview, "launcher": self.launcher,
+                  "quick": self.quick_settings, "notifications": self.notifications, "editor": self.editor,
+                  "bindings": self.bindings}
+        builds[kind]()
+        self.popup_body.show_all()
+        natural = self.popup_body.get_preferred_size()[1]
+        self.popup.set_default_size(max(1, natural.width), max(1, natural.height))
+        self.popup.show_all()
+        self.fade(self.popup_body, 0.18, 1.0, self.desktop.duration(self))
+        check_input(self.popup, not preview)
+        if not preview:
+            self.popup_focus.grab_focus()
+
+    def popup_key_pressed(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.cancel_gesture()
+            self.dismiss()
+            return True
+        return False
+
+    @staticmethod
+    def fade(widget, start, end, duration):
+        if not duration:
+            widget.set_opacity(end)
+            return
+        began = time.monotonic()
+        widget.set_opacity(start)
+
+        def animate(surface, _clock):
+            progress = min(1.0, (time.monotonic() - began) * 1000 / duration)
+            surface.set_opacity(start + (end - start) * (1 - (1 - progress) ** 3))
+            return progress < 1
+
+        widget.add_tick_callback(animate)
+
+    def dismiss(self):
+        if self.popup:
+            window = self.popup
+            self.popup = None
+            self.popup_kind = ""
+            self.popup_preview = False
+            if self.desktop.active_popup is self:
+                self.desktop.active_popup = None
+            window.destroy()
+        if getattr(self, "edit_original", None) is not None:
+            self.set_profile(self.edit_original)
+            self.edit_original = None
+
+    def destroy(self):
+        self.cancel_gesture()
+        self.dismiss()
+        self.top.destroy()
+        self.handle.destroy()
+        self.wall.destroy()
+
+    def close_button(self):
+        return mark(button(self.tr("Close", "Закрити"), self.dismiss, "close"), "ml-close")
+
+    def heading(self, text, action=None):
+        row = Gtk.Box(spacing=8)
+        row.pack_start(mark(label(text, xalign=0), "ml-heading"), True, True, 0)
+        if action:
+            row.pack_start(action, False, False, 0)
+        row.pack_end(self.close_button(), False, False, 0)
+        self.popup_body.pack_start(row, False, False, 0)
+        return row
+
+    def context(self, widget, options):
+        widget.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+
+        def open_menu(_item, event):
+            if event.button != 3:
+                return False
+            menu = Gtk.Menu()
+            for title, action in options():
+                item = Gtk.MenuItem(label=title)
+                item.connect("activate", lambda _, use=action: use())
+                menu.append(item)
+            menu.show_all()
+            menu.popup_at_pointer(event)
+            return True
+
+        widget.connect("button-press-event", open_menu)
+
+    def pin_entry(self, key, enable):
+        pins = self.desktop.profiles.pins()
+        if enable and key not in pins:
+            pins.append(key)
+        elif not enable and key in pins:
+            pins.remove(key)
+        self.desktop.profiles.write(pins=pins)
+        if self.popup_kind == "dock":
+            self.fill_dock()
+
+    def dock(self):
+        self.popup_body.set_size_request(min(1060, self.output["rect"]["width"] - 24), 64)
+        self.dock_row = Gtk.Box(spacing=8)
+        launch = button(self.tr("Search apps (Super+Space)", "Пошук програм (Super+Space)"),
+                        lambda: self.open("launcher"), "system-search-symbolic", show_label=True)
+        self.dock_row.pack_start(launch, False, False, 0)
+        self.popup_focus = launch
+        self.dock_flow = Gtk.Box(spacing=5)
+        self.scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        self.scroller.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
+        self.scroller.set_kinetic_scrolling(True)
+        self.scroller.set_propagate_natural_width(False)
+        self.scroller.add(self.dock_flow)
+        self.dock_row.pack_start(self.scroller, True, True, 0)
+        self.adjust = self.scroller.get_hadjustment()
+        self.before = button(self.tr("Previous dock items", "Попередні елементи дока"), lambda: self.dock_scroll(-1), "go-previous-symbolic")
+        self.after = button(self.tr("More dock items", "Більше елементів дока"), lambda: self.dock_scroll(1), "go-next-symbolic")
+        self.before.set_no_show_all(True)
+        self.after.set_no_show_all(True)
+        self.dock_row.pack_start(self.before, False, False, 0)
+        self.dock_row.reorder_child(self.before, 1)
+        self.dock_row.pack_start(self.after, False, False, 0)
+        overview = button(self.tr("Windows (Super+Tab)", "Вікна (Super+Tab)"), lambda: self.open("overview"), "restore")
+        self.dock_row.pack_end(overview, False, False, 0)
+        self.dock_all = Gtk.ToggleButton(label=self.tr("All displays", "Усі екрани"))
+        mark(self.dock_all, "ml-button")
+        self.dock_all.connect("toggled", lambda _: self.fill_dock())
+        self.dock_row.pack_end(self.dock_all, False, False, 0)
+        self.popup_body.pack_start(self.dock_row, False, False, 0)
+        self.adjust.connect("changed", self.scroll_cues)
+        self.adjust.connect("value-changed", self.scroll_cues)
+        self.scroller.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+        self.scroller.connect("scroll-event", self.wheel)
+        self.fill_dock()
+
+    def scroll_cues(self, *_):
+        value = self.adjust.get_value()
+        maximum = self.adjust.get_upper() - self.adjust.get_page_size()
+        overflow = maximum > 1
+        self.before.set_visible(overflow)
+        self.after.set_visible(overflow)
+        self.before.set_sensitive(value > 1)
+        self.after.set_sensitive(value < maximum - 1)
+
+    def dock_scroll(self, direction):
+        advance = max(80, self.adjust.get_page_size() * .7)
+        self.adjust.set_value(self.adjust.get_value() + direction * advance)
+
+    def wheel(self, _widget, event):
+        smooth, dx, dy = event.get_scroll_deltas()
+        if not smooth:
+            displacement = -1 if event.direction in (Gdk.ScrollDirection.UP, Gdk.ScrollDirection.LEFT) else 1
+        else:
+            displacement = dx if abs(dx) >= abs(dy) else dy
+        if not displacement or self.adjust.get_upper() <= self.adjust.get_page_size():
+            return False
+        self.adjust.set_value(self.adjust.get_value() + displacement * 56)
+        return True
+
+    def reveal_item(self, widget, event=None):
+        # The focused button is in the scroller's logical coordinate system,
+        # regardless of the scale of the output under it.
+        point = widget.translate_coordinates(self.dock_flow, 0, 0)
+        if point is not None:
+            start, _ = point
+            self.adjust.clamp_page(start, start + widget.get_allocated_width())
+        return False
+
+    def dock_arrows(self, widget, event):
+        if event.keyval not in (Gdk.KEY_Left, Gdk.KEY_Right):
+            return False
+        items = self.dock_flow.get_children()
+        offset = -1 if event.keyval == Gdk.KEY_Left else 1
+        items[(items.index(widget) + offset) % len(items)].grab_focus()
+        return True
+
+    def fill_dock(self):
+        previous = self.popup.get_focus() if self.popup else None
+        keep_key = getattr(previous, "dock_key", None)
+        current_offset = self.adjust.get_value()
+        replace_contents(self.dock_flow)
+        pinned = [key for key in self.desktop.profiles.pins() if key in BUILTINS or key in self.desktop.apps]
+        groups = {}
+        for window in self.desktop.windows:
+            if self.dock_all.get_active() or window.output in (self.name, ""):
+                groups.setdefault(self.desktop.app_key(window), []).append(window)
+        self.popup_key = self.window_key()
+        for key in dict.fromkeys(pinned + list(groups)):
+            group = groups.get(key, [])
+            name, symbol, app = self.desktop.app_details(key, group[0] if group else None)
+            item = mark(Gtk.Button(), "ml-button")
+            item.dock_key = key
+            item.set_size_request(56, 46)
+            item.set_tooltip_text(name)
+            item.get_accessible().set_name(name)
+            contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, halign=Gtk.Align.CENTER)
+            contents.add(app_icon(app, symbol))
+            state = "ml-active" if any(window.focused for window in group) else "ml-running" if group else ""
+            dot = mark(Gtk.Box(halign=Gtk.Align.CENTER), "ml-dot")
+            if state:
+                mark(dot, state)
+            contents.add(dot)
+            item.add(contents)
+            item.connect("clicked", self.dock_item, key, group)
+            item.connect("focus-in-event", self.reveal_item)
+            item.connect("key-press-event", self.dock_arrows)
+            if key in pinned or key in self.desktop.apps:
+                self.context(item, lambda target=key: [
+                    (self.tr("Unpin from dock", "Відкріпити з дока") if target in self.desktop.profiles.pins()
+                     else self.tr("Pin to dock", "Закріпити в доці"),
+                     lambda: self.pin_entry(target, target not in self.desktop.profiles.pins()))])
+            self.dock_flow.pack_start(item, False, False, 0)
+            if key == keep_key:
+                item.grab_focus()
+        self.dock_flow.show_all()
+        self.adjust.set_value(current_offset)
+
+    def activate_window(self, window):
+        self.dismiss()
+        self.desktop.change_window(window, "focus")
+
+    def dock_item(self, widget, key, group):
+        if not group:
+            self.desktop.launch(self, key)
+        elif len(group) == 1:
+            self.activate_window(group[0])
+        else:
+            menu = Gtk.Menu()
+            for window in group:
+                item = Gtk.MenuItem(label=window.title)
+                item.connect("activate", lambda _, target=window: self.activate_window(target))
+                menu.append(item)
+            if key in BUILTINS or key in self.desktop.apps:
+                item = Gtk.MenuItem(label=self.tr("New window", "Нове вікно"))
+                item.connect("activate", lambda _: self.desktop.launch(self, key))
+                menu.append(item)
+            menu.show_all()
+            menu.popup_at_widget(widget, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, None)
+
+    def overview(self):
+        self.popup_body.set_size_request(min(980, self.output["rect"]["width"] - 24), 300)
+        all_screens = Gtk.ToggleButton(label=self.tr("All displays", "Усі екрани"))
+        self.heading(self.tr("Windows", "Вікна"), mark(all_screens, "ml-button"))
+        self.overview_all = all_screens
+        all_screens.connect("toggled", lambda _: self.fill_overview())
+        scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.cards = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, column_spacing=8, row_spacing=8,
+                                 min_children_per_line=1, max_children_per_line=max(1, min(4, self.output["rect"]["width"] // 230)))
+        scrolled.add(self.cards)
+        self.popup_body.pack_start(scrolled, True, True, 0)
+        self.popup_focus = all_screens
+        self.fill_overview()
+
+    def fill_overview(self):
+        replace_contents(self.cards)
+        self.popup_key = self.window_key()
+        windows = [window for window in self.desktop.windows
+                   if window.output in (self.name, "") or self.overview_all.get_active()]
+        for window in windows:
+            _, symbol, app = self.desktop.app_details(self.desktop.app_key(window), window)
+            card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
+            actions = Gtk.Box(spacing=5)
+            activate = button(window.title, lambda target=window: self.activate_window(target), symbol, show_label=True)
+            activate.set_hexpand(True)
+            actions.add(activate)
+            card.add(app_icon(app, symbol, 32))
+            card.add(actions)
+            caption = window.output if self.overview_all.get_active() else ""
+            if window.hidden:
+                caption = self.tr("Minimized", "Згорнуто")
+            if caption:
+                card.add(mark(label(caption, xalign=0), "ml-muted"))
+            buttons = Gtk.Box(spacing=5)
+            if len(self.desktop.bars) > 1:
+                move = Gtk.MenuButton()
+                move.add(icon("video-display-symbolic"))
+                move.get_accessible().set_name(self.tr("Move to display", "Перенести на екран"))
+                mark(move, "ml-button")
+                targets = Gtk.Menu()
+                for target in self.desktop.bars:
+                    if target != window.output:
+                        menu_item = Gtk.MenuItem(label=target)
+                        menu_item.connect("activate", lambda _, name=target, w=window: self.desktop.change_window(w, "move", name))
+                        targets.append(menu_item)
+                targets.show_all()
+                move.set_popup(targets)
+                buttons.add(move)
+            if not window.hidden:
+                buttons.add(button(self.tr("Minimize", "Згорнути"), lambda w=window: self.desktop.change_window(w, "minimize"), "minimize"))
+            buttons.pack_end(mark(button(self.tr("Close window", "Закрити вікно"),
+                                         lambda w=window: self.desktop.change_window(w, "close"), "close"), "ml-close"), False, False, 0)
+            card.add(buttons)
+            self.cards.add(card)
+        if not windows:
+            self.cards.add(label(self.tr("No open windows", "Немає відкритих вікон")))
+        self.cards.show_all()
+
+    def launcher(self):
+        self.popup_body.set_size_request(min(590, self.output["rect"]["width"] - 24), 414)
+        self.heading(self.tr("Applications", "Програми"))
+        search = mark(Gtk.SearchEntry(), "ml-entry")
+        search.set_placeholder_text(self.tr("Search apps and actions", "Пошук програм і дій"))
+        self.popup_focus = search
+        self.popup_body.add(search)
+        scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True)
+        scrolled.add(results)
+        self.popup_body.pack_start(scrolled, True, True, 0)
+
+        def launch(item):
+            if item is not None:
+                if item.app_key in ("panel-editor", "bindings"):
+                    self.open("editor" if item.app_key == "panel-editor" else "bindings")
+                else:
+                    self.desktop.launch(self, item.app_key)
+
+        def search_apps(_widget):
+            replace_contents(results)
+            terms = search_text(search.get_text()).split()
+            extras = list(BUILTINS) + ["panel-editor", "bindings"]
+            matches = []
+            for key in extras + list(self.desktop.apps):
+                if key == "panel-editor":
+                    name, symbol, app = self.tr("Configure panel", "Налаштувати панель"), "sliders", None
+                    aliases = "панель dock topbar налаштування"
+                elif key == "bindings":
+                    name, symbol, app = self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), "preferences-desktop-keyboard-shortcuts-symbolic", None
+                    aliases = "bindings sway i3 клавіші комбінації"
+                else:
+                    name, symbol, app = self.desktop.app_details(key)
+                    aliases = " ".join(BUILTINS[key][:2]) if key in BUILTINS else (app.get_description() or "")
+                haystack = search_text(" ".join((key, name, aliases)))
+                if all(word in haystack for word in terms):
+                    matches.append((key in self.desktop.apps, search_text(name), key, name, symbol, app))
+            for _, _, key, name, symbol, app in sorted(matches):
+                item = Gtk.ListBoxRow()
+                item.app_key = key
+                row = Gtk.Box(spacing=12, margin_start=6, margin_end=6, margin_top=5, margin_bottom=5)
+                row.pack_start(app_icon(app, symbol), False, False, 0)
+                row.pack_start(label(name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
+                item.add(row)
+                results.add(item)
+                if key not in ("panel-editor", "bindings"):
+                    self.context(item, lambda target=key: [(self.tr("Pin to dock", "Закріпити в доці"),
+                                                           lambda: self.pin_entry(target, True))])
+            results.show_all()
+            results.select_row(results.get_row_at_index(0))
+
+        def search_activation(_entry):
+            launch(results.get_selected_row())
+
+        def move_focus(_entry, event):
+            if event.keyval == Gdk.KEY_Down and results.get_selected_row():
+                results.get_selected_row().grab_focus()
+                return True
+            return False
+
+        search.connect("search-changed", search_apps)
+        search.connect("activate", search_activation)
+        search.connect("key-press-event", move_focus)
+        results.connect("row-activated", lambda _, row: launch(row))
+        search_apps(search)
+
+    def send_notice(self, command=None):
+        address = os.environ.get("MAINLINE_SHELL_NOTIFICATIONS_SOCKET")
+        if not address:
+            return {}
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+                peer.settimeout(.22)
+                peer.connect(address)
+                state = json.loads(peer.recv(65536))
+                if command:
+                    peer.sendall(command.encode("ascii"))
+                    # Read the acknowledgement/state when the operation publishes it.
+                    if command.startswith(("page ", "dnd ")):
+                        state = json.loads(peer.recv(65536))
+                return state
+        except UI_ERRORS:
+            return {}
+
+    def notifications(self):
+        self.popup_body.set_size_request(min(430, self.output["rect"]["width"] - 20), -1)
+        self.heading(self.tr("Notifications", "Сповіщення"),
+                     button(self.tr("Controls", "Керування"), lambda: self.open("quick"), "sliders"))
+        scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_max_content_height(420)
+        scrolled.set_propagate_natural_height(True)
+        self.notification_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        scrolled.add(self.notification_list)
+        self.popup_body.add(scrolled)
+        self.show_notices()
+
+    def show_notices(self, command=None):
+        state = self.send_notice(command)
+        replace_contents(self.notification_list)
+        if not state.get("rows"):
+            self.notification_list.add(label(self.tr("No notifications", "Немає сповіщень"), xalign=0))
+        for notice in state.get("rows", []):
+            self.notification_list.add(mark(label(notice["summary"], xalign=0, wrap=True), "ml-heading"))
+            if notice.get("body"):
+                self.notification_list.add(label(notice["body"], xalign=0, wrap=True, max_width_chars=42))
+            actions = Gtk.Box(spacing=4)
+            for index, (_, title) in enumerate(notice.get("actions", [])):
+                payload = f'action {notice["id"]} {index} {notice["revision"]}'
+                actions.add(button(title, lambda request=payload: self.send_notice(request)))
+            self.notification_list.add(actions)
+        page = state.get("page", 0)
+        if page or state.get("total", 0) > len(state.get("rows", [])):
+            nav = Gtk.Box(spacing=6)
+            if page:
+                nav.add(button(self.tr("Newer", "Новіші"), lambda: self.show_notices(f"page {page - 1}")))
+            nav.add(button(self.tr("Older", "Старіші"), lambda: self.show_notices(f"page {page + 1}")))
+            self.notification_list.add(nav)
+        self.notification_list.show_all()
+
+    def quick_settings(self):
+        self.popup_body.set_size_request(min(427, self.output["rect"]["width"] - 20), -1)
+        self.heading(self.tr("Quick settings", "Швидкі налаштування"),
+                     button(self.tr("Settings", "Налаштування"), lambda: self.desktop.launch(self, "settings"), "preferences-system-symbolic"))
+        self.quick_error = mark(label(wrap=True, xalign=0, max_width_chars=42), "ml-muted")
+        self.quick_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.popup_body.add(self.quick_body)
+        self.popup_body.add(self.quick_error)
+        self.render_controls()
+
+    def render_controls(self):
+        replace_contents(self.quick_body)
+        values = self.desktop.device
+        wifi = values.get("wifi")
+        bt = values.get("bluetooth")
+        if wifi:
+            name = wifi.get("ssid") or "Wi-Fi"
+            self.radio_row(name, "network-wireless-symbolic", wifi["enabled"], wifi["hardware"], ["wifi"])
+        if bt:
+            device = next((entry["name"] for entry in bt["devices"]), "Bluetooth")
+            self.radio_row(device, "bluetooth-active-symbolic", bt["powered"], True, ["bluetooth"], [bt["path"]])
+        tools = Gtk.Box(spacing=5, homogeneous=True)
+        dnd = self.send_notice().get("dnd", False)
+
+        def change_dnd():
+            result = self.send_notice(f"dnd {0 if dnd else 1}")
+            if result:
+                self.render_controls()
+            else:
+                self.quick_error.set_text(self.tr("Notifications are unavailable", "Сповіщення недоступні"))
+
+        dnd_button = button(self.tr("Do not disturb", "Не турбувати"), change_dnd, "weather-clear-night-symbolic", show_label=True)
+        if dnd:
+            mark(dnd_button, "ml-active")
+        tools.add(dnd_button)
+        tools.add(button(self.tr("Displays", "Дисплеї"), lambda: self.open("editor"), "video-display-symbolic", show_label=True))
+        self.quick_body.add(tools)
+        if light := values.get("light"):
+            self.control_slider(self.tr("Brightness", "Яскравість"), light["percent"], 1, "brightness", [light["device"]])
+        if sound := values.get("sound"):
+            self.control_slider(self.tr("Volume", "Гучність"), sound["percent"], 0, "volume", [])
+        if media := values.get("media"):
+            self.media_row(media)
+        self.quick_body.add(button(self.tr("Notifications", "Сповіщення"),
+                                   lambda: self.open("notifications"), "preferences-system-notifications-symbolic", show_label=True))
+        self.quick_body.show_all()
+
+    def radio_row(self, name, symbol, enabled, sensitive, service, suffix=()):
+        line = Gtk.Box(spacing=8, margin_top=2, margin_bottom=2)
+        line.pack_start(icon(symbol), False, False, 0)
+        line.pack_start(label(name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
+        switch = Gtk.Switch(active=enabled, sensitive=sensitive)
+        switch.get_accessible().set_name(name)
+        switch.connect("state-set", lambda _, active:
+                       self.send_control(service + ["on" if active else "off"] + list(suffix)))
+        line.pack_end(switch, False, False, 0)
+        self.quick_body.add(line)
+
+    def control_slider(self, title, value, minimum, key, target):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        row = Gtk.Box(spacing=4)
+        number = label(f"{value}%")
+        row.pack_start(label(title, xalign=0), True, True, 0)
+        row.pack_end(number, False, False, 0)
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, minimum, 100, 1)
+        scale.set_value(value)
+        scale.set_draw_value(False)
+        scale.get_accessible().set_name(title)
+
+        def publish(widget):
+            if getattr(widget, "queued", 0):
+                GLib.source_remove(widget.queued)
+            amount = str(round(widget.get_value()))
+            number.set_text(amount + "%")
+
+            def send():
+                widget.queued = 0
+                self.send_control([key, amount, *target])
+                return GLib.SOURCE_REMOVE
+
+            widget.queued = GLib.timeout_add(120, send)
+
+        scale.connect("value-changed", publish)
+        box.add(row)
+        box.add(scale)
+        self.quick_body.add(box)
+
+    def send_control(self, words):
+        self.desktop.change_control(words, lambda error: self.quick_error.set_text(error) if self.popup_kind == "quick" else None)
+        return False
+
+    def media_row(self, media):
+        title = media.get("title")
+        if not title:
+            return
+        line = Gtk.Box(spacing=6)
+        line.pack_start(label(title, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
+        line.pack_end(button(self.tr("Play / Pause", "Пуск / Пауза"), lambda: self.send_control(["media", "play-pause"]),
+                             "media-playback-start-symbolic"), False, False, 0)
+        self.quick_body.add(line)
+
+    def editor(self):
+        self.popup_body.set_size_request(min(560, self.output["rect"]["width"] - 24), -1)
+        self.heading(self.tr("Configure panel", "Налаштувати панель"),
+                     button(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"),
+                            "preferences-desktop-keyboard-shortcuts-symbolic"))
+        self.edit_original = deepcopy(self.profile)
+        self.edit_next = deepcopy(self.profile)
+        self.edit_saved = deepcopy(self.desktop.profiles.data)
+        scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_propagate_natural_height(True)
+        scrolled.set_max_content_height(max(220, self.output["rect"]["height"] - 200))
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scrolled.add(column)
+        self.popup_body.pack_start(scrolled, True, True, 0)
+        self.popup_focus = self.edit_grid(column)
+        commands = Gtk.Box(spacing=7)
+        for text, action in (
+                (self.tr("Apply", "Застосувати"), self.apply_editor),
+                (self.tr("Undo", "Скасувати останню зміну"), self.undo_editor),
+                (self.tr("Reset", "Скинути"), self.reset_editor),
+                (self.tr("Save display layout", "Зберегти розміщення моніторів"), self.save_layout)):
+            commands.add(button(text, action))
+        self.popup_body.add(commands)
+        self.edit_message = label(xalign=0, wrap=True, max_width_chars=42)
+        self.popup_body.add(self.edit_message)
+
+    def edit_grid(self, column):
+        self.edit_options = Gtk.Grid(row_spacing=6, column_spacing=8)
+        column.add(self.edit_options)
+        self.edit_widgets = {}
+        for index, (key, (low, high)) in enumerate(PANEL_NUMBERS.items()):
+            self.edit_options.attach(label(self.tr(*PANEL_KEYS[key]), xalign=0), 0, index, 1, 1)
+            digits = dict(zip(PANEL_NUMBERS, DIGITS))[key]
+            control = Gtk.SpinButton.new_with_range(low, high, 1 if not digits else .1)
+            control.set_digits(digits)
+            control.set_value(self.edit_next[key])
+            control.get_accessible().set_name(self.tr(*PANEL_KEYS[key]))
+            control.connect("value-changed", lambda w, field=key: self.edit_value(field, w.get_value()))
+            self.edit_options.attach(control, 1, index, 1, 1)
+            self.edit_widgets[key] = control
+        for key, title, indexes in (
+                ("density", self.tr("Density", "Щільність"), (("compact", "Compact", "Компактна"), ("regular", "Regular", "Звичайна"), ("large", "Large", "Велика"))),
+                ("time", self.tr("Clock", "Годинник"), (("24h-date", "24h with date", "24 год із датою"), ("24h", "24h", "24 год"),
+                                                       ("12h-date", "12h with date", "12 год із датою"), ("12h", "12h", "12 год")))):
+            row = len(self.edit_widgets)
+            choice = Gtk.ComboBoxText()
+            for token, en, uk in indexes:
+                choice.append(token, self.tr(en, uk))
+            choice.set_active_id(self.edit_next[key])
+            choice.get_accessible().set_name(title)
+            choice.connect("changed", lambda w, field=key: self.edit_value(field, w.get_active_id()))
+            self.edit_options.attach(label(title, xalign=0), 0, row, 1, 1)
+            self.edit_options.attach(choice, 1, row, 1, 1)
+            self.edit_widgets[key] = choice
+        self.edit_all = Gtk.CheckButton(label=self.tr("Apply to all displays", "Застосувати до всіх екранів"))
+        column.add(self.edit_all)
+        module_title = mark(label(self.tr("Panel modules", "Модулі панелі"), xalign=0), "ml-heading")
+        column.add(module_title)
+        self.edit_list = Gtk.ListStore(str, str, str, str)
+        self.edit_tree = Gtk.TreeView(model=self.edit_list, reorderable=True)
+        self.edit_tree.append_column(Gtk.TreeViewColumn(self.tr("Module", "Модуль"), Gtk.CellRendererText(), text=1))
+        choices = Gtk.ListStore(str, str)
+        for zone, names in SIDE_NAMES.items():
+            choices.append((zone, self.tr(*names)))
+        choices.append(("hidden", self.tr("Hidden", "Приховано")))
+        which = Gtk.CellRendererCombo(editable=True, has_entry=False, model=choices, text_column=1)
+        which.connect("changed", self.edit_zone, choices)
+        self.edit_tree.append_column(Gtk.TreeViewColumn(self.tr("Position", "Позиція"), which, text=3))
+        column.add(self.edit_tree)
+        order = Gtk.Box(spacing=6)
+        order.add(button(self.tr("Move earlier", "Перемістити раніше"), lambda: self.reorder_edit(-1), "go-up-symbolic", show_label=True))
+        order.add(button(self.tr("Move later", "Перемістити пізніше"), lambda: self.reorder_edit(1), "go-down-symbolic", show_label=True))
+        column.add(order)
+        self.load_edit_rows()
+        self.edit_list.connect("rows-reordered", lambda *_: self.edit_from_rows())
+        return self.edit_widgets["height"]
+
+    def load_edit_rows(self):
+        self.edit_list.clear()
+        used = set()
+        for zone in ZONES:
+            for name in self.edit_next[zone]:
+                self.edit_list.append((name, self.tr(*MOD_NAMES[name]), zone, self.tr(*SIDE_NAMES[zone])))
+                used.add(name)
+        for name in MODULES:
+            if name not in used:
+                self.edit_list.append((name, self.tr(*MOD_NAMES[name]), "hidden", self.tr("Hidden", "Приховано")))
+
+    def edit_zone(self, _renderer, path, selected, choices):
+        row = self.edit_list[path]
+        row[2], row[3] = choices[selected]
+        self.edit_from_rows()
+
+    def edit_from_rows(self):
+        for zone in ZONES:
+            self.edit_next[zone] = [row[0] for row in self.edit_list if row[2] == zone]
+        self.set_profile(self.edit_next)
+
+    def reorder_edit(self, direction):
+        _, row = self.edit_tree.get_selection().get_selected()
+        if row is None:
+            return
+        old = self.edit_list.get_path(row).get_indices()[0]
+        new = old + direction
+        if 0 <= new < len(self.edit_list):
+            self.edit_list.swap(row, self.edit_list.get_iter((new,)))
+            self.edit_from_rows()
+
+    def edit_value(self, key, value):
+        self.edit_next[key] = value
+        self.set_profile(self.edit_next)
+
+    def apply_editor(self):
+        try:
+            self.edit_saved = deepcopy(self.desktop.profiles.data)
+            self.desktop.profiles.set_panel(self.identity, self.edit_next, self.edit_all.get_active())
+            for bar in self.desktop.bars.values():
+                bar.set_profile(self.desktop.profiles.panel(bar.identity))
+            self.edit_original = deepcopy(self.profile)
+            self.edit_message.set_text(self.tr("Panel settings saved", "Налаштування панелі збережено"))
+        except UI_ERRORS as error:
+            self.edit_message.set_text(str(error))
+
+    def undo_editor(self):
+        try:
+            self.desktop.profiles.write(**dict(panel_defaults=self.edit_saved.get("panel_defaults", {}),
+                                               panels=self.edit_saved.get("panels", {})))
+        except UI_ERRORS as error:
+            self.edit_message.set_text(str(error))
+            return
+        for bar in self.desktop.bars.values():
+            bar.set_profile(self.desktop.profiles.panel(bar.identity))
+        self.edit_original = deepcopy(self.profile)
+        self.edit_next = deepcopy(self.profile)
+        self.reset_controls()
+
+    def reset_editor(self):
+        self.edit_next = deepcopy(DEFAULT_PANEL)
+        self.reset_controls()
+
+    def reset_controls(self):
+        next_profile = deepcopy(self.edit_next)
+        for key, widget in self.edit_widgets.items():
+            if isinstance(widget, Gtk.SpinButton):
+                widget.set_value(next_profile[key])
+            else:
+                widget.set_active_id(next_profile[key])
+        self.edit_next = next_profile
+        self.load_edit_rows()
+        self.set_profile(self.edit_next)
+
+    def save_layout(self):
+        try:
+            self.desktop.profiles.save_layout(self.desktop.outputs, self.desktop.profiles.keys(self.desktop.outputs))
+            self.edit_message.set_text(self.tr("Display layout saved", "Розміщення моніторів збережено"))
+        except UI_ERRORS as error:
+            self.edit_message.set_text(str(error))
+
+    def bindings(self):
+        self.popup_body.set_size_request(min(780, self.output["rect"]["width"] - 24), 540)
+        self.heading(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"))
+        import_source = Gtk.Box(spacing=8)
+        path = Path.home() / ".config"
+        source_checks = {}
+        for dialect in ("i3", "sway"):
+            source = path / dialect / "config"
+            check = Gtk.CheckButton(label=dialect, active=source.exists())
+            check.set_tooltip_text(str(source))
+            import_source.add(check)
+            source_checks[dialect] = (check, source)
+        preview = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.NONE)
+        report = Gtk.TextView(monospace=True, editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        preview.get_accessible().set_name(self.tr("Mainline keybindings profile", "Профіль клавіш Mainline"))
+        report.get_accessible().set_name(self.tr("Import diagnostics", "Діагностика імпорту"))
+        notebook = Gtk.Notebook()
+        for view, title in ((preview, self.tr("Profile", "Профіль")), (report, self.tr("Diagnostics", "Діагностика"))):
+            scrolled = Gtk.ScrolledWindow()
+            scrolled.add(view)
+            notebook.append_page(scrolled, label(title))
+        message = label(wrap=True, xalign=0, max_width_chars=72)
+        try:
+            preview.get_buffer().set_text(profile_path().read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+
+        def display_report(imported):
+            descriptions = {
+                "conflict": self.tr("This definition wins over", "Ця прив’язка має пріоритет над"),
+                "exec_on_activation": self.tr("Command runs on shortcut activation", "Команда виконується при натисканні клавіш"),
+                "autostart_ignored": self.tr("Autostart skipped", "Автозапуск пропущено"),
+                "non_binding_ignored": self.tr("Other config directive skipped", "Іншу директиву пропущено"),
+                "dynamic_include": self.tr("Dynamic include skipped", "Динамічний include пропущено"),
+                "include_missing": self.tr("Include did not resolve", "Не знайдено файл include"),
+                "source_unreadable": self.tr("Cannot read source", "Не вдалося прочитати джерело"),
+                "unsupported": self.tr("Unsupported binding", "Непідтримувана прив’язка"),
+            }
+            lines = [f"{item.display()}  {descriptions[item.code]} {item.detail}" for item in imported.diagnostics]
+            report.get_buffer().set_text("\n".join(lines))
+            message.set_text(self.tr(f"{len(imported.final)} shortcuts in preview", f"Скорочень у перегляді: {len(imported.final)}"))
+
+        def import_profiles():
+            sources = [(dialect, source) for dialect, (check, source) in source_checks.items() if check.get_active()]
+            if not sources:
+                message.set_text(self.tr("Choose an i3 or Sway configuration", "Виберіть конфігурацію i3 або Sway"))
+                return
+            imported = Importer().import_files(sources)
+            preview.get_buffer().set_text(imported.render())
+            display_report(imported)
+
+        confirm = button(self.tr("Apply profile", "Застосувати профіль"), lambda: apply_profile())
+
+        def apply_profile():
+            import tempfile
+            base = os.environ.get("MAINLINE_SHELL_DESKTOP_CONFIG")
+            target = os.environ.get("MAINLINE_SHELL_DESKTOP_RUNTIME")
+            if not base or not target or not self.desktop.sway:
+                message.set_text(self.tr("This compositor can preview the profile. Applying it is unavailable in this session.",
+                                         "У цьому сеансі доступний перегляд профілю. Застосування поки недоступне."))
+                return
+            editor = preview.get_buffer()
+            text = editor.get_text(*editor.get_bounds(), False)
+            # Edited text passes through the same parser as both import sources.
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target, suffix=".conf") as candidate:
+                candidate.write(text)
+                candidate.flush()
+                imported = Importer().import_files((("sway", Path(candidate.name)),))
+            display_report(imported)
+            if any(item.code not in ("exec_on_activation", "conflict") for item in imported.diagnostics):
+                notice = self.tr("Review unsupported configuration lines before applying", "Перевірте непідтримувані рядки перед застосуванням")
+                message.set_text(notice)
+                return
+            confirm.set_sensitive(False)
+            future = self.desktop.pool.submit(apply_config, self.desktop.sway, Path(base), Path(target), imported.render())
+
+            def finish():
+                if self.popup_kind == "bindings":
+                    confirm.set_sensitive(True)
+                    try:
+                        future.result()
+                        message.set_text(self.tr("Shortcuts applied", "Клавіатурні скорочення застосовано"))
+                    except UI_ERRORS as error:
+                        report.get_buffer().set_text(str(error))
+                        notebook.set_current_page(1)
+                        message.set_text(self.tr("Sway rejected the profile", "Sway відхилив профіль"))
+                return GLib.SOURCE_REMOVE
+
+            future.add_done_callback(lambda _: GLib.idle_add(finish))
+
+        import_button = button(self.tr("Import preview", "Попередній перегляд імпорту"), import_profiles)
+        import_source.add(import_button)
+        import_source.pack_end(confirm, False, False, 0)
+        self.popup_body.pack_start(import_source, False, False, 0)
+        self.popup_body.pack_start(notebook, True, True, 0)
+        self.popup_body.pack_start(message, False, False, 0)
+        self.popup_focus = import_button
+
+
+def main():
+    if os.environ.get("MAINLINE_SHELL_DESKTOP") != "1":
+        sys.exit("Start desktop panels from a Mainline Shell desktop session")
+    desktop = Desktop()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, Gtk.main_quit)
+    try:
+        Gtk.main()
+    finally:
+        desktop.close()
+
+
+if __name__ == "__main__":
+    main()

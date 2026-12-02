@@ -1,0 +1,194 @@
+/* SPDX-License-Identifier: MIT */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <json-c/json.h>
+#include <wayland-client.h>
+
+#include "mainline-desktop-v1.client.h"
+
+struct client {
+	struct mainline_desktop_v1 *desktop;
+	struct json_object *outputs, *windows;
+	bool done, success, watching;
+};
+
+#define STRING(object, key, value) json_object_object_add(object, key, json_object_new_string(value))
+#define INTEGER(object, key, value) json_object_object_add(object, key, json_object_new_int64(value))
+#define BOOLEAN(object, key, value) json_object_object_add(object, key, json_object_new_boolean(value))
+
+static struct json_object *rectangle(int32_t x, int32_t y, int32_t width, int32_t height) {
+	struct json_object *object = json_object_new_object();
+	INTEGER(object, "x", x);
+	INTEGER(object, "y", y);
+	INTEGER(object, "width", width);
+	INTEGER(object, "height", height);
+	return object;
+}
+
+static void output_event(void *data, struct mainline_desktop_v1 *desktop, const char *name,
+		const char *make, const char *model, const char *serial, int32_t x, int32_t y,
+		int32_t width, int32_t height, int32_t mode_w, int32_t mode_h, int32_t refresh,
+		wl_fixed_t scale, uint32_t transform, uint32_t active, uint32_t focused) {
+	struct client *client = data;
+	static const char *transforms[] = {"normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"};
+	struct json_object *output = json_object_new_object();
+	STRING(output, "name", name);
+	STRING(output, "make", make);
+	STRING(output, "model", model);
+	STRING(output, "serial", serial);
+	STRING(output, "transform", transform < 8 ? transforms[transform] : "normal");
+	BOOLEAN(output, "active", active);
+	BOOLEAN(output, "focused", focused);
+	json_object_object_add(output, "scale", json_object_new_double(wl_fixed_to_double(scale)));
+	json_object_object_add(output, "rect", rectangle(x, y, width, height));
+	struct json_object *mode = json_object_new_object();
+	INTEGER(mode, "width", mode_w);
+	INTEGER(mode, "height", mode_h);
+	INTEGER(mode, "refresh", refresh);
+	json_object_object_add(output, "current_mode", mode);
+	json_object_array_add(client->outputs, output);
+}
+
+static void window_event(void *data, struct mainline_desktop_v1 *desktop, uint32_t id, int32_t pid,
+		const char *title, const char *app_id, const char *output_name, uint32_t state,
+		int32_t x, int32_t y, int32_t width, int32_t height) {
+	struct client *client = data;
+	struct json_object *window = json_object_new_object();
+	INTEGER(window, "id", id);
+	INTEGER(window, "pid", pid);
+	STRING(window, "title", title);
+	STRING(window, "app", app_id);
+	STRING(window, "output", output_name);
+	BOOLEAN(window, "focused", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_FOCUSED);
+	BOOLEAN(window, "maximized", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_MAXIMIZED);
+	BOOLEAN(window, "fullscreen", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_FULLSCREEN);
+	BOOLEAN(window, "hidden", state & MAINLINE_DESKTOP_V1_WINDOW_STATE_MINIMIZED);
+	json_object_object_add(window, "rect", rectangle(x, y, width, height));
+	json_object_array_add(client->windows, window);
+}
+
+static void done_event(void *data, struct mainline_desktop_v1 *desktop) {
+	struct client *client = data;
+	client->done = true;
+}
+
+static void changed_event(void *data, struct mainline_desktop_v1 *desktop) {
+	struct client *client = data;
+	if (client->watching) {
+		puts("{\"change\":\"desktop\"}");
+		fflush(stdout);
+	}
+}
+
+static void result_event(void *data, struct mainline_desktop_v1 *desktop, uint32_t success) {
+	struct client *client = data;
+	client->done = true;
+	client->success = success;
+}
+
+static void shortcut_event(void *data, struct mainline_desktop_v1 *desktop,
+		const char *output, const char *action) {
+	struct client *client = data;
+	if (client->watching) {
+		struct json_object *message = json_object_new_object();
+		STRING(message, "action", action);
+		STRING(message, "output", output);
+		puts(json_object_to_json_string_ext(message, JSON_C_TO_STRING_PLAIN));
+		fflush(stdout);
+		json_object_put(message);
+	}
+}
+
+static const struct mainline_desktop_v1_listener desktop_listener = {
+	.output = output_event, .window = window_event, .done = done_event,
+	.changed = changed_event, .result = result_event, .shortcut = shortcut_event,
+};
+
+static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version) {
+	struct client *client = data;
+	if (strcmp(interface, mainline_desktop_v1_interface.name) == 0) {
+		client->desktop = wl_registry_bind(registry, name, &mainline_desktop_v1_interface, 1);
+		mainline_desktop_v1_add_listener(client->desktop, &desktop_listener, client);
+	}
+}
+
+static void registry_remove(void *data, struct wl_registry *registry, uint32_t name) {
+}
+
+static const struct wl_registry_listener registry_listener = {registry_global, registry_remove};
+
+static int window_action(const char *action) {
+	static const char *const names[] = {"focus", "close", "minimize", "maximize", "move", "fullscreen"};
+	for (int n = 0; n < (int)(sizeof(names) / sizeof(*names)); n++) {
+		if (strcmp(action, names[n]) == 0) {
+			return n;
+		}
+	}
+	return -1;
+}
+
+int main(int argc, char **argv) {
+	if (argc < 2) {
+		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT]\n", argv[0]);
+		return 2;
+	}
+	struct client client = {0};
+	struct wl_display *display = wl_display_connect(NULL);
+	if (!display) {
+		perror("Wayland display");
+		return 1;
+	}
+	struct wl_registry *registry = wl_display_get_registry(display);
+	wl_registry_add_listener(registry, &registry_listener, &client);
+	int status = 1;
+	if (wl_display_roundtrip(display) < 0 || !client.desktop) {
+		fprintf(stderr, "This display has no Mainline desktop protocol\n");
+		goto finish;
+	}
+
+	if (strcmp(argv[1], "state") == 0 && argc == 2) {
+		struct json_object *state = json_object_new_object();
+		client.outputs = json_object_new_array();
+		client.windows = json_object_new_array();
+		json_object_object_add(state, "outputs", client.outputs);
+		json_object_object_add(state, "windows", client.windows);
+		mainline_desktop_v1_get_state(client.desktop);
+		if (wl_display_roundtrip(display) >= 0 && client.done) {
+			puts(json_object_to_json_string_ext(state, JSON_C_TO_STRING_PLAIN));
+			status = 0;
+		}
+		json_object_put(state);
+	} else if (strcmp(argv[1], "watch") == 0 && argc == 2) {
+		client.watching = true;
+		while (wl_display_dispatch(display) >= 0) {
+		}
+		status = 0;
+	} else if (strcmp(argv[1], "focus-output") == 0 && argc == 3) {
+		mainline_desktop_v1_focus_output(client.desktop, argv[2]);
+		status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;
+	} else if (strcmp(argv[1], "window") == 0 && (argc == 4 || argc == 5)) {
+		char *end;
+		unsigned long id = strtoul(argv[2], &end, 10);
+		int action = window_action(argv[3]);
+		if (*end || !id || id > UINT32_MAX || action < 0) {
+			status = 2;
+		} else {
+			mainline_desktop_v1_manage_window(client.desktop, (uint32_t)id, (uint32_t)action, argc == 5 ? argv[4] : "");
+			status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;
+		}
+	} else {
+		status = 2;
+	}
+
+finish:
+	if (client.desktop) {
+		mainline_desktop_v1_destroy(client.desktop);
+	}
+	wl_registry_destroy(registry);
+	wl_display_disconnect(display);
+	return status;
+}
