@@ -97,11 +97,12 @@ def exercise(stage, control, result):
         wait_for(lambda: sensor_reads(axis, .3), "read-only IIO acquisition", session)
 
         typed = work / "typed"
-        reader = ("import os,sys,tty; print('External client running', flush=True); "
+        reader = ("import os,sys,tty; print(sys.argv[2], flush=True); "
                   "tty.setraw(0); f=open(sys.argv[1],'wb',buffering=0); "
                   "exec('while True: f.write(os.read(0,1))')")
         foot = stack.enter_context(process(["foot", "-a", "org.mainline.MobileFixture", "-T", "Mobile fixture",
-                                             "python3", "-c", reader, typed], env, result / "foot.log"))
+                                             "python3", "-c", reader, typed, "External client running"],
+                                            env, result / "foot.log"))
         wait_for(typed.exists, "external PTY", session)
         window = wait_for(lambda: next(iter(windows()), None), "external toplevel", session)
         assert window["app"] == "org.mainline.MobileFixture" and window["maximized"], window
@@ -149,9 +150,9 @@ def exercise(stage, control, result):
         resume()
 
         action(b"keyboard-toggle")
-        def keyboard_visible():
-            screenshot("keyboard")
-            with Image.open(result / "keyboard.png") as image:
+        def keyboard_visible(name="keyboard"):
+            screenshot(name)
+            with Image.open(result / f"{name}.png") as image:
                 # The known dark terminal remains behind the light keyboard.
                 x, y = image.width // 4, round(image.height * .76)
                 return min(image.getpixel((x, y))[:3]) > 120
@@ -161,6 +162,26 @@ def exercise(stage, control, result):
         data = wait_for(lambda: typed.read_bytes(), "phone OSK key in external PTY", session)
         assert data.isalpha(), data
         action(b"keyboard-toggle")
+        wait_for(lambda: not keyboard_visible("keyboard-hidden"), "system keyboard hidden", session)
+
+        alternate_typed = work / "alternate-typed"
+        alternate = stack.enter_context(process(
+            ["foot", "-a", "org.mainline.MobileAlternate", "-T", "Mobile alternate",
+             "python3", "-c", reader, alternate_typed, "Alternate client running"],
+            env, result / "alternate-foot.log"))
+        wait_for(alternate_typed.exists, "alternate PTY", session)
+        wait_for(lambda: screenshot("alternate-foreground", "Alternate client running"),
+                 "new window above the fullscreen client", session)
+        assert [w["app"] for w in windows() if w["focused"]] == ["org.mainline.MobileAlternate"]
+        action(b"keyboard-toggle")
+        wait_for(lambda: keyboard_visible("alternate-keyboard"), "alternate keyboard", session)
+        click(45, 493)
+        alternate_key = wait_for(lambda: alternate_typed.read_bytes(), "OSK input in alternate PTY", session)
+        assert alternate_key.isalpha() and typed.read_bytes() == data
+        resume()
+        alternate.terminate()
+        alternate.wait(timeout=4)
+        wait_for(lambda: len(windows()) == 1, "alternate window closed", session)
 
         os.kill(first_renderer, signal.SIGTERM)
         replacement = wait_for(lambda: renderer() if renderer() not in (first_renderer, None) else None,
@@ -175,7 +196,7 @@ def exercise(stage, control, result):
         return {"geometry": [width, height], "scale": head["scale"], "output": head["name"],
                 "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
                 "pages": [name for _, name, _ in pages], "external_swipe": True, "external_osk": data.decode(),
-                "fullscreen_and_window_id_preserved": True,
+                "fullscreen_and_window_id_preserved": True, "alternate_visible_and_typed": alternate_key.decode(),
                 "iio": {"visible": "reads", "covered": "paused", "returned": "reads"}}
 
 
