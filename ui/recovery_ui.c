@@ -673,6 +673,7 @@ typedef struct {
 #ifdef MAINLINE_SHELL
 /* Display/session adapters live outside the recovery startup path. */
 static bool desktop_mode;
+static bool desktop_mobile_session;
 static const char *desktop_window_page;
 static bool desktop_caption_maximized, desktop_files_wide, desktop_files_preview_room, desktop_files_grid;
 static bool desktop_native_cursor;
@@ -748,6 +749,8 @@ static const char*wayland_window_app_id(int index);
 static bool wayland_window_activate(int index);
 static bool wayland_window_close(int index);
 static bool wayland_has_window_management(void);
+static bool wayland_mobile_keyboard_available(void);
+static bool wayland_mobile_keyboard_toggle(void);
 static uint32_t wayland_window_id(int index);
 static bool wayland_window_activate_id(uint32_t id);
 static bool wayland_window_close_id(uint32_t id);

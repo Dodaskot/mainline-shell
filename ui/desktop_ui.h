@@ -308,6 +308,9 @@ static void desktop_tick(App*a){
     if(a->now-desktop_state.save_at>500){desktop_state.save_at=a->now;desktop_prefs_save(a);}
     int tasks=wayland_window_count();if(tasks!=desktop_state.task_count){desktop_state.task_count=tasks;if(desktop_state.view==2||desktop_state.view==0){cancel_pointer(a);a->button_count=0;a->dirty=true;}}
 }
+static bool desktop_system_keyboard_available(void){
+    return desktop_state.system_keyboard&&(!desktop_mobile_session||wayland_mobile_keyboard_available());
+}
 static bool desktop_wait_child(pid_t pid,unsigned milliseconds_limit){
     uint64_t deadline=milliseconds()+milliseconds_limit;
     for(;;){int status;pid_t done=waitpid(pid,&status,WNOHANG);
@@ -647,9 +650,9 @@ static bool desktop_action(App*a,int id){
         qs_settle(a,(float)qs_compact_height(a));return true;
     }
     if(id==D_PANEL_KEYBOARD){
-        if(desktop_state.system_keyboard && desktop_spawn(a,"keyboard-toggle",NULL,NULL,NULL)){
-            const char *profile=getenv("MAINLINE_SHELL_SESSION_PROFILE");
-            if(profile&&!strcmp(profile,"mobile")&&wayland_window_count()>0)desktop_state.hide_after=true;
+        if(!desktop_system_keyboard_available())return true;
+        if(desktop_mobile_session?wayland_mobile_keyboard_toggle():
+           desktop_spawn(a,"keyboard-toggle",NULL,NULL,NULL)){
             qs_close(a);
         }
         return true;

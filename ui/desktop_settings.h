@@ -167,7 +167,7 @@ static void desktop_tools(App *a){
         }else{
             const DesktopSetting *item=shown[n];
             bool enabled=item->id==D_ROTATION?desktop_can_rotate():item->id==D_LOCK?desktop_state.locker:
-                         item->id==D_PANEL_KEYBOARD?desktop_state.system_keyboard:true;
+                         item->id==D_PANEL_KEYBOARD?desktop_system_keyboard_available():true;
             bool chosen=(item->id>=A_NAV_MODE&&item->id<A_NAV_MODE+3&&a->nav_mode==(unsigned)(item->id-A_NAV_MODE))||
                         (item->id==D_ROTATION&&enabled&&desktop_rotation_enabled());
             const char *detail=searching?settings_groups[item->group].label:item->hint;

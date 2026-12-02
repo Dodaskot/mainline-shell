@@ -43,7 +43,7 @@ static void panel_slider(App *a, int y, const char *name, int glyph, unsigned in
 
 static int desktop_panel_height(const App *a) {
     if (desktop_panel_notices) return 1030;
-    bool quick=notices.ready||controls.rotation_available||desktop_state.system_keyboard;
+    bool quick=notices.ready||controls.rotation_available||desktop_system_keyboard_available();
     return 690+(quick?90:0)+(a->media.playing?116:0);
 }
 
@@ -65,7 +65,7 @@ static void panel_controls(App *a, int y) {
     const struct { const char *label; int action; bool available, active; } quick[]={
         {"Do not disturb",NOTICE_DND,notices.ready,notices.dnd},
         {"Rotation",D_ROTATION,controls.rotation_available,controls.rotation_enabled},
-        {"Keyboard",D_PANEL_KEYBOARD,desktop_state.system_keyboard,false},
+        {"Keyboard",D_PANEL_KEYBOARD,desktop_system_keyboard_available(),false},
     };
     int buttons=0;
     for(unsigned n=0;n<sizeof(quick)/sizeof(*quick);++n)buttons+=quick[n].available;

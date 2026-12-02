@@ -76,6 +76,7 @@ class HandleTouch:
 class Navigation:
     def __init__(self, shell_pid, *, direct=False):
         self.direct = direct
+        self.external_app = False
         self.keyboard = Keyboard(visibility_changed=self.update_bars, direct=direct)
         self.shell_pid = shell_pid
         self.shell_fd = os.pidfd_open(shell_pid)
@@ -103,7 +104,14 @@ class Navigation:
     def control_event(self, _fd, _condition):
         message = self.control.recv(64)
         if message == b"keyboard-toggle":
-            self.keyboard.set_visible(not self.keyboard.shown)
+            self.set_keyboard_visible(not self.keyboard.shown)
+        elif message == b"keyboard-hide":
+            self.set_keyboard_visible(False)
+        elif message == b"external-app-available":
+            self.external_app = True
+        elif message == b"external-app-unavailable":
+            self.external_app = False
+            self.set_keyboard_visible(False)
         elif message == b"logout":
             try:
                 signal.pidfd_send_signal(self.supervisor_fd, signal.SIGTERM)
@@ -131,6 +139,10 @@ class Navigation:
             # Sway delivers the focus event before this request. The page named
             # by the tick takes precedence over the workspace's Home default.
             subprocess.run(["swaymsg", "-q", "-t", "send_tick", f"mainline-{page}"], check=False)
+
+    def set_keyboard_visible(self, visible):
+        if not visible or not self.direct or self.external_app:
+            self.keyboard.set_visible(visible)
 
     def preferences(self):
         language = (os.environ.get("LANGUAGE") or locale.getlocale()[0] or "").split(":")[0]
@@ -256,7 +268,7 @@ class Navigation:
 
     def swipe(self, x, y):
         if abs(x) >= 24 and abs(x) > abs(y):
-            self.keyboard.set_visible(x > 0)
+            self.set_keyboard_visible(x > 0)
             return True
         if y <= -16 and -y > abs(x):
             self.go_page("launcher")

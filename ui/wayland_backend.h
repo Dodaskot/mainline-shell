@@ -85,7 +85,7 @@ typedef struct {
     uint64_t repeat_at;
     double pointer_x,pointer_y,axis;
     bool configured,ready,closed,pointer_inside,pointer_pressed,overlay;
-    bool mobile,mobile_apps,mobile_activated;
+    bool mobile,mobile_apps,mobile_activated,mobile_keyboard_target;
     unsigned submitted,released,callbacks;
     char pid_path[PATH_LEN];
     int pid_fd;
@@ -134,6 +134,21 @@ static bool wayland_window_close_id(uint32_t id){
     return false;
 }
 static bool wayland_has_window_management(void){return shell_wl.toplevel_manager!=NULL;}
+static bool shell_wl_mobile_control(const char *action){
+    const char *path=getenv("MAINLINE_SHELL_MOBILE_CONTROL");
+    struct sockaddr_un address={.sun_family=AF_UNIX};
+    if(!path||path[0]!='/'||strlen(path)>=sizeof(address.sun_path))return false;
+    copy(address.sun_path,sizeof(address.sun_path),path);
+    int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC|SOCK_NONBLOCK,0);
+    if(fd<0)return false;
+    bool sent=false;
+    if(connect(fd,(struct sockaddr *)&address,sizeof(address))==0){
+        size_t length=strlen(action);
+        sent=send(fd,action,length,MSG_NOSIGNAL)==(ssize_t)length;
+    }
+    close(fd);
+    return sent;
+}
 static void shell_wl_layer_keyboard(bool overlay){
     if(!shell_wl.layer_surface)return;
     unsigned mode=overlay?ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE:
@@ -146,9 +161,23 @@ static void shell_wl_set_overlay(bool overlay){
     w->overlay=overlay;
     zwlr_layer_surface_v1_set_layer(w->layer_surface,overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
                                    ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
+    if(w->mobile){
+        /* A shell page has its own navigation and keyboard. Fill the output
+         * while the external keyboard releases its reserved area. */
+        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,overlay?-1:0);
+        if(overlay)(void)shell_wl_mobile_control("keyboard-hide");
+    }
     shell_wl_layer_keyboard(overlay);wl_surface_commit(w->surface);wl_display_flush(w->display);
 }
 static void wayland_home_hide(void){shell_wl_set_overlay(false);}
+static bool wayland_mobile_keyboard_available(void){
+    return shell_wl.mobile&&shell_wl_visible_apps();
+}
+static bool wayland_mobile_keyboard_toggle(void){
+    if(!wayland_mobile_keyboard_available()||!shell_wl_mobile_control("keyboard-toggle"))return false;
+    wayland_home_hide();
+    return true;
+}
 static bool wayland_window_activate(int index){
     ShellWlWindow*w=shell_wl_window(index);if(!w||!shell_wl.seat)return false;
     wayland_home_hide();
@@ -867,7 +896,7 @@ static bool shell_wl_open(App*a,bool layer){
     ShellWayland*w=&shell_wl;w->app=a;w->width=540;w->height=1200;w->scale=1;w->repeat_rate=25;w->repeat_delay=500;w->touch_id=-1;w->pid_fd=-1;
     const char*profile=getenv("MAINLINE_SHELL_PROFILE");shell_profile.enabled=profile&&!strcmp(profile,"1");
     const char*session=getenv("MAINLINE_SHELL_SESSION_PROFILE"),*direct=getenv("MAINLINE_SHELL_DIRECT");
-    w->mobile=layer&&session&&!strcmp(session,"mobile")&&direct&&!strcmp(direct,"1");
+    w->mobile=desktop_mobile_session=layer&&session&&!strcmp(session,"mobile")&&direct&&!strcmp(direct,"1");
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
     unsigned page=desktop_window_index(desktop_window_page);
     w->window_light.eligible=!layer&&page;
@@ -892,7 +921,7 @@ static bool shell_wl_open(App*a,bool layer){
         zwlr_layer_surface_v1_add_listener(w->layer_surface,&shell_wl_layer_listener,w);
         zwlr_layer_surface_v1_set_anchor(w->layer_surface,ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP|ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT|ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
         zwlr_layer_surface_v1_set_size(w->layer_surface,0,0);
-        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,0);shell_wl_layer_keyboard(w->overlay);
+        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,w->overlay?-1:0);shell_wl_layer_keyboard(w->overlay);
     }else{
         if(layer)fprintf(stderr,"mainline-shell: layer-shell unavailable; using an xdg-shell preview window\n");
         if(!w->wm)return false;
@@ -1091,6 +1120,10 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(smoke_frames&&a->now-began>20000u){fprintf(stderr,"mainline-shell: smoke timeout, submitted=%u callbacks=%u\n",w->submitted,w->callbacks);rc=1;break;}
         if(w->mobile){
             bool apps=shell_wl_visible_apps();
+            if(apps!=w->mobile_keyboard_target&&
+               shell_wl_mobile_control(apps?"external-app-available":"external-app-unavailable")){
+                w->mobile_keyboard_target=apps;
+            }
             if(w->mobile_activated&&apps)wayland_home_hide();
             if(w->mobile_apps&&!apps&&!w->overlay){
                 shell_wl_set_overlay(true);
