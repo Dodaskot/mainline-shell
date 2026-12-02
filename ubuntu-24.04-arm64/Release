@@ -1,0 +1,14 @@
+Date: Wed, 02 Dec 2026 13:52:16 +0000
+Origin: Mainline Shell
+MD5Sum:
+ c9c876b9ec96481ce046efbcddd6227c             1963 Packages
+ cfc69be2117e29688a84a42c2302a128             1108 Packages.gz
+SHA1:
+ 97a2248b9d7c89ca98aab348474f1441fb7bb756             1963 Packages
+ 51cd5b2ff7eb4feb4ccd38f56b2d49e9f675737a             1108 Packages.gz
+SHA256:
+ 08f2fc057049ee37a27192ccbec0a31f2b8a4ff40abcb5ccf6738ef411d30e83             1963 Packages
+ 8cfaded85c4266456a0a61edc2285f35867b97d7d1473aeaff428dafa94c56f6             1108 Packages.gz
+SHA512:
+ db3dd675779e99401f3dfb4871eadc70f62f659daad77f94a102dea3fa58d7731b2c4a7bfaedafe4e6859b79e13f339450fd4525a519c373b39d31688f70d4c4             1963 Packages
+ 776dccb8eba6679b46353dfb066fa77dfc46a5165b463e9595d40f068f830ae9c1a10bec9b0212853e34137138dc6be39976e11ef1ec8a50674e335051acf3e3             1108 Packages.gz

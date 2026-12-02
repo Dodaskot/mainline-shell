@@ -1,0 +1,32 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Date: Wed, 02 Dec 2026 13:52:15 +0000
+Origin: Mainline Shell
+MD5Sum:
+ 3a6e473796d9e8a6e813e338fce03ad1             2965 Packages
+ 3986fda3b4188d9e2a15f40286944722             1562 Packages.gz
+SHA1:
+ f004bafba6f0df3c3c3337337315c2cb2009b4e8             2965 Packages
+ 5f1fe832758fe1d3aa11533d4623991249bc6a7a             1562 Packages.gz
+SHA256:
+ 173f383b555048232e05621b232f1ece56d71527b0957626b32afcaf005ac6e5             2965 Packages
+ 6628f66bc8430dd053d0147ef9c05c3523ed7f02c94d6c13bee60b2e02eee1c1             1562 Packages.gz
+SHA512:
+ ab625f6fb74646efbd6f51c1d044b34d2b9d7154ff49b05caccb41fab15b24c2d3cf311482a0a4049da626fa184a5e8cd947c6b1b3cfe0b36aff3cd425f3881b             2965 Packages
+ ab4a829c700fb199c74fdc8af2e54317dd162f11d95d66fd7f363aa8f33317b97f5c83fb9c4834bbde562e7c3a736b31b4ecb5bc67186efb2ba2ee43336ae4df             1562 Packages.gz
+
+-----BEGIN PGP SIGNATURE-----
+
+iQGzBAEBCgAdFiEEr4+onG7ySizFUea+tSf795dxkkYFAmsQIo8ACgkQtSf795dx
+kkYuaQwAhvNb+c9l+JqLAQPYK4Z4VkhT1g1lgCW+us5wnIUuMFHG0xYA8JHGOCm7
+JpQQ3jiHedsjyYRag/qPIDcHjwGTYJjTyI4jl4Cg5oR++jXyunzXm6xjhAH150eG
+OfSC3jTZ8h4R3JGOHBiYoeKylotViSuCXojlTVDt12oENRILRlbmQegqYUfuOFQH
+pkwON06iMEfU1hFVWI2NG8XOXiIjLazKtvSZyU6p0jStZm6KsloBunoFaJjXnbIa
+ubMpNGHP+pUtatXOsi26dfA+97uXPwrJ8853qxKdUR03fwAtXtdmg2pwfzsk8LXn
+ePwyxHSD3dV+rlDfYjizYlrXubOGbWIVBEg2IDSsq2iIkZVngmGyLyAqlQ6mYpxV
+FD/aOb+oNsfqRcJC6mDiqe1wzqhXkP7BZFiW5tFLJW36eZ+Wq4uXCnogl6+1atRl
+Po0IWW4JB7BoxB1bBQWF37niL2+zgMzHihavrmEHefE3k5wTWG7hijrdnMlQCV0D
+ynzHlDR8
+=xb/r
+-----END PGP SIGNATURE-----
