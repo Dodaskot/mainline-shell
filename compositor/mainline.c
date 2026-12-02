@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/backend/wayland.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_cursor.h>
@@ -105,6 +106,7 @@ struct mainline_server {
 	enum mainline_cursor_mode cursor_mode;
 	struct mainline_toplevel *grabbed_toplevel;
 	double grab_x, grab_y;
+	double pointer_origin_x, pointer_origin_y;
 	struct wlr_box grab_geobox;
 	uint32_t resize_edges;
 
@@ -120,6 +122,7 @@ struct mainline_server {
 	struct wl_listener new_output;
 	pid_t shell_pid;
 	pid_t locker_pid;
+	int shell_status;
 	bool mobile, power_button_lock;
 	bool trace_input;
 };
@@ -732,6 +735,16 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 
 	double sx, sy;
 	struct wlr_seat *seat = server->seat;
+	/* Wayland keeps the recipient of a press until the last button is released.
+	 * In particular, a drag can start on a panel and end over a window. */
+	if (seat->pointer_state.button_count && !wlr_seat_pointer_has_grab(seat)) {
+		if (seat->pointer_state.focused_surface) {
+			wlr_seat_pointer_notify_motion(seat, time,
+				server->cursor->x - server->pointer_origin_x,
+				server->cursor->y - server->pointer_origin_y);
+		}
+		return;
+	}
 	struct wlr_surface *surface = NULL;
 	struct mainline_toplevel *toplevel = desktop_toplevel_at(server,
 			server->cursor->x, server->cursor->y, &surface, &sx, &sy);
@@ -775,8 +788,14 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
+	struct wlr_seat_pointer_state *pointer = &server->seat->pointer_state;
+	bool was_held = pointer->button_count > 0;
+	if (!was_held && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		server->pointer_origin_x = server->cursor->x - pointer->sx;
+		server->pointer_origin_y = server->cursor->y - pointer->sy;
+	}
 	if (server->trace_input) {
-		struct wlr_surface *focused = server->seat->pointer_state.focused_surface;
+		struct wlr_surface *focused = pointer->focused_surface;
 		struct wlr_layer_surface_v1 *layer = focused ? wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(focused)) : NULL;
 		wlr_log(WLR_INFO, "pointer %.1f, %.1f %s on %s", server->cursor->x, server->cursor->y,
 			event->state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released",
@@ -786,6 +805,9 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	wlr_seat_pointer_notify_button(server->seat,
 			event->time_msec, event->button, event->state);
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (pointer->button_count) {
+			return;
+		}
 		if (server->grabbed_toplevel) {
 			struct wlr_output *under = wlr_output_layout_output_at(server->output_layout, server->cursor->x, server->cursor->y);
 			struct mainline_output *output = find_output(server, under);
@@ -794,7 +816,8 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 			}
 		}
 		reset_cursor_mode(server);
-	} else {
+		process_cursor_motion(server, event->time_msec);
+	} else if (!was_held) {
 		struct wlr_output *under = wlr_output_layout_output_at(server->output_layout, server->cursor->x, server->cursor->y);
 		struct mainline_output *target = find_output(server, under);
 		if (target && target != server->active_output) {
@@ -1246,6 +1269,17 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	if (mode != NULL) {
 		wlr_output_state_set_mode(&state, mode);
 	}
+	/* The Android preview runs inside a size-constrained parent Wayland window. */
+	const char *parent_size = getenv("MAINLINE_SHELL_MOBILE_PARENT_SIZE");
+	if (server->mobile && parent_size && wlr_output_is_wl(wlr_output)) {
+		int width, height;
+		char trailing;
+		if (sscanf(parent_size, "%5dx%5d%c", &width, &height, &trailing) == 2 &&
+			width > 0 && width <= 8192 && height > 0 && height <= 8192 &&
+			width * height <= 16 * 1024 * 1024) {
+			wlr_output_state_set_custom_mode(&state, width, height, 0);
+		}
+	}
 
 	bool enabled = wlr_output_commit_state(wlr_output, &state);
 	wlr_output_state_finish(&state);
@@ -1673,9 +1707,11 @@ static int child_exit(int sig, void *data) {
 	(void)sig;
 	struct mainline_server *server = data;
 	pid_t exited;
-	while ((exited = waitpid(-1, NULL, WNOHANG)) > 0) {
+	int status;
+	while ((exited = waitpid(-1, &status, WNOHANG)) > 0) {
 		if (exited == server->shell_pid) {
 			server->shell_pid = 0;
+			server->shell_status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 			wl_display_terminate(server->wl_display);
 		} else if (exited == server->locker_pid) {
 			server->locker_pid = 0;
@@ -1939,5 +1975,5 @@ int main(int argc, char *argv[]) {
 	wlr_allocator_destroy(server.allocator);
 	wlr_renderer_destroy(server.renderer);
 	wl_display_destroy(server.wl_display);
-	return 0;
+	return server.shell_status;
 }
