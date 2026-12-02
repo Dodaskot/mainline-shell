@@ -11145,7 +11145,11 @@ static bool nav_gesture(App*a,bool down,int x,int y,uint64_t now){
     if(a->gesture){
         if(down){
             int distance=a->gesture==GESTURE_BACK?abs(x-a->gesture_x0):a->gesture_y0-y;bool ready=distance>=(a->gesture==GESTURE_BACK?NAV_BACK_DISTANCE:NAV_HOME_DISTANCE);
-            if(a->gesture==GESTURE_BACK&&a->screen==WEB_BROWSER){
+            bool directional_back=a->screen==WEB_BROWSER;
+#ifdef MAINLINE_SHELL
+            directional_back=directional_back||desktop_mobile_session;
+#endif
+            if(a->gesture==GESTURE_BACK&&directional_back){
                 int inward=a->gesture_x0<CW/2?x-a->gesture_x0:a->gesture_x0-x;
                 ready=ready&&inward>abs(y-a->gesture_y0);
             }
