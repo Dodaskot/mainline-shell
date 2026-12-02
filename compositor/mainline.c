@@ -223,6 +223,16 @@ static void set_input_capabilities(struct mainline_server *server) {
 	wlr_seat_set_capabilities(server->seat, caps);
 }
 
+static void focus_keyboard(struct wlr_seat *seat, struct wlr_surface *surface) {
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+	/* Save the focused surface even on a touch-only seat. wlroots sends its
+	 * enter event when the client acquires a keyboard after the OSK starts. */
+	wlr_seat_keyboard_notify_enter(seat, surface,
+		keyboard ? keyboard->keycodes : NULL,
+		keyboard ? keyboard->num_keycodes : 0,
+		keyboard ? &keyboard->modifiers : NULL);
+}
+
 static void focus_toplevel(struct mainline_toplevel *toplevel) {
 
 	if (toplevel == NULL) {
@@ -250,7 +260,6 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 	}
 	server->focused = toplevel;
 	server->active_output = toplevel->output;
-	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
 
 	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
 	wl_list_remove(&toplevel->link);
@@ -261,10 +270,7 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 		wlr_foreign_toplevel_handle_v1_set_activated(toplevel->foreign, true);
 	}
 
-	if (keyboard != NULL) {
-		wlr_seat_keyboard_notify_enter(seat, surface,
-			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
-	}
+	focus_keyboard(seat, surface);
 	desktop_changed(server);
 }
 
@@ -986,12 +992,7 @@ static void focus_layer(struct mainline_layer *layer) {
 	if (!layer || layer->server->locked) {
 		return;
 	}
-	struct wlr_seat *seat = layer->server->seat;
-	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
-	if (keyboard != NULL) {
-		wlr_seat_keyboard_notify_enter(seat, layer->surface->surface,
-			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
-	}
+	focus_keyboard(layer->server->seat, layer->surface->surface);
 }
 
 static void layer_commit(struct wl_listener *listener, void *data) {

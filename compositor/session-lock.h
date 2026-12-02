@@ -20,10 +20,7 @@ static void focus_lock_surface(struct mainline_server *server, struct wlr_surfac
 	if (!server->locked || !surface || !wlr_session_lock_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(surface))) {
 		return;
 	}
-	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
-	if (keyboard) {
-		wlr_seat_keyboard_notify_enter(server->seat, surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
-	}
+	focus_keyboard(server->seat, surface);
 }
 
 static void arrange_lock_surface(struct mainline_lock_surface *surface, const struct wlr_box *area) {
