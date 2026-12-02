@@ -46,6 +46,18 @@ READABLE = (('text', 'bg', 4.5), ('text', 'panel', 4.5), ('text', 'panel2', 4.5)
 HEADER = struct.Struct('<8s' + 'I' + 'I' * (len(COLORS) + 12 + 2 + 16) + 'III' + 'II' + 'IIII' + '24s48s80s')
 
 
+def read_interface_colors(path):
+    with path.open('rb') as theme:
+        header = theme.read(HEADER.size)
+    if len(header) != HEADER.size:
+        return None
+    signature, flags, *fields = HEADER.unpack(header)
+    if signature != MAGIC or not flags & FLAG_UI:
+        return None
+    colors = fields[:len(COLORS)]
+    return dict(zip(COLORS, colors)) if all(value <= 0xffffff for value in colors) else None
+
+
 class ThemeError(Exception):
     def __init__(self, code, message):
         super().__init__(message)

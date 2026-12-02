@@ -34,7 +34,21 @@ PATHS = {
 
 
 def palette(settings):
-    return PALETTES.get(settings.get("theme"), PALETTES["graphite"])
+    theme = settings.get("theme")
+    if isinstance(theme, str):
+        if theme in PALETTES:
+            return PALETTES[theme]
+        if 3 <= len(theme) <= 23 and all(char in "abcdefghijklmnopqrstuvwxyz0123456789-" for char in theme):
+            from display_settings import settings_dir
+            from theme_store import codec
+            try:
+                colors = codec.read_interface_colors(settings_dir() / "themes" / f"{theme}.theme")
+            except OSError:
+                colors = None
+            if colors:
+                names = ("text", "muted", "accent", "panel2", "panel", "edge", "bg")
+                return tuple(f"#{colors[key]:06x}" for key in names)
+    return PALETTES["graphite"]
 
 
 def style(settings):
