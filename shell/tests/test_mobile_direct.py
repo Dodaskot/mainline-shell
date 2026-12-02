@@ -74,12 +74,12 @@ def exercise(stage, control, result):
                 sender.connect(str(endpoint))
                 sender.send(data)
 
-        def screenshot(name, text=None):
+        def screenshot(name, text=None, *, segmentation=3):
             path = result / (name + ".png")
             subprocess.run(["grim", path], env=env, check=True, timeout=3)
             if text is None:
                 return True
-            actual = subprocess.check_output(["tesseract", path, "stdout"],
+            actual = subprocess.check_output(["tesseract", path, "stdout", "--psm", str(segmentation)],
                                              env=dict(env, OMP_THREAD_LIMIT="1"),
                                              stderr=subprocess.DEVNULL, text=True, timeout=10)
             return text in actual
@@ -160,8 +160,24 @@ def exercise(stage, control, result):
         click(45, 493)
         data = wait_for(lambda: typed.read_bytes(), "phone OSK key in external PTY", session)
         assert data.isalpha(), data
+        click(width // 4, height - 40)
+        wait_for(lambda: screenshot("keyboard-uk-selected", "UK", segmentation=11),
+                 "Ukrainian keyboard drawn", session)
+        click(15, height - 135)
+        ukrainian = data + "й".encode()
+        wait_for(lambda: typed.read_bytes() == ukrainian, "Ukrainian key after selecting UK", session)
         action(b"keyboard-toggle")
         wait_for(lambda: not keyboard_visible("keyboard-hidden"), "system keyboard hidden", session)
+        action(b"keyboard-toggle")
+        wait_for(lambda: keyboard_visible("keyboard-reopened-uk"), "keyboard reopened in the same window", session)
+        click(15, height - 135)
+        layout_persisted = ukrainian + "й".encode()
+        wait_for(lambda: typed.read_bytes() == layout_persisted, "Ukrainian key after reopening", session)
+        click(width // 4, height - 40)
+        wait_for(lambda: screenshot("keyboard-en-selected", "EN", segmentation=11),
+                 "English keyboard drawn", session)
+        action(b"keyboard-toggle")
+        wait_for(lambda: not keyboard_visible("keyboard-closed-in-en"), "system keyboard hidden in EN", session)
 
         alternate_typed = work / "alternate-typed"
         alternate = stack.enter_context(process(
@@ -177,7 +193,7 @@ def exercise(stage, control, result):
         click(45, 493)
         alternate_key = wait_for(lambda: alternate_typed.read_bytes(), "OSK input in alternate PTY", session)
         assert alternate_key.isalpha(), alternate_key
-        assert typed.read_bytes() == data, (data, typed.read_bytes())
+        assert typed.read_bytes() == layout_persisted, (layout_persisted, typed.read_bytes())
         resume()
         alternate.terminate()
         alternate.wait(timeout=4)
@@ -196,7 +212,7 @@ def exercise(stage, control, result):
         return {"geometry": [width, height], "scale": head["scale"], "output": head["name"],
                 "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
                 "pages": [name for _, name, _ in pages], "external_swipe": True, "external_osk": data.decode(),
-                "fullscreen_and_window_id_preserved": True, "alternate_visible_and_typed": alternate_key.decode(),
+                "fullscreen_and_window_id_preserved": True, "keyboard_layout_persisted": True, "alternate_visible_and_typed": alternate_key.decode(),
                 "iio": {"visible": "reads", "covered": "paused", "returned": "reads"}}
 
 
