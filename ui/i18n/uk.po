@@ -2314,7 +2314,7 @@ msgid "Each ZIP's own script decides what is written. They can reach only these 
 msgstr "Що записати, вирішує власний скрипт кожного ZIP. Вони дістають лише до цих розділів:"
 
 msgid "Edit current theme"
-msgstr ""
+msgstr "Редагувати поточну тему"
 
 msgid "Edit text"
 msgstr "Редагування тексту"
@@ -9195,3 +9195,6 @@ msgstr "Продовжити роботу з файлами"
 
 msgid "This name is already in use. Choose another name."
 msgstr "Ця назва вже використовується. Виберіть іншу назву."
+
+msgid "Undo"
+msgstr "Скасувати зміну"

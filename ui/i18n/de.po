@@ -2314,7 +2314,7 @@ msgid "Each ZIP's own script decides what is written. They can reach only these 
 msgstr "Was geschrieben wird, entscheidet das eigene Skript jedes ZIPs. Sie erreichen nur diese Partitionen:"
 
 msgid "Edit current theme"
-msgstr ""
+msgstr "Aktuelles Design bearbeiten"
 
 msgid "Edit text"
 msgstr "Text bearbeiten"
@@ -5317,7 +5317,7 @@ msgid "Refresh USB status"
 msgstr "USB-Status aktualisieren"
 
 msgid "Refresh volumes"
-msgstr "Volumes aktualisieren"
+msgstr "Datenträger aktualisieren"
 
 msgid "Region"
 msgstr "Region"
@@ -9072,3 +9072,27 @@ msgstr "Benachrichtigungen"
 
 msgid "This name is already in use. Choose another name."
 msgstr "Dieser Name wird bereits verwendet. Wählen Sie einen anderen Namen."
+
+msgid "Search settings"
+msgstr "Einstellungen suchen"
+
+msgid "Connections"
+msgstr "Verbindungen"
+
+msgid "Screen"
+msgstr "Bildschirm"
+
+msgid "Appearance"
+msgstr "Darstellung"
+
+msgid "Input and navigation"
+msgstr "Eingabe und Navigation"
+
+msgid "System and session"
+msgstr "System und Sitzung"
+
+msgid "Wallpaper"
+msgstr "Hintergrundbild"
+
+msgid "Undo"
+msgstr "Rückgängig"

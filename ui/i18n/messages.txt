@@ -3064,3 +3064,4 @@ Create folder
 Enter a folder name without a slash
 Folder name
 Resume Files
+Undo

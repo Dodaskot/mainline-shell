@@ -2314,7 +2314,7 @@ msgid "Each ZIP's own script decides what is written. They can reach only these 
 msgstr "El script de cada ZIP decide qué se escribe. Solo alcanzan estas particiones:"
 
 msgid "Edit current theme"
-msgstr ""
+msgstr "Editar tema actual"
 
 msgid "Edit text"
 msgstr "Editar texto"
@@ -9072,3 +9072,27 @@ msgstr "Notificaciones"
 
 msgid "This name is already in use. Choose another name."
 msgstr "Este nombre ya está en uso. Elige otro nombre."
+
+msgid "Search settings"
+msgstr "Buscar en ajustes"
+
+msgid "Connections"
+msgstr "Conexiones"
+
+msgid "Screen"
+msgstr "Pantalla"
+
+msgid "Appearance"
+msgstr "Apariencia"
+
+msgid "Input and navigation"
+msgstr "Entrada y navegación"
+
+msgid "System and session"
+msgstr "Sistema y sesión"
+
+msgid "Wallpaper"
+msgstr "Fondo de pantalla"
+
+msgid "Undo"
+msgstr "Deshacer"
