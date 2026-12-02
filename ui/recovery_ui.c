@@ -175,7 +175,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     ICON_BLUETOOTH=9800,ICON_GEAR,ICON_SUN,ICON_SPEAKER,ICON_MUTE,ICON_PLAY,ICON_PAUSE,ICON_PREV,ICON_NEXT,ICON_MUSIC,ICON_VIDEO,ICON_HEADPHONES,ICON_KEYBOARD_BT,ICON_MOUSE,ICON_EARBUDS,ICON_SPEAKER_BOX,ICON_SHUFFLE,ICON_REPEAT,ICON_EXPAND,ICON_CLOSE,ICON_QUEUE,ICON_PHONE_BT,ICON_PHONE,ICON_FLASH,ICON_CHEVRON,ICON_BACK,ICON_TUNE,ICON_LANGUAGE,ICON_VIBRATE,ICON_DISPLAY,ICON_CLOCK,ICON_LOCK,ICON_THEME,ICON_USB,ICON_KEYBOARD,ICON_ERASE,ICON_TRASH,ICON_NAV,ICON_WIFI,ICON_BROWSER,ICON_TORCH,ICON_OVERVIEW,ICON_CHECK,ICON_CPU,ICON_RAM,ICON_THERMO,ICON_LEAF,ICON_SHIELD,ICON_INFO,ICON_ANDROID,ICON_IMAGE,ICON_ROTATE,ICON_ZOOM,
     /* a theme may draw these as icons of their own (aero_ui.h); drawn otherwise as the icon each stands in for */
     ICON_INSTALL_LINUX,ICON_INSTALL_ANDROID,ICON_LINUX_SYSTEM,ICON_DIAGNOSTICS,ICON_EFFECTS,ICON_TERM_COLORS,ICON_ANIMATION,ICON_INSTALL,
-    ICON_APP_PLAYER,
+    ICON_APP_PLAYER,ICON_HOME,ICON_WINDOWS,ICON_TERMINAL,ICON_SEARCH,
     /* Explorer's drives (Windows 7's look, 2026-11-29): a disk, the system's, a memory card, a removable one, a locked one,
        one that cannot be read */
     ICON_DRIVE,ICON_DRIVE_SYSTEM,ICON_DRIVE_SD,ICON_DRIVE_USB,ICON_DRIVE_LOCKED,ICON_DRIVE_ERROR,
@@ -222,7 +222,7 @@ enum JobKind { J_NONE,J_INVENTORY,J_LIST,J_BACKUP_PLAN,J_RESTORE_PLAN,J_BACKUP,J
     J_WIFI_STATUS,J_WIFI_SCAN,J_WIFI_CONNECT,J_WIFI_DISCONNECT,J_WIFI_FORGET,J_WIFI_SSID,J_WIFI_PASS,J_CATALOG,J_CATALOG_CHECK,J_PKG_SEARCH,J_PKG_QUERY,J_ID_LIST,J_ID_BACKUP,J_ID_BACKUPS,J_ID_RESTORE,J_ID_DELETE,J_CHARGER,J_IMAGES,J_IMAGES_DOWNLOAD,J_IMAGES_DELETE,J_APLAN_SHOW,J_APLAN_PREPARE,J_APLAN_FORGET,J_WIPE_CACHE,J_WIPE_DALVIK,J_SAMSUNG_INSPECT,J_SAMSUNG_INSTALL,J_ANDROID_RESET,J_STOCK_BOOT,J_SAMSUNG_UNPACK,J_ROOT_LIST,J_ROOT_INSTALL,J_ROOT_PREPARE,J_ZIP_INSPECT,J_ZIP_RUN,J_BACKUP_RENAME,J_BACKUP_DELETE,J_CARD_LIST,J_CARD_APPLY,
     J_COPY_LIST,J_COPY_VERIFY,J_COPY_RESTORE,J_COPY_DELETE,J_ROM_KIND,J_UPDATES_CHECK,J_UPDATES_FETCH,J_FS_DELETE_MANY,J_ARCHIVE_PACK,J_ARCHIVE_UNPACK,J_LD_INSPECT,J_LD_BACKUP,J_LD_RESTORE,
     J_BACKUP_PASSWORD /* a prompt: the password of protected copies */,
-    J_ANDROID_UNLOCK,J_ANDROID_PREPARE,J_ANDROID_CANCEL, J_ROOT_SUPERKEY /* a prompt, not a job: APatch's SuperKey */,J_BACKUP_NAME /* a prompt: the new name of a backup */, J_AD_INSPECT,J_AD_BACKUP,J_AD_VERIFY,J_ANDROID_FORMAT_AUTH,J_ANDROID_FORMAT_CANCEL,J_ANDROID_COMPAT,J_MODULE_LIST,J_MODULE_PREVIEW,J_MODULE_APPLY,J_FS_QUERY,J_FS_DELETE_PREVIEW,J_SYS_STAGE_ANDROID_SCRIPT,J_AD_MEDIA_BACKUP,J_AD_MEDIA_INSPECT,J_AD_MEDIA_RESTORE,J_AD_TWRP_REVIEW,J_AD_MODEL_BACKUP,J_THEME_EDIT,J_THEME_NAME,J_AD_APP_INSPECT,J_AD_APP_RESTORE,J_AD_APP_LIST,J_AD_FIRST_BOOT_CHECK,J_AD_FIRST_BOOT,J_AUTOMOUNT,J_MODULE_INSTALL_PREVIEW,J_MODULE_INSTALL,J_APK_PREVIEW,J_APK_QUEUE,J_APK_FETCH_PREVIEW,J_APK_FETCH,J_FS_TRASH_RESTORE };
+    J_ANDROID_UNLOCK,J_ANDROID_PREPARE,J_ANDROID_CANCEL, J_ROOT_SUPERKEY /* a prompt, not a job: APatch's SuperKey */,J_BACKUP_NAME /* a prompt: the new name of a backup */, J_AD_INSPECT,J_AD_BACKUP,J_AD_VERIFY,J_ANDROID_FORMAT_AUTH,J_ANDROID_FORMAT_CANCEL,J_ANDROID_COMPAT,J_MODULE_LIST,J_MODULE_PREVIEW,J_MODULE_APPLY,J_FS_QUERY,J_FS_DELETE_PREVIEW,J_SYS_STAGE_ANDROID_SCRIPT,J_AD_MEDIA_BACKUP,J_AD_MEDIA_INSPECT,J_AD_MEDIA_RESTORE,J_AD_TWRP_REVIEW,J_AD_MODEL_BACKUP,J_THEME_EDIT,J_THEME_NAME,J_AD_APP_INSPECT,J_AD_APP_RESTORE,J_AD_APP_LIST,J_AD_FIRST_BOOT_CHECK,J_AD_FIRST_BOOT,J_AUTOMOUNT,J_MODULE_INSTALL_PREVIEW,J_MODULE_INSTALL,J_APK_PREVIEW,J_APK_QUEUE,J_APK_FETCH_PREVIEW,J_APK_FETCH,J_FS_TRASH_RESTORE,J_FS_TRANSFER };
 enum ScrollSurface { SCROLL_NONE,SCROLL_FOLDER,SCROLL_VOLUMES,SCROLL_TEXT,SCROLL_PROMPT,SCROLL_TERMINAL,SCROLL_SYSTEMS,SCROLL_TOOLS,SCROLL_INSTALL_REVIEW,SCROLL_INSTALL_PENDING,SCROLL_PAGE,SCROLL_HOME };
 enum DisplayCommand { DC_NONE,DC_STATUS,DC_BRIGHTNESS,DC_BLANK,DC_WAKE,DC_TOGGLE };
 enum AndroidStartupStage { AS_IDLE,AS_INVENTORY,AS_AUTHENTICATING,AS_MOUNTED_INVENTORY,AS_SUSPENDING,AS_FINAL_INVENTORY };
@@ -298,6 +298,12 @@ typedef struct {
     char mode[16],sha256[80],entry_token[256],uid[24],gid[24],text_file[PATH_LEN],purpose[24],authorization[80];
     bool create,save_as;
     unsigned int offset;
+#ifdef MAINLINE_SHELL
+    bool folder_change;
+    BrowserFilters filters;
+    char query[257];
+    int64_t folder_scroll;
+#endif
 } FileRequest;
 enum { A_FS_SAVE_AS=52545 };
 typedef struct {
@@ -404,6 +410,7 @@ typedef struct {
     ThemeFileHeader editor;uint8_t*editor_pixels;uint8_t*editor_pictures;size_t editor_pictures_size;  /* PICTURES: the theme's own, kept as they are */
     int editor_role,editor_drag,editor_page;bool editor_shape,editor_confirm_contrast;
     char editor_warning[160];float editor_hue,editor_sat,editor_value;char editor_file[PATH_LEN];
+    char previous_desktop_theme[32];
     enum Screen theme_pick,theme_return;uint8_t*theme_image;char theme_remove_code[24];int theme_armed;uint64_t theme_armed_until;
     SysRow sys_rows[SYS_ROWS],sys_summary[SYS_SUMMARY];uint64_t sys_live_at;char sys_titles[SYS_SECTIONS][40],sys_name[48],sys_model[24],sys_codename[24],sys_version[24];const char*sysinfo_root;
     unsigned int sys_row_count,sys_summary_count,sys_section_count;bool sys_tried;
@@ -490,7 +497,7 @@ typedef struct {
     bool repositories_refresh;  /* a quiet read of the volumes after start: only the backup destinations change */  /* the volume kept in the settings (-1: none), set again once after start */
     char backup_new_name[72];bool backup_relist; /* Rename and delete of a finished backup (2026-11-11). */
     int64_t tools_content; /* The height of Settings as last drawn. */
-    int64_t home_scroll,home_content; /* the home page scrolls when its groups do not fit (2026-11-28) */
+    int64_t home_scroll,home_content,app_list_scroll; /* the home page scrolls when its groups do not fit (2026-11-28) */
     /* Where saved images are (2026-11-11): userdata, or a card when Android holds userdata. */
     char store_volume[32],store_token[72],store_label[64],store_reason[200];
     uint64_t sideload_checked; /* The last look for a file sideloaded over adb. */
@@ -608,6 +615,7 @@ typedef struct {
     /* Recovery Wi-Fi (wifi_ui.h); the password stays in memory only while it is joined. */
     char wifi_helper[PATH_LEN],wifi_ssid[132],wifi_ssid_hex[72],wifi_address[48],wifi_password[130],wifi_error[256];
     char wifi_edit_ssid[132],wifi_edit_hex[72],wifi_edit_password[130],wifi_password_file[PATH_LEN];
+    unsigned wifi_signal_percent;
     bool wifi_known,wifi_available,wifi_on,wifi_connected,wifi_edit_fixed,wifi_edit_saved,browser_ready;char wifi_state_path[PATH_LEN];uint64_t wifi_state_at,wifi_state_stamp;unsigned int wifi_page,wifi_count;bool wifi_from_home,theme_from_home;
     WifiNet wifi_nets[WIFI_MAX];
     /* Installer (installer_ui.h): the catalog, and a new system from it or from a file. */
@@ -667,8 +675,14 @@ static bool desktop_mode;
 enum { DESKTOP_GLASS_SAMPLE_Y=296, DESKTOP_GLASS_ROW_STEP=120,
        DESKTOP_GLASS_SPLIT_Y=DESKTOP_GLASS_SAMPLE_Y+148+100+2*DESKTOP_GLASS_ROW_STEP };
 static bool accessible_protected(const App *a);
-enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUSPEND, D_TRASH_RESTORE, D_SYSTEM_BROWSER, D_LOGOUT, D_SWITCH_USER };
-static void desktop_rotation_button(App*a);
+enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUSPEND, D_TRASH_RESTORE, D_SYSTEM_BROWSER, D_LOGOUT, D_SWITCH_USER, D_PANEL_CONTROLS, D_PANEL_NOTICES, D_PANEL_KEYBOARD, D_THEME_UNDO };
+enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SORT,
+       D_FILE_MENU_CLOSE, D_FILE_PROPERTIES, D_FILE_OPEN, D_FILE_SELECT, D_FILE_ALL,
+       D_FILE_COPY, D_FILE_MOVE, D_FILE_PASTE, D_FILE_VOLUMES, D_OPEN_FILES, D_RESUME_FILES,
+       D_FILE_SORT_ITEM=53520, D_FILE_CONTEXT=53600 };
+enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_GROUP=53710 };
+static bool desktop_can_rotate(void);
+static bool desktop_rotation_enabled(void);
 static void desktop_rotation_switch(App*a);
 static void desktop_suspend(App*a);
 static void desktop_power_render(App *a);
@@ -694,6 +708,14 @@ static void desktop_stop_child(pid_t pid);
 static void desktop_media_control(App *a,int action);
 static void desktop_home(App*a);
 static void desktop_tools(App*a);
+static bool desktop_settings_keyboard(const App *a);
+static void desktop_file_browser(App *a);
+static void desktop_file_path_prompt(App *a);
+static bool desktop_file_folder(App *a, const char *path);
+static void desktop_file_list_ready(App *a);
+static int desktop_file_open_inventory(App *a);
+static int desktop_file_transfer_done(App *a,const Json *doc);
+static void desktop_file_discard_clipboard(void);
 static bool desktop_action(App*a,int action);
 static bool desktop_radio_action(App*,int);
 static bool desktop_wifi_request(App*,int);
@@ -824,9 +846,33 @@ static void render_ad_media(App*a);static void render_ad_media_restore(App*a);st
 static bool systems_action(App*a,int id);static bool systems_mount_screen(int screen_);static void catalog_choose(App*a,const CatalogImage*c);
 static bool start_systems_job(App*a,int kind);
 static int complete_systems_job(App*a,const Json*j,int kind,bool ok);
-static Rect tools_viewport(const App*a){int room=shell_bottom(a)-230;return(Rect){28,230,664,room<1254?room:1254};}
+static Rect tools_viewport(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode){
+        int bottom=desktop_settings_keyboard(a)?820:shell_bottom(a);
+        return (Rect){28,296,664,bottom-296};
+    }
+#endif
+    int room=shell_bottom(a)-230;
+    return (Rect){28,230,664,room<1254?room:1254};
+}
 #define HOME_TOP 206
-static Rect home_viewport(const App*a){return(Rect){0,HOME_TOP,CW,shell_bottom(a)-HOME_TOP};}
+#ifdef MAINLINE_SHELL
+static bool desktop_apps_visible(const App *a);
+static Rect desktop_apps_viewport(const App *a);
+#endif
+static Rect home_viewport(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&desktop_apps_visible(a))return desktop_apps_viewport(a);
+#endif
+    return(Rect){0,HOME_TOP,CW,shell_bottom(a)-HOME_TOP};
+}
+static int64_t home_scroll_position(const App *a) {
+#ifdef MAINLINE_SHELL
+    if (desktop_mode && desktop_apps_visible(a)) return a->app_list_scroll;
+#endif
+    return a->home_scroll;
+}
 static int64_t home_max_scroll(const App*a){int64_t most=a->home_content-home_viewport(a).h;return most>0?most:0;}
 /* USB files keeps its main button in place under the list, so its list ends higher. */
 /* The Android review keeps its hold button under the list (2026-11-10), and the image page two buttons. */
@@ -863,7 +909,15 @@ static int64_t tools_max_scroll(const App*a){
 }
 static void page_scroll_to(App*a,int64_t value){a->page_scroll=(int64_t)scroll_clamp((double)value,(double)page_max_scroll(a));a->focus=-1;a->button_count=0;a->dirty=true;}
 static void tools_scroll_to(App*a,int64_t value){a->tools_scroll=(int64_t)scroll_clamp((double)value,(double)tools_max_scroll(a));a->focus=-1;a->button_count=0;a->dirty=true;}
-static void home_scroll_to(App*a,int64_t value){a->home_scroll=(int64_t)scroll_clamp((double)value,(double)home_max_scroll(a));a->focus=-1;a->button_count=0;a->dirty=true;}
+static void home_scroll_to(App*a,int64_t value){
+    int64_t offset=(int64_t)scroll_clamp((double)value,(double)home_max_scroll(a));
+#ifdef MAINLINE_SHELL
+    if (desktop_mode && desktop_apps_visible(a)) a->app_list_scroll=offset;
+    else
+#endif
+    a->home_scroll=offset;
+    a->focus=-1;a->button_count=0;a->dirty=true;
+}
 static bool install_job(int kind){return kind>=J_INSTALL_STATUS&&kind<=J_INSTALL_EXECUTE;}
 static bool wifi_job(int kind){return kind>=J_WIFI_STATUS&&kind<=J_WIFI_FORGET;}
 /* These only read state. The page stays usable while they run: a tap waits for the
@@ -4107,6 +4161,10 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case ICON_INFO:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,21,24,33);ICON_PATH(24,14,24,15);break;
     case ICON_ANDROID:icon_arc(a,x,y,size,c,24,24,14,180,360);ICON_PATH(10,24,38,24);ICON_PATH(17,13,13,7);ICON_PATH(31,13,35,7);
         ICON_PATH(19,18,19,19);ICON_PATH(29,18,29,19);ICON_PATH(12,29,36,29,36,38,32,42,16,42,12,38,12,29);break;
+    case ICON_HOME:ICON_PATH(5,23,24,7,43,23);ICON_PATH(10,21,10,42,38,42,38,21);break;
+    case ICON_WINDOWS:ICON_PATH(15,9,43,9,43,30,37,30);ICON_PATH(6,17,36,17,36,40,6,40,6,17);break;
+    case ICON_TERMINAL:ICON_PATH(5,9,43,9,43,39,5,39,5,9);ICON_PATH(12,18,19,24,12,30);ICON_PATH(23,29,34,29);break;
+    case ICON_SEARCH:icon_ring(a,x,y,size,c,20,20,12);ICON_PATH(29,29,41,41);break;
     case ICON_OVERVIEW:ICON_PATH(8,8,21,8,21,21,8,21,8,8);ICON_PATH(27,8,40,8,40,21,27,21,27,8);ICON_PATH(8,27,21,27,21,40,8,40,8,27);ICON_PATH(27,27,40,27,40,40,27,40,27,27);break;
     case ICON_PHONE_BT:ICON_PATH(14,5,34,5,34,43,14,43,14,5);ICON_PATH(21,37,27,37);break;
     case ICON_WIFI:for(int r=8;r<=26;r+=9)icon_arc(a,x,y,size,c,24,40,r,225,315);ICON_PATH(24,40,24,40);break;
@@ -4296,63 +4354,48 @@ static int battery_status(App*a,int right){
     else if(low){x-=18;vector_line(a,x+6,33,x+6,47,4,RED);vector_circle(a,x+6,55,3,3,RED);}
     return x;
 }
-/* Wi-Fi beside the battery shows the signal of the connected network. */
-static int wifi_status(App*a,int right){
-    if(!a->wifi_connected)return right;
-    unsigned int bars=0;for(unsigned int n=0;n<a->wifi_count;n++)if(a->wifi_nets[n].connected)bars=a->wifi_nets[n].bars;
-    if(!bars)bars=3;
-    int x=right-48,y=22,size=38;uint32_t c=TEXT;
+/* Status indicators share the right edge, as in Recovery beta73. */
+static int wifi_status(App *a, int right) {
+    if (!a->wifi_connected) return right;
+    int x = right - 48, y = 22, size = 38;
+    uint32_t c = TEXT;
     ICON_PATH(24,40,24,40);
-    for(int k=0;k<3;k++)icon_arc(a,x,y,size,(unsigned int)k+2<=bars?TEXT:PANEL2,24,40,8+9*k,225,315);
-    return x-4;
+    for (unsigned k = 0; k < 3; ++k) {
+        unsigned threshold = 10 + k * 30;
+        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;
+        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);
+    }
+    return x - 4;
 }
-/* Bluetooth in the status bar, left of the camera's notch (2026-11-22, the owner: whether it is on, off or
-   connected should show). Off: the sign struck through and dim; on: the sign; connected: the sign in the
-   accent colour between two dots. Nothing while the service has not said (or the phone has no Bluetooth). */
-static void bt_status(App*a,int brand_right){
-    /* Before the service has started (it starts when Bluetooth or the player is first wanted), the radio is
-       off indeed: the struck sign shows that too (2026-11-22, on the phone). A phone without it: nothing. */
-    if(a->bt.known&&!a->bt.available)return;
-    bool powered=a->bt.known&&a->bt.powered;
-    bool connected=false;for(unsigned int n=0;powered&&n<a->bt.count;n++)if(a->bt.devices[n].connected)connected=true;
-    int size=30,x=CW/2-84-size,y=27;
-    if(x<brand_right+22)x=brand_right+22;
-    /* Connected: the sign on an accent pill, which "on" (the bare sign) cannot be taken for (2026-11-22, the
-       owner: the two looked alike). The pill stays left of the notch, so no battery figure here. */
-    if(connected){rounded(a,(Rect){x-10,y-4,size+20,size+8},(size+8)/2,ORANGE);icon(a,ICON_BLUETOOTH,x,y,size,ON_ORANGE);return;}
-    icon(a,ICON_BLUETOOTH,x,y,size,powered?TEXT:MUTED);
-    if(!powered)vector_line(a,x+4,y+4,x+size-4,y+size-4,3,MUTED);
+
+static int bt_status(App *a, int right) {
+    if (!a->bt.known || !a->bt.available) return right;
+    bool connected = false;
+    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)
+        if (a->bt.devices[n].connected) connected = true;
+
+    int size = 30, y = 27, x = right - size;
+    if (connected) {
+        x -= 10;
+        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);
+        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);
+        return x - 18;
+    }
+    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);
+    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);
+    return x - 8;
 }
-/* The status row at the top of every page: the recovery's name, Bluetooth, the clock, the battery, Wi-Fi. */
+
 static bool w7_on(void);
-static void w7_tray(App*a);
 static bool w7_trackbar(App*a,int x0,int x1,int y,int knob,bool enabled,bool down);
-static const char*status_brand_name(void){
-#ifdef MAINLINE_SHELL
-    if(desktop_mode)return "Mainline Shell";
-#endif
-    return "Mainline Recovery";
+
+static void status_row(App *a) {
+    char now[16], date[96];
+    clock_text(a, now, sizeof(now), date, sizeof(date));
+    icon(a, A_OS, 30, 28, 30, ORANGE);
+    text(a, 72, 27, 1, TEXT, now);
+    (void)bt_status(a, wifi_status(a, battery_status(a, CW-32)));
 }
-static void status_brand(App*a,uint32_t color){
-    int t=home_glass_theme();TextFonts old=text_fonts_use((TextFonts){t==2?GLASS_FONT_SMALL_30_STRONG:(t==3?GLASS_FONT_SMALL_30_MEDIUM:-1),-1,t==1?-1:0,0,0,0});
-    text(a,70,32,0,color,status_brand_name());bt_status(a,70+text_width(status_brand_name(),0));text_fonts=old;
-}
-static void status_row(App*a){
-    /* Windows 7's look: the notification area of its taskbar, at the top (2026-11-29, the owner) */
-    if(w7_on()){w7_tray(a);return;}
-    char now[16],date[96];clock_text(a,now,sizeof(now),date,sizeof(date));int clock_w=text_width(now,1);
-    /* Windows 7's glow behind the status row and the titles (aero_glow: only with that look) */
-    aero_glow(a,26,26,44+text_width(status_brand_name(),0)+48,32);aero_glow(a,CW-32-clock_w-190,24,clock_w+190,40);
-    icon(a,A_OS,30,28,30,ORANGE);status_brand(a,MUTED);
-    text(a,CW-32-clock_w,27,1,TEXT,now);
-    int left=wifi_status(a,battery_status(a,CW-32-clock_w-20));
-    bool show_environment_tag=!a->device||a->preview;
-#ifdef MAINLINE_SHELL
-    if(desktop_mode)show_environment_tag=false;
-#endif
-    if(show_environment_tag){const char*mode=a->preview?"PREVIEW":"FILE TEST";int mw=text_width(mode,0)+32,x=left-16-mw;rounded(a,(Rect){x,26,mw,38},19,PANEL2);centered(a,(Rect){x,26,mw,38},0,ORANGE,mode);}
-}
-static bool w7_on(void);
 static int w7_caption_left(const App*a);
 static void w7_window_draw(App*a,int client_top);
 /* The agreed shell (2026-11-29, the owner's mock-ups and his eleven points): the device's status bar at the top, the
@@ -5487,7 +5530,76 @@ static void theme_card(App*a,const Theme*t,const ThemeFile*f,const char*note,int
     if(f)theme_trash(a,570,r.y+105,A_THEME_REMOVE+(int)(f-theme_files),on_chosen_sub(selected,MUTED));
     ui_radio(a,644,r.y+105,selected);register_button(a,r,action,ui_free(a),0);
 }
+#ifdef MAINLINE_SHELL
+/* All four previews describe the same Home layout in the theme's own colors. */
+static void desktop_theme_preview(App *a, Rect box, const Theme *theme) {
+    uint32_t top=theme->bg,bottom=theme->bg;
+    if(theme->backdrop){
+        const uint8_t *head=theme->backdrop+(10*BACKDROP_W+100)*3;
+        const uint8_t *foot=theme->backdrop+(250*BACKDROP_W+40)*3;
+        top=(uint32_t)head[0]<<16|(uint32_t)head[1]<<8|head[2];
+        bottom=(uint32_t)foot[0]<<16|(uint32_t)foot[1]<<8|foot[2];
+    }
+    gradient(a,box,16,top,bottom);
+    int left=box.x+12,y=box.y+13,span=box.w-24;
+    rounded(a,(Rect){left,y,12,12},4,theme->accent);
+    rounded(a,(Rect){left+19,y+3,28,5},3,theme->text);
+    rounded(a,(Rect){left,y+22,span/3,7},3,theme->muted);
+    int cell=(span-8)/2;
+    for(int n=0;n<4;++n){
+        Rect tile={left+(n%2)*(cell+8),y+53+(n/2)*45,cell,38};
+        rounded(a,tile,9,theme->panel);
+        tile_outline(a,tile,9,2,theme->edge,220);
+        rounded(a,(Rect){tile.x+7,tile.y+7,11,11},3,theme->accent);
+        rounded(a,(Rect){tile.x+7,tile.y+24,cell/2,4},2,theme->text);
+    }
+    rounded(a,(Rect){left,y+145,span,19},8,theme->panel);
+    rounded(a,(Rect){left,y+173,span,20},9,theme->panel);
+    for(int n=0;n<4;++n)
+        rounded(a,(Rect){left+span*(2*n+1)/8-4,y+179,8,7},2,n?theme->muted:theme->accent);
+}
+
+static void render_desktop_theme(App *a) {
+    heading(a,"Theme",NULL,true);
+    int y=216-(int)a->page_scroll;
+    a->clip_active=true;a->clip=page_viewport(a);
+    for(unsigned n=0;n<THEME_COUNT;++n){
+        const Theme *theme=&themes[n];
+        Rect card={28+(int)(n%2)*340,y+(int)(n/2)*288,324,268};
+        surface(a,card,24,PANEL,A_THEME_ITEM+(int)n);
+        desktop_theme_preview(a,(Rect){card.x+17,card.y+14,290,216},theme);
+        text(a,card.x+19,card.y+237,0,TEXT,theme->name);
+        if(ui_theme==theme){
+            tile_outline(a,card,24,3,ORANGE,255);
+            icon(a,ICON_CHECK,card.x+270,card.y+232,28,ORANGE);
+        }
+        register_labeled_button(a,card,A_THEME_ITEM+(int)n,ui_free(a),0,theme->name);
+    }
+    y+=584;
+    button(a,(Rect){28,y,320,78},"Undo",D_THEME_UNDO,*a->previous_desktop_theme,false,0);
+    button(a,(Rect){372,y,320,78},"Background from a photo",A_THEME_PHOTO,ui_free(a),false,0);
+    y+=92;
+    button(a,(Rect){28,y,320,78},"Edit current theme",A_THEME_EDIT,ui_free(a),false,0);
+    button(a,(Rect){372,y,320,78},"Add a theme from a file",A_THEME_ADD,ui_free(a),false,0);
+    y+=94;
+    for(unsigned n=0;n<theme_file_count;++n){
+        ThemeFile *file=&theme_files[n];
+        if(!theme_file_ui(file))continue;
+        theme_card(a,&file->theme,file,file->header.note,y,A_THEME_ITEM+THEME_COUNT+(int)n);
+        y+=226;
+    }
+    if(theme_files_hidden){
+        button(a,(Rect){28,y,664,78},"Return removed themes",A_THEME_RESTORE,ui_free(a),false,0);
+        y+=92;
+    }
+    a->page_content=y+a->page_scroll-216;
+    a->clip_active=false;
+}
+#endif
 static void render_theme(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode){render_desktop_theme(a);return;}
+#endif
     static const char*const notes[THEME_COUNT]={"Dark and calm, the classic look","Light glass on a soft gradient","Dark glass with northern lights","Pure black: dark pixels stay off"};
     heading(a,"Theme","Choose how recovery looks.",true);
     a->page_scroll=(int64_t)scroll_clamp((double)a->page_scroll,(double)page_max_scroll(a));int y=236-(int)a->page_scroll;
@@ -5670,12 +5782,6 @@ static void render_animations(App*a){
     }
     text_tile(a,1300,0,MUTED,"A new theme always spreads as a circle, unless animations are off.",2);
 }
-static int clock_index(char c){return c==':'?10:(c>='0'&&c<='9'?c-'0':0);}
-static void clock_draw(App*a,int center,int top,uint32_t color,const char*s){
-    Bounds b=canvas_bounds(a);int width=0,y=nx(top);for(const char*p=s;*p;p++)width+=clock_glyphs[clock_index(*p)].advance;
-    int pen=nx(center)*64-width/2;
-    for(const char*p=s;*p;p++){const Glyph*g=&clock_glyphs[clock_index(*p)];canvas_text_mask(a->pixels,b,((pen+32)>>6)+g->x,y+g->y,g->w,g->h,clock_font_alpha+g->off,color);pen+=g->advance;}
-}
 /* The theme's page colour over the blur keeps the clock readable on any picture. */
 static void lock_frost(App*a){
     if(!a->lock_backdrop)a->lock_backdrop=malloc((size_t)NW*NH*sizeof(uint32_t));
@@ -5685,8 +5791,8 @@ static void lock_frost(App*a){
 /* A phone lock screen: the time over a frosted copy of the page, opened by a swipe. */
 static void render_lockscreen(App*a){
     char now[16],date[96];clock_text(a,now,sizeof(now),date,sizeof(date));int lift=a->lock_drag*3/4;
-    icon(a,A_OS,30,28,30,TEXT);status_brand(a,TEXT);(void)battery_status(a,CW-32);
-    icon(a,ICON_LOCK,CW/2-24,170-lift,48,TEXT);clock_draw(a,CW/2,232-lift,TEXT,now);centered(a,(Rect){28,452-lift,664,56},1,TEXT,date);
+    status_row(a);
+    icon(a,ICON_LOCK,CW/2-24,170-lift,48,TEXT);centered(a,(Rect){28,452-lift,664,56},1,TEXT,date);
     if(a->job.pid&&job_long(a->job.kind)&&a->progress_total){char line[96];snprintf(line,sizeof(line),T("Operation running: %u%%"),(unsigned int)(a->progress_done*100/a->progress_total));centered(a,(Rect){28,516-lift,664,44},0,TEXT,line);}
     int y=1360-lift/3;vector_line(a,CW/2-24,y+24,CW/2,y,5,TEXT);vector_line(a,CW/2,y,CW/2+24,y+24,5,TEXT);centered(a,(Rect){28,y+40,664,44},0,TEXT,"Swipe up to unlock");
 }
@@ -6201,6 +6307,9 @@ static bool editor_writable(App*a){
 }
 static void w7_path_field(App*a,Rect r);static void w7_folder_commands(App*a,int y,bool up,bool volume,bool query,bool filtered,bool refresh);
 static void render_file_browser(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&!files_picking(a)){desktop_file_browser(a);return;}
+#endif
     FileVolume*v=current_volume(a);char sub[256];snprintf(sub,sizeof(sub),"%.150s  /  %s",v?(v->label[0]?v->label:v->id):tr("Volume"),tr(files_writable(a)?"Writable":"Read-only"));
     if(a->fs_filters.sort&&a->fs_filters.sort<4){size_t n=strlen(sub);snprintf(sub+n,sizeof(sub)-n,"  /  %s",tr(browser_sort_short[a->fs_filters.sort]));}
     if(a->fs_select&&!files_picking(a)){char count[64];snprintf(count,sizeof(count),T("%u selected"),sel_total(a));raw_text(true);heading(a,count,sub,true);raw_text(false);}
@@ -6784,12 +6893,21 @@ static void render_theme_name_prompt(App*a){
     button(a,(Rect){304,1370,388,84},"Done",A_FS_PROMPT_NEXT,ui_free(a)&&valid,true,0);
 }
 static void render_file_prompt(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&(a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR)){
+        desktop_file_path_prompt(a);return;
+    }
+#endif
     if(a->fs_prompt_kind==J_FS_QUERY){
         static const char*const types[]={"All types","Files only","Folders only","Links only","Other entries"};
         static const char*const dates[]={"Any date","Last 7 days","Last 30 days"};
         static const char*const orders[]={"Name","Date modified, newest first","Date modified, oldest first","Size, largest first"};
         heading(a,"Search and filters","Results in the current folder.",true);
-        account_field(a,236,"NAME CONTAINS",a->fs_prompt,false,true,0);
+        int field=0;
+#ifdef MAINLINE_SHELL
+        if(desktop_mode)field=A_FS_CARET;
+#endif
+        account_field(a,236,"NAME CONTAINS",a->fs_prompt,false,true,field);
         settings_row(a,390,ICON_TUNE,"File type",types[a->fs_filter_draft.type],A_FS_FILTER_TYPE,true);
         settings_row(a,506,ICON_CLOCK,"Modified",dates[a->fs_filter_draft.date],A_FS_FILTER_DATE,true);
         settings_row(a,622,ICON_TUNE,"Sort by",orders[a->fs_filter_draft.sort],A_FS_FILTER_SORT,true);
@@ -6946,7 +7064,7 @@ static void render_file_confirmation(App*a){
 }
 /* Long work shows one banner. Only work that can stop without damage offers Cancel. */
 static bool job_long(int kind){return !terminal_job(kind)&&!job_quiet(kind)&&kind!=J_NONE&&kind!=J_INVENTORY&&kind!=J_DISPLAY_SET&&kind!=J_USB_BACKUP&&kind!=J_USB_EJECT;}
-static bool job_cancellable(int kind){return kind==J_IMAGES_DOWNLOAD||kind==J_BACKUP||kind==J_VERIFY||kind==J_SYS_IMPORT||kind==J_FS_COPY||kind==J_FS_COPY_TREE||kind==J_FLASH_CHECK||kind==J_FLASH_STAGE||kind==J_BACKUP_PLAN||kind==J_RESTORE_PLAN||kind==J_WIPE_PLAN||kind==J_SYS_IMPORT_PLAN||kind==J_SYS_SWITCH_PLAN||kind==J_INSTALL_BOOT_PLAN||kind==J_INSTALL_STOCK_PLAN||kind==J_INSTALL_RESUME_PLAN;}
+static bool job_cancellable(int kind){return kind==J_IMAGES_DOWNLOAD||kind==J_BACKUP||kind==J_VERIFY||kind==J_SYS_IMPORT||kind==J_FS_COPY||kind==J_FS_COPY_TREE||kind==J_FS_TRANSFER||kind==J_FLASH_CHECK||kind==J_FLASH_STAGE||kind==J_BACKUP_PLAN||kind==J_RESTORE_PLAN||kind==J_WIPE_PLAN||kind==J_SYS_IMPORT_PLAN||kind==J_SYS_SWITCH_PLAN||kind==J_INSTALL_BOOT_PLAN||kind==J_INSTALL_STOCK_PLAN||kind==J_INSTALL_RESUME_PLAN;}
 static void render_job_banner(App*a){
     /* Its page offers Collapse whatever the work is (2026-11-22, the owner): not only long work. */
     if(!a->job.pid||(!job_long(a->job.kind)&&a->screen!=PROGRESS))return;
@@ -7063,6 +7181,9 @@ static bool tab_bar_shown_for_nav(const App*a);
 static bool w7_on(void);
 static void render_nav(App*a){
     if(!nav_open(a))return;
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&a->nav_mode==NAV_BUTTONS&&tab_bar_shown(a))return;
+#endif
     /* Windows 7's look: its taskbar is the navigation (Back, Start, Overview); the edges' gestures stay */
     if(w7_on()&&tab_bar_shown(a))return;
     if(a->nav_mode==NAV_BUTTONS){
@@ -7385,6 +7506,7 @@ static const char*job_name(int kind){
     if(desktop_mode&&kind==J_FS_DELETE_PREVIEW)return "files-preview-trash";
 #endif
     if(kind==J_FS_TRASH_RESTORE)return "files-restore-trash";
+    if(kind==J_FS_TRANSFER)return "files-transfer";
     if(kind==J_FS_DELETE_MANY)return "files-delete-many";
     if(kind==J_FS_DELETE_PREVIEW)return "files-preview-delete";
     if(kind==J_LD_INSPECT)return "linux-data-inspect";
@@ -7461,7 +7583,7 @@ static const char*job_name(int kind){
     _Static_assert(sizeof(n)/sizeof(n[0])==J_USB_EJECT+1,"native job names must match JobKind");
     return kind>=0&&kind<=J_USB_EJECT?n[kind]:"";
 }
-static bool file_job(int kind){return kind==J_FS_TRASH_RESTORE||kind==J_ANDROID_FORMAT_AUTH||kind==J_ANDROID_FORMAT_CANCEL||kind==J_ANDROID_PREPARE||kind==J_ANDROID_CANCEL||(kind>=J_FS_INVENTORY&&kind<=J_FS_RESIZE)||kind==J_FS_DELETE_MANY||kind==J_FS_DELETE_PREVIEW||kind==J_ARCHIVE_PACK||kind==J_ARCHIVE_UNPACK;}
+static bool file_job(int kind){return kind==J_FS_TRANSFER||kind==J_FS_TRASH_RESTORE||kind==J_ANDROID_FORMAT_AUTH||kind==J_ANDROID_FORMAT_CANCEL||kind==J_ANDROID_PREPARE||kind==J_ANDROID_CANCEL||(kind>=J_FS_INVENTORY&&kind<=J_FS_RESIZE)||kind==J_FS_DELETE_MANY||kind==J_FS_DELETE_PREVIEW||kind==J_ARCHIVE_PACK||kind==J_ARCHIVE_UNPACK;}
 static bool private_workdir(const char*path){
     struct stat s;if(!path[0]||path[0]!='/')return false;
     if(lstat(path,&s)<0){if(errno!=ENOENT||mkdir(path,0700)<0)return false;if(lstat(path,&s)<0)return false;}
@@ -7472,7 +7594,7 @@ static bool launch_job(App*a,int kind,char*const*args){
     if(desktop_mode){
         bool files=args&&args[1]&&!strcmp(args[1],a->filesystem_helper)&&
             ((kind>=J_FS_INVENTORY&&kind<=J_FS_COPY_TREE)||
-             kind==J_FS_DELETE_PREVIEW||kind==J_FS_DELETE_MANY||kind==J_FS_TRASH_RESTORE||kind==J_ARCHIVE_PACK||kind==J_ARCHIVE_UNPACK);
+             kind==J_FS_DELETE_PREVIEW||kind==J_FS_DELETE_MANY||kind==J_FS_TRASH_RESTORE||kind==J_FS_TRANSFER||kind==J_ARCHIVE_PACK||kind==J_ARCHIVE_UNPACK);
         bool terminal=args&&args[1]&&!strcmp(args[1],a->terminal_helper)&&terminal_job(kind);
         bool theme=args&&args[1]&&!strcmp(args[1],"-B")&&args[2]&&desktop_theme_helper[0]&&!strcmp(args[2],desktop_theme_helper)&&
             (kind==J_THEME_IMPORT||kind==J_THEME_EDIT||kind==J_THEME_REMOVE);
@@ -7634,6 +7756,7 @@ static const char*filesystem_verb(int kind){
     if(desktop_mode&&kind==J_FS_DELETE_PREVIEW)return "preview-trash";
 #endif
     if(kind==J_FS_TRASH_RESTORE)return "restore-trash";
+    if(kind==J_FS_TRANSFER)return "transfer";
     if(kind==J_FS_DELETE_MANY)return "delete-many";
     if(kind==J_FS_DELETE_PREVIEW)return "preview-delete";
     if(kind==J_ARCHIVE_PACK)return "pack";
@@ -7751,6 +7874,13 @@ static bool start_files_request(App*a,const FileRequest*request){
     else if(q.kind==J_FS_TRASH_RESTORE){
         args[n++]="--path";args[n++]=q.path;args[n++]="--batch";args[n++]=q.sha256;args[n++]="--confirm";
     }
+    else if(q.kind==J_FS_TRANSFER){
+        args[n++]="--path";args[n++]=q.path;args[n++]="--selection-file";args[n++]=q.text_file;
+        args[n++]="--mode";args[n++]=q.mode;args[n++]="--confirm";
+        args[n++]="--destination";args[n++]=q.destination;
+        args[n++]="--destination-volume";args[n++]=q.destination_volume;
+        args[n++]="--expected-destination-volume-token";args[n++]=q.destination_token;
+    }
     else if(q.kind==J_FS_DELETE_MANY||q.kind==J_FS_DELETE_PREVIEW){
         args[n++]="--path";args[n++]=q.path;args[n++]="--selection-file";args[n++]=q.text_file;
         if(q.kind==J_FS_DELETE_MANY){
@@ -7776,10 +7906,15 @@ static bool start_files_request(App*a,const FileRequest*request){
         if(q.kind==J_FS_LIST){
             args[n++]="--offset";args[n++]=offset;args[n++]="--limit";args[n++]=limit;
             /* A picker (an image to flash, a ROM ...) searches, filters and sorts as Files does (2026-11-22, a tester, #8). */
-            if(a->fs_query[0]){snprintf(query_arg,sizeof(query_arg),"--query=%s",a->fs_query);args[n++]=query_arg;}
-            if(a->fs_filters.type){args[n++]="--kind";args[n++]=(char*)browser_type_codes[a->fs_filters.type];}
-            if(a->fs_filters.date){args[n++]="--age-days";args[n++]=(char*)browser_date_codes[a->fs_filters.date];}
-            if(a->fs_filters.sort){args[n++]="--order";args[n++]=(char*)browser_sort_codes[a->fs_filters.sort];}
+            const char *query=a->fs_query;
+            BrowserFilters filters=a->fs_filters;
+#ifdef MAINLINE_SHELL
+            if(q.folder_change){query=q.query;filters=q.filters;}
+#endif
+            if(query[0]){snprintf(query_arg,sizeof(query_arg),"--query=%s",query);args[n++]=query_arg;}
+            if(filters.type){args[n++]="--kind";args[n++]=(char*)browser_type_codes[filters.type];}
+            if(filters.date){args[n++]="--age-days";args[n++]=(char*)browser_date_codes[filters.date];}
+            if(filters.sort){args[n++]="--order";args[n++]=(char*)browser_sort_codes[filters.sort];}
         }
         else if(q.kind==J_FS_READ){args[n++]="--max-bytes";args[n++]="65536";}
         else if(q.kind==J_FS_WRITE){args[n++]="--text-file";args[n++]=q.text_file;if(q.create)args[n++]="--create";else{args[n++]="--expected-sha256";args[n++]=q.sha256;}args[n++]="--confirm";}
@@ -7798,7 +7933,7 @@ static bool start_files_request(App*a,const FileRequest*request){
     bool launched=launch_job(a,q.kind,args);
     if(format_dispatch){if(launched){memset(a->android_format_grant,0,sizeof(a->android_format_grant));memset(a->fs_pending.authorization,0,sizeof(a->fs_pending.authorization));}else a->android_format_stage=AF_REVIEW;}
     if(a->android_fd>=64){close(a->android_fd);a->android_fd=0;}
-    if(!launched&&q.text_file[0]){unlink(q.text_file);a->fs_request.text_file[0]=0;}
+    if(!launched&&q.text_file[0]&&q.kind!=J_FS_TRANSFER){unlink(q.text_file);a->fs_request.text_file[0]=0;}
     return launched;
 }
 static bool start_files_job(App*a,int kind){FileRequest q=file_request(a,kind);return start_files_request(a,&q);}
@@ -7855,7 +7990,7 @@ static enum ScrollSurface scroll_candidate(const App*a,int x,int y){
 static int64_t scroll_offset(const App*a,enum ScrollSurface kind){
     if(kind==SCROLL_TOOLS)return a->tools_scroll;
     if(kind==SCROLL_PAGE)return a->page_scroll;
-    if(kind==SCROLL_HOME)return a->home_scroll;
+    if(kind==SCROLL_HOME)return home_scroll_position(a);
     if(kind==SCROLL_INSTALL_REVIEW)return a->install.review_scroll;
     if(kind==SCROLL_INSTALL_PENDING)return a->install.pending_scroll;
     return kind==SCROLL_SYSTEMS?a->systems_scroll:(kind==SCROLL_FOLDER?a->browser_scroll:(kind==SCROLL_VOLUMES?a->volume_scroll:(kind==SCROLL_TERMINAL?a->terminal_scroll:(int64_t)(kind==SCROLL_PROMPT?a->prompt_scroll:a->fs_scroll))));
@@ -8137,7 +8272,7 @@ static enum Screen file_error_return(int kind){
     if(kind==J_FS_WRITE)return FILE_EDIT;
     if(kind==J_FS_INVENTORY)return FILE_VOLUMES;
     if(kind==J_ANDROID_FORMAT_AUTH||kind==J_ANDROID_FORMAT_CANCEL||kind==J_ANDROID_PREPARE||kind==J_ANDROID_CANCEL||kind==J_FS_MOUNT||kind==J_FS_UNMOUNT||kind==J_FS_FORMAT||kind==J_FS_CHECK||kind==J_FS_RESIZE)return FILE_VOLUME;
-    if(kind==J_FS_LIST||kind==J_FS_DELETE_PREVIEW||kind==J_FS_DELETE_MANY||kind==J_FS_TRASH_RESTORE)return FILE_BROWSER;
+    if(kind==J_FS_LIST||kind==J_FS_DELETE_PREVIEW||kind==J_FS_DELETE_MANY||kind==J_FS_TRASH_RESTORE||kind==J_FS_TRANSFER)return FILE_BROWSER;
     if(kind==J_FS_READ)return FILE_BROWSER;
     if(kind==J_FS_MKDIR||kind==J_FS_RENAME||kind==J_FS_COPY||kind==J_FS_COPY_TREE||kind==J_FS_CHMOD||kind==J_FS_CHOWN)return FILE_PROMPT;
     return FILE_INFO;
@@ -8148,6 +8283,7 @@ static void parent_path(char*path);
 static int complete_files_job(App*a,const Json*j,int kind){
     a->successful=true;
 #ifdef MAINLINE_SHELL
+    if(desktop_mode&&kind==J_FS_TRANSFER)return desktop_file_transfer_done(a,j);
     if(a->fs_request.save_as&&(kind==J_FS_WRITE||kind==J_FS_READ)){
         FileRequest*q=&a->fs_request;
         char path[PATH_LEN];jstring(j,0,"path",path,sizeof(path));
@@ -8272,6 +8408,9 @@ static int complete_files_job(App*a,const Json*j,int kind){
     }
     if(kind==J_FS_INVENTORY){
         parse_file_volumes(a,j);
+#ifdef MAINLINE_SHELL
+        if(desktop_mode&&a->fs_request.folder_change)return desktop_file_open_inventory(a);
+#endif
         usb_repositories(a,j);  /* a card's partitions mounted in Files are backup destinations too (2026-11-20) */
         /* After start: the cards automount mounted become backup destinations at once, and the one chosen
            before (settings "storage") is the store again (2026-11-22, live: Backup read "unavailable" and
@@ -8344,6 +8483,9 @@ static int complete_files_job(App*a,const Json*j,int kind){
         screen(a,current_volume(a)&&a->fs_inventory_destination==FILE_VOLUME?FILE_VOLUME:FILE_VOLUMES);
     }else if(kind==J_FS_LIST){
         if(!parse_file_list(a,j)){files_problem(a,"INVALID_FOLDER_RESULT","The folder result was incomplete. Refresh before continuing.",FILE_VOLUME);return J_NONE;}
+#ifdef MAINLINE_SHELL
+        if(desktop_mode&&!files_picking(a))desktop_file_list_ready(a);
+#endif
         if(a->screen!=FILE_BROWSER)screen(a,FILE_BROWSER);else a->dirty=true;
     }else if(kind==J_FS_READ){
         if(!parse_file_text(a,j)){files_problem(a,"INVALID_TEXT_RESULT","The complete UTF-8 text and file hash were not returned. Editing is disabled.",FILE_BROWSER);return J_NONE;}
@@ -8911,7 +9053,7 @@ static void complete_job(App*a){
         if(kind==J_SYS_IMPORT)systems_forget_plan(a);
         /* A download has no progress page: it returns to the page it was started on (2026-11-10). */
         enum Screen here=nav_page(a);
-        a->result_return=kind==J_SYS_IMPORT?SYSTEMS:kind==J_IMAGES_DOWNLOAD?(here==ANDROID_IMAGE||here==SYSTEMS_CATALOG?here:SYSTEMS_IMAGES):(kind==J_FLASH_CHECK?FLASH:(kind==J_FS_COPY||kind==J_FS_COPY_TREE?FILE_BROWSER:HOME));screen(a,RESULT);return;
+        a->result_return=kind==J_SYS_IMPORT?SYSTEMS:kind==J_IMAGES_DOWNLOAD?(here==ANDROID_IMAGE||here==SYSTEMS_CATALOG?here:SYSTEMS_IMAGES):(kind==J_FLASH_CHECK?FLASH:(kind==J_FS_COPY||kind==J_FS_COPY_TREE||kind==J_FS_TRANSFER?FILE_BROWSER:HOME));screen(a,RESULT);return;
     }
     if(terminal_job(kind)){complete_terminal_job(a,parsed?&doc:NULL,kind,ok);free(tok);if(j->output){memset(j->output,0,j->used);job_reply_done(a,ended);}return;}
     if(systems_job(kind)){int next=complete_systems_job(a,parsed?&doc:NULL,kind,ok);free(tok);job_reply_done(a,ended);if(next)start_systems_job(a,next);
@@ -9266,8 +9408,7 @@ static bool child_path(const char*directory,const char*name,char*out,size_t capa
 static void parent_path(char*path){
     char*slash=strrchr(path,'/');if(!slash||slash==path)copy(path,PATH_LEN,"/");else *slash=0;
 }
-static void select_volume(App*a,int index){
-    if(index<0||index>=a->volume_count)return;
+static void select_volume_state(App*a,int index){
     a->fs_open_root[0]=0;a->fs_back_to_web=false;a->web_show_where[0]=0;
     if(!files_picking(a)&&strcmp(a->volume_id,a->volumes[index].id)){
         a->fs_filters=(BrowserFilters){.sort=a->fs_filters.sort};  /* filters belong to a folder, the order to the owner */
@@ -9276,9 +9417,19 @@ static void select_volume(App*a,int index){
     a->volume_index=index;copy(a->volume_id,sizeof(a->volume_id),a->volumes[index].id);copy(a->fs_path,sizeof(a->fs_path),"/");
     reset_browser(a);a->fs_status[0]=a->fs_sha256[0]=0;a->fs_dirty=false;a->fs_new_file=false;
     memset(&a->fs_selected,0,sizeof(a->fs_selected));a->fs_file[0]=0;
+}
+static void select_volume(App*a,int index){
+    if(index<0||index>=a->volume_count)return;
+    select_volume_state(a,index);
     if(a->volumes[index].mounted){screen(a,FILE_BROWSER);start_files_job(a,J_FS_LIST);}else screen(a,FILE_VOLUME);
 }
 static void open_selected_file(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&!files_picking(a)&&a->screen==FILE_BROWSER&&file_is_directory(&a->fs_selected)){
+        (void)desktop_file_folder(a,a->fs_selected.path);
+        return;
+    }
+#endif
     if(file_is_directory(&a->fs_selected)){copy(a->fs_path,sizeof(a->fs_path),a->fs_selected.path);reset_browser(a);screen(a,FILE_BROWSER);start_files_job(a,J_FS_LIST);}
     else if(file_is_regular(&a->fs_selected)){copy(a->fs_file,sizeof(a->fs_file),a->fs_selected.path);a->fs_sha256[0]=0;a->fs_dirty=false;start_files_job(a,J_FS_READ);}
 }
@@ -9288,6 +9439,10 @@ static int next_writable_volume(App*a,int index){
 }
 static void begin_file_prompt(App*a,int kind){
     a->fs_prompt_kind=kind;a->prompt_scroll=0;
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&kind==J_FS_MKDIR)a->fs_prompt[0]=0;
+    else
+#endif
     if(kind==A_FS_SAVE_AS){
         a->fs_destination_index=files_writable(a)?a->volume_index:next_writable_volume(a,-1);
         const char*name=files_writable(a)?a->fs_file:strrchr(a->fs_file,'/');
@@ -9322,6 +9477,20 @@ static bool numeric_owner(const char*s,size_t length){
     return number<UINT32_MAX;
 }
 static void accept_file_prompt(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&a->fs_prompt_kind==J_FS_MKDIR){
+        const char *name=a->fs_prompt;
+        if(!name[0]||strlen(name)>255||strpbrk(name,"/\r\n")||!strcmp(name,".")||!strcmp(name,"..")){
+            toast(a,"Enter a folder name without a slash");return;
+        }
+        FileRequest q=file_request(a,J_FS_MKDIR);
+        if(!child_path(a->fs_path,name,q.path,sizeof(q.path))){
+            toast(a,"Folder path is too long");return;
+        }
+        if(!a->job.pid&&files_writable(a))(void)start_files_request(a,&q);
+        return;
+    }
+#endif
     if(a->fs_prompt_kind==J_FS_QUERY){
         if(strlen(a->fs_prompt)>=sizeof(a->fs_query))return;
         bool order=a->fs_filters.sort!=a->fs_filter_draft.sort;
@@ -10449,7 +10618,16 @@ static void action_run(App*a,int id){
     }
     if(id==A_BACK&&a->screen==TERMINAL_THEME){screen(a,TOOLS);return;}
     if(id>=A_THEME_ITEM&&id<A_THEME_ITEM+THEME_COUNT+THEME_FILE_MAX){
-        int n=id-A_THEME_ITEM;if(n<THEME_COUNT)theme_apply(a,(unsigned int)n);else if((unsigned int)(n-THEME_COUNT)<theme_file_count)theme_apply_file(a,&theme_files[n-THEME_COUNT]);
+        int n=id-A_THEME_ITEM;
+#ifdef MAINLINE_SHELL
+        if(desktop_mode){
+            const Theme *target=n<THEME_COUNT?&themes[n]:
+                ((unsigned)(n-THEME_COUNT)<theme_file_count?&theme_files[n-THEME_COUNT].theme:NULL);
+            if(target&&target!=ui_theme)copy(a->previous_desktop_theme,sizeof(a->previous_desktop_theme),ui_theme->code);
+        }
+#endif
+        if(n<THEME_COUNT)theme_apply(a,(unsigned int)n);
+        else if((unsigned int)(n-THEME_COUNT)<theme_file_count)theme_apply_file(a,&theme_files[n-THEME_COUNT]);
         settings_changed(a);return;
     }
     if(id==A_BACK&&a->screen==THEME){screen(a,a->theme_from_home?HOME:TOOLS);return;}
@@ -15641,7 +15819,7 @@ static int workflow_find_entry(App*a,const char*name){
     for(;;){
         for(int n=0;n<a->file_count;n++)if(!strcmp(a->files[n].name,name)){
             browser_scroll_to(a,((int64_t)a->file_offset+n)*FILE_ROW_HEIGHT);if(!await_job(a)||a->screen!=FILE_BROWSER)return -1;
-            render(a);for(int k=0;k<a->file_count;k++)if(!strcmp(a->files[k].name,name)&&test_button(a,A_FS_ENTRY_MENU+k))return k;
+            render(a);for(int k=0;k<a->file_count;k++)if(!strcmp(a->files[k].name,name)&&test_button(a,A_FS_ENTRY+k))return k;
             return -1;
         }
         if((uint64_t)a->file_offset+(unsigned int)a->file_count>=a->file_total)return -1;
@@ -15977,6 +16155,7 @@ static void usage(FILE*f){
 #include "desktop_controls.h"
 #include "desktop_clipboard.h"
 #include "desktop_notifications.h"
+#include "desktop_panel.h"
 #include "wayland_backend.h"
 #endif
 int main(int argc,char**argv){

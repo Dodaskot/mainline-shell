@@ -23,14 +23,13 @@ static struct {
 
 static void notices_disconnect(void){
     if(notices.fd>=0)close(notices.fd);
-    notices.fd=-1;notices.ready=false;notices.count=0;notices.selected=0;
+    notices.fd=-1;notices.ready=false;notices.dnd=false;
+    notices.count=notices.page=notices.total=0;notices.selected=0;
 }
 
 static void notices_tick(App *a){
-    if(a->screen!=HOME||desktop_state.view!=4||!notices.session){
-        if(notices.fd>=0)notices_disconnect();
-        return;
-    }
+    if(!notices.session)return;
+    bool history=a->screen==HOME&&desktop_state.view==4;
     if(notices.fd<0){
         if(a->now<notices.retry_at)return;
         notices.retry_at=a->now+1000;
@@ -46,7 +45,11 @@ static void notices_tick(App *a){
     char packet[65536];
     ssize_t n=recv(notices.fd,packet,sizeof(packet)-1,MSG_DONTWAIT|MSG_TRUNC);
     if(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR))return;
-    if(n<=0||(size_t)n>=sizeof(packet)){notices_disconnect();a->dirty=true;return;}
+    if(n<=0||(size_t)n>=sizeof(packet)){
+        notices_disconnect();
+        if(history||a->qs.visible)a->dirty=true;
+        return;
+    }
     packet[n]=0;
     JsonToken tokens[320]; Json j;
     if(json_parse(&j,packet,tokens,320)<1)return;
@@ -76,7 +79,10 @@ static void notices_tick(App *a){
         if(row->id==notices.selected)selection_present=true;
     }
     if(!selection_present)notices.selected=0;
-    cancel_pointer(a);a->button_count=0;a->dirty=true;
+    if(history||(a->qs.visible&&desktop_panel_notices)){
+        cancel_pointer(a);a->button_count=0;
+    }
+    if(history||a->qs.visible)a->dirty=true;
 }
 
 static DesktopNotice *notice_detail(void){
@@ -120,8 +126,9 @@ static void notices_render(App *a){
 }
 
 static bool notices_action(App *a,int id){
-    if(id==D_NOTIFICATIONS){desktop_show(a,4);return true;}
-    if(a->screen!=HOME||desktop_state.view!=4)return false;
+    if(id==D_NOTIFICATIONS){notices.selected=0;desktop_show(a,4);return true;}
+    bool history=a->screen==HOME&&desktop_state.view==4;
+    if(!history&&!(a->qs.visible&&(desktop_panel_notices||id==NOTICE_DND)))return false;
     if(id==NOTICE_LIST||(id==A_BACK&&notices.selected)){notices.selected=0;a->dirty=true;return true;}
     if(id>=NOTICE_ROW&&id<NOTICE_ROW+notices.count){notices.selected=notices.rows[id-NOTICE_ROW].id;a->dirty=true;return true;}
     if(!notices.ready)return false;

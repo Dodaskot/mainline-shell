@@ -83,7 +83,7 @@ guest-setup)
     }
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y --no-install-recommends ca-certificates curl gpg passwd
+    apt-get install -y --no-install-recommends ca-certificates curl gpg passwd tzdata
     base=https://raw.githubusercontent.com/Dodaskot/mainline-shell/mainline-shell-packages
     key=$(mktemp)
     trap 'rm -f "$key"' EXIT
@@ -121,7 +121,9 @@ start)
         sleep .1; n=$((n+1))
     done
     am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null
-    proot-distro login "$guest" --user preview --shared-tmp -- env DISPLAY="$display" /usr/local/bin/mainline-android-preview guest-start
+    timezone=$(/system/bin/getprop persist.sys.timezone 2>/dev/null || :)
+    proot-distro login "$guest" --user preview --shared-tmp -- env DISPLAY="$display" \
+        MAINLINE_SHELL_ANDROID_TIMEZONE="$timezone" /usr/local/bin/mainline-android-preview guest-start
     ;;
 stop)
     exec proot-distro login "$guest" --user preview --shared-tmp -- /usr/local/bin/mainline-android-preview guest-stop
@@ -139,6 +141,11 @@ guest-stop)
 guest-start)
     [ "$(id -u)" != 0 ] || { echo "Start as the Debian preview user." >&2; exit 1; }
     : "${DISPLAY:?The Android X11 display is required}"
+    timezone=${MAINLINE_SHELL_ANDROID_TIMEZONE-}
+    case "$timezone" in
+        ''|/*|*..*|*[!A-Za-z0-9_+./-]*) ;;
+        *) if [ -f "/usr/share/zoneinfo/$timezone" ]; then export TZ="$timezone"; fi ;;
+    esac
     XDG_RUNTIME_DIR=$(mktemp -d /tmp/ms-wayland.XXXXXXXX)
     export XDG_RUNTIME_DIR WLR_BACKENDS=wayland WLR_RENDERER=pixman GIO_USE_VFS=local NO_AT_BRIDGE=1 MAINLINE_SHELL_ANDROID_PREVIEW=1
     native=/usr/local/lib/mainline-android-preview/glass_gpu.android

@@ -10,7 +10,7 @@ static struct {
     pid_t pid;
     unsigned requests;
     uint64_t read_at;
-    bool visible, wifi_hardware, muted, rotation_available, rotation_enabled, suspend_available;
+    bool visible, wifi_hardware, android_preview, muted, rotation_available, rotation_enabled, suspend_available;
     bool logout_available, restart_available, poweroff_available, switch_user_available;
     char adapter[128], backlight[128], drag_backlight[128], light_model[128];
     MediaCard remote;
@@ -93,11 +93,13 @@ static void controls_accept(App *a, const Json *j) {
     controls.rotation_available=control_object(j,rotation);
     controls.rotation_enabled=json_bool(j,json_get(j,rotation,"enabled"),false);
     desktop_media_accept(a, j);
+    controls.android_preview = json_bool(j, json_get(j, 0, "android_preview"), false);
     a->wifi_known = true;
     a->wifi_available = control_object(j, wifi);
     controls.wifi_hardware = json_bool(j, json_get(j, wifi, "hardware"), false);
     a->wifi_on = json_bool(j, json_get(j, wifi, "enabled"), false);
     a->wifi_connected = json_bool(j, json_get(j, wifi, "connected"), false);
+    a->wifi_signal_percent = json_uint(j, json_get(j, wifi, "strength"), 101);
     jstring(j, wifi, "ssid", a->wifi_ssid, sizeof(a->wifi_ssid));
     a->bt.known = true;
     a->bt.available = control_object(j, bt);
@@ -174,11 +176,8 @@ static void desktop_media_control(App *a, int action) {
     if (controls_send(a, request) && action == A_QS_MEDIA_OPEN) qs_close(a);
 }
 
-static void desktop_rotation_button(App*a){
-    button(a,(Rect){28,1332,320,72},"Auto-rotate",
-           D_ROTATION,controls.rotation_available,controls.rotation_enabled,0);
-    button(a,(Rect){372,1332,320,72},"Suspend",D_SUSPEND,controls.suspend_available,false,0);
-}
+static bool desktop_can_rotate(void){return controls.rotation_available;}
+static bool desktop_rotation_enabled(void){return controls.rotation_enabled;}
 static void desktop_suspend(App*a){
     if(controls.suspend_available)controls_send(a,"sleep suspend");
 }
@@ -342,6 +341,24 @@ static void desktop_shade_slide(App *a, unsigned percent, bool done) {
     } else return;
     if (done) controls_send(a, request);
     a->dirty = true;
+}
+
+static int desktop_panel_level(const App *a,int action) {
+    return action==A_QS_BRIGHTNESS?(int)display_shown_percent(a):a->sound_volume;
+}
+
+static bool desktop_panel_adjust(App *a,int action,int percent) {
+    if(!a->qs.visible||a->pointer_down)return false;
+    unsigned bounded=(unsigned)CLAMP(percent,0,100);
+    if(action==A_QS_BRIGHTNESS&&display_slider_ready(a)){
+        desktop_light_grab();
+        a->qs.slider=QS_SLIDER_BRIGHTNESS;
+    }else if(action==A_QS_VOLUME&&a->sound_available){
+        a->qs.slider=QS_SLIDER_VOLUME;
+    }else return false;
+    desktop_shade_slide(a,bounded,true);
+    a->qs.slider=QS_SLIDER_NONE;
+    return true;
 }
 #include "desktop_radios.h"
 #endif

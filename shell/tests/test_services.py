@@ -121,6 +121,68 @@ class OwnedSessionTest(unittest.TestCase):
         self.assertEqual((self.home / 'two').read_text(), 'two')
         self.assertFalse(any(p.name.startswith('.mainline-edit-') for p in self.home.iterdir()))
 
+    def selection(self, folder, leaves):
+        tokens = [self.call('stat', path=f'{folder}/{leaf}')['entry']['entry_token'] for leaf in leaves]
+        path = Path(self.buffer(json.dumps({'all': False, 'names': leaves, 'tokens': tokens}).encode()))
+        path.chmod(0o600)
+        return str(path)
+
+    def test_paste_multiple_entries_copies_and_moves_without_overwriting(self):
+        source, target, second = [self.home / name for name in ('source', 'target', 'second')]
+        for folder in (source, target, second):
+            folder.mkdir()
+        (source / 'Documents').mkdir()
+        (source / 'Documents' / 'a').write_text('inside')
+        (source / 'назва').write_text('source')
+        (source / 'Link').symlink_to('назва')
+        leaves = ['Documents', 'назва', 'Link']
+        selection = self.selection('/source', leaves)
+        call = dict(path='/source', selection_file=selection,
+                    destination_volume='home', confirm=True)
+        (target / 'Link').symlink_to('missing')
+        with self.assertRaises(common.ShellError) as caught:
+            self.call('transfer', mode='copy', destination='/target', **call)
+        self.assertEqual(caught.exception.code, 'DESTINATION_EXISTS')
+        self.assertEqual(list(target.iterdir()), [target / 'Link'])
+        (target / 'Link').unlink()
+
+        result = self.call('transfer', mode='copy', destination='/target', **call)
+        self.assertEqual(result['transferred'], 3)
+        self.assertEqual((target / 'Documents' / 'a').read_text(), 'inside')
+        self.assertEqual((target / 'назва').read_text(), 'source')
+        self.assertEqual(os.readlink(target / 'Link'), 'назва')
+        self.assertEqual(set(p.name for p in source.iterdir()), set(leaves))
+
+        result = self.call('transfer', mode='move', destination='/second', **call)
+        self.assertEqual(result['transferred'], 3)
+        self.assertEqual(list(source.iterdir()), [])
+        self.assertEqual((second / 'Documents' / 'a').read_text(), 'inside')
+        self.assertEqual((second / 'назва').read_text(), 'source')
+
+    def test_move_reports_the_items_committed_before_a_destination_race(self):
+        source, target = self.home / 'source', self.home / 'target'
+        source.mkdir()
+        target.mkdir()
+        (source / 'one').write_text('first')
+        (source / 'two').write_text('second')
+        selection = self.selection('/source', ['one', 'two'])
+        publish = files.no_replace
+
+        def race(src, name, dst, leaf):
+            if name == 'two':
+                (target / 'two').write_text('another process')
+            publish(src, name, dst, leaf)
+
+        with mock.patch.object(files, 'no_replace', side_effect=race):
+            result = self.call('transfer', mode='move', path='/source', destination='/target',
+                               destination_volume='home', selection_file=selection, confirm=True)
+        self.assertEqual((result['transferred'], result['total']), (1, 2))
+        self.assertIn('transfer_error', result)
+        self.assertEqual((target / 'one').read_text(), 'first')
+        self.assertFalse((source / 'one').exists())
+        self.assertEqual((source / 'two').read_text(), 'second')
+        self.assertEqual((target / 'two').read_text(), 'another process')
+
     def test_copy_from_read_only_system_tree_to_home(self):
         source = self.base / 'read-only-source'
         source.write_text('from read-only view')
@@ -368,7 +430,7 @@ class OwnedSessionTest(unittest.TestCase):
         self.assertEqual((page['total'], page['matched'], page['page']), (523, 11, 1))
         self.assertEqual(len(page['apps']), 3)
         subprocess.run([parser, '--launcher', str(self.runtime), helper], env=env, check=True, timeout=40)
-        marker = self.base / 'org.test.Note08.launched'
+        marker = self.base / 'org.test.Note00.launched'
         for _ in range(100):
             if marker.exists():
                 break

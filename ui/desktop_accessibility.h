@@ -8,7 +8,7 @@
 typedef struct {
     AtkObject parent;
     GPtrArray *children;
-    int index, action;
+    int index, action, value;
     bool enabled, focused, checked;
     gchar *identity;
 } MainlineAccessible;
@@ -17,6 +17,8 @@ typedef MainlineAccessible MainlineButton;
 typedef MainlineAccessibleClass MainlineButtonClass;
 typedef MainlineButton MainlineEntry;
 typedef MainlineButtonClass MainlineEntryClass;
+typedef MainlineAccessible MainlineSlider;
+typedef MainlineAccessibleClass MainlineSliderClass;
 
 static App *accessible_app;
 static AtkObject *accessible_root, *accessible_page;
@@ -25,6 +27,7 @@ static void component_interface(AtkComponentIface *iface);
 static void action_interface(AtkActionIface *iface);
 static void text_interface(AtkTextIface *iface);
 static void editable_interface(AtkEditableTextIface *iface);
+static void value_interface(AtkValueIface *iface);
 
 G_DEFINE_TYPE_WITH_CODE(MainlineAccessible, mainline_accessible, ATK_TYPE_OBJECT,
     G_IMPLEMENT_INTERFACE(ATK_TYPE_COMPONENT, component_interface))
@@ -33,16 +36,33 @@ G_DEFINE_TYPE_WITH_CODE(MainlineButton, mainline_button, mainline_accessible_get
 G_DEFINE_TYPE_WITH_CODE(MainlineEntry, mainline_entry, mainline_button_get_type(),
     G_IMPLEMENT_INTERFACE(ATK_TYPE_TEXT, text_interface)
     G_IMPLEMENT_INTERFACE(ATK_TYPE_EDITABLE_TEXT, editable_interface))
+G_DEFINE_TYPE_WITH_CODE(MainlineSlider, mainline_slider, mainline_accessible_get_type(),
+    G_IMPLEMENT_INTERFACE(ATK_TYPE_VALUE, value_interface))
+
+static const char *accessible_file_prompt(const App *a)
+{
+    if (a->screen != FILE_PROMPT) return NULL;
+    switch (a->fs_prompt_kind) {
+    case A_FS_SAVE_AS: return "Save as";
+    case D_FILE_PATH: return "Folder path";
+    case J_FS_QUERY: return "Search and filters";
+    case J_FS_MKDIR: return "New folder";
+    case J_FS_WRITE: return "New text file";
+    default: return NULL;
+    }
+}
 
 static bool accessible_protected(const App *a)
 {
     return a->locked || a->screen == LOCKSCREEN || a->bt.pairing_kind ||
-        (a->screen == FILE_PROMPT && a->fs_prompt_kind != A_FS_SAVE_AS);
+        (a->screen == FILE_PROMPT && !accessible_file_prompt(a));
 }
 
 static const DesktopNotice *accessible_notice_row(const App *a, int action)
 {
-    if (a->screen != HOME || desktop_state.view != 4 || action < NOTICE_ROW || action >= NOTICE_ROW + notices.count)
+    if (!(a->qs.visible && desktop_panel_notices) && (a->screen != HOME || desktop_state.view != 4))
+        return NULL;
+    if (action < NOTICE_ROW || action >= NOTICE_ROW + notices.count)
         return NULL;
     return &notices.rows[action - NOTICE_ROW];
 }
@@ -63,10 +83,14 @@ static const char *accessible_label(App *a, int i)
     case A_WEB_MENU: return tr("Browser menu");
     case A_WEB_HISTORY: return tr("Back");
     case A_WEB_PAGE_BACK: return tr("Back");
+    case A_QS_BRIGHTNESS: return tr("Brightness");
+    case A_QS_VOLUME: return tr("Volume");
     case A_BACK: case A_NAV_BACK: return tr("Back");
     case A_NAV_HOME: return tr("Home");
     case A_NAV_TERMINAL: return tr("Running applications");
-    case A_FS_CARET: return tr("Text");
+    case A_FS_CARET:
+        return tr(a->screen != FILE_PROMPT ? "Text" : a->fs_prompt_kind == J_FS_MKDIR ? "Folder name" :
+                  a->fs_prompt_kind == J_FS_QUERY ? "Search in folder" : "Folder path");
     case A_KB_BACKSPACE: return tr("Backspace");
     case A_KB_SPACE: return tr("Space");
     case A_KB_ENTER: return tr("Enter");
@@ -88,13 +112,28 @@ static const char *accessible_label(App *a, int i)
 
 static const char *accessible_identity(const App *a, int id, char *key, size_t size)
 {
-    if (a->screen == HOME && desktop_state.view == 4) {
-        const DesktopNotice *row = accessible_notice_row(a, id);
-        if (id == NOTICE_REMOVE || (id >= NOTICE_INVOKE && id < NOTICE_INVOKE + NOTICE_ACTION_COUNT)) row = notice_detail();
-        if (row) {
-            g_snprintf(key, size, "%u/%u", row->id, row->revision);
-            return key;
-        }
+    const DesktopNotice *notice = accessible_notice_row(a, id);
+    if (!notice && a->screen == HOME && desktop_state.view == 4 &&
+        (id == NOTICE_REMOVE || (id >= NOTICE_INVOKE && id < NOTICE_INVOKE + NOTICE_ACTION_COUNT)))
+        notice = notice_detail();
+    if (notice) {
+        g_snprintf(key, size, "%u/%u", notice->id, notice->revision);
+        return key;
+    }
+    if (a->screen == FILE_BROWSER) {
+        if (id >= A_FS_ENTRY && id < A_FS_ENTRY + a->file_count)
+            return a->files[id - A_FS_ENTRY].token;
+        if (id >= D_FILE_CONTEXT && id < D_FILE_CONTEXT + a->file_count)
+            return a->files[id - D_FILE_CONTEXT].token;
+        if (desktop_files.menu == FILE_MENU_ENTRY &&
+            (id == D_FILE_OPEN || id == D_FILE_SELECT || id == D_FILE_COPY ||
+             id == D_FILE_MOVE || id == D_FILE_PROPERTIES))
+            return desktop_files.entry.token;
+    }
+    if ((id >= D_ACTIVATE && id < D_ACTIVATE + DESKTOP_PAGE) ||
+        (id >= D_CLOSE && id < D_CLOSE + DESKTOP_PAGE)) {
+        g_snprintf(key, size, "%u", desktop_state.task_ids[id >= D_CLOSE ? id - D_CLOSE : id - D_ACTIVATE]);
+        return key;
     }
     if (a->screen == WIFI && id >= A_WIFI_NET && id < A_WIFI_NET + (int)a->wifi_count)
         return a->wifi_nets[id - A_WIFI_NET].target;
@@ -111,7 +150,10 @@ static const char *accessible_identity(const App *a, int id, char *key, size_t s
             return key;
         }
     }
-    if (id >= D_APP && id < D_APP + desktop_state.count) return desktop_state.apps[id-D_APP].id;
+    if (id >= D_APP && id < D_APP + APP_VISIBLE) {
+        const DesktopApp *entry = desktop_state.visible_apps[id-D_APP];
+        return entry ? entry->id : "";
+    }
     return "";
 }
 
@@ -200,6 +242,8 @@ static void mainline_button_init(MainlineButton *node) { (void)node; }
 static void mainline_button_class_init(MainlineButtonClass *klass) { (void)klass; }
 static void mainline_entry_init(MainlineEntry *node) { (void)node; }
 static void mainline_entry_class_init(MainlineEntryClass *klass) { (void)klass; }
+static void mainline_slider_init(MainlineSlider *node) { (void)node; }
+static void mainline_slider_class_init(MainlineSliderClass *klass) { (void)klass; }
 
 static gboolean accessible_focus(AtkComponent *component)
 {
@@ -267,11 +311,79 @@ static void action_interface(AtkActionIface *iface)
     iface->get_localized_name = accessible_action_name;
 }
 
-/* This interface is implemented exclusively by the launcher query. */
+static int slider_minimum(const MainlineSlider *node) { return node->action == A_QS_BRIGHTNESS ? 1 : 0; }
+static void slider_number(GValue *value, gdouble number)
+{
+    g_value_init(value, G_TYPE_DOUBLE);
+    g_value_set_double(value, number);
+}
+static void slider_current(AtkValue *object, GValue *value) { slider_number(value, ((MainlineSlider *)object)->value); }
+static void slider_min(AtkValue *object, GValue *value) { slider_number(value, slider_minimum((MainlineSlider *)object)); }
+static void slider_max(AtkValue *object, GValue *value) { (void)object; slider_number(value, 100); }
+static void slider_step(AtkValue *object, GValue *value) { (void)object; slider_number(value, 5); }
+static gdouble slider_increment(AtkValue *object) { (void)object; return 5; }
+
+static gboolean slider_request(MainlineSlider *node, gdouble next)
+{
+    return isfinite(next) && accessible_current(node) && accessible_app->buttons[node->index].enabled &&
+        desktop_panel_adjust(accessible_app, node->action, (int)lround(CLAMP(next, slider_minimum(node), 100)));
+}
+
+static gboolean slider_legacy_set(AtkValue *object, const GValue *value)
+{
+    return G_VALUE_HOLDS_DOUBLE(value) && slider_request((MainlineSlider *)object, g_value_get_double(value));
+}
+
+static void slider_set(AtkValue *object, gdouble next) { (void)slider_request((MainlineSlider *)object, next); }
+
+static void slider_read(AtkValue *object, gdouble *out, gchar **text)
+{
+    MainlineSlider *node = (MainlineSlider *)object;
+    *out = node->value;
+    if (text) *text = node->enabled ? g_strdup_printf("%d%%", node->value) : g_strdup(tr("Unavailable"));
+}
+
+static AtkRange *slider_range(AtkValue *object)
+{
+    return atk_range_new(slider_minimum((MainlineSlider *)object), 100, NULL);
+}
+
+static void value_interface(AtkValueIface *iface)
+{
+    iface->get_current_value = slider_current;
+    iface->get_minimum_value = slider_min;
+    iface->get_maximum_value = slider_max;
+    iface->get_minimum_increment = slider_step;
+    iface->set_current_value = slider_legacy_set;
+    iface->get_value_and_text = slider_read;
+    iface->get_range = slider_range;
+    iface->get_increment = slider_increment;
+    iface->set_value = slider_set;
+}
+
+static char *accessible_query(App *a,int action,size_t *capacity)
+{
+    if (action == D_SEARCH && desktop_apps_visible(a)) {
+        *capacity=sizeof(desktop_state.query);
+        return desktop_state.query;
+    }
+    if (action == D_SETTINGS_SEARCH && desktop_settings_visible(a)) {
+        *capacity=sizeof(desktop_settings.query);
+        return desktop_settings.query;
+    }
+    if (action == A_FS_CARET && accessible_file_prompt(a)) {
+        *capacity=a->fs_prompt_kind==J_FS_QUERY?sizeof(a->fs_query):sizeof(a->fs_prompt);
+        return a->fs_prompt;
+    }
+    return NULL;
+}
+
 static const char *entry_contents(gpointer object)
 {
     MainlineAccessible *node = object;
-    return node->action == D_SEARCH && desktop_apps_visible(accessible_app) && accessible_current(node) ? desktop_state.query : "";
+    size_t capacity;
+    const char *query=accessible_current(node)?accessible_query(accessible_app,node->action,&capacity):NULL;
+    return query?query:"";
 }
 
 static gchar *entry_range(AtkText *object, gint start, gint end)
@@ -298,13 +410,22 @@ static void text_interface(AtkTextIface *iface)
 static void entry_replace(AtkEditableText *object, const gchar *value)
 {
     MainlineAccessible *node = (MainlineAccessible *)object;
-    if (!value || !accessible_current(node) || !desktop_apps_visible(accessible_app)) return;
-    size_t len = strnlen(value, sizeof(desktop_state.query));
-    if (len >= sizeof(desktop_state.query) || !g_utf8_validate(value, (gssize)len, NULL)) return;
+    if (!value || !accessible_current(node)) return;
+    size_t capacity;
+    char *query=accessible_query(accessible_app,node->action,&capacity);
+    if(!query)return;
+    size_t len = strnlen(value, capacity);
+    if (len >= capacity || !g_utf8_validate(value, (gssize)len, NULL)) return;
     for (const char *p = value; *p; p = g_utf8_next_char(p)) if (g_unichar_iscntrl(g_utf8_get_char(p))) return;
-    if (!strcmp(desktop_state.query, value)) return;
-    memcpy(desktop_state.query, value, len + 1);
-    desktop_request_catalog(accessible_app, 0, 120);
+    if (!strcmp(query, value)) return;
+    memcpy(query, value, len + 1);
+    if (node->action == D_SETTINGS_SEARCH) desktop_settings_changed(accessible_app);
+    else if (node->action == D_SEARCH) desktop_request_catalog(accessible_app, 120);
+    else {
+        accessible_app->prompt_cursor = len;
+        accessible_app->prompt_caret_follow = true;
+        accessible_app->dirty = true;
+    }
 }
 static void editable_interface(AtkEditableTextIface *iface) { iface->set_text_contents = entry_replace; }
 
@@ -342,16 +463,32 @@ static void accessible_trim(AtkObject *parent, unsigned len)
     }
 }
 
+static int accessible_toggle(const App *a, int action)
+{
+    switch (action) {
+    case A_GLASS_MIRROR: return glass_mirror_wanted;
+    case A_GLASS_MOTION: return a->glass_motion;
+    case A_QS_WIFI: return a->wifi_on;
+    case A_QS_BT: return a->bt.powered;
+    case D_ROTATION: return desktop_rotation_enabled();
+    case NOTICE_DND: return notices.dnd;
+    default: return -1;
+    }
+}
+
 static void accessible_sync(App *a)
 {
     if (!accessible_running) return;
     bool protected = accessible_protected(a);
+    const char *prompt = accessible_file_prompt(a);
     const char *page = protected ? "Protected input" : a->qs.visible ? "Quick settings" :
-        a->screen == FILE_PROMPT && a->fs_prompt_kind == A_FS_SAVE_AS ? "Save as" :
+        prompt ? prompt :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ? "Running applications" :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
         a->screen == DISPLAY_SETTINGS ? "Display settings" : a->screen == SYSTEM ? "System information" : a->screen == POWER_CONFIRM ? "Power action" :
-        a->screen == POWER || a->screen == POWER_MENU ? "Power" : a->screen == TOOLS ? "Settings" : a->screen == GLASS_SETTINGS ? "Glass" :
+        a->screen == POWER || a->screen == POWER_MENU ? "Power" :
+        a->screen == TOOLS ? (desktop_settings.group>=0&&!desktop_settings.query[0]?settings_groups[desktop_settings.group].label:"Settings") :
+        a->screen == GLASS_SETTINGS ? "Glass" : a->screen == THEME ? "Theme" :
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
         a->screen == FILE_VOLUMES ? "Storage volumes" : a->screen == FILE_BROWSER ? "Files" : a->screen == TERMINAL ? "Terminal" :
         a->screen == PLAYER ? "Media player" : a->screen == WEB_BROWSER ? (a->web_page == 1 ? "Downloads" : "Web browser") : "Mainline Shell";
@@ -375,6 +512,14 @@ static void accessible_sync(App *a)
     } else if (!protected && !a->qs.visible && a->screen == DISPLAY_SETTINGS) {
         if (g_strcmp0(atk_object_get_description(accessible_page), desktop_display.description))
             atk_object_set_description(accessible_page, desktop_display.description);
+    } else if (!protected && !a->qs.visible && a->screen == FILE_BROWSER) {
+        const FileVolume *volume = current_volume(a);
+        const bool home = volume && !strcmp(volume->id, "home");
+        char path[PATH_LEN + 2];
+        g_snprintf(path, sizeof(path), "%s%s", home ? "~" : "",
+                   home && !strcmp(a->fs_path, "/") ? "" : a->fs_path);
+        if (g_strcmp0(atk_object_get_description(accessible_page), path))
+            atk_object_set_description(accessible_page, path);
     } else if (atk_object_get_description(accessible_page) && *atk_object_get_description(accessible_page)) {
         atk_object_set_description(accessible_page, "");
     }
@@ -385,19 +530,21 @@ static void accessible_sync(App *a)
         if (!label || !*label) continue;
         Button *button = &a->buttons[i];
         bool effect = button->action >= A_EFFECTS && button->action < A_EFFECTS + FX_COUNT;
-        bool mirror = button->action == A_GLASS_MIRROR;
-        bool motion_toggle = button->action == A_GLASS_MOTION;
-        bool entry = button->action == D_SEARCH && desktop_apps_visible(a);
+        bool slider = button->action == A_QS_BRIGHTNESS || button->action == A_QS_VOLUME;
+        int toggle = accessible_toggle(a, button->action);
+        size_t capacity;
+        const char *query=accessible_query(a,button->action,&capacity);
+        bool entry=query!=NULL;
         MainlineAccessible *node = seen < children->len ? children->pdata[seen] : NULL;
         char key[160];
         const char *identity = accessible_identity(a, button->action, key, sizeof(key));
         if (!node || node->action != button->action || g_strcmp0(node->identity, identity) ||
             g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
             accessible_trim(accessible_page, seen);
-            AtkRole role = entry ? ATK_ROLE_ENTRY : effect ? ATK_ROLE_RADIO_BUTTON :
-                (mirror || motion_toggle) ? ATK_ROLE_TOGGLE_BUTTON : ATK_ROLE_PUSH_BUTTON;
-            node = (MainlineAccessible *)accessible_object(entry ? mainline_entry_get_type() : mainline_button_get_type(),
-                role, label);
+            AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER : effect ? ATK_ROLE_RADIO_BUTTON :
+                toggle >= 0 ? ATK_ROLE_TOGGLE_BUTTON : ATK_ROLE_PUSH_BUTTON;
+            GType type = entry ? mainline_entry_get_type() : slider ? mainline_slider_get_type() : mainline_button_get_type();
+            node = (MainlineAccessible *)accessible_object(type, role, label);
             node->index = i;
             node->action = button->action;
             node->identity = g_strdup(identity);
@@ -408,8 +555,15 @@ static void accessible_sync(App *a)
         }
         seen++;
         node->index = i;
+        if (slider) {
+            int level = CLAMP(desktop_panel_level(a, button->action), slider_minimum(node), 100);
+            if (node->value != level) {
+                node->value = level;
+                g_signal_emit_by_name(node, "value-changed", (gdouble)level, NULL);
+            }
+        }
         bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) ||
-            (mirror && glass_mirror_wanted) || (motion_toggle && button->enabled && a->glass_motion);
+            (toggle > 0 && button->enabled);
         if (node->checked != checked) {
             node->checked = checked;
             atk_object_notify_state_change(ATK_OBJECT(node), ATK_STATE_CHECKED, checked);
@@ -424,11 +578,11 @@ static void accessible_sync(App *a)
             node->focused = focused;
             atk_object_notify_state_change(ATK_OBJECT(node), ATK_STATE_FOCUSED, focused);
         }
-        if (entry && g_strcmp0(atk_object_get_description(ATK_OBJECT(node)), desktop_state.query)) {
+        if (entry && g_strcmp0(atk_object_get_description(ATK_OBJECT(node)), query)) {
             const char *old = atk_object_get_description(ATK_OBJECT(node));
             int removed = old ? (int)g_utf8_strlen(old, -1) : 0;
             if (removed) g_signal_emit_by_name(node, "text-changed::delete", 0, removed);
-            atk_object_set_description(ATK_OBJECT(node), desktop_state.query);
+            atk_object_set_description(ATK_OBJECT(node), query);
             int added = entry_length(ATK_TEXT(node));
             if (added) g_signal_emit_by_name(node, "text-changed::insert", 0, added);
             g_signal_emit_by_name(node, "text-caret-moved", added);

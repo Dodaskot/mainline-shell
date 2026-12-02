@@ -82,7 +82,7 @@ typedef struct {
     int pid_fd;
 } ShellWayland;
 static ShellWayland shell_wl={.touch_id=-1,.pid_fd=-1};
-static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps;
+static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps, shell_wl_windows, shell_wl_panel;
 
 static bool shell_wl_is_ours(const ShellWlWindow *w){
     return !strcmp(w->app_id,"org.dodaskot.MainlineShell");
@@ -382,7 +382,17 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         }else if(state==WL_POINTER_BUTTON_STATE_RELEASED&&w->pointer_pressed){
             w->pointer_pressed=false;a->mouse_down=false;pointer(a,false,x,y,a->now);
         }
-    }else if((button==BTN_RIGHT||button==BTN_SIDE)&&state==WL_POINTER_BUTTON_STATE_PRESSED&&inside)tap_action(a,A_NAV_BACK);
+    }else if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside){
+        if(button==BTN_SIDE||button==BTN_BACK)tap_action(a,A_NAV_BACK);
+        else if(button==BTN_RIGHT&&a->screen==FILE_BROWSER&&!files_picking(a)&&!a->qs.visible){
+            int hit=button_at(a,x,y);
+            if(hit>=0){
+                int id=a->buttons[hit].action;
+                if(id>=A_FS_ENTRY&&id<A_FS_ENTRY+a->file_count)tap_action(a,D_FILE_CONTEXT+id-A_FS_ENTRY);
+                else if(id>=D_FILE_CONTEXT&&id<D_FILE_CONTEXT+a->file_count)tap_action(a,id);
+            }
+        }
+    }
 }
 static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,uint32_t axis,wl_fixed_t value){
     profile_input();
@@ -470,6 +480,18 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             }
             return;
         }
+        if(a->qs.visible&&a->focus>=0&&a->focus<a->button_count){
+            int target=a->buttons[a->focus].action;
+            if((target==A_QS_BRIGHTNESS||target==A_QS_VOLUME)&&
+               (key==KEY_LEFT||key==KEY_RIGHT||key==KEY_UP||key==KEY_DOWN||key==KEY_HOME||key==KEY_END)){
+                if(pressed){
+                    int step=key==KEY_LEFT||key==KEY_DOWN?-5:5;
+                    int percent=key==KEY_HOME?0:key==KEY_END?100:desktop_panel_level(a,target)+step;
+                    (void)desktop_panel_adjust(a,target,percent);
+                }
+                return;
+            }
+        }
         if(a->focus>=0&&a->focus<a->button_count&&(key==KEY_ENTER||key==KEY_KPENTER||key==KEY_SPACE)){
             Button *button=&a->buttons[a->focus];
             if(button->enabled){
@@ -482,7 +504,16 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     if(desktop_apps_visible(a)){
         if(key==KEY_BACKSPACE){if(pressed)action(a,A_KB_BACKSPACE);return;}
         if((key==KEY_ENTER||key==KEY_KPENTER)&&desktop_state.query[0]&&a->focus<0){
-            if(pressed&&desktop_state.count&&!desktop_state.pid)action(a,D_APP);
+            if(pressed&&!desktop_state.pid&&!desktop_state.catalog_pending){
+                for(int i=0;i<a->button_count;++i){
+                    int id=a->buttons[i].action;
+                    if((id>=D_APP&&id<D_APP+APP_VISIBLE)||
+                            (id>=D_BUILTIN&&id<D_BUILTIN+(int)HOME_PIN_COUNT)){
+                        action(a,id);
+                        break;
+                    }
+                }
+            }
             return;
         }
     }
@@ -494,6 +525,22 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     bool alt=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_ALT,XKB_STATE_MODS_EFFECTIVE)>0;
     if(ctrl&&!alt&&(a->screen==FILE_EDIT||a->screen==FILE_TEXT)&&(key==KEY_C||key==KEY_V)){
         clipboard_start(a,key==KEY_V);return;
+    }
+    if(ctrl&&!alt&&a->screen==FILE_BROWSER&&!files_picking(a)){
+        if(key==KEY_L){tap_action(a,D_FILE_PATH);return;}
+        if(key==KEY_F){tap_action(a,A_FS_QUERY);return;}
+        if(key==KEY_C){tap_action(a,D_FILE_COPY);return;}
+        if(key==KEY_X){tap_action(a,D_FILE_MOVE);return;}
+        if(key==KEY_V){tap_action(a,D_FILE_PASTE);return;}
+    }
+    if(ctrl&&!alt&&key==KEY_F&&desktop_settings_visible(a)){
+        desktop_settings.keyboard=true;a->dirty=true;return;
+    }
+    if(!ctrl&&!alt&&desktop_settings_input(a)){
+        if(key==KEY_BACKSPACE){tap_action(a,A_KB_BACKSPACE);return;}
+        if((key==KEY_ENTER||key==KEY_KPENTER)&&desktop_settings.keyboard){
+            tap_action(a,A_KB_ENTER);return;
+        }
     }
     uint32_t cp=xkb_state_key_get_utf32(w->keys,raw_key+8);
     bool special=key==KEY_ENTER||key==KEY_KPENTER||key==KEY_BACKSPACE||key==KEY_TAB||key==KEY_ESC||
@@ -516,6 +563,11 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     if(!ctrl&&!alt&&desktop_apps_visible(a)&&n>0&&n<(int)sizeof(bytes)){
         const char *part=bytes;
         while(*part)desktop_search_append(a,utf8_next(&part));
+        return;
+    }
+    if(!ctrl&&!alt&&desktop_settings_input(a)&&n>0&&n<(int)sizeof(bytes)){
+        const char *part=bytes;
+        while(*part)desktop_settings_append(a,utf8_next(&part));
         return;
     }
     if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||(a->screen==WEB_BROWSER&&a->web_mode))){
@@ -777,6 +829,8 @@ static bool shell_wl_present(App*a,bool light_only){
 }
 static void shell_wl_signal(int sig){
     if(sig==SIGRTMIN)shell_wl_apps=1;
+    else if(sig==SIGRTMIN+1)shell_wl_windows=1;
+    else if(sig==SIGRTMIN+2)shell_wl_panel=1;
     else if(sig==SIGUSR2)shell_wl_home=1;
     else shell_wl_toggle=1;
 }
@@ -836,6 +890,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
     ShellWayland*w=&shell_wl;
     if(layer){
         signal(SIGUSR2,shell_wl_signal);signal(SIGRTMIN,shell_wl_signal);
+        signal(SIGRTMIN+1,shell_wl_signal);signal(SIGRTMIN+2,shell_wl_signal);
         snprintf(w->pid_path,sizeof(w->pid_path),"%s/shell.pid",a->workdir);
         w->pid_fd=open(w->pid_path,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
         struct stat st;
@@ -872,6 +927,12 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(shell_wl_apps){
             shell_wl_apps=0;wayland_home_hide();desktop_show(a,1);
         }
+        if(shell_wl_windows){
+            shell_wl_windows=0;wayland_home_hide();desktop_show(a,2);
+        }
+        if(shell_wl_panel){
+            shell_wl_panel=0;wayland_home_hide();desktop_show(a,0);render(a);qs_open(a,true);
+        }
         if(shell_wl_toggle){
             shell_wl_toggle=0;
             if(w->layer_surface&&w->layer_version>=2){
@@ -888,6 +949,10 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(a->kb_bubble_until){if(a->now>=a->kb_bubble_until){a->kb_bubble_until=0;a->kb_bubble_cp=0;}a->dirty=true;}
         if(a->toast_until&&a->now>=a->toast_until){a->toast_until=0;a->dirty=true;}
         if(a->pointer_down||a->kinetic.active||recents_animating(a))a->dirty=true;
+        if(a->qs.visible&&!a->pointer_down&&!a->qs.dragging&&a->qs.target>0){
+            int height=desktop_panel_height(a);
+            if(a->qs.target!=height)qs_settle(a,(float)height);
+        }
         if(a->qs.visible&&a->qs.settle_at){qs_tick(a);a->dirty=true;}
         hold_tick(a);
         {int minute=(int)(time(NULL)/60);if(minute!=a->clock_minute){a->clock_minute=minute;a->dirty=true;}}

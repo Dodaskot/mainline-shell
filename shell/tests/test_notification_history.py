@@ -91,16 +91,24 @@ def exercise(binary, out):
             subprocess.run(['grim', '-o', 'HEADLESS-1', out / (name + '.png')], env=env, check=True)
 
         app = get(Atspi.get_desktop(0), 'Mainline Shell', Atspi.Role.APPLICATION)
-        get(app, 'Home', Atspi.Role.FRAME)
+        home = get(app, 'Home', Atspi.Role.FRAME)
         width, height = 540, 960
-        pointer.move(180, 8)
-        pointer.send('press')
-        time.sleep(.08)
-        pointer.move(180, 350)
-        time.sleep(.08)
-        pointer.move(180, 540)
-        pointer.send('release')
+        tap(get(home, 'Panel'))
         shade = get(app, 'Quick settings', Atspi.Role.FRAME)
+        time.sleep(.45)  # let the bottom sheet reach its touch coordinates
+        for label, minimum in [('Brightness', 1), ('Volume', 0)]:
+            slider = get(shade, label, Atspi.Role.SLIDER)
+            assert slider.get_minimum_value() == minimum and slider.get_maximum_value() == 100
+        tap(get(shade, 'Notifications'))
+        time.sleep(.45)  # the Notifications sheet is taller than Controls
+        def dnd_checked(checked):
+            toggle = child(shade, 'Do not disturb', Atspi.Role.TOGGLE_BUTTON)
+            return toggle and toggle.get_state_set().contains(Atspi.StateType.CHECKED) == checked
+        wait_for(lambda: dnd_checked(True), 'DND on in Quick Panel', shell)
+        tap(get(shade, 'Do not disturb', Atspi.Role.TOGGLE_BUTTON))
+        wait_for(lambda: dnd_checked(False), 'DND off from Quick Panel', shell)
+        tap(get(shade, 'Do not disturb', Atspi.Role.TOGGLE_BUTTON))
+        wait_for(lambda: dnd_checked(True), 'DND restored in Quick Panel', shell)
         tap(get(shade, 'History'))
         history = get(app, 'Notifications', Atspi.Role.FRAME)
         results = {}

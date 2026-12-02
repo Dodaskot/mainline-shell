@@ -40,7 +40,7 @@ def directory(root, parts, create=False):
         os.close(fd)
 
 
-def names(root, request, identity, digest, exclude=()):
+def names(root, request, identity, digest, exclude=(), *, with_tokens=False):
     require(type(request) is dict and type(request.get('all')) is bool and type(request.get('names')) is list,
             'INVALID_SELECTION', 'Choose entries in Files')
     listed = request['names']
@@ -59,7 +59,10 @@ def names(root, request, identity, digest, exclude=()):
             require(identity(os.stat(name,dir_fd=root,follow_symlinks=False))==token, 'SELECTION_CHANGED',
                     'A selected entry changed. Select it again.')
         result = listed
+        current = dict(zip(listed, tokens))
     require(result,'NOTHING_SELECTED','Select at least one entry')
+    if with_tokens:
+        return {name: current[name] for name in result}
     return result
 
 

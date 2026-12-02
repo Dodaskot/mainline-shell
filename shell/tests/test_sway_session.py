@@ -101,7 +101,7 @@ def verify_idle_lock(renderer_pid, command, window, pointer, visible, trace, ses
         return trace.exists() and any("ext_session_lock_v1" in line and ".locked()" in line
                                       for line in trace.read_text().splitlines())
     wait_for(locked, "compositor ext-session-lock acknowledgement", session)
-    pointer.click(270, 950)
+    pointer.click(75, 940)
     time.sleep(.25)
     assert visible() == "2: Apps", "the underlying Home affordance accepted input while locked"
 
@@ -339,7 +339,7 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
                 command(f'[con_id={window["id"]}] fullscreen enable')
                 assert view()["fullscreen_mode"] == 1
                 def hit_handle():
-                    pointer.click(270, 950)
+                    pointer.click(75, 940)
                     return visible() == "1: Home"
                 # Capture a real frame of the fullscreen client with its Home affordance.
                 time.sleep(0.6)
@@ -356,7 +356,7 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
                 checks.append("pointer click above fullscreen client returned Home and preserved fullscreen")
                 snap("home.png")
                 wait_for(lambda: notification_state()['banner'] is None, 'expired banner', session)
-                # Compare the title against the same shell opened through its Applications tile.
+                # Compare the launcher with the page opened by the native bottom bar.
                 from gi.repository import GdkPixbuf
                 def heading(name):
                     snap(name)
@@ -364,13 +364,29 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
                     crop=frame.new_subpixbuf(63,62,310,36)
                     return tuple(bytes(crop.get_pixels()[y*crop.get_rowstride():y*crop.get_rowstride()+310*crop.get_n_channels()]) for y in range(36))
                 home_title=heading('edge-home.png')
-                pointer.click(162,372)
+                pointer.click(220,900)
                 time.sleep(.65)
                 apps_title=heading('edge-apps-reference.png')
                 assert apps_title!=home_title
+                pointer.click(320,900)
+                time.sleep(.65)
+                windows_title=heading('edge-windows-reference.png')
+                assert windows_title not in (home_title,apps_title)
+                command('workspace "2: Apps"')
+                time.sleep(.35)
+                pointer.click(337,940)
+                wait_for(lambda: visible()=='1: Home', 'Windows from fullscreen', session)
+                wait_for(lambda: heading('edge-windows.png')==windows_title,'native Windows list',session)
+                assert view()["fullscreen_mode"]==1
+                checks.append("Windows overlay opened the compositor window list and preserved fullscreen")
+                command('workspace "2: Apps"')
+                time.sleep(.35)
+                pointer.click(205,940)
+                wait_for(lambda: visible()=='1: Home', 'Apps from fullscreen', session)
+                wait_for(lambda: heading('edge-apps-tap.png')==apps_title,'Applications through external bar',session)
                 command('workspace "2: Apps"')
                 time.sleep(.45)
-                pointer.move(95,955)
+                pointer.move(95,945)
                 pointer.send('press')
                 pointer.move(98,900)
                 pointer.move(99,715)
@@ -379,28 +395,14 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
                 wait_for(lambda: heading('edge-apps.png')==apps_title,'Applications after fullscreen swipe',session)
                 assert view()['fullscreen_mode']==1
                 checks.append('bottom swipe above fullscreen opened Applications and kept the external client')
-                command('exec swaymsg -q -t send_tick mainline-home')
-                time.sleep(.45)
-                # The 720x1600 canvas is centered at x=54 in the 540x960 output.
-                pointer.move(180, 8)
-                pointer.send('press')
-                time.sleep(.08)
-                pointer.move(180, 350)
-                time.sleep(.08)
-                pointer.move(180, 540)
-                pointer.send('release')
+                command('workspace "2: Apps"')
+                time.sleep(.35)
+                pointer.click(468,940)
+                wait_for(lambda: visible()=='1: Home','Panel from fullscreen',session)
                 time.sleep(.65)
-                snap("notification-shade.png")
-                pointer.click(114,238)
-                time.sleep(.55)
-                snap("notification-history.png")
-                pointer.click(178,165)
-                wait_for(lambda: notification_state()['dnd'], 'DND toggle in the C history screen', session)
-                quiet = post('Sync complete', 0)
-                state = notification_state()
-                assert state['banner'] is None and state['rows'][0]['id'] == quiet and state['total'] == 2
-                snap("notification-dnd.png")
-                checks.append("shade opened native history and C DND control suppressed the next banner while retaining the entry")
+                snap("external-panel.png")
+                assert view()["fullscreen_mode"]==1
+                checks.append("Panel control returned to the native panel above Home with the external app still present")
                 os.kill(pid, signal.SIGTERM)
                 wait_for(lambda: renderer() not in (0, pid), "replacement renderer", session)
                 assert client.poll() is None and view()["id"] == window["id"]
@@ -429,19 +431,18 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
                     wait_for(lambda: heading("restarted-home.png") == home_title,
                              "first visible Home frame from the replacement renderer", session)
                     def open_settings():
-                        pointer.click(372,650)
+                        pointer.click(445,73)
                         time.sleep(.6)
                         return heading("settings.png") != home_title
                     wait_for(open_settings, "Settings after returning to Home", session)
-                    # Sway's 540×960 output fits the 720×1600 portrait canvas
-                    # at 0.6× with a 54px left margin. Power occupies the right
-                    # half of Settings' action row (368,182,324,74).
                     def click_page(x, y, image):
                         pointer.click(x, y)
                         time.sleep(.45)  # let the page transition finish
                         return heading(image)
                     settings_title = heading("settings.png")
-                    power_title = click_page(372, 131, "power.png")
+                    session_title = click_page(270, 570, "session-settings.png")
+                    assert session_title != settings_title
+                    power_title = click_page(270, 280, "power.png")
                     assert power_title != settings_title, "Settings did not open Power"
                     confirm_title = click_page(270, 356, "logout-confirm.png")
                     assert confirm_title != power_title, "Power did not open logout confirmation"

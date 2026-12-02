@@ -28,7 +28,12 @@ enum { W7_ANIM_NONE, W7_ANIM_OPEN, W7_ANIM_CLOSE, W7_ANIM_MIN };
 #define W7_ORB_W 100        /* the Start button's part of the taskbar */
 #define W7_TASK_W 116       /* a window's button on the taskbar: its icon, no name */
 
-static bool w7_on(void){return fx_aero()&&fx_light();}
+static bool w7_on(void){
+#ifdef MAINLINE_SHELL
+    if (desktop_mode) return false;
+#endif
+    return fx_aero()&&fx_light();
+}
 static bool w7_desktop_shown(const App*a){return a->w7.on&&a->w7.desktop&&!a->locked;}
 
 /* --- the windows' state ---------------------------------------------------------------------------------------- */

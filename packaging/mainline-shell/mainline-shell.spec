@@ -1,5 +1,5 @@
 Name:           mainline-shell
-Version:        0.1.7
+Version:        0.1.8
 Release:        1%{?dist}
 Summary:        Recovery UI adapted to Wayland (development preview)
 License:        MIT AND OFL-1.1 AND Apache-2.0 AND Bitstream-Vera
@@ -77,6 +77,11 @@ sh packaging/mainline-shell/stage.sh "%{buildroot}" /usr
 %license %{_datadir}/licenses/mainline-shell/
 
 %changelog
+* Wed Dec 02 2026 Dodaskot <86083703+Dodaskot@users.noreply.github.com> - 0.1.8-1
+- Add shared Home, Apps, Windows and Panel navigation.
+- Redesign Files, Quick Panel and Settings with the shared glass material.
+- Add the Mainline sign-in theme for SDDM and carry the Android time zone into Termux previews.
+
 * Wed Dec 02 2026 Dodaskot <86083703+Dodaskot@users.noreply.github.com> - 0.1.7-1
 - Filter idle IIO noise and keep configured glass lighting when IIO is busy.
 - Expose reflection and tilt preferences to desktop accessibility clients.

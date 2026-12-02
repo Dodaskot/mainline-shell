@@ -25,12 +25,32 @@ static bool media_card_shown(const App*a);
 static void media_card_control(App*a,int action);
 static uint32_t media_card_position(const App*a);
 
+#ifdef MAINLINE_SHELL
+static int tab_top(const App *a);
+static void render_desktop_shade(App *a);
+static int desktop_panel_height(const App *a);
+static bool desktop_panel_notices;
+
+static bool shade_contains(const App *a, int y) {
+    if (desktop_mode) return y >= tab_top(a) - 12 - (int)a->qs.height && y < CH;
+    return y < a->qs.height;
+}
+#else
+static bool shade_contains(const App *a, int y) { return y < a->qs.height; }
+#endif
+
 static bool shade_media(const App*a){return media_card_shown(a);}
 static bool shade_job(const App*a){return a->job.pid&&job_long(a->job.kind);}
 /* Layout: rows from QS_TOP down; the compact panel ends after the brightness and the media card. */
 static int qs_row_brightness(void){return QS_TOP+148+144;}
 static bool w7_on(void);static int w7_qs_full(App*a);static void w7_render_shade(App*a);
-static int qs_compact_height(const App*a){if(w7_on())return w7_qs_full((App*)a);return qs_row_brightness()+148+(shade_media(a)?196:0)+52;}
+static int qs_compact_height(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode)return desktop_panel_height(a);
+#endif
+    if(w7_on())return w7_qs_full((App*)a);
+    return qs_row_brightness()+148+(shade_media(a)?196:0)+52;
+}
 static int qs_expanded_height(const App*a){
     int y=qs_row_brightness()+148;
     if(torch_ready((App*)a))y+=148;
@@ -39,7 +59,14 @@ static int qs_expanded_height(const App*a){
     if(shade_job(a))y+=166;
     return y+52;
 }
-static int qs_height_max(const App*a){if(w7_on())return w7_qs_full((App*)a);int h=qs_expanded_height(a);return h>CH-40?CH-40:h;}
+static int qs_height_max(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode)return qs_compact_height(a);
+#endif
+    if(w7_on())return w7_qs_full((App*)a);
+    int h=qs_expanded_height(a);
+    return h>CH-40?CH-40:h;
+}
 
 static bool qs_can_open(const App*a){
     /* Over a video in full screen too (2026-11-22, the owner), but not over one on its side: the status bar
@@ -53,6 +80,13 @@ static bool qs_capture(App*a){
     if(!a->qs.backdrop)return false;
     /* The browser's last frames went straight to the panel: the picture is made whole first. */
     web_sync_pixels(a);
+#ifdef MAINLINE_SHELL
+    if(desktop_mode){
+        /* Wayland sends the glass frame to the compositor without keeping a dense copy. */
+        memcpy(a->qs.backdrop,frame_shown(a),(size_t)NW*NH*sizeof(uint32_t));
+        return true;
+    }
+#endif
     /* Windows 7's look: its window over the page, the page as it is (the owner's mock-ups, 2026-11-29); else blurred.
        The frame as it is shown: with the GPU's glass, the helper's (frame_shown) */
     {const uint32_t*shown=transition_source(a);
@@ -87,13 +121,8 @@ static void qs_release(App*a){
 /* --- drawing ---------------------------------------------------------------------------------------- */
 static bool w7_on(void);
 static void w7_tray(App*a);
-static void qs_status_line(App*a){
-    /* Windows 7's look: its tray, as over every page (2026-11-29, the owner: no recovery's name at the top); only
-       drawn here, the panel's own buttons answer */
-    if(w7_on()){int buttons=a->button_count;w7_tray(a);a->button_count=buttons;return;}
-    icon(a,A_OS,30,28,30,ORANGE);text(a,70,32,0,MUTED,status_brand_name());bt_status(a,70+text_width(status_brand_name(),0));
-    char now[16],date[96];clock_text(a,now,sizeof(now),date,sizeof(date));int clock_w=text_width(now,1);text(a,CW-32-clock_w,27,1,TEXT,now);
-    (void)wifi_status(a,battery_status(a,CW-32-clock_w-20));
+static void qs_status_line(App *a) {
+    status_row(a);
 }
 static void qs_slider(App*a,Rect card,unsigned int percent,bool usable,int action){
     int track=card.y+card.h-44,knob=76+(int)(percent>100?100:percent)*568/100;
@@ -194,6 +223,9 @@ static void qs_job_card(App*a,int y){
     register_button(a,card,A_QS_JOB,true,0);
 }
 static void render_shade(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode){render_desktop_shade(a);return;}
+#endif
     if(w7_on()){w7_render_shade(a);return;}
     float progress=a->qs.height/(float)qs_compact_height(a);if(progress>1.f)progress=1.f;if(progress<0.f)progress=0.f;
     memcpy(a->pixels,a->qs.backdrop,(size_t)NW*NH*sizeof(uint32_t));
@@ -358,7 +390,7 @@ static bool shade_pointer(App*a,bool down,int x,int y){
     if(down&&!a->pointer_down){
         a->pointer_down=true;s->down_x=x;s->down_y=y;s->down_at=a->now;s->down_height=s->height;s->moved=false;s->held=false;
         s->last_y=y;s->last_at=a->now;s->velocity=0;s->slider=QS_SLIDER_NONE;s->settle_at=0;s->target=s->height;
-        s->press=y<s->height?qs_button_at(a,x,y):0;a->pressed_action=s->press;
+        s->press=shade_contains(a,y)?qs_button_at(a,x,y):0;a->pressed_action=s->press;
         if(s->press==A_QS_BRIGHTNESS&&display_slider_ready(a)){
 #ifdef MAINLINE_SHELL
             if(desktop_mode)desktop_light_grab();
@@ -372,12 +404,16 @@ static bool shade_pointer(App*a,bool down,int x,int y){
     }
     if(!a->pointer_down)return true;
     if(down){
-        if(a->now>s->last_at){float v=(float)(y-s->last_y)/(float)(a->now-s->last_at);s->velocity=s->velocity*0.4f+v*0.6f;s->last_y=y;s->last_at=a->now;}
+        int direction=1;
+#ifdef MAINLINE_SHELL
+        if(desktop_mode&&s->down_height>0)direction=-1;
+#endif
+        if(a->now>s->last_at){float v=direction*(float)(y-s->last_y)/(float)(a->now-s->last_at);s->velocity=s->velocity*0.4f+v*0.6f;s->last_y=y;s->last_at=a->now;}
         if(s->slider){qs_slide(a,x,false);return true;}
         if(!s->moved&&(abs(x-s->down_x)>QS_TAP_SLOP||abs(y-s->down_y)>QS_TAP_SLOP)){s->moved=true;a->pressed_action=0;s->press=0;
             if(abs(y-s->down_y)>=abs(x-s->down_x)){s->dragging=true;s->down_y=y;}}
         if(s->dragging){
-            float h=s->down_height+(float)(y-s->down_y),top=(float)qs_height_max(a);
+            float h=s->down_height+direction*(float)(y-s->down_y),top=(float)qs_height_max(a);
             if(h>top)h=top+(h-top)*0.25f;
             if(h<0)h=0;
             s->height=h;if(h>qs_compact_height(a)+24)s->expanded=true;a->dirty=true;
@@ -391,11 +427,11 @@ static bool shade_pointer(App*a,bool down,int x,int y){
     if(s->dragging){qs_release(a);return true;}
     if(s->held){s->held=false;return true;}
     if(!s->moved){
-        if(s->down_y>=s->height)qs_close(a);  /* beside the panel */
+        if(!shade_contains(a,s->down_y))qs_close(a);  /* beside the panel */
         else{
             int id=qs_button_at(a,x,y);
             if(id&&id==s->press)qs_tap(a,id);
-            else if(!id&&s->down_y>s->height-70){a->qs.expanded=!a->qs.expanded;qs_settle(a,(float)(a->qs.expanded?qs_height_max(a):qs_compact_height(a)));}
+            else if(!id&&qs_compact_height(a)!=qs_height_max(a)&&s->down_y>s->height-70){a->qs.expanded=!a->qs.expanded;qs_settle(a,(float)(a->qs.expanded?qs_height_max(a):qs_compact_height(a)));}
         }
     }
     s->press=0;a->dirty=true;return true;

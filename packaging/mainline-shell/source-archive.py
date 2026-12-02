@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def selected(name: str) -> bool:
     p = Path(name)
     if any(part.startswith('.') for part in p.parts):
-        return name in ('.gitignore', '.github/workflows/mainline-shell.yml', 'packaging/mainline-shell/aur/.SRCINFO')
+        return name in ('.gitattributes', '.gitignore', '.github/workflows/mainline-shell.yml', 'packaging/mainline-shell/aur/.SRCINFO')
     if name in ('archive_members.py', 'file_types.py', 'media/a22x_media.c', 'LICENSE', 'README.md', 'Makefile', 'terminal.py', 'theme_codec.py', 'operation_lock.py', 'keys/archlinuxarm.asc'):
         return True
     if name.startswith('packaging/mainline-shell/'):
@@ -41,6 +41,8 @@ def selected(name: str) -> bool:
         return p.suffix in ('.md', '.json')
     if name.startswith('tests/'):
         return p.name.startswith(('test_mainline_shell', 'test_desktop_shell')) and p.suffix == '.py'
+    if p.parts[:2] == ('ui', 'i18n') and len(p.parts) == 3:
+        return p.suffix == '.po' or p.name == 'messages.txt'
     if name.startswith('ui/wayland-protocols/'):
         return p.suffix == '.xml' or p.name.startswith(('LICENSE', 'COPYING'))
     if len(p.parts) == 2 and p.parts[0] == 'ui':

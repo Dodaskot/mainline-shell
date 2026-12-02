@@ -86,7 +86,10 @@ def run(artifacts):
                     dst=artifacts/(label+'.png')
                     subprocess.run(['grim','-o','HEADLESS-1',dst],env=env,check=True)
                     return hashlib.sha256(dst.read_bytes()).hexdigest()
-                press(page('Home'),'Settings');press(page('Settings'),'Display');frame=page('Display settings')
+                press(page('Home'),'Settings')
+                press(page('Settings'),'Screen')
+                press(page('Screen'),'Display settings')
+                frame=page('Display settings')
                 state(frame,'HEADLESS-1')
                 for case,mode in [('desktop','1280x720'),('portrait','540x960')]:
                     command('output','HEADLESS-1','mode',mode)

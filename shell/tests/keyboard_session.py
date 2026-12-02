@@ -18,10 +18,10 @@ def exercise(work, env, pointer, ipc, command, snap, session, log, wait_for, nod
         return next((node for node in nodes(ipc('get_tree')) if node.get('app_id') == 'org.mainline.OskTest'), None)
 
     def swipe(right):
-        pointer.move(261 if right else 284, 950)
+        pointer.move(191 if right else 246, 950)
         pointer.send('press')
         time.sleep(.08)
-        pointer.move(301 if right else 241, 950)
+        pointer.move(243 if right else 194, 950)
         time.sleep(.08)
         pointer.send('release')
 

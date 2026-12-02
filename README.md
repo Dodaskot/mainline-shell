@@ -13,6 +13,12 @@ For a system install, prefer a package for your distribution. From source, run s
 
 [Session, hardware integration and tests](shell/README.md) · [Native packages and signed repositories](packaging/mainline-shell/README.md) · [Source and licenses](docs/mainline-shell-provenance.md)
 
+## Use the shell
+
+Home, Apps, Windows and Panel are available from the bottom navigation. Home opens pinned tools and resumes recent tasks. In Files, use a row menu or long press to select items, then use Copy or Move and paste into the destination folder. Move uses an atomic rename within a filesystem. The Files menu also opens the available volumes.
+
+Settings groups the controls by task. In Appearance, choose a theme from the previews and use Undo to return to the previous theme. The SDDM sign-in theme can be selected on systems that run SDDM with a Qt 6 Wayland greeter. [Session and sign-in setup](shell/README.md)
+
 ## Updates
 
-The package remains mainline-shell. Existing installations can continue using the signed Mainline Recovery package repositories and their immutable releases. New updates and package repository links will be published in this project. [Legacy package channel](https://github.com/Dodaskot/mainline-recovery/tree/mainline-shell-packages) · [Releases](https://github.com/Dodaskot/mainline-shell/releases)
+The package name is mainline-shell. Follow the signed channel instructions for your distribution and architecture. Existing Mainline Recovery releases and channels remain available. [Mainline Shell package channel](https://github.com/Dodaskot/mainline-shell/tree/mainline-shell-packages) · [Legacy package channel](https://github.com/Dodaskot/mainline-recovery/tree/mainline-shell-packages) · [Releases](https://github.com/Dodaskot/mainline-shell/releases)

@@ -146,6 +146,7 @@ sh shell/preview/termux.sh start
 
 Open Termux:X11 to use the session. To end it from a second Termux tab, run
 `sh shell/preview/termux.sh stop`. The preview uses Android's screen lock.
+It reads Android's time zone when the session starts.
 On the OnePlus 15, Settings rendered at 1272×2772 in the outer X11 window
 after the Android activity supplied its portrait dimensions. The phone runs
 the Linux programs locally in PRoot. Android provides the display and owns

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Global Home affordance for a dedicated Sway session, including fullscreen."""
+"""Shell navigation on external Sway workspaces, including fullscreen windows."""
 import json
+import locale
 import os
 from pathlib import Path
 import signal
@@ -13,10 +14,23 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango
 
 
 from keyboard import Keyboard
+
+PAGES = ("home", "launcher", "windows", "panel")
+SYMBOLS = ("go-home-symbolic", "view-grid-symbolic", "window-restore-symbolic", "preferences-system-symbolic")
+LABELS = (
+    ("Home", "Apps", "Windows", "Panel"),
+    ("Дім", "Програми", "Вікна", "Панель"),
+    ("Start", "Programme", "Fenster", "Panel"),
+    ("Inicio", "Aplicaciones", "Ventanas", "Panel"),
+    ("Accueil", "Applications", "Fenêtres", "Panneau"),
+    ("Dom", "Aplikacje", "Okna", "Panel"),
+)
+LANGUAGES = ("en", "uk", "de", "es", "fr", "pl")
+PAGE_SIGNALS = dict(zip(PAGES, (signal.SIGUSR2, signal.SIGRTMIN, signal.SIGRTMIN + 1, signal.SIGRTMIN + 2)))
 
 
 class HandleTouch:
@@ -33,7 +47,7 @@ class HandleTouch:
         self.origin = None
         self.moved = False
 
-    def event(self, _widget, event):
+    def event(self, _widget, event, page):
         kind = event.type
         sequence = event.get_event_sequence()
         if kind == Gdk.EventType.TOUCH_BEGIN:
@@ -51,7 +65,7 @@ class HandleTouch:
                     if self.moved:
                         self.navigation.swipe(x, y)
                     else:
-                        self.navigation.go_home()
+                        self.navigation.go_page(page)
             if kind == Gdk.EventType.TOUCH_END:
                 self.contacts.discard(sequence)
                 self.origin = None
@@ -60,7 +74,7 @@ class HandleTouch:
 
 class Navigation:
     def __init__(self, shell_pid):
-        self.keyboard = Keyboard()
+        self.keyboard = Keyboard(visibility_changed=self.update_bars)
         self.shell_pid = shell_pid
         self.shell_fd = os.pidfd_open(shell_pid)
         self.ready_file = Path(os.environ["XDG_RUNTIME_DIR"]) / "mainline-shell/shell.pid"
@@ -76,23 +90,37 @@ class Navigation:
         self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
         self.refresh()
 
-    def select_page(self, signum=signal.SIGUSR2):
-        # The renderer publishes its pid after installing SIGUSR2. The pidfd
+    def select_page(self, page="home"):
+        # The renderer publishes its pid after installing the page handlers. The pidfd
         # refers only to the child created by this session's supervisor.
         try:
             if self.ready_file.read_text().strip() == str(self.shell_pid):
-                signal.pidfd_send_signal(self.shell_fd, signum)
+                signal.pidfd_send_signal(self.shell_fd, PAGE_SIGNALS[page])
         except (OSError, ValueError):
             pass
 
-    def go_home(self, *_):
-        if self.keyboard.shown:
-            self.keyboard.set_visible(False)
+    def go_page(self, page):
         result = subprocess.run(["swaymsg", "-q", 'workspace "1: Home"'], check=False)
         if result.returncode == 0:
-            self.select_page()
+            # Sway delivers the focus event before this request. The page named
+            # by the tick takes precedence over the workspace's Home default.
+            subprocess.run(["swaymsg", "-q", "-t", "send_tick", f"mainline-{page}"], check=False)
 
-    def create_handle(self, monitor):
+    def preferences(self):
+        language = (os.environ.get("LANGUAGE") or locale.getlocale()[0] or "").split(":")[0]
+        language = language.split("_")[0].split(".")[0]
+        index = LANGUAGES.index(language) if language in LANGUAGES else 0
+        path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        try:
+            data = json.loads((path / "mainline-shell/settings.json").read_text())
+            chosen = data.get("language")
+            if type(chosen) is int and 0 <= chosen < len(LANGUAGES):
+                index = chosen
+            return LABELS[index], data.get("theme") == "daylight"
+        except (OSError, ValueError, AttributeError):
+            return LABELS[index], False
+
+    def create_bar(self, monitor):
         window = Gtk.Window()
         screen = window.get_screen()
         visual = screen.get_rgba_visual()
@@ -109,42 +137,78 @@ class Navigation:
         GtkLayerShell.set_exclusive_zone(window, -1)
         GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
 
-        button = Gtk.Button()
-        button.set_relief(Gtk.ReliefStyle.NONE)
-        button.set_can_focus(False)
-        button.set_size_request(96, 24)
-        button.get_accessible().set_name("Home")
-        button.get_accessible().set_description("Swipe up for applications, right for keyboard, left to hide")
-        button.connect("clicked", self.go_home)
-        pill = Gtk.Box()
-        pill.set_size_request(64, 5)
-        pill.set_halign(Gtk.Align.CENTER)
-        pill.set_valign(Gtk.Align.CENTER)
-        button.add(pill)
-        window.add(button)
+        row = Gtk.Box(homogeneous=True, spacing=4)
+        row.set_name("mainline-pages")
+        row.set_margin_start(10)
+        row.set_margin_end(10)
+        window.add(row)
         css = Gtk.CssProvider()
         css.load_from_data(b"""
-            #mainline-edge, #mainline-edge button {
-                background: transparent; border: 0; box-shadow: none; padding: 0;
-                min-width: 0; min-height: 0;
+            #mainline-edge { background: transparent; }
+            #mainline-pages {
+                background: rgba(25, 30, 43, 0.94); color: #f0f3f8;
+                border: 1px solid rgba(226, 235, 253, 0.46); border-radius: 23px;
+                padding: 2px; margin-bottom: 5px;
             }
-            #mainline-edge button box {
-                background-color: #e9edf6; border-radius: 6px;
-                box-shadow: 0 0 2px 1px rgba(0,0,0,0.65);
+            #mainline-pages.light {
+                background: rgba(232, 241, 252, 0.95); color: #182235;
+                border-color: rgba(90, 110, 150, 0.55);
+            }
+            #mainline-pages button {
+                background: transparent; border: 0; color: inherit;
+                border-radius: 18px; box-shadow: none; padding: 1px 5px;
+                min-width: 0; min-height: 47px; font-size: 13px;
+            }
+            #mainline-pages button:hover { background: rgba(149, 169, 210, 0.20); }
+            #mainline-pages button:active { background: rgba(149, 169, 210, 0.30); }
+            #mainline-pages.keyboard { padding: 0; margin-bottom: 0; border-radius: 11px; }
+            #mainline-pages.keyboard button {
+                padding: 0; min-height: 22px; border-radius: 10px;
             }
         """)
-        for widget in (window, button, pill):
-            widget.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         touch = HandleTouch(self)
-        button.add_events(Gdk.EventMask.TOUCH_MASK)
-        button.connect("touch-event", touch.event)
         window.connect("unmap", touch.reset)
-        drag = Gtk.GestureDrag.new(button)
-        drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        drag.connect("begin", self.pointer_begin)
-        drag.connect("drag-end", self.drag_end)
-        window.home_gesture = drag
+        window.navigation_widgets = []
+        window.navigation_row = row
+        for page, glyph in zip(PAGES, SYMBOLS):
+            button = Gtk.Button()
+            button.set_relief(Gtk.ReliefStyle.NONE)
+            button.set_can_focus(False)
+            button.connect("clicked", lambda _button, target=page: self.go_page(target))
+            button.add_events(Gdk.EventMask.TOUCH_MASK)
+            button.connect("touch-event", touch.event, page)
+            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1,
+                             halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+            icon = Gtk.Image.new_from_icon_name(glyph, Gtk.IconSize.MENU)
+            label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END)
+            label.set_no_show_all(True)
+            column.pack_start(icon, False, False, 0)
+            column.pack_start(label, False, False, 0)
+            button.add(column)
+            row.pack_start(button, True, True, 0)
+            drag = Gtk.GestureDrag.new(button)
+            drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            drag.connect("begin", self.pointer_begin)
+            drag.connect("drag-end", self.drag_end)
+            window.navigation_widgets.append((button, icon, label, drag))
+        for widget in (window, row, *(parts[0] for parts in window.navigation_widgets)):
+            widget.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         return window
+
+    def update_bars(self):
+        if not hasattr(self, "windows"):
+            return
+        labels, light = self.preferences()
+        compact = self.keyboard.shown
+        for window in self.windows.values():
+            style = window.navigation_row.get_style_context()
+            for name, enabled in (("light", light), ("keyboard", compact)):
+                (style.add_class if enabled else style.remove_class)(name)
+            for (button, icon, label, _), text in zip(window.navigation_widgets, labels):
+                button.get_accessible().set_name(text)
+                label.set_text(text)
+                label.set_visible(not compact)
+                icon.set_pixel_size(16 if compact else 23)
 
     def pointer_begin(self, gesture, sequence):
         # GTK identifies mouse events with a null sequence. Touch can end
@@ -163,11 +227,7 @@ class Navigation:
             self.keyboard.set_visible(x > 0)
             return True
         if y <= -16 and -y > abs(x):
-            if self.keyboard.shown:
-                self.keyboard.set_visible(False)
-            # Workspace focus is delivered before the tick on the same IPC stream.
-            subprocess.run(["swaymsg", "-q", 'workspace "1: Home"'], check=True)
-            subprocess.run(["swaymsg", "-q", "-t", "send_tick", "mainline-launcher"], check=True)
+            self.go_page("launcher")
             return True
         return False
 
@@ -183,12 +243,13 @@ class Navigation:
             self.windows.pop(removed).destroy()
         for monitor in monitors:
             if monitor not in self.windows:
-                self.windows[monitor] = self.create_handle(monitor)
+                self.windows[monitor] = self.create_bar(monitor)
             rect = monitor.get_geometry()
             if outputs.get((rect.x, rect.y)) == "1: Home":
                 self.windows[monitor].hide()
             else:
                 self.windows[monitor].show_all()
+        self.update_bars()
 
     def event(self, stream, result):
         try:
@@ -197,12 +258,11 @@ class Navigation:
                 Gtk.main_quit()
                 return
             event = json.loads(line)
-            if event.get("payload") == "mainline-keyboard":
+            payload = event.get("payload", "")
+            if payload == "mainline-keyboard":
                 self.keyboard.set_visible(not self.keyboard.shown)
-            elif event.get("payload") == "mainline-launcher":
-                self.select_page(signal.SIGRTMIN)
-            elif event.get("payload") == "mainline-home":
-                self.select_page()
+            elif payload.startswith("mainline-") and payload[9:] in PAGE_SIGNALS:
+                self.select_page(payload[9:])
             elif event.get("change") == "focus" and (event.get("current") or {}).get("name") == "1: Home":
                 if self.keyboard.shown:
                     self.keyboard.set_visible(False)

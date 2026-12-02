@@ -25,12 +25,13 @@ def focused(node):
 
 
 class Keyboard:
-    def __init__(self):
+    def __init__(self, visibility_changed=None):
         self.process = None
         self.proxy = None
         self.owner = None
         self.fullscreen = None
         self.shown = False
+        self.visibility_changed = visibility_changed
         libdir = Path(os.environ.get('MAINLINE_SHELL_LIBDIR') or Path(__file__).parent)
         built_in = libdir / 'mainline-shell-keyboard'
         force_builtin = os.environ.get('MAINLINE_SHELL_OSK') == 'builtin'
@@ -77,6 +78,7 @@ class Keyboard:
                 self.reserve(visible.get_boolean())
 
     def reserve(self, visible):
+        changed = visible != self.shown
         self.shown = visible
         # The input method uses the compositor top layer. Make room for it on
         # a fullscreen app and restore that exact window when it goes away.
@@ -94,6 +96,8 @@ class Keyboard:
             self.fullscreen = None
             suffix = ' global' if mode == 2 else ''
             subprocess.run(['swaymsg', '-q', f'[con_id={ident}] fullscreen enable{suffix}'])
+        if changed and self.visibility_changed:
+            self.visibility_changed()
 
     def set_visible(self, visible):
         if self.proxy and self.process.poll() is not None:

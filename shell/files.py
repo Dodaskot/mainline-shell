@@ -9,7 +9,7 @@ inspected; following one is an explicit separate resolve operation.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import ctypes
 import hashlib
 import file_tree
@@ -194,6 +194,114 @@ def selection_request(path):
         return json.load(stream)
 
 
+def copy_regular(source, name, destination, target, info, token, publish, recheck):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    with os.fdopen(os.open(name, flags, dir_fd=source), "rb") as stream:
+        require(entry_identity(os.fstat(stream.fileno())) == token, "ENTRY_CHANGED",
+                "The selected file changed before copying")
+        temporary = ".mainline-copy-" + secrets.token_hex(12)
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o600, dir_fd=destination)
+        try:
+            try:
+                remaining = info.st_size
+                while remaining:
+                    data = os.read(stream.fileno(), min(remaining, 1024 * 1024))
+                    require(data, "ENTRY_CHANGED", "The source file shrank during copying")
+                    write_all(fd, data)
+                    remaining -= len(data)
+                require(entry_identity(os.fstat(stream.fileno())) == token, "ENTRY_CHANGED",
+                        "The source changed while copying")
+                os.fchmod(fd, stat.S_IMODE(info.st_mode) & 0o777)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            recheck()
+            publish(destination, temporary, destination, target)
+            os.fsync(destination)
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(temporary, dir_fd=destination)
+
+
+def transfer_entries(args, source_volume):
+    from archives import directory, names
+
+    require(args.confirm and args.mode in ("copy", "move"), "CONFIRMATION_REQUIRED",
+            "Choose Paste in the destination folder")
+    moving = args.mode == "move"
+    destination_volume = volume(args, destination=True)
+    require(not destination_volume["read_only"] and (not moving or not source_volume["read_only"]),
+            "READ_ONLY", "The transfer needs writable folders")
+    with (parent_fd(source_volume, args.path) as (parent, leaf),
+          directory(parent, [leaf]) as source,
+          parent_fd(destination_volume, args.destination) as (target_parent, target_leaf),
+          directory(target_parent, [target_leaf]) as destination):
+        source_stat, destination_stat = os.fstat(source), os.fstat(destination)
+        require(not os.path.samestat(source_stat, destination_stat), "SAME_DIRECTORY",
+                "Choose a different destination folder")
+        require(not moving or source_stat.st_dev == destination_stat.st_dev, "CROSS_DEVICE_MOVE",
+                "Copy to the other filesystem first. Move requires the same filesystem.")
+        selected = names(source, selection_request(args.selection_file), entry_identity, digest,
+                         with_tokens=True)
+        for name in selected:
+            try:
+                os.stat(name, dir_fd=destination, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise ShellError("DESTINATION_EXISTS", f"The destination already contains {name}")
+
+        def recheck_path(path, opened, to_destination):
+            with (parent_fd(volume(args, destination=to_destination), path) as (p, n),
+                  directory(p, [n]) as current):
+                require(os.path.samestat(os.fstat(current), opened), "DIRECTORY_CHANGED",
+                        "A transfer folder moved or was replaced")
+
+        completed = 0
+
+        def publish(parent, leaf, target_parent, target):
+            nonlocal completed
+            no_replace(parent, leaf, target_parent, target)
+            completed += 1
+
+        for name, token in selected.items():
+            def recheck():
+                recheck_path(args.path, source_stat, False)
+                recheck_path(args.destination, destination_stat, True)
+                require(entry_identity(os.stat(name, dir_fd=source, follow_symlinks=False)) == token,
+                        "ENTRY_CHANGED", "A selected entry changed during the transfer")
+
+            try:
+                recheck()
+                info = os.stat(name, dir_fd=source, follow_symlinks=False)
+                require(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode),
+                        "UNSUPPORTED_ENTRY", "The selection contains a special file")
+                if moving:
+                    publish(source, name, destination, name)
+                    os.fsync(destination)
+                    os.fsync(source)
+                elif stat.S_ISDIR(info.st_mode):
+                    file_tree.copy(source, name, destination, name, token, entry_identity,
+                                   publish, write_all, lambda _parent: recheck())
+                elif stat.S_ISREG(info.st_mode):
+                    copy_regular(source, name, destination, name, info, token, publish, recheck)
+                else:
+                    temporary = ".mainline-copy-" + secrets.token_hex(12)
+                    os.symlink(os.readlink(name, dir_fd=source), temporary, dir_fd=destination)
+                    try:
+                        recheck()
+                        publish(destination, temporary, destination, name)
+                        os.fsync(destination)
+                    finally:
+                        with suppress(FileNotFoundError):
+                            os.unlink(temporary, dir_fd=destination)
+            except (OSError, ShellError) as error:
+                if not completed:
+                    raise
+                return {"transferred": completed, "total": len(selected), "transfer_error": str(error)}
+        return {"transferred": completed, "total": len(selected)}
+
+
 def execute(args):
     runtime_directory()
     if args.operation == "inventory":
@@ -213,6 +321,8 @@ def execute(args):
               "volume": vol, "volume_id": vol["id"], "volume_token": vol["volume_token"],
               "path": args.path, "read_only": vol["read_only"], "write_supported": vol["write_supported"]}
     path_parts(args.path)
+    if args.operation == "transfer":
+        return {**common, **transfer_entries(args, vol)}
     if args.operation == "list":
         require(0 <= args.offset < 2**32 and 1 <= args.limit <= 256, "INVALID_PAGE", "Invalid directory page")
         with parent_fd(vol, args.path) as (parent, name):
@@ -370,28 +480,10 @@ def execute(args):
             if args.operation == "rename": no_replace(source, name, dest, target)
             else:
                 require(selected["type"] == "file", "NOT_REGULAR", "Copy supports regular files")
-                with file_fd(vol, args.path) as input_fd:
-                    require(entry_identity(os.fstat(input_fd)) == selected["entry_token"],
-                            "ENTRY_CHANGED", "The selected file changed before copying")
-                    temporary = ".mainline-copy-" + secrets.token_hex(12)
-                    output_fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                        0o600, dir_fd=dest)
-                    try:
-                        try:
-                            while True:
-                                data = os.read(input_fd, 1024 * 1024)
-                                if not data: break
-                                write_all(output_fd, data)
-                            require(entry_identity(os.fstat(input_fd)) == selected["entry_token"],
-                                    "ENTRY_CHANGED", "The source changed while copying")
-                            os.fchmod(output_fd, selected["mode"] & 0o777)
-                            os.fsync(output_fd)
-                        finally: os.close(output_fd)
-                        no_replace(dest, temporary, dest, target)
-                        os.fsync(dest)
-                    finally:
-                        try: os.unlink(temporary, dir_fd=dest)
-                        except FileNotFoundError: pass
+                def recheck_source():
+                    require(entry_identity(os.stat(name, dir_fd=source, follow_symlinks=False)) == selected["entry_token"],
+                            "ENTRY_CHANGED", "The source changed while copying")
+                copy_regular(source, name, dest, target, current, selected["entry_token"], no_replace, recheck_source)
     elif args.operation == "delete":
         selected = checked_entry(vol, args)
         with parent_fd(vol, args.path) as (parent, name):
@@ -437,7 +529,7 @@ def main(argv=None):
     parser.add_argument("--desktop", action="store_true")
     # Compatibility with the existing UI's old prefix, not fixture behavior.
     parser.add_argument("--fixture", help=argparse.SUPPRESS)
-    parser.add_argument("operation", choices=("inventory", "mount", "unmount", "list", "stat", "read", "write", "mkdir", "rename", "copy", "copy-tree", "delete", "chmod", "chown", "resolve", "pack", "unpack", "preview-trash", "trash", "restore-trash"))
+    parser.add_argument("operation", choices=("inventory", "mount", "unmount", "list", "stat", "read", "write", "mkdir", "rename", "copy", "copy-tree", "delete", "chmod", "chown", "resolve", "pack", "unpack", "preview-trash", "trash", "restore-trash", "transfer"))
     for name in ("volume", "expected-volume-token", "destination-volume", "expected-destination-volume-token",
                  "expected-entry-token", "expected-sha256", "destination", "text-file", "selection-file", "expected-selection-sha256", "batch", "kinds", "uid", "gid"):
         parser.add_argument("--" + name, default="")

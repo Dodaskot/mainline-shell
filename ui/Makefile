@@ -13,8 +13,6 @@ UI_HEADERS += keyboard_rows.h battery_probe.h glass_scanout_ui.h glass_scanout_c
 all: a22x-recovery-ui
 
 i18n:
-	python3 -B tools/extract_i18n.py
-	python3 -B tools/update_po.py
 	python3 -B tools/generate_i18n.py
 
 a22x-recovery-ui: recovery_ui.c json_min.c $(UI_HEADERS)
@@ -289,7 +287,7 @@ $(MS_WL)/protocols.stamp: Makefile $(WAYLAND_PROTOCOLS)/stable/presentation-time
 	wayland-scanner private-code wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WL)/wlr-foreign-toplevel-protocol.c
 	touch $@
 
-mainline-shell: recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_motion.h desktop_iio.h desktop_motion_android.h desktop_display.h desktop_downloads.h desktop_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h wayland_layout.h wayland_profile.h wayland_backend.h $(MS_WL)/protocols.stamp
+mainline-shell: recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_files.h desktop_settings.h desktop_motion.h desktop_iio.h desktop_motion_android.h desktop_display.h desktop_downloads.h desktop_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h desktop_panel.h wayland_layout.h wayland_profile.h wayland_backend.h $(MS_WL)/protocols.stamp
 	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -I$(MS_WL) $(MS_WL_CFLAGS) recovery_ui.c json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
 
 mainline-shell-glass-gpu: gpu/glass_gpu.c $(wildcard gpu/*.h)
@@ -304,6 +302,6 @@ wayland-clean:
 	rm -rf $(MS_WL)
 
 .PHONY: wayland-input-test
-wayland-input-test: recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_motion.h desktop_iio.h desktop_motion_android.h desktop_display.h desktop_downloads.h desktop_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_input_test.c $(MS_WL)/protocols.stamp
+wayland-input-test: recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_files.h desktop_settings.h desktop_motion.h desktop_iio.h desktop_motion_android.h desktop_display.h desktop_downloads.h desktop_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h desktop_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_input_test.c $(MS_WL)/protocols.stamp
 	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -I$(MS_WL) $(MS_WL_CFLAGS) wayland_input_test.c json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $(MS_WL)/input-test $(LDLIBS) $(MS_WL_LIBS) -pthread
 	./$(MS_WL)/input-test

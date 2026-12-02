@@ -83,7 +83,14 @@ def session(base, radios=False, localized=False):
         app = wait(lambda: named(desktop, "Mainline Shell", Atspi.Role.APPLICATION), "shell AT-SPI application")
         def click(page, label):
             frame = wait(lambda: named(app, page, Atspi.Role.FRAME), page)
-            btn = wait(lambda: named(frame, label, Atspi.Role.PUSH_BUTTON), label)
+            def available():
+                button = named(frame, label, Atspi.Role.PUSH_BUTTON)
+                if button:
+                    button.clear_cache()
+                    if button.get_state_set().contains(Atspi.StateType.SENSITIVE):
+                        return button
+                return None
+            btn = wait(available, label)
             assert btn.do_action(0), label
 
         def search_catalog(entry, query):
@@ -129,21 +136,30 @@ def session(base, radios=False, localized=False):
                     # AT-SPI can drop the remote handle as soon as the old row is
                     # unregistered. The next click must still activate its replacement.
                     assert shell.poll() is None
-            click("Settings", "Network")
+            click("Settings", "Connections")
+            click("Connections", "Wi-Fi")
             rescan("Wi-Fi", "Private")
             click("Wi-Fi", "Private")
             private = wait(lambda: named(app, "Protected input", Atspi.Role.FRAME), "protected Wi-Fi input")
             assert not children(private)
             os.kill(shell.pid, signal.SIGUSR1)
             click("Home", "Settings")
-            click("Settings", "Bluetooth")
+            click("Settings", "Connections")
+            click("Connections", "Bluetooth")
             rescan("Bluetooth", "Mouse")
             click("Bluetooth", "Mouse")
             click("Bluetooth", "Cancel")
             click("Bluetooth", "Back")
             print("PASS AT-SPI selects the named SSID and Bluetooth peer and omits the password field", flush=True)
             return
-        click("Settings", "Power")
+        settings = wait(lambda: named(app, "Settings", Atspi.Role.FRAME), "Settings")
+        query = wait(lambda: named(settings, "Search settings", Atspi.Role.ENTRY), "settings search")
+        search_catalog(query, "glass appearance")
+        wait(lambda: named(settings, "Glass", Atspi.Role.PUSH_BUTTON), "settings search result")
+        assert named(settings, "Power", Atspi.Role.PUSH_BUTTON) is None
+        click("Settings", "Clear search")
+        click("Settings", "System and session")
+        click("System and session", "Power")
         click("Power", "System information")
         system = wait(lambda: named(app, "System information", Atspi.Role.FRAME), "system information")
         click("System information", "Refresh")
@@ -170,16 +186,67 @@ def session(base, radios=False, localized=False):
             subprocess.run(["grim", target / "volumes.png"], check=True)
         click("Storage volumes", "Home")
         files = wait(lambda: named(app, "Files", Atspi.Role.FRAME), "home directory")
+        def in_folder(path):
+            files.clear_cache()
+            return files.get_description() == path
+
         wait(lambda: named(files, "system-test.txt", Atspi.Role.PUSH_BUTTON), "real file in home")
+        click("Files", "Actions for system-test.txt")
+        click("Files", "Copy")
+        click("Files", "Copies")
+        wait(lambda: in_folder("~/Copies"), "Copies breadcrumb")
+        click("Files", "Paste")
+        wait((Path.home() / "Copies" / "system-test.txt").is_file, "file copied into destination")
+        click("Files", "Back")
+        wait(lambda: in_folder("~"), "Home breadcrumb after Copy")
+        click("Files", "Actions for system-test.txt")
+        click("Files", "Move")
+        click("Files", "Moves")
+        wait(lambda: in_folder("~/Moves"), "Moves breadcrumb")
+        click("Files", "Paste")
+        wait((Path.home() / "Moves" / "system-test.txt").is_file, "file moved into destination")
+        assert not (Path.home() / "system-test.txt").exists()
+        assert (Path.home() / "Copies" / "system-test.txt").read_text() == "storage fixture"
+        click("Files", "Back")
+        wait(lambda: in_folder("~"), "Home breadcrumb after Move")
         click("Files", "Back")
         click("Storage volumes", "Back")
         click("System information", "Back")
         click("Power", "Back")
-        click("Settings", "Buttons")
-        click("Settings", "Home")
+        click("System and session", "Back")
+        click("Settings", "Input and navigation")
+        click("Input and navigation", "Buttons")
+        click("Input and navigation", "Home")
+        click("Home", "Files")
+        wait(lambda: in_folder("~"), "pinned Files opens Home directly")
+        click("Files", "New folder")
+        prompt = wait(lambda: named(app, "New folder", Atspi.Role.FRAME), "new folder prompt")
+        folder_name = wait(lambda: named(prompt, "Folder name", Atspi.Role.ENTRY), "folder name")
+        search_catalog(folder_name, "Нова тека")
+        click("New folder", "Create folder")
+        wait((Path.home() / "Нова тека").is_dir, "folder created from its name")
+        click("Files", "Search in folder")
+        prompt = wait(lambda: named(app, "Search and filters", Atspi.Role.FRAME), "file search")
+        files_search = wait(lambda: named(prompt, "Search in folder", Atspi.Role.ENTRY), "folder search input")
+        search_catalog(files_search, "Copies")
+        click("Search and filters", "Apply")
+        wait(lambda: named(files, "Copies", Atspi.Role.PUSH_BUTTON) and
+             not named(files, "Moves", Atspi.Role.PUSH_BUTTON), "directory filter")
+        click("Files", "Copies")
+        wait(lambda: in_folder("~/Copies"), "subfolder breadcrumb")
+        click("Files", "Back")
+        wait(lambda: in_folder("~"), "Home breadcrumb after Back")
+        wait(lambda: named(files, "Copies", Atspi.Role.PUSH_BUTTON) and
+             not named(files, "Moves", Atspi.Role.PUSH_BUTTON), "restored search on Back")
+        click("Files", "Copies")
+        wait(lambda: in_folder("~/Copies"), "resume target")
+        click("Files", "Home")
+        click("Home", "Resume Files")
+        wait(lambda: in_folder("~/Copies"), "Continue opens the last real folder")
+        click("Files", "Home")
         frame = wait(lambda: named(app, "Home", Atspi.Role.FRAME), "Home frame")
-        print("PASS System information host values, Storage volumes, real home file and back navigation", flush=True)
-        apps = wait(lambda: named(frame, "Applications", Atspi.Role.PUSH_BUTTON), "Home Applications button")
+        print("PASS Settings search, system information, file copy and move, direct folder creation, Files resume and restored search", flush=True)
+        apps = wait(lambda: named(frame, "Apps", Atspi.Role.PUSH_BUTTON), "Home Apps button")
         assert apps.grab_focus()
         def focused():
             apps.clear_cache()
@@ -213,6 +280,8 @@ def main():
         for p in dirs.values():
             p.mkdir(mode=0o700)
         (dirs["HOME"] / "system-test.txt").write_text("storage fixture")
+        for folder in ("Copies", "Moves"):
+            (dirs["HOME"] / folder).mkdir()
         entries = dirs["XDG_DATA_HOME"] / "applications"
         entries.mkdir()
         (entries / "org.mainline.SapphireFixture.desktop").write_text(

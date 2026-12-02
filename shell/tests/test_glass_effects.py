@@ -22,6 +22,7 @@ from test_sway_session import ROOT, VirtualPointer, wait_for
 
 def child(parent, name, role):
     try:
+        parent.clear_cache()
         for i in range(parent.get_child_count()):
             node = parent.get_child_at_index(i)
             if node and node.get_role() == role and node.get_name() == name:
@@ -31,19 +32,19 @@ def child(parent, name, role):
     return None
 
 
-def heading_bounds(frame, display):
-    # Daylight's dark heading should form a complete line above both actions.
-    button_x, button_y, button_width, _ = display
-    scale = button_width / 324
-    origin_x = button_x - 28 * scale
-    origin_y = button_y - 182 * scale
-    box = tuple(round(v) for v in (origin_x + 25 * scale, origin_y + 100 * scale,
-                                   origin_x + 690 * scale, button_y))
+def heading_bounds(frame, search):
+    # Daylight's dark heading should form a complete line above the search.
+    field_x, field_y, field_width, _ = search
+    scale = field_width / 664
+    origin_x = field_x - 28 * scale
+    origin_y = field_y - 197 * scale
+    box = tuple(round(v) for v in (origin_x + 110 * scale, origin_y + 90 * scale,
+                                   origin_x + 690 * scale, field_y))
     with Image.open(frame) as image:
         ink = image.convert("RGB").crop(box).convert("L").point(lambda value: 255 if value < 80 else 0)
         bounds = ink.getbbox()
-    assert bounds and bounds[2] - bounds[0] > button_width, (box, bounds)
-    assert box[1] + bounds[3] < button_y - 2, (box, bounds, button_y)
+    assert bounds and bounds[2] - bounds[0] > 170 * scale, (box, bounds)
+    assert box[1] + bounds[3] < field_y - 2, (box, bounds, field_y)
     return [box[0] + bounds[0], box[1] + bounds[1], box[0] + bounds[2], box[1] + bounds[3]]
 
 
@@ -92,13 +93,18 @@ def exercise(out):
                     home = get(app,"Домівка",Atspi.Role.FRAME)
                     tap(get(home,"Налаштування",Atspi.Role.PUSH_BUTTON))
                     settings = get(app,"Налаштування",Atspi.Role.FRAME)
-                    display = get(settings,"Дисплей",Atspi.Role.PUSH_BUTTON)
-                    power = get(settings,"Живлення",Atspi.Role.PUSH_BUTTON)
-                    display_box, power_box = bounds(display), bounds(power)
-                    assert display_box[0]+display_box[2]<=power_box[0] and display_box[1]==power_box[1]
+                    search_box = bounds(get(settings,"Пошук налаштувань",Atspi.Role.ENTRY))
+                    screen_box = bounds(get(settings,"Екран",Atspi.Role.PUSH_BUTTON))
+                    appearance = get(settings,"Оформлення",Atspi.Role.PUSH_BUTTON)
+                    appearance_box = bounds(appearance)
+                    assert search_box[1]+search_box[3]<=screen_box[1]
+                    assert screen_box[1]+screen_box[3]<=appearance_box[1]
+                    assert screen_box[0]==appearance_box[0] and screen_box[2]==appearance_box[2]
                     capture("settings")
-                    title = heading_bounds(out / f"{label}-settings.png", display_box)
-                    tap(get(settings,"Скло",Atspi.Role.PUSH_BUTTON))
+                    title = heading_bounds(out / f"{label}-settings.png", search_box)
+                    tap(appearance)
+                    appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
+                    tap(get(appearance_page,"Скло",Atspi.Role.PUSH_BUTTON))
                     glass = get(app,"Скло",Atspi.Role.FRAME)
                     reflection = get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON)
                     tilt = get(glass,"Світло стежить за телефоном",Atspi.Role.TOGGLE_BUTTON)
@@ -130,8 +136,8 @@ def exercise(out):
                     gpu=bounds(get(glass,"Скло на GPU",Atspi.Role.PUSH_BUTTON))
                     if width>height:
                         assert targets[-1][0]+targets[-1][2]<=gpu[0], (targets,gpu)
-                    receipt[label]={"size":[width,height],"display":display_box,"power":power_box,
-                                    "title_ink_xyxy":title,"gap_above_actions":display_box[1]-title[3],
+                    receipt[label]={"size":[width,height],"screen":screen_box,"appearance":appearance_box,
+                                    "title_ink_xyxy":title,"gap_above_search":search_box[1]-title[3],
                                     "effect_radio_controls":targets,"gpu":gpu,"initial_effect":initial,"saved":2}
                 wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",sway)
     (out/"result.json").write_text(json.dumps(receipt,indent=2)+"\n")

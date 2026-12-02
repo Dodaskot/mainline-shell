@@ -121,7 +121,7 @@ def exercise(artifacts, work, server):
                     return [image.getpixel((x, 280)) for x in (160, 370)] == [expected[0], right]
 
             time.sleep(1.2)
-            tap(180, 1110)
+            tap(530, 574)  # Browser, the upper-right Home favorite on a fresh profile.
             time.sleep(.6)
             tap(300, 465)
             time.sleep(.4)

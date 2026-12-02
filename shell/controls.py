@@ -77,7 +77,8 @@ class Controls:
             ap = self.properties(NM, path, NM + ".Device.Wireless").get("ActiveAccessPoint", "/")
             if ap != "/":
                 props = self.properties(NM, ap, NM + ".AccessPoint")
-                state.update(connected=True, ssid=ssid_label(props.get("Ssid", [])))
+                state.update(connected=True, ssid=ssid_label(props.get("Ssid", [])),
+                             strength=props.get("Strength"))
                 break
         return state
 
@@ -196,7 +197,7 @@ class Controls:
         return orientation.session_state()
 
     def snapshot(self):
-        state = {}
+        state = {"android_preview": os.environ.get("MAINLINE_SHELL_ANDROID_PREVIEW") == "1"}
         for read in (self.wifi, self.bluetooth, self.battery, self.light, self.sound, self.media, self.rotation, self.sleep, self.power):
             try:
                 state[read.__name__] = read()
@@ -206,8 +207,8 @@ class Controls:
         if details:
             try:
                 state["radio_page"] = dict(details(), page=self.page)
-            except UNAVAILABLE as error:
-                state["radio_page"] = {"page": self.page, "error": str(error)[:200], "rows": []}
+            except UNAVAILABLE:
+                state["radio_page"] = {"page": self.page, "rows": []}
         return state
 
     def change(self, words):

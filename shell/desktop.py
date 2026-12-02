@@ -63,7 +63,7 @@ def session_capabilities():
 
 def catalog(query="", page=0, limit=512, icons=False):
     require(page >= 0 and 1 <= limit <= 512, "INVALID_PAGE", "Choose a valid application page")
-    require(not icons or limit <= 8, "INVALID_PAGE", "Icon pages contain up to eight applications")
+    require(not icons or limit <= 24, "INVALID_PAGE", "An icon batch holds up to 24 applications")
     apps = applications()
     terms = search_text(query).split()
     matches = []
@@ -198,6 +198,7 @@ def main(argv=None):
     command = commands.add_parser("role"); command.add_argument("name")
     command = commands.add_parser("open-browser"); command.add_argument("address")
     commands.add_parser("lock")
+    commands.add_parser("keyboard-toggle")
     command = commands.add_parser("open-file")
     command.add_argument("volume_id"); command.add_argument("expected_token"); command.add_argument("path")
     args = parser.parse_args(argv)
@@ -208,6 +209,10 @@ def main(argv=None):
         elif args.operation == "role": value = role(args.name)
         elif args.operation == "open-browser": value = open_browser(args.address)
         elif args.operation == "open-file": value = open_file(args.volume_id, args.expected_token, args.path)
+        elif args.operation == "keyboard-toggle":
+            require(session_capabilities()["system_keyboard"], "UNAVAILABLE", "System keyboard unavailable")
+            subprocess.run(["swaymsg", "-q", "-t", "send_tick", "mainline-keyboard"], timeout=4, check=True)
+            value = {"ok": True, "mode": "desktop", "operation": "keyboard-toggle"}
         else: value = lock()
     except (ShellError, OSError, subprocess.SubprocessError) as error:
         value = result_error(error)

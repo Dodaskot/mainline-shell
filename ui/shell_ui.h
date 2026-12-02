@@ -31,18 +31,32 @@ static bool w7_on(void);
 typedef struct{int x,y,w,h,label_dy;}TabBox;   /* LABEL_DY: the tabs' names lower by this much, as the reference has them */
 static const TabBox*tab_own(const App*a){
     static const TabBox aurora={15,1419,687,103,-7},amoled={17,1443,687,101,-3},daylight={20,TAB_TOP,680,TAB_HEIGHT,2};
+#ifdef MAINLINE_SHELL
+    if (desktop_mode) return &daylight;
+#endif
     if(a->nav_mode==NAV_BUTTONS||fx_aero())return NULL;
     if((ui_effects==FX_MAX||gg_readable())&&ui_theme->material==MATERIAL_AURORA)return &aurora;
     return ui_theme->material==MATERIAL_AMOLED?&amoled:(ui_theme->material==MATERIAL_DAYLIGHT?&daylight:NULL);
 }
 /* Windows 7's look (2026-11-29, the owner's mock-ups): its taskbar is the navigation too (Back, Start, Overview), as thin
    as Windows 7's at the screen's edge, whatever the navigation chosen. */
-static int tab_top(const App*a){const TabBox*own=tab_own(a);return w7_on()?CH-W7_BAR_THIN:(a->nav_mode==NAV_BUTTONS?1418:(own?own->y:TAB_TOP));}
+static int tab_top(const App*a){const TabBox*own=tab_own(a);
+#ifdef MAINLINE_SHELL
+    if(desktop_mode)return own->y;
+#endif
+    return w7_on()?CH-W7_BAR_THIN:(a->nav_mode==NAV_BUTTONS?1418:(own?own->y:TAB_TOP));}
 static int tab_height(const App*a){const TabBox*own=tab_own(a);return own?own->h:TAB_HEIGHT;}
 static const char*const tab_label[TAB_COUNT]={"Overview","Systems","Files","Tools"};
 #ifdef MAINLINE_SHELL
-static const char*const desktop_tab_labels[TAB_COUNT]={"Home","Apps","Files","Settings"};
-#define TAB_LABEL(t) (desktop_mode?desktop_tab_labels[(t)]:tab_label[(t)])
+static const char*const desktop_tab_labels[TAB_COUNT]={"Home","Apps","Windows","Panel"};
+static const char*const desktop_tab_keys[TAB_COUNT]={"Shell home tab","Apps","Shell windows tab","Shell panel tab"};
+static const int desktop_tab_glyph[TAB_COUNT]={ICON_HOME,ICON_OVERVIEW,ICON_WINDOWS,ICON_TUNE};
+static int desktop_selected_tab(const App *a);
+static const char *desktop_tab_label(int tab) {
+    const char *key = desktop_tab_keys[tab], *label = tr(key);
+    return strcmp(key, label) ? label : tr(desktop_tab_labels[tab]);
+}
+#define TAB_LABEL(t) (desktop_mode?desktop_tab_label(t):tab_label[(t)])
 #else
 #define TAB_LABEL(t) tab_label[(t)]
 #endif
@@ -59,6 +73,9 @@ static bool tab_page_fits(enum Screen s){
 static bool shell_picking(const App*a){return files_picking(a)||source_pick(a)||a->rom_pick||a->zip_pick||a->samsung_pick||a->compat_pick;}
 static bool w7_taskbar_page(const App*a);
 static bool tab_bar_shown(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&(a->qs.visible||a->screen==THEME))return !a->locked;
+#endif
     if(a->w7.on&&a->w7.desktop)return !a->locked;  /* Windows 7's desktop keeps its taskbar */
     if(w7_on())return !a->locked&&w7_taskbar_page(a);
     return !a->locked&&tab_page_fits(a->screen)&&!shell_picking(a)&&!a->source_sheet&&!a->qs.visible;
@@ -93,7 +110,7 @@ static bool aero_taskbar_shown(const App*a){return tab_bar_shown(a)&&a->nav_mode
 static bool tab_bar_shown_for_nav(const App*a){return tab_bar_shown(a);}
 static void render_tab_bar(App*a){
     if(!tab_bar_shown(a))return;
-    if(fx_aero()&&fx_light()){w7_taskbar(a);return;}  /* Windows 7's taskbar (aero_ui.h) */
+    if(w7_on()){w7_taskbar(a);return;}  /* Windows 7's taskbar (aero_ui.h) */
     const TabBox*own=tab_own(a);Rect bar={own?own->x:20,tab_top(a),own?own->w:680,tab_height(a)};
     float_shadow(a,bar,44,90);
     shell_glass(a,bar,44);
@@ -101,14 +118,22 @@ static void render_tab_bar(App*a){
     int w=bar.w/TAB_COUNT,down=(bar.h-TAB_HEIGHT)/2;   /* what a taller bar holds stays in its middle */
     for(int t=0;t<TAB_COUNT;t++){
         Rect cell={bar.x+t*w,bar.y,w,bar.h};bool on=t==a->shell.tab;int cx=cell.x+w/2;
+        int glyph=tab_glyph[t];
+#ifdef MAINLINE_SHELL
+        if(desktop_mode){on=t==desktop_selected_tab(a);glyph=desktop_tab_glyph[t];}
+#endif
         Rect pill={cx-38,cell.y+12+down,76,42};
         if(on)rounded(a,pill,21,ORANGE_DARK);
         if(pressed(a,A_TAB+t))veil(a,pill,21,TEXT,36);
-        icon(a,tab_glyph[t],cx-17,cell.y+16+down,34,on?ORANGE:MUTED);
-        int glass_theme=home_glass_theme();static const int aurora_dx[TAB_COUNT]={10,6,6,0};
+        icon(a,glyph,cx-17,cell.y+16+down,34,on?ORANGE:MUTED);
+        int glass_theme=home_glass_theme();
+#ifdef MAINLINE_SHELL
+        if(desktop_mode)glass_theme=0;
+#endif
+        static const int aurora_dx[TAB_COUNT]={10,6,6,0};
         TextFonts label_fonts=text_fonts_use((TextFonts){glass_theme==3?GLASS_FONT_SMALL_30_STRONG:(glass_theme?GLASS_FONT_SMALL_30_MEDIUM:-1),-1,glass_theme&&glass_theme!=2?-1:0,0,glass_theme==2?aurora_dx[t]:(glass_theme==1?1:0),0});
         centered(a,(Rect){cell.x+4,cell.y+60+down+(own?own->label_dy:0),w-8,30},0,on?TEXT:MUTED,TAB_LABEL(t));text_fonts=label_fonts;
-        register_labeled_button(a,cell,A_TAB+t,true,0,tr(TAB_LABEL(t)));button_glyph(a,A_TAB+t,tab_glyph[t]);
+        register_labeled_button(a,cell,A_TAB+t,true,0,tr(TAB_LABEL(t)));button_glyph(a,A_TAB+t,glyph);
     }
 }
 /* The trail of Back for a tab's page: Home, the tab's first page, then that page. */

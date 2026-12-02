@@ -1,0 +1,2 @@
+# Message IDs can include the spaces used to join text fragments at runtime.
+ui/i18n/messages.txt whitespace=-blank-at-eol

@@ -46,14 +46,27 @@ static void launcher_test(App *a,const char *runtime,const char *helper){
     assert(shell_wl.keymap);
     shell_wl.keys=xkb_state_new(shell_wl.keymap);assert(shell_wl.keys);
     desktop_show(a,1);
-    desktop_request_catalog(a,0,0);
+    desktop_request_catalog(a,0);
     await_catalog(a);
-    assert(desktop_state.total==523&&desktop_state.count==8);
+    assert(desktop_state.total==523&&desktop_has_batch(0)&&desktop_batch(0)->count==APP_BATCH);
+    render(a);
+    assert(!test_button(a,D_PREVIOUS)&&!test_button(a,D_NEXT));
+    DesktopApp *first=desktop_state.visible_apps[0];assert(first&&first->id[0]);
+    char first_id[512];copy(first_id,sizeof(first_id),first->id);
+    home_scroll_to(a,APP_GRID_STEP*30);
+    await_catalog(a);
+    render(a);
+    assert(desktop_state.visible_apps[0]&&strcmp(first_id,desktop_state.visible_apps[0]->id));
+    int64_t position=a->app_list_scroll;
+    desktop_show(a,0);
+    desktop_show(a,1);
+    assert(a->app_list_scroll==position);
+    render(a);
     shell_wl_key_text(KEY_X,true);
     await_catalog(a);
-    assert(!desktop_state.count&&!strcmp(desktop_state.query,"x"));
+    assert(!desktop_state.matched&&!strcmp(desktop_state.query,"x"));
     shell_wl_key_text(KEY_BACKSPACE,true);
-    desktop_start_catalog(a); /* The unfiltered reply races the next input. */
+    desktop_start_catalog(a,0); /* The unfiltered reply races the next input. */
     shell_wl_key_text(KEY_N,true);
     assert(test_press(a,D_SEARCH,50)&&desktop_state.search_keyboard);
     render(a);
@@ -61,11 +74,14 @@ static void launcher_test(App *a,const char *runtime,const char *helper){
     for(int i=0;i<a->keyboard_count;i++)if(a->keyboard_keys[i]=='o')letter=A_KB_KEY+i;
     assert(letter&&test_press(a,letter,50)&&!strcmp(desktop_state.query,"no"));
     await_catalog(a);
-    assert(desktop_state.matched==11&&desktop_state.count==8);
-    assert(test_press(a,D_NEXT,50));
-    await_catalog(a);
-    assert(desktop_state.app_page==1&&desktop_state.count==3);
-    assert(!strcmp(desktop_state.apps[0].id,"org.test.Note08.desktop"));
+    assert(desktop_state.matched==11&&desktop_batch(0)->count==11);
+    assert(!test_button(a,D_PREVIOUS)&&!test_button(a,D_NEXT));
+    desktop_show(a,0);
+    desktop_show(a,1);
+    assert(!strcmp(desktop_state.query,"no")&&!desktop_state.search_keyboard);
+    render(a);
+    assert(desktop_state.visible_apps[0]&&
+           !strcmp(desktop_state.visible_apps[0]->id,"org.test.Note00.desktop"));
     assert(test_press(a,D_APP,50)&&desktop_state.pid);
     await_catalog(a);
     xkb_state_unref(shell_wl.keys);xkb_keymap_unref(shell_wl.keymap);xkb_context_unref(shell_wl.xkb);
@@ -141,12 +157,12 @@ static void archive_ui_test(App*a){
     assert(a->fs_select&&sel_total(a)==1);
     int file=-1;for(int i=0;i<a->file_count;i++)if(!strcmp(a->files[i].name,"sample.ppm"))file=i;
     assert(file>=0&&test_press(a,A_FS_ENTRY+file,50)&&sel_total(a)==2);
-    assert(test_press(a,A_FS_SEL_ARCHIVE,50)&&a->screen==FILE_PROMPT);
+    assert(test_press(a,D_FILE_OPTIONS,50)&&test_press(a,A_FS_SEL_ARCHIVE,50)&&a->screen==FILE_PROMPT);
     copy(a->fs_prompt,sizeof(a->fs_prompt),"/published");
     tap_action(a,A_FS_PROMPT_NEXT);assert(a->screen==FILE_CONFIRM&&test_press(a,A_FS_CONFIRM,2000));
     assert(await_job(a)&&a->successful&&a->screen==FILE_BROWSER);
     int archive=workflow_find_entry(a,"published.tar.zst");assert(archive>=0);
-    assert(test_press(a,A_FS_ENTRY_MENU+archive,50)&&await_job(a)&&a->screen==FILE_INFO);
+    assert(test_press(a,D_FILE_CONTEXT+archive,50)&&test_press(a,D_FILE_PROPERTIES,50)&&await_job(a)&&a->screen==FILE_INFO);
     assert(test_press(a,A_FS_EXTRACT,50)&&test_press(a,A_FS_CONFIRM,2000));
     assert(await_job(a)&&a->successful&&a->screen==FILE_BROWSER);
     char content[PATH_LEN];snprintf(content,sizeof(content),"%s/published/source-folder/inside.txt",getenv("HOME"));
@@ -498,9 +514,10 @@ static void desktop_inner_glass_test(App *a){
 
 static void desktop_glass_test(App *a,const char *helper){
     const char *profiles[]={"daylight","aurora","amoled"};
-    const int home[]={D_APPS,D_TASKS,A_FILES,A_TERMINAL,D_BROWSER,D_SETTINGS,D_MEDIA,A_THEME};
-    desktop_state.count=1;desktop_state.total=1;desktop_state.matched=1;
-    DesktopApp *entry=&desktop_state.apps[0];
+    const int home[]={D_PIN,D_PIN+1,D_PIN+2,D_PIN+3,D_HOME_FIND};
+    desktop_state.total=1;desktop_state.matched=1;
+    DesktopAppBatch *batch=desktop_batch(0);batch->loaded=true;batch->number=0;batch->count=1;
+    DesktopApp *entry=&batch->entries[0];
     copy(entry->name,sizeof(entry->name),"Test launcher");
     entry->has_icon=true;
     for(int i=0;i<DESKTOP_ICON_PX*DESKTOP_ICON_PX;i++){
@@ -513,7 +530,7 @@ static void desktop_glass_test(App *a,const char *helper){
         for(unsigned effects=FX_BALANCED;effects<=FX_MAX;effects++){
             ui_effects=effects;
             a->screen=HOME;desktop_state.view=0;render(a);
-            const GgPane *reference=desktop_action_pane(a,D_MEDIA);
+            const GgPane *reference=desktop_action_pane(a,D_PIN+3);
             assert(reference&&reference->kind==GG_INLAID_BUTTON);
             for(size_t i=0;i<sizeof(home)/sizeof(*home);i++){
                 const GgPane *pane=desktop_action_pane(a,home[i]);
@@ -569,8 +586,8 @@ int main(int argc,char **argv){
     mpris_card_test(a);
     const struct {int action;enum Screen screen;int view;} departures[]={
         {A_NAV_HOME,HOME,0},{D_APPS,HOME,1},{D_TASKS,HOME,2},{A_NAV_TERMINAL,HOME,2},
-        {D_SETTINGS,TOOLS,-1},{A_TAB+TAB_OVERVIEW,HOME,0},{A_TAB+TAB_SYSTEMS,HOME,1},{A_TAB+TAB_TOOLS,TOOLS,-1}};
-    const int returns[]={A_FILES,A_TAB+TAB_FILES};unsigned cases=0;
+        {D_SETTINGS,TOOLS,-1},{A_TAB+TAB_OVERVIEW,HOME,0},{A_TAB+TAB_SYSTEMS,HOME,1},{A_TAB+TAB_FILES,HOME,2},{A_TAB+TAB_TOOLS,FILE_EDIT,-1}};
+    const int returns[]={A_FILES,D_PIN};unsigned cases=0;
     for(unsigned new_file=0;new_file<2;new_file++)for(unsigned leave=0;leave<sizeof(departures)/sizeof(*departures);leave++)
         for(unsigned back=0;back<sizeof(returns)/sizeof(*returns);back++){
             a->screen=FILE_EDIT;a->fs_dirty=!new_file;a->fs_new_file=new_file;
