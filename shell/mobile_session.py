@@ -23,4 +23,6 @@ def send_action(action):
         raise ValueError("This Wayland display has no direct mobile session")
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control:
         control.settimeout(1)
-        control.sendto(action, str(endpoint))
+        # PRoot translates the Unix socket path during connect.
+        control.connect(str(endpoint))
+        control.send(action)

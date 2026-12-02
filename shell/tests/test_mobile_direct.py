@@ -71,7 +71,8 @@ def exercise(stage, control, result):
 
         def action(data):
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
-                sender.sendto(data, str(endpoint))
+                sender.connect(str(endpoint))
+                sender.send(data)
 
         def screenshot(name, text=None):
             path = result / (name + ".png")

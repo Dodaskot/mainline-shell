@@ -171,7 +171,8 @@ import sys
 
 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control:
     control.settimeout(1)
-    control.sendto(b"logout", sys.argv[1])
+    control.connect(sys.argv[1])
+    control.send(b"logout")
 PY
     done
     ;;
