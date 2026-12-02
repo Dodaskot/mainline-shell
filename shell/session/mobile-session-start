@@ -6,12 +6,13 @@ set -u
 libdir=${MAINLINE_SHELL_LIBDIR:?}
 runtime=${XDG_RUNTIME_DIR:?}/mainline-shell
 mkdir -m 700 -p "$runtime" || exit 1
-idle_pid= agent_pid= notifications_pid= rotation_pid= ui_pid= navigation_pid=
+idle_pid= agent_pid= notifications_pid= rotation_pid= ui_pid= navigation_pid= osk_layout=
 cleanup() {
     for pid in "$navigation_pid" "$ui_pid" "$rotation_pid" "$notifications_pid" "$agent_pid" "$idle_pid"; do
         if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || :; fi
     done
     wait
+    if [[ -n $osk_layout ]]; then rm -f -- "$osk_layout"; fi
 }
 trap cleanup EXIT
 trap 'exit 0' HUP TERM INT
@@ -49,6 +50,10 @@ fi
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$runtime/notifications-$$.sock"
 export MAINLINE_SHELL_ROTATION_STATE="$runtime/rotation-$$.json"
 export MAINLINE_SHELL_MOBILE_CONTROL="$runtime/mobile-$$.sock"
+unset MAINLINE_SHELL_OSK_LAYOUT_FILE
+if osk_layout=$(mktemp "$runtime/osk-layout.XXXXXXXX"); then
+    export MAINLINE_SHELL_OSK_LAYOUT_FILE=$osk_layout
+fi
 python3 -B "$libdir/notifications.py" &
 notifications_pid=$!
 python3 -B "$libdir/orientation.py" &

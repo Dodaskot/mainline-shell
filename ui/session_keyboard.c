@@ -22,6 +22,7 @@ typedef struct {
     struct zwp_virtual_keyboard_v1 *input;
     struct xkb_keymap *keymap;
     GtkWidget *rows;
+    const char *layout_file;
     gboolean shift, symbols, ukrainian;
 } Keyboard;
 
@@ -88,6 +89,23 @@ static void send_symbol(Keyboard *keyboard, xkb_keysym_t target) {
     }
 }
 
+static const char *mobile_layout_file(void) {
+    const char *path = g_getenv("MAINLINE_SHELL_OSK_LAYOUT_FILE");
+    if (g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") ||
+        g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") ||
+        !path || !g_path_is_absolute(path)) return NULL;
+    return path;
+}
+
+static void save_layout(const Keyboard *keyboard) {
+    if (!keyboard->layout_file) return;
+    const char *layout = keyboard->ukrainian ? "uk" : "en";
+    g_autoptr(GError) error = NULL;
+    if (!g_file_set_contents_full(keyboard->layout_file, layout, 2,
+                                 G_FILE_SET_CONTENTS_CONSISTENT, 0600, &error))
+        g_warning("Could not save the mobile keyboard layout: %s", error->message);
+}
+
 static void build_rows(Keyboard *keyboard);
 static void press(GtkButton *button, gpointer data) {
     Keyboard *keyboard = data;
@@ -97,6 +115,7 @@ static void press(GtkButton *button, gpointer data) {
     else if (!strcmp(label,"EN") || !strcmp(label,"UK")) {
         keyboard->ukrainian = !keyboard->ukrainian;
         keyboard->symbols = FALSE;
+        save_layout(keyboard);
     } else {
         xkb_keysym_t sym = !strcmp(label,"Space") ? XKB_KEY_space :
                            !strcmp(label,"Enter") ? XKB_KEY_Return :
@@ -147,7 +166,11 @@ int main(int argc, char **argv) {
     gdk_set_allowed_backends("wayland");
     if (!gtk_init_check(&argc,&argv) || !gtk_layer_is_supported()) return 1;
     GdkDisplay *display = gdk_display_get_default();
-    Keyboard keyboard = {0};
+    Keyboard keyboard = {.layout_file = mobile_layout_file()};
+    g_autofree char *layout = NULL;
+    gsize length = 0;
+    if (keyboard.layout_file && g_file_get_contents(keyboard.layout_file, &layout, &length, NULL))
+        keyboard.ukrainian = length == 2 && !memcmp(layout, "uk", 2);
     if (!configure_input(&keyboard,display)) {
         fputs("Mainline Shell keyboard requires the Wayland virtual-keyboard protocol and an XKB keymap.\n",stderr);
         return 1;
