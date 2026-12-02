@@ -197,14 +197,25 @@ static int desktop_file_canvas_width(const App *a){
         (desktop_file_preview_visible(a)?DESKTOP_FILE_PREVIEW_WIDTH+14:0);
 }
 
+static int desktop_file_footer_height(const App *a){
+    return a->fs_select||a->fs_status[0]||a->fs_restore_batch[0]||desktop_files.clipboard.text_file[0]
+        ? DESKTOP_FILE_FOOTER : 0;
+}
+
+static double desktop_file_width_scale(const App *a,int width,int height){
+    /* A short desktop window needs denser controls so it can show more rows. */
+    double density=CLAMP(height/760.,.70,1.0);
+    return fmin((double)width/desktop_file_canvas_width(a),density);
+}
+
 static int desktop_file_body_bottom(const App *a){
     /* Keep a whole row of files visible and scroll the rest on short windows. */
     const int minimum=FILE_LIST_TOP+(desktop_files_grid?134:46+72)+24;
     const int maximum=DESKTOP_FILE_PLACES_TOP-10;
-    const int remainder=DESKTOP_FILE_FOOTER+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
+    const int remainder=desktop_file_footer_height(a)+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
     int width=desktop_file_output_width-18,height=desktop_file_output_height-DESKTOP_FILE_MARGIN;
     if(width<=0||height<=0)return maximum;
-    double scale=fmin((double)width/desktop_file_canvas_width(a),(double)height/(minimum+remainder));
+    double scale=fmin(desktop_file_width_scale(a,width,height),(double)height/(minimum+remainder));
     return CLAMP((int)floor(height/scale)-remainder,minimum,maximum);
 }
 
