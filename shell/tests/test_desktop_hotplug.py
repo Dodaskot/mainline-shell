@@ -6,8 +6,11 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
+import time
 
 from test_motion_wayland import process
 from test_sway_session import wait_for
@@ -30,10 +33,35 @@ def exercise(artifacts, compositor, stage):
         (config / "desktop.json").write_text(json.dumps({"displays": {
             'connector:' + name + ':["", "", ""]': value for name, value in displays.items()
         }}))
+        # A headless output has custom modes only. Expose one through the
+        # mode discovery CLI to model a monitor that advertises QHD later.
+        advertised = runtime / "qhd-available"
+        randr = shutil.which("wlr-randr")
+        (runtime / "wlr-randr").write_text(f"""#!{sys.executable}
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+tool = {randr!r}
+args = sys.argv[1:]
+if args == ["--json"]:
+    displays = json.loads(subprocess.check_output([tool, *args]))
+    if Path({str(advertised)!r}).exists():
+        for output in displays:
+            if output["name"] == {CENTER!r}:
+                output["modes"].append(dict(width=2560, height=1440, refresh=60.0))
+    print(json.dumps(displays))
+else:
+    os.execv(tool, [tool, *("--custom-mode" if word == "--mode" else word for word in args)])
+""")
+        (runtime / "wlr-randr").chmod(0o700)
         lib = stage / "lib/mainline-shell"
         env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), HOME=str(runtime),
                    XDG_CONFIG_HOME=str(config.parent), XDG_CACHE_HOME=str(runtime / "cache"),
                    XDG_DATA_HOME=str(runtime / "data"), XDG_DATA_DIRS=f"{stage}/share:/usr/share",
+                   PATH=f"{runtime}:{os.environ['PATH']}",
                    MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_NESTED="1",
                    WLR_HEADLESS_OUTPUTS="3", GTK_USE_PORTAL="0", GIO_USE_VFS="local")
         for key in ("SWAYSOCK", "DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
@@ -91,6 +119,7 @@ def exercise(artifacts, compositor, stage):
         capture("disconnected")
         assert view("left-terminal")["rect"] == fixed_left
         assert view("right-terminal")["rect"] == fixed_right
+        time.sleep(.2)
 
         # A manual workspace move cancels the origin for the selected window only.
         run(control, "move-workspace", str(moved["id"]), "6")
@@ -105,10 +134,22 @@ def exercise(artifacts, compositor, stage):
         capture("returned-720p")
         run(control, "window", str(parked["id"]), "fullscreen")
         start(lambda: not view("keep-terminal").get("fullscreen"), "left fullscreen")
-        run("wlr-randr", "--output", CENTER, "--custom-mode", "2560x1440@60Hz")
-        start(lambda: output(CENTER).get("current_mode", {}).get("width") == 2560, "QHD mode available")
+        time.sleep(.3)
+        assert output(CENTER)["current_mode"]["width"] == 1280
+        advertised.touch()
+        start(lambda: output(CENTER).get("current_mode", {}).get("width") == 2560, "QHD restored after discovery")
         capture("returned-qhd")
-        print("PASS output evacuation, fullscreen and workspace restoration, 720p fallback and manual move")
+        advertised.unlink()
+        run("wlr-randr", "--output", CENTER, "--off")
+        time.sleep(.2)
+        run("wlr-randr", "--output", CENTER, "--on", "--custom-mode", "1280x720@60Hz", "--pos", "720,240")
+        time.sleep(.3)
+        run("wlr-randr", "--output", CENTER, "--custom-mode", "1024x768@60Hz")
+        advertised.touch()
+        time.sleep(3)
+        assert output(CENTER)["current_mode"]["width"] == 1024
+        capture("manual-mode")
+        print("PASS output evacuation, fullscreen and workspace restoration, 720p fallback, late QHD and manual move")
 
 
 if __name__ == "__main__":

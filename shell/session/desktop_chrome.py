@@ -32,7 +32,7 @@ from desktop_bindings import Importer, apply_config, profile_path
 from desktop_native_bindings import NativeImporter, SKIPPED, apply_native, native_profile_path, shortcut_labels
 from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, ZONES, DockGesture, Profiles,
                            Sway, WaylandDesktop, panel_profile, read_settings)
-from desktop_state import placement, windows_in
+from desktop_state import mode_tuple, placement, windows_in
 from desktop_widgets import app_icon, button, icon, label, layer, mark, palette, replace_contents, style
 
 
@@ -98,6 +98,8 @@ class Desktop:
         self.windows = []
         self.window_sizes = {}
         self.applied = {}
+        self.awaiting_modes = {}
+        self.mode_retry = 0
         self.active_popup = None
         self.settings = {}
         self.wallpaper = None
@@ -243,6 +245,27 @@ class Desktop:
         fallback = next(iter(self.bars), "")
         return next((entry["output"] for entry in workspaces if entry.get("focused")), fallback)
 
+    def retry_display_modes(self):
+        try:
+            outputs = [output for output in self.direct.snapshot()[0] if output["active"]]
+            keys = self.profiles.keys(outputs)
+            requested = {}
+            for output in outputs:
+                name = output["name"]
+                if saved := self.awaiting_modes.get(name):
+                    identity, fallback, mode = saved
+                    if (keys.get(name) == identity and mode_tuple(output.get("current_mode")) == fallback
+                            and self.profiles.display_changes(output, identity).get("mode") == mode):
+                        requested[name] = {"mode": mode}
+            waiting = self.direct.apply_display_profiles(requested)
+            self.awaiting_modes = {name: saved for name, saved in self.awaiting_modes.items() if name in waiting}
+        except UI_ERRORS:
+            return GLib.SOURCE_CONTINUE
+        if self.awaiting_modes:
+            return GLib.SOURCE_CONTINUE
+        self.mode_retry = 0
+        return GLib.SOURCE_REMOVE
+
     def refresh(self):
         self.pending_refresh = 0
         try:
@@ -263,8 +286,14 @@ class Desktop:
         self.applied = {key: value for key, value in self.applied.items() if key in outputs} | pending
         if self.direct:
             try:
-                self.direct.apply_display_profiles({name: fields for name, identity in pending.items()
-                    if (fields := self.profiles.display_changes(outputs[name], identity))})
+                changes = {name: fields for name, identity in pending.items()
+                           if (fields := self.profiles.display_changes(outputs[name], identity))}
+                waiting = self.direct.apply_display_profiles(changes)
+                for name in waiting:
+                    self.awaiting_modes[name] = (keys[name], mode_tuple(outputs[name].get("current_mode")),
+                                                 changes[name]["mode"])
+                if self.awaiting_modes and not self.mode_retry:
+                    self.mode_retry = GLib.timeout_add_seconds(2, self.retry_display_modes)
             except UI_ERRORS as error:
                 print(f"mainline-shell: could not restore display layout: {error}", file=sys.stderr)
         else:

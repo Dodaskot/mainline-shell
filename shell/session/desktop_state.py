@@ -112,7 +112,7 @@ class WaylandDesktop:
 
     def apply_display_profiles(self, changes):
         if not changes:
-            return
+            return set()
         modes = {}
         if any("mode" in fields for fields in changes.values()):
             result = subprocess.run(["wlr-randr", "--json"], capture_output=True, timeout=2, check=True)
@@ -120,11 +120,15 @@ class WaylandDesktop:
                 modes[output["name"]] = {(mode["width"], mode["height"], round(mode["refresh"] * 1000))
                                          for mode in output["modes"]}
         arguments = []
+        unavailable = set()
         for name, fields in changes.items():
             options = []
-            if fields.get("mode") in modes.get(name, ()):
-                width, height, refresh = fields["mode"]
-                options.extend(("--mode", f"{width}x{height}@{refresh/1000:.3f}Hz"))
+            if "mode" in fields:
+                if fields["mode"] in modes.get(name, ()):
+                    width, height, refresh = fields["mode"]
+                    options.extend(("--mode", f"{width}x{height}@{refresh/1000:.3f}Hz"))
+                else:
+                    unavailable.add(name)
             if "scale" in fields:
                 options.extend(("--scale", f"{fields['scale']:.5f}"))
             if "transform" in fields:
@@ -136,6 +140,7 @@ class WaylandDesktop:
                 arguments.extend(("--output", name, *options))
         if arguments:
             subprocess.run(["wlr-randr", *arguments], capture_output=True, timeout=2, check=True)
+        return unavailable
 
 
 def hardware_name(value):
