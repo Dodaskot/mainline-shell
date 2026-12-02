@@ -3068,3 +3068,6 @@ Undo
 History
 Clear history
 No notifications
+Select
+Text copied
+Clipboard text unavailable

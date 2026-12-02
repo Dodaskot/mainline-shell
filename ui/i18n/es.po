@@ -9105,3 +9105,12 @@ msgstr "Borrar historial"
 
 msgid "No notifications"
 msgstr "No hay notificaciones"
+
+msgid "Select"
+msgstr "Seleccionar"
+
+msgid "Text copied"
+msgstr "Texto copiado"
+
+msgid "Clipboard text unavailable"
+msgstr "Texto del portapapeles no disponible"

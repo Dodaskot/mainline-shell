@@ -9207,3 +9207,12 @@ msgstr "Очистити журнал"
 
 msgid "No notifications"
 msgstr "Немає сповіщень"
+
+msgid "Select"
+msgstr "Вибрати"
+
+msgid "Text copied"
+msgstr "Текст скопійовано"
+
+msgid "Clipboard text unavailable"
+msgstr "Текст буфера обміну недоступний"

@@ -9105,3 +9105,12 @@ msgstr "Verlauf leeren"
 
 msgid "No notifications"
 msgstr "Keine Benachrichtigungen"
+
+msgid "Select"
+msgstr "Auswählen"
+
+msgid "Text copied"
+msgstr "Text kopiert"
+
+msgid "Clipboard text unavailable"
+msgstr "Text der Zwischenablage nicht verfügbar"
