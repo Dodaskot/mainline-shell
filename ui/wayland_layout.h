@@ -22,10 +22,14 @@ static void layout_group(ShellLayout *layout,int y,int height,int x,int top,
 
 static ShellLayout layout_file_window(const App *a,int width,int height){
     ShellLayout layout={0};
-    const int rail=DESKTOP_FILE_PLACES_WIDTH+20, toolbar=102, actions=FILE_ACTIONS_ROW-68;
-    const int controls=FILE_ACTIONS_ROW+80-actions, list_end=file_list_bottom(a);
-    const int canvas_width=rail+CW, canvas_height=list_end+controls-(toolbar-92);
-    double scale=fmin((double)(width-18)/canvas_width,(double)(height-14)/canvas_height);
+    bool sidebar=desktop_file_has_sidebar(a);
+    const int rail=sidebar?DESKTOP_FILE_PLACES_WIDTH+20:0, toolbar=DESKTOP_FILE_TOOLBAR;
+    const int actions=FILE_ACTIONS_ROW-68,controls=DESKTOP_FILE_FOOTER,list_end=file_list_bottom(a);
+    bool preview=desktop_file_preview_visible(a);
+    const int main_width=rail+CW;
+    const int canvas_width=desktop_file_canvas_width(a);
+    const int canvas_height=list_end+controls+DESKTOP_FILE_BODY-toolbar;
+    double scale=fmin((double)(width-18)/canvas_width,(double)(height-DESKTOP_FILE_MARGIN)/canvas_height);
     int ox=(width-(int)lround(canvas_width*scale))/2;
     int oy=(height-(int)lround(canvas_height*scale))/2;
     /* Expand the caption's empty center. Title and controls stay anchored. */
@@ -34,10 +38,15 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     layout_box(&layout,(Rect){left,0,CW-left-right,88},left,0,scale,ox,oy);
     layout.groups[1].destination.w=(int)lround((canvas_width-right)*scale)-(int)lround(left*scale);
     layout_box(&layout,(Rect){CW-right,0,right,88},canvas_width-right,0,scale,ox,oy);
-    layout_box(&layout,(Rect){0,DESKTOP_FILE_PLACES_TOP,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
-               0,92,scale,ox,oy);
-    layout_group(&layout,toolbar,list_end-toolbar,rail,92,scale,ox,oy);
-    layout_group(&layout,actions,controls,rail,92+list_end-toolbar,scale,ox,oy);
+    if(sidebar)
+        layout_box(&layout,(Rect){0,DESKTOP_FILE_PLACES_TOP,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
+                   0,DESKTOP_FILE_BODY,scale,ox,oy);
+    layout_group(&layout,toolbar,list_end-toolbar,rail,DESKTOP_FILE_BODY,scale,ox,oy);
+    layout_group(&layout,actions,controls,rail,DESKTOP_FILE_BODY+list_end-toolbar,scale,ox,oy);
+    if(preview)
+        layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_TOP,
+                                  DESKTOP_FILE_PREVIEW_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
+                   main_width+14,DESKTOP_FILE_BODY,scale,ox,oy);
     return layout;
 }
 
@@ -55,7 +64,7 @@ static int layout_column_break(int height,int stride,int64_t scroll){
 
 static ShellLayout layout_home(const App *a,int width,int height){
     ShellLayout layout={0};
-    if(desktop_file_has_sidebar(a))return layout_file_window(a,width,height);
+    if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     if(width<600 || (int64_t)width*5<(int64_t)height*4 || a->qs.visible || a->tr.active ||
        a->tr.armed || a->locked || a->toast_until>a->now || a->bt.pairing_kind || a->mu.output_sheet ||
        a->mu.device_sheet||task_shown(a))return layout;

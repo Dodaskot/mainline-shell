@@ -674,11 +674,17 @@ typedef struct {
 /* Display/session adapters live outside the recovery startup path. */
 static bool desktop_mode;
 static const char *desktop_window_page;
-static bool desktop_caption_maximized, desktop_files_wide;
+static bool desktop_caption_maximized, desktop_files_wide, desktop_files_preview_room, desktop_files_grid;
+static bool desktop_native_cursor;
+static bool desktop_file_mouse_release;
+static int desktop_file_output_width,desktop_file_output_height;
+static bool desktop_files_window(void){return desktop_window_page&&!strcmp(desktop_window_page,"files");}
 enum { D_CAPTION_MIN=53900,D_CAPTION_MAX,D_CAPTION_CLOSE,D_DESKTOP_PANELS,
        D_FILE_PLACE=53920,D_FILE_TERMINAL=53925 };
 enum { DESKTOP_FILE_PLACES_TOP=1020, DESKTOP_FILE_PLACES_HEIGHT=360,
-       DESKTOP_FILE_PLACES_WIDTH=354 };
+       DESKTOP_FILE_PLACES_WIDTH=354, DESKTOP_FILE_PREVIEW_WIDTH=354,
+       DESKTOP_FILE_TOOLBAR=102, DESKTOP_FILE_BODY=92, DESKTOP_FILE_FOOTER=148,
+       DESKTOP_FILE_MARGIN=14 };
 enum { DESKTOP_GLASS_SAMPLE_Y=296, DESKTOP_GLASS_ROW_STEP=120,
        DESKTOP_GLASS_SPLIT_Y=DESKTOP_GLASS_SAMPLE_Y+148+100+2*DESKTOP_GLASS_ROW_STEP };
 static bool accessible_protected(const App *a);
@@ -686,7 +692,8 @@ enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUS
 enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SORT,
        D_FILE_MENU_CLOSE, D_FILE_PROPERTIES, D_FILE_OPEN, D_FILE_SELECT, D_FILE_ALL,
        D_FILE_COPY, D_FILE_MOVE, D_FILE_PASTE, D_FILE_VOLUMES, D_OPEN_FILES, D_RESUME_FILES,
-       D_FILE_SORT_ITEM=53520, D_FILE_CONTEXT=53600 };
+       D_FILE_PREVIEW=53516,D_FILE_PREVIEW_OPEN,D_FILE_VIEW,D_FILE_SORT_ITEM=53520,D_FILE_CONTEXT=53600,
+       D_FILE_PREVIEW_ROW=54000 };
 enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_GROUP=53710 };
 static bool desktop_can_rotate(void);
 static bool desktop_rotation_enabled(void);
@@ -717,7 +724,9 @@ static void desktop_home(App*a);
 static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
 static void desktop_file_browser(App *a);
+static bool desktop_file_workspace(const App *a);
 static bool desktop_file_has_sidebar(const App *a);
+static int desktop_file_body_bottom(const App *a);
 static void desktop_file_path_prompt(App *a);
 static bool desktop_file_folder(App *a, const char *path);
 static void desktop_file_list_ready(App *a);
@@ -6008,19 +6017,45 @@ static void file_icon(App*a,const FileEntry*e,int x,int y){
 /* Windows 7's look: its taskbar is on every page, so the row stands above it (2026-11-29, the audit of every page) */
 static int file_actions_row(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_file_has_sidebar(a))return 1462;
+    if(desktop_file_workspace(a))return 1462;
 #endif
     int bottom=shell_bottom(a);return bottom<1484||w7_on()?bottom-84:1462;
 }
 static int file_list_bottom(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_file_has_sidebar(a))return DESKTOP_FILE_PLACES_TOP-10;
+    if(desktop_file_workspace(a))return desktop_file_body_bottom(a);
     if(desktop_mode&&a->fs_restore_batch[0])return FILE_ACTIONS_ROW-78;
 #endif
     return a->fs_status[0]?FILE_ACTIONS_ROW-56:FILE_ACTIONS_ROW-16;
 }
-static Rect browser_viewport(const App*a){return(Rect){28,FILE_LIST_TOP,664,FILE_LIST_BOTTOM-FILE_LIST_TOP};}
-static int64_t browser_max_scroll(const App*a){int64_t extent=(int64_t)a->file_total*FILE_ROW_HEIGHT-14-(FILE_LIST_BOTTOM-FILE_LIST_TOP);return extent>0?extent:0;}
+static int file_list_columns(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_workspace(a)&&desktop_files_grid)return desktop_files_wide?3:2;
+#else
+    (void)a;
+#endif
+    return 1;
+}
+static int file_list_stride(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_workspace(a))return desktop_files_grid?134:72;
+#else
+    (void)a;
+#endif
+    return FILE_ROW_HEIGHT;
+}
+static Rect browser_viewport(const App*a){
+    int top=FILE_LIST_TOP;
+#ifdef MAINLINE_SHELL
+    if(desktop_file_workspace(a)&&!desktop_files_grid)top+=46;
+#endif
+    return(Rect){28,top,664,FILE_LIST_BOTTOM-top};
+}
+static int64_t browser_extent(const App*a){
+    int columns=file_list_columns(a);
+    return ((int64_t)a->file_total+columns-1)/columns*file_list_stride(a)-14;
+}
+static int64_t browser_max_scroll(const App*a){int64_t extent=browser_extent(a)-browser_viewport(a).h;return extent>0?extent:0;}
 static void browser_clamp(App*a){int64_t maximum=browser_max_scroll(a);if(a->browser_scroll<0)a->browser_scroll=0;if(a->browser_scroll>maximum)a->browser_scroll=maximum;}
 static void reset_browser(App*a){a->fs_select=a->fs_select_all=false;a->fs_sel_count=0;stop_inertia(a,"folder-change");a->file_offset=a->file_total=0;a->file_count=0;a->files_more=false;a->browser_scroll=0;}
 static const char*files_operation_title(int kind){
@@ -7181,6 +7216,9 @@ static void render_farewell(App*a,int intent){
    its progress page none but Collapse): Back folds the operation into its indicator. The terminal's own
    commands keep their page. */
 static bool nav_open(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_files_window())return false;
+#endif
     bool job=a->job.pid&&!terminal_job(a->job.kind);
     return !a->locked&&(ui_free(a)||(terminal_screen(a)&&terminal_background_job(a->job.kind))||job)&&a->screen!=SPLASH&&(a->screen!=PROGRESS||a->job.pid)&&a->screen!=POWER_MENU&&a->screen!=LOCKSCREEN&&a->screen!=ACCESS_REQUEST;
 }
@@ -7987,8 +8025,9 @@ static void prepare_inventory(App*a){
 }
 static bool browser_maybe_load(App*a){
     if(a->screen!=FILE_BROWSER||(a->job.pid&&!files_beside(a))||a->preview||!a->file_total)return false;
-    unsigned int first=(unsigned int)(a->browser_scroll/FILE_ROW_HEIGHT);
-    unsigned int last=(unsigned int)((a->browser_scroll+FILE_LIST_BOTTOM-FILE_LIST_TOP+FILE_ROW_HEIGHT-1)/FILE_ROW_HEIGHT);
+    int stride=file_list_stride(a),columns=file_list_columns(a);
+    unsigned int first=(unsigned int)(a->browser_scroll/stride*columns);
+    unsigned int last=(unsigned int)((a->browser_scroll+browser_viewport(a).h+stride-1)/stride*columns);
     if(last>a->file_total)last=a->file_total;
     uint64_t end=(uint64_t)a->file_offset+(unsigned int)a->file_count;
     bool near_edge=first<a->file_offset||last>end||(a->file_offset&&first<a->file_offset+12u)||(end<a->file_total&&(uint64_t)last+12u>end);
@@ -12288,6 +12327,9 @@ static void mouse_sync(App*a,Input*i){
     if(wheel&&!mouse_ignored(a)&&(!a->mouse_down||a->mouse_fd==i->fd)){mouse_show(a);mouse_wheel(a,wheel);}
 }
 static void mouse_draw(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_native_cursor)return;
+#endif
     if(!a->mouse_shown)return;
     float x=(float)a->mouse_x*1.5f,y=(float)a->mouse_y*1.5f;
     const float shape[6]={0,0,0,34,25,25};float p[6];

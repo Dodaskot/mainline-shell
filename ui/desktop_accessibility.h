@@ -123,6 +123,10 @@ static const char *accessible_identity(const App *a, int id, char *key, size_t s
     if (a->screen == FILE_BROWSER) {
         if (id >= A_FS_ENTRY && id < A_FS_ENTRY + a->file_count)
             return a->files[id - A_FS_ENTRY].token;
+        if (id >= D_FILE_PREVIEW_ROW && id < D_FILE_PREVIEW_ROW + a->file_count)
+            return a->files[id - D_FILE_PREVIEW_ROW].token;
+        if (id == D_FILE_PREVIEW_OPEN)
+            return desktop_file_preview.selected.token;
         if (id >= D_FILE_CONTEXT && id < D_FILE_CONTEXT + a->file_count)
             return a->files[id - D_FILE_CONTEXT].token;
         if (desktop_files.menu == FILE_MENU_ENTRY &&

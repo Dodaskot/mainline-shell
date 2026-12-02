@@ -3,6 +3,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include <linux/input-event-codes.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -49,9 +50,12 @@ int main(void) {
         if (sscanf(line, "move %u %u %u %u", &x, &y, &width, &height) == 4 &&
             x < width && y < height) {
             zwlr_virtual_pointer_v1_motion_absolute(pointer, ms, x, y, width, height);
-        } else if (strcmp(line, "press\n") == 0 || strcmp(line, "release\n") == 0) {
-            uint32_t state = line[0] == 'p' ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED;
-            zwlr_virtual_pointer_v1_button(pointer, ms, BTN_LEFT, state);
+        } else if (strcmp(line, "press\n") == 0 || strcmp(line, "release\n") == 0 ||
+                   strcmp(line, "right-press\n") == 0 || strcmp(line, "right-release\n") == 0) {
+            bool right = strncmp(line, "right-", 6) == 0;
+            const char *action = right ? line + 6 : line;
+            uint32_t state = action[0] == 'p' ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED;
+            zwlr_virtual_pointer_v1_button(pointer, ms, right ? BTN_RIGHT : BTN_LEFT, state);
         } else {
             return 2;
         }

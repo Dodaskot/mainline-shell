@@ -74,6 +74,7 @@ static bool shell_picking(const App*a){return files_picking(a)||source_pick(a)||
 static bool w7_taskbar_page(const App*a);
 static bool tab_bar_shown(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_files_window())return false;
     if(desktop_mode&&(a->qs.visible||a->screen==THEME))return !a->locked;
 #endif
     if(a->w7.on&&a->w7.desktop)return !a->locked;  /* Windows 7's desktop keeps its taskbar */

@@ -6,6 +6,7 @@
 #ifndef MAINLINE_WAYLAND_BACKEND_H
 #define MAINLINE_WAYLAND_BACKEND_H
 #include <wayland-client.h>
+#include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
 #include <locale.h>
@@ -48,6 +49,11 @@ typedef struct {
     struct xdg_wm_base *wm;
     struct wl_seat *seat;
     struct wl_pointer *pointer;
+    struct wl_surface *cursor_surface;
+    struct wl_cursor_theme *cursor_theme;
+    int cursor_scale;
+    uint32_t cursor_serial;
+    bool native_cursor;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
     struct zwlr_layer_shell_v1 *layer_shell;
@@ -86,6 +92,7 @@ typedef struct {
 } ShellWayland;
 static ShellWayland shell_wl={.touch_id=-1,.pid_fd=-1};
 static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps, shell_wl_windows, shell_wl_panel, shell_wl_caption;
+static bool shell_wl_default_cursor(ShellWayland *w,uint32_t serial);
 
 static bool shell_wl_is_ours(const ShellWlWindow *w){
     return !strcmp(w->app_id,"org.dodaskot.MainlineShell");
@@ -216,7 +223,11 @@ static void shell_wl_scale_update(void){
     if(w->compositor_version>=3)for(int n=0;n<MS_WL_OUTPUTS;n++)if(w->outputs[n].entered&&w->outputs[n].scale>scale)scale=w->outputs[n].scale;
     while(scale>1&&((int64_t)w->width*scale>8192||(int64_t)w->height*scale>8192||
           (uint64_t)w->width*w->height*(unsigned)scale*(unsigned)scale>16u*1024u*1024u))scale--;
-    if(scale!=w->scale){w->scale=scale;if(w->app)w->app->dirty=true;}
+    if(scale!=w->scale){
+        w->scale=scale;
+        if(w->app)w->app->dirty=true;
+        if(w->pointer_inside&&w->native_cursor&&shell_wl_default_cursor(w,w->cursor_serial))desktop_native_cursor=true;
+    }
 }
 static void shell_wl_output_geometry(void*data,struct wl_output*output,int32_t x,int32_t y,int32_t pw,int32_t ph,int32_t subpixel,const char*make,const char*model,int32_t transform){
     (void)output;(void)x;(void)y;(void)pw;(void)ph;(void)subpixel;(void)make;(void)model;
@@ -350,8 +361,10 @@ static bool shell_wl_size(int width,int height){
     if(width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u)return false;
     if(width!=w->width||height!=w->height){w->layout.count=0;cancel_pointer(w->app);w->app->dirty=true;}
     w->width=width;w->height=height;
-    desktop_files_wide=desktop_window_page&&!strcmp(desktop_window_page,"files")&&width>=800&&
+    desktop_files_wide=desktop_files_window()&&width>=800&&
         (int64_t)width*5>=(int64_t)height*4;
+    desktop_files_preview_room=desktop_files_wide&&width>=940&&width>=height;
+    desktop_file_output_width=width;desktop_file_output_height=height;
     if((int64_t)width*CH<=(int64_t)height*CW){w->vw=width;w->vh=width*CH/CW;}
     else{w->vh=height;w->vw=height*CW/CH;}
     w->vx=(width-w->vw)/2;w->vy=(height-w->vh)/2;shell_wl_scale_update();
@@ -384,13 +397,42 @@ static void shell_wl_pointer_location(double x,double y){
     a->mouse_shown=inside;a->mouse_moved_at=a->now;a->last_activity=a->now;a->dirty=true;
     if(w->pointer_pressed)pointer(a,true,a->mouse_x,a->mouse_y,a->now);
 }
+static bool shell_wl_default_cursor(ShellWayland *w,uint32_t serial){
+    if(!w->pointer||!w->shm||!w->compositor)return false;
+    struct wl_cursor_theme *theme=w->cursor_theme;
+    if(w->cursor_scale!=w->scale){
+        const char *name=getenv("XCURSOR_THEME");
+        theme=wl_cursor_theme_load(name&&*name?name:NULL,24*w->scale,w->shm);
+    }
+    struct wl_cursor *cursor=theme?wl_cursor_theme_get_cursor(theme,"default"):NULL;
+    if(!cursor&&theme)cursor=wl_cursor_theme_get_cursor(theme,"left_ptr");
+    struct wl_cursor_image *image=cursor&&cursor->image_count?cursor->images[0]:NULL;
+    struct wl_buffer *buffer=image?wl_cursor_image_get_buffer(image):NULL;
+    if(buffer&&!w->cursor_surface)w->cursor_surface=wl_compositor_create_surface(w->compositor);
+    if(!buffer||!w->cursor_surface){
+        if(theme&&theme!=w->cursor_theme)wl_cursor_theme_destroy(theme);
+        return false;
+    }
+    if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->cursor_surface,w->scale);
+    wl_surface_attach(w->cursor_surface,buffer,0,0);
+    wl_surface_damage(w->cursor_surface,0,0,(image->width+w->scale-1)/w->scale,(image->height+w->scale-1)/w->scale);
+    wl_surface_commit(w->cursor_surface);
+    wl_pointer_set_cursor(w->pointer,serial,w->cursor_surface,image->hotspot_x/w->scale,image->hotspot_y/w->scale);
+    if(w->cursor_theme&&theme!=w->cursor_theme)wl_cursor_theme_destroy(w->cursor_theme);
+    w->cursor_theme=theme;w->cursor_scale=w->scale;
+    return true;
+}
 static void shell_wl_pointer_enter(void*data,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface,wl_fixed_t x,wl_fixed_t y){
-    (void)data;(void)surface;shell_wl.pointer_inside=true;wl_pointer_set_cursor(p,serial,NULL,0,0);
+    (void)data;(void)surface;ShellWayland *w=&shell_wl;
+    w->pointer_inside=true;w->cursor_serial=serial;
+    desktop_native_cursor=w->native_cursor&&shell_wl_default_cursor(w,serial);
+    if(!desktop_native_cursor)wl_pointer_set_cursor(p,serial,NULL,0,0);
     shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y));
 }
 static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface){
     (void)data;(void)p;(void)serial;(void)surface;ShellWayland*w=&shell_wl;
-    w->pointer_inside=w->pointer_pressed=false;w->app->mouse_down=false;w->app->mouse_shown=false;cancel_pointer(w->app);w->app->pointer_requires_release=false;
+    w->pointer_inside=w->pointer_pressed=false;w->cursor_serial=0;
+    w->app->mouse_down=false;w->app->mouse_shown=false;cancel_pointer(w->app);w->app->pointer_requires_release=false;
 }
 static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,wl_fixed_t x,wl_fixed_t y){
     profile_input();
@@ -407,7 +449,10 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside&&!a->pointer_down&&w->touch_count==0){
             w->pointer_pressed=true;a->mouse_down=true;pointer(a,true,x,y,a->now);
         }else if(state==WL_POINTER_BUTTON_STATE_RELEASED&&w->pointer_pressed){
-            w->pointer_pressed=false;a->mouse_down=false;pointer(a,false,x,y,a->now);
+            w->pointer_pressed=false;a->mouse_down=false;
+            desktop_file_mouse_release=true;
+            pointer(a,false,x,y,a->now);
+            desktop_file_mouse_release=false;
         }
     }else if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside){
         if(button==BTN_SIDE||button==BTN_BACK)tap_action(a,A_NAV_BACK);
@@ -415,7 +460,9 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             int hit=button_at(a,x,y);
             if(hit>=0){
                 int id=a->buttons[hit].action;
-                if(id>=A_FS_ENTRY&&id<A_FS_ENTRY+a->file_count)tap_action(a,D_FILE_CONTEXT+id-A_FS_ENTRY);
+            int row=desktop_file_row_index(id,A_FS_ENTRY,a->file_count);
+            if(row<0)row=desktop_file_row_index(id,D_FILE_PREVIEW_ROW,a->file_count);
+            if(row>=0)tap_action(a,D_FILE_CONTEXT+row);
                 else if(id>=D_FILE_CONTEXT&&id<D_FILE_CONTEXT+a->file_count)tap_action(a,id);
             }
         }
@@ -494,6 +541,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
     bool editing=a->screen==TERMINAL||a->screen==FILE_EDIT||a->screen==FILE_PROMPT||
                  (a->screen==WEB_BROWSER&&a->web_mode)||(a->kb_drawn&&!desktop_apps_visible(a));
+    if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
     if((!editing||a->qs.visible)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
             if(pressed&&a->button_count){
@@ -796,6 +844,7 @@ static bool shell_wl_open(App*a,bool layer){
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
     unsigned page=desktop_window_index(desktop_window_page);
     w->window_light.eligible=!layer&&page;
+    w->native_cursor=!layer&&page&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
     if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
     if(size&&sscanf(size,"%dx%d",&sw,&sh)==2&&!shell_wl_size(sw,sh))return false;
     if(!shell_wl_size(w->width,w->height))return false;
@@ -941,6 +990,8 @@ static void shell_wl_close(void){
     if(w->layer_surface)zwlr_layer_surface_v1_destroy(w->layer_surface);
     if(w->xdg_toplevel)xdg_toplevel_destroy(w->xdg_toplevel);
     if(w->xdg_surface)xdg_surface_destroy(w->xdg_surface);
+    if(w->cursor_surface)wl_surface_destroy(w->cursor_surface);
+    if(w->cursor_theme)wl_cursor_theme_destroy(w->cursor_theme);
     if(w->surface)wl_surface_destroy(w->surface);
     if(w->pointer)wl_pointer_destroy(w->pointer);
     if(w->keyboard)wl_keyboard_destroy(w->keyboard);
@@ -1033,7 +1084,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         web_poll(a);web_tick(a);
         if(web_frame_wanted(a)||web_animating(a))a->dirty=true;
-        clipboard_tick(a);notices_tick(a);controls_tick(a);desktop_tick(a);poll_job(a);desktop_player_tick(a);photo_pump(a);terminal_pump(a);tick_inertia(a,a->now);
+        clipboard_tick(a);notices_tick(a);controls_tick(a);desktop_tick(a);poll_job(a);desktop_player_tick(a);photo_pump(a);desktop_file_preview_tick(a);terminal_pump(a);tick_inertia(a,a->now);
         if(w->repeat_at&&a->now>=w->repeat_at){shell_wl_key_text(w->repeat_key,true);w->repeat_at=a->now+(unsigned)(1000/(w->repeat_rate?w->repeat_rate:25));}
         if(a->nav_settle_end){if(a->now>=a->nav_settle_end)a->nav_settle_end=0;a->dirty=true;}
         if(a->kb_bubble_until){if(a->now>=a->kb_bubble_until){a->kb_bubble_until=0;a->kb_bubble_cp=0;}a->dirty=true;}
@@ -1070,7 +1121,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
     desktop_motion_stop();
     accessible_stop();
     web_close(a);desktop_stop_child(a->web_pid);
-    clipboard_stop();notices_disconnect();desktop_player_stop(a);photo_stop_decoder(a);controls_stop();gg_client_stop(false);desktop_shutdown(a);shell_wl_close();
+    clipboard_stop();notices_disconnect();desktop_player_stop(a);photo_stop_decoder(a);desktop_file_preview_clear();controls_stop();gg_client_stop(false);desktop_shutdown(a);shell_wl_close();
     desktop_gpu_helper=NULL;desktop_gpu_libs=NULL;
     free(a->tr.from);free(a->tr.to);a->tr.from=a->tr.to=NULL;
     return rc;

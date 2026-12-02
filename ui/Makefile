@@ -253,8 +253,8 @@ glass-scanout-integration-test: test_glass_scanout_integration.c recovery_ui.c j
 MS_WL = .wayland-shell
 MS_WINDOW_LIGHT = ../compositor/mainline-window-light-v1.xml
 MS_PROTOCOLS = $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol.c $(MS_WL)/wlr-layer-shell-protocol.c $(MS_WL)/wlr-foreign-toplevel-protocol.c $(MS_WL)/mainline-window-light-v1.c
-MS_WL_CFLAGS = $(shell pkg-config --cflags wayland-client xkbcommon pangocairo atk-bridge-2.0 atk)
-MS_WL_LIBS = $(shell pkg-config --libs wayland-client xkbcommon pangocairo atk-bridge-2.0 atk)
+MS_WL_CFLAGS = $(shell pkg-config --cflags wayland-client wayland-cursor xkbcommon pangocairo atk-bridge-2.0 atk)
+MS_WL_LIBS = $(shell pkg-config --libs wayland-client wayland-cursor xkbcommon pangocairo atk-bridge-2.0 atk)
 .PHONY: wayland wayland-clean
 wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes
 

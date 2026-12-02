@@ -103,9 +103,9 @@ static int photo_exif_orientation(const uint8_t*d,size_t n){
     }
     return 1;
 }
-/* RGBA (W x H) as XRGB over PHOTO_BACK, scaled by area to fit PHOTO_SIDE. */
-static uint32_t*photo_scale(const uint8_t*rgba,int w,int h,int*ow,int*oh){
-    int side=w>h?w:h;double s=side>PHOTO_SIDE?(double)PHOTO_SIDE/(double)side:1.0;
+/* RGBA (W x H) as XRGB over PHOTO_BACK, scaled by area to fit the requested side. */
+static uint32_t*photo_scale(const uint8_t*rgba,int w,int h,int maximum,int*ow,int*oh){
+    int side=w>h?w:h;double s=side>maximum?(double)maximum/(double)side:1.0;
     int W=(int)lround(w*s),H=(int)lround(h*s);if(W<1)W=1;if(H<1)H=1;
     uint32_t*out=malloc((size_t)W*(size_t)H*4u);if(!out)return NULL;
     const unsigned int br=PHOTO_BACK>>16&255u,bg=PHOTO_BACK>>8&255u,bb=PHOTO_BACK&255u;
@@ -164,7 +164,7 @@ static bool photo_sandbox(void){
 }
 /* The picture goes into SHARED (CAP bytes, made by the interface before the fork) and only its 16-byte head through
    the pipe: a pipe of 64 KiB took one frame of the interface for every 64 KiB, seconds for a photo (2026-11-28). */
-static void photo_child(int source,int out,size_t size,uint8_t*shared,size_t cap){
+static void photo_child(int source,int out,size_t size,uint8_t*shared,size_t cap,int maximum){
     uint8_t*data=malloc(size?size:1);size_t have=0;
     if(!data)_exit(PHOTO_TOO_LARGE);
     while(have<size){ssize_t n=read(source,data+have,size-have);if(n<0&&errno==EINTR)continue;if(n<=0)break;have+=(size_t)n;}
@@ -176,7 +176,7 @@ static void photo_child(int source,int out,size_t size,uint8_t*shared,size_t cap
     uint8_t*rgba=stbi_load_from_memory(data,(int)have,&w,&h,&c,4);
     if(!rgba)_exit(PHOTO_DAMAGED);
     int o=photo_exif_orientation(data,have);free(data);
-    int W=0,H=0;uint32_t*px=photo_scale(rgba,w,h,&W,&H);stbi_image_free(rgba);
+    int W=0,H=0;uint32_t*px=photo_scale(rgba,w,h,maximum,&W,&H);stbi_image_free(rgba);
     if(!px)_exit(PHOTO_TOO_LARGE);
     px=photo_orient(px,&W,&H,o);
     size_t bytes=(size_t)W*(size_t)H*4u;
@@ -281,7 +281,7 @@ static void photo_load(App*a){
         if(src<0||out<0)_exit(PHOTO_UNSAFE);
         if(dup2(src,3)<0||dup2(out,4)<0)_exit(PHOTO_UNSAFE);
         (void)close_range(5,~0u,0);
-        photo_child(3,4,(size_t)bytes,shared,cap);
+        photo_child(3,4,(size_t)bytes,shared,cap,PHOTO_SIDE);
     }
     close(fd);close(pipefd[1]);
     if(pid<0){close(pipefd[0]);munmap(shared,cap);photo_fail(a,tr("This file cannot be opened"));return;}

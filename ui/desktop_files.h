@@ -21,6 +21,94 @@ static struct {
     char last_volume[128], last_token[256], last_path[PATH_LEN], last_label[160];
 } desktop_files;
 
+enum { FILE_PREVIEW_SIDE=480, FILE_PREVIEW_TIMEOUT=2800, FILE_PREVIEW_BYTES=32<<20 };
+
+static struct {
+    bool enabled, attempted, stopping, refocus;
+    FileEntry selected;
+    char volume[128], volume_token[256], folder[PATH_LEN];
+    uint64_t clicked_at, deadline;
+    pid_t pid;
+    int reply, width, height;
+    uint8_t *image;
+} desktop_file_preview={.reply=-1};
+
+static const size_t desktop_file_preview_capacity=16u+(size_t)FILE_PREVIEW_SIDE*FILE_PREVIEW_SIDE*4u;
+
+static bool desktop_file_same_entry(const FileEntry *first,const FileEntry *second){
+    return first->path[0]&&!strcmp(first->path,second->path)&&!strcmp(first->token,second->token);
+}
+
+static int desktop_file_preview_index(App *a){
+    const FileVolume *volume=current_volume(a);
+    if(!desktop_file_preview.selected.path[0]||strcmp(desktop_file_preview.volume,a->volume_id)||
+       !volume||strcmp(desktop_file_preview.volume_token,volume->token)||strcmp(desktop_file_preview.folder,a->fs_path))
+        return -1;
+    for(int i=0;i<a->file_count;i++)
+        if(desktop_file_same_entry(&desktop_file_preview.selected,&a->files[i]))return i;
+    return -1;
+}
+
+static void desktop_file_preview_discard(void){
+    if(desktop_file_preview.pid&&!desktop_file_preview.stopping){
+        kill(desktop_file_preview.pid,SIGKILL);
+        desktop_file_preview.stopping=true;
+    }
+    if(desktop_file_preview.reply>=0){
+        close(desktop_file_preview.reply);
+        desktop_file_preview.reply=-1;
+    }
+    if(desktop_file_preview.image){
+        munmap(desktop_file_preview.image,desktop_file_preview_capacity);
+        desktop_file_preview.image=NULL;
+    }
+    desktop_file_preview.width=desktop_file_preview.height=0;
+}
+
+static void desktop_file_preview_clear(void){
+    desktop_file_preview_discard();
+    desktop_file_preview.selected.path[0]=0;
+    desktop_file_preview.clicked_at=0;
+    desktop_file_preview.attempted=false;
+    desktop_file_preview.refocus=false;
+}
+
+static void desktop_file_preview_start(App *a,const FileEntry *entry){
+    desktop_file_preview.attempted=true;
+    const FileVolume *volume=current_volume(a);
+    if(!volume||!volume->mounted||!entry->inode||!entry->size||entry->size>FILE_PREVIEW_BYTES)return;
+    uint8_t *image=mmap(NULL,desktop_file_preview_capacity,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+    if(image==MAP_FAILED)return;
+    int reply[2];
+    if(pipe2(reply,O_CLOEXEC)){
+        munmap(image,desktop_file_preview_capacity);
+        return;
+    }
+    pid_t pid=fork();
+    if(pid==0){
+        /* Path opening also belongs to the worker. A slow mounted volume
+         * cannot block selection and input in the Files window. */
+        int source=desktop_media_fd(volume,entry->path,entry->device_number,entry->inode);
+        struct stat st;
+        if(source<0||fstat(source,&st)||(uint64_t)st.st_size!=entry->size||
+           (entry->mtime_known&&entry->mtime!=st.st_mtim.tv_sec))_exit(PHOTO_UNSAFE);
+        int input=fcntl(source,F_DUPFD_CLOEXEC,8),output=fcntl(reply[1],F_DUPFD_CLOEXEC,8);
+        if(input<0||output<0||dup2(input,3)<0||dup2(output,4)<0)_exit(PHOTO_UNSAFE);
+        (void)close_range(5,~0u,0);
+        photo_child(3,4,(size_t)entry->size,image,desktop_file_preview_capacity,FILE_PREVIEW_SIDE);
+    }
+    close(reply[1]);
+    if(pid<0){
+        close(reply[0]);
+        munmap(image,desktop_file_preview_capacity);
+        return;
+    }
+    desktop_file_preview.pid=pid;
+    desktop_file_preview.reply=reply[0];
+    desktop_file_preview.image=image;
+    desktop_file_preview.deadline=milliseconds()+FILE_PREVIEW_TIMEOUT;
+}
+
 static DesktopFolder *desktop_file_saved(const char *volume,const char *path){
     for(unsigned n=0;n<sizeof(desktop_files.folders)/sizeof(*desktop_files.folders);++n){
         DesktopFolder *item=&desktop_files.folders[n];
@@ -85,11 +173,130 @@ static char *desktop_file_place_path(unsigned place){
     return g_build_filename(home,file_places[place].fallback,NULL);
 }
 
-static bool desktop_file_has_sidebar(const App *a){
-    return desktop_files_wide&&a->screen==FILE_BROWSER&&!files_picking(a)&&!w7_on()&&
+static bool desktop_file_workspace(const App *a){
+    return desktop_files_window()&&a->screen==FILE_BROWSER&&!files_picking(a)&&!w7_on()&&
         desktop_files.menu==FILE_MENU_NONE&&!a->locked&&!a->qs.visible&&!a->tr.active&&
         !a->tr.armed&&a->toast_until<=a->now&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
         !a->mu.device_sheet&&!task_shown(a);
+}
+
+static bool desktop_file_has_sidebar(const App *a){
+    return desktop_files_wide&&desktop_file_workspace(a);
+}
+
+static bool desktop_file_preview_visible(const App *a){
+    return desktop_files_preview_room&&desktop_file_preview.enabled&&desktop_file_has_sidebar(a)&&!a->fs_select;
+}
+
+static int desktop_file_canvas_width(const App *a){
+    return CW+(desktop_file_has_sidebar(a)?DESKTOP_FILE_PLACES_WIDTH+20:0)+
+        (desktop_file_preview_visible(a)?DESKTOP_FILE_PREVIEW_WIDTH+14:0);
+}
+
+static int desktop_file_body_bottom(const App *a){
+    const int minimum=660,maximum=DESKTOP_FILE_PLACES_TOP-10;
+    const int remainder=DESKTOP_FILE_FOOTER+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
+    int width=desktop_file_output_width-18,height=desktop_file_output_height-DESKTOP_FILE_MARGIN;
+    if(width<=0||height<=0)return maximum;
+    double scale=fmin((double)width/desktop_file_canvas_width(a),(double)height/(minimum+remainder));
+    return CLAMP((int)floor(height/scale)-remainder,minimum,maximum);
+}
+
+static void desktop_file_preview_tick(App *a){
+    int selected=desktop_file_preview_index(a);
+    bool visible=desktop_file_preview_visible(a);
+    if(selected<0&&a->screen==FILE_BROWSER&&desktop_file_preview.selected.path[0]){
+        desktop_file_preview_clear();
+        a->dirty=true;
+    }
+    if(desktop_file_preview.pid){
+        int status=0;
+        pid_t ended=waitpid(desktop_file_preview.pid,&status,WNOHANG);
+        if(ended==0||(ended<0&&errno==EINTR)){
+            if(a->now>=desktop_file_preview.deadline||selected<0){
+                if(!desktop_file_preview.stopping){
+                    desktop_file_preview_discard();
+                    a->dirty=true;
+                }
+            }
+            return;
+        }
+        bool stopped=desktop_file_preview.stopping;
+        desktop_file_preview.pid=0;
+        desktop_file_preview.stopping=false;
+        uint32_t header[4];
+        if(!stopped&&ended>0&&WIFEXITED(status)&&!WEXITSTATUS(status)&&
+           read(desktop_file_preview.reply,header,sizeof(header))==(ssize_t)sizeof(header)&&header[0]==PHOTO_MAGIC&&
+           header[1]&&header[1]<=FILE_PREVIEW_SIDE&&header[2]&&header[2]<=FILE_PREVIEW_SIDE){
+            close(desktop_file_preview.reply);
+            desktop_file_preview.reply=-1;
+            desktop_file_preview.width=(int)header[1];
+            desktop_file_preview.height=(int)header[2];
+        }else desktop_file_preview_discard();
+        if(!stopped)a->dirty=true;
+    }
+    if(visible&&selected>=0&&!desktop_file_preview.attempted){
+        const FileEntry *entry=&a->files[selected];
+        if(file_is_regular(entry)&&picture_file_name(entry->name)&&!picture_needs_player(entry->name))
+            desktop_file_preview_start(a,entry);
+    }
+}
+
+static int desktop_file_row_index(int id,int first,int count){
+    if(id>=first&&id<first+count)return id-first;
+    return -1;
+}
+
+static void desktop_file_preview_select(App *a,int index,bool mouse){
+    const FileVolume *volume=current_volume(a);
+    if(!volume)return;
+    const FileEntry *entry=&a->files[index];
+    bool same=desktop_file_preview_index(a)==index;
+    uint64_t now=milliseconds();
+    if(same&&mouse&&desktop_file_preview.clicked_at&&now-desktop_file_preview.clicked_at<=420){
+        desktop_file_preview.clicked_at=0;
+        tap_action(a,A_FS_ENTRY+index);
+        return;
+    }
+    if(!same){
+        desktop_file_preview_clear();
+        desktop_file_preview.selected=*entry;
+        copy(desktop_file_preview.volume,sizeof(desktop_file_preview.volume),a->volume_id);
+        copy(desktop_file_preview.volume_token,sizeof(desktop_file_preview.volume_token),volume->token);
+        copy(desktop_file_preview.folder,sizeof(desktop_file_preview.folder),a->fs_path);
+    }
+    desktop_file_preview.clicked_at=mouse?now:0;
+    for(int i=0;i<a->button_count;i++)
+        if(a->buttons[i].action==D_FILE_PREVIEW_ROW+index){a->focus=i;break;}
+    a->dirty=true;
+}
+
+static bool desktop_file_preview_key(App *a,uint32_t key,bool pressed){
+    if(!desktop_file_workspace(a)||a->fs_select||a->focus<0||a->focus>=a->button_count)return false;
+    int index=desktop_file_row_index(a->buttons[a->focus].action,D_FILE_PREVIEW_ROW,a->file_count);
+    if(index<0)return false;
+    if(key==KEY_ENTER||key==KEY_KPENTER||key==KEY_SPACE){
+        if(pressed&&!a->job.pid){
+            if(key==KEY_SPACE)desktop_file_preview_select(a,index,false);
+            else tap_action(a,A_FS_ENTRY+index);
+        }
+        return true;
+    }
+    int columns=file_list_columns(a);
+    int step=key==KEY_UP?-columns:key==KEY_DOWN?columns:
+        columns>1&&key==KEY_LEFT?-1:columns>1&&key==KEY_RIGHT?1:0;
+    if(!step)return false;
+    int next=index+step;
+    if(pressed&&next>=0&&next<a->file_count){
+        desktop_file_preview_select(a,next,false);
+        int stride=file_list_stride(a),height=browser_viewport(a).h;
+        int64_t row=(int64_t)(a->file_offset+next)/columns*stride;
+        if(row<a->browser_scroll||row+stride>a->browser_scroll+height){
+            desktop_file_preview.refocus=true;
+            browser_scroll_to(a,row<a->browser_scroll?row:row+stride-height);
+        }
+    }
+    return true;
 }
 
 static void desktop_file_sidebar(App *a){
@@ -158,6 +365,7 @@ static const char *desktop_file_resume_name(void){
 static void desktop_file_list_ready(App *a){
     const FileRequest *q=&a->fs_request;
     if(q->folder_change){
+        desktop_file_preview_clear();
         a->fs_select=a->fs_select_all=false;
         a->fs_sel_count=0;
         a->fs_filters=q->filters;
@@ -178,6 +386,7 @@ static void desktop_file_list_ready(App *a){
 
 static void desktop_file_hide(App *a){
     desktop_files.menu=FILE_MENU_NONE;
+    desktop_file_preview_clear();
     if(a->screen==FILE_BROWSER&&!a->job.pid)desktop_file_remember(a);
     if(a->job.pid&&a->job.kind==J_FS_INVENTORY&&a->fs_request.folder_change)a->job_orphan=true;
 }
@@ -321,65 +530,179 @@ static int desktop_file_entry_index(const App *a){
 
 static void desktop_file_menu(App *a);
 
+/* These labels belong to the desktop Files presentation. */
+static const char *desktop_file_word(const char *const labels[LANGUAGE_COUNT]){
+    return labels[ui_language<LANGUAGE_COUNT?ui_language:0];
+}
+
+static void desktop_file_preview_draw(App *a){
+    const int left=DESKTOP_FILE_PLACES_WIDTH+8, top=DESKTOP_FILE_PLACES_TOP;
+    const int width=DESKTOP_FILE_PREVIEW_WIDTH-20;
+    Rect panel={left,top+2,width,DESKTOP_FILE_PLACES_HEIGHT-4};
+    shell_glass(a,panel,24);
+    int index=desktop_file_preview_index(a);
+    if(index<0){
+        static const char *const select[LANGUAGE_COUNT]={"Select an item","Виберіть елемент","Ein Element auswählen",
+            "Seleccionar un elemento","Sélectionner un élément","Wybierz element"};
+        icon(a,ICON_IMAGE,left+width/2-26,top+92,52,MUTED);
+        centered(a,(Rect){left+12,top+160,width-24,62},0,MUTED,desktop_file_word(select));
+        return;
+    }
+
+    const FileEntry *entry=&a->files[index];
+    bool picture=file_is_regular(entry)&&picture_file_name(entry->name);
+    Rect image={left+16,top+16,width-32,172};
+    surface(a,image,18,PANEL2,0);
+    int w=desktop_file_preview.width,h=desktop_file_preview.height;
+    if(w&&h&&desktop_file_preview.image){
+        double scale=fmin((double)image.w/w,(double)image.h/h);
+        int fit_w=MAX(1,(int)lround(w*scale)),fit_h=MAX(1,(int)lround(h*scale));
+        Rect fit={image.x+(image.w-fit_w)/2,image.y+(image.h-fit_h)/2,fit_w,fit_h};
+        rectangle(a,fit,PHOTO_BACK);
+        const uint32_t *pixels=(const uint32_t *)(desktop_file_preview.image+16);
+        int px=nx(fit.x),py=nx(fit.y),pw=nx(fit.w),ph=nx(fit.h);
+        for(int y=0;y<ph;y++){
+            uint32_t *target=a->pixels+(size_t)(py+y)*NW+px;
+            const uint32_t *line=pixels+(size_t)(y*h/ph)*w;
+            for(int x=0;x<pw;x++)target[x]=line[x*w/pw];
+        }
+    }else{
+        file_icon(a,entry,image.x+(image.w-38)/2,image.y+46);
+        if(picture&&desktop_file_preview.pid&&!desktop_file_preview.stopping){
+            centered(a,(Rect){image.x+8,image.y+91,image.w-16,38},0,MUTED,"…");
+        }
+    }
+    raw_text(true);ellipsis(a,left+16,top+202,width-32,1,TEXT,entry->name);raw_text(false);
+    char size[64],date[64];
+    if(file_is_regular(entry))human_bytes(entry->size,size,sizeof(size));
+    else copy(size,sizeof(size),tr(file_type_label(entry)));
+    file_row_date(a,entry,date,sizeof(date));
+    raw_text(true);
+    ellipsis(a,left+16,top+244,width-32,0,MUTED,size);
+    ellipsis(a,left+16,top+274,width-32,0,MUTED,date);
+    raw_text(false);
+    button(a,(Rect){left+16,top+306,width-32,38},"Open",D_FILE_PREVIEW_OPEN,ui_free(a),false,0);
+}
+
+static void desktop_file_view_button(App *a,Rect r){
+    static const char *const grid[LANGUAGE_COUNT]={"Grid","Сітка","Raster","Cuadrícula","Grille","Siatka"};
+    static const char *const list[LANGUAGE_COUNT]={"List","Список","Liste","Lista","Liste","Lista"};
+    surface(a,r,20,PANEL,D_FILE_VIEW);
+    int x=r.x+r.w/2-17,y=r.y+r.h/2-15;
+    if(desktop_files_grid){
+        for(int i=0;i<3;i++)vector_line(a,x,y+i*13,x+34,y+i*13,3,TEXT);
+    }else{
+        for(int i=0;i<4;i++)tile_outline(a,(Rect){x+(i%2)*20,y+(i/2)*19,14,13},3,2,TEXT,255);
+    }
+    register_labeled_button(a,r,D_FILE_VIEW,!a->job.pid,0,desktop_file_word(desktop_files_grid?list:grid));
+}
+
 static void desktop_file_browser(App *a){
     bool sidebar=desktop_file_has_sidebar(a);
-    if(!sidebar)status_row(a);
+    bool workspace=desktop_file_workspace(a);
+    if(!workspace)status_row(a);
     surface(a,(Rect){28,108,76,76},25,PANEL,A_BACK);
     icon(a,ICON_BACK,49,129,34,TEXT);
     register_labeled_button(a,(Rect){28,108,76,76},A_BACK,true,0,tr("Back"));
-    if(!sidebar)text(a,124,111,3,TEXT,"Files");
-    else button(a,(Rect){120,108,464,76},"Open Terminal Here",D_FILE_TERMINAL,
-                ui_free(a)&&!a->fs_select&&files_browse(a),false,0);
+    if(!workspace)text(a,124,111,3,TEXT,"Files");
+    else{
+        button(a,(Rect){120,108,190,76},"Terminal",D_FILE_TERMINAL,ui_free(a)&&!a->fs_select&&files_browse(a),false,0);
+        desktop_file_view_button(a,(Rect){324,108,76,76});
+        button(a,(Rect){412,108,180,76},"New folder",A_FS_MKDIR,!a->job.pid&&files_writable(a)&&!a->fs_select,true,0);
+    }
     Rect more={608,108,84,76};
     surface(a,more,24,PANEL,D_FILE_OPTIONS);
     centered(a,more,1,TEXT,"…");
     register_labeled_button(a,more,D_FILE_OPTIONS,!a->job.pid,0,tr("Folder actions"));
     desktop_file_breadcrumb(a);
 
-    Rect search={28,286,428,70},sort={472,286,220,70};
+    bool details_toggle=sidebar&&desktop_files_preview_room&&!a->fs_select;
+    Rect search={28,286,details_toggle?324:428,70};
+    Rect sort={search.x+search.w+12,286,details_toggle?168:220,70};
     desktop_tile_surface(a,search,23,A_FS_QUERY);
     icon(a,ICON_SEARCH,48,305,34,ORANGE);
     glass_close_inlay(a,search,(Rect){48,305,34,34});
     if(a->fs_query[0]){
-        raw_text(true);ellipsis(a,99,307,336,0,TEXT,a->fs_query);raw_text(false);
+        raw_text(true);ellipsis(a,99,307,search.w-84,0,TEXT,a->fs_query);raw_text(false);
     }else{
-        ellipsis(a,99,307,336,0,MUTED,"Search in folder");
+        ellipsis(a,99,307,search.w-84,0,MUTED,"Search in folder");
     }
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid&&!a->fs_select,0,tr("Search in folder"));
     surface(a,sort,23,PANEL,D_FILE_SORT);
-    ellipsis(a,sort.x+16,sort.y+22,158,0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
-    icon(a,ICON_CHEVRON,sort.x+182,sort.y+23,23,MUTED);
+    ellipsis(a,sort.x+16,sort.y+22,sort.w-52,0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
+    icon(a,ICON_CHEVRON,sort.x+sort.w-38,sort.y+23,23,MUTED);
     register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid&&!a->fs_select,0,tr("Sort by"));
+    if(details_toggle)
+        button(a,(Rect){544,286,148,70},"Details",D_FILE_PREVIEW,!a->job.pid,desktop_file_preview.enabled,0);
 
     browser_clamp(a);
     Rect view=browser_viewport(a);
-    int64_t extent=(int64_t)a->file_total*FILE_ROW_HEIGHT-14;
+    int columns=file_list_columns(a),stride=file_list_stride(a);
+    int selected=workspace?desktop_file_preview_index(a):-1;
+    int64_t extent=browser_extent(a);
+    if(workspace&&columns==1){
+        static const char *const size[LANGUAGE_COUNT]={"Size","Розмір","Größe","Tamaño","Taille","Rozmiar"};
+        surface(a,(Rect){view.x,FILE_LIST_TOP,view.w,40},12,PANEL,0);
+        text(a,86,FILE_LIST_TOP+7,0,MUTED,"Name");
+        text(a,347,FILE_LIST_TOP+7,0,MUTED,"Modified");
+        text(a,548,FILE_LIST_TOP+7,0,MUTED,desktop_file_word(size));
+    }
     Rect pane=view;
     pane.h=a->file_total?(extent<view.h?(int)extent:view.h):120;
     surface(a,pane,25,PANEL,0);
     a->clip_active=true;a->clip=pane;
-    for(unsigned index=(unsigned)(a->browser_scroll/FILE_ROW_HEIGHT);index<a->file_total;index++){
-        int y=view.y+(int)((int64_t)index*FILE_ROW_HEIGHT-a->browser_scroll);
+    for(unsigned index=(unsigned)(a->browser_scroll/stride*columns);index<a->file_total;index++){
+        int y=view.y+(int)((int64_t)(index/columns)*stride-a->browser_scroll);
         if(y>=view.y+view.h)break;
-        if(index>0&&y>=pane.y)
+        if(columns==1&&index>0&&y>=pane.y)
             canvas_rect(a->pixels,canvas_bounds(a),nx(48),nx(y),nx(672),nx(y)+1,EDGE,130);
         if(index<a->file_offset||index-a->file_offset>=(unsigned)a->file_count)continue;
         int n=(int)(index-a->file_offset);
         const FileEntry *entry=&a->files[n];
-        Rect row={38,y+3,a->fs_select?644:544,FILE_ROW_HEIGHT-8};
-        if(pressed(a,A_FS_ENTRY+n)||entry_selected(a,entry))veil(a,row,14,ORANGE,34);
-        file_icon(a,entry,55,y+34);
-        raw_text(true);ellipsis(a,116,y+17,444,1,TEXT,entry->name);raw_text(false);
+        const int action=(workspace&&!a->fs_select?D_FILE_PREVIEW_ROW:A_FS_ENTRY)+n;
         char bytes[64];
         human_bytes(entry->size,bytes,sizeof(bytes));
         const char *detail=file_is_regular(entry)?bytes:tr(file_type_label(entry));
-        raw_text(true);ellipsis(a,116,y+64,444,0,MUTED,detail);raw_text(false);
-        register_labeled_button(a,row,A_FS_ENTRY+n,files_browse(a),0,entry->name);
-        if(a->fs_select){
-            if(entry_selected(a,entry))icon(a,ICON_CHECK,630,y+34,38,ORANGE);
-            else vector_circle(a,649,y+53,18,3,LINE);
+        Rect row;
+        if(columns>1){
+            int card=(view.w-16)/columns;
+            row=(Rect){view.x+8+(int)(index%columns)*card,y+3,card-12,stride-14};
+            surface(a,row,16,(n==selected||entry_selected(a,entry))?PANEL2:PANEL,0);
+            if(n==selected)tile_outline(a,row,16,2,ORANGE,220);
+            file_icon(a,entry,row.x+16,y+17);
+            raw_text(true);ellipsis(a,row.x+16,y+71,row.w-32,0,TEXT,entry->name);raw_text(false);
+        }else if(workspace){
+            row=(Rect){38,y+3,a->fs_select?644:596,stride-7};
+            if(pressed(a,action)||n==selected||entry_selected(a,entry))veil(a,row,12,ORANGE,n==selected?62:34);
+            file_icon(a,entry,45,y+15);
+            char date[64];file_row_date(a,entry,date,sizeof(date));
+            raw_text(true);
+            ellipsis(a,90,y+23,249,0,TEXT,entry->name);
+            ellipsis(a,347,y+23,190,0,MUTED,date);
+            ellipsis(a,548,y+23,84,0,MUTED,file_is_regular(entry)?detail:"");
+            raw_text(false);
         }else{
-            Rect menu={590,y+17,82,76};
+            row=(Rect){38,y+3,a->fs_select?644:544,stride-8};
+            if(pressed(a,action)||entry_selected(a,entry))veil(a,row,14,ORANGE,34);
+            file_icon(a,entry,55,y+34);
+            raw_text(true);
+            ellipsis(a,116,y+17,444,1,TEXT,entry->name);
+            ellipsis(a,116,y+64,444,0,MUTED,detail);
+            raw_text(false);
+        }
+        register_labeled_button(a,row,action,files_browse(a),0,entry->name);
+        if(n==selected&&desktop_file_preview.refocus&&a->button_count>0&&
+           a->buttons[a->button_count-1].action==action){
+            a->focus=a->button_count-1;
+            desktop_file_preview.refocus=false;
+        }
+        if(a->fs_select){
+            int cx=columns>1?row.x+row.w-30:649,cy=y+(workspace?33:53);
+            if(entry_selected(a,entry))icon(a,ICON_CHECK,cx-18,cy-18,36,ORANGE);
+            else vector_circle(a,cx,cy,14,3,LINE);
+        }else{
+            Rect menu=columns>1?(Rect){row.x+row.w-49,y+12,40,44}:
+                workspace?(Rect){641,y+11,40,48}:(Rect){590,y+17,82,76};
             surface(a,menu,17,PANEL,D_FILE_CONTEXT+n);
             centered(a,menu,0,TEXT,"…");
             char label[320];
@@ -405,11 +728,12 @@ static void desktop_file_browser(App *a){
     }else{
         if(desktop_file_can_paste(a))
             button(a,(Rect){28,row,306,76},"Paste",D_FILE_PASTE,true,true,0);
-        button(a,(Rect){386,row,306,76},"New folder",A_FS_MKDIR,!a->job.pid&&files_writable(a),true,0);
+        if(!workspace)button(a,(Rect){386,row,306,76},"New folder",A_FS_MKDIR,!a->job.pid&&files_writable(a),true,0);
         if(a->fs_restore_batch[0])button(a,(Rect){28,row-66,318,58},"Restore from Trash",D_TRASH_RESTORE,ui_free(a),false,0);
         else files_note(a,row-44);
     }
     if(sidebar)desktop_file_sidebar(a);
+    if(desktop_file_preview_visible(a))desktop_file_preview_draw(a);
     if(desktop_files.menu!=FILE_MENU_NONE)desktop_file_menu(a);
 }
 
@@ -480,6 +804,28 @@ static bool desktop_file_action(App *a,int id){
         }
     }
     if(a->screen!=FILE_BROWSER||files_picking(a))return false;
+    if(id==D_FILE_PREVIEW){
+        desktop_file_preview.enabled=!desktop_file_preview.enabled;
+        if(!desktop_file_preview.enabled){desktop_file_preview_discard();desktop_file_preview.attempted=false;}
+        a->dirty=true;return true;
+    }
+    if(id==D_FILE_VIEW){
+        int current=desktop_file_preview_index(a);
+        desktop_files_grid=!desktop_files_grid;
+        int64_t row=current>=0?(int64_t)(a->file_offset+current)/file_list_columns(a)*file_list_stride(a):0;
+        browser_scroll_to(a,row);
+        return true;
+    }
+    int preview=desktop_file_row_index(id,D_FILE_PREVIEW_ROW,a->file_count);
+    if(preview>=0){
+        if(!a->job.pid)desktop_file_preview_select(a,preview,desktop_file_mouse_release);
+        return true;
+    }
+    if(id==D_FILE_PREVIEW_OPEN){
+        int index=desktop_file_preview_index(a);
+        if(index>=0&&!a->job.pid)tap_action(a,A_FS_ENTRY+index);
+        return true;
+    }
     if(id>=D_FILE_PLACE&&id<D_FILE_PLACE+(int)G_N_ELEMENTS(file_places)){
         desktop_file_visit_place(a,(unsigned)(id-D_FILE_PLACE));
         return true;
