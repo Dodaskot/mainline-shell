@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Verify the dock outline and input on a private native Wayland desktop."""
+import argparse
+from contextlib import ExitStack, closing
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from PIL import Image, ImageChops
+
+from test_motion_wayland import process
+from test_native_bindings import build_input
+from test_sway_session import ROOT, VirtualPointer, wait_for
+
+
+def probe(path):
+    sys.path.insert(0, str(ROOT / "shell/session"))
+    from desktop_chrome import Desktop, Gdk, GLib, Gtk, Layer
+
+    desktop = Desktop()
+    types = {name: getattr(Gdk.EventType, "TOUCH_" + name.upper())
+             for name in ("begin", "update", "end", "cancel")}
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(path))
+        listener.listen(1)
+
+        def listen(*_):
+            peer, _ = listener.accept()
+            with peer:
+                try:
+                    action, *args = json.loads(peer.recv(4096))
+                    bar = next(iter(desktop.bars.values()))
+                    if action == "touch":
+                        kind, lift = args
+                        event = Gdk.Event.new(types[kind])
+                        event.touch.window = bar.edge.get_window()
+                        event.touch.x, event.touch.y = 70, 10 - lift
+                        assert bar.edge.emit("touch-event", event)
+                    popup = bar.popup
+                    button = None
+                    if popup and bar.popup_kind == "dock" and popup.get_mapped():
+                        x, y = bar.popup_focus.translate_coordinates(popup, 0, 0)
+                        width, height = popup.get_size()
+                        button = [(bar.output["rect"]["width"] - width) // 2 + x + 12,
+                                  bar.output["rect"]["height"] - height + y + 12]
+                    result = {"kind": bar.popup_kind, "preview": bar.popup_preview,
+                              "progress": bar.dock_progress, "moving": bool(bar.dock_motion),
+                              "holding": bool(bar.gesture_source), "button": button,
+                              "exclusive_strip": Layer.get_exclusive_zone(bar.handle),
+                              "input": getattr(popup, "accept_input", False),
+                              "keyboard": popup.has_toplevel_focus() if popup else False,
+                              "fullscreen": bar.fullscreen, "duration": desktop.duration(bar),
+                              "mapped": [bar.top.get_mapped(), bar.handle.get_mapped()],
+                              "windows": len(desktop.windows)}
+                except Exception as error:
+                    result = {"error": repr(error)}
+                peer.sendall(json.dumps(result).encode())
+            return GLib.SOURCE_CONTINUE
+
+        GLib.io_add_watch(listener, GLib.PRIORITY_DEFAULT, GLib.IO_IN, listen)
+        Gtk.main()
+
+
+def exercise(artifacts, compositor, control):
+    with tempfile.TemporaryDirectory(prefix="mainline-dock-") as directory, ExitStack() as stack:
+        runtime = Path(directory)
+        settings = runtime / "config/mainline-shell"
+        settings.mkdir(parents=True)
+        preferences = settings / "settings.json"
+        preferences.write_text('{"theme":"graphite","language":0,"animation":3}')
+        (settings / "desktop.json").write_text('{"panel_defaults":{"motion_ms":380}}')
+        share = runtime / "share"
+        share.mkdir()
+        for resource in ("mime", "icons", "glib-2.0", "glycin-loaders"):
+            system = Path("/usr/share") / resource
+            if system.exists():
+                (share / resource).symlink_to(system)
+        env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory, GDK_BACKEND="wayland",
+                   XDG_CONFIG_HOME=str(settings.parent), XDG_DATA_HOME=str(runtime / "data"),
+                   XDG_DATA_DIRS=str(share), XDG_CACHE_HOME=str(runtime / "cache"),
+                   DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/absent",
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system",
+                   MAINLINE_SHELL_LIBDIR=str(control.parent), MAINLINE_SHELL_DIRECT="1",
+                   WLR_HEADLESS_OUTPUTS="1", NO_AT_BRIDGE="1", GTK_USE_PORTAL="0", GIO_USE_VFS="local")
+        for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "I3SOCK",
+                    "MAINLINE_SHELL_SESSION_PROFILE", "DBUS_STARTER_ADDRESS"):
+            env.pop(key, None)
+        display = stack.enter_context(process([compositor, "--headless-test"], env, artifacts / "compositor.log"))
+        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*") if path.is_socket()), None),
+                                          "native Wayland socket", display)
+        endpoint = runtime / "probe"
+        ui = stack.enter_context(process([sys.executable, "-B", __file__, "--probe", endpoint],
+                                         env, artifacts / "chrome.log"))
+        wait_for(endpoint.exists, "live GTK layer fixture", ui)
+        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+        keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
+                                                        stdout=subprocess.PIPE, text=True, bufsize=1))
+        stack.callback(keyboard.terminate)
+        assert select.select([keyboard.stdout], [], [], 3)[0] and keyboard.stdout.readline().strip() == "ready"
+
+        def query(*args):
+            with socket.socket(socket.AF_UNIX) as peer:
+                peer.settimeout(4)
+                peer.connect(str(endpoint))
+                peer.sendall(json.dumps(args or ("state",)).encode())
+                reply = json.load(peer.makefile())
+            assert "error" not in reply, reply
+            return reply
+
+        def until(predicate, description):
+            def poll():
+                snapshot = query()
+                return snapshot if predicate(snapshot) else None
+            return wait_for(poll, description, ui)
+
+        def capture(name):
+            path = artifacts / (name + ".png")
+            subprocess.run(["grim", "-l", "1", path], env=env, check=True, timeout=3)
+            with Image.open(path) as source:
+                image = source.convert("RGB")
+                width, height = image.size
+                strip = image.crop((0, height - 122, width, height))
+                background = Image.new("RGB", strip.size, strip.getpixel((0, 0)))
+                return ImageChops.difference(background, strip).getbbox()
+
+        def width(name):
+            left, _, right, _ = capture(name)
+            return right - left
+
+        def click(x, y):
+            pointer.send(f"move {x} {y} 1280 720")
+            pointer.send("press")
+            pointer.send("release")
+
+        def escape():
+            until(lambda item: item["keyboard"], "popup keyboard focus")
+            for command in ("k 1 1", "k 1 0"):
+                keyboard.stdin.write(command + "\n")
+                keyboard.stdin.flush()
+                assert select.select([keyboard.stdout], [], [], 3)[0] and keyboard.stdout.readline().strip() == "ok"
+
+        time.sleep(.25)
+        idle = width("01-strip")
+        strip = query()["exclusive_strip"]
+        assert idle == 144 and strip > 0
+        query("touch", "begin", 0)
+        expanding = []
+        for lift in (12, 24, 34):
+            query("touch", "update", lift)
+            time.sleep(.07)
+            snapshot = query()
+            assert snapshot["preview"] and not snapshot["input"] and not snapshot["moving"], snapshot
+            expanding.append(width(f"02-lift-{lift}"))
+        assert idle < expanding[0] < expanding[1] < expanding[2] < 1060, (idle, expanding)
+        query("touch", "update", 24)
+        time.sleep(.07)
+        reverse = width("03-reverse")
+        assert reverse == expanding[1], reverse
+        query("touch", "update", 0)
+        query("touch", "end", 0)
+        until(lambda item: not item["kind"], "cancel without treating a reversal as tap")
+        assert width("04-cancelled") == idle
+
+        query("touch", "begin", 0)
+        query("touch", "update", 49)
+        reached = until(lambda item: item["kind"] == "dock" and item["progress"] == 1, "full preview after hold")
+        assert not reached["input"] and reached["button"]
+        click(*reached["button"])
+        assert query()["kind"] == "dock", "a preview accepted a real mouse click"
+        query("touch", "end", 49)
+        settled = until(lambda item: item["input"], "interactive dock after touch release")
+        full = width("05-dock")
+        assert full == 1060 and settled["exclusive_strip"] == strip and not settled["moving"]
+        click(*settled["button"])
+        until(lambda item: item["kind"] == "launcher", "revealed dock button accepts the pointer")
+        escape()
+        until(lambda item: not item["kind"], "Escape closes launcher")
+
+        frames, errors = [], []
+        stop = threading.Event()
+
+        def record():
+            try:
+                while not stop.is_set():
+                    stamp = time.monotonic_ns()
+                    name = f"motion-{len(frames):03}"
+                    frames.append({"time_ns": stamp, "width": width(name), "file": name + ".png"})
+            except Exception as error:
+                errors.append(repr(error))
+
+        camera = threading.Thread(target=record)
+        camera.start()
+        try:
+            time.sleep(.07)
+            click(640, 708)
+            until(lambda item: item["input"] and item["progress"] == 1, "mouse opens Dock")
+            escape()
+            until(lambda item: .15 < item["progress"] < .88, "an intermediate closing frame")
+            retracting = width("06-retracting")
+            assert idle < retracting < full, (idle, retracting, full)
+            click(640, 708)
+            until(lambda item: item["input"] and item["progress"] == 1, "a second click reverses the close")
+            escape()
+            until(lambda item: not item["kind"], "the animation returns to the strip")
+            time.sleep(.07)
+        finally:
+            stop.set()
+            camera.join(4)
+        assert not errors and not camera.is_alive(), errors
+        assert len({frame["width"] for frame in frames if idle < frame["width"] < full}) >= 4
+        (artifacts / "frames.json").write_text(json.dumps(frames))
+
+        preferences.write_text('{"theme":"graphite","language":0,"animation":5}')
+        until(lambda item: not item["duration"], "Animations Off")
+        query("touch", "begin", 0)
+        query("touch", "update", 24)
+        assert width("07-reduced-preview") == idle
+        query("touch", "cancel", 24)
+        click(640, 708)
+        direct = until(lambda item: item["input"], "immediate dock with reduced motion")
+        assert direct["progress"] == 1 and not direct["moving"]
+        wait_for(lambda: width("08-reduced-open") == full, "presented reduced-motion dock", ui)
+        escape()
+        until(lambda item: not item["kind"], "immediate dismiss with reduced motion")
+
+        def state():
+            return json.loads(subprocess.check_output([control, "state"], env=env, timeout=3))
+
+        terminal = stack.enter_context(process(["foot", "-a", "org.mainline.DockFixture", "sh", "-c", "sleep 20"],
+                                               env, artifacts / "terminal.log"))
+        window = wait_for(lambda: next((item for item in state()["windows"]
+                                       if item["app"] == "org.mainline.DockFixture"), None),
+                          "real XDG fullscreen fixture", terminal)
+        action = [control, "window", str(window["id"]), "fullscreen"]
+        subprocess.run(action, env=env, check=True, timeout=3)
+        hidden = until(lambda item: item["fullscreen"], "fullscreen on the native output")
+        assert hidden["mapped"] == [True, True] and hidden["exclusive_strip"] == strip
+        time.sleep(.15)
+        assert capture("09-fullscreen") is None
+        click(640, 708)
+        assert not query()["kind"], "the hidden native strip took input"
+        subprocess.run(action, env=env, check=True, timeout=3)
+        until(lambda item: not item["fullscreen"], "return from fullscreen")
+        wait_for(lambda: capture("10-restored") == (568, 96, 712, 122), "restored native strip pixels", ui)
+        result = {"strip_width": idle, "expanding_widths": expanding, "reversed_width": reverse,
+                  "dock_width": full, "retracting_width": retracting, "exclusive_strip": strip,
+                  "mouse_motion_frames": len(frames),
+                  "fixture": "real native GTK/Wayland and virtual pointer/keyboard; synthetic GDK touch",
+                  "reduced_motion": True, "fullscreen_mapped_visual_and_input_suppressed": True}
+        (artifacts / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
+        print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--probe", type=Path)
+    parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--compositor", type=Path, default=ROOT / "compositor/mainline-compositor")
+    parser.add_argument("--control", type=Path, default=ROOT / "compositor/mainline-desktop-control")
+    args = parser.parse_args()
+    if args.probe:
+        probe(args.probe)
+    elif args.artifacts:
+        args.artifacts.mkdir(parents=True, exist_ok=True)
+        exercise(args.artifacts, args.compositor.resolve(), args.control.resolve())
+    else:
+        parser.error("--artifacts is required")

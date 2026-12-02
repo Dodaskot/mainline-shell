@@ -66,18 +66,22 @@ def quoted(value):
     return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
 
 
-def check_input(window, enabled):
+def check_input(window, enabled, area=None):
     def apply(widget, *_):
         target = widget.get_window()
         if target is not None:
             region = cairo.Region()
             if widget.accept_input:
-                region.union(cairo.RectangleInt(0, 0, widget.get_allocated_width(), widget.get_allocated_height()))
+                content = widget.input_area if widget.input_area is not None else widget
+                offset = content.translate_coordinates(widget, 0, 0)
+                if offset is not None:
+                    region.union(cairo.RectangleInt(*offset, content.get_allocated_width(), content.get_allocated_height()))
             target.input_shape_combine_region(region, 0, 0)
 
     if not hasattr(window, "accept_input"):
         window.connect("size-allocate", apply)
     window.accept_input = enabled
+    window.input_area = area
     apply(window)
 
 
@@ -151,6 +155,8 @@ class Desktop:
             for bar in self.bars.values():
                 bar.rebuild_top()
                 bar.wall.queue_draw()
+                if bar.dock_canvas:
+                    bar.dock_canvas.queue_draw()
         for bar in self.bars.values():
             bar.update_clock()
         return GLib.SOURCE_CONTINUE
@@ -440,7 +446,11 @@ class Output:
         self.gesture = None
         self.contacts = set()
         self.gesture_source = 0
-        self.preview = None
+        self.dock_canvas = None
+        self.dock_progress = 0.0
+        self.dock_target = 0.0
+        self.dock_motion = 0
+        self.dock_closing = False
         self.wall = layer("mainline-wallpaper", monitor, Layer.Layer.BACKGROUND, ("TOP", "RIGHT", "BOTTOM", "LEFT"), -1)
         self.wall.connect("draw", self.draw_wallpaper)
         self.wall.show()
@@ -458,7 +468,7 @@ class Output:
         self.edge.add_events(Gdk.EventMask.TOUCH_MASK)
         self.edge.connect("clicked", lambda _: self.open("dock", toggle=True))
         self.edge.connect("touch-event", self.touch)
-        self.handle.connect("unmap", lambda _: self.cancel_gesture())
+        self.handle.connect("unmap", lambda _: self.cancel_gesture(immediate=True))
         self.handle.add(self.edge)
         self.rebuild_top()
         self.resize()
@@ -491,24 +501,28 @@ class Output:
             current = next((ws["num"] for ws in self.desktop.workspaces
                             if ws["output"] == self.name and ws["visible"]), None)
             if current is not None and self.active_workspace is not None and current != self.active_workspace:
-                self.cancel_gesture()
-                self.dismiss()
+                self.cancel_gesture(immediate=True)
+                self.dismiss(immediate=True)
             self.active_workspace = current
         self.update_workspaces()
         key = self.window_key()
         if self.popup_kind in ("dock", "overview") and not self.popup_preview and key != self.popup_key:
             self.update_popup_windows()
         if fullscreen != self.fullscreen:
+            initial = self.fullscreen is None
             self.fullscreen = fullscreen
             if fullscreen:
-                self.cancel_gesture()
-                self.dismiss()
-                self.top.hide()
-                self.handle.hide()
-            else:
+                self.cancel_gesture(immediate=True)
+                self.dismiss(immediate=True)
+                if not self.desktop.direct:
+                    self.top.hide()
+                    self.handle.hide()
+            # The native compositor suppresses these mapped TOP layers on
+            # fullscreen outputs without giving up their exclusive zones.
+            if (self.desktop.direct and initial) or (not self.desktop.direct and not fullscreen):
                 self.top.show_all()
                 self.handle.show_all()
-                self.update_status()
+            self.update_status()
 
     def set_profile(self, profile):
         self.profile = panel_profile(profile)
@@ -668,15 +682,20 @@ class Output:
                 return True
             self.gesture = DockGesture(self.profile)
             self.origin = (event.x, event.y)
-            self.gesture_source = GLib.timeout_add(16, self.touch_frame)
+            self.gesture_moved = False
+            self.gesture_revealed = False
         elif sequence in self.contacts:
             if kind in (Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END) and self.gesture:
-                self.gesture.update(event.x - self.origin[0], event.y - self.origin[1], time.monotonic())
+                dx, dy = event.x - self.origin[0], event.y - self.origin[1]
+                self.gesture_moved |= abs(dx) >= 8 or abs(dy) >= 8
+                self.gesture.update(dx, dy, time.monotonic())
+            if kind == Gdk.EventType.TOUCH_UPDATE:
+                self.update_gesture()
             if kind in (Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
                 self.contacts.discard(sequence)
                 if kind == Gdk.EventType.TOUCH_END and self.gesture:
                     result = self.gesture.state(time.monotonic())
-                    tap = not self.gesture.cancelled and abs(event.x - self.origin[0]) < 8 and abs(event.y - self.origin[1]) < 8
+                    tap = not self.gesture.cancelled and not self.gesture_moved
                     self.cancel_gesture(keep=bool(result))
                     if result or tap:
                         self.open(result or "dock")
@@ -684,30 +703,45 @@ class Output:
                     self.cancel_gesture()
         return True
 
-    def touch_frame(self):
-        if self.gesture is None:
-            self.gesture_source = 0
-            return GLib.SOURCE_REMOVE
-        size = 65 + round(self.gesture.progress() * 64)
-        self.grip.set_size_request(size, 4)
-        state = self.gesture.state(time.monotonic())
-        if self.preview != state:
-            self.preview = state
-            if state:
-                self.open(state, preview=True)
-            elif self.popup_preview:
-                self.dismiss()
-        return GLib.SOURCE_CONTINUE
-
-    def cancel_gesture(self, *, keep=False):
+    def stop_hold(self):
         if self.gesture_source:
             GLib.source_remove(self.gesture_source)
             self.gesture_source = 0
-        self.gesture = None
-        self.preview = None
-        self.grip.set_size_request(65, 4)
-        if self.popup_preview and not keep:
+
+    def hold_ready(self):
+        self.gesture_source = 0
+        self.update_gesture()
+        return GLib.SOURCE_REMOVE
+
+    def update_gesture(self):
+        self.stop_hold()
+        gesture = self.gesture
+        if gesture is None:
+            return
+        now = time.monotonic()
+        state = gesture.state(now)
+        progress = gesture.progress()
+        if state == "overview":
+            self.open(state, preview=True)
+        elif state == "dock" or (progress > 0 and self.desktop.duration(self)):
+            self.open("dock", preview=True)
+            if self.popup_preview and state == "dock":
+                self.gesture_revealed = True
+                self.animate_dock(1.0)
+            elif self.popup_preview:
+                self.stop_dock_motion()
+                self.paint_dock(progress if self.gesture_revealed else 0.82 * progress)
+        elif self.popup_preview:
             self.dismiss()
+        if state is None and gesture.still is not None and not gesture.cancelled:
+            delay = 1 + max(0, int((gesture.still + gesture.hold - now) * 1000))
+            self.gesture_source = GLib.timeout_add(delay, self.hold_ready)
+
+    def cancel_gesture(self, *, keep=False, immediate=False):
+        self.stop_hold()
+        self.gesture = None
+        if self.popup_preview and not keep:
+            self.dismiss(immediate=immediate)
 
     def window_key(self):
         return tuple(self.desktop.windows)
@@ -721,18 +755,26 @@ class Output:
             self.fill_overview()
 
     def open(self, kind, *, toggle=False, preview=False):
-        if self.desktop.active_popup and self.desktop.active_popup != self:
-            self.desktop.active_popup.dismiss()
+        active = self.desktop.active_popup
+        if active and active != self:
+            active.cancel_gesture(immediate=True)
+            active.dismiss(immediate=True)
+        if self.gesture is not None and not preview:
+            self.cancel_gesture(immediate=True)
         if self.popup and self.popup_kind == kind:
-            if toggle:
+            if kind == "dock" and self.dock_closing:
+                self.dock_closing = False
+                self.popup_preview = preview
+                if preview:
+                    self.stop_dock_motion()
+                else:
+                    self.commit_popup()
+            elif toggle:
                 self.dismiss()
             elif self.popup_preview and not preview:
-                self.popup_preview = False
-                Layer.set_keyboard_mode(self.popup, Layer.KeyboardMode.EXCLUSIVE)
-                check_input(self.popup, True)
-                self.popup_focus.grab_focus()
+                self.commit_popup()
             return
-        self.dismiss()
+        self.dismiss(immediate=True)
         self.desktop.active_popup = self
         self.popup_kind = kind
         self.popup_preview = preview
@@ -747,24 +789,148 @@ class Output:
             Layer.set_margin(self.popup, Layer.Edge.RIGHT, 8)
         self.popup_body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
         self.popup_focus = self.popup_body
-        self.popup.add(self.popup_body)
+        if kind == "dock":
+            overlay = Gtk.Overlay()
+            self.dock_canvas = Gtk.DrawingArea()
+            self.dock_canvas.connect("draw", self.draw_dock)
+            overlay.add(self.dock_canvas)
+            self.popup_body.set_valign(Gtk.Align.START)
+            self.popup_body.connect("draw", self.draw_dock_contents)
+            overlay.add_overlay(self.popup_body)
+            self.popup.add(overlay)
+        else:
+            self.popup.add(self.popup_body)
         builds = {"dock": self.dock, "overview": self.overview, "launcher": self.launcher,
                   "quick": self.quick_settings, "notifications": self.notifications, "editor": self.editor,
                   "bindings": self.bindings}
         builds[kind]()
         self.popup_body.show_all()
-        natural = self.popup_body.get_preferred_size()[1]
-        self.popup.set_default_size(max(1, natural.width), max(1, natural.height))
+        if kind == "dock":
+            self.size_dock()
+            self.paint_dock(0.0)
+        else:
+            natural = self.popup_body.get_preferred_size()[1]
+            self.popup.set_default_size(max(1, natural.width), max(1, natural.height))
         self.popup.show_all()
-        self.fade(self.popup_body, 0.18, 1.0, self.desktop.duration(self))
-        check_input(self.popup, not preview)
+        if kind != "dock":
+            self.fade(self.popup_body, 0.18, 1.0, self.desktop.duration(self))
+        check_input(self.popup, False)
         if not preview:
-            self.popup_focus.grab_focus()
+            self.commit_popup()
+
+    def commit_popup(self):
+        self.popup_preview = False
+        Layer.set_keyboard_mode(self.popup, Layer.KeyboardMode.EXCLUSIVE)
+        if self.popup_kind == "dock":
+            self.animate_dock(1.0)
+        else:
+            check_input(self.popup, True)
+        self.popup_focus.grab_focus()
 
     def position_popup(self):
+        if self.popup_kind == "dock":
+            Layer.set_margin(self.popup, Layer.Edge.BOTTOM, 0)
+            if self.dock_canvas:
+                self.size_dock()
+            return
         dimension = "height" if self.popup_edge == Layer.Edge.TOP else "handle"
         thickness = 0 if self.fullscreen else self.profile[dimension]
         Layer.set_margin(self.popup, self.popup_edge, thickness + 8)
+
+    def dock_inset(self):
+        return (0 if self.fullscreen else self.profile["handle"]) + 8
+
+    def size_dock(self):
+        self.popup_body.set_size_request(min(1060, self.output["rect"]["width"] - 24), 64)
+        natural = self.popup_body.get_preferred_size()[1]
+        width, height = natural.width, natural.height + self.dock_inset()
+        self.dock_canvas.set_size_request(width, height)
+        self.popup.set_default_size(width, height)
+        if self.popup.get_mapped():
+            self.popup.resize(width, height)
+
+    def dock_rect(self):
+        progress = self.dock_progress
+        width, height = self.dock_canvas.get_allocated_width(), self.dock_canvas.get_allocated_height()
+        start_width = min(width, self.edge.get_allocated_width())
+        start_height = self.profile["handle"]
+        span = start_width + (width - start_width) * progress
+        thickness = start_height + (height - self.dock_inset() - start_height) * progress
+        lift = self.dock_inset() * progress
+        return (width - span) / 2, height - thickness - lift, span, thickness
+
+    def draw_dock(self, _widget, cr):
+        if self.dock_progress == 0:
+            return False
+        x, y, width, height = self.dock_rect()
+        context = self.popup_body.get_style_context()
+        Gtk.render_background(context, cr, x, y, width, height)
+        Gtk.render_frame(context, cr, x, y, width, height)
+        grip_alpha = max(0.0, 1 - self.dock_progress * 1.8)
+        if grip_alpha:
+            grip_width = min(width - 12, 65 + self.dock_progress * 36)
+            cr.push_group()
+            Gtk.render_background(self.grip.get_style_context(), cr,
+                                  x + (width - grip_width) / 2, y + (height - 4) / 2, grip_width, 4)
+            cr.pop_group_to_source()
+            cr.paint_with_alpha(grip_alpha)
+        return False
+
+    def draw_dock_contents(self, widget, cr):
+        # The background belongs to the growing outline. Keep the buttons at
+        # their final size and clip their reveal to the outline.
+        cr.save()
+        if self.dock_progress < 1:
+            x, y, width, height = self.dock_rect()
+            cr.rectangle(x, y, width, height)
+            cr.clip()
+        widget.propagate_draw(self.dock_row, cr)
+        cr.restore()
+        return True
+
+    def paint_dock(self, progress):
+        self.dock_progress = progress
+        self.edge.set_opacity(0.0 if progress else 1.0)
+        self.popup_body.set_opacity(max(0.0, (progress - 0.95) / 0.05))
+        self.dock_canvas.queue_draw()
+        self.popup_body.queue_draw()
+
+    def stop_dock_motion(self):
+        if self.dock_motion:
+            self.dock_canvas.remove_tick_callback(self.dock_motion)
+            self.dock_motion = 0
+
+    def animate_dock(self, target):
+        if self.dock_motion and self.dock_target == target:
+            return
+        self.stop_dock_motion()
+        self.dock_target = target
+        start = self.dock_progress
+        duration = self.desktop.duration(self) * abs(target - start) / 1000
+
+        def finish():
+            self.paint_dock(target)
+            if self.dock_closing:
+                self.dismiss(immediate=True)
+            elif not self.popup_preview:
+                check_input(self.popup, True, self.popup_body)
+
+        if not duration or self.fullscreen:
+            finish()
+            return
+        began = time.monotonic()
+
+        def animate(_widget, _clock):
+            elapsed = min(1.0, (time.monotonic() - began) / duration)
+            if elapsed >= 1 or not self.desktop.duration(self):
+                self.dock_motion = 0
+                finish()
+                return GLib.SOURCE_REMOVE
+            eased = elapsed * elapsed * (3 - 2 * elapsed)
+            self.paint_dock(start + (target - start) * eased)
+            return GLib.SOURCE_CONTINUE
+
+        self.dock_motion = self.dock_canvas.add_tick_callback(animate)
 
     def popup_key_pressed(self, _widget, event):
         if event.keyval == Gdk.KEY_Escape:
@@ -788,7 +954,15 @@ class Output:
 
         widget.add_tick_callback(animate)
 
-    def dismiss(self):
+    def dismiss(self, *, immediate=False):
+        if self.popup_kind == "dock" and self.dock_progress and not immediate and not self.fullscreen and self.desktop.duration(self):
+            if not self.dock_closing:
+                self.dock_closing = True
+                Layer.set_keyboard_mode(self.popup, Layer.KeyboardMode.NONE)
+                check_input(self.popup, False)
+                self.animate_dock(0.0)
+            return
+        self.stop_dock_motion()
         if self.dock_cue_update:
             GLib.source_remove(self.dock_cue_update)
             self.dock_cue_update = 0
@@ -797,6 +971,10 @@ class Output:
             self.popup = None
             self.popup_kind = ""
             self.popup_preview = False
+            self.dock_canvas = None
+            self.dock_closing = False
+            self.dock_progress = 0.0
+            self.edge.set_opacity(1.0)
             if self.desktop.active_popup is self:
                 self.desktop.active_popup = None
             window.destroy()
@@ -805,8 +983,8 @@ class Output:
             self.edit_original = None
 
     def destroy(self):
-        self.cancel_gesture()
-        self.dismiss()
+        self.cancel_gesture(immediate=True)
+        self.dismiss(immediate=True)
         self.top.destroy()
         self.handle.destroy()
         self.wall.destroy()
@@ -856,7 +1034,6 @@ class Output:
             self.fill_dock()
 
     def dock(self):
-        self.popup_body.set_size_request(min(1060, self.output["rect"]["width"] - 24), 64)
         self.dock_row = Gtk.Box(spacing=8)
         launch = button(self.tr("Search apps (Super+Space)", "Пошук програм (Super+Space)"),
                         lambda: self.open("launcher"), "system-search-symbolic", show_label=True)
