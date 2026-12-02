@@ -1045,7 +1045,14 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
     accessible_start(a);
     if(!w->window_light.manager)desktop_motion_start();
     unsigned page=desktop_window_index(desktop_window_page);
-    if(page)tap_action(a,desktop_windows[page].action);
+    if(page){
+        int action=desktop_windows[page].action;
+        bool animate=a->animate;
+        a->animate=false;
+        if(action==D_OPEN_FILES)a->screen=FILE_BROWSER;
+        tap_action(a,action);
+        a->animate=animate;
+    }
     uint64_t began=a->now;int rc=0;
     while(a->running&&!w->closed&&!stop_signal){
         /* Discard input which finished without scheduling a repaint, such
