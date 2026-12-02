@@ -1164,8 +1164,20 @@ class Output:
 
     def quick_settings(self):
         self.popup_body.set_size_request(min(427, self.output["rect"]["width"] - 20), -1)
-        self.heading(self.tr("Quick settings", "Швидкі налаштування"),
-                     button(self.tr("Settings", "Налаштування"), lambda: self.desktop.launch(self, "settings"), "preferences-system-symbolic"))
+        actions = Gtk.Box(spacing=5)
+
+        def lock_screen():
+            try:
+                subprocess.Popen(["mainline-shell", "--lock"], stdin=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                self.quick_error.set_text(self.tr("Could not start screen lock", "Не вдалося запустити блокування екрана"))
+                return
+            self.dismiss()
+
+        actions.add(button(self.tr("Lock screen", "Заблокувати екран"), lock_screen, "system-lock-screen-symbolic"))
+        actions.add(button(self.tr("Settings", "Налаштування"),
+                           lambda: self.desktop.launch(self, "settings"), "preferences-system-symbolic"))
+        self.heading(self.tr("Quick settings", "Швидкі налаштування"), actions)
         self.quick_error = mark(label(wrap=True, xalign=0, max_width_chars=42), "ml-muted")
         self.quick_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.popup_body.add(self.quick_body)
