@@ -192,10 +192,19 @@ An `exec` action takes an argument list. A shell expression can be placed in
 one quoted argument to an explicitly named shell. The command starts on
 activation of the applied shortcut.
 
-Workspace and tiling commands, window criteria, and bindings with `--locked`
-are shown in diagnostics when importing. Configuration autostart and dynamic
-include expressions are skipped. The direct Wayland compositor owns shortcut
-dispatch for this session.
+Each desktop display has its own workspaces numbered 1–10. Select one from
+its top panel or with Super plus the number, and use Super+Shift plus the
+number to move the focused window on that display. The 0 key selects workspace
+10. The overview includes a workspace menu for each window. Imported `workspace number N` and
+`move container to workspace number N` actions use the same policy. If the
+number has a label suffix, Mainline uses its numeric identity.
+Workspace placement is session-local. A window moved to another display goes
+to that display's active workspace.
+
+Tiling, named or relative workspace selectors, window criteria, and bindings
+with `--locked` appear in the import diagnostics. Configuration autostart and
+dynamic include expressions are skipped. The direct Wayland compositor owns
+shortcut dispatch for this session.
 
 ## Mainline sign-in screen
 

@@ -52,6 +52,9 @@
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 #include "mainline-desktop-v1.server.h"
+
+enum { MAINLINE_WORKSPACE_COUNT = 10 };
+
 #include "bindings-config.h"
 
 enum mainline_cursor_mode {
@@ -142,6 +145,10 @@ struct mainline_server {
 	bool trace_input;
 };
 
+struct mainline_workspace {
+	struct wlr_scene_tree *windows, *fullscreen;
+};
+
 struct mainline_output {
 	struct wl_list link;
 	struct mainline_server *server;
@@ -151,6 +158,8 @@ struct mainline_output {
 	struct wl_listener request_state;
 	struct wl_listener destroy;
 	struct wlr_box usable;
+	struct mainline_workspace workspaces[MAINLINE_WORKSPACE_COUNT];
+	uint32_t active_workspace;
 	struct wlr_scene_rect *lock_background;
 	bool lock_presented;
 	uint32_t lock_commit;
@@ -163,6 +172,7 @@ struct mainline_toplevel {
 	struct wlr_scene_tree *scene_tree;
 	struct window_transition *transition, *closing;
 	struct mainline_output *output;
+	uint32_t workspace;
 	uint32_t id;
 	struct wlr_box restored;
 	bool maximized, fullscreen, minimized;
@@ -216,6 +226,16 @@ struct mainline_keyboard {
 
 static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimized);
 static void focus_next(struct mainline_server *server);
+static struct mainline_output *preferred_output(struct mainline_server *server);
+static bool workspace_available(const struct mainline_output *output);
+static bool workspace_window_visible(const struct mainline_toplevel *window);
+static void workspace_init_output(struct mainline_output *output);
+static void workspace_finish_output(struct mainline_output *output);
+static void workspace_place_window(struct mainline_toplevel *window);
+static void workspace_reveal(struct mainline_toplevel *window);
+static void workspace_focus_output(struct mainline_output *output);
+static bool workspace_select(struct mainline_output *output, uint32_t number);
+static bool workspace_move_window(struct mainline_toplevel *window, uint32_t number);
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output);
 static struct mainline_output *find_output(struct mainline_server *server, struct wlr_output *handle);
 static void focus_layer(struct mainline_layer *layer);
@@ -283,6 +303,7 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 	if (server->locked) {
 		return;
 	}
+	workspace_reveal(toplevel);
 	if (toplevel->minimized) {
 		set_window_minimized(toplevel, false);
 	}
@@ -331,6 +352,11 @@ static bool handle_keybinding(struct mainline_server *server, xkb_keysym_t sym, 
 	if (modifiers & ~(WLR_MODIFIER_LOGO | WLR_MODIFIER_SHIFT | WLR_MODIFIER_CAPS)) {
 		return false;
 	}
+	if (!server->mobile && sym >= XKB_KEY_0 && sym <= XKB_KEY_9) {
+		uint32_t number = sym == XKB_KEY_0 ? MAINLINE_WORKSPACE_COUNT : sym - XKB_KEY_0;
+		return modifiers & WLR_MODIFIER_SHIFT ? workspace_move_window(server->focused, number) :
+			workspace_select(preferred_output(server), number);
+	}
 	switch (sym) {
 	case XKB_KEY_space: return send_shortcut(server, "launcher");
 	case XKB_KEY_d: return send_shortcut(server, "dock");
@@ -351,12 +377,13 @@ static bool handle_keybinding(struct mainline_server *server, xkb_keysym_t sym, 
 		if (send_shortcut(server, "overview")) {
 			return true;
 		}
-		if (wl_list_length(&server->toplevels) < 2) {
-			break;
+		struct mainline_toplevel *next_toplevel;
+		wl_list_for_each_reverse(next_toplevel, &server->toplevels, link) {
+			if (next_toplevel != server->focused && workspace_window_visible(next_toplevel)) {
+				focus_toplevel(next_toplevel);
+				break;
+			}
 		}
-		struct mainline_toplevel *next_toplevel =
-			wl_container_of(server->toplevels.prev, next_toplevel, link);
-		focus_toplevel(next_toplevel);
 		break;
 	default:
 		return false;
@@ -1005,6 +1032,8 @@ static void assign_output(struct mainline_toplevel *toplevel, struct mainline_ou
 		relocate_box(&toplevel->restored, &toplevel->output->usable, &output->usable);
 	}
 	toplevel->output = output;
+	toplevel->workspace = output ? output->active_workspace : 0;
+	workspace_place_window(toplevel);
 	if (toplevel->foreign && output) {
 		wlr_foreign_toplevel_handle_v1_output_enter(toplevel->foreign, output->wlr_output);
 	}
@@ -1049,7 +1078,7 @@ static void arrange_layers(struct mainline_output *output) {
 	bool fullscreen = false;
 	struct mainline_toplevel *window;
 	wl_list_for_each(window, &server->toplevels, link) {
-		fullscreen |= window->output == output && window->fullscreen && !window->minimized;
+		fullscreen |= window->output == output && window->fullscreen && workspace_window_visible(window);
 	}
 	for (int pass = 0; pass < 2; pass++) {
 		struct mainline_layer *layer;
@@ -1365,6 +1394,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 			update_window_layout(window);
 		}
 	}
+	workspace_finish_output(output);
 	free(output);
 	finish_lock_if_presented(server);
 	queue_layout(server);
@@ -1408,6 +1438,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = calloc(1, sizeof(*output));
 	output->wlr_output = wlr_output;
 	output->server = server;
+	workspace_init_output(output);
 
 	output->frame.notify = output_frame;
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
@@ -1432,6 +1463,11 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 
 static void focus_next(struct mainline_server *server) {
 	if (server->locked) {
+		return;
+	}
+	struct mainline_output *output = preferred_output(server);
+	if (workspace_available(output)) {
+		workspace_focus_output(output);
 		return;
 	}
 	struct mainline_toplevel *window;
@@ -1493,10 +1529,7 @@ static void window_state(struct mainline_toplevel *toplevel, bool maximized, boo
 		wlr_foreign_toplevel_handle_v1_set_maximized(toplevel->foreign, maximized);
 		wlr_foreign_toplevel_handle_v1_set_fullscreen(toplevel->foreign, fullscreen);
 	}
-	struct wlr_scene_tree *parent = fullscreen ? toplevel->server->fullscreen_tree : toplevel->server->app_tree;
-	if (node->parent != parent) {
-		wlr_scene_node_reparent(node, parent);
-	}
+	workspace_place_window(toplevel);
 	if (expanded && !maximized && !fullscreen) {
 		struct wlr_box restore = toplevel->restored;
 		if (toplevel->output) {
@@ -1632,6 +1665,7 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 		wlr_foreign_toplevel_handle_v1_destroy(toplevel->foreign);
 		toplevel->foreign = NULL;
 	}
+	assign_output(toplevel, NULL);
 	if (toplevel->server->focused == toplevel) {
 		toplevel->server->focused = NULL;
 		focus_next(toplevel->server);
@@ -1850,6 +1884,7 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
 
+#include "workspaces.h"
 #include "session-lock.h"
 #include "desktop-protocol.h"
 #include "bindings-input.h"
@@ -1917,7 +1952,8 @@ int main(int argc, char *argv[]) {
 	struct wl_event_loop *event_loop = wl_display_get_event_loop(server.wl_display);
 	wl_list_init(&server.desktop_clients);
 	wl_display_set_global_filter(server.wl_display, allow_global, &server);
-	if (!wl_global_create(server.wl_display, &mainline_desktop_v1_interface, 2, &server, bind_desktop)) {
+	if (!wl_global_create(server.wl_display, &mainline_desktop_v1_interface,
+			mainline_desktop_v1_interface.version, &server, bind_desktop)) {
 		wl_display_destroy(server.wl_display);
 		return 1;
 	}

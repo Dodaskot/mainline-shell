@@ -305,6 +305,15 @@ class Desktop:
             print(f"mainline-shell: {error}", file=sys.stderr)
             return False
 
+    def workspace_action(self, output, number, window=None):
+        try:
+            if window is None:
+                self.direct.select_workspace(output, number)
+            else:
+                self.direct.move_workspace(window, number)
+        except UI_ERRORS as error:
+            print(f"mainline-shell: workspace action: {error}", file=sys.stderr)
+
     def launch(self, bar, key):
         if bar:
             if self.direct:
@@ -397,6 +406,7 @@ class Output:
         self.popup_kind = ""
         self.popup_preview = False
         self.popup_key = ()
+        self.active_workspace = None
         self.dock_cue_update = 0
         self.gesture = None
         self.contacts = set()
@@ -448,6 +458,13 @@ class Output:
 
     def refresh(self, output, fullscreen):
         self.output = output
+        if self.desktop.direct:
+            current = next((ws["num"] for ws in self.desktop.workspaces
+                            if ws["output"] == self.name and ws["visible"]), None)
+            if current is not None and self.active_workspace is not None and current != self.active_workspace:
+                self.cancel_gesture()
+                self.dismiss()
+            self.active_workspace = current
         self.update_workspaces()
         key = self.window_key()
         if self.popup_kind in ("dock", "overview") and not self.popup_preview and key != self.popup_key:
@@ -528,21 +545,55 @@ class Output:
     def update_workspaces(self, *, force=False):
         if self.workspaces is None:
             return
-        relevant = [(ws["name"], ws.get("num", -1), ws.get("visible", False))
-                    for ws in self.desktop.workspaces if ws["output"] == self.name]
+        entries = [ws for ws in self.desktop.workspaces if ws["output"] == self.name]
+        relevant = [(ws["name"], ws.get("num", -1), ws.get("visible", False), ws.get("windows", 0))
+                    for ws in entries]
         if not force and getattr(self, "workspace_key", None) == relevant:
             return
         self.workspace_key = relevant
         replace_contents(self.workspaces)
-        for name, number, active in relevant:
+        if self.desktop.direct:
+            # Keep the active workspace visible while keeping the panel usable on portrait outputs.
+            relevant = [row for row in relevant if row[1] <= 3 or row[2]]
+        for name, number, active, count in relevant:
             caption = str(number) if number >= 0 else name
-            item = button(caption, lambda target=name: self.desktop.action(f"workspace {quoted(target)}"), focus=False)
-            item.set_tooltip_text(name)
-            item.get_accessible().set_name(name)
+            if self.desktop.direct:
+                item = button(caption, lambda target=number: self.desktop.workspace_action(self.name, target), focus=False)
+                hint = self.workspace_label(number, count, active)
+            else:
+                item = button(caption, lambda target=name: self.desktop.action(f"workspace {quoted(target)}"), focus=False)
+                hint = name
+            item.set_tooltip_text(hint)
+            item.get_accessible().set_name(hint)
             if active:
                 mark(item, "ml-active")
             self.workspaces.add(item)
+        if self.desktop.direct and entries:
+            self.workspaces.add(self.workspace_picker(entries, self.tr("All workspaces", "Усі робочі столи")))
         self.workspaces.show_all()
+
+    def workspace_label(self, number, count, active=False):
+        name = self.tr(f"Workspace {number}", f"Робочий стіл {number}")
+        details = self.tr(f"Windows {count}", f"Вікон {count}")
+        if active:
+            details += self.tr(" · Active", " · Активний")
+        return f"{name} · {details}"
+
+    def workspace_picker(self, entries, title, window=None):
+        picker = mark(Gtk.MenuButton(), "ml-button")
+        picker.add(icon("workspaces"))
+        picker.set_tooltip_text(title)
+        picker.get_accessible().set_name(title)
+        targets = Gtk.Menu()
+        for entry in entries:
+            number = entry["num"]
+            text = self.workspace_label(number, entry["windows"], entry["visible"])
+            item = Gtk.MenuItem(label=text)
+            item.connect("activate", lambda _, target=number: self.desktop.workspace_action(self.name, target, window))
+            targets.append(item)
+        targets.show_all()
+        picker.set_popup(targets)
+        return picker
 
     def update_status(self):
         data = self.desktop.device
@@ -953,12 +1004,19 @@ class Output:
             actions.add(activate)
             card.add(app_icon(app, symbol, 32))
             card.add(actions)
-            caption = window.output if self.overview_all.get_active() else ""
+            details = [window.output] if self.overview_all.get_active() else []
+            if self.desktop.direct and window.workspace:
+                details.append(self.tr(f"Workspace {window.workspace}", f"Робочий стіл {window.workspace}"))
             if window.hidden:
-                caption = self.tr("Minimized", "Згорнуто")
-            if caption:
-                card.add(mark(label(caption, xalign=0), "ml-muted"))
+                details.append(self.tr("Minimized", "Згорнуто"))
+            if details:
+                card.add(mark(label(" · ".join(details), xalign=0), "ml-muted"))
             buttons = Gtk.Box(spacing=5)
+            destinations = [ws for ws in self.desktop.workspaces
+                            if ws["output"] == window.output and ws["name"] != window.workspace]
+            if self.desktop.direct and destinations:
+                buttons.add(self.workspace_picker(destinations,
+                            self.tr("Move to workspace", "Перенести на робочий стіл"), window))
             if len(self.desktop.bars) > 1:
                 move = Gtk.MenuButton()
                 move.add(icon("video-display-symbolic"))

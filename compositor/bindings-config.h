@@ -9,6 +9,7 @@ enum binding_key_kind { BIND_SYMBOL, BIND_KEYCODE, BIND_PHYSICAL_SYMBOL };
 enum binding_operation {
 	BIND_NOP, BIND_FOCUS, BIND_FOCUS_OUTPUT, BIND_MOVE_OUTPUT, BIND_MOVE,
 	BIND_CENTER, BIND_RESIZE, BIND_FULLSCREEN, BIND_KILL, BIND_MODE, BIND_SHELL, BIND_EXEC,
+	BIND_WORKSPACE, BIND_MOVE_WORKSPACE,
 };
 
 struct binding_action {
@@ -90,7 +91,7 @@ static bool binding_output_name(const char *name) {
 
 static bool binding_action_parse(struct json_object *object, struct binding_action *action) {
 	static const char *const operations[] = {"nop", "focus", "focus-output", "move-output", "move",
-		"center", "resize", "fullscreen", "kill", "mode", "shell", "exec"};
+		"center", "resize", "fullscreen", "kill", "mode", "shell", "exec", "workspace", "move-workspace"};
 	static const char *const focus_directions[] = {"left", "right", "up", "down", "next", "prev"};
 	static const char *const axes[] = {"width", "height"};
 	static const char *const switches[] = {"toggle", "enable", "disable"};
@@ -116,6 +117,9 @@ static bool binding_action_parse(struct json_object *object, struct binding_acti
 			binding_number(object, "amount", -4096, 4096, &action->amount) && action->amount;
 	case BIND_FULLSCREEN:
 		return binding_option(action->target, switches, 3) >= 0;
+	case BIND_WORKSPACE:
+	case BIND_MOVE_WORKSPACE:
+		return binding_number(object, "amount", 1, MAINLINE_WORKSPACE_COUNT, &action->amount);
 	case BIND_MODE:
 		return action->target != NULL;
 	case BIND_SHELL:

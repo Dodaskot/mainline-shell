@@ -108,8 +108,10 @@ bindsym $mod+F9 focus prev
 bindsym $mod+F10 move window to output right
 bindsym $mod+F11 kill
 bindsym $mod+F12 mainline dock
+bindsym $mod+Page_Up workspace number "7:Checks"
+bindsym $mod+Page_Down move container to workspace number "7:Checks"
 bindsym $mod+d nop
-bindsym $mod+F5 workspace 7
+bindsym $mod+F5 layout tabbed
 bindsym --locked $mod+F5 nop
 bindsym --input-device=0:0:other $mod+F1 exec {marker("wrong-device")}
 bindsym $mod+Home [app_id="x;y"] focus
@@ -265,6 +267,19 @@ def run():
             wait_for(lambda: focused()["output"] != origin, "move to adjacent output")
             push(87)
             wait_for(lambda: len(control("state")["windows"]) == 1, "native close")
+
+            kept = control("state")["windows"][0]
+            assert kept["workspace"] == 1 and kept["workspace_active"]
+            subprocess.run([CONTROL, "window", str(kept["id"]), "focus"], check=True)
+            wait_for(focused, "focus the window on the other output")
+            push(109)  # Imported Page_Down moves the focused window to workspace 7.
+            wait_for(lambda: control("state")["windows"][0]["workspace"] == 7, "imported workspace move")
+            assert not control("state")["windows"][0]["workspace_active"] and focused() is None
+            push(104)  # Imported Page_Up selects the numbered workspace on that output.
+            wait_for(lambda: focused() and focused()["workspace"] == 7, "imported workspace selection")
+            subprocess.run([CONTROL, "move-workspace", str(kept["id"]), "1"], check=True)
+            subprocess.run([CONTROL, "workspace", kept["output"], "1"], check=True)
+            wait_for(lambda: focused() and focused()["workspace"] == 1, "typed workspace API")
 
             inhibitor = subprocess.Popen([sys.executable, "-c", GTK_INHIBITOR, directory / "inhibitor-active"])
             clients.append(inhibitor)

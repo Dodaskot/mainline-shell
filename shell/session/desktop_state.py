@@ -85,18 +85,27 @@ class WaylandDesktop:
     def snapshot(self):
         result = subprocess.run([self.control, "state"], capture_output=True, timeout=1, check=True)
         state = json.loads(result.stdout)
-        windows = [Window(item["id"], item["pid"], item["title"], item["app"], item["output"], "",
+        workspaces = [dict(item, name=str(item["num"])) for item in state.get("workspaces", [])]
+        windows = [Window(item["id"], item["pid"], item["title"], item["app"], item["output"],
+                          str(item.get("workspace", "")),
                           item["focused"], int(item["fullscreen"]), True, item["hidden"],
-                          tuple(item["rect"][key] for key in ("x", "y", "width", "height")))
+                          tuple(item["rect"][key] for key in ("x", "y", "width", "height")),
+                          item.get("workspace_active", True))
                    for item in state["windows"]]
-        fullscreen = {window.output for window in windows if window.fullscreen and not window.hidden}
-        return state["outputs"], [], windows, fullscreen
+        fullscreen = {window.output for window in windows if window.fullscreen and not window.hidden and window.workspace_active}
+        return state["outputs"], workspaces, windows, fullscreen
 
     def focus(self, output):
         self.command("focus-output", output)
 
     def window(self, window, change, output=None):
         self.command("window", str(window.id), change, output or "")
+
+    def select_workspace(self, output, number):
+        self.command("workspace", output, str(number))
+
+    def move_workspace(self, window, number):
+        self.command("move-workspace", str(window.id), str(number))
 
     def command(self, *args):
         subprocess.run([self.control, *args], capture_output=True, timeout=1, check=True)
@@ -166,6 +175,7 @@ class Window:
     floating: bool
     hidden: bool
     rect: tuple[int, int, int, int]
+    workspace_active: bool = True
 
 
 def windows_in(root, previous=()):

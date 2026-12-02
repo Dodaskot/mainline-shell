@@ -70,7 +70,28 @@ static void desktop_get_state(struct wl_client *client, struct wl_resource *reso
 	}
 
 	struct mainline_toplevel *window;
+	bool has_workspaces = wl_resource_get_version(resource) >= MAINLINE_DESKTOP_V1_WORKSPACE_SINCE_VERSION;
+	if (has_workspaces) {
+		wl_list_for_each(output, &server->outputs, link) {
+			if (!workspace_available(output)) {
+				continue;
+			}
+			uint32_t counts[MAINLINE_WORKSPACE_COUNT] = {0};
+			wl_list_for_each(window, &server->toplevels, link) {
+				if (window->output == output) {
+					counts[window->workspace]++;
+				}
+			}
+			for (uint32_t n = 0; n < MAINLINE_WORKSPACE_COUNT; n++) {
+				mainline_desktop_v1_send_workspace(resource, output->wlr_output->name,
+					n + 1, n == output->active_workspace, counts[n]);
+			}
+		}
+	}
 	wl_list_for_each(window, &server->toplevels, link) {
+		if (!has_workspaces && workspace_available(window->output) && !workspace_on_active(window)) {
+			continue;
+		}
 		struct wlr_box geometry = window->xdg_toplevel->base->geometry;
 		struct wlr_scene_node *node = &window->scene_tree->node;
 		uint32_t flags = (window == server->focused ? MAINLINE_DESKTOP_V1_WINDOW_STATE_FOCUSED : 0)
@@ -82,6 +103,10 @@ static void desktop_get_state(struct wl_client *client, struct wl_resource *reso
 		mainline_desktop_v1_send_window(resource, window->id, pid, string_or_empty(window->xdg_toplevel->title),
 			string_or_empty(window->xdg_toplevel->app_id), window->output ? window->output->wlr_output->name : "",
 			flags, node->x, node->y, geometry.width, geometry.height);
+		if (has_workspaces && workspace_available(window->output)) {
+			mainline_desktop_v1_send_window_workspace(resource, window->id,
+				window->workspace + 1, workspace_on_active(window));
+		}
 	}
 	mainline_desktop_v1_send_done(resource);
 }
@@ -157,12 +182,33 @@ static void desktop_configure_bindings(struct wl_client *client, struct wl_resou
 	mainline_desktop_v1_send_bindings_result(resource, !*error, error);
 }
 
+static void desktop_select_workspace(struct wl_client *client, struct wl_resource *resource,
+		const char *name, uint32_t number) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	mainline_desktop_v1_send_result(resource, workspace_select(named_output(server, name), number));
+}
+
+static void desktop_move_to_workspace(struct wl_client *client, struct wl_resource *resource,
+		uint32_t id, uint32_t number) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	struct mainline_toplevel *window;
+	wl_list_for_each(window, &server->toplevels, link) {
+		if (window->id == id) {
+			mainline_desktop_v1_send_result(resource, workspace_move_window(window, number));
+			return;
+		}
+	}
+	mainline_desktop_v1_send_result(resource, 0);
+}
+
 static const struct mainline_desktop_v1_interface desktop_impl = {
 	.destroy = desktop_destroy,
 	.get_state = desktop_get_state,
 	.focus_output = desktop_focus_output,
 	.manage_window = desktop_manage_window,
 	.configure_bindings = desktop_configure_bindings,
+	.select_workspace = desktop_select_workspace,
+	.move_to_workspace = desktop_move_to_workspace,
 };
 
 static void desktop_resource_destroy(struct wl_resource *resource) {

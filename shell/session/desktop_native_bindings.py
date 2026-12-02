@@ -19,8 +19,8 @@ DIRECTIONS = {"left", "right", "up", "down"}
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 DEVICE_ID = re.compile(r"[0-9]+:[0-9]+:[^\s\x00]+\Z")
 APP_ACTIONS = {"launcher", "dock", "overview", "quick", "settings", "terminal", "bindings"}
-WORKSPACE_ACTIONS = {"workspace", "layout", "split", "floating", "sticky", "scratchpad",
-                     "swap", "mark", "unmark", "border", "focus_follows_mouse", "focus_wrapping"}
+TILING_ACTIONS = {"layout", "split", "floating", "sticky", "scratchpad", "swap", "mark", "unmark",
+                  "border", "focus_follows_mouse", "focus_wrapping"}
 SKIPPED = {"exec_on_activation", "conflict"}
 MAX_PROFILE_BYTES = 1024 * 1024
 MAX_BINDINGS = 512
@@ -151,6 +151,19 @@ def exec_action(raw):
     return {"op": "exec", "argv": argv}
 
 
+def workspace_number(args):
+    # Sway's `number` selector accepts a numeric prefix on a workspace label.
+    # The number is the identity even when the displayed name has a suffix.
+    explicit = args[:1] == ["number"]
+    if explicit:
+        args = args[1:]
+    pattern = r"([0-9]{1,2})(?::.*)?" if explicit else r"([0-9]{1,2})"
+    match = re.fullmatch(pattern, args[0]) if len(args) == 1 else None
+    if not match or not 1 <= int(match[1]) <= 10:
+        raise ValueError("native workspaces use a number from 1 to 10 on the current display")
+    return int(match[1])
+
+
 def action(command):
     if command.startswith("["):
         raise ValueError("window criteria require a matching window-selection policy")
@@ -159,7 +172,7 @@ def action(command):
         raise ValueError("empty command in binding chain")
     op = parts[0][0]
     args = [value for value, _ in parts[1:]]
-    if op in WORKSPACE_ACTIONS or (op == "move" and "workspace" in args):
+    if op in TILING_ACTIONS:
         raise ValueError(f"{op} requires the workspace or tiling policy")
     if op == "focus" and args and args[0] in {"parent", "child", "mode_toggle", "tiling", "floating"}:
         raise ValueError(f"focus {args[0]} requires the tiling policy")
@@ -167,8 +180,12 @@ def action(command):
         return {"op": "focus", "target": args[0]}
     if op == "focus" and len(args) == 2 and args[0] == "output" and OUTPUT_NAME.fullmatch(args[1]):
         return {"op": "focus-output", "target": args[1]}
+    if op == "workspace":
+        return {"op": "workspace", "amount": workspace_number(args)}
     if op == "move" and args and args[0] in {"window", "container"}:
         args = args[1:]
+    if op == "move" and args[:2] == ["to", "workspace"]:
+        return {"op": "move-workspace", "amount": workspace_number(args[2:])}
     if op == "move" and len(args) == 3 and args[:2] == ["to", "output"] and OUTPUT_NAME.fullmatch(args[2]):
         return {"op": "move-output", "target": args[2]}
     if op == "move" and args and args[0] in DIRECTIONS:

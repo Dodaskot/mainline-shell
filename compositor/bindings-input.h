@@ -2,11 +2,6 @@
 #ifndef MAINLINE_BINDINGS_INPUT_H
 #define MAINLINE_BINDINGS_INPUT_H
 
-static bool binding_window_visible(const struct mainline_toplevel *window) {
-	return window && window->output && window->output->wlr_output->enabled && !window->minimized &&
-		window->xdg_toplevel->base->surface->mapped;
-}
-
 static struct mainline_output *binding_output(struct mainline_server *server, const char *target,
 		struct mainline_output *current) {
 	static const char *const names[] = {"left", "right", "up", "down"};
@@ -31,12 +26,12 @@ static void binding_focus(struct mainline_server *server, const char *target) {
 	int64_t score = INT64_MAX;
 	static const char *const directions[] = {"left", "right", "up", "down", "next", "prev"};
 	int direction = binding_option(target, directions, 6);
-	if (!binding_window_visible(current)) {
+	if (!workspace_window_visible(current)) {
 		focus_next(server);
 		return;
 	}
 	wl_list_for_each(candidate, &server->toplevels, link) {
-		if (candidate == current || !binding_window_visible(candidate) ||
+		if (candidate == current || !workspace_window_visible(candidate) ||
 				(candidate->output != current->output && direction < 4)) {
 			continue;
 		}
@@ -73,7 +68,7 @@ static void binding_focus(struct mainline_server *server, const char *target) {
 }
 
 static void binding_move_output(struct mainline_toplevel *window, struct mainline_output *output) {
-	if (!binding_window_visible(window) || !output || output == window->output) {
+	if (!workspace_window_visible(window) || !output || output == window->output) {
 		return;
 	}
 	struct mainline_server *server = window->server;
@@ -93,7 +88,7 @@ static int binding_clamp(int64_t value, int lower, int upper) {
 }
 
 static void binding_move(struct mainline_toplevel *window, const struct binding_action *action) {
-	if (!binding_window_visible(window) || window->fullscreen || window->maximized) {
+	if (!workspace_window_visible(window) || window->fullscreen || window->maximized) {
 		return;
 	}
 	if (action->op == BIND_CENTER) {
@@ -120,7 +115,7 @@ static void binding_move(struct mainline_toplevel *window, const struct binding_
 }
 
 static void binding_resize(struct mainline_toplevel *window, const struct binding_action *action) {
-	if (!binding_window_visible(window) || window->fullscreen || window->maximized) {
+	if (!workspace_window_visible(window) || window->fullscreen || window->maximized) {
 		return;
 	}
 	struct wlr_xdg_toplevel *toplevel = window->xdg_toplevel;
@@ -153,7 +148,7 @@ static void binding_run(struct mainline_server *server, const struct native_bind
 			server->active_output = output;
 			struct mainline_toplevel *other;
 			wl_list_for_each(other, &server->toplevels, link) {
-				if (other->output == output && binding_window_visible(other)) {
+				if (other->output == output && workspace_window_visible(other)) {
 					focus_toplevel(other);
 					break;
 				}
@@ -165,6 +160,12 @@ static void binding_run(struct mainline_server *server, const struct native_bind
 				binding_move_output(window, binding_output(server, action->target, window->output));
 			}
 			break;
+		case BIND_WORKSPACE:
+			workspace_select(preferred_output(server), (uint32_t)action->amount);
+			break;
+		case BIND_MOVE_WORKSPACE:
+			workspace_move_window(window, (uint32_t)action->amount);
+			break;
 		case BIND_CENTER:
 		case BIND_MOVE:
 			binding_move(window, action);
@@ -173,13 +174,13 @@ static void binding_run(struct mainline_server *server, const struct native_bind
 			binding_resize(window, action);
 			break;
 		case BIND_FULLSCREEN:
-			if (binding_window_visible(window)) {
+			if (workspace_window_visible(window)) {
 				bool enable = action->target[0] == 't' ? !window->fullscreen : action->target[0] == 'e';
 				window_state(window, window->maximized, enable, NULL);
 			}
 			break;
 		case BIND_KILL:
-			if (binding_window_visible(window)) {
+			if (workspace_window_visible(window)) {
 				request_window_close(window);
 			}
 			break;

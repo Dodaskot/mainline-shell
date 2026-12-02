@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_desktop_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_desktop_v1" version="2">
+  <interface name="mainline_desktop_v1" version="3">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
       Window IDs belong to one compositor instance. The compositor uses the
@@ -80,6 +80,29 @@
     <event name="bindings_result" since="2">
       <arg name="success" type="uint"/>
       <arg name="error" type="string"/>
+    </event>
+    <request name="select_workspace" since="3">
+      <description summary="select a numbered workspace on an enabled desktop output"/>
+      <arg name="output" type="string"/>
+      <arg name="number" type="uint"/>
+    </request>
+    <request name="move_to_workspace" since="3">
+      <description summary="move a mapped window to a workspace on its associated output"/>
+      <arg name="id" type="uint"/>
+      <arg name="number" type="uint"/>
+    </request>
+    <event name="workspace" since="3">
+      <description summary="workspace state for one output in a desktop snapshot"/>
+      <arg name="output" type="string"/>
+      <arg name="number" type="uint"/>
+      <arg name="active" type="uint"/>
+      <arg name="window_count" type="uint"/>
+    </event>
+    <event name="window_workspace" since="3">
+      <description summary="workspace membership of the preceding window in the snapshot"/>
+      <arg name="id" type="uint"/>
+      <arg name="number" type="uint"/>
+      <arg name="active" type="uint"/>
     </event>
   </interface>
 </protocol>
