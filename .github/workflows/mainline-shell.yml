@@ -1,0 +1,206 @@
+name: Mainline Shell development packages
+
+on:
+  push:
+    branches: [feature/mainline-shell-wayland-20261201]
+    tags: ['shell-v*']
+    paths:
+      - 'ui/**'
+      - 'media/a22x_media.c'
+      - 'theme_codec.py'
+      - 'shell/**'
+      - 'terminal.py'
+      - 'operation_lock.py'
+      - 'packaging/mainline-shell/**'
+      - 'docs/mainline-shell*'
+      - '.github/workflows/mainline-shell.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a development prerelease after every build passes
+        type: boolean
+        default: false
+      release_tag:
+        description: New immutable prerelease tag
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mainline-shell-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    name: Desktop session on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build prerequisites in the ephemeral test runner
+        run: |
+          # This regional mirror repeatedly needed over 20 minutes for 131 MB.
+          # Prefer the runner's primary Ubuntu archive and retain the regional fallback.
+          mirrors=/etc/apt/apt-mirrors.txt
+          if [ "$(dpkg --print-architecture)" = amd64 ] && [ -f "$mirrors" ] &&
+             grep -qF '://us-west-2.ec2.archive.ubuntu.com/ubuntu' "$mirrors" &&
+             grep -Eq '^https?://archive\.ubuntu\.com/ubuntu/?[[:space:]]+priority:2$' "$mirrors"; then
+            sudo sed -i -E 's#^(https?://us-west-2\.ec2\.archive\.ubuntu\.com/ubuntu/?[[:space:]]+)priority:1$#\1priority:4#' "$mirrors"
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libatk-bridge2.0-dev gir1.2-atspi-2.0 at-spi2-core libpango1.0-dev libgtk-3-dev libgtk-layer-shell-dev gir1.2-webkit2-4.1 python3-gi-cairo \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libasound2-dev ffmpeg \
+            libwayland-dev libxkbcommon-dev libdrm-dev wayland-protocols \
+            python3 python3-gi gir1.2-glib-2.0 gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
+            sway swayidle swaylock wvkbd wl-clipboard dbus-daemon weston grim foot zstd wtype python3-pil
+      - name: Check desktop policy, file transactions, user PTY and Wayland input
+        env:
+          PYTHONNOUSERSITE: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          make -C ui wayland
+          /usr/bin/python3 -B shell/tests/run_desktop_policy.py --clipboard --player
+          /usr/bin/python3 -B shell/tests/test_controls.py
+          cc -std=c11 -O2 ui/test_desktop_motion.c -pthread -lm -ldl -o "$RUNNER_TEMP/test-desktop-motion"
+          "$RUNNER_TEMP/test-desktop-motion"
+          cc -std=c11 -O2 ui/test_desktop_motion_android.c -lm -o "$RUNNER_TEMP/test-gravity-transport"
+          "$RUNNER_TEMP/test-gravity-transport"
+          /usr/bin/python3 -B shell/tests/test_bus_isolation.py
+          /usr/bin/python3 -B shell/tests/test_accessibility.py
+          /usr/bin/python3 -B shell/tests/test_browser_wayland.py --artifacts "$RUNNER_TEMP/mainline-shell-session/browser"
+          /usr/bin/python3 -B shell/tests/test_udisks.py
+          /usr/bin/python3 -B shell/tests/test_notifications.py
+          /usr/bin/python3 -B shell/tests/test_notification_history.py --artifacts "$RUNNER_TEMP/mainline-shell-session/notifications"
+          /usr/bin/python3 -B shell/tests/test_orientation.py
+          /usr/bin/python3 -B shell/tests/test_adaptive.py --artifacts "$RUNNER_TEMP/mainline-shell-session/adaptive"
+          /usr/bin/python3 -B shell/tests/test_glass_effects.py --artifacts "$RUNNER_TEMP/mainline-shell-session/glass"
+          /usr/bin/python3 -B shell/tests/test_display_settings.py --artifacts "$RUNNER_TEMP/mainline-shell-session/display"
+          /usr/bin/python3 -B shell/tests/test_sway_session.py --artifacts "$RUNNER_TEMP/mainline-shell-session"
+          MAINLINE_SHELL_OSK=builtin /usr/bin/python3 -B shell/tests/test_sway_session.py --artifacts "$RUNNER_TEMP/mainline-shell-session/builtin-keyboard"
+          make -C ui wayland-input-test CFLAGS='-O0 -Wall -Wextra -Werror -Wno-format-truncation'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: headless-session-evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/mainline-shell-session
+          if-no-files-found: warn
+
+  targets:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: echo "matrix=$(jq -c . packaging/mainline-shell/targets.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: targets
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify and import the Arch Linux ARM root filesystem
+        if: matrix.rootfs == 'archlinuxarm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          curl -fL --retry 4 -o rootfs.tar.gz "$base"
+          curl -fL --retry 4 -o rootfs.tar.gz.sig "$base.sig"
+          mkdir -m700 "$RUNNER_TEMP/gnupg"
+          gpg --batch --homedir "$RUNNER_TEMP/gnupg" --import keys/archlinuxarm.asc
+          gpg --batch --homedir "$RUNNER_TEMP/gnupg" --verify rootfs.tar.gz.sig rootfs.tar.gz
+          docker import rootfs.tar.gz mainline-shell-build:latest
+          rm rootfs.tar.gz rootfs.tar.gz.sig
+
+      - name: Verify and import the Manjaro ARM root filesystem
+        if: matrix.rootfs == 'manjaro'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Immutable release and SHA256 from GitHub's release-asset digest, verified 2026-12-01.
+          base=https://github.com/manjaro-arm/rootfs/releases/download/20261102/Manjaro-ARM-aarch64-latest.tar.gz
+          curl -fL --retry 4 -o rootfs.tar.gz "$base"
+          echo '9840d044552f5af222d040fd444361fbbb6406d9a9bcbe9f7d08263875686b26  rootfs.tar.gz' | sha256sum -c -
+          docker import rootfs.tar.gz mainline-shell-build:latest
+          rm rootfs.tar.gz
+
+      - name: Build native package in an isolated target system
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          image="$IMAGE"
+          test -n "$image" || image=mainline-shell-build:latest
+          mkdir -p "$RUNNER_TEMP/mainline-shell-out"
+          docker run --rm -e MAINLINE_SHELL_BUILD_CONTAINER=1 \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/mainline-shell-out:/out" \
+            "$image" sh /src/packaging/mainline-shell/container-build.sh "$TARGET"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mainline-shell-${{ matrix.target }}
+          path: ${{ runner.temp }}/mainline-shell-out/
+          if-no-files-found: error
+
+  publish:
+    needs: [build, regression]
+    # The first feature-branch publication is authorized by the owner. Later branch
+    # commits publish only with an explicit [shell-release] marker; ordinary CI does not.
+    if: ${{ needs.build.result == 'success' && needs.regression.result == 'success' && (startsWith(github.ref, 'refs/tags/shell-v') || (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && github.ref == 'refs/heads/feature/mainline-shell-wayland-20261201' && (github.event.created || contains(github.event.head_commit.message, '[shell-release]')))) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mainline-shell-*
+          path: artifacts
+      - name: Collect immutable release assets
+        run: python3 packaging/mainline-shell/collect-release.py artifacts release --commit "$GITHUB_SHA"
+      - name: Publish explicitly marked development preview
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+              tag="${GITHUB_REF#refs/tags/}"
+          elif [[ -z "$tag" ]]; then
+              version=$(python3 -c 'import json; print(json.load(open("release/packages.json"))["version"])')
+              tag="shell-v${version}-preview-${GITHUB_SHA:0:8}"
+          fi
+          [[ "$tag" =~ ^shell-v[0-9][A-Za-z0-9._-]*$ ]] || exit 2
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Release already exists; choose a new tag instead of replacing its assets." >&2
+              exit 1
+          fi
+          cat > notes.md <<'EOF'
+          Development preview of the existing Recovery UI adapted to a regular Wayland user session.
+          Includes a separate Sway session and native package files. This is not a feature-complete
+          Plasma Mobile or Android replacement. No recovery image, flashing service, or system
+          display-manager configuration is installed. See the UI audit and package manifest.
+          Signed APT, DNF and pacman channels and installation instructions are available on the [package branch](https://github.com/Dodaskot/mainline-recovery/tree/mainline-shell-packages). Each channel publishes its version and public key.
+          EOF
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Mainline Shell development preview" --notes-file notes.md release/*

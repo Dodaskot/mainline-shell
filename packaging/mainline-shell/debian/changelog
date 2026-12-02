@@ -1,0 +1,59 @@
+mainline-shell (0.1.7-1) unstable; urgency=medium
+
+  * Filter idle IIO noise and keep configured glass lighting when IIO is busy.
+  * Expose reflection and tilt preferences to desktop accessibility clients.
+  * Add keyboard shortcuts for browser history, reload, and tabs.
+  * Fit the translated touch keyboard to the locked output after rotation.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Wed, 02 Dec 2026 15:43:00 +0100
+
+mainline-shell (0.1.6-1) unstable; urgency=medium
+
+  * Support the touch keyboard in gtklock 4 as well as gtklock 5.
+  * Add adaptive notification history and expose its messages and actions to AT-SPI.
+  * Start UPower on the first battery query and declare optional hardware providers.
+  * Keep local IPv6 URLs in Browser and expose the desktop glass effect levels.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Wed, 02 Dec 2026 14:31:00 +0100
+
+mainline-shell (0.1.5-1) unstable; urgency=medium
+
+  * Add optional tilt-responsive glass for Wayland sessions with a readable accelerometer.
+  * Let desktop users switch between the software and GPU glass renderers in Settings.
+  * Isolate nested accessibility buses and identify mounted Home and root directories in Files.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Wed, 02 Dec 2026 11:42:33 +0100
+
+mainline-shell (0.1.4-1) unstable; urgency=medium
+
+  * Save edited text to a new file and verify its contents on readback.
+  * Localize launcher controls and preserve desktop application names.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Wed, 02 Dec 2026 10:23:55 +0100
+
+mainline-shell (0.1.3-1) unstable; urgency=medium
+
+  * Add display mode selection and scale previews with rollback.
+  * Update application icons, session navigation and rendering.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Wed, 02 Dec 2026 08:59:03 +0100
+
+mainline-shell (0.1.2-1) unstable; urgency=medium
+
+  * Add native downloads, desktop power actions and display information.
+  * Adapt Settings, Files and the running applications view to wider displays.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Wed, 02 Dec 2026 07:04:00 +0100
+
+mainline-shell (0.1.1-1) unstable; urgency=medium
+
+  * Add session navigation, idle locking and desktop controls.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Wed, 02 Dec 2026 05:10:00 +0100
+
+mainline-shell (0.1.0-1) unstable; urgency=medium
+
+  * Initial development preview of the Recovery UI Wayland port.
+  * Add a separate, optional Sway session and native package recipes.
+
+ -- Dodaskot <86083703+Dodaskot@users.noreply.github.com>  Tue, 01 Dec 2026 18:00:00 +0100

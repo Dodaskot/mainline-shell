@@ -1,0 +1,105 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -u
+libdir=${MAINLINE_SHELL_LIBDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+idle_pid=
+agent_pid=
+navigation_pid=
+notifications_pid=
+rotation_pid=
+ui_pid=
+cleanup() {
+    for pid in "$rotation_pid" "$navigation_pid" "$agent_pid" "$idle_pid" "$notifications_pid" "$ui_pid"; do
+        if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; fi
+    done
+    wait
+}
+trap cleanup EXIT
+trap 'exit 0' HUP TERM INT
+
+# D-Bus-activated GTK applications and portals need the new compositor's
+# socket even on a private nested bus. A nested session never imports into
+# the outer desktop's systemd user manager.
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    set -- WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+    if [ -n "${DISPLAY:-}" ]; then set -- "$@" DISPLAY; fi
+    if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then set -- --systemd "$@"; fi
+    dbus-update-activation-environment "$@" || :
+fi
+
+if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then
+    # Debian multiarch, Fedora libexec and Arch's lib paths differ.
+    for agent in /usr/lib/polkit-kde-authentication-agent-1 \
+                 /usr/libexec/polkit-kde-authentication-agent-1 \
+                 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 \
+                 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
+                 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+                 /usr/libexec/polkit-gnome-authentication-agent-1; do
+        if [ -x "$agent" ]; then
+            "$agent" &
+            agent_pid=$!
+            break
+        fi
+    done
+    if [ -z "$agent_pid" ]; then
+        echo 'Mainline Shell: install a Polkit graphical authentication agent to authorize system actions.' >&2
+    fi
+fi
+
+if [ "${MAINLINE_SHELL_NESTED:-0}:${MAINLINE_SHELL_ANDROID_PREVIEW:-0}" = "1:1" ]; then
+    echo "Mainline Shell preview uses the Android screen lock." >&2
+elif command -v swayidle >/dev/null && { command -v swaylock >/dev/null || command -v gtklock >/dev/null; }; then
+    # --daemonize returns only when the compositor has acquired the lock.
+    lock_command='mainline-shell --lock'
+    if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then
+        swayidle -w timeout 300 "$lock_command" lock "$lock_command" before-sleep "$lock_command" &
+    else
+        # The outer login session owns logind and physical sleep events.
+        DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null swayidle -w timeout 300 "$lock_command" &
+    fi
+    idle_pid=$!
+    MAINLINE_SHELL_IDLE_PID=$idle_pid
+    export MAINLINE_SHELL_IDLE_PID
+else
+    echo 'Mainline Shell: install swayidle and swaylock for idle and pre-sleep locking.' >&2
+fi
+
+# This supervisor belongs to the dedicated compositor. Nested sessions have
+# their own dbus-run-session, including an independent notification owner.
+MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$XDG_RUNTIME_DIR/mainline-shell/notifications-$$.sock"
+export MAINLINE_SHELL_NOTIFICATIONS_SOCKET
+python3 -B "$libdir/notifications.py" &
+notifications_pid=$!
+
+MAINLINE_SHELL_ROTATION_STATE="$XDG_RUNTIME_DIR/mainline-shell/rotation-$$.json"
+export MAINLINE_SHELL_ROTATION_STATE
+python3 -B "$libdir/orientation.py" &
+rotation_pid=$!
+
+python3 -B "$libdir/display_settings.py" --restore
+
+failures=0
+while :; do
+    started=$(date +%s)
+    mainline-shell --shell &
+    ui_pid=$!
+    python3 -B "$libdir/navigation.py" "$ui_pid" &
+    navigation_pid=$!
+    wait "$ui_pid"
+    status=$?
+    ui_pid=
+    kill "$navigation_pid" 2>/dev/null || :
+    wait "$navigation_pid" 2>/dev/null || :
+    navigation_pid=
+    # Logging out tears down Wayland and IPC. Keep already-open applications
+    # alive across a renderer crash while the owning compositor is running.
+    swaymsg -q -t get_version >/dev/null 2>&1 || exit "$status"
+    if [ "$(( $(date +%s) - started ))" -ge 60 ]; then failures=0; fi
+    failures=$((failures+1))
+    if [ "$failures" -ge 3 ]; then
+        swaynag -t error -m 'Mainline Shell stopped repeatedly.' \
+            -b 'Restart shell' "\"$libdir/session-start\"" -b 'Log out' 'swaymsg exit' &
+        exit 1
+    fi
+    sleep "$failures"
+done
