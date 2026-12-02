@@ -102,6 +102,11 @@ minimize, maximize/restore and close controls. Drag it to move the window, or
 drag its top edge or corners to resize it. Maximized windows fit between the
 reserved panels, while fullscreen windows use the complete output.
 
+Open the Windows overview with **Super+Tab** and move between controls with
+**Tab** or **Shift+Tab**. Press **Enter** or **Space** to focus, minimize, maximize,
+restore, or close the named window. Screen readers can find and activate the
+same controls in the GTK overview through AT-SPI.
+
 The direct desktop compositor fades new and restored windows. Minimizing a
 shared-memory window shows a short fading snapshot while input and focus move
 immediately. A compositor close request reaches the app immediately. When the

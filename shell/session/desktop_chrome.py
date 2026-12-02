@@ -1274,6 +1274,7 @@ class Output:
             menu.popup_at_widget(widget, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, None)
 
     def overview(self):
+        self.popup.get_accessible().set_name(self.tr("Window overview", "Огляд вікон"))
         self.popup_body.set_size_request(min(980, self.output["rect"]["width"] - 24), 300)
         all_screens = Gtk.ToggleButton(label=self.tr("All displays", "Усі екрани"))
         self.heading(self.tr("Windows", "Вікна"), mark(all_screens, "ml-button"))
@@ -1286,9 +1287,20 @@ class Output:
         scrolled.add(self.cards)
         self.popup_body.pack_start(scrolled, True, True, 0)
         self.popup_focus = all_screens
+        self.overview_actions = {}
         self.fill_overview()
 
+    def overview_action(self, window, change, en, uk, symbol):
+        tooltip = "Restore size" if symbol == "restore" else en
+        action = button(self.tr(tooltip, uk), lambda: self.desktop.change_window(window, change), f"caption-{symbol}")
+        action.get_accessible().set_name(self.tr(f"{en} {window.title}", f"{uk} «{window.title}»"))
+        self.overview_actions[window.id, change] = action
+        return action
+
     def fill_overview(self):
+        focused = self.popup.get_focus()
+        previous = next((key for key, widget in self.overview_actions.items() if widget == focused), None)
+        self.overview_actions.clear()
         replace_contents(self.cards)
         self.popup_key = self.window_key()
         windows = [window for window in self.desktop.windows
@@ -1298,6 +1310,11 @@ class Output:
             card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
             actions = Gtk.Box(spacing=5)
             activate = button(window.title, lambda target=window: self.activate_window(target), symbol, show_label=True)
+            title = window.title
+            activate.get_accessible().set_name(
+                self.tr(f"Restore {title}", f"Відновити «{title}»") if window.hidden
+                else self.tr(f"Focus {title}", f"Перейти до «{title}»"))
+            self.overview_actions[window.id, "focus"] = activate
             activate.set_hexpand(True)
             actions.add(activate)
             card.add(app_icon(app, symbol, 32))
@@ -1330,14 +1347,22 @@ class Output:
                 move.set_popup(targets)
                 buttons.add(move)
             if not window.hidden:
-                buttons.add(button(self.tr("Minimize", "Згорнути"), lambda w=window: self.desktop.change_window(w, "minimize"), "minimize"))
-            buttons.pack_end(mark(button(self.tr("Close window", "Закрити вікно"),
-                                         lambda w=window: self.desktop.change_window(w, "close"), "close"), "ml-close"), False, False, 0)
+                buttons.add(self.overview_action(window, "minimize", "Minimize", "Згорнути", "minimize"))
+                if self.desktop.direct and not window.fullscreen:
+                    if window.maximized:
+                        buttons.add(self.overview_action(window, "maximize", "Restore size of", "Відновити розмір", "restore"))
+                    else:
+                        buttons.add(self.overview_action(window, "maximize", "Maximize", "Розгорнути", "maximize"))
+            close = self.overview_action(window, "close", "Close", "Закрити", "close")
+            buttons.pack_end(mark(close, "ml-close"), False, False, 0)
             card.add(buttons)
             self.cards.add(card)
         if not windows:
             self.cards.add(label(self.tr("No open windows", "Немає відкритих вікон")))
         self.cards.show_all()
+        if previous:
+            target = self.overview_actions.get(previous) or self.overview_actions.get((previous[0], "focus"))
+            (target or self.overview_all).grab_focus()
 
     def launcher(self):
         self.popup_body.set_size_request(min(590, self.output["rect"]["width"] - 24), 414)

@@ -62,6 +62,8 @@ jobs:
             --compositor "$lib/mainline-compositor" --artifacts "$out/screenshot"
           /usr/bin/python -B shell/tests/test_desktop_decoration.py \
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
+          /usr/bin/python -B shell/tests/test_desktop_window_overview.py \
+            --stage "$stage" --artifacts "$out/window-overview"
           /usr/bin/python -B shell/tests/test_desktop_quick_details.py \
             --compositor-dir "$lib" --artifacts "$out/quick-details"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
@@ -80,6 +82,7 @@ jobs:
             ${{ runner.temp }}/native-arch/dock/
             ${{ runner.temp }}/native-arch/light/
             ${{ runner.temp }}/native-arch/decoration/
+            ${{ runner.temp }}/native-arch/window-overview/
             ${{ runner.temp }}/native-arch/quick-details/
             ${{ runner.temp }}/native-arch/files/
           if-no-files-found: warn

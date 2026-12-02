@@ -91,7 +91,7 @@ class WaylandDesktop:
                           str(item.get("workspace", "")),
                           item["focused"], int(item["fullscreen"]), True, item["hidden"],
                           tuple(item["rect"][key] for key in ("x", "y", "width", "height")),
-                          item.get("workspace_active", True))
+                          item.get("workspace_active", True), maximized=item.get("maximized", False))
                    for item in state["windows"]]
         fullscreen = {window.output for window in windows if window.fullscreen and not window.hidden and window.workspace_active}
         return state["outputs"], workspaces, windows, fullscreen
@@ -182,6 +182,7 @@ class Window:
     hidden: bool
     rect: tuple[int, int, int, int]
     workspace_active: bool = True
+    maximized: bool = False
 
 
 def windows_in(root, previous=()):

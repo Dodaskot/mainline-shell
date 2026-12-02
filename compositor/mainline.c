@@ -1730,6 +1730,13 @@ static void focus_next(struct mainline_server *server) {
 	if (server->locked) {
 		return;
 	}
+	/* Keep the keyboard in mapped exclusive panels while their window actions run. */
+	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+	struct wlr_layer_surface_v1 *layer = focused ? wlr_layer_surface_v1_try_from_wlr_surface(focused) : NULL;
+	if (layer && focused->mapped &&
+			layer->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+		return;
+	}
 	struct mainline_output *output = preferred_output(server);
 	if (workspace_available(output)) {
 		workspace_focus_output(output);
