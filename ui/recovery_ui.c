@@ -754,6 +754,7 @@ static bool wayland_window_close(int index);
 static bool wayland_has_window_management(void);
 static bool wayland_mobile_keyboard_available(void);
 static bool wayland_mobile_keyboard_toggle(void);
+static void wayland_mobile_preferences_changed(void);
 static uint32_t wayland_window_id(int index);
 static bool wayland_window_activate_id(uint32_t id);
 static bool wayland_window_close_id(uint32_t id);

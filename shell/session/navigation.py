@@ -107,6 +107,8 @@ class Navigation:
             self.set_keyboard_visible(not self.keyboard.shown)
         elif message == b"keyboard-hide":
             self.set_keyboard_visible(False)
+        elif message == b"preferences-changed":
+            self.update_bars()
         elif message == b"external-app-available":
             self.external_app = True
         elif message == b"external-app-unavailable":

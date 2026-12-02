@@ -150,6 +150,9 @@ static bool shell_wl_mobile_control(const char *action){
     close(fd);
     return sent;
 }
+static void wayland_mobile_preferences_changed(void){
+    (void)shell_wl_mobile_control("preferences-changed");
+}
 static void shell_wl_layer_keyboard(bool overlay){
     if(!shell_wl.layer_surface)return;
     unsigned mode=overlay?ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE:

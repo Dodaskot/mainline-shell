@@ -139,7 +139,11 @@ static void desktop_prefs_save(App*a){
     if(fd>=0){size_t done=0;while(done<(size_t)length){ssize_t n=write(fd,data+done,(size_t)length-done);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}done+=(size_t)n;}if(fsync(fd)<0)ok=false;if(close(fd)<0)ok=false;}
     if(ok)ok=rename(temporary,desktop_state.config_path)==0;
     if(!ok){unlink(temporary);if(!desktop_state.config_failed){toast(a,"Settings could not be saved");desktop_state.config_failed=true;}}
-    else{copy(desktop_state.last_config,sizeof(desktop_state.last_config),data);desktop_state.config_failed=false;}
+    else{
+        copy(desktop_state.last_config,sizeof(desktop_state.last_config),data);
+        desktop_state.config_failed=false;
+        if(desktop_mobile_session)wayland_mobile_preferences_changed();
+    }
 }
 static bool desktop_spawn(App*a,const char*operation,const char*value,const char*extra1,const char*extra2){
     if(desktop_state.pid){toast(a,"Please wait");return false;}
