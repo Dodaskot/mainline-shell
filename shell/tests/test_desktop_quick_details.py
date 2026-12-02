@@ -101,7 +101,7 @@ def run(artifacts, compositor_dir=COMP):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     config = Path(os.environ["XDG_CONFIG_HOME"])
     os.environ.update(DBUS_SYSTEM_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"],
-                      MAINLINE_SHELL_LIBDIR=str(COMP), WLR_HEADLESS_OUTPUTS="2",
+                      MAINLINE_SHELL_LIBDIR=str(compositor_dir), WLR_HEADLESS_OUTPUTS="2",
                       MAINLINE_TRACE_INPUT="1", GDK_BACKEND="wayland", NO_AT_BRIDGE="1", GSK_RENDERER="cairo")
     for key in ("PIPEWIRE_REMOTE", "PIPEWIRE_CONFIG_DIR", "PIPEWIRE_CONFIG_NAME", "PIPEWIRE_RUNTIME_DIR",
                 "PULSE_SERVER", "MAINLINE_SHELL_SESSION_PROFILE"):
@@ -139,11 +139,15 @@ def run(artifacts, compositor_dir=COMP):
         wait_for(lambda: len(audio.snapshot()["rows"]) == 2, "two working playback apps in the private graph", pipe)
 
         endpoint = runtime / "detail-probe.sock"
+        log = artifacts / "session.log"
         compositor = stack.enter_context(process([compositor_dir / "mainline-compositor", "--headless-test", "--", sys.executable,
-                                                 "-B", __file__, "--probe", endpoint], env, artifacts / "session.log"))
-        path = wait_for(lambda: next((p for p in runtime.glob("wayland-*") if p.is_socket()), None), "Wayland socket", compositor)
-        env["WAYLAND_DISPLAY"] = str(path)
-        wait_for(endpoint.is_socket, "GTK test bridge", compositor)
+                                                 "-B", __file__, "--probe", endpoint], env, log))
+        try:
+            path = wait_for(lambda: next((p for p in runtime.glob("wayland-*") if p.is_socket()), None), "Wayland socket", compositor)
+            env["WAYLAND_DISPLAY"] = str(path)
+            wait_for(endpoint.is_socket, "GTK test bridge", compositor)
+        except RuntimeError as error:
+            raise RuntimeError(f"Native Quick Settings probe failed\n{log.read_text()}") from error
 
         def ask(*args):
             with socket.socket(socket.AF_UNIX) as peer:
