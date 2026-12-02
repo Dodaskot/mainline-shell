@@ -95,6 +95,13 @@ On a system with a graphical login, choose your Linux account and desktop sessio
 
 ## Desktop integration and hardware qualification
 
+Native Desktop supplies a themed titlebar to Wayland applications that request
+server-side decoration through `xdg-decoration`. The app's content and any
+client-side decoration remain under the client's control. The titlebar has
+minimize, maximize/restore and close controls. Drag it to move the window, or
+drag its top edge or corners to resize it. Maximized windows fit between the
+reserved panels, while fullscreen windows use the complete output.
+
 The direct desktop compositor fades new and restored windows. Minimizing a
 shared-memory window shows a short fading snapshot while input and focus move
 immediately. A compositor close request reaches the app immediately. When the

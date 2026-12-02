@@ -201,10 +201,11 @@ static void snapshot_buffer(struct wlr_scene_buffer *buffer, int x, int y, void 
     struct wlr_shm_attributes shm;
     struct wlr_dmabuf_attributes dmabuf;
     uint64_t pixels = (uint64_t)buffer->buffer->width * (uint64_t)buffer->buffer->height;
-    /* Scene nodes retain a buffer until the transition ends. Native Mainline
-     * advertises implicit DMA-BUF synchronization only. */
-    if (!producer || (!wlr_buffer_get_shm(producer, &shm) &&
-            !wlr_buffer_get_dmabuf(producer, &dmabuf)) ||
+    /* Scene nodes retain client and immutable caption buffers until the
+     * transition ends. Mainline advertises implicit DMA-BUF sync only. */
+    bool supported = producer && (window_decoration_owns_buffer(producer) ||
+        wlr_buffer_get_shm(producer, &shm) || wlr_buffer_get_dmabuf(producer, &dmabuf));
+    if (!supported ||
             snapshot->buffers >= WINDOW_SNAPSHOT_MAX_BUFFERS ||
             pixels > WINDOW_SNAPSHOT_MAX_PIXELS - snapshot->pixels) {
         snapshot->unsupported = true;

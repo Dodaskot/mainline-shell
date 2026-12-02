@@ -48,6 +48,7 @@
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_viewporter.h>
@@ -63,6 +64,23 @@ enum mainline_cursor_mode {
 	MAINLINE_CURSOR_PASSTHROUGH,
 	MAINLINE_CURSOR_MOVE,
 	MAINLINE_CURSOR_RESIZE,
+};
+
+enum caption_target {
+	CAPTION_TARGET_NONE,
+	CAPTION_TARGET_MOVE,
+	CAPTION_TARGET_RESIZE_NW,
+	CAPTION_TARGET_RESIZE_N,
+	CAPTION_TARGET_RESIZE_NE,
+	CAPTION_TARGET_MINIMIZE,
+	CAPTION_TARGET_MAXIMIZE,
+	CAPTION_TARGET_CLOSE,
+};
+
+struct caption_visual {
+	int width, scale;
+	bool focused, maximized;
+	enum caption_target hovered, pressed;
 };
 
 struct mainline_contact {
@@ -91,6 +109,13 @@ struct mainline_server {
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
+	struct wl_listener new_decoration;
+	struct mainline_toplevel *caption_hover, *caption_press;
+	enum caption_target caption_hover_target, caption_press_target;
+	struct wlr_input_device *caption_input;
+	struct wl_listener caption_input_destroy;
+	struct wl_event_source *caption_tooltip_timer;
+	struct wlr_scene_buffer *caption_tooltip;
 	struct wl_list toplevels;
 	struct wl_list transitions;
 	struct wl_event_source *transition_timer;
@@ -179,11 +204,18 @@ struct mainline_toplevel {
 	struct mainline_server *server;
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct wlr_scene_tree *scene_tree;
+	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	struct wl_listener decoration_mode, decoration_destroy;
+	struct wlr_scene_buffer *caption;
+	struct caption_visual caption_visual;
+	bool server_decoration;
 	struct window_transition *transition, *closing;
 	struct mainline_output *output;
 	uint32_t workspace;
 	uint32_t id;
 	struct wlr_box restored;
+	uint32_t restore_serial;
+	bool restore_pending;
 	struct parked_window *parked;
 	bool maximized, fullscreen, minimized;
 	struct wlr_foreign_toplevel_handle_v1 *foreign;
@@ -249,6 +281,10 @@ static bool workspace_select(struct mainline_output *output, uint32_t number);
 static bool workspace_move_window(struct mainline_toplevel *window, uint32_t number);
 static void clear_parked_window(struct mainline_toplevel *window);
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output);
+static void update_window_layout(struct mainline_toplevel *window);
+static void window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen, struct mainline_output *output);
+static void begin_interactive(struct mainline_toplevel *window, enum mainline_cursor_mode mode, uint32_t edges);
+static bool window_decoration_owns_buffer(const struct wlr_buffer *buffer);
 static struct mainline_output *find_output(struct mainline_server *server, struct wlr_output *handle);
 static void focus_layer(struct mainline_layer *layer);
 static void desktop_changed(struct mainline_server *server);
@@ -268,6 +304,7 @@ static bool client_is_shell_program(const struct wl_client *client, const char *
 
 #include "window-transitions.h"
 #include "window-light.h"
+#include "window-decoration.h"
 
 static void reset_child_signals(void) {
 	sigset_t signals;
@@ -826,6 +863,10 @@ static void touch_frame(struct wl_listener *listener, void *data) {
 
 static void reset_cursor_mode(struct mainline_server *server) {
 
+	if (server->caption_press) {
+		window_decoration_cancel(server->caption_press);
+	}
+	window_decoration_hover(server, NULL, CAPTION_TARGET_NONE);
 	server->cursor_mode = MAINLINE_CURSOR_PASSTHROUGH;
 	server->grabbed_toplevel = NULL;
 }
@@ -894,6 +935,9 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 
 	double sx, sy;
 	struct wlr_seat *seat = server->seat;
+	if (server->caption_press && !workspace_window_visible(server->caption_press)) {
+		window_decoration_cancel(server->caption_press);
+	}
 	/* Wayland keeps the recipient of a press until the last button is released.
 	 * In particular, a drag can start on a panel and end over a window. */
 	if (seat->pointer_state.button_count && !wlr_seat_pointer_has_grab(seat)) {
@@ -902,6 +946,21 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 				server->cursor->x - server->pointer_origin_x,
 				server->cursor->y - server->pointer_origin_y);
 		}
+		return;
+	}
+	enum caption_target target;
+	struct mainline_toplevel *caption = NULL;
+	if (!wlr_seat_pointer_has_grab(seat)) {
+		caption = window_decoration_at(server, &target);
+	}
+	if (!caption || (server->caption_input && caption != server->caption_press)) {
+		caption = NULL;
+		target = CAPTION_TARGET_NONE;
+	}
+	window_decoration_hover(server, caption, target);
+	if (caption || server->caption_input) {
+		wlr_seat_pointer_notify_clear_focus(seat);
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, window_decoration_cursor(target));
 		return;
 	}
 	struct wlr_surface *surface = NULL;
@@ -949,12 +1008,136 @@ static void server_cursor_motion_absolute(
 	process_cursor_motion(server, event->time_msec);
 }
 
+static void finish_cursor_interaction(struct mainline_server *server, uint32_t time) {
+	if (server->grabbed_toplevel) {
+		struct wlr_output *under = wlr_output_layout_output_at(server->output_layout, server->cursor->x, server->cursor->y);
+		struct mainline_output *output = find_output(server, under);
+		if (output) {
+			assign_output(server->grabbed_toplevel, output);
+			window_decoration_keep_visible(server->grabbed_toplevel);
+		}
+	}
+	reset_cursor_mode(server);
+	process_cursor_motion(server, time);
+}
+
+static void dismiss_popup_on_click(struct mainline_server *server,
+		struct wlr_surface *keyboard_surface, struct wlr_surface *surface) {
+	if (server->mobile || server->locked || !keyboard_surface || wlr_seat_pointer_has_grab(server->seat)) {
+		return;
+	}
+	struct wlr_layer_surface_v1 *from = wlr_layer_surface_v1_try_from_wlr_surface(
+		wlr_surface_get_root_surface(keyboard_surface));
+	struct wlr_layer_surface_v1 *to = surface ? wlr_layer_surface_v1_try_from_wlr_surface(
+		wlr_surface_get_root_surface(surface)) : NULL;
+	bool shell_control = to && to->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+		strncmp(to->namespace, "mainline-", 9) == 0;
+	if (from && from != to && !shell_control &&
+			from->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+			strncmp(from->namespace, "mainline-", 9) == 0) {
+		struct wlr_xdg_surface *xdg = surface ? wlr_xdg_surface_try_from_wlr_surface(
+			wlr_surface_get_root_surface(surface)) : NULL;
+		if (!xdg || xdg->role != WLR_XDG_SURFACE_ROLE_POPUP ||
+				wl_resource_get_client(xdg->resource) != wl_resource_get_client(from->resource)) {
+			send_shortcut_to(server, find_output(server, from->output), "dismiss-popup");
+		}
+	}
+}
+
+static void caption_pointer_device_destroyed(struct wl_listener *listener, void *data) {
+	struct mainline_server *server = wl_container_of(listener, server, caption_input_destroy);
+	wl_list_remove(&server->caption_input_destroy.link);
+	server->caption_input = NULL;
+	reset_cursor_mode(server);
+	process_cursor_motion(server, 0);
+}
+
+static bool caption_pointer_button(struct mainline_server *server,
+		const struct wlr_pointer_button_event *event) {
+	enum caption_target target;
+	if (server->caption_input) {
+		if (&event->pointer->base != server->caption_input ||
+				event->button != BTN_LEFT || event->state != WL_POINTER_BUTTON_STATE_RELEASED) {
+			return true;
+		}
+		struct mainline_toplevel *window = server->caption_press;
+		enum caption_target pressed = server->caption_press_target;
+		struct mainline_toplevel *under = window_decoration_at(server, &target);
+		wl_list_remove(&server->caption_input_destroy.link);
+		server->caption_input = NULL;
+		if (window) {
+			window_decoration_cancel(window);
+		}
+		if (window && under == window && pressed == target && workspace_window_visible(window)) {
+			switch (pressed) {
+			case CAPTION_TARGET_MINIMIZE:
+				set_window_minimized(window, true);
+				break;
+			case CAPTION_TARGET_MAXIMIZE:
+				window_state(window, !window->maximized, false, NULL);
+				break;
+			case CAPTION_TARGET_CLOSE:
+				request_window_close(window);
+				break;
+			default:
+				break;
+			}
+		}
+		finish_cursor_interaction(server, event->time_msec);
+		return true;
+	}
+	if (event->state != WL_POINTER_BUTTON_STATE_PRESSED ||
+			server->seat->pointer_state.button_count || wlr_seat_pointer_has_grab(server->seat)) {
+		return false;
+	}
+	struct mainline_toplevel *window = window_decoration_at(server, &target);
+	if (!window) {
+		return false;
+	}
+	wlr_seat_pointer_notify_clear_focus(server->seat);
+	if (event->button != BTN_LEFT) {
+		return true;
+	}
+	dismiss_popup_on_click(server, server->seat->keyboard_state.focused_surface, NULL);
+	focus_toplevel(window);
+	window_decoration_hover(server, window, target);
+	server->caption_input = &event->pointer->base;
+	server->caption_input_destroy.notify = caption_pointer_device_destroyed;
+	wl_signal_add(&server->caption_input->events.destroy, &server->caption_input_destroy);
+	server->caption_press = window;
+	server->caption_press_target = target;
+	window_decoration_clear_tooltip(server);
+	window_decoration_draw(window, false);
+	switch (target) {
+	case CAPTION_TARGET_MOVE:
+		if (!window->maximized) {
+			begin_interactive(window, MAINLINE_CURSOR_MOVE, 0);
+		}
+		break;
+	case CAPTION_TARGET_RESIZE_NW:
+		begin_interactive(window, MAINLINE_CURSOR_RESIZE, WLR_EDGE_TOP | WLR_EDGE_LEFT);
+		break;
+	case CAPTION_TARGET_RESIZE_N:
+		begin_interactive(window, MAINLINE_CURSOR_RESIZE, WLR_EDGE_TOP);
+		break;
+	case CAPTION_TARGET_RESIZE_NE:
+		begin_interactive(window, MAINLINE_CURSOR_RESIZE, WLR_EDGE_TOP | WLR_EDGE_RIGHT);
+		break;
+	default:
+		break;
+	}
+	return true;
+}
+
 static void server_cursor_button(struct wl_listener *listener, void *data) {
 
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
 	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	if (caption_pointer_button(server, event)) {
+		return;
+	}
 	struct wlr_seat_pointer_state *pointer = &server->seat->pointer_state;
 	bool was_held = pointer->button_count > 0;
 	if (!was_held && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
@@ -976,15 +1159,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		if (pointer->button_count) {
 			return;
 		}
-		if (server->grabbed_toplevel) {
-			struct wlr_output *under = wlr_output_layout_output_at(server->output_layout, server->cursor->x, server->cursor->y);
-			struct mainline_output *output = find_output(server, under);
-			if (output) {
-				assign_output(server->grabbed_toplevel, output);
-			}
-		}
-		reset_cursor_mode(server);
-		process_cursor_motion(server, event->time_msec);
+		finish_cursor_interaction(server, event->time_msec);
 	} else if (!was_held) {
 		struct wlr_output *under = wlr_output_layout_output_at(server->output_layout, server->cursor->x, server->cursor->y);
 		struct mainline_output *target = find_output(server, under);
@@ -996,24 +1171,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		struct wlr_surface *surface = NULL;
 		struct mainline_toplevel *toplevel = desktop_toplevel_at(server,
 				server->cursor->x, server->cursor->y, &surface, &sx, &sy);
-		if (!server->mobile && !server->locked && keyboard_surface && !wlr_seat_pointer_has_grab(server->seat)) {
-			struct wlr_layer_surface_v1 *from = wlr_layer_surface_v1_try_from_wlr_surface(
-				wlr_surface_get_root_surface(keyboard_surface));
-			struct wlr_layer_surface_v1 *to = surface ? wlr_layer_surface_v1_try_from_wlr_surface(
-				wlr_surface_get_root_surface(surface)) : NULL;
-			bool shell_control = to && to->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
-				strncmp(to->namespace, "mainline-", 9) == 0;
-			if (from && from != to && !shell_control &&
-					from->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
-					strncmp(from->namespace, "mainline-", 9) == 0) {
-				struct wlr_xdg_surface *xdg = surface ? wlr_xdg_surface_try_from_wlr_surface(
-					wlr_surface_get_root_surface(surface)) : NULL;
-				if (!xdg || xdg->role != WLR_XDG_SURFACE_ROLE_POPUP ||
-						wl_resource_get_client(xdg->resource) != wl_resource_get_client(from->resource)) {
-					send_shortcut_to(server, find_output(server, from->output), "dismiss-popup");
-				}
-			}
-		}
+		dismiss_popup_on_click(server, keyboard_surface, surface);
 		if (toplevel) {
 			focus_toplevel(toplevel);
 		} else if (server->locked) {
@@ -1092,19 +1250,32 @@ static void relocate_box(struct wlr_box *window, const struct wlr_box *previous,
 	window->y = area->y + (y < 0 ? 0 : y > max_y ? max_y : y);
 }
 
+static void relocate_window_box(const struct mainline_toplevel *window, struct wlr_box *geometry,
+		const struct wlr_box *previous, const struct wlr_box *area) {
+	int title = window_decoration_height(window);
+	geometry->y -= title;
+	geometry->height += title;
+	relocate_box(geometry, previous, area);
+	geometry->height -= title;
+	geometry->y += title;
+}
+
 static void attach_output(struct mainline_toplevel *toplevel, struct mainline_output *output) {
 	if (toplevel->output == output) {
 		return;
 	}
+	toplevel->restore_pending = false;
 	if (toplevel->foreign && toplevel->output) {
 		wlr_foreign_toplevel_handle_v1_output_leave(toplevel->foreign, toplevel->output->wlr_output);
 	}
+	window_decoration_cancel(toplevel);
 	if (toplevel->output && output && toplevel->restored.width > 0) {
-		relocate_box(&toplevel->restored, &toplevel->output->usable, &output->usable);
+		relocate_window_box(toplevel, &toplevel->restored, &toplevel->output->usable, &output->usable);
 	}
 	toplevel->output = output;
 	toplevel->workspace = output ? output->active_workspace : 0;
 	workspace_place_window(toplevel);
+	window_decoration_draw(toplevel, false);
 	if (toplevel->foreign && output) {
 		wlr_foreign_toplevel_handle_v1_output_enter(toplevel->foreign, output->wlr_output);
 	}
@@ -1130,7 +1301,13 @@ static void update_window_layout(struct mainline_toplevel *toplevel) {
 	if (area.width <= 0 || area.height <= 0) {
 		return;
 	}
-	wlr_scene_node_set_position(&toplevel->scene_tree->node, area.x, area.y);
+	int frame = toplevel->fullscreen ? 0 : window_decoration_height(toplevel);
+	int configure_frame = toplevel->fullscreen ? 0 : window_decoration_configure_height(toplevel);
+	if (configure_frame >= area.height) {
+		configure_frame = 0;
+	}
+	wlr_scene_node_set_position(&toplevel->scene_tree->node, area.x, area.y + frame);
+	area.height -= configure_frame;
 	struct wlr_xdg_toplevel_configure *next = &toplevel->xdg_toplevel->scheduled;
 	if (next->width != area.width || next->height != area.height) {
 		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, area.width, area.height);
@@ -1142,10 +1319,13 @@ static void center_window(struct mainline_toplevel *toplevel) {
 		return;
 	}
 	const struct wlr_box *area = &toplevel->output->usable;
+	toplevel->restore_pending = false;
 	const struct wlr_box *geometry = &toplevel->xdg_toplevel->base->geometry;
+	int title = window_decoration_height(toplevel);
 	int dx = (area->width - geometry->width) / 2;
-	int dy = (area->height - geometry->height) / 2;
-	wlr_scene_node_set_position(&toplevel->scene_tree->node, area->x + (dx > 0 ? dx : 0), area->y + (dy > 0 ? dy : 0));
+	int dy = (area->height - geometry->height - title) / 2;
+	wlr_scene_node_set_position(&toplevel->scene_tree->node,
+		area->x + (dx > 0 ? dx : 0), area->y + title + (dy > 0 ? dy : 0));
 }
 
 static void arrange_layers(struct mainline_output *output) {
@@ -1187,18 +1367,19 @@ static void arrange_layers(struct mainline_output *output) {
 	wl_list_for_each(window, &server->toplevels, link) {
 		if (window->output == output) {
 			if (changed && window != server->grabbed_toplevel) {
-				if (window->maximized || window->fullscreen) {
-					relocate_box(&window->restored, &previous, &usable);
+				if (window->maximized || window->fullscreen || window->restore_pending) {
+					relocate_window_box(window, &window->restored, &previous, &usable);
 				} else {
 					struct wlr_scene_node *node = &window->scene_tree->node;
 					struct wlr_box box = window->xdg_toplevel->base->geometry;
 					box.x = node->x;
 					box.y = node->y;
-					relocate_box(&box, &previous, &usable);
+					relocate_window_box(window, &box, &previous, &usable);
 					wlr_scene_node_set_position(node, box.x, box.y);
 				}
 			}
 			update_window_layout(window);
+			window_decoration_draw(window, false);
 		}
 	}
 }
@@ -1566,6 +1747,12 @@ static void focus_next(struct mainline_server *server) {
 
 static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimized) {
 	bool transition = !toplevel->server->mobile && toplevel->minimized != minimized;
+	if (minimized) {
+		window_decoration_cancel(toplevel);
+		if (toplevel->server->grabbed_toplevel == toplevel) {
+			reset_cursor_mode(toplevel->server);
+		}
+	}
 	if (transition && minimized) {
 		window_animate_visibility(toplevel, false);
 	}
@@ -1597,10 +1784,17 @@ static void window_state(struct mainline_toplevel *toplevel, bool maximized, boo
 	struct wlr_scene_node *node = &toplevel->scene_tree->node;
 	bool expanded = toplevel->maximized || toplevel->fullscreen;
 	if (!expanded && (maximized || fullscreen)) {
-		toplevel->restored = (struct wlr_box){node->x, node->y, geometry.width, geometry.height};
+		if (!toplevel->restore_pending) {
+			toplevel->restored = (struct wlr_box){node->x, node->y, geometry.width, geometry.height};
+		}
+		toplevel->restore_pending = false;
 	}
 	if (output) {
 		assign_output(toplevel, output);
+	}
+	window_decoration_cancel(toplevel);
+	if ((fullscreen || maximized) && toplevel->server->grabbed_toplevel == toplevel) {
+		reset_cursor_mode(toplevel->server);
 	}
 	toplevel->maximized = maximized;
 	toplevel->fullscreen = fullscreen;
@@ -1621,13 +1815,22 @@ static void window_state(struct mainline_toplevel *toplevel, bool maximized, boo
 			if (area->width > 0 && restore.width > area->width) {
 				restore.width = area->width;
 			}
-			if (area->height > 0 && restore.height > area->height) {
-				restore.height = area->height;
+			int available = area->height - window_decoration_height(toplevel);
+			if (available > 0 && restore.height > available) {
+				restore.height = available;
 			}
-			relocate_box(&restore, area, area);
+			relocate_window_box(toplevel, &restore, area, area);
 		}
-		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, restore.width, restore.height);
-		wlr_scene_node_set_position(node, restore.x, restore.y);
+		uint32_t serial = wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, restore.width, restore.height);
+		if (toplevel->server_decoration) {
+			/* Keep the expanded buffer on its output until the floating
+			 * configure commits. Moving it sooner can enter a differently scaled output. */
+			toplevel->restored = restore;
+			toplevel->restore_serial = serial;
+			toplevel->restore_pending = true;
+		} else {
+			wlr_scene_node_set_position(node, restore.x, restore.y);
+		}
 	}
 	arrange_all(toplevel->server);
 	desktop_changed(toplevel->server);
@@ -1675,6 +1878,7 @@ static void foreign_close(struct wl_listener *listener, void *data) {
 
 static void xdg_toplevel_title(struct wl_listener *listener, void *data) {
 	struct mainline_toplevel *window = wl_container_of(listener, window, set_title);
+	window_decoration_draw(window, true);
 	if (window->foreign) {
 		wlr_foreign_toplevel_handle_v1_set_title(window->foreign, window->xdg_toplevel->title ? window->xdg_toplevel->title : "");
 	}
@@ -1715,6 +1919,7 @@ static void export_window(struct mainline_toplevel *window) {
 static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, map);
+	window_decoration_sync_mode(toplevel);
 	assign_output(toplevel, preferred_output(toplevel->server));
 	center_window(toplevel);
 	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
@@ -1733,7 +1938,10 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	toplevel->restore_pending = false;
 	window_transition_unmap(toplevel);
+	window_decoration_cancel(toplevel);
+	window_decoration_draw(toplevel, false);
 
 	if (toplevel == toplevel->server->grabbed_toplevel) {
 		reset_cursor_mode(toplevel->server);
@@ -1762,8 +1970,28 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, commit);
 
+	uint32_t serial = toplevel->xdg_toplevel->base->current.configure_serial;
+	if (toplevel->restore_pending && (uint32_t)(serial - toplevel->restore_serial) <= INT32_MAX) {
+		toplevel->restore_pending = false;
+		wlr_scene_node_set_position(&toplevel->scene_tree->node, toplevel->restored.x, toplevel->restored.y);
+		desktop_changed(toplevel->server);
+	}
+	if (window_decoration_sync_mode(toplevel)) {
+		window_decoration_cancel(toplevel);
+		if (toplevel->output && !toplevel->maximized && !toplevel->fullscreen) {
+			const struct wlr_box *area = &toplevel->output->usable;
+			struct wlr_scene_node *node = &toplevel->scene_tree->node;
+			struct wlr_box geometry = toplevel->xdg_toplevel->base->geometry;
+			geometry.x = node->x;
+			geometry.y = node->y;
+			relocate_window_box(toplevel, &geometry, area, area);
+			wlr_scene_node_set_position(node, geometry.x, geometry.y);
+		}
+		update_window_layout(toplevel);
+	}
+	window_decoration_draw(toplevel, false);
 	if (toplevel->xdg_toplevel->base->initial_commit) {
-
+		window_decoration_configure(toplevel);
 		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
 	}
 }
@@ -1773,6 +2001,12 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
 	window_transition_finish(toplevel->transition);
 	window_transition_finish(toplevel->closing);
+	window_decoration_cancel(toplevel);
+	window_decoration_protocol_detach(toplevel);
+	if (toplevel->caption) {
+		wlr_scene_node_destroy(&toplevel->caption->node);
+	}
+	toplevel->scene_tree->node.data = NULL;
 
 	wl_list_remove(&toplevel->map.link);
 	wl_list_remove(&toplevel->unmap.link);
@@ -1799,6 +2033,7 @@ static void begin_interactive(struct mainline_toplevel *toplevel,
 	}
 
 	server->grabbed_toplevel = toplevel;
+	toplevel->restore_pending = false;
 	server->cursor_mode = mode;
 
 	if (mode == MAINLINE_CURSOR_MOVE) {
@@ -2127,6 +2362,7 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
 	server.new_xdg_popup.notify = server_new_xdg_popup;
 	wl_signal_add(&server.xdg_shell->events.new_popup, &server.new_xdg_popup);
+	window_decoration_init(&server);
 
 	server.cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(server.cursor, server.output_layout);
@@ -2248,6 +2484,12 @@ int main(int argc, char *argv[]) {
 
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);
+	if (server.new_decoration.notify) {
+		wl_list_remove(&server.new_decoration.link);
+	}
+	if (server.caption_tooltip_timer) {
+		wl_event_source_remove(server.caption_tooltip_timer);
+	}
 	wl_list_remove(&server.new_layer_surface.link);
 	wl_list_remove(&server.new_lock.link);
 

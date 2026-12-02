@@ -63,6 +63,14 @@ static void workspace_place_window(struct mainline_toplevel *window) {
 
 static void workspace_sync_pointer(struct mainline_output *output) {
 	struct mainline_server *server = output->server;
+	if (server->caption_press && server->caption_press->output == output &&
+			!workspace_window_visible(server->caption_press)) {
+		window_decoration_cancel(server->caption_press);
+	}
+	if (server->caption_hover && server->caption_hover->output == output &&
+			!workspace_window_visible(server->caption_hover)) {
+		window_decoration_hover(server, NULL, CAPTION_TARGET_NONE);
+	}
 	if (server->grabbed_toplevel && server->grabbed_toplevel->output == output &&
 			!workspace_window_visible(server->grabbed_toplevel)) {
 		reset_cursor_mode(server);

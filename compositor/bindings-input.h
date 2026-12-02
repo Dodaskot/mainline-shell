@@ -92,6 +92,7 @@ static void binding_move(struct mainline_toplevel *window, const struct binding_
 		return;
 	}
 	clear_parked_window(window);
+	window->restore_pending = false;
 	if (action->op == BIND_CENTER) {
 		center_window(window);
 	} else {
@@ -111,6 +112,7 @@ static void binding_move(struct mainline_toplevel *window, const struct binding_
 				area->x + area->width - (geometry->width < 32 ? geometry->width : 32)),
 			binding_clamp((int64_t)node->y + dy, area->y,
 				area->y + area->height - (geometry->height < 32 ? geometry->height : 32)));
+		window_decoration_keep_visible(window);
 	}
 	desktop_changed(window->server);
 }
@@ -231,6 +233,9 @@ static void keyboard_inhibitor_added(struct wl_listener *listener, void *data) {
 static void keyboard_focus_changed(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, keyboard_focus_change);
 	update_inhibitors(server);
+	struct wlr_seat_keyboard_focus_change_event *event = data;
+	window_decoration_focus(event->old_surface);
+	window_decoration_focus(event->new_surface);
 }
 
 static bool keyboard_inhibited(const struct mainline_server *server) {

@@ -85,7 +85,7 @@ static void fit_parked_window(struct mainline_toplevel *window, const struct wlr
 	if (area->width <= 0 || area->height <= 0) {
 		return;
 	}
-	relocate_box(&geometry, previous, area);
+	relocate_window_box(window, &geometry, previous, area);
 	if (window->maximized || window->fullscreen) {
 		window->restored = geometry;
 		update_window_layout(window);
@@ -94,8 +94,9 @@ static void fit_parked_window(struct mainline_toplevel *window, const struct wlr
 	if (geometry.width > area->width) {
 		geometry.width = area->width;
 	}
-	if (geometry.height > area->height) {
-		geometry.height = area->height;
+	int available = area->height - window_decoration_height(window);
+	if (available > 0 && geometry.height > available) {
+		geometry.height = available;
 	}
 	const struct wlr_box *current = &window->xdg_toplevel->base->geometry;
 	if (geometry.width > 0 && geometry.height > 0 &&
