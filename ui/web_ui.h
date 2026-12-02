@@ -954,7 +954,16 @@ static void render_web_downloads(App*a){
     }
     char last_day[32]="";
     for(int n=0;n<a->web_file_count;n++){
-        time_t when=(time_t)(a->web_files[n].mtime+(int64_t)recovery_offset_now(a)*60);struct tm tm;gmtime_r(&when,&tm);
+        time_t when=(time_t)a->web_files[n].mtime;
+        struct tm tm;
+#ifdef MAINLINE_SHELL
+        if(desktop_mode)recovery_time(a,when,&tm);
+        else
+#endif
+        {
+            when+=(time_t)recovery_offset_now(a)*60;
+            gmtime_r(&when,&tm);
+        }
         char day[32];strftime(day,sizeof(day),"%d.%m.%Y",&tm);
         if(strcmp(day,last_day)){copy(last_day,sizeof(last_day),day);y+=12;raw_text(true);text(a,40,y,1,TEXT,day);raw_text(false);y+=56;}
         Rect row={28,y,664,92};
