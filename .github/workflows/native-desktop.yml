@@ -42,7 +42,7 @@ jobs:
         run: |
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
-            adwaita-icon-theme foot grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
+            adwaita-icon-theme foot gnupg grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
             xdg-desktop-portal-gtk
       - name: Build and verify the desktop package as an ordinary user
         run: |
@@ -83,6 +83,19 @@ jobs:
           /usr/bin/python -B shell/tests/test_desktop_gtk_palette.py --stage "$stage" --artifacts "$out/gtk-palette"
           version=$(cat packaging/mainline-shell/VERSION)
           (cd "$out" && sha256sum "mainline-shell-desktop-$version"-*.pkg.tar.zst > package.sha256)
+          read -r digest package < "$out/package.sha256"
+          signing=$(mktemp -d)
+          export GNUPGHOME="$signing/keyring"
+          install -d -m700 "$GNUPGHOME"
+          trap 'gpgconf --kill gpg-agent; rm -rf -- "$signing"' EXIT
+          gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Mainline native CI repository' rsa3072 sign 1d
+          fingerprint=$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10 }')
+          repository="$signing/repository"
+          /usr/bin/python -B packaging/mainline-shell/repository.py "$out/$package" "$repository" "$fingerprint" --package-sha256 "$digest"
+          test ! -L "$repository/mainline-shell-desktop.db"
+          gpg --batch --verify "$repository/mainline-shell-desktop.db.sig" "$repository/mainline-shell-desktop.db"
+          gpg --batch --verify "$repository/$package.sig" "$repository/$package"
+          cp "$repository/packages.json" "$out/signed-repository-test.json"
           RUN
       - uses: actions/upload-artifact@v4
         if: always()
@@ -92,6 +105,7 @@ jobs:
             ${{ runner.temp }}/native-arch/mainline-shell-desktop-*.pkg.tar.zst
             !${{ runner.temp }}/native-arch/mainline-shell-desktop-debug-*.pkg.tar.zst
             ${{ runner.temp }}/native-arch/package.sha256
+            ${{ runner.temp }}/native-arch/signed-repository-test.json
             ${{ runner.temp }}/native-arch/hotplug/
             ${{ runner.temp }}/native-arch/dock/
             ${{ runner.temp }}/native-arch/light/

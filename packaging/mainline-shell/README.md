@@ -143,6 +143,24 @@ fingerprint of your OpenPGP signing key and a new output directory.
 python3 packaging/mainline-shell/repository.py /path/to/target/packages.json /path/to/new/repository "$SIGNING_FINGERPRINT"
 ```
 
+For `mainline-shell-desktop` on Arch x86_64 or `mainline-shell-mobile-native`
+on Debian 13 ARM64, pass the tested archive and its recorded SHA-256 directly.
+The generator checks the archive's package name, version and architecture,
+then writes the signed repository and a `packages.json` receipt.
+
+```sh
+python3 packaging/mainline-shell/repository.py "$PACKAGE" "$NEW_REPOSITORY" "$SIGNING_FINGERPRINT" \
+  --package-sha256 "$TESTED_PACKAGE_SHA256"
+```
+
+The direct Arch repository uses `[mainline-shell-desktop]` in `pacman.conf`
+with `SigLevel = Required DatabaseRequired`. Its database aliases are regular
+files for static HTTP hosting. Publish the direct Debian snapshot under its
+own URL and reference the archive key through APT `Signed-By`. The Debian
+package can be installed alongside the generic `mainline-shell` package. The
+Arch desktop package conflicts with the generic package because both install
+files into the same session directory.
+
 The generator verifies the original package hashes. For APT it produces a
 flat repository with Packages, Packages.gz, Release, Release.gpg and InRelease.
 For DNF it signs the RPMs and repomd.xml. For pacman it creates signed
