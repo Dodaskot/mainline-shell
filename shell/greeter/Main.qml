@@ -32,6 +32,7 @@ Item {
         font.pixelSize: 17
         palette.button: "#252b34"
         palette.buttonText: "#f4f5f7"
+        palette.window: "#1d232c"
         palette.base: "#262c34"
         palette.text: "#f4f5f7"
         palette.highlight: "#fca65c"
