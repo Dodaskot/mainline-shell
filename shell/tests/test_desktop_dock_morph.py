@@ -59,6 +59,7 @@ def probe(path):
                               "keyboard": popup.has_toplevel_focus() if popup else False,
                               "fullscreen": bar.fullscreen, "duration": desktop.duration(bar),
                               "mapped": [bar.top.get_mapped(), bar.handle.get_mapped()],
+                              "window_cards": len(bar.cards.get_children()) if bar.popup_kind == "overview" else None,
                               "windows": len(desktop.windows)}
                 except Exception as error:
                     result = {"error": repr(error)}
@@ -121,13 +122,13 @@ def exercise(artifacts, compositor, control):
                 return snapshot if predicate(snapshot) else None
             return wait_for(poll, description, ui)
 
-        def capture(name):
+        def capture(name, depth=122):
             path = artifacts / (name + ".png")
             subprocess.run(["grim", "-l", "1", path], env=env, check=True, timeout=3)
             with Image.open(path) as source:
                 image = source.convert("RGB")
                 width, height = image.size
-                strip = image.crop((0, height - 122, width, height))
+                strip = image.crop((0, height - depth, width, height))
                 background = Image.new("RGB", strip.size, strip.getpixel((0, 0)))
                 return ImageChops.difference(background, strip).getbbox()
 
@@ -151,6 +152,7 @@ def exercise(artifacts, compositor, control):
         idle = width("01-strip")
         strip = query()["exclusive_strip"]
         assert idle == 144 and strip > 0
+        idle_shape = capture("01-strip", strip)
         query("touch", "begin", 0)
         expanding = []
         for lift in (12, 24, 34):
@@ -239,6 +241,16 @@ def exercise(artifacts, compositor, control):
         window = wait_for(lambda: next((item for item in state()["windows"]
                                        if item["app"] == "org.mainline.DockFixture"), None),
                           "real XDG fullscreen fixture", terminal)
+        until(lambda item: item["windows"] == 1, "the native desktop lists the real XDG window")
+        query("touch", "begin", 0)
+        query("touch", "update", 120)
+        overview = query()
+        assert overview["kind"] == "overview" and overview["preview"] and overview["window_cards"] == 1
+        assert not overview["input"] and not overview["holding"]
+        query("touch", "end", 120)
+        assert until(lambda item: item["input"], "fast release commits the real-window overview")["kind"] == "overview"
+        escape()
+        until(lambda item: not item["kind"], "close overview")
         action = [control, "window", str(window["id"]), "fullscreen"]
         subprocess.run(action, env=env, check=True, timeout=3)
         hidden = until(lambda item: item["fullscreen"], "fullscreen on the native output")
@@ -249,10 +261,10 @@ def exercise(artifacts, compositor, control):
         assert not query()["kind"], "the hidden native strip took input"
         subprocess.run(action, env=env, check=True, timeout=3)
         until(lambda item: not item["fullscreen"], "return from fullscreen")
-        wait_for(lambda: capture("10-restored") == (568, 96, 712, 122), "restored native strip pixels", ui)
+        wait_for(lambda: capture("10-restored", strip) == idle_shape, "restored native strip pixels", ui)
         result = {"strip_width": idle, "expanding_widths": expanding, "reversed_width": reverse,
                   "dock_width": full, "retracting_width": retracting, "exclusive_strip": strip,
-                  "mouse_motion_frames": len(frames),
+                  "mouse_motion_frames": len(frames), "motion_duration_ms": 380, "fast_overview_real_windows": 1,
                   "fixture": "real native GTK/Wayland and virtual pointer/keyboard; synthetic GDK touch",
                   "reduced_motion": True, "fullscreen_mapped_visual_and_input_suppressed": True}
         (artifacts / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
