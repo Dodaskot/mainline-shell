@@ -161,8 +161,10 @@ def exercise(stage, output):
             assert len({card.x for card in cards}) > 1
             click(NAMES[0])
             grid_red = wait_for(lambda: has_color("grid-red", 0), "grid selected image", client)
+            caption = at("Close window").x
             click(NAMES[0], right=True)
             wait_for(lambda: node("Properties"), "native right-click file actions", client)
+            assert abs(at("Close window").x - caption) <= 2
             capture("right-click")
             key(1)  # Escape
             wait_for(lambda: node("List"), "dismiss context menu", client)
@@ -177,6 +179,14 @@ def exercise(stage, output):
             wait_for(lambda: files() and not node(NAMES[0]) and not node("Open"),
                      "empty real folder without old selection", client)
             assert counts("empty-folder") == [0, 0]
+            click("New folder")
+            wait_for(lambda: node("Folder name"), "desktop new folder field", client)
+            assert abs(at("Close window").x - caption) <= 2
+            capture("new-folder-dialog")
+            key(16)  # q
+            key(30)  # a
+            click("Create folder")
+            wait_for(lambda: node("qa"), "native keyboard creates the folder", client)
 
         with process(command, dict(env, MAINLINE_SHELL_SIZE="580x650"), output / "narrow.log") as client:
             wait_for(lambda: rect() and rect()["width"] == 580 and node(NAMES[0]), "narrow Files", client)
@@ -185,7 +195,8 @@ def exercise(stage, output):
         result = {"native_cursor_overlap": shared / combined, "table_thumbnail_pixels": [red, blue],
                   "grid_thumbnail_pixels": grid_red, "text_has_no_thumbnail": True,
                   "empty_folder_has_no_selection": True, "right_click": True,
-                  "keyboard_select_and_open": True, "narrow_workspace": True}
+                  "keyboard_select_and_open": True, "narrow_workspace": True,
+                  "desktop_dialog_and_context_keep_caption": True}
         (output / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
 

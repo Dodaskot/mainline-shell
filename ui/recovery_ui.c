@@ -725,6 +725,7 @@ static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
 static void desktop_file_browser(App *a);
 static bool desktop_file_workspace(const App *a);
+static bool desktop_file_prompt_window(const App *a);
 static bool desktop_file_has_sidebar(const App *a);
 static int desktop_file_body_bottom(const App *a);
 static void desktop_file_path_prompt(App *a);
@@ -6883,7 +6884,13 @@ static void account_field(App*a,int y,const char*label,const char*value,bool sec
         if(width>r.w-48)width=r.w-48;
     }else if(!focused)centered(a,(Rect){r.x+24,y+60,r.w-48,48},0,MUTED,"Tap to type");
     if(focused)rectangle(a,(Rect){CW/2+width/2+(width?8:0),middle-22,3,44},ORANGE);
-    if(action)register_button(a,r,action,true,0);
+    if(action){
+#ifdef MAINLINE_SHELL
+        if(desktop_file_prompt_window(a))register_labeled_button(a,r,action,true,0,tr(label));
+        else
+#endif
+            register_button(a,r,action,true,0);
+    }
 }
 static bool systems_wifi_password_ok(const char*p);
 static void render_account_prompt(App*a){
@@ -12169,7 +12176,11 @@ static bool hw_key(App*a,unsigned code,int value){
         if(!cp)return false;
         char item[6]="T";item[1+utf8_encode(cp,item+1)]=0;web_send(a,item);return true;
     }
-    if(!a->kb_drawn&&!(a->screen==WEB_BROWSER&&a->web_mode))return false;
+    if(!a->kb_drawn&&!(a->screen==WEB_BROWSER&&a->web_mode)
+#ifdef MAINLINE_SHELL
+       &&!desktop_file_prompt_window(a)
+#endif
+    )return false;
     if(code==KEY_ENTER){action(a,A_KB_ENTER);a->dirty=true;return true;}
     if(code==KEY_BACKSPACE){action(a,A_KB_BACKSPACE);a->dirty=true;return true;}
     if(!cp)return false;

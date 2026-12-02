@@ -361,9 +361,8 @@ static bool shell_wl_size(int width,int height){
     if(width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u)return false;
     if(width!=w->width||height!=w->height){w->layout.count=0;cancel_pointer(w->app);w->app->dirty=true;}
     w->width=width;w->height=height;
-    desktop_files_wide=desktop_files_window()&&width>=800&&
-        (int64_t)width*5>=(int64_t)height*4;
-    desktop_files_preview_room=desktop_files_wide&&width>=940&&width>=height;
+    desktop_files_wide=desktop_files_window()&&width>=800;
+    desktop_files_preview_room=desktop_files_wide&&width>=940;
     desktop_file_output_width=width;desktop_file_output_height=height;
     if((int64_t)width*CH<=(int64_t)height*CW){w->vw=width;w->vh=width*CH/CW;}
     else{w->vh=height;w->vw=height*CW/CH;}
@@ -541,6 +540,16 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
     bool editing=a->screen==TERMINAL||a->screen==FILE_EDIT||a->screen==FILE_PROMPT||
                  (a->screen==WEB_BROWSER&&a->web_mode)||(a->kb_drawn&&!desktop_apps_visible(a));
+    if(desktop_files_window()&&a->screen==FILE_BROWSER&&!a->qs.visible){
+        if(symbol==XKB_KEY_Left&&(a->hw_mods&HW_ALT)&&!(a->hw_mods&HW_CTRL)){
+            if(pressed)tap_action(a,A_BACK);
+            return;
+        }
+        if(symbol==XKB_KEY_Menu||(symbol==XKB_KEY_F10&&(a->hw_mods&HW_SHIFT))){
+            if(pressed)desktop_file_keyboard_context(a);
+            return;
+        }
+    }
     if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
     if((!editing||a->qs.visible)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
@@ -645,7 +654,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         while(*part)desktop_settings_append(a,utf8_next(&part));
         return;
     }
-    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||(a->screen==WEB_BROWSER&&a->web_mode))){
+    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(a->screen==WEB_BROWSER&&a->web_mode))){
         hw_type_character(a,cp);a->dirty=true;return;
     }
     if(!ctrl&&!alt&&cp>=32&&a->screen==WEB_BROWSER&&web_page_shown(a)){
