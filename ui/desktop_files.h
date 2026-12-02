@@ -528,7 +528,8 @@ static void desktop_file_breadcrumb(App *a){
         raw_text(true);ellipsis(a,x+30,224,590-x-32,0,TEXT,leaf);raw_text(false);
     }
     surface(a,(Rect){604,204,88,64},19,PANEL,D_FILE_PATH);
-    centered(a,(Rect){604,204,88,64},0,TEXT,"Edit");
+    static const char *const edit_labels[LANGUAGE_COUNT]={"Edit","Змінити","Ändern","Editar","Modifier","Edytuj"};
+    centered(a,(Rect){604,204,88,64},0,TEXT,mobile_files_label(edit_labels));
     register_labeled_button(a,(Rect){604,204,88,64},D_FILE_PATH,ui_free(a)&&files_browse(a),0,tr("Edit folder path"));
 }
 

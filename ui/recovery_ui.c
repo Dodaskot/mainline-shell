@@ -1057,6 +1057,11 @@ static const char*tr(const char*s){
     while(lo<=hi){int middle=(lo+hi)/2,order=strcmp(s,message_ids[middle]);if(!order){const char*text=message_text[ui_language-1][middle];return text?text:s;}if(order<0)hi=middle-1;else lo=middle+1;}
     return s;
 }
+#ifdef MAINLINE_SHELL
+static const char *mobile_files_label(const char *const labels[LANGUAGE_COUNT]){
+    return labels[desktop_mobile_session&&ui_language<LANGUAGE_COUNT?ui_language:0];
+}
+#endif
 #define T(s) tr(s)
 /* The sound's volume is 'Volume' in English (2026-11-29, a tester, #20); other languages keep their word for
    'Sound volume', as the catalog's own 'Volume' is a storage volume (uk Том, pl Wolumin). */
@@ -6700,8 +6705,18 @@ static void render_keyboard(App*a){
     const char*rows[4];keyboard_layout_rows(rows,a->kb_symbols,a->kb_uk,a->screen==TERMINAL);
     /* kb_offset: a page may place the keyboard lower (the browser, at the navigation row) or slide it in. */
     const int o=a->kb_offset;
+    const char *shift="Shift",*enter="Enter";
+#ifdef MAINLINE_SHELL
+    if(desktop_mobile_session&&(a->screen==FILE_EDIT||
+       (a->screen==FILE_PROMPT&&a->fs_prompt_kind==D_FILE_PATH))){
+        static const char *const shift_keys[LANGUAGE_COUNT]={"Shift","Регістр","Shift","Mayús","Maj","Shift"};
+        static const char *const enter_keys[LANGUAGE_COUNT]={"Enter","Ввід","Eingabe","Intro","Entrée","Enter"};
+        shift=mobile_files_label(shift_keys);
+        enter=mobile_files_label(enter_keys);
+    }
+#endif
     keyboard_row(a,rows[0],930+o,28,664);keyboard_row(a,rows[1],1010+o,28,664);keyboard_row(a,rows[2],1090+o,28,664);
-    button(a,(Rect){28,1170+o,74,70},a->kb_shift?"ABC":"Shift",A_KB_SHIFT,keyboard_enabled(a),a->kb_shift,0);
+    button(a,(Rect){28,1170+o,74,70},a->kb_shift?"ABC":shift,A_KB_SHIFT,keyboard_enabled(a),a->kb_shift,0);
     keyboard_row(a,rows[3],1170+o,108,474);
     /* Delete is wide, drawn as a key and repeats when held. A prompt has its own Next button below
      * the keyboard, so no key under Delete moves on to the next page (2026-11-08). */
@@ -6716,7 +6731,7 @@ static void render_keyboard(App*a){
     }else{
         button(a,(Rect){208,y,292,70},"Space",A_KB_SPACE,keyboard_enabled(a),false,0);
         keyboard_key(a,(Rect){506,y,72,70},'.');
-        button(a,(Rect){584,y,108,70},"Enter",A_KB_ENTER,keyboard_enabled(a),false,0);
+        button(a,(Rect){584,y,108,70},enter,A_KB_ENTER,keyboard_enabled(a),false,0);
     }
 }
 static void cursor_buttons(App*a,int y){
@@ -6736,11 +6751,14 @@ static void render_file_text(App*a,bool editing){
         cursor_buttons(a,856+dt);
 #ifdef MAINLINE_SHELL
         if(desktop_mode){
+            static const char *const copy_labels[LANGUAGE_COUNT]={"Copy text","Копіювати текст","Text kopieren",
+                "Copiar texto","Copier le texte","Kopiuj tekst"};
+            static const char *const save_labels[LANGUAGE_COUNT]={"Save","Зберегти","Speichern","Guardar","Enregistrer","Zapisz"};
             button(a,(Rect){28,934+dt,114,80},"Cancel",A_FS_CANCEL_EDIT,ui_free(a),false,0);
-            button(a,(Rect){152,934+dt,136,80},"Copy text",D_COPY_TEXT,a->fs_length>0,false,0);
+            button(a,(Rect){152,934+dt,136,80},mobile_files_label(copy_labels),D_COPY_TEXT,a->fs_length>0,false,0);
             button(a,(Rect){298,934+dt,110,80},"Paste",D_PASTE_TEXT,!a->fs_truncated,false,0);
             button(a,(Rect){418,934+dt,142,80},"Save as",A_FS_SAVE_AS,ui_free(a)&&!a->fs_truncated&&editor_writable(a),false,0);
-            button(a,(Rect){570,934+dt,122,80},"Save",A_FS_SAVE,ui_free(a)&&files_writable(a)&&!a->fs_truncated&&(a->fs_dirty||a->fs_new_file),true,0);
+            button(a,(Rect){570,934+dt,122,80},mobile_files_label(save_labels),A_FS_SAVE,ui_free(a)&&files_writable(a)&&!a->fs_truncated&&(a->fs_dirty||a->fs_new_file),true,0);
         }else
 #endif
         {
