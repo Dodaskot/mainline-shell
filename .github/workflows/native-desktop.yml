@@ -26,7 +26,10 @@ permissions:
 jobs:
   arch:
     runs-on: ubuntu-24.04
-    container: archlinux:base-devel
+    container:
+      image: archlinux:base-devel
+      # The rotated 4K Wayland output and its screenshots share /dev/shm.
+      options: --shm-size=512m
     timeout-minutes: 35
     defaults:
       run:
