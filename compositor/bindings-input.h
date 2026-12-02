@@ -91,6 +91,7 @@ static void binding_move(struct mainline_toplevel *window, const struct binding_
 	if (!workspace_window_visible(window) || window->fullscreen || window->maximized) {
 		return;
 	}
+	clear_parked_window(window);
 	if (action->op == BIND_CENTER) {
 		center_window(window);
 	} else {
@@ -118,6 +119,7 @@ static void binding_resize(struct mainline_toplevel *window, const struct bindin
 	if (!workspace_window_visible(window) || window->fullscreen || window->maximized) {
 		return;
 	}
+	clear_parked_window(window);
 	struct wlr_xdg_toplevel *toplevel = window->xdg_toplevel;
 	const struct wlr_box *geometry = &toplevel->base->geometry;
 	int width = toplevel->scheduled.width > 0 ? toplevel->scheduled.width : geometry->width;

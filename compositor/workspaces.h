@@ -147,6 +147,7 @@ static bool workspace_move_window(struct mainline_toplevel *window, uint32_t num
 		return true;
 	}
 	struct mainline_output *output = window->output;
+	clear_parked_window(window);
 	window->workspace = number - 1;
 	workspace_place_window(window);
 	arrange_layers(output);

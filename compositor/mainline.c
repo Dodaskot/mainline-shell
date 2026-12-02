@@ -179,6 +179,7 @@ struct mainline_toplevel {
 	uint32_t workspace;
 	uint32_t id;
 	struct wlr_box restored;
+	struct parked_window *parked;
 	bool maximized, fullscreen, minimized;
 	struct wlr_foreign_toplevel_handle_v1 *foreign;
 	struct wl_listener foreign_activate, foreign_minimize, foreign_maximize, foreign_fullscreen, foreign_close;
@@ -238,8 +239,10 @@ static void workspace_finish_output(struct mainline_output *output);
 static void workspace_place_window(struct mainline_toplevel *window);
 static void workspace_reveal(struct mainline_toplevel *window);
 static void workspace_focus_output(struct mainline_output *output);
+static void workspace_set_active(struct mainline_output *output, uint32_t index);
 static bool workspace_select(struct mainline_output *output, uint32_t number);
 static bool workspace_move_window(struct mainline_toplevel *window, uint32_t number);
+static void clear_parked_window(struct mainline_toplevel *window);
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output);
 static struct mainline_output *find_output(struct mainline_server *server, struct wlr_output *handle);
 static void focus_layer(struct mainline_layer *layer);
@@ -811,6 +814,7 @@ static void reset_cursor_mode(struct mainline_server *server) {
 static void process_cursor_move(struct mainline_server *server) {
 
 	struct mainline_toplevel *toplevel = server->grabbed_toplevel;
+	clear_parked_window(toplevel);
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
 		server->cursor->x - server->grab_x,
 		server->cursor->y - server->grab_y);
@@ -819,6 +823,7 @@ static void process_cursor_move(struct mainline_server *server) {
 static void process_cursor_resize(struct mainline_server *server) {
 
 	struct mainline_toplevel *toplevel = server->grabbed_toplevel;
+	clear_parked_window(toplevel);
 	double border_x = server->cursor->x - server->grab_x;
 	double border_y = server->cursor->y - server->grab_y;
 	int new_left = server->grab_geobox.x;
@@ -1042,7 +1047,7 @@ static void relocate_box(struct wlr_box *window, const struct wlr_box *previous,
 	window->y = area->y + (y < 0 ? 0 : y > max_y ? max_y : y);
 }
 
-static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output) {
+static void attach_output(struct mainline_toplevel *toplevel, struct mainline_output *output) {
 	if (toplevel->output == output) {
 		return;
 	}
@@ -1059,6 +1064,13 @@ static void assign_output(struct mainline_toplevel *toplevel, struct mainline_ou
 		wlr_foreign_toplevel_handle_v1_output_enter(toplevel->foreign, output->wlr_output);
 	}
 	desktop_changed(toplevel->server);
+}
+
+static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output) {
+	if (toplevel->output != output) {
+		clear_parked_window(toplevel);
+	}
+	attach_output(toplevel, output);
 }
 
 static void update_window_layout(struct mainline_toplevel *toplevel) {
@@ -1152,6 +1164,8 @@ static void arrange_all(struct mainline_server *server) {
 		arrange_layers(output);
 	}
 }
+
+#include "output-recovery.h"
 
 static void focus_layer(struct mainline_layer *layer) {
 	if (!layer || layer->server->locked) {
@@ -1285,6 +1299,9 @@ static void publish_layout(void *data) {
 	struct mainline_server *server = data;
 	server->layout_update = NULL;
 	arrange_all(server);
+	if (restore_parked_windows(server)) {
+		arrange_all(server);
+	}
 	struct wlr_output_configuration_v1 *config = wlr_output_configuration_v1_create();
 	if (!config) {
 		return;
@@ -1342,8 +1359,7 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 			struct mainline_output *fallback = preferred_output(server);
 			wl_list_for_each(window, &server->toplevels, link) {
 				if (!window->output || !window->output->wlr_output->enabled) {
-					assign_output(window, fallback);
-					center_window(window);
+					evacuate_window(window, fallback);
 				}
 			}
 			server->active_output = fallback;
@@ -1386,6 +1402,22 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
 	struct mainline_server *server = output->server;
+	struct mainline_output *fallback = NULL, *candidate;
+	wl_list_for_each(candidate, &server->outputs, link) {
+		if (candidate != output && candidate->wlr_output->enabled &&
+				(!fallback || candidate == server->active_output)) {
+			fallback = candidate;
+		}
+	}
+	if (server->active_output == output) {
+		server->active_output = fallback;
+	}
+	struct mainline_toplevel *window;
+	wl_list_for_each(window, &server->toplevels, link) {
+		if (window->output == output) {
+			evacuate_window(window, fallback);
+		}
+	}
 	struct mainline_layer *layer, *next;
 	wl_list_for_each_safe(layer, next, &output->server->layers, link) {
 		if (layer->surface->output == output->wlr_output) {
@@ -1400,21 +1432,6 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&output->link);
 	if (output->lock_background) {
 		wlr_scene_node_destroy(&output->lock_background->node);
-	}
-	struct mainline_output *fallback = NULL;
-	if (!wl_list_empty(&output->server->outputs)) {
-		fallback = wl_container_of(output->server->outputs.next, fallback, link);
-	}
-	struct mainline_toplevel *window;
-	if (server->active_output == output) {
-		server->active_output = fallback;
-	}
-	wl_list_for_each(window, &output->server->toplevels, link) {
-		if (window->output == output) {
-			assign_output(window, fallback);
-			center_window(window);
-			update_window_layout(window);
-		}
 	}
 	workspace_finish_output(output);
 	free(output);
@@ -1724,6 +1741,7 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->set_title.link);
 	wl_list_remove(&toplevel->set_app_id.link);
 
+	clear_parked_window(toplevel);
 	free(toplevel);
 }
 

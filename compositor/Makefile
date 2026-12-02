@@ -13,7 +13,7 @@ COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-wind
 all: mainline-compositor mainline-desktop-control
 
 mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
-		workspaces.h window-transitions.h window-light.h $(COMPOSITOR_PROTOCOLS) \
+		workspaces.h output-recovery.h window-transitions.h window-light.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
 		.protocols/wlr-layer-shell-unstable-v1-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c $(COMPOSITOR_PROTOCOLS) $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)
