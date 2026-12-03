@@ -112,12 +112,12 @@ def exercise(stage, artifacts, selected, gpu=False):
 
         def boxes():
             frame = page()
-            return [(item.get_name(), item.get_extents(Atspi.CoordType.WINDOW), item.get_state_set()) for
+            return [(item.get_name(), item.get_extents(Atspi.CoordType.WINDOW)) for
                     item in children(frame) if item] if frame else []
 
         def box(name):
             try:
-                return min((rect for label, rect, _ in boxes() if label == name and rect.width > 0),
+                return min((rect for label, rect in boxes() if label == name and rect.width > 0),
                            key=lambda rect: rect.x, default=None)
             except GLib.Error:
                 return None
@@ -125,16 +125,20 @@ def exercise(stage, artifacts, selected, gpu=False):
         def rows():
             try:
                 return sorted((int(match[1]), rect.y, rect.height, rect.width) for
-                              name, rect, _ in boxes() if (match := ROW.fullmatch(name)) and rect.width > 0)
+                              name, rect in boxes() if (match := ROW.fullmatch(name)) and rect.width > 0)
             except GLib.Error:
                 return []
 
         def focused_row():
             try:
-                return next((int(match[1]) for name, _, states in boxes()
-                             if states.contains(Atspi.StateType.FOCUSED) and (match := ROW.fullmatch(name))), None)
+                frame = page()
+                if frame:
+                    for item in children(frame):
+                        if item and (match := ROW.fullmatch(item.get_name())):
+                            if item.get_state_set().contains(Atspi.StateType.FOCUSED):
+                                return int(match[1])
             except GLib.Error:
-                return None
+                pass
 
         def key(code):
             for value in (1, 0):
@@ -194,7 +198,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                     grab(label + "-directory-failed", size)
                     frame = page()
                     print(label, frame.get_description() if frame else None,
-                          [name for name, _, _ in boxes()][:18], flush=True)
+                          [name for name, _ in boxes()][:18], flush=True)
                     raise
                 original_rows = rows()
                 original_caption = box("Maximize").y
