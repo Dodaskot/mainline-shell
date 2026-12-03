@@ -64,9 +64,9 @@ def exercise(stage, out, ukrainian):
                             and "desktop_chrome" in child.get_name()), None)
         return find(application, condition)
 
-    def named(name, focused=False):
+    def named(name, state=None):
         return chrome_item(lambda node: node.get_name() == name and
-                           (not focused or node.get_state_set().contains(Atspi.StateType.FOCUSED)))
+                           (state is None or node.get_state_set().contains(state)))
 
     with tempfile.TemporaryDirectory(prefix="launcher-window-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
@@ -95,8 +95,16 @@ def exercise(stage, out, ukrainian):
         run("wlr-randr", "--output", OUTPUTS[0], "--custom-mode", "1280x720@60Hz", "--pos", "0,0",
             "--output", OUTPUTS[1], "--custom-mode", "1280x720@60Hz", "--pos", "1280,0")
         chrome_log = out / "chrome.log"
-        chrome = stack.enter_context(process([lib / "native-session-start"],
-                                             dict(env, WAYLAND_DEBUG="client"), chrome_log))
+        # A stale built-in result should leave evidence without opening another app.
+        attempted_app = runtime / "unexpected-app"
+        fixture_bin = runtime / "bin"
+        fixture_bin.mkdir()
+        launcher = fixture_bin / "mainline-shell"
+        launcher.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$MAINLINE_QA_UNEXPECTED_APP"\n')
+        launcher.chmod(0o700)
+        chrome_env = dict(env, WAYLAND_DEBUG="client", PATH=f"{fixture_bin}:{env['PATH']}",
+                          MAINLINE_QA_UNEXPECTED_APP=str(attempted_app))
+        chrome = stack.enter_context(process([lib / "native-session-start"], chrome_env, chrome_log))
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
@@ -143,30 +151,36 @@ def exercise(stage, out, ukrainian):
             capture(invoking, "failed-invoking-output")
             capture(adjacent, "failed-adjacent-output")
 
-        def open_actions(capture_search=False):
+        def open_actions(*, immediate=False):
             key(57, 64)  # Super+Space
             search = wait_for(lambda: chrome_item(lambda node: node.get_state_set().contains(Atspi.StateType.FOCUSED)
                                                   and node.get_editable_text_iface() is not None), "launcher search", chrome)
             assert search.get_editable_text_iface().set_text_contents(query)
-            result = wait_for(lambda: named(result_name), "named focused-window search result", chrome).get_name()
-            assert not named(result_name.replace(TITLES[0], TITLES[1]))
-            if capture_search:
+            if not immediate:
+                wait_for(lambda: named(result_name, Atspi.StateType.SELECTED), "current query result selected", chrome)
+                assert not named(result_name.replace(TITLES[0], TITLES[1]))
                 capture(invoking, "search-result")
+            # The fast path sends Enter before another accessibility call or a capture.
             key(28)  # Enter activates the selected command.
+
+            def window_menu():
+                if attempted_app.exists() and (command := attempted_app.read_text().strip()):
+                    raise RuntimeError(f"Launcher started an unexpected built-in app: {command}")
+                return named(minimize)
+
             try:
-                wait_for(lambda: named(minimize), "visible named window action", chrome)
+                wait_for(window_menu, "visible named window action", chrome)
             except RuntimeError:
                 action_failure_evidence()
                 raise
-            return result
 
         time.sleep(.45)
         mode = 1 if ukrainian else 2
         assert any(line.rstrip().endswith(f".configure({mode})") and "zxdg_toplevel_decoration_v1#" in line
                    for line in local_trace.read_text().splitlines())
         adjacent_before = capture(adjacent, "adjacent-before")
-        result = open_actions(capture_search=True)
-        reported_focus = named(minimize, focused=True) is not None
+        open_actions()
+        reported_focus = named(minimize, Atspi.StateType.FOCUSED) is not None
         capture(invoking, "window-actions")
         adjacent_after = capture(adjacent, "adjacent-after")
         assert ImageChops.difference(adjacent_before, adjacent_after).getbbox() is None
@@ -181,7 +195,7 @@ def exercise(stage, out, ukrainian):
         assert not window(TITLES[1])["maximized"]
         run(lib / "mainline-desktop-control", "window", str(local["id"]), "maximize")
         wait_for(lambda: not window(TITLES[0])["maximized"], "original client restored", compositor)
-        open_actions()
+        open_actions(immediate=True)
         key(1)
         wait_for(lambda: not named(minimize), "menu dismissed", chrome)
         key(30)  # 'a' must reach the original focused terminal.
@@ -189,10 +203,11 @@ def exercise(stage, out, ukrainian):
         assert markers[1].read_bytes() == b""
         final = window(TITLES[0])
         assert final["id"] == local["id"] and final["focused"] and final["output"] == invoking
-        report = {"query": query, "result": result, "client_decoration": decoration,
+        report = {"query": query, "result": result_name, "client_decoration": decoration,
                   "invoking_output": invoking, "adjacent_output": adjacent, "window_id": final["id"],
                   "initial_action": minimize, "atspi_reported_initial_focus": reported_focus,
                   "keyboard_maximized_local_window": True, "original_terminal_input": "a",
+                  "immediate_enter_opened_window_actions": True,
                   "adjacent_pixels_equal": True}
         (out / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         print(json.dumps(report, ensure_ascii=False))

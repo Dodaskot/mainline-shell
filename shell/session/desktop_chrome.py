@@ -1533,6 +1533,7 @@ class Output:
         scrolled.add(results)
         self.popup_body.pack_start(scrolled, True, True, 0)
         shell_actions = ("panel-editor", "bindings", "window-actions")
+        shown_query = None
 
         def focused_window(windows):
             return next((window for window in windows if window.focused and window.output == self.name
@@ -1558,8 +1559,13 @@ class Output:
                     self.desktop.launch(self, item.app_key)
 
         def search_apps(_widget, windows=None):
+            nonlocal shown_query
+            query = search.get_text()
+            if query == shown_query and windows is None:
+                return
+            shown_query = query
             replace_contents(results)
-            terms = search_text(search.get_text()).split()
+            terms = search_text(query).split()
             window = focused_window(self.desktop.windows if windows is None else windows) if self.desktop.direct else None
             extras = [*BUILTINS, *shell_actions]
             matches = []
@@ -1601,12 +1607,16 @@ class Output:
             results.select_row(results.get_row_at_index(0))
 
         def search_activation(_entry):
+            # Gtk.SearchEntry debounces search-changed, so Enter can arrive first.
+            search_apps(search)
             launch(results.get_selected_row())
 
         def move_focus(_entry, event):
-            if event.keyval == Gdk.KEY_Down and results.get_selected_row():
-                results.get_selected_row().grab_focus()
-                return True
+            if event.keyval == Gdk.KEY_Down:
+                search_apps(search)
+                if selected := results.get_selected_row():
+                    selected.grab_focus()
+                    return True
             return False
 
         search.connect("search-changed", search_apps)
