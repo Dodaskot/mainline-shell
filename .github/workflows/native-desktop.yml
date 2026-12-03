@@ -83,6 +83,8 @@ jobs:
           archive_tests="$out/archive-tests"
           mkdir -p "$archive_tests"
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_monitor_geometry_recovery.py" \
+            --stage "$stage" --artifacts "$out/monitor-geometry-recovery"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_popup_output_loss.py" \
             --stage "$stage" --artifacts "$out/popup-output-loss"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_notifications_live.py" \
@@ -163,6 +165,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/signed-repository-test.json
             ${{ steps.verify.outputs.artifacts_dir }}/hotplug/
             ${{ steps.verify.outputs.artifacts_dir }}/panel-display-hotplug/
+            ${{ steps.verify.outputs.artifacts_dir }}/monitor-geometry-recovery/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/popup-output-loss/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/dock/
             ${{ steps.verify.outputs.artifacts_dir }}/dock-keyboard/**/*
