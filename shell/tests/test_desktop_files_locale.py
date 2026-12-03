@@ -413,16 +413,27 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                 assert rows[locale.sort_title].do_action(0)
                 menu = wait_for(sort_menu, "reopened sort menu", client)
         if mobile and language == "de":
-            folder_label = next(name for name in nodes() if name in ("Folder actions", "Ordneraktionen"))
-            tap(pointer, nodes()[folder_label], 540, 1204)
+            folder_label = next(name for name in rows if name in ("Folder actions", "Ordneraktionen"))
+            tap(pointer, rows[folder_label], 540, 1204)
             folder = wait_for(lambda: matching("Neue Textdatei", "Alle auswählen", "Aktualisieren", "Schließen"),
                               "folder actions", client)
             assert {box(folder[name])[3] for name in ("Neue Textdatei", "Alle auswählen", "Aktualisieren")} == {48}
             capture("folder-actions.png")
             tap(pointer, folder["Schließen"], 540, 1204)
-            context_name = next(name for name in nodes() if name.endswith(NAMES[0]) and name != NAMES[0])
-            assert box(nodes()[context_name])[2:] == (48, 48)
-            tap(pointer, nodes()[context_name], 540, 1204)
+
+            def file_context_action():
+                # The pointer release and the return to Files are separate
+                # events. Locate the row action in the restored Files view.
+                found = matching(*NAMES, locale.sort_title)
+                if found:
+                    return next(((name, node) for name, node in found.items()
+                                 if name.endswith(NAMES[0]) and name != NAMES[0]
+                                 and node.get_role() == Atspi.Role.PUSH_BUTTON), None)
+                return None
+
+            context_name, context_button = wait_for(file_context_action, "file actions after closing folder actions", client)
+            assert box(context_button)[2:] == (48, 48)
+            tap(pointer, context_button, 540, 1204)
             context = wait_for(lambda: matching("Auswählen", "Schließen"), "file context actions", client)
             copy_name = next(name for name in context if name in ("Copy", "Kopieren"))
             assert {box(context[name])[3] for name in ("Auswählen", copy_name)} == {48}
