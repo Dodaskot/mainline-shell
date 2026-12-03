@@ -76,6 +76,23 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot):
     return {"controls": controls, "notifications_controls": notices_controls}
 
 
+def initial_mobile_output(compositor, control, env, result):
+    # Check the first advertised output with no session command. A separate
+    # startup client cannot set the scale before this query or after a replug.
+    command = [compositor, "--headless-test"]
+    with process(command, dict(env, MAINLINE_SHELL_SESSION_PROFILE="mobile", WLR_HEADLESS_OUTPUTS="1"),
+                 result / "initial-mobile-output.log") as session:
+        runtime = Path(env["XDG_RUNTIME_DIR"])
+        display = wait_for(lambda: next((path for path in runtime.glob("wayland-*")
+                                         if path.is_socket()), None), "initial mobile output socket", session)
+        query_env = dict(env, WAYLAND_DISPLAY=display.name)
+        state = json.loads(subprocess.check_output([control, "state"], env=query_env, timeout=3))
+        head, = state["outputs"]
+        assert head["scale"] == 2, head
+        assert head["rect"]["width"] == 640 and head["rect"]["height"] == 360, head
+        return head
+
+
 def exercise(stage, control, result):
     with tempfile.TemporaryDirectory(prefix="ml-mobile-test.", dir="/tmp") as directory, ExitStack() as stack:
         work = Path(directory)
@@ -101,6 +118,7 @@ def exercise(stage, control, result):
             (sensor / key).write_text(value + "\n")
         axis = sensor / "in_accel_x_raw"
         env["MAINLINE_SHELL_IIO_ROOT"] = str(sensor.parent)
+        initial = initial_mobile_output(stage / "lib/mainline-shell/mainline-compositor", control, env, result)
 
         log = result / "session.log"
         session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"], env, log))
@@ -274,6 +292,7 @@ def exercise(stage, control, result):
         assert not display.parent.exists(), "nested mobile runtime remained after logout"
         return {"geometry": [width, height], "scale": head["scale"], "output": head["name"],
                 "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
+                "initial_output_before_session_start": initial,
                 "landscape_panel": landscape_panel,
                 "pages": [name for _, name, _ in pages], "external_swipe": True, "external_osk": data.decode(),
                 "fullscreen_and_window_id_preserved": True, "keyboard_layout_persisted": True, "alternate_visible_and_typed": alternate_key.decode(),
