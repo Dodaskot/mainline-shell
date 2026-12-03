@@ -16,6 +16,7 @@ enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_PREVIOUS,D_NEXT,D_BROWSER,
 #define APP_GRID_COLS 3
 #define APP_GRID_STEP 174
 #define APP_VISIBLE 32
+#define APP_ID_LEN 512
 
 static const struct { const char *label; int icon, action; } home_apps[] = {
     {"Files", A_FILES, D_OPEN_FILES},
@@ -25,7 +26,7 @@ static const struct { const char *label; int icon, action; } home_apps[] = {
 };
 #define HOME_PIN_COUNT (sizeof(home_apps)/sizeof(*home_apps))
 typedef struct {
-    char id[512],name[192],description[256];
+    char id[APP_ID_LEN],name[192],description[256];
     bool has_icon;
     uint8_t icon[DESKTOP_ICON_PX * DESKTOP_ICON_PX * 4];
 } DesktopApp;
@@ -39,6 +40,8 @@ static struct {
     DesktopApp *visible_apps[APP_VISIBLE];
     int total,matched,view,page,task_count,favorites_y;
     char query[192];
+    char focused_app[APP_ID_LEN];
+    int focused_builtin;
     bool search_keyboard,catalog_pending,catalog_failed,edit_pins;
     unsigned pins[HOME_PIN_COUNT], selected_pin;
     uint64_t catalog_due;
@@ -171,12 +174,18 @@ static bool desktop_has_batch(int page) {
     return batch->loaded && batch->number==page;
 }
 
+static void desktop_apps_clear_focus(void) {
+    desktop_state.focused_app[0] = 0;
+    desktop_state.focused_builtin = 0;
+}
+
 static void desktop_request_catalog(App *a,unsigned delay_ms){
     desktop_state.catalog_pending=true;
     desktop_state.catalog_failed=false;
     desktop_state.catalog_due=milliseconds()+delay_ms;
     desktop_state.matched=0;
     a->app_list_scroll=0;
+    desktop_apps_clear_focus();
     for (unsigned i=0;i<sizeof(desktop_state.catalog)/sizeof(*desktop_state.catalog);++i)
         desktop_state.catalog[i].loaded=false;
     memset(desktop_state.visible_apps,0,sizeof(desktop_state.visible_apps));
@@ -384,6 +393,45 @@ static void desktop_tile(App*a,Rect box,const char*title,const char*note,int gly
 static bool desktop_apps_visible(const App *a){
     return desktop_mode&&a->screen==HOME&&desktop_state.view==1&&!a->qs.visible;
 }
+
+static bool desktop_apps_has_focus(void) {
+    return desktop_state.focused_app[0] || desktop_state.focused_builtin;
+}
+
+static bool desktop_apps_matches_focus(int action) {
+    if (action >= D_APP && action < D_APP + APP_VISIBLE) {
+        const DesktopApp *entry = desktop_state.visible_apps[action - D_APP];
+        return entry && !strcmp(entry->id, desktop_state.focused_app);
+    }
+    return action && action == desktop_state.focused_builtin;
+}
+
+static void desktop_apps_remember_focus(const App *a, int index) {
+    if (!desktop_mobile_session || !desktop_apps_visible(a)) return;
+    desktop_apps_clear_focus();
+    if (index < 0 || index >= a->button_count) return;
+    int action = a->buttons[index].action;
+    if (action >= D_APP && action < D_APP + APP_VISIBLE) {
+        const DesktopApp *entry = desktop_state.visible_apps[action - D_APP];
+        if (entry) copy(desktop_state.focused_app, sizeof(desktop_state.focused_app), entry->id);
+    } else if (action >= D_BUILTIN && action < D_BUILTIN + (int)HOME_PIN_COUNT) {
+        desktop_state.focused_builtin = action;
+    }
+}
+
+static void desktop_apps_restore_focus(App *a) {
+    if (!desktop_apps_has_focus()) return;
+    /* A tile's action identifies a slot in this frame, so resolve the saved
+     * application against the buttons after rebuilding the visible grid. */
+    a->focus = -1;
+    for (int i = 0; i < a->button_count; ++i) {
+        if (a->buttons[i].enabled && desktop_apps_matches_focus(a->buttons[i].action)) {
+            a->focus = i;
+            break;
+        }
+    }
+}
+
 static void desktop_search_append(App *a,uint32_t cp){
     char encoded[5];
     size_t length=strlen(desktop_state.query),size=utf8_encode(cp,encoded);
@@ -441,6 +489,7 @@ static void desktop_app_list(App *a){
         centered(a,(Rect){28,428,664,84},1,MUTED,pending?"Loading applications...":"No matching applications");
     }
     if(keyboard)render_keyboard(a);
+    desktop_apps_restore_focus(a);
 }
 static void desktop_continue_row(App *a, int y, const char *title, const char *note, int glyph, int action) {
     Rect box = {28,y,664,98};
@@ -698,6 +747,10 @@ static bool desktop_action(App*a,int id){
         if(id==D_CLEAR_SEARCH){desktop_state.query[0]=0;desktop_request_catalog(a,0);return true;}
         if(id==D_REFRESH){desktop_request_catalog(a,0);return true;}
         if(id>=D_BUILTIN && id<D_BUILTIN+(int)HOME_PIN_COUNT){
+            if (desktop_apps_has_focus() && !desktop_apps_matches_focus(id)) {
+                desktop_apps_clear_focus();
+                a->focus = -1;
+            }
             tap_action(a,home_apps[id-D_BUILTIN].action);
             return true;
         }
@@ -721,7 +774,13 @@ static bool desktop_action(App*a,int id){
     if(id==D_PREVIOUS||id==D_NEXT){desktop_state.page+=id==D_NEXT?1:-1;if(desktop_state.page<0)desktop_state.page=0;cancel_pointer(a);a->dirty=true;return true;}
     if(id>=D_APP&&id<D_APP+APP_VISIBLE){
         DesktopApp *entry=desktop_state.visible_apps[id-D_APP];
-        if(desktop_apps_visible(a)&&entry)(void)desktop_spawn(a,"launch",entry->id,NULL,NULL);
+        if(desktop_apps_visible(a)&&entry){
+            if (desktop_apps_has_focus() && !desktop_apps_matches_focus(id)) {
+                desktop_apps_clear_focus();
+                a->focus = -1;
+            }
+            (void)desktop_spawn(a,"launch",entry->id,NULL,NULL);
+        }
         return true;
     }
     if(id>=D_ACTIVATE&&id<D_ACTIVATE+DESKTOP_PAGE){if(!wayland_window_activate_id(desktop_state.task_ids[id-D_ACTIVATE]))toast(a,"This window is no longer available");return true;}

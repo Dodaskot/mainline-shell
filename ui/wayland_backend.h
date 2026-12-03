@@ -785,6 +785,11 @@ static uint32_t shell_wl_command_key(xkb_keysym_t symbol){
     return KEY_RESERVED;
 }
 
+static void shell_wl_key_press(App *a, uint32_t key) {
+    key_event(a, key, 1);
+    if (key == KEY_UP || key == KEY_DOWN) desktop_apps_remember_focus(a, a->focus);
+}
+
 static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();a->last_activity=a->now;
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
@@ -813,6 +818,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
                     f=(f+step+a->button_count)%a->button_count;
                     if(a->buttons[f].enabled){a->focus=f;a->dirty=true;break;}
                 }
+                desktop_apps_remember_focus(a, a->focus);
             }
             return;
         }
@@ -831,6 +837,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         if(a->focus>=0&&a->focus<a->button_count&&(key==KEY_ENTER||key==KEY_KPENTER||key==KEY_SPACE)){
             Button *button=&a->buttons[a->focus];
             if(button->enabled){
+                if (pressed) desktop_apps_remember_focus(a, a->focus);
                 Rect r=button->r;
                 pointer(a,pressed,r.x+r.w/2,r.y+r.h/2,a->now);
             }
@@ -840,11 +847,12 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     if(desktop_apps_visible(a)){
         if(key==KEY_BACKSPACE){if(pressed)action(a,A_KB_BACKSPACE);return;}
         if((key==KEY_ENTER||key==KEY_KPENTER)&&desktop_state.query[0]&&a->focus<0){
-            if(pressed&&!desktop_state.pid&&!desktop_state.catalog_pending){
+            if(pressed&&!desktop_apps_has_focus()&&!desktop_state.pid&&!desktop_state.catalog_pending){
                 for(int i=0;i<a->button_count;++i){
                     int id=a->buttons[i].action;
                     if((id>=D_APP&&id<D_APP+APP_VISIBLE)||
                             (id>=D_BUILTIN&&id<D_BUILTIN+(int)HOME_PIN_COUNT)){
+                        desktop_apps_remember_focus(a, i);
                         action(a,id);
                         break;
                     }
@@ -856,7 +864,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     if(!pressed){if(!hw_modifier(key))key_event(a,key,0);return;}
     if(hw_modifier(key)||key==KEY_CAPSLOCK)return;
     if(key==KEY_F12){tap_action(a,A_NAV_HOME);return;}
-    if(!w->keys){key_event(a,key,1);return;}
+    if(!w->keys){shell_wl_key_press(a,key);return;}
     bool ctrl=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_CTRL,XKB_STATE_MODS_EFFECTIVE)>0;
     bool alt=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_ALT,XKB_STATE_MODS_EFFECTIVE)>0;
     if(ctrl&&!alt&&(a->screen==FILE_EDIT||a->screen==FILE_TEXT)&&(key==KEY_C||key==KEY_V)){
@@ -912,7 +920,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     if(!ctrl&&!alt&&cp>=32&&a->screen==WEB_BROWSER&&web_page_shown(a)){
         char message[6]="T";message[1+utf8_encode(cp,message+1)]=0;web_send(a,message);return;
     }
-    if(key&&(cp<32||ctrl||alt))key_event(a,key,1);
+    if(key&&(cp<32||ctrl||alt))shell_wl_key_press(a,key);
 }
 static void shell_wl_keymap(void*data,struct wl_keyboard*k,uint32_t format,int32_t fd,uint32_t size){
     (void)data;(void)k;ShellWayland*w=&shell_wl;

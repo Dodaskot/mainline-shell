@@ -893,6 +893,7 @@ static Rect tools_viewport(const App*a){
 #define HOME_TOP 206
 #ifdef MAINLINE_SHELL
 static bool desktop_apps_visible(const App *a);
+static void desktop_apps_clear_focus(void);
 static Rect desktop_apps_viewport(const App *a);
 #endif
 static Rect home_viewport(const App*a){
@@ -946,7 +947,10 @@ static void tools_scroll_to(App*a,int64_t value){a->tools_scroll=(int64_t)scroll
 static void home_scroll_to(App*a,int64_t value){
     int64_t offset=(int64_t)scroll_clamp((double)value,(double)home_max_scroll(a));
 #ifdef MAINLINE_SHELL
-    if (desktop_mode && desktop_apps_visible(a)) a->app_list_scroll=offset;
+    if (desktop_mode && desktop_apps_visible(a)) {
+        if (offset != a->app_list_scroll) desktop_apps_clear_focus();
+        a->app_list_scroll=offset;
+    }
     else
 #endif
     a->home_scroll=offset;
