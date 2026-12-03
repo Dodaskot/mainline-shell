@@ -7,10 +7,12 @@ enum {
     MOBILE_HOME_STATUS_HEIGHT = 42, MOBILE_APPS_TOP = 158, MOBILE_OVERVIEW_TOP = 126,
     MOBILE_KEY_ROW = 36, MOBILE_KEY_GAP = 4,
     MOBILE_HOME_TITLE_FONT = 1, MOBILE_HOME_CLOCK_FONT = 2,
-    MOBILE_TABLET_WIDTH = 720,
+    MOBILE_TABLET_WIDTH = 720, MOBILE_APPS_SIDE_KEYBOARD = 314,
+    MOBILE_APPS_MIN_KEY_ROW = 24, MOBILE_APPS_COMPACT_GAP = 4,
 };
 
 typedef struct {int columns,width,height,left,step;} MobileHomeGrid;
+typedef struct {Rect view,keyboard;int search_y,key_height;bool compact,status;} MobileAppsLayout;
 
 static bool mobile_home_fixed(const App *a){
     return desktop_mobile_session&&desktop_mode&&a->screen==HOME&&desktop_state.view<=2&&
@@ -36,21 +38,58 @@ static int mobile_home_nav_top(const App *a){
     return mobile_home_height()-MOBILE_BAR_LP-(a->nav_mode==NAV_GESTURES?MOBILE_HOME_GESTURE:4);
 }
 
-static int mobile_home_keyboard_top(const App *a){
-    return mobile_home_nav_top(a)-4*(MOBILE_KEY_ROW+MOBILE_KEY_GAP)-MOBILE_CONTROL_LP-8;
+static int mobile_apps_keyboard_height(int key_height){
+    return 4*(key_height+MOBILE_KEY_GAP)+MOBILE_CONTROL_LP+8;
 }
 
-static bool mobile_home_keyboard_side(const App *a){
-    return desktop_state.view==1&&desktop_state.search_keyboard&&mobile_home_width()>=640&&mobile_home_nav_top(a)<430;
+static MobileAppsLayout mobile_apps_layout(const App *a){
+    int width=mobile_home_width(),bottom=mobile_home_nav_top(a),key_height=MOBILE_KEY_ROW;
+    MobileAppsLayout layout={.view={0,MOBILE_APPS_TOP,width,MAX(0,bottom-MOBILE_APPS_TOP-MOBILE_GRID_GAP_LP)},
+                             .search_y=MOBILE_HOME_STATUS_HEIGHT+42,.key_height=key_height,.status=true};
+    if(!desktop_state.search_keyboard)return layout;
+
+    int keyboard_width=width-16,top=bottom-mobile_apps_keyboard_height(key_height);
+    const int side_reservation=MOBILE_APPS_SIDE_KEYBOARD+8;
+    bool short_stack=top-MOBILE_APPS_TOP-MOBILE_GRID_GAP_LP<mobile_home_grid(width).height;
+    if(short_stack&&width-side_reservation>=2*MOBILE_PAGE_MARGIN_LP+MOBILE_CARD_MIN_WIDTH_LP){
+        layout.view.w=width-side_reservation;
+        keyboard_width=MOBILE_APPS_SIDE_KEYBOARD;
+        if(layout.view.h<mobile_home_grid(layout.view.w).height){
+            layout.compact=true;
+            layout.search_y=MOBILE_HOME_STATUS_HEIGHT;
+            layout.view.y=layout.search_y+MOBILE_CONTROL_LP+MOBILE_APPS_COMPACT_GAP;
+            layout.view.h=bottom-layout.view.y-MOBILE_APPS_COMPACT_GAP;
+        }
+    }else if(short_stack){
+        const int room_for_search_and_result=2*(MOBILE_CONTROL_LP+MOBILE_APPS_COMPACT_GAP);
+        layout.compact=true;
+        layout.status=bottom-mobile_apps_keyboard_height(MOBILE_APPS_MIN_KEY_ROW)>=
+                      MOBILE_HOME_STATUS_HEIGHT+room_for_search_and_result;
+        layout.search_y=layout.status?MOBILE_HOME_STATUS_HEIGHT:MOBILE_APPS_COMPACT_GAP;
+        layout.view.y=layout.search_y+MOBILE_CONTROL_LP+MOBILE_APPS_COMPACT_GAP;
+        int room=bottom-layout.search_y-room_for_search_and_result-MOBILE_CONTROL_LP-8;
+        key_height=CLAMP(room/4-MOBILE_KEY_GAP,MOBILE_APPS_MIN_KEY_ROW,MOBILE_KEY_ROW);
+        top=bottom-mobile_apps_keyboard_height(key_height);
+        int view_height=top-layout.view.y-MOBILE_APPS_COMPACT_GAP;
+        /* At the minimum height keep the entry and Enter visible, and reveal
+           results when Enter dismisses the keyboard. */
+        layout.view.h=view_height>=MOBILE_CONTROL_LP?view_height:0;
+    }else layout.view.h=MAX(0,top-MOBILE_APPS_TOP-MOBILE_GRID_GAP_LP);
+    layout.keyboard=(Rect){width-keyboard_width-8,top,keyboard_width,bottom-top-4};
+    layout.key_height=key_height;
+    return layout;
+}
+
+static MobileHomeGrid mobile_apps_grid(MobileAppsLayout layout){
+    if(!layout.compact)return mobile_home_grid(layout.view.w);
+    return (MobileHomeGrid){1,layout.view.w-2*MOBILE_PAGE_MARGIN_LP,MOBILE_CONTROL_LP,MOBILE_PAGE_MARGIN_LP,
+                           MOBILE_CONTROL_LP+MOBILE_APPS_COMPACT_GAP};
 }
 
 static Rect mobile_home_viewport(const App *a){
-    int top=desktop_state.view==2?MOBILE_OVERVIEW_TOP:
-            desktop_state.view==1?MOBILE_APPS_TOP:MOBILE_HOME_STATUS_HEIGHT;
-    bool side=mobile_home_keyboard_side(a),keyboard=desktop_state.view==1&&desktop_state.search_keyboard;
-    int bottom=keyboard&&!side?mobile_home_keyboard_top(a):mobile_home_nav_top(a);
-    int width=side?mobile_home_width()-322:mobile_home_width();
-    return (Rect){0,top,width,MAX(0,bottom-top-MOBILE_GRID_GAP_LP)};
+    if(desktop_state.view==1)return mobile_apps_layout(a).view;
+    int top=desktop_state.view==2?MOBILE_OVERVIEW_TOP:MOBILE_HOME_STATUS_HEIGHT;
+    return (Rect){0,top,mobile_home_width(),MAX(0,mobile_home_nav_top(a)-top-MOBILE_GRID_GAP_LP)};
 }
 
 static void mobile_home_label(App *a,Rect r,int font,int lines,uint32_t color,const char *label,bool center){
@@ -150,9 +189,12 @@ static void mobile_home_search(App *a,Rect field,int action,const char *query){
 static void mobile_home_card(App *a,Rect r,int id,int glyph,int tone,const char *title,const char *detail,
                              const DesktopApp *entry){
     desktop_settings_tile(a,r,id,18,tone);
-    if(entry&&entry->has_icon)desktop_app_icon(a,r.x+16,r.y+15,MOBILE_ICON_LP,entry);
-    else desktop_home_card_icon(a,glyph,r.x+16,r.y+15,MOBILE_ICON_LP,ORANGE);
-    mobile_home_label(a,(Rect){r.x+16,r.y+43,r.w-32,detail?24:40},MOBILE_FONT_BODY,detail?1:2,TEXT,title,false);
+    bool row=r.h==MOBILE_CONTROL_LP;
+    int icon_y=r.y+(row?(r.h-MOBILE_ICON_LP)/2:15);
+    if(entry&&entry->has_icon)desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);
+    else desktop_home_card_icon(a,glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
+    Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+16,r.y+43,r.w-32,detail?24:40};
+    mobile_home_label(a,label,MOBILE_FONT_BODY,detail?1:2,TEXT,title,false);
     if(detail)mobile_home_label(a,(Rect){r.x+16,r.y+65,r.w-32,r.h-68},MOBILE_FONT_SECONDARY,2,MUTED,detail,false);
     register_labeled_button(a,r,id,true,0,title);
 }
@@ -272,7 +314,7 @@ static int mobile_apps_builtins(int indexes[MOBILE_APPS_BUILTIN_COUNT]){
 }
 
 static void mobile_apps_catalog_geometry(const App *a,int *columns,int *step,int *locals){
-    MobileHomeGrid grid=mobile_home_grid(mobile_home_viewport(a).w);
+    MobileHomeGrid grid=mobile_apps_grid(mobile_apps_layout(a));
     int indexes[MOBILE_APPS_BUILTIN_COUNT];
     *columns=grid.columns;
     *step=grid.step;
@@ -338,27 +380,31 @@ static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
     }
 }
 
-static void mobile_apps_keyboard(App *a){
-    int top=mobile_home_keyboard_top(a);
-    int width=mobile_home_keyboard_side(a)?314:mobile_home_width()-16;
-    Rect panel={mobile_home_width()-width-8,top,width,mobile_home_nav_top(a)-top-4};
-    mobile_draw_keyboard(a,panel,MOBILE_KEY_ROW);
-}
-
-static void mobile_apps_draw(App *a){
-    Rect view=mobile_home_viewport(a);
-    MobileHomeGrid grid=mobile_home_grid(view.w);
+static void mobile_apps_draw(App *a,MobileAppsLayout layout){
+    static int previous_columns,previous_step;
+    static bool previous_keyboard;
+    Rect view=layout.view;
+    MobileHomeGrid grid=mobile_apps_grid(layout);
+    bool keyboard=layout.keyboard.w!=0;
     const int pad=MOBILE_PAGE_MARGIN_LP,w=view.w-2*pad,touch=MOBILE_CONTROL_LP;
-    mobile_home_label(a,(Rect){pad,MOBILE_HOME_STATUS_HEIGHT,w,38},MOBILE_HOME_TITLE_FONT,1,TEXT,tr("Apps"),false);
+    if(!layout.compact)
+        mobile_home_label(a,(Rect){pad,MOBILE_HOME_STATUS_HEIGHT,w,38},MOBILE_HOME_TITLE_FONT,1,TEXT,tr("Apps"),false);
     bool query=desktop_state.query[0]!=0;
-    Rect search={pad,MOBILE_HOME_STATUS_HEIGHT+42,w-(query?touch+6:0),touch};
+    Rect search={pad,layout.search_y,w-(query?touch+6:0),touch};
     mobile_home_search(a,search,D_SEARCH,query?desktop_state.query:NULL);
     if(query)mobile_home_button(a,(Rect){search.x+search.w+6,search.y,touch,touch},D_CLEAR_SEARCH,
                                ICON_CLOSE,tr("Clear"),true);
-    mobile_home_label(a,(Rect){pad,view.y-24,w,24},MOBILE_FONT_SECONDARY,1,MUTED,tr("Applications"),false);
+    if(!layout.compact)
+        mobile_home_label(a,(Rect){pad,view.y-24,w,24},MOBILE_FONT_SECONDARY,1,MUTED,tr("Applications"),false);
 
     int builtins[MOBILE_APPS_BUILTIN_COUNT],local=mobile_apps_builtins(builtins),count=local+desktop_state.matched;
     a->home_content=(int64_t)((count+grid.columns-1)/grid.columns)*grid.step;
+    /* Preserve the first visible result when the keyboard changes the grid. */
+    if((keyboard||previous_keyboard)&&previous_step&&(previous_columns!=grid.columns||previous_step!=grid.step)){
+        int64_t first=a->app_list_scroll/previous_step*previous_columns;
+        a->app_list_scroll=first/grid.columns*grid.step;
+    }
+    previous_columns=grid.columns;previous_step=grid.step;previous_keyboard=keyboard;
     a->app_list_scroll=MIN(a->app_list_scroll,home_max_scroll(a));
     memset(desktop_state.visible_apps,0,sizeof(desktop_state.visible_apps));
     int first=(int)(a->app_list_scroll/grid.step)*grid.columns,slots=0;
@@ -389,7 +435,7 @@ static void mobile_apps_draw(App *a){
     a->clip_active=false;
     scroll_indicator(a,(Rect){view.w-8,view.y+4,3,MAX(0,view.h-8)},
                      a->app_list_scroll,a->home_content,ORANGE);
-    if(desktop_state.search_keyboard)mobile_apps_keyboard(a);
+    if(keyboard)mobile_draw_keyboard(a,layout.keyboard,layout.key_height);
     desktop_apps_restore_focus(a);
 }
 
@@ -398,10 +444,15 @@ static void mobile_apps_draw(App *a){
 static void render_mobile_home(App *a){
     char clock[24],date[128];
     clock_text(a,clock,sizeof(clock),date,sizeof(date));
-    mobile_home_status(a,clock);
-    if(desktop_state.view==1)mobile_apps_draw(a);
-    else if(desktop_state.view==2)mobile_overview_draw(a);
-    else mobile_home_draw(a,clock,date);
+    if(desktop_state.view==1){
+        MobileAppsLayout layout=mobile_apps_layout(a);
+        if(layout.status)mobile_home_status(a,clock);
+        mobile_apps_draw(a,layout);
+    }else{
+        mobile_home_status(a,clock);
+        if(desktop_state.view==2)mobile_overview_draw(a);
+        else mobile_home_draw(a,clock,date);
+    }
     mobile_home_nav(a);
 }
 

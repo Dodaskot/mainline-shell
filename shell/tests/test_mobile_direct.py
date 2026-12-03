@@ -389,14 +389,15 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     frame("Home")
     matrix = {}
     language_matrix = {}
+    short_search = {}
     if resize:
         for width, height, columns, card_width, card_height in (
                 (320, 800, 1, 192, 128), (360, 800, 2, 158, 105),
                 (412, 915, 2, 184, 123), (540, 1204, 2, 192, 128),
-                (540, 500, 3, 161, 107), (800, 1280, 4, 163, 109)):
+                (636, 1386, 2, 192, 128), (540, 500, 3, 161, 107), (800, 1280, 4, 163, 109)):
             resize(width, height)
             home = frame("Home")
-            phone_portrait = (width, height) == (540, 1204)
+            phone_portrait = (width, height) in ((540, 1204), (636, 1386))
             count = 4 if phone_portrait else columns
             def reflowed():
                 cards = [named(home, name) for name in ("Files", "Browser", "Terminal", "Player")[:count]]
@@ -419,6 +420,45 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
             screenshot(f"apps-logical-{width}x{height}")
             tap(apps, "Home")
             matrix[f"{width}x{height}"] = bounds
+
+        resize(360, 400)
+        tap(frame("Home"), "Apps")
+        apps = frame("Applications")
+        tap(apps, "Search applications", Atspi.Role.ENTRY)
+        for character, expected in zip("ter", ("t", "te", "ter")):
+            tap(apps, character)
+            wait_for(lambda: Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1)
+                     == expected, f"short launcher query {expected}", session)
+
+        def result_with_keyboard(side):
+            field = named(apps, "Search applications", Atspi.Role.ENTRY)
+            result = named(apps, "Terminal", Atspi.Role.PUSH_BUTTON)
+            first_key = named(apps, "1")
+            enter = named(apps, "Enter")
+            if not all((field, result, first_key, enter)):
+                return None
+            search, tile, key, submit = map(box, (field, result, first_key, enter))
+            fits = tile[0] + tile[2] <= key[0] if side else tile[1] + tile[3] <= key[1]
+            if not fits or search[3] != 48 or submit[3] != 48 or tile[3] < 48:
+                return None
+            if Atspi.Text.get_text(field, 0, -1) != "ter" or Atspi.Text.get_caret_offset(field) != 3:
+                return None
+            return {"search": search, "result": tile, "first_key": key, "enter": submit}
+
+        short_search["360x400"] = wait_for(lambda: result_with_keyboard(False), "complete compact search result", session)
+        assert short_search["360x400"]["result"][3] == 48
+        screenshot("apps-ime-compact-result")
+        resize(540, 500)
+        short_search["540x500"] = wait_for(lambda: result_with_keyboard(True), "search result beside keyboard", session)
+        screenshot("apps-ime-side-result")
+        resize(636, 1386)
+        short_search["636x1386"] = wait_for(lambda: result_with_keyboard(False), "restored search with keyboard", session)
+        assert short_search["636x1386"]["result"][2:] == (192, 128)
+        tap(apps, "Enter")
+        wait_for(lambda: named(apps, "Enter") is None, "restored search without keyboard", session)
+        assert Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1) == "ter"
+        tap(apps, "Clear")
+        tap(apps, "Home")
 
         def language_route(settings, group, title):
             tap(frame("Home"), settings)
@@ -488,7 +528,8 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         rotate("90")
     return {"favorites": favorites, "apps": apps_before, "settings": settings, "search": portrait_search,
             "landscape_search": landscape_search, "landscape_enter": ime_action, "query_survived_rotation": True,
-            "continued_input_after_rotate": True, "viewport_matrix": matrix, "language_matrix": language_matrix}
+            "continued_input_after_rotate": True, "viewport_matrix": matrix, "language_matrix": language_matrix,
+            "short_search": short_search}
 
 
 def panel_fixture(work, env, result, stack):
