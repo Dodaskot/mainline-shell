@@ -138,9 +138,13 @@ static ShellLayout layout_settings_window(const App *a,int width,int height){
     bool power=desktop_power_fixed(a);
     Rect view=theme?desktop_theme_viewport(a):glass?desktop_glass_viewport(a):
         system?desktop_system_viewport(a):power?desktop_power_viewport(a):desktop_settings_viewport(a);
-    layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
-    layout_box(&layout,(Rect){controls,0,content_width-controls,DESKTOP_CAPTION_LP},
-               width-content_width+controls,0,1.0,0,0);
+    /* Keep the rounded button's shadow with the right slice. A caption
+       button has zero lift, so the GPU penumbra extends 20 atlas pixels. */
+    const int shadow_pad=14;
+    int split=controls-(width>content_width?shadow_pad:0);
+    layout_box(&layout,(Rect){0,0,split,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){split,0,content_width-split,DESKTOP_CAPTION_LP},
+               width-content_width+split,0,1.0,0,0);
     int y=DESKTOP_CAPTION_LP;
     int content_height=view.y+view.h-y;
     if(content_height>0)
