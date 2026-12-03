@@ -243,9 +243,17 @@ static bool desktop_file_fixed_dialog(const App *a){
            (desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&desktop_file_workspace(a);
 }
 
+/* Wide desktop Files keeps its fixed-lp table under an open menu. The sheet is
+ * drawn in the dialog raster and centred over the whole window by the layout,
+ * like the folder forms, instead of dropping back to the 720 canvas column. */
+static bool desktop_file_fixed_menu(const App *a){
+    return desktop_files_own_frame&&!desktop_mobile_session&&a->screen==FILE_BROWSER&&
+           desktop_files.menu!=FILE_MENU_NONE&&desktop_file_workspace(a);
+}
+
 static bool desktop_file_reflow_list(const App *a){
     return desktop_files_own_frame&&desktop_file_workspace(a)&&(a->screen==FILE_BROWSER||desktop_file_fixed_dialog(a))&&
-        !desktop_files_grid&&desktop_files.menu==FILE_MENU_NONE;
+        !desktop_files_grid&&(desktop_files.menu==FILE_MENU_NONE||desktop_file_fixed_menu(a));
 }
 
 static bool desktop_file_details_button(const App *a){
@@ -677,6 +685,7 @@ static int desktop_file_entry_index(const App *a){
 }
 
 static void desktop_file_menu(App *a);
+static void desktop_file_menu_overlay(App *a);
 
 static void desktop_file_restore_focus(App *a){
     if(!desktop_files.refocus_action)return;
@@ -912,13 +921,18 @@ static void desktop_file_browser(App *a){
     }
     if(sidebar)desktop_file_sidebar(a);
     if(desktop_file_preview_visible(a))desktop_file_preview_draw(a);
-    if(desktop_files.menu!=FILE_MENU_NONE)desktop_file_menu(a);
+    if(desktop_file_fixed_menu(a))desktop_file_menu_overlay(a);
+    else if(desktop_files.menu!=FILE_MENU_NONE)desktop_file_menu(a);
     else desktop_file_restore_focus(a);
 }
 
 static const char *const desktop_file_orders[]={"By name","Newest first","Oldest first","Largest first"};
 
 typedef struct {const char *label;int id;bool enabled,selected;} FileMenuAction;
+
+static int desktop_file_menu_count(const App *a){
+    return desktop_files.menu==FILE_MENU_SORT?4:desktop_files.menu==FILE_MENU_ENTRY||!a->fs_select?5:3;
+}
 
 static int desktop_file_menu_actions(App *a,FileMenuAction items[5],const char **title){
     static const char *const folder_labels[]={"Volumes","Edit folder path","New text file","Select all","Refresh"};
@@ -930,7 +944,7 @@ static int desktop_file_menu_actions(App *a,FileMenuAction items[5],const char *
     bool sorting=desktop_files.menu==FILE_MENU_SORT, entry=desktop_files.menu==FILE_MENU_ENTRY;
     const char *const *labels=sorting?desktop_file_orders:entry?entry_labels:a->fs_select?selection_labels:folder_labels;
     const int *actions=entry?entry_actions:a->fs_select?selection_actions:folder_actions;
-    int count=sorting?4:entry||!a->fs_select?5:3;
+    int count=desktop_file_menu_count(a);
     *title=entry?desktop_files.entry.name:tr(sorting?desktop_file_sort_label:"Folder actions");
     bool entry_valid=!entry||desktop_file_entry_index(a)>=0;
     for(int i=0;i<count;i++){

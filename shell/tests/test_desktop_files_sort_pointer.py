@@ -209,10 +209,19 @@ def exercise(stage, output, language, expect, receipt):
             y = (rect["y"] - out["rect"]["y"]) * scale
             return tuple(round(value) for value in (x, y, x + rect["width"] * scale, y + rect["height"] * scale))
 
-        def read(name, check, description, psm="11", timeout=15, menu=False):
+        def name_column():
+            # The name column between the places sidebar and the date column, read as one block.
+            x0, y0, x1, y1 = window_crop()
+            return (round(x0 + (x1 - x0) * .2), y0, round(x0 + (x1 - x0) * .6), y1)
+
+        def read(name, check, description, psm="11", timeout=15, menu=False, rows=False):
             def attempt():
                 path = capture(name)
                 lines = ocr_lines(path, expected.ocr, crop=window_crop(), psm=psm, env=env)
+                if rows:
+                    # Sparse OCR can drop one short row; a block pass over the name column reads it.
+                    lines += [dict(line, mode="name-column") for line in
+                              ocr_lines(path, expected.ocr, crop=name_column(), psm="6", env=env)]
                 if menu:
                     lines += [dict(line, mode="dark") for line in
                               ocr_lines(path, expected.ocr, crop=window_crop(), psm=psm, env=env, mode="dark")]
@@ -278,7 +287,8 @@ def exercise(stage, output, language, expect, receipt):
             order = search and row_order(lines, search[1] + search[3])
             return (order, search) if order else None
 
-        frame, lines, ((order, rows), search) = read("files", table, "painted Files table with literal filenames")
+        frame, lines, ((order, rows), search) = read("files", table, "painted Files table with literal filenames",
+                                                     rows=True)
         step("frame", png=frame.name, sha256=sha256(frame), rows=order,
              search_box=[round(v, 1) for v in search])
         crop = window_crop()
@@ -366,7 +376,8 @@ def exercise(stage, output, language, expect, receipt):
                     return None
                 return result
 
-            frame, lines, (shown, _) = read(f"sorted-{index}", reordered, f"literal rows ordered by {choice!r}")
+            frame, lines, (shown, _) = read(f"sorted-{index}", reordered, f"literal rows ordered by {choice!r}",
+                                            rows=True)
             label = sort_button(lines)
             step("frame", png=frame.name, sha256=sha256(frame), choice=choice, rows=shown,
                  sort_button_text=label[1] if label else None)

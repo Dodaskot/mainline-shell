@@ -878,6 +878,7 @@ static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
 static bool desktop_file_prompt_window(const App *a);
 static bool desktop_file_fixed_dialog(const App *a);
+static bool desktop_file_fixed_menu(const App *a);
 static bool desktop_file_rename_review(const App *a);
 static unsigned desktop_file_review_pages(const FileRequest *q);
 static void desktop_file_dialog_render(App *a);
@@ -7911,7 +7912,7 @@ static void render(App*a){
     if(a->shot_flash&&a->now>=a->shot_flash&&a->now-a->shot_flash<SHOT_FLASH_MS)veil(a,(Rect){0,0,CW,CH},0,0xffffffu,(int)(96-96*(a->now-a->shot_flash)/SHOT_FLASH_MS));
 #ifdef MAINLINE_SHELL
     if(desktop_window_page&&!media_window)desktop_caption(a);
-    if(!desktop_file_fixed_dialog(a))desktop_focus_ring(a);
+    if(!desktop_file_fixed_dialog(a)&&!desktop_file_fixed_menu(a))desktop_focus_ring(a);
 #else
     if(a->focus>=0&&a->focus<a->button_count){Rect r=a->buttons[a->focus].r;line(a,r.x+10,r.y+5,r.x+r.w-10,r.y+5,2,ORANGE);line(a,r.x+10,r.y+r.h-5,r.x+r.w-10,r.y+r.h-5,2,ORANGE);}
 #endif

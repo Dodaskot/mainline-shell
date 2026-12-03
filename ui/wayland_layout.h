@@ -96,8 +96,8 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
         layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,places_top,
                                   DESKTOP_FILE_PREVIEW_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    main_width+14,DESKTOP_FILE_BODY,scale,ox+extra,oy);
-    if(desktop_file_fixed_dialog(a)){
-        Rect form=desktop_file_dialog_form(a);
+    if(desktop_file_fixed_dialog(a)||desktop_file_fixed_menu(a)){
+        Rect form=desktop_file_fixed_menu(a)?desktop_file_menu_form(a):desktop_file_dialog_form(a);
         form.y=DESKTOP_FILE_DIALOG_Y;
         layout_box(&layout,form,(width-form.w)/2,MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2),1.0,0,0);
         layout.topmost_first=layout.file_dialog=true;

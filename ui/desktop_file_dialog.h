@@ -267,6 +267,49 @@ static const char *desktop_file_dialog_target_note(const App *a){
     return tr("Existing names are never overwritten by this action.");
 }
 
+enum {DESKTOP_FILE_MENU_HEADER=60, DESKTOP_FILE_MENU_STEP=DESKTOP_CONTROL_LP+8};
+
+static Rect desktop_file_menu_form(const App *a){
+    int width=CLAMP(desktop_file_output_width-DESKTOP_FILE_DIALOG_MARGIN,1,DESKTOP_FILE_DIALOG_WIDTH);
+    return (Rect){0,0,width,DESKTOP_FILE_MENU_HEADER+desktop_file_menu_count(a)*DESKTOP_FILE_MENU_STEP+8};
+}
+
+static void desktop_file_menu_overlay(App *a){
+    FileMenuAction actions[5];
+    const char *title;
+    int count=desktop_file_menu_actions(a,actions,&title);
+    int modal_focus=a->focus;
+    fx_flush(a);
+    a->button_count=0;
+    a->focus=modal_focus;
+    uint32_t *background=a->pixels;
+    int background_height=canvas_height;
+    Rect form=desktop_file_menu_form(a);
+    a->pixels=desktop_file_dialog_pixels;
+    canvas_height=nx(form.h);
+    uint32_t top=mix_rgb(PANEL2,ui_theme->tile_fill[3],fx_light()?95:40);
+    uint32_t bottom=mix_rgb(PANEL,ui_theme->tile_fill[4],fx_light()?110:46);
+    if(ui_effects==FX_OFF)top=bottom=PANEL;
+    canvas_rect(a->pixels,canvas_bounds(a),0,0,nx(form.w),NH,top,255);
+    desktop_file_dialog_pane(a,form,DESKTOP_FRAME_RADIUS_LP,top,bottom);
+    Rect close={form.w-16-DESKTOP_CONTROL_LP,10,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+    /* Sort and folder titles are translated already; an entry title is its literal name. */
+    desktop_settings_label(a,(Rect){16,13,close.x-24,34},DESKTOP_FONT_TITLE,1,TEXT,title);
+    uint32_t face=pressed(a,D_FILE_MENU_CLOSE)?mix_rgb(PANEL,ORANGE,70):PANEL;
+    desktop_file_dialog_pane(a,close,12,ui_effects==FX_OFF?face:mix_rgb(face,0xffffffu,fx_light()?49:20),face);
+    centered(a,close,0,TEXT,"×");
+    register_labeled_button(a,close,D_FILE_MENU_CLOSE,true,0,tr("Close"));
+    for(int i=0;i<count;i++)
+        desktop_file_dialog_action(a,(Rect){16,DESKTOP_FILE_MENU_HEADER+i*DESKTOP_FILE_MENU_STEP,form.w-32,DESKTOP_CONTROL_LP},
+                                   actions[i].id,actions[i].label,actions[i].enabled,actions[i].selected);
+    desktop_file_menu_initial_focus(a);
+    /* A pointer leaves no keyboard focus (-1), so no ring is drawn for it. */
+    desktop_focus_ring(a);
+    for(int i=0;i<a->button_count;i++)a->buttons[i].r.y+=DESKTOP_FILE_DIALOG_Y;
+    canvas_height=background_height;
+    a->pixels=background;
+}
+
 static void desktop_file_dialog_render(App *a){
     int modal_focus=a->focus;
     desktop_file_browser(a);
