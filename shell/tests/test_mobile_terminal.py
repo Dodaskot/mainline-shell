@@ -305,9 +305,15 @@ def exercise(stage, control, result):
                 return None
             return result.stdout if MARKER in result.stdout else None
 
-        press(46, 5)  # Ctrl+Shift+C copies without interrupting the PTY child.
-        copied = wait_for(clipboard, "copied Unicode", session)
+        # A Wayland roundtrip from the test pointer does not mean GTK has
+        # released the popup grab or published the VTE selection yet.
         wait_for(lambda: clipboard("--primary"), "selected Unicode output", session)
+        press(46, 5)  # Ctrl+Shift+C copies without interrupting the PTY child.
+        try:
+            copied = wait_for(clipboard, "copied Unicode", session)
+        except RuntimeError:
+            screen("09-copy-failed")
+            raise
         assert copied and pty()["pid"] == start["pid"]
         screen("09-unicode-selection")
         os.kill(renderer, signal.SIGUSR2)
