@@ -98,6 +98,7 @@ class Desktop:
         self.profiles = Profiles()
         self.settings_path = self.profiles.path.with_name("settings.json")
         self.display = Gdk.Display.get_default()
+        self.monitor_geometry_handlers = {}
         self.bars = {}
         self.outputs = []
         self.workspaces = []
@@ -121,8 +122,11 @@ class Desktop:
         self.apps = applications()
         self.apps_monitor = Gio.AppInfoMonitor.get()
         self.apps_monitor.connect("changed", self.reload_apps)
-        self.display.connect("monitor-added", self.queue_refresh)
+        self.display.connect("monitor-added", self.monitor_added)
         self.display.connect("monitor-removed", self.monitor_removed)
+        if self.direct:
+            for index in range(self.display.get_n_monitors()):
+                self.watch_monitor_geometry(self.display.get_monitor(index))
         events = '["workspace","output","window","tick"]'
         monitor = [str(self.direct.control), "watch"] if self.direct else ["swaymsg", "-s", self.sway.ipc, "-m", "-r", "-t", "subscribe", events]
         self.subscriber = Gio.Subprocess.new(monitor, Gio.SubprocessFlags.STDOUT_PIPE)
@@ -274,7 +278,21 @@ class Desktop:
         if not self.pending_refresh:
             self.pending_refresh = GLib.timeout_add(45, self.refresh)
 
+    def watch_monitor_geometry(self, monitor):
+        if monitor not in self.monitor_geometry_handlers:
+            # GDK may publish the final origin after the compositor's output
+            # event. Matching bars by origin must run again when it arrives.
+            self.monitor_geometry_handlers[monitor] = monitor.connect("notify::geometry", self.queue_refresh)
+
+    def monitor_added(self, _display, monitor):
+        if self.direct:
+            self.watch_monitor_geometry(monitor)
+        self.queue_refresh()
+
     def monitor_removed(self, _display, monitor):
+        handler = self.monitor_geometry_handlers.pop(monitor, None)
+        if handler is not None:
+            monitor.disconnect(handler)
         for name, bar in self.bars.items():
             if bar.monitor == monitor:
                 self.applied.pop(name, None)
@@ -470,6 +488,9 @@ class Desktop:
 
     def close(self):
         self.live = False
+        for monitor, handler in self.monitor_geometry_handlers.items():
+            monitor.disconnect(handler)
+        self.monitor_geometry_handlers.clear()
         for screen in list(self.bars.values()):
             screen.destroy()
         self.subscriber.force_exit()
