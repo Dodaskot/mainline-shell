@@ -86,21 +86,9 @@ static void binding_focus(struct mainline_server *server, const char *target) {
 }
 
 static void binding_move_output(struct mainline_toplevel *window, struct mainline_output *output) {
-	if (!workspace_window_visible(window) || !output || output == window->output) {
-		return;
+	if (workspace_window_visible(window) && output) {
+		move_window_to_output(window, output);
 	}
-	struct mainline_server *server = window->server;
-	assign_output(window, output);
-	if (!window->snap) {
-		center_window(window);
-		if (window->maximized || window->fullscreen) {
-			window->restored.x = window->scene_tree->node.x;
-			window->restored.y = window->scene_tree->node.y;
-		}
-	}
-	server->active_output = output;
-	arrange_all(server);
-	desktop_changed(server);
 }
 
 static int binding_clamp(int64_t value, int lower, int upper) {

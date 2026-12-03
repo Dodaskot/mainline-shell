@@ -1561,6 +1561,27 @@ static void arrange_all(struct mainline_server *server) {
 	}
 }
 
+static void move_window_to_output(struct mainline_toplevel *window, struct mainline_output *output) {
+	if (window->output == output) {
+		return;
+	}
+	struct mainline_server *server = window->server;
+	bool animate = !server->mobile && !window->fullscreen && workspace_window_visible(window);
+	struct wlr_box from = animate ? window_geometry_shown(window) : (struct wlr_box){0};
+	assign_output(window, output);
+	if (!window_is_placed(window)) {
+		center_window(window);
+	}
+	if (server->focused == window) {
+		server->active_output = output;
+	}
+	arrange_all(server);
+	if (animate) {
+		window_geometry_begin(window, from, true);
+	}
+	desktop_changed(server);
+}
+
 #include "output-recovery.h"
 
 static void focus_layer(struct mainline_layer *layer) {
@@ -1675,7 +1696,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	}
 	window_transitions_prepare_frame(output->server);
 	struct window_geometry_frame geometry = {.count = 0};
-	window_geometry_prepare(output->server, output, &geometry);
+	window_geometry_prepare(output->server, output, &geometry, true);
 	bool committed = wlr_scene_output_commit(scene_output, NULL);
 
 	struct timespec now;
@@ -1887,6 +1908,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
+	window_geometry_output_removed(output);
 	struct mainline_server *server = output->server;
 	struct mainline_output *fallback = NULL, *candidate;
 	wl_list_for_each(candidate, &server->outputs, link) {
@@ -2127,7 +2149,7 @@ static void window_state(struct mainline_toplevel *window, bool maximized, bool 
 	if (apply_window_state(window, maximized, fullscreen, window->snap, output)) {
 		arrange_all(window->server);
 		if (animate) {
-			window_geometry_begin(window, from);
+			window_geometry_begin(window, from, false);
 		}
 		desktop_changed(window->server);
 	}
@@ -2151,7 +2173,7 @@ static bool snap_window(struct mainline_toplevel *window, enum window_snap snap)
 		apply_window_state(window, false, false, snap, NULL);
 		arrange_all(window->server);
 		if (animate) {
-			window_geometry_begin(window, from);
+			window_geometry_begin(window, from, false);
 		}
 		desktop_changed(window->server);
 	}
@@ -2384,7 +2406,20 @@ static void begin_interactive(struct mainline_toplevel *toplevel,
 	if (toplevel->snap && mode == MAINLINE_CURSOR_RESIZE) {
 		return;
 	}
+	struct window_geometry_motion *motion = toplevel->geometry_motion;
+	struct wlr_box drawn = {0};
+	if (motion && motion->transfer && !window_is_placed(toplevel)) {
+		struct mainline_output *under = window_geometry_output_at(server, server->cursor->x, server->cursor->y);
+		const struct window_geometry_view *view = window_geometry_view(motion, under);
+		if (view) {
+			drawn = view->shown;
+		}
+	}
 	window_geometry_stop(toplevel);
+	if (drawn.width > 0) {
+		/* Start a direct drag where the user picked up the moving window. */
+		window_set_position(toplevel, drawn.x, drawn.y);
+	}
 
 	server->grabbed_toplevel = toplevel;
 	toplevel->restore_pending = false;

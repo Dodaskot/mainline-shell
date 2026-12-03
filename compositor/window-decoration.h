@@ -423,14 +423,16 @@ static struct mainline_toplevel *window_decoration_at(struct mainline_server *se
 		return NULL;
 	}
 	double sx, sy;
+	struct window_geometry_mapping scale;
 	struct wlr_scene_node *node = window_geometry_node_at(server,
-		server->cursor->x, server->cursor->y, &sx, &sy, NULL);
+		server->cursor->x, server->cursor->y, &sx, &sy, &scale);
 	if (!node || node->type != WLR_SCENE_NODE_BUFFER ||
 			wlr_scene_buffer_from_node(node)->point_accepts_input != caption_accepts_input) {
 		return NULL;
 	}
 	struct mainline_toplevel *window = node->parent->node.data;
-	int width = window->caption_visual.width;
+	int width = (int)lround(window->caption_visual.width / scale.x);
+	sx /= scale.x;
 	*target = CAPTION_TARGET_MOVE;
 	if (!window->maximized && !window->snap && sy < CAPTION_GRIP) {
 		*target = sx < 12 ? CAPTION_TARGET_RESIZE_NW : sx >= width - 12 ? CAPTION_TARGET_RESIZE_NE : CAPTION_TARGET_RESIZE_N;

@@ -197,15 +197,7 @@ static void desktop_manage_window(struct wl_client *client, struct wl_resource *
 				success = false;
 				break;
 			}
-			assign_output(window, output);
-			if (!window->snap) {
-				center_window(window);
-			}
-			update_window_layout(window);
-			arrange_all(server);
-			if (server->focused == window) {
-				server->active_output = output;
-			}
+			move_window_to_output(window, output);
 			break;
 		}
 		default:
