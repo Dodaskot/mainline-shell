@@ -49,8 +49,6 @@ def heading_bounds(frame, back):
 
 def exercise(out, stage):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
-    conf = runtime / "sway.conf"
-    conf.write_text("xwayland disable\noutput * mode 540x1204\nseat seat0 fallback true\n")
     lib = stage / "lib/mainline-shell" if stage else ROOT / "shell"
     renderer = lib / "mainline-shell" if stage else ROOT / "ui/mainline-shell"
     helper = lib / "glass_gpu" if stage else ROOT / "ui/mainline-shell-glass-gpu"
@@ -58,6 +56,13 @@ def exercise(out, stage):
                WLR_LIBINPUT_NO_DEVICES="1", MAINLINE_SHELL_LIBDIR=str(lib),
                MAINLINE_SHELL_IIO_ROOT=str(runtime / "absent-iio"),
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+    if stage:
+        compositor_command = [lib / "mainline-compositor", "--headless-test"]
+        env.update(MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile", WLR_HEADLESS_OUTPUTS="1")
+    else:
+        conf = runtime / "sway.conf"
+        conf.write_text("xwayland disable\noutput * mode 540x1204\nseat seat0 fallback true\n")
+        compositor_command = ["sway", "-c", conf]
     config = Path(env["XDG_CONFIG_HOME"])
     config.mkdir(mode=0o700)
     prefs = config / "mainline-shell/settings.json"
@@ -65,16 +70,22 @@ def exercise(out, stage):
     prefs.write_text(json.dumps({"theme":"daylight", "effects":1, "animation":5, "language":1}))
     modes = ("Вимк.", "Збалансовано", "Максимально")
     receipt = {}
-    with process(["sway", "-c", conf], env, out / "sway.log") as sway:
-        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()), None), "display", sway)
-        env["SWAYSOCK"] = str(wait_for(lambda: next(runtime.glob("sway-ipc*.sock"), None), "IPC", sway))
+    with process(compositor_command, env, out / "compositor.log") as compositor:
+        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()), None),
+                                           "display", compositor)
+        if not stage:
+            env["SWAYSOCK"] = str(wait_for(lambda: next(runtime.glob("sway-ipc*.sock"), None), "IPC", compositor))
         Atspi.init()
         desktop = Atspi.get_desktop(0)
         cmd = [renderer, "--shell", "--gpu", helper, "--shell-helper", lib / "desktop.py"]
         with closing(VirtualPointer(runtime, env)) as pointer:
             for label, width, height, initial in (("portrait",540,1204,1), ("landscape",1204,540,2)):
-                ack = json.loads(subprocess.check_output(["swaymsg","-r",f"output HEADLESS-1 mode {width}x{height}"],env=env))
-                assert ack[0]["success"], ack
+                if stage:
+                    subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", f"{width}x{height}@60Hz"],
+                                   env=env, check=True, timeout=5)
+                else:
+                    ack = json.loads(subprocess.check_output(["swaymsg","-r",f"output HEADLESS-1 mode {width}x{height}"],env=env))
+                    assert ack[0]["success"], ack
                 with process(cmd, env, out / (label+".log")) as shell:
                     def get(parent, name, role):
                         return wait_for(lambda: child(parent, name, role), name, shell)
@@ -168,7 +179,7 @@ def exercise(out, stage):
                                     "title_ink_xyxy":title,"search_box":search_box,
                                     "accessible_theme_selection_and_undo":True,"accessible_panel_volume":"Гучність",
                                     "effect_radio_controls":targets,"gpu":gpu,"initial_effect":initial,"saved":2}
-                wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",sway)
+                wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",compositor)
     (out/"result.json").write_text(json.dumps(receipt,indent=2)+"\n")
     print("PASS Ukrainian Panel, Settings and Glass, theme selection and undo, pointer, and both orientations")
 
