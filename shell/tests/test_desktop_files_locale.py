@@ -184,6 +184,13 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             x, y, w, h, scale = displayed_rect(node)
             return tuple(round(value * scale) for value in (x + 42, y + 3, x + w - 24, y + h - 3))
 
+        def table_header_crop(first_row, search):
+            left, bottom, width, _, scale = displayed_rect(first_row)
+            _, search_y, _, search_height, _ = displayed_rect(search)
+            top = search_y + search_height
+            assert 0 <= top < bottom and width > 0, (top, bottom, width)
+            return tuple(round(value * scale) for value in (left, top, left + width, bottom))
+
         def tap(pointer, node, width, height):
             x, y, w, h = box(node)
             assert 0 < w <= width and 0 < h <= height and 0 <= x < x + w <= width and 0 <= y < y + h <= height
@@ -323,7 +330,11 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             capture_text("files.png", locale.home_folder, by_name)
         else:
             toolbar = (locale.home_folder, *toolbar)
-            capture_text("files.png", locale.modified)
+            first_row = min((rows[name] for name in NAMES), key=lambda row: box(row)[1])
+            search = wait_for(lambda: nodes().get(locale.search), "Files search above the table", client)
+            header_crop = table_header_crop(first_row, search)
+            header_text = capture_text("files.png", locale.modified, crop=header_crop, segmentation="7")
+            assert "modified" not in header_text.split(), header_text
             if language == "de":
                 wait_for(lambda: matching(*GERMAN_CAPTION), "German caption buttons", client)
         initial = wait_for(lambda: matching(*NAMES, *toolbar), "localized Files controls alongside literal filenames", client)
@@ -490,6 +501,8 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                   "thirty_days_matches": list(NAMES[1:]),
                   "literal_filenames": list(NAMES), "responsive": responsive, "path_dialog": path_dialog(),
                   "menu_labels": [locale.folder_actions, locale.volumes, locale.copy, locale.move]}
+        if not mobile:
+            result["table_header"] = {"crop": header_crop, "normalized_ocr": header_text}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         print(json.dumps(result, ensure_ascii=False), flush=True)
 
