@@ -154,6 +154,8 @@ jobs:
           /usr/bin/python -B "$xwayland_motion" --stage "$stage" --transfer --popup --artifacts "$out/xwayland-transfer-popup"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
           /usr/bin/python -B shell/tests/test_desktop_files_height.py --stage "$stage" --artifacts "$out/files-height"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
+            --stage "$stage" --artifacts "$out/files-german"
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
           /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
           # Arch gives Sway CAP_SYS_NICE. A plain copy can run headless in the container's bounding set.
