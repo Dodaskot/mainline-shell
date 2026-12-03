@@ -250,6 +250,8 @@ def exercise(stage, control, result):
         assert target("Clip.mp4")[0] > output()["rect"]["width"]//2, "wide queue not at the right"
         screen("video-landscape-player")
         pose("90", (360, 640))
+        wait_for(lambda: (entry := node("Photos")) and entry[0]+entry[2] <= 360,
+                 "portrait tabs committed after return", session)
         wait_for(lambda: fit("video-portrait-restored", "blue"), "same paused video back in portrait", session)
         move(160, 550)
         pointer.send("scroll 42")
@@ -261,7 +263,8 @@ def exercise(stage, control, result):
         home_folder("Pictures")
         click("Actions for Frame.png")
         click("Properties")
-        tap(*wait_for(lambda: word("photo-file-actions", "Add", (205, 325)), "Add photo to Player", session))
+        screen("photo-file-actions")
+        click("Add to the player")
         os.kill(renderer, signal.SIGUSR2)
         click("Player", "Home")
         click("Photos")
