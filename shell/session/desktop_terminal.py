@@ -67,6 +67,14 @@ class Terminal(Gtk.Application):
         self.term.connect("button-press-event", self.menu)
         self.term.connect("window-title-changed", self.title_changed, caption)
         self.term.connect("child-exited", lambda *_: self.window.close())
+        # GTK resolves accelerators across keyboard groups. The keyval in the
+        # terminal's key event can be Cyrillic at the same physical position.
+        for name, accel, run in (("copy", "<Primary><Shift>c", self.copy),
+                                 ("paste", "<Primary><Shift>v", self.term.paste_clipboard)):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda _, _parameter, invoke=run: invoke())
+            self.window.add_action(action)
+            self.set_accels_for_action(f"win.{name}", [accel])
         row = Gtk.Box()
         row.pack_start(self.term, True, True, 0)
         row.pack_end(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL, adjustment=self.term.get_vadjustment()), False, False, 0)
@@ -204,15 +212,10 @@ class Terminal(Gtk.Application):
             self.show_menu(event, keyboard=True)
             return True
         control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
-        shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
         if not control:
             return False
         key = Gdk.keyval_to_lower(event.keyval)
-        if shift and key == Gdk.KEY_c:
-            self.copy()
-        elif shift and key == Gdk.KEY_v:
-            self.term.paste_clipboard()
-        elif key in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+        if key in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
             self.resize_font(1)
         elif key in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
             self.resize_font(-1)
