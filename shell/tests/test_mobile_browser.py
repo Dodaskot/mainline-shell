@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import select
+import signal
 import subprocess
 import tempfile
 import threading
@@ -115,6 +116,10 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         title, color, body = PAGES[url.path]
+        if url.path == '/article' and self.server.clipboard:
+            body = ('<input aria-label="Note"><input id="second" aria-label="Second field">'
+                    '<input id="password" type="password" aria-label="Synthetic password">'
+                    '<a href="/reference">Reference</a>')
         html = (f'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
                 f'<title>{title}</title><style>body{{margin:0;background:{color}}}'
                 f'a,input,button{{box-sizing:border-box;display:block;width:60%;height:48px;color:#161616;background:#fff}}'
@@ -123,10 +128,14 @@ class Site(BaseHTTPRequestHandler):
                 'function toggleFullscreen(){if(document.fullscreenElement) document.exitFullscreen();'
                 'else document.querySelector("#surface").requestFullscreen();}'
                 'function report() {const note=document.querySelector("input");'
+                'const other=document.querySelector("#second"), secret=document.querySelector("#password");'
                 'fetch("/metrics?"+new URLSearchParams({page:location.pathname,width:innerWidth,height:innerHeight,'
-                'fullscreen:!!document.fullscreenElement,value:note?note.value:"",cookie:document.cookie}));}'
+                'fullscreen:!!document.fullscreenElement,value:note?note.value:"",cookie:document.cookie,'
+                'other:other?.value||"",passwordMatch:secret?.value==="masked-test-clipboard",'
+                'focus:document.activeElement?.getAttribute("aria-label")||""}));}'
                 'addEventListener("fullscreenchange", report);'
                 'addEventListener("resize", report); addEventListener("input", report);'
+                'addEventListener("focusin", report); addEventListener("click", report);'
                 'addEventListener("pageshow", report); report();</script>')
         self.send_response(200)
         self.send_header('Content-type', 'text/html; charset=utf-8')
@@ -163,12 +172,13 @@ class Site(BaseHTTPRequestHandler):
             pass
 
 
-def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False):
+def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, clipboard=False, direct_profile=False):
     with tempfile.TemporaryDirectory(prefix='ml-browser.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), Site))
         server.requests, server.views = [], []
         server.video = video_fixture(work / 'fixture.mp4') if video else None
+        server.clipboard = clipboard
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         stack.callback(server.shutdown)
@@ -190,7 +200,7 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False):
         settings.mkdir(mode=0o700)
         (settings / 'settings.json').write_text(json.dumps({'theme': 'daylight', 'effects': 2, 'language': 0}))
         lib = stage / 'lib/mainline-shell'
-        if video:
+        if video or direct_profile:
             # Exercise the direct Browser profile on an isolated outer
             # compositor with its own session bus and no host system bus.
             env.update(MAINLINE_SHELL_SESSION_PROFILE='mobile', MAINLINE_SHELL_NESTED='0')
@@ -393,6 +403,119 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False):
         portrait = wait_for(lambda: probe('/', 358), 'real portrait CSS viewport', session)
         wait_for(lambda: web_frame('05b-page-portrait', (18, 102, 164), settled=True),
                  'painted full portrait viewport', session)
+        if clipboard:
+            click(72, 124)
+            wait_for(lambda: probe('/article', 358), 'focused browser clipboard fixture', session)
+            wait_for(lambda: web_frame('clipboard-form', (50, 120, 68), settled=True),
+                     'clipboard form painted', session)
+            mapped = any(path.is_socket() for path in runtime.glob('ml-web.*/wayland-0'))
+            assert mapped == direct_profile, 'Wrong browser backend for the clipboard regression'
+
+            def field(name, value, since=0):
+                return next((row for row in reversed(server.views[since:])
+                             if row.get('page') == ['/article'] and row.get(name, ['']) == [value]), None)
+
+            def offer(text, name):
+                trace = result / (name + '.log')
+                owner = stack.enter_context(process(['wl-copy', '--foreground', '--type', 'text/plain', text],
+                                                    dict(env, WAYLAND_DEBUG='client'), trace))
+
+                def available():
+                    # Check the sender's protocol request without launching
+                    # a second temporary Wayland clipboard toplevel.
+                    return owner.poll() is None and '.set_selection(' in trace.read_text() and not state()['windows']
+
+                wait_for(available, 'external Wayland clipboard offer', session)
+                return owner, available
+
+            def focus_at(y, label):
+                last_click = 0
+                since = len(server.views)
+
+                def focused():
+                    nonlocal last_click
+                    if field('focus', label, since):
+                        return True
+                    t = time.monotonic()
+                    if t - last_click >= .3:
+                        # The small wl-copy surface may return mobile Shell
+                        # to Home when it unmaps. Follow the actual route.
+                        if controls('Browser'):
+                            click_control('Browser')
+                        elif web_frame('clipboard-form-focused', (50, 120, 68), settled=True):
+                            click(72, y)
+                        last_click = t
+                    return False
+
+                wait_for(focused, f'Web focus on {label}', session)
+
+            unicode = 'Київ Café 𝄞'
+            delayed_text = 'the delayed selection must stay out'
+            replacement = 'current selection'
+            offer(unicode, 'clipboard-unicode-owner')
+            focus_at(124, 'Note')
+            press(47, 4)
+            wait_for(lambda: field('value', unicode), 'external UTF-8 clipboard in focused form', session)
+            frame('clipboard-unicode-inserted')
+
+            offer('masked-test-clipboard', 'clipboard-password-owner')
+            focus_at(220, 'Synthetic password')
+            press(47, 4)
+            wait_for(lambda: field('passwordMatch', 'true'), 'explicit paste into synthetic masked web field', session)
+            frame('clipboard-masked-input')
+
+            def slow_offer(name):
+                owner, _ = offer(delayed_text, name)
+                focus_at(124, 'Note')
+                owner.send_signal(signal.SIGSTOP)
+                stack.callback(lambda: owner.poll() is None and owner.send_signal(signal.SIGCONT))
+                press(47, 4)
+                time.sleep(.25)  # The old source has not yet written to the offered pipe.
+                return owner
+
+            old = slow_offer('clipboard-focus-owner')
+            focus_at(172, 'Second field')
+            press(35)  # 'h' confirms that the new field really has focus.
+            wait_for(lambda: field('other', 'h'), 'focused second field while paste is in flight', session)
+            since = len(server.views)
+            old.send_signal(signal.SIGCONT)
+            time.sleep(.4)
+            assert not any(delayed_text in text for row in server.views[since:]
+                           for slot in ('value', 'other') for text in row.get(slot, ()))
+
+            old = slow_offer('clipboard-replaced-owner')
+            _, active_offer = offer(replacement, 'clipboard-current-owner')
+            since = len(server.views)
+            if old.poll() is None:
+                old.send_signal(signal.SIGCONT)
+            time.sleep(.4)
+            assert active_offer()
+            assert not any(value in text for row in server.views[since:] for slot in ('value', 'other')
+                           for text in row.get(slot, ()) for value in (delayed_text, replacement))
+
+            focus_at(172, 'Second field')
+            press(47, 4)
+            wait_for(lambda: field('other', 'h' + replacement), 'explicit paste of the new offer', session)
+            frame('clipboard-replacement-inserted')
+
+            press(38, 4)  # Ctrl+L enters Shell's address field.
+            time.sleep(.2)
+            address_entry = find('Search or type an address', Atspi.Role.ENTRY)
+            before = Atspi.Text.get_text(address_entry, 0, -1)
+            since = len(server.views)
+            press(47, 4)
+            time.sleep(.35)
+            after = Atspi.Text.get_text(find('Search or type an address', Atspi.Role.ENTRY), 0, -1)
+            assert after == before, (before, after)
+            assert not any(row.get('other') == ['h' + replacement * 2] for row in server.views[since:])
+            frame('clipboard-address-isolation')
+            (result / 'clipboard-receipt.json').write_text(json.dumps({
+                'helper_mapped': mapped, 'unicode_form': True, 'masked_form': True,
+                'stale_focus_ignored': True, 'replaced_offer_ignored': True, 'address_unchanged': True,
+                'observations': server.views,
+            }, indent=2))
+            return
+
         if video:
             private_display = wait_for(
                 lambda: next((path for path in runtime.glob('ml-web.*/wayland-0') if path.is_socket()), None),
@@ -672,16 +795,21 @@ def main():
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--cpu', action='store_true')
-    parser.add_argument('--video', action='store_true',
-                        help='Verify decoded mobile video through the direct Wayland browser profile')
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--video', action='store_true',
+                          help='Verify decoded mobile video through the direct Wayland browser profile')
+    scenario.add_argument('--clipboard', action='store_true',
+                          help='Verify ordinary Wayland text paste in browser forms')
+    parser.add_argument('--direct-profile', action='store_true',
+                        help='Exercise the direct profile in the test compositor')
     parser.add_argument('--allow-sandbox-fallback', action='store_true',
                         help='Record the explicit fallback on a runner that denies browser sandbox setup')
     options = parser.parse_args()
     options.artifacts.mkdir(parents=True, exist_ok=True)
-    if options.video and options.allow_sandbox_fallback:
-        parser.error('--video requires an operational WebKit sandbox')
+    if (options.video or options.clipboard) and options.allow_sandbox_fallback:
+        parser.error('Video and clipboard tests require an operational WebKit sandbox')
     run_browser(options.stage.resolve(), options.artifacts.resolve(), options.cpu,
-                options.allow_sandbox_fallback, options.video)
+                options.allow_sandbox_fallback, options.video, options.clipboard, options.direct_profile)
 
 
 if __name__ == '__main__':
