@@ -256,7 +256,10 @@ class Desktop:
         elif action == "bindings":
             bar.open("bindings")
         elif action == "dock" and bar.fixed_dock:
-            bar.open("launcher", toggle=True)
+            if bar.fullscreen:
+                bar.open("launcher", toggle=True)
+            else:
+                bar.toggle_keyboard_dock()
         elif action in ("dock", "overview", "launcher", "quick"):
             bar.open(action, toggle=True)
 
@@ -496,6 +499,7 @@ class Output:
         self.dock_motion = 0
         self.dock_closing = False
         self.fixed_dock = False
+        self.dock_keyboard = False
         self.fixed_dock_key = ()
         self.bottom_size = None
         self.wall = layer("mainline-wallpaper", monitor, Layer.Layer.BACKGROUND, ("TOP", "RIGHT", "BOTTOM", "LEFT"), -1)
@@ -516,6 +520,8 @@ class Output:
         self.edge.connect("clicked", lambda _: self.open("dock", toggle=True))
         self.edge.connect("touch-event", self.touch)
         self.handle.connect("unmap", lambda _: self.cancel_gesture(immediate=True))
+        self.handle.connect("notify::has-toplevel-focus", self.dock_focus_changed)
+        self.handle.connect("key-press-event", self.dock_key_pressed)
         self.handle.add(self.edge)
         self.rebuild_top()
         self.resize()
@@ -550,6 +556,7 @@ class Output:
             return
         if self.popup_kind == "dock":
             self.dismiss(immediate=True)
+        self.release_keyboard_dock()
         self.cancel_gesture(immediate=True)
         self.handle.remove(self.handle.get_child())
         self.fixed_dock = fixed
@@ -1104,6 +1111,7 @@ class Output:
         self.popup_motion = self.popup_body.add_tick_callback(animate)
 
     def dismiss(self, *, immediate=False):
+        self.release_keyboard_dock()
         if self.popup_kind == "dock" and self.dock_progress and not immediate and not self.fullscreen and self.desktop.duration(self):
             if not self.dock_closing:
                 self.dock_closing = True
@@ -1201,6 +1209,40 @@ class Output:
 
     def dock(self):
         self.popup_focus = self.build_dock(self.popup_body)
+
+    def toggle_keyboard_dock(self):
+        if self.dock_keyboard:
+            self.release_keyboard_dock()
+            return
+        if active := self.desktop.active_popup:
+            active.cancel_gesture(immediate=True)
+            active.dismiss(immediate=True)
+        self.desktop.active_popup = self
+        self.dock_keyboard = True
+        # Reuse the dock and its reservation. Overlay keyboard focus also lets
+        # the compositor route an outside click through the popup dismissal path.
+        Layer.set_layer(self.handle, Layer.Layer.OVERLAY)
+        Layer.set_keyboard_mode(self.handle, Layer.KeyboardMode.EXCLUSIVE)
+        self.handle.set_focus_visible(True)
+        self.dock_controls[0].grab_focus()
+
+    def release_keyboard_dock(self):
+        if not self.dock_keyboard:
+            return
+        self.dock_keyboard = False
+        self.desktop.active_popup = None
+        Layer.set_keyboard_mode(self.handle, Layer.KeyboardMode.ON_DEMAND)
+        Layer.set_layer(self.handle, Layer.Layer.TOP)
+
+    def dock_focus_changed(self, window, _property):
+        if not window.has_toplevel_focus():
+            self.release_keyboard_dock()
+
+    def dock_key_pressed(self, _window, event):
+        if self.dock_keyboard and event.keyval == Gdk.KEY_Escape:
+            self.release_keyboard_dock()
+            return True
+        return False
 
     def build_dock(self, body):
         self.dock_active_id = None

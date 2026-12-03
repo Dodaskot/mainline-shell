@@ -66,6 +66,8 @@ jobs:
           /usr/bin/python -B shell/tests/test_desktop_dock_morph.py \
             --compositor "$lib/mainline-compositor" --control "$lib/mainline-desktop-control" \
             --artifacts "$out/dock"
+          /usr/bin/python -B shell/tests/test_desktop_dock_keyboard.py \
+            --stage "$stage" --artifacts "$out/dock-keyboard"
           /usr/bin/python -B shell/tests/test_desktop_popup_motion.py \
             --stage "$stage" --artifacts "$out/popup-motion"
           /usr/bin/python -B shell/tests/test_window_light.py --stage "$stage" --artifacts "$out/light"
