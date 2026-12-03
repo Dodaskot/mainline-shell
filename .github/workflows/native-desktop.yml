@@ -95,6 +95,8 @@ jobs:
           xwayland_motion="$archive_tests/mainline-shell-$version/shell/tests/test_xwayland_geometry_motion.py"
           /usr/bin/python -B "$xwayland_motion" --stage "$stage" --scale 1.25 --artifacts "$out/xwayland-motion"
           /usr/bin/python -B "$xwayland_motion" --stage "$stage" --reduced --artifacts "$out/xwayland-motion-reduced"
+          /usr/bin/python -B "$xwayland_motion" --stage "$stage" --transfer --artifacts "$out/xwayland-transfer"
+          /usr/bin/python -B "$xwayland_motion" --stage "$stage" --transfer --reduced --artifacts "$out/xwayland-transfer-reduced"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
           /usr/bin/python -B shell/tests/test_desktop_files_height.py --stage "$stage" --artifacts "$out/files-height"
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
@@ -141,6 +143,7 @@ jobs:
             ${{ runner.temp }}/native-arch/quick-details/
             ${{ runner.temp }}/native-arch/xwayland/
             ${{ runner.temp }}/native-arch/xwayland-motion*/
+            ${{ runner.temp }}/native-arch/xwayland-transfer*/
             ${{ runner.temp }}/native-arch/files/
             ${{ runner.temp }}/native-arch/files-height/
             ${{ runner.temp }}/native-arch/files-mkdir/
