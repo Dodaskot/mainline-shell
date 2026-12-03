@@ -32,7 +32,7 @@ endif
 all: mainline-compositor mainline-desktop-control $(OVERVIEW_BRIDGE)
 
 mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
-		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h overview-preview.h $(COMPOSITOR_PROTOCOLS) \
+		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h overview-preview.h mobile-rotation.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
 		.protocols/mainline-overview-v1.server.h \
 		.protocols/wlr-layer-shell-unstable-v1-protocol.h ../ui/theme_file_format.h ../ui/desktop_geometry.h

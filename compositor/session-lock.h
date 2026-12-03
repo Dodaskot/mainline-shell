@@ -194,6 +194,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
 	wlr_seat_keyboard_notify_clear_focus(server->seat);
 	struct mainline_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
+		mobile_rotation_finish(output);
 		if (!already_locked) {
 			output->lock_presented = false;
 		}

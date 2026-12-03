@@ -59,6 +59,7 @@
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/util/box.h>
 #include <wlr/util/log.h>
+#include <wlr/util/transform.h>
 #include <xf86drmMode.h>
 #include <xkbcommon/xkbcommon.h>
 #ifdef MAINLINE_HAS_GLASS_BACKDROP
@@ -261,6 +262,10 @@ struct mainline_output {
 	struct mainline_workspace workspaces[MAINLINE_WORKSPACE_COUNT];
 	uint32_t active_workspace;
 	struct wlr_scene_rect *lock_background;
+	struct wlr_scene_buffer *rotation_snapshot;
+	struct wlr_surface *rotation_source;
+	struct wl_event_source *rotation_timer;
+	int rotation_width, rotation_height;
 	bool lock_presented;
 	uint32_t lock_commit;
 };
@@ -406,6 +411,7 @@ static enum caption_target caption_accessibility_focused(const struct mainline_t
 #include "caption-accessibility.h"
 #include "scene-glass.h"
 #include "overview-preview.h"
+#include "mobile-rotation.h"
 
 static bool window_is_placed(const struct mainline_toplevel *window) {
 	return window->maximized || window->fullscreen || window->snap != WINDOW_FLOATING;
@@ -950,6 +956,16 @@ static struct mainline_toplevel *desktop_toplevel_at(
 		struct mainline_server *server, double lx, double ly,
 		struct wlr_surface **surface, double *sx, double *sy, struct window_geometry_mapping *scale) {
 
+	if (server->mobile && !server->locked) {
+		struct mainline_output *output = find_output(server,
+			wlr_output_layout_output_at(server->output_layout, lx, ly));
+		if (output && output->rotation_snapshot) {
+			if (scale) {
+				*scale = (struct window_geometry_mapping){.x = 1, .y = 1};
+			}
+			return NULL;
+		}
+	}
 	struct wlr_scene_node *node = window_geometry_node_at(server, lx, ly, sx, sy, scale);
 	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
 		return NULL;
@@ -1784,6 +1800,7 @@ static bool clear_lost_layer_keyboard(struct mainline_server *server, struct wlr
 static void layer_commit(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, commit);
+	mobile_rotation_layer_commit(layer, false);
 	scene_glass_layer(layer);
 	if (layer->surface->initial_commit || layer->surface->current.committed) {
 		arrange_all(layer->server);
@@ -1812,6 +1829,7 @@ static void layer_map(struct wl_listener *listener, void *data) {
 static void layer_unmap(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, unmap);
+	mobile_rotation_layer_commit(layer, true);
 	overview_layer_map_changed(layer, false);
 	scene_glass_remove(&layer->glass);
 	struct mainline_server *server = layer->server;
@@ -1825,6 +1843,7 @@ static void layer_unmap(struct wl_listener *listener, void *data) {
 static void layer_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, destroy);
+	mobile_rotation_layer_commit(layer, true);
 	scene_glass_remove(&layer->glass);
 	wl_list_remove(&layer->commit.link);
 	wl_list_remove(&layer->map.link);
@@ -1898,6 +1917,10 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(scene_output, &now);
+	/* The retained buffer can occlude the surface that must commit its replacement. */
+	if (output->rotation_source) {
+		wlr_surface_send_frame_done(output->rotation_source, &now);
+	}
 	if (committed) {
 		overview_frame_done(output, &now);
 	}
@@ -2033,10 +2056,18 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 	wlr_output_swapchain_manager_init(&swapchains, server->backend);
 	bool ok = states && count && wlr_output_swapchain_manager_prepare(&swapchains, states, count);
 	if (apply && ok) {
+		struct mainline_output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			mobile_rotation_finish(output);
+		}
 		for (size_t i = 0; i < count && ok; ++i) {
 			struct wlr_backend_output_state *state = &states[i];
 			if (!state->base.enabled) {
 				continue;
+			}
+			struct mainline_output *output = find_output(server, state->output);
+			if (output) {
+				mobile_rotation_start(output, &state->base);
 			}
 			struct wlr_scene_output *scene = wlr_scene_get_scene_output(server->scene, state->output);
 			struct wlr_scene_output_state_options options = {
@@ -2081,6 +2112,12 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 	if (ok) {
 		wlr_output_configuration_v1_send_succeeded(config);
 	} else {
+		if (apply) {
+			struct mainline_output *output;
+			wl_list_for_each(output, &server->outputs, link) {
+				mobile_rotation_finish(output);
+			}
+		}
 		wlr_output_configuration_v1_send_failed(config);
 	}
 	if (states) {
@@ -2107,6 +2144,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 
 	struct mainline_output *output = wl_container_of(listener, output, request_state);
 	const struct wlr_output_event_request_state *event = data;
+	mobile_rotation_finish(output);
 	if (wlr_output_commit_state(output->wlr_output, event->state)) {
 		if (!output->wlr_output->enabled) {
 			overview_output_removed(output->server, output->wlr_output);
@@ -2118,6 +2156,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
 	struct mainline_server *server = output->server;
+	mobile_rotation_finish(output);
 	overview_output_removed(server, output->wlr_output);
 	/* wlroots releases output add-ons after this signal. Stop scene updates
 	 * from entering the dying output as windows and layers are relocated. */
