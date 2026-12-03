@@ -12,16 +12,31 @@ fi
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$XDG_RUNTIME_DIR/mainline-shell/notifications-$$.sock"
 unset MAINLINE_SHELL_IDLE_PID
 chrome=
+agent_pid=
 sleep_pid=
-if [ "${MAINLINE_SHELL_NESTED:-1}" = 0 ] && command -v gtklock >/dev/null; then
-    python3 -B "$libdir/desktop_sleep.py" 9>&- &
-    sleep_pid=$!
-    export MAINLINE_SHELL_IDLE_PID=$sleep_pid
+if [ "${MAINLINE_SHELL_NESTED:-1}" = 0 ]; then
+    for agent in /usr/lib/polkit-kde-authentication-agent-1 \
+                 /usr/libexec/polkit-kde-authentication-agent-1 \
+                 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 \
+                 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+                 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
+                 /usr/libexec/polkit-gnome-authentication-agent-1; do
+        if [ -x "$agent" ]; then
+            "$agent" 9>&- &
+            agent_pid=$!
+            break
+        fi
+    done
+    if command -v gtklock >/dev/null; then
+        python3 -B "$libdir/desktop_sleep.py" 9>&- &
+        sleep_pid=$!
+        export MAINLINE_SHELL_IDLE_PID=$sleep_pid
+    fi
 fi
 python3 -B "$libdir/notifications.py" 9>&- &
 notifications=$!
 cleanup() {
-    for pid in "$chrome" "$notifications" "$sleep_pid"; do
+    for pid in "$chrome" "$notifications" "$sleep_pid" "$agent_pid"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
     done
 }

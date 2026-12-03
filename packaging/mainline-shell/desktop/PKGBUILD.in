@@ -12,6 +12,7 @@ depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'li
          'json-c' 'gtklock' 'wlr-randr' 'libdrm' 'libxau' 'libinput' 'cairo' 'pixman' 'util-linux')
 makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'cmake' 'qt6-declarative')
 optdepends=('xdg-desktop-portal-gtk: GTK file chooser' 'sddm: Mainline graphical greeter'
+            'polkit-kde-agent: interactive authorization for desktop system actions'
             'grim: local screenshots' 'xorg-xwayland: legacy X11 applications' 'wireplumber: audio output and application volume')
 conflicts=('mainline-shell' 'mainline-shell-git')
 source=("mainline-shell-$pkgver.tar.xz")
