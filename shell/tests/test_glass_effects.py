@@ -152,6 +152,7 @@ def exercise(out, stage):
                         assert screen_box[0]==appearance_box[0] and screen_box[2]==appearance_box[2]
                     capture("settings")
                     title = heading_bounds(out / f"{label}-settings.png", back_box)
+                    search_layout = None
                     if stage:
                         tap(get(settings,"Пошук налаштувань",Atspi.Role.ENTRY))
                         enter = get(settings,"Enter",Atspi.Role.PUSH_BUTTON)
@@ -162,11 +163,43 @@ def exercise(out, stage):
                             assert ex >= sx+sw, (ex, sx, sw)
                         tap(get(settings,"b",Atspi.Role.PUSH_BUTTON))
                         get(settings,"Bluetooth",Atspi.Role.PUSH_BUTTON)
-                        entry = get(settings,"Пошук налаштувань",Atspi.Role.ENTRY)
-                        assert Atspi.Text.get_text(entry,0,-1)=="b"
+
+                        def search_query():
+                            entry = child(settings,"Пошук налаштувань",Atspi.Role.ENTRY)
+                            return Atspi.Text.get_text(entry,0,-1) if entry else None
+
+                        assert search_query() == "b"
                         capture("search-keyboard")
+                        clear_with_keyboard = bounds(get(settings,"Clear search",Atspi.Role.PUSH_BUTTON))
                         tap(get(settings,"Enter",Atspi.Role.PUSH_BUTTON))
-                        tap(get(settings,"Clear search",Atspi.Role.PUSH_BUTTON))
+
+                        def clear_in_expanded_search():
+                            if child(settings,"Enter",Atspi.Role.PUSH_BUTTON):
+                                return None
+                            clear = child(settings,"Clear search",Atspi.Role.PUSH_BUTTON)
+                            if clear:
+                                rect = clear.get_extents(Atspi.CoordType.WINDOW)
+                                if (rect.y == search_box[1] and rect.width == rect.height == search_box[3]
+                                        and rect.x + rect.width == search_box[0] + search_box[2]):
+                                    return clear
+
+                        # The side keyboard squeezes the search row in landscape,
+                        # and Clear exists even before Enter has closed the keyboard.
+                        try:
+                            clear = wait_for(clear_in_expanded_search, "Clear search in the expanded row after Enter", shell)
+                            clear_without_keyboard = bounds(clear)
+                            assert search_query() == "b"
+                            if width > height:
+                                assert clear_without_keyboard[0] > clear_with_keyboard[0]
+                            tap(clear)
+                            wait_for(lambda: search_query() == "" and
+                                             child(settings,"Clear search",Atspi.Role.PUSH_BUTTON) is None,
+                                     "cleared search query after a pointer click", shell)
+                        except RuntimeError:
+                            capture("search-transition-timeout")
+                            raise
+                        search_layout = {"clear_with_keyboard":clear_with_keyboard,
+                                         "clear_without_keyboard":clear_without_keyboard}
                         appearance = get(settings,"Оформлення",Atspi.Role.PUSH_BUTTON)
                     tap(appearance)
                     appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
@@ -277,6 +310,7 @@ def exercise(out, stage):
                                     "effect_radio_controls":targets,"gpu":gpu,"light_slider_bounds":settings_slider,
                                     "initial_effect":initial,"saved":2}
                     if stage:
+                        receipt[label]["search_keyboard_transition"] = search_layout
                         tap(get(glass,"Назад",Atspi.Role.PUSH_BUTTON))
                         appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
                         tap(get(appearance_page,"Анімації",Atspi.Role.PUSH_BUTTON))
