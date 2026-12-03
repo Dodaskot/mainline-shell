@@ -6,6 +6,7 @@ import argparse
 import os
 from pathlib import Path
 import pwd
+import re
 import sys
 
 import gi
@@ -20,6 +21,7 @@ if not (source_dir / "desktop.py").exists():
 
 from common import ShellError, atomic_json
 from desktop_state import Sway, placement, read_settings, settings_dir
+from theme_store import codec
 
 
 class Terminal(Gtk.Application):
@@ -28,7 +30,8 @@ class Terminal(Gtk.Application):
         self.directory = directory
         self.base = settings_dir()
         self.preferences = self.base / "desktop-terminal.json"
-        self.colours = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", source_dir)) / "desktop-terminal-colours.json"
+        assets = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", source_dir))
+        self.colours = read_settings(assets / "desktop-terminal-colours.json")
         self.previous = None
         self.last_settings = None
         self.shell = pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
@@ -84,10 +87,35 @@ class Terminal(Gtk.Application):
         if error or pid <= 0:
             self.failure(self.tr("Could not start the login shell", "Не вдалося запустити оболонку входу"))
 
+    def imported_palette(self, code, *, match_interface=False):
+        if not code or code in codec.RESERVED or not re.fullmatch(r"[a-z0-9-]{3,23}", code):
+            return None
+        try:
+            colours = codec.read_terminal_colors(self.base / "themes" / f"{code}.theme", match_interface=match_interface)
+        except OSError:
+            return None
+        if colours is None:
+            return None
+        background, foreground, ansi, light = colours
+        palette = [f"#{colour:06x}" for colour in ansi]
+        if light and not palette:
+            palette = self.colours.get("theme", {}).get("daylight", {}).get("ansi", [])
+        return {"bg": f"#{background:06x}", "fg": f"#{foreground:06x}", "ansi": palette}
+
+    def palette(self, settings):
+        scheme = settings.get("terminal_scheme")
+        theme = settings.get("theme")
+        scheme = scheme if isinstance(scheme, str) else None
+        theme = theme if isinstance(theme, str) else None
+        return (self.colours.get("scheme", {}).get(scheme) or self.imported_palette(scheme)
+                or self.colours.get("theme", {}).get(theme) or self.imported_palette(theme, match_interface=True)
+                or {"bg": "#0b0e13", "fg": "#e5e9ef", "ansi": []})
+
     def refresh(self):
         shell = read_settings(self.base / "settings.json")
         terminal = read_settings(self.preferences)
-        state = (shell, terminal)
+        chosen = self.palette(shell)
+        state = (shell, terminal, chosen)
         if state == self.last_settings:
             return GLib.SOURCE_CONTINUE
         self.last_settings = state
@@ -109,11 +137,6 @@ class Terminal(Gtk.Application):
         font.set_size(size * Pango.SCALE)
         self.term.set_font(font)
         self.term.set_scrollback_lines(scrollback)
-        colours = read_settings(self.colours)
-        chosen = (colours.get("scheme", {}).get(shell.get("terminal_scheme"))
-                  or colours.get("theme", {}).get(shell.get("theme"))
-                  or {"bg": "#0b0e13", "fg": "#e5e9ef", "ansi": []})
-
         def rgba(text):
             value = Gdk.RGBA()
             value.parse(text)

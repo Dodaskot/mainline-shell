@@ -46,16 +46,38 @@ READABLE = (('text', 'bg', 4.5), ('text', 'panel', 4.5), ('text', 'panel2', 4.5)
 HEADER = struct.Struct('<8s' + 'I' + 'I' * (len(COLORS) + 12 + 2 + 16) + 'III' + 'II' + 'IIII' + '24s48s80s')
 
 
-def read_interface_colors(path):
+def _read_theme_header(path):
     with path.open('rb') as theme:
         header = theme.read(HEADER.size)
     if len(header) != HEADER.size:
         return None
     signature, flags, *fields = HEADER.unpack(header)
-    if signature != MAGIC or not flags & FLAG_UI:
+    return (flags, fields) if signature == MAGIC else None
+
+
+def read_interface_colors(path):
+    header = _read_theme_header(path)
+    if header is None or not header[0] & FLAG_UI:
         return None
-    colors = fields[:len(COLORS)]
+    colors = header[1][:len(COLORS)]
     return dict(zip(COLORS, colors)) if all(value <= 0xffffff for value in colors) else None
+
+
+def read_terminal_colors(path, *, match_interface=False):
+    """Return background, foreground, ANSI colors and whether the theme is light."""
+    header = _read_theme_header(path)
+    if header is None:
+        return None
+    flags, fields = header
+    if not flags & (FLAG_UI if match_interface else FLAG_TERMINAL):
+        return None
+    start = len(COLORS) + 12  # The interface colors are followed by six fills and six inks.
+    end = start + (18 if flags & FLAG_TERMINAL else 2)
+    colors = fields[start:end]
+    if any(value > 0xffffff for value in colors):
+        return None
+    background, foreground, *ansi = colors
+    return background, foreground, ansi, bool(flags & FLAG_LIGHT)
 
 
 class ThemeError(Exception):
