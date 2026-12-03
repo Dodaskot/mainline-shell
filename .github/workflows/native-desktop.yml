@@ -67,6 +67,10 @@ jobs:
           /usr/bin/python -B shell/tests/test_window_light.py --stage "$stage" --artifacts "$out/light"
           /usr/bin/python -B shell/tests/test_window_geometry_motion.py \
             --stage "$stage" --artifacts "$out/window-geometry-motion"
+          /usr/bin/python -B shell/tests/test_cross_output_window_motion.py \
+            --stage "$stage" --artifacts "$out/cross-output-90"
+          /usr/bin/python -B shell/tests/test_cross_output_window_motion.py \
+            --stage "$stage" --rotation 270 --reverse --artifacts "$out/cross-output-270"
           /usr/bin/python -B shell/tests/test_desktop_screenshot.py \
             --compositor "$lib/mainline-compositor" --artifacts "$out/screenshot"
           # Compile the real client fixture from the distributed source tree.
@@ -122,6 +126,7 @@ jobs:
             ${{ runner.temp }}/native-arch/hotplug/
             ${{ runner.temp }}/native-arch/dock/
             ${{ runner.temp }}/native-arch/light/
+            ${{ runner.temp }}/native-arch/cross-output-*/
             ${{ runner.temp }}/native-arch/decoration/
             ${{ runner.temp }}/native-arch/window-overview/
             ${{ runner.temp }}/native-arch/fullscreen-focus/
