@@ -142,7 +142,6 @@ static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_b
     window_geometry_stop(window);
     struct mainline_server *server = window->server;
     if (!window_initialized(window) || !workspace_window_visible(window) || !window->output ||
-            (transfer && !window->xdg_toplevel) ||
             from.width <= 0 || from.height <= 0 ||
             wl_list_length(&server->geometry_motions) >= WINDOW_GEOMETRY_MAX_WINDOWS) {
         return;

@@ -159,6 +159,7 @@ struct mainline_server {
 	struct wl_listener cursor_button;
 	struct wl_listener cursor_axis;
 	struct wl_listener cursor_frame;
+	bool pointer_rebase;
 	struct wl_listener touch_down, touch_up, touch_motion, touch_cancel, touch_frame;
 	struct mainline_contact contacts[32];
 	unsigned int touch_devices;
@@ -1060,6 +1061,8 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 		}
 		return;
 	}
+	bool rebase = server->pointer_rebase;
+	server->pointer_rebase = false;
 	enum caption_target target;
 	struct mainline_toplevel *caption = NULL;
 	if (!wlr_seat_pointer_has_grab(seat)) {
@@ -1086,7 +1089,11 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
 	}
 	if (surface) {
-
+		if (rebase && seat->pointer_state.focused_surface == surface && !wlr_seat_pointer_has_grab(seat)) {
+			/* Xwayland converts local motion using the new X root origin.
+			 * Resend even when the pointer lands on the same local pixel. */
+			wlr_seat_pointer_warp(seat, sx + 1, sy);
+		}
 		wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
 		wlr_seat_pointer_notify_motion(seat, time, sx, sy);
 	} else {
@@ -1269,8 +1276,10 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_seat_pointer_state *pointer = &server->seat->pointer_state;
 	bool was_held = pointer->button_count > 0;
 	if (!was_held && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-		if (!wl_list_empty(&server->geometry_motions) && !wlr_seat_pointer_has_grab(server->seat)) {
+		if ((server->pointer_rebase || !wl_list_empty(&server->geometry_motions)) &&
+				!wlr_seat_pointer_has_grab(server->seat)) {
 			process_cursor_motion(server, event->time_msec);
+			wlr_seat_pointer_notify_frame(server->seat);
 		}
 		server->pointer_origin_x = server->cursor->x - pointer->sx / server->pointer_scale_x;
 		server->pointer_origin_y = server->cursor->y - pointer->sy / server->pointer_scale_y;
@@ -1705,6 +1714,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	window_geometry_restore(&geometry, 0);
 	if (committed && window_geometry_frame_committed(output)) {
 		process_cursor_motion(output->server, (uint32_t)window_motion_clock());
+		wlr_seat_pointer_notify_frame(output->server->seat);
 	} else if (!committed) {
 		window_geometry_restore_captions(output);
 	}

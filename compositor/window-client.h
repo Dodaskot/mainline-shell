@@ -103,6 +103,9 @@ static void window_set_position(struct mainline_toplevel *window, int x, int y) 
 	wlr_scene_node_set_position(&window->scene_tree->node, x, y);
 #ifdef MAINLINE_HAS_XWAYLAND
 	if (window->x11 && (window->x11->x != xwayland_coordinate(x) || window->x11->y != xwayland_coordinate(y))) {
+		if (window->surface && window->server->seat->pointer_state.focused_surface == window->surface) {
+			window->server->pointer_rebase = true;
+		}
 		xwayland_configure(window, window->x11->width, window->x11->height);
 	}
 #endif
