@@ -59,6 +59,18 @@ TERMINAL_FRAME = b"""
         inset 0 -2px 3px 3px alpha(#ffe4b3, .64),
         inset 0 0 4px 5px alpha(white, .20);
     }
+    /* A translucent groove separates the outer light from the inner highlight. */
+    window.ml-terminal-glass:not(.maximized):not(.fullscreen):not(.tiled) decoration {
+      border: 3px solid alpha(#d3c4ef, .58);
+      background-clip: padding-box;
+      box-shadow: 0 0 0 1px alpha(#fcf8ff, .68),
+        0 6px 14px 0 alpha(#3a2f7a, .30), 0 2px 3px 0 alpha(#3a2f7a, .38),
+        inset 0 0 1px 2px alpha(white, .72),
+        inset 2px 0 3px 2px alpha(#eedbff, .61),
+        inset -2px 0 3px 2px alpha(#bdf3da, .59),
+        inset 0 -2px 3px 2px alpha(#ffe4b3, .50),
+        inset 0 0 4px 4px alpha(white, .14);
+    }
     .ml-terminal-glass .ml-caption {
       background-color: transparent;
       background-image: linear-gradient(180deg, alpha(white, .12), alpha(white, .04));
