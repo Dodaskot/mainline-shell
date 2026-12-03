@@ -12,18 +12,19 @@ import sys
 
 from PIL import Image, ImageStat
 from private_bus import start_private_test
-from test_desktop_glass_backdrop import PATTERN_APP, contrast, fixture
+from test_desktop_glass_backdrop import COLORS, PATTERN_APP, contrast, fixture
 from test_motion_wayland import process
-from test_sway_session import wait_for
+from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, out, theme, renderer, expected_blur):
+def exercise(stage, out, theme, renderer, expected_blur, gesture):
     out.mkdir(parents=True, exist_ok=True)
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True)
     (config / "settings.json").write_text(json.dumps({"theme": theme, "effects": 2, "language": 0}))
-    (config / "desktop.json").write_text('{"panel_defaults":{"dock_mode":"always"}}')
+    panel = {"dock_mode": "gesture" if gesture else "always", "motion_ms": 0}
+    (config / "desktop.json").write_text(json.dumps({"panel_defaults": panel}))
     lib = stage / "lib/mainline-shell"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_DESKTOP="1", WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER=renderer,
@@ -50,7 +51,7 @@ def exercise(stage, out, theme, renderer, expected_blur):
                          if w["app"] == PATTERN_APP and w["rect"]["height"] > 0), None)
 
         window = wait_for(pattern_window, "floating striped client", app)
-        x, y, span = 1280 // 2 - 64, 720 - 6, 128
+        x, y, span = 1280 // 2 - 64, 720 - (40 if gesture else 6), 128
         area = (x, y, x + span, y + 1)
 
         def colour_delta(first, second):
@@ -60,12 +61,27 @@ def exercise(stage, out, theme, renderer, expected_blur):
 
         assert not window["maximized"], window
 
+        palette = sorted(tuple(round(v * 255) for v in colour) for colour in COLORS[0])
+
         def striped():
             shot = capture("window")
-            return shot if contrast(shot, x, y, span) > 15 else None
+            # An animating client can already have visible stripes before its first full-opacity frame.
+            pair = sorted(shot.getpixel((column, y)) for column in (x, x + 8))
+            if all(abs(a - b) <= 2 for pixel, colour in zip(pair, palette) for a, b in zip(pixel, colour)):
+                return shot
 
         raw = wait_for(striped, "striped floating window painted beneath dock position", app)
         chrome = stack.enter_context(process([sys.executable, "-B", lib / "desktop_chrome.py"], env, out / "chrome.log"))
+
+        if gesture:
+            point = (640, 708)
+            wait_for(lambda: capture("handle").getpixel(point) != raw.getpixel(point),
+                     "gesture handle at the bottom of the output", chrome)
+            pointer = VirtualPointer(runtime, env)
+            stack.callback(pointer.close)
+            pointer.send("move 640 708 1280 720")
+            pointer.send("press")
+            pointer.send("release")
 
         def painted():
             shot = capture("dock-a")
@@ -84,7 +100,7 @@ def exercise(stage, out, theme, renderer, expected_blur):
         delta = colour_delta(first, second)
         raw_edges, filtered_edges = contrast(raw, x, y, span), contrast(first, x, y, span)
         used_glass = "Live scene glass via GLES2" in (out / "server.log").read_text()
-        result = {"theme": theme, "renderer": renderer, "scene_glass": used_glass,
+        result = {"theme": theme, "renderer": renderer, "dock_mode": panel["dock_mode"], "scene_glass": used_glass,
                   "probe": list(area), "uncovered_edge_contrast": raw_edges, "dock_edge_contrast": filtered_edges,
                   "lower_window_colour_delta": delta, "floating_window": window["rect"]}
         (out / "result.json").write_text(json.dumps(result, indent=2)+"\n")
@@ -106,7 +122,8 @@ if __name__ == "__main__":
         parser.add_argument("out", type=Path)
         parser.add_argument("theme", choices=("daylight", "graphite", "aurora", "amoled"))
         parser.add_argument("renderer", choices=("gles2", "pixman"))
+        parser.add_argument("--gesture", action="store_true", help="Reveal the dock by clicking the gesture handle")
         parser.add_argument("--baseline", action="store_true", help="Record a previous package for comparison")
         args = parser.parse_args()
         exercise(args.stage.resolve(), args.out.resolve(), args.theme, args.renderer,
-                 None if args.baseline else args.renderer == "gles2")
+                 None if args.baseline else args.renderer == "gles2", args.gesture)
