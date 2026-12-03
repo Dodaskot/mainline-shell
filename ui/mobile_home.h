@@ -7,6 +7,7 @@ enum {
     MOBILE_HOME_STATUS_HEIGHT = 42, MOBILE_APPS_TOP = 158,
     MOBILE_KEY_ROW = 36, MOBILE_KEY_GAP = 4,
     MOBILE_HOME_TITLE_FONT = 1, MOBILE_HOME_CLOCK_FONT = 2,
+    MOBILE_TABLET_WIDTH = 720,
 };
 
 typedef struct {int columns,width,height,left,step;} MobileHomeGrid;
@@ -22,7 +23,9 @@ static int mobile_home_height(void){return MIN(CH,desktop_file_output_height);}
 
 static MobileHomeGrid mobile_home_grid(int width_available){
     int inner=width_available-2*MOBILE_PAGE_MARGIN_LP;
-    int columns=CLAMP((inner+MOBILE_GRID_GAP_LP)/(MOBILE_CARD_MIN_WIDTH_LP+MOBILE_GRID_GAP_LP),1,4);
+    bool wide=desktop_file_output_width>=MOBILE_TABLET_WIDTH||mobile_home_width()>mobile_home_height();
+    int capacity=(inner+MOBILE_GRID_GAP_LP)/(MOBILE_CARD_MIN_WIDTH_LP+MOBILE_GRID_GAP_LP);
+    int columns=CLAMP(capacity,1,wide?4:2);
     int width=MIN(MOBILE_CARD_MAX_WIDTH_LP,(inner-MOBILE_GRID_GAP_LP*(columns-1))/columns);
     int height=(2*width+1)/3;
     int left=(width_available-width*columns-MOBILE_GRID_GAP_LP*(columns-1))/2;

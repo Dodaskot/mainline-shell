@@ -3,6 +3,7 @@
 """Require a visible cold German Daylight Home, Apps and Files on a private native seat."""
 import argparse
 from contextlib import contextmanager, ExitStack
+import csv
 import json
 import os
 from pathlib import Path
@@ -139,6 +140,18 @@ def run(stage, result, arm_replay, fontconfig):
             assert visible is not None, 'no complete Shell body visible within 8 seconds'
             receipt['first_visible_ms'] = visible
             assert check_frame(sample, '01-home', ('Startseite', 'Favoriten', 'Dateien')), 'German Home not visible'
+            words = subprocess.check_output(['tesseract', result / '01-home-body.png', 'stdout',
+                                             '-l', ocr_language, '--psm', '11', 'tsv'],
+                                            stderr=subprocess.DEVNULL, text=True, timeout=8)
+            cards = {row['text']: (int(row['left']), int(row['top']))
+                     for row in csv.DictReader(words.splitlines(), delimiter='\t')
+                     if row['text'] in ('Dateien', 'Browser', 'Terminal', 'Player')}
+            assert len(cards) == 4, cards
+            files, browser, terminal, player = (cards[name] for name in ('Dateien', 'Browser', 'Terminal', 'Player'))
+            assert abs(files[1] - browser[1]) <= 24 and abs(terminal[1] - player[1]) <= 24, cards
+            assert abs(files[0] - terminal[0]) <= 24 and abs(browser[0] - player[0]) <= 24, cards
+            assert browser[0] - files[0] >= 288 and terminal[1] - files[1] >= 192, cards
+            receipt['portrait_favorites'] = cards
             pid_path = display.parent / 'mainline-shell/shell.pid'
             receipt['renderer_pid'] = int(pid_path.read_text())
             receipt['renderer_first_submit'] = re.search(r'shell-profile submit frame=1 [^\n]*',
