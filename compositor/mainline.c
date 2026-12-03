@@ -270,6 +270,7 @@ struct mainline_output {
 	struct wlr_surface *rotation_source;
 	struct wl_event_source *rotation_timer;
 	int rotation_width, rotation_height;
+	unsigned rotation_waited_ms;
 	bool lock_presented;
 	uint32_t lock_commit;
 };

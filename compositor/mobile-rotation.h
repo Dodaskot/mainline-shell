@@ -3,8 +3,12 @@
 #define MAINLINE_MOBILE_ROTATION_H
 
 /* One old layer buffer remains visible during the configure/commit handshake.
- * It is placed at the same physical orientation, without an animation. */
+ * It is placed at the same physical orientation, without an animation.
+ * It stays until the Shell commits a buffer of another size or unmaps: a slow
+ * renderer would otherwise show its old portrait buffer unrotated beside a
+ * black band. A client that never answers releases it after the limit. */
 #define MOBILE_ROTATION_TIMEOUT_MS 160
+#define MOBILE_ROTATION_LIMIT_MS 2000
 
 static void mobile_rotation_finish(struct mainline_output *output){
 	if (output->rotation_timer) {
@@ -22,8 +26,21 @@ static void mobile_rotation_finish(struct mainline_output *output){
 	}
 }
 
+static bool mobile_rotation_awaits_commit(const struct mainline_output *output){
+	const struct wlr_surface *source = output->rotation_source;
+	/* rotation_width/height are the new logical size; the old one is swapped. */
+	return source && source->mapped && source->current.width == output->rotation_height &&
+		source->current.height == output->rotation_width;
+}
+
 static int mobile_rotation_timeout(void *data){
-	mobile_rotation_finish(data);
+	struct mainline_output *output = data;
+	output->rotation_waited_ms += MOBILE_ROTATION_TIMEOUT_MS;
+	if (output->rotation_waited_ms < MOBILE_ROTATION_LIMIT_MS && mobile_rotation_awaits_commit(output) &&
+			wl_event_source_timer_update(output->rotation_timer, MOBILE_ROTATION_TIMEOUT_MS) == 0) {
+		return 0;
+	}
+	mobile_rotation_finish(output);
 	return 0;
 }
 
@@ -32,10 +49,8 @@ static void mobile_rotation_layer_commit(struct mainline_layer *layer, bool unma
 	if (!output || output->rotation_source != layer->surface->surface) {
 		return;
 	}
-	struct wlr_surface *source = output->rotation_source;
 	if (unmapped || layer->surface->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY ||
-			(source->current.width == output->rotation_width &&
-			source->current.height == output->rotation_height)) {
+			!mobile_rotation_awaits_commit(output)) {
 		mobile_rotation_finish(output);
 	}
 }
@@ -94,6 +109,7 @@ static void mobile_rotation_start(struct mainline_output *output,
 		output->rotation_source = source;
 		output->rotation_width = old.height;
 		output->rotation_height = old.width;
+		output->rotation_waited_ms = 0;
 		output->rotation_timer = wl_event_loop_add_timer(wl_display_get_event_loop(server->wl_display),
 			mobile_rotation_timeout, output);
 		if (!output->rotation_timer || wl_event_source_timer_update(output->rotation_timer, MOBILE_ROTATION_TIMEOUT_MS) < 0) {
