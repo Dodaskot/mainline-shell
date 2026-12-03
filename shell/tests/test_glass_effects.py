@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+from statistics import median
 import subprocess
 import tempfile
 import time
@@ -55,6 +56,34 @@ def heading_bounds(frame, back):
     return [box[0] + bounds[0], box[1] + bounds[1], box[0] + bounds[2], box[1] + bounds[3]]
 
 
+def balanced_favorite_edges(frame, cards):
+    with Image.open(frame) as image:
+        luminance = image.convert("L")
+    pixel = luminance.load()
+    result = {}
+    for name, (x, y, width, height) in cards.items():
+        right, bottom = x + width - 1, y + height - 1
+        jumps = []
+        for offset in range(2, 8):
+            for row in (y + offset, bottom - offset):
+                jumps.extend((abs(pixel[x, row] - pixel[x - 1, row]),
+                              abs(pixel[right, row] - pixel[right + 1, row])))
+            for column in (x + offset, right - offset):
+                jumps.extend((abs(pixel[column, y] - pixel[column, y - 1]),
+                              abs(pixel[column, bottom] - pixel[column, bottom + 1])))
+        corner_jump = sorted(jumps)[len(jumps) * 95 // 100]
+
+        # Sample the side away from the adjacent card so its shadow cannot
+        # contaminate the distant background measurement.
+        edge, direction = (x, -1) if name in ("Файли", "Термінал") else (right, 1)
+        shadow = median(pixel[edge + 12 * direction, row] - pixel[edge + 2 * direction, row]
+                        for row in range(y + height // 3, y + height * 2 // 3))
+        result[name] = {"corner_luma_jump_p95": corner_jump, "outside_shadow_luma_drop": shadow}
+    assert all(edge["corner_luma_jump_p95"] <= 8 and edge["outside_shadow_luma_drop"] >= 3
+               for edge in result.values()), result
+    return result
+
+
 def exercise(out, stage):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     lib = stage / "lib/mainline-shell" if stage else ROOT / "shell"
@@ -66,7 +95,8 @@ def exercise(out, stage):
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
     if stage:
         compositor_command = [lib / "mainline-compositor", "--headless-test"]
-        env.update(MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile", WLR_HEADLESS_OUTPUTS="1")
+        env.update(MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile", WLR_HEADLESS_OUTPUTS="1",
+                   MAINLINE_SHELL_PROFILE="1")
     else:
         conf = runtime / "sway.conf"
         conf.write_text("xwayland disable\noutput * mode 540x1204\nseat seat0 fallback true\n")
@@ -126,6 +156,15 @@ def exercise(out, stage):
                     except RuntimeError:
                         capture("startup-timeout")
                         raise
+                    if stage and initial == 1:
+                        shader_log = out / (label + ".log")
+                        wait_for(lambda: re.search(r"helper_us=[1-9]\d*", shader_log.read_text()),
+                                 "presented Balanced GLES Home", shell, timeout=25)
+                        cards = {name: bounds(get(home, name, Atspi.Role.PUSH_BUTTON))
+                                 for name in ("Файли", "Браузер", "Термінал", "Плеєр")}
+                        capture("balanced-favorites")
+                        receipt["balanced_favorite_edges"] = balanced_favorite_edges(
+                            out / f"{label}-balanced-favorites.png", cards)
                     tap(get(home,"Панель",Atspi.Role.PUSH_BUTTON))
                     panel = get(app,"Панель",Atspi.Role.FRAME)
                     volume = get(panel,"Гучність",Atspi.Role.SLIDER)
