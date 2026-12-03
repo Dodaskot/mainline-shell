@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import subprocess
 import tempfile
@@ -52,33 +53,59 @@ def normalized(text):
                    if not unicodedata.combining(char))
 
 
-def rotation_dark_tiles(body):
-    # Sample columns and rows across the entire Daylight Files body. Ignore
-    # the outermost 1% at each side and count near-black pixels so gradients,
-    # empty space and the narrower landscape content column are still valid.
-    left = body.width // 100
-    width = body.width - 2 * left
+def rotation_dark_tiles(frame):
+    # Check every part of the Daylight output, including its navigation area.
+    # Icons and text cover only a small fraction of a tile.
     tiles = []
     for row in range(3):
         bands = []
         for column in range(8):
-            tile = body.crop((left + width * column // 8, body.height * row // 3,
-                              left + width * (column + 1) // 8, body.height * (row + 1) // 3))
+            tile = frame.crop((frame.width * column // 8, frame.height * row // 3,
+                               frame.width * (column + 1) // 8, frame.height * (row + 1) // 3))
             bands.append(round(100 * sum(tile.histogram()[:32]) / (tile.width * tile.height), 2))
         tiles.append(bands)
     return tiles
 
 
-def run(stage, result, arm_replay, fontconfig):
+def traced_renderer_libdir(libdir, work, trace):
+    # Keep the package untouched. Only the mobile shell UI emits the client
+    # protocol so object IDs from the compositor and navigation cannot collide.
+    view = work / 'renderer-trace-lib'
+    view.mkdir()
+    for entry in libdir.iterdir():
+        if entry.name != 'mainline-shell':
+            (view / entry.name).symlink_to(entry)
+    trace.write_bytes(b'')
+    # Helpers forked by the UI may open their own Wayland connections.
+    python = work / 'untraced-python'
+    python.write_text('#!/bin/sh\nunset WAYLAND_DEBUG\nexec /usr/bin/python3 "$@"\n')
+    python.chmod(0o700)
+    wrapper = view / 'mainline-shell'
+    binary = shlex.quote(str(libdir / 'mainline-shell'))
+    dest = shlex.quote(str(trace))
+    wrapper.write_text(f'#!/bin/sh\nexec env WAYLAND_DEBUG=client {binary} "$@" '
+                       f'--python {shlex.quote(str(python))} 2>>{dest}\n')
+    wrapper.chmod(0o700)
+    return view
+
+
+def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
     result.mkdir(parents=True, exist_ok=True)
     libdir = 'lib/mainline-shell-mobile-native' if arm_replay else 'lib/mainline-shell'
     binary = 'mainline-shell-mobile-native' if arm_replay else 'mainline-shell-mobile'
     log = result / 'session.log'
+    renderer_log = result / 'renderer-wayland.log' if trace_renderer else log
     receipt = {'arm_replay': arm_replay, 'fontconfig': str(fontconfig) if fontconfig else 'native default',
                'startup_limit_ms': STARTUP_LIMIT * 1000, 'pass': False, 'frames': {}}
     ocr_langs = subprocess.check_output(['tesseract', '--list-langs'], text=True).splitlines()
     ocr_language = 'deu' if 'deu' in ocr_langs else 'eng'
     receipt['ocr_language'] = ocr_language
+
+    def capture_boundary():
+        boundary = {'monotonic_ns': time.monotonic_ns()}
+        if trace_renderer:
+            boundary['trace_bytes'] = renderer_log.stat().st_size
+        return boundary
 
     def body_crop(source):
         with Image.open(source) as image:
@@ -132,6 +159,9 @@ def run(stage, result, arm_replay, fontconfig):
                        MAINLINE_SHELL_LIBDIR=str(stage / libdir), MAINLINE_SHELL_MOBILE_SCALE='2',
                        MAINLINE_SHELL_PROFILE='1', MAINLINE_TRACE_INPUT='1', LC_ALL='C.UTF-8',
                        WLR_RENDERER='pixman', XDG_DATA_DIRS=str(stage / 'share') + ':/usr/local/share:/usr/share')
+            if trace_renderer:
+                env['MAINLINE_SHELL_LIBDIR'] = str(traced_renderer_libdir(stage / libdir, work, renderer_log))
+                receipt['renderer_trace'] = renderer_log.name
             if arm_replay:
                 env['QEMU_RTSIG_MAP'] = '34 34 4'
             settings = Path(env['XDG_CONFIG_HOME']) / 'mainline-shell'
@@ -203,7 +233,7 @@ def run(stage, result, arm_replay, fontconfig):
             pid_path = display.parent / 'mainline-shell/shell.pid'
             receipt['renderer_pid'] = int(pid_path.read_text())
             receipt['renderer_first_submit'] = re.search(r'shell-profile submit frame=1 [^\n]*',
-                                                         log.read_text())[0]
+                                                         renderer_log.read_text())[0]
 
             pointer = VirtualPointer(work, env)
             stack.callback(pointer.close)
@@ -216,13 +246,13 @@ def run(stage, result, arm_replay, fontconfig):
 
             def await_frame(name, size, phrases, *, header=None, forbidden=(), transform=None):
                 requested = time.monotonic()
-                if transform:
-                    command('wlr-randr', '--output', 'HEADLESS-1', '--transform', transform)
                 state = receipt['frames'].setdefault(name, {})
                 state['expected_size'] = size
                 samples = []
                 if transform:
-                    state.update(transform=transform, samples=samples)
+                    state.update(transform=transform, samples=samples, request_begin=capture_boundary())
+                    command('wlr-randr', '--output', 'HEADLESS-1', '--transform', transform)
+                    state['request_end'] = capture_boundary()
                 deadline = requested + FRAME_LIMIT
                 consecutive = 0
                 delay = 0 if transform else .25
@@ -231,11 +261,19 @@ def run(stage, result, arm_replay, fontconfig):
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break
+                    if transform:
+                        observation = {'capture_begin': capture_boundary()}
+                        samples.append(observation)
                     try:
                         command('grim', pending, timeout=remaining)
                     except subprocess.TimeoutExpired:
+                        if transform:
+                            observation['timeout'] = True
                         pending.unlink(missing_ok=True)
                         break
+                    finally:
+                        if transform:
+                            observation['capture_end'] = capture_boundary()
                     pending.replace(sample)
                     captured = time.monotonic()
                     delay = ROTATION_SAMPLE_INTERVAL if transform else .25
@@ -243,25 +281,30 @@ def run(stage, result, arm_replay, fontconfig):
                         captured_size = image.size
                     state['capture_size'] = captured_size
                     if transform:
-                        observation = {'elapsed_ms': round((captured - requested) * 1000),
-                                       'size': captured_size}
-                        samples.append(observation)
+                        observation.update(elapsed_ms=round((captured - requested) * 1000), size=captured_size)
                     if captured_size != size or captured >= deadline:
                         consecutive = 0
                         continue
                     if transform:
-                        darkness = rotation_dark_tiles(body_crop(sample))
+                        with Image.open(sample) as image:
+                            darkness = rotation_dark_tiles(image.convert('L'))
                         observation['dark_tiles_pct'] = darkness
                         if max(map(max, darkness)) > ROTATION_DARK_LIMIT_PCT:
                             rejected = result / f'{name}-first-partial.png'
-                            if not rejected.exists():
+                            if 'first_partial' not in state:
                                 sample.replace(rejected)
+                                state['first_partial'] = {'sample': len(samples), 'image': rejected.name}
                             consecutive = 0
                             continue
                     visible = check_frame(sample, name, phrases, header=header, forbidden=forbidden)
                     if not transform:
                         if visible:
                             return
+                        if header and 'first_rejected' not in state:
+                            rejected = result / f'{name}-first-rejected.png'
+                            (result / f'{name}.png').replace(rejected)
+                            state['first_rejected'] = {'image': rejected.name, 'ocr': state['ocr'],
+                                                       'missing': state['missing'], 'unexpected': state['unexpected']}
                         continue
                     observation['visible_files'] = visible
                     frame = result / f'{name}.png'
@@ -269,8 +312,9 @@ def run(stage, result, arm_replay, fontconfig):
                         # The compositor can show the full old portrait
                         # buffer sideways before the landscape repaint.
                         rejected = result / f'{name}-first-unsettled.png'
-                        if not rejected.exists():
+                        if 'first_unsettled' not in state:
                             frame.replace(rejected)
+                            state['first_unsettled'] = {'sample': len(samples), 'image': rejected.name}
                         consecutive = 0
                         continue
                     consecutive += 1
@@ -313,8 +357,10 @@ if __name__ == '__main__':
     args.add_argument('--artifacts', type=Path, required=True)
     args.add_argument('--arm-replay', action='store_true', help='use the ARM64 .deb QEMU replay stage and library paths')
     args.add_argument('--fontconfig', type=Path, help='Fontconfig file matching the ARM64 sysroot for replay')
+    args.add_argument('--trace-renderer', action='store_true',
+                      help='Record the shell UI Wayland protocol and byte offsets around rotations and screencopies')
     options = args.parse_args()
     if options.arm_replay and options.fontconfig is None:
         args.error('--arm-replay requires --fontconfig for the staged ARM64 runtime')
     run(options.stage.resolve(), options.artifacts.resolve(), options.arm_replay,
-        options.fontconfig.resolve(strict=True) if options.fontconfig else None)
+        options.fontconfig.resolve(strict=True) if options.fontconfig else None, options.trace_renderer)
