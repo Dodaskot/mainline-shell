@@ -109,7 +109,9 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
 
 static DesktopText *desktop_single_line(const char *s, int font, int width)
 {
-    return desktop_layout(s, font, width, 1, nx((int[]){28, 36, 46, 64, 28, 28, 18, 16, 21}[font]), false);
+    static const int height[] = {28, 36, 46, 64, 28, 28, 18, 16, 21, 20, 18};
+    _Static_assert(G_N_ELEMENTS(height) == MOBILE_FONT_SECONDARY + 1, "single-line heights must cover all fonts");
+    return desktop_layout(s, font, width, 1, nx(height[font]), false);
 }
 
 typedef struct {
