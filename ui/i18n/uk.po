@@ -9312,3 +9312,21 @@ msgstr "Закрити відео"
 
 msgid "Resize video"
 msgstr "Змінити розмір відео"
+
+msgid "Browser menu"
+msgstr "Меню браузера"
+
+msgid "Start page"
+msgstr "Початкова сторінка"
+
+msgid "Tabs"
+msgstr "Вкладки"
+
+msgid "Forward"
+msgstr "Вперед"
+
+msgid "Reload"
+msgstr "Перезавантажити"
+
+msgid "Close tab"
+msgstr "Закрити вкладку"

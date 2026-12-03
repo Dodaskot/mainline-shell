@@ -9222,3 +9222,21 @@ msgstr "Video schließen"
 
 msgid "Resize video"
 msgstr "Videogröße ändern"
+
+msgid "Browser menu"
+msgstr "Browsermenü"
+
+msgid "Start page"
+msgstr "Startseite"
+
+msgid "Tabs"
+msgstr "Tabs"
+
+msgid "Forward"
+msgstr "Vorwärts"
+
+msgid "Reload"
+msgstr "Neu laden"
+
+msgid "Close tab"
+msgstr "Tab schließen"

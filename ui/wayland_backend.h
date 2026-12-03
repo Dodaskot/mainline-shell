@@ -769,9 +769,32 @@ static bool shell_wl_press_position(double x,double y,int*px,int*py){
            x>=0&&x<w->width&&(x<w->vx||x>=w->vx+w->vw)&&
            *py>=170&&*py<NAV_BOTTOM;
 }
+static Rect shell_wl_browser_viewport(const App *a){
+    return mobile_browser_fixed(a)?mobile_browser_page_viewport(a):desktop_browser_page_viewport();
+}
+
+static bool shell_wl_browser_input_ready(const App *a,Rect box){
+    return mobile_browser_fixed(a)?!a->web_menu&&mobile_browser_frame_ready(a,box):desktop_browser_input_ready(a,box);
+}
+
+static bool shell_wl_browser_point(App *a,Rect box,double x,double y,char action){
+    if(!mobile_browser_fixed(a))return desktop_browser_point(a,box,x,y,action);
+    if(!shell_wl_browser_input_ready(a,box))return false;
+    int px=(int)CLAMP(x-box.x,0,box.w-1),py=(int)CLAMP(y-box.y,0,box.h-1);
+    if((action=='m'||action=='M')&&px==a->web_x&&py==a->web_y)return true;
+    char message[40];
+    snprintf(message,sizeof(message),"%c%d %d",action,px,py);
+    if(!web_send(a,message))return false;
+    a->web_x=px;a->web_y=py;
+    return true;
+}
+
 static bool shell_wl_browser_hit(const ShellWayland *w,Rect box,double x,double y){
-    if(!desktop_browser_live_frame(w->app)||x<box.x||x>=box.x+box.w||y<box.y||y>=box.y+box.h)return false;
-    int radius=MIN(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),MIN(box.w,box.h)/2);
+    bool mobile=mobile_browser_fixed(w->app);
+    if(!(mobile?mobile_browser_live_frame(w->app):desktop_browser_live_frame(w->app))||
+       x<box.x||x>=box.x+box.w||y<box.y||y>=box.y+box.h)return false;
+    if(mobile&&(w->app->web_mode==1||(mobile_browser_notice_active(w->app)&&y>=box.y+box.h-MOBILE_CONTROL_LP)))return false;
+    int radius=mobile?0:MIN(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),MIN(box.w,box.h)/2);
     double edge_x=MIN(x-box.x,box.x+box.w-x),edge_y=MIN(y-box.y,box.y+box.h-y);
     double dx=MAX(0.,radius-edge_x),dy=MAX(0.,radius-edge_y);
     return dx*dx+dy*dy<=(double)radius*radius;
@@ -779,8 +802,8 @@ static bool shell_wl_browser_hit(const ShellWayland *w,Rect box,double x,double 
 
 static void shell_wl_browser_release(App *a,Rect box,double x,double y,bool mouse){
     if(a->web_drag){
-        if(!desktop_browser_input_ready(a,box))web_cancel_touch(a);
-        else if(mouse){if(!desktop_browser_point(a,box,x,y,'e'))web_cancel_touch(a);}
+        if(!shell_wl_browser_input_ready(a,box))web_cancel_touch(a);
+        else if(mouse){if(!shell_wl_browser_point(a,box,x,y,'e'))web_cancel_touch(a);}
         else web_send(a,"E");
     }
     a->web_drag=a->pointer_down=a->pointer_requires_release=false;
@@ -793,9 +816,9 @@ static void shell_wl_pointer_location(double x,double y){
     a->mouse_shown=inside;a->mouse_moved_at=a->now;a->last_activity=a->now;a->dirty=true;
     if(w->pointer_pressed)pointer(a,true,a->mouse_x,a->mouse_y,a->now);
     else if(!w->touch_count){
-        Rect box=desktop_browser_page_viewport();
+        Rect box=shell_wl_browser_viewport(a);
         if((w->browser_mouse&&a->web_drag)||shell_wl_browser_hit(w,box,x,y))
-            desktop_browser_point(a,box,x,y,'m');
+            shell_wl_browser_point(a,box,x,y,'m');
     }
 }
 static enum xdg_toplevel_resize_edge shell_wl_resize_at(const ShellWayland *w){
@@ -875,11 +898,11 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             shell_wl_update_cursor(w,false);
             return;
         }
-        Rect box=desktop_browser_page_viewport();
+        Rect box=shell_wl_browser_viewport(a);
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&!a->pointer_down&&!w->touch_count&&
            shell_wl_browser_hit(w,box,w->pointer_x,w->pointer_y)){
             w->browser_mouse=a->mouse_down=true;
-            a->pointer_down=a->web_drag=desktop_browser_point(a,box,w->pointer_x,w->pointer_y,'b');
+            a->pointer_down=a->web_drag=shell_wl_browser_point(a,box,w->pointer_x,w->pointer_y,'b');
             if(a->web_drag&&a->web_mode==1){a->web_mode=0;a->dirty=true;}
             return;
         }
@@ -944,9 +967,9 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
     profile_input();
     (void)data;(void)p;(void)time;if(axis!=WL_POINTER_AXIS_VERTICAL_SCROLL)return;
     ShellWayland *w=&shell_wl;App *a=w->app;
-    Rect box=desktop_browser_page_viewport();
+    Rect box=shell_wl_browser_viewport(a);
     if(shell_wl_browser_hit(w,box,w->pointer_x,w->pointer_y)){
-        if(desktop_browser_input_ready(a,box)){
+        if(shell_wl_browser_input_ready(a,box)){
             char command[56];
             snprintf(command,sizeof(command),"W%d %d %d",(int)(w->pointer_x-box.x),
                      (int)(w->pointer_y-box.y),(int)lround(wl_fixed_to_double(value)));
@@ -974,11 +997,11 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
     if(w->touch_count>1||a->mouse_down){
         w->touch_blocked=true;w->touch_id=-1;w->browser_touch=false;cancel_pointer(a);return;
     }
-    Rect box=desktop_browser_page_viewport();
+    Rect box=shell_wl_browser_viewport(a);
     double lx=wl_fixed_to_double(x),ly=wl_fixed_to_double(y);
     if(shell_wl_browser_hit(w,box,lx,ly)){
         w->touch_id=id;w->browser_touch=true;a->touch_seen=true;a->mouse_shown=false;
-        a->pointer_down=a->web_drag=desktop_browser_point(a,box,lx,ly,'D');
+        a->pointer_down=a->web_drag=shell_wl_browser_point(a,box,lx,ly,'D');
         return;
     }
     int px,py;if(!shell_wl_press_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&px,&py))return;
@@ -992,7 +1015,7 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
         w->touch_id=-1;a->now=milliseconds();
         if(w->browser_touch){
             w->browser_touch=false;
-            shell_wl_browser_release(a,desktop_browser_page_viewport(),0,0,false);
+            shell_wl_browser_release(a,shell_wl_browser_viewport(a),0,0,false);
             return;
         }
         w->selection_action_serial=serial;
@@ -1008,7 +1031,7 @@ static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int3
     (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;if(w->touch_id!=id||w->touch_blocked)return;
     if(w->browser_touch){
         if(w->app->web_drag)
-            desktop_browser_point(w->app,desktop_browser_page_viewport(),wl_fixed_to_double(x),wl_fixed_to_double(y),'M');
+            shell_wl_browser_point(w->app,shell_wl_browser_viewport(w->app),wl_fixed_to_double(x),wl_fixed_to_double(y),'M');
         return;
     }
     shell_wl_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&w->touch_x,&w->touch_y);
@@ -1134,6 +1157,14 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         if(pressed){
             cancel_pointer(a);
             int page=MAX(MOBILE_CONTROL_LP,page_viewport(a).h-MOBILE_CONTROL_LP);
+            page_scroll_to(a,a->page_scroll+(key==KEY_PAGEUP?-page:page));
+        }
+        return;
+    }
+    if(mobile_browser_scrolls(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&(key==KEY_PAGEUP||key==KEY_PAGEDOWN)){
+        if(pressed){
+            cancel_pointer(a);
+            int page=MAX(MOBILE_CONTROL_LP,mobile_browser_scroll_view(a).h-MOBILE_CONTROL_LP);
             page_scroll_to(a,a->page_scroll+(key==KEY_PAGEUP?-page:page));
         }
         return;
@@ -1335,7 +1366,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
     }
     uint32_t cp=xkb_state_key_get_utf32(w->keys,raw_key+8);
-    if(!ctrl&&!alt&&desktop_browser_editing(a)&&desktop_browser_address_key(a,key,(a->hw_mods&HW_SHIFT)!=0))return;
+    if(!ctrl&&!alt&&(desktop_browser_editing(a)||(mobile_browser_fixed(a)&&a->web_mode==1))&&desktop_browser_address_key(a,key,(a->hw_mods&HW_SHIFT)!=0))return;
     bool special=key==KEY_ENTER||key==KEY_KPENTER||key==KEY_BACKSPACE||key==KEY_TAB||key==KEY_ESC||
         key==KEY_LEFT||key==KEY_RIGHT||key==KEY_UP||key==KEY_DOWN||key==KEY_HOME||key==KEY_END||
         key==KEY_PAGEUP||key==KEY_PAGEDOWN||key==KEY_DELETE||key==KEY_INSERT;
@@ -1363,7 +1394,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         while(*part)desktop_settings_append(a,utf8_next(&part));
         return;
     }
-    if(!ctrl&&!alt&&cp>=32&&n>0&&n<(int)sizeof(bytes)&&desktop_browser_editing(a)){
+    if(!ctrl&&!alt&&cp>=32&&n>0&&n<(int)sizeof(bytes)&&(desktop_browser_editing(a)||(mobile_browser_fixed(a)&&a->web_mode==1))){
         desktop_browser_replace_address(a,bytes,(size_t)n);return;
     }
     if(!ctrl&&!alt&&mobile_text_input(a)&&n>0&&n<(int)sizeof(bytes)){
@@ -1408,13 +1439,13 @@ static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
 
     xkb_keysym_t sym=xkb_keysym_to_lower(xkb_state_key_get_one_sym(w->keys,raw_key+8));
     int id=0;
-    if(desktop_browser_native()&&(a->hw_mods==HW_CTRL||a->hw_mods==(HW_CTRL|HW_SHIFT))&&
+    if((desktop_browser_native()||mobile_browser_fixed(a))&&(a->hw_mods==HW_CTRL||a->hw_mods==(HW_CTRL|HW_SHIFT))&&
        (sym==XKB_KEY_Tab||sym==XKB_KEY_ISO_Left_Tab)){
         web_tabs_init(a);
         int direction=a->hw_mods&HW_SHIFT?-1:1;
         id=A_WEB_TAB+(a->web_tab+a->web_tab_count+direction)%a->web_tab_count;
     }else if(a->hw_mods==HW_CTRL){
-        if(sym==XKB_KEY_a&&desktop_browser_editing(a)){
+        if(sym==XKB_KEY_a&&(desktop_browser_editing(a)||(mobile_browser_fixed(a)&&a->web_mode==1))){
             a->last_activity=a->now=milliseconds();
             desktop_browser_select_address(a);
             return true;
@@ -1422,7 +1453,7 @@ static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
         if(sym==XKB_KEY_t)id=A_WEB_NEW_TAB;
         if(sym==XKB_KEY_w)id=A_WEB_TAB_CLOSE+a->web_tab;
         if(sym==XKB_KEY_r)id=A_WEB_RELOAD;
-        if(sym==XKB_KEY_l&&desktop_browser_native())id=A_WEB_ADDRESS;
+        if(sym==XKB_KEY_l&&(desktop_browser_native()||mobile_browser_fixed(a)))id=A_WEB_ADDRESS;
     }else if(a->hw_mods==HW_ALT){
         if(sym==XKB_KEY_Left&&a->web_can_back)id=A_WEB_HISTORY;
         if(sym==XKB_KEY_Right&&a->web_can_forward)id=A_WEB_FORWARD;
@@ -1785,7 +1816,7 @@ static void shell_wl_render(App *a){
     bool fixed_panel=mobile_panel_fixed(a);
     bool panel=!fixed_panel&&desktop_panel_landscape(a,w->width,w->height);
     bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
-                       mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||fixed_panel||(mobile_player_fixed(a)&&!a->mu.full)||mobile_text_fixed(a);
+                       mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||fixed_panel||(mobile_player_fixed(a)&&!a->mu.full)||mobile_text_fixed(a)||mobile_browser_fixed(a);
     bool landscape_home=!fixed_surface&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
                         !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
     if(panel||landscape_home||fixed_surface){
@@ -1824,7 +1855,7 @@ static void shell_wl_render(App *a){
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&
        !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&
-       !mobile_photo_fixed(a)&&!mobile_text_fixed(a))return 0;
+       !mobile_photo_fixed(a)&&!mobile_text_fixed(a)&&!mobile_browser_fixed(a))return 0;
     /* Match layout_compose's physical source coordinates, including the
        pixels a reflowed group can paint below its nominal bounds. */
     int rows=0;
@@ -2023,16 +2054,19 @@ static void shell_wl_browser_footer(const App *a,ShellWlBuffer *buffer,const She
 }
 
 static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
-    if(!desktop_browser_live_frame(a))return;
+    bool mobile=mobile_browser_fixed(a);
+    if(mobile){
+        if(!mobile_browser_live_frame(a)||mobile_browser_notice_active(a))return;
+    }else if(!desktop_browser_live_frame(a))return;
     const uint32_t *source=web_current_frame(a);
     if(!source)return;
-    Rect view=desktop_browser_page_viewport();
+    Rect view=shell_wl_browser_viewport(a);
     view.w=MIN(view.w,a->web_fw);view.h=MIN(view.h,a->web_fh);
     Rect box=layout_raster_box(grid,view);
     if(box.w<1||box.h<1)return;
     int xmap[8192];
     for(int x=0;x<box.w;x++)xmap[x]=x*view.w/box.w;
-    int radius=MIN(layout_raster_coordinate(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),grid->surface_width,grid->width),MIN(box.w,box.h)/2);
+    int radius=mobile?0:MIN(layout_raster_coordinate(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),grid->surface_width,grid->width),MIN(box.w,box.h)/2);
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     for(int y=0;y<box.h;y++){
         const uint32_t *row=source+(size_t)(y*view.h/box.h)*a->web_fw;
@@ -2081,7 +2115,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     if(w->layout.count){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||
             mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
-            mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a);
+            mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a)||mobile_browser_fixed(a);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
@@ -2285,7 +2319,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             tap_action(a,A_NAV_HOME);a->dirty=true;
         }
         if(w->mobile&&w->layer_shell&&!w->surface&&!shell_wl_create_layer(w)){rc=1;break;}
-        web_poll(a);desktop_browser_request_viewport(a);web_tick(a);shell_wl_browser_focus(w);
+        web_poll(a);desktop_browser_request_viewport(a);mobile_browser_request_viewport(a);web_tick(a);shell_wl_browser_focus(w);
         if(web_frame_wanted(a)||web_animating(a))a->dirty=true;
         clipboard_tick(a);notices_tick(a);controls_tick(a);desktop_tick(a);poll_job(a);desktop_player_tick(a);photo_pump(a);desktop_file_preview_tick(a);terminal_pump(a);tick_inertia(a,a->now);
         if(w->xdg_toplevel){

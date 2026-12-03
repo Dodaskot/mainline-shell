@@ -118,7 +118,8 @@ static bool web_start(App *a){
 #ifdef MAINLINE_SHELL
         if(desktop_mode){
             close(6);
-            execl(a->python,a->python,"-B",desktop_browser_helper,(char*)NULL);
+            if(desktop_mobile_session)execl(a->python,a->python,"-B",desktop_browser_helper,"--mobile",(char*)NULL);
+            else execl(a->python,a->python,"-B",desktop_browser_helper,(char*)NULL);
             _exit(127);
         }
 #endif
@@ -135,6 +136,7 @@ static bool web_start(App *a){
     if(a->web_desktop)web_send(a,"Y1");
 #ifdef MAINLINE_SHELL
     desktop_browser_request_viewport(a);
+    mobile_browser_request_viewport(a);
 #endif
     return true;
 }
@@ -504,6 +506,12 @@ static void render(App*a);
 /* The screen as it is under the menu (the page does not move behind it), and a blurred copy of it that
  * only the menu's own panel shows, as frosted glass (2026-11-20, the owner: blur the window, not the page). */
 static void web_menu_open(App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_browser_fixed(a)){
+        a->web_menu=true;a->web_menu_at=a->now;a->web_menu_out_at=0;
+        a->page_scroll=0;a->dirty=true;return;
+    }
+#endif
     web_sync_pixels(a);a->web_menu=false;
 #ifdef MAINLINE_SHELL
     desktop_browser_legacy_capture=true;
@@ -521,7 +529,14 @@ static void web_menu_open(App*a){
     a->web_menu=true;a->web_menu_at=a->now?a->now:1;a->web_menu_out_at=0;a->dirty=true;
 }
 /* The menu leaves as it came, back into its corner (2026-11-20, the owner). */
-static void web_menu_close(App*a){if(a->web_menu&&!a->web_menu_out_at){a->web_menu_out_at=a->now?a->now:1;a->dirty=true;}}
+static void web_menu_close(App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_browser_fixed(a)){
+        a->web_menu=false;a->web_menu_out_at=0;a->page_scroll=0;a->dirty=true;return;
+    }
+#endif
+    if(a->web_menu&&!a->web_menu_out_at){a->web_menu_out_at=a->now?a->now:1;a->dirty=true;}
+}
 /* The main loop: the menu's way out ends; the Downloads page follows files moving from RAM to a card. */
 /* The typed address with a blinking caret at its end (2026-11-21, #6: the field had none); a long one
    shows its end, as a field scrolled to the caret. */
@@ -1166,6 +1181,7 @@ static void render_web(App *a){
     web_tabs_init(a);
 #ifdef MAINLINE_SHELL
     if(desktop_browser_fixed(a)){desktop_browser_render(a);return;}
+    if(mobile_browser_fixed(a)){render_mobile_browser(a);return;}
 #endif
     heading(a,"",NULL,false);
     if(a->web_menu&&a->menu_backdrop&&a->web_menu_plain){
@@ -1228,8 +1244,8 @@ static bool web_action(App *a,int id){
     if(a->screen!=WEB_BROWSER)return false;
     web_tabs_init(a);
 #ifdef MAINLINE_SHELL
-    if((id==D_BROWSER_START_ADDRESS||id==A_WEB_ADDRESS)&&desktop_browser_native()){
-        desktop_browser_begin_address(a,id);
+    if((id==D_BROWSER_START_ADDRESS||id==A_WEB_ADDRESS)&&(desktop_browser_native()||mobile_browser_fixed(a))){
+        desktop_browser_begin_address(a,mobile_browser_fixed(a)?A_WEB_ADDRESS:id);
         return true;
     }
     if(id==D_BROWSER_START_ADDRESS)id=A_WEB_ADDRESS;
@@ -1273,7 +1289,7 @@ static bool web_action(App *a,int id){
     else if(id==A_WEB_CLEAR){
         a->web_entry[0]=0;
 #ifdef MAINLINE_SHELL
-        if(desktop_browser_native())desktop_browser_caret=desktop_browser_anchor=0;
+        if(desktop_browser_native()||mobile_browser_fixed(a))desktop_browser_caret=desktop_browser_anchor=0;
 #endif
     }
 #ifdef MAINLINE_SHELL
@@ -1308,10 +1324,16 @@ static bool web_action(App *a,int id){
         else if(a->web_entry[0])web_navigate(a,a->web_entry);
     }else if(id==A_KB_BACKSPACE){
         if(a->web_mode==2)web_send(a,"KBackspace");
+#ifdef MAINLINE_SHELL
+        else if(mobile_browser_fixed(a))desktop_browser_address_key(a,KEY_BACKSPACE,false);
+#endif
         else a->web_entry[utf8_previous(a->web_entry,strlen(a->web_entry))]=0;
     }else if(id==A_KB_SPACE||(id>=A_KB_KEY&&id<A_KB_KEY+a->keyboard_count)){
         char item[6]="T";size_t n=utf8_encode(id==A_KB_SPACE?' ':a->keyboard_keys[id-A_KB_KEY],item+1);
         if(a->web_mode==2)web_send(a,item);
+#ifdef MAINLINE_SHELL
+        else if(mobile_browser_fixed(a))desktop_browser_replace_address(a,item+1,n);
+#endif
         else if(strlen(a->web_entry)+n<sizeof(a->web_entry))strcat(a->web_entry,item+1);
         a->kb_shift=false;
     }else return false;

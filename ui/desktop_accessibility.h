@@ -425,6 +425,10 @@ static char *accessible_query(App *a,int action,size_t *capacity)
             return mobile_text.query;
         }
     }
+    if(action==A_WEB_ADDRESS&&mobile_browser_fixed(a)&&a->web_mode==1){
+        *capacity=sizeof(a->web_entry);
+        return a->web_entry;
+    }
     if (action == A_FS_CARET && accessible_file_prompt(a)) {
         *capacity=a->fs_prompt_kind==J_FS_QUERY?sizeof(a->fs_query):sizeof(a->fs_prompt);
         return a->fs_prompt;
@@ -555,6 +559,11 @@ static void entry_replace(AtkEditableText *object, const gchar *value)
     memcpy(query, value, len + 1);
     if (node->action == D_SETTINGS_SEARCH) desktop_settings_changed(accessible_app);
     else if (node->action == D_SEARCH) desktop_request_catalog(accessible_app, 120);
+    else if (node->action == A_WEB_ADDRESS){
+        desktop_browser_caret=desktop_browser_anchor=len;
+        accessible_app->web_caret_at=accessible_app->now;
+        accessible_app->dirty=true;
+    }
     else if(document){
         accessible_app->fs_cursor=accessible_app->fs_length=len;
         accessible_app->fs_dirty=accessible_app->fs_caret_follow=accessible_app->dirty=true;
@@ -710,7 +719,9 @@ static void accessible_sync(App *a)
         MainlineAccessible *node = seen < children->len ? children->pdata[seen] : NULL;
         char key[160];
         const char *identity = accessible_identity(a, button->action, key, sizeof(key));
-        if (!node || node->action != button->action || g_strcmp0(node->identity, identity) ||
+        bool address_role_changed=node&&button->action==A_WEB_ADDRESS&&mobile_browser_fixed(a)&&
+            entry!=(atk_object_get_role(ATK_OBJECT(node))==ATK_ROLE_ENTRY);
+        if (!node || address_role_changed || node->action != button->action || g_strcmp0(node->identity, identity) ||
             g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
             accessible_trim(accessible_page, seen);
             AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER :

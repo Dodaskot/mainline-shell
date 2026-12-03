@@ -3107,3 +3107,9 @@ Tap to select text
 Return to Player
 Close video
 Resize video
+Browser menu
+Start page
+Tabs
+Forward
+Reload
+Close tab

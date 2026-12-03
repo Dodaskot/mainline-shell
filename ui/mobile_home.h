@@ -270,17 +270,21 @@ static void mobile_apps_builtin(App *a,Rect r,int index){
 
 static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
     int step=row_height+MOBILE_KEY_GAP;
-    desktop_settings_tile(a,panel,0,16,-1);
+    if(a->screen==WEB_BROWSER){
+        if(ui_effects==FX_OFF)flat_fill(a,panel,16,PANEL);
+        else glass_surface(a,panel,16,false);
+    }else desktop_settings_tile(a,panel,0,16,-1);
     a->keyboard_count=0;
     const char *rows[4];
     keyboard_layout_rows(rows,a->kb_symbols,a->kb_uk,false);
     for(int n=0;n<4;n++){
-        int count=(int)g_utf8_strlen(rows[n],-1),row_y=panel.y+4+n*step;
+        bool address_dot=a->screen==WEB_BROWSER&&n==0;
+        int count=(int)g_utf8_strlen(rows[n],-1)+address_dot,row_y=panel.y+4+n*step;
         int inner=panel.w-8;
         const char *text=rows[n];
         for(int k=0;k<count;k++){
             int left=panel.x+4+k*inner/count,right=panel.x+4+(k+1)*inner/count;
-            uint32_t cp=utf8_next(&text);
+            uint32_t cp=address_dot&&k==count-1?'.':utf8_next(&text);
             if(a->kb_shift&&!a->kb_symbols)cp=g_unichar_toupper(cp);
             if(!keyboard_room(a))break;
             char label[5];

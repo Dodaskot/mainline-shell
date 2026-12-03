@@ -27,7 +27,8 @@ MAX_VIEWPORT_PIXELS = 3840 * 2160
 
 
 class Browser:
-    def __init__(self):
+    def __init__(self, mobile=False):
+        self.mobile = mobile
         self.socket = socket.socket(fileno=0)
         self.frames = mmap.mmap(5, 0)
         self.slot_size = len(self.frames) // 2
@@ -138,6 +139,8 @@ class Browser:
         view.connect('notify::title', self.state)
         view.connect('load-changed', self.state)
         view.connect('notify::uri', self.state)
+        if self.mobile:
+            view.get_back_forward_list().connect('changed', lambda *_: self.state(view))
         view.connect('decide-policy', self.policy)
         view.connect('permission-request', lambda _v, req: (req.deny(), True)[1])
         view.connect('web-process-terminated', lambda *_: self.send('SPage process stopped. Reload the page.'))
@@ -199,17 +202,21 @@ class Browser:
         return False
 
     def set_zoom(self, view):
-        view.set_zoom_level(1.0 if self.viewport else WIDTH / 980 if self.desktop else SCALE)
+        if self.viewport:
+            zoom = min(1.0, self.viewport[1] / 980) if self.mobile and self.desktop else 1.0
+        else:
+            zoom = WIDTH / 980 if self.desktop else SCALE
+        view.set_zoom_level(zoom)
 
     def set_viewport(self, text):
         generation, width, height = map(int, text.split())
         if (not 0 < generation <= 0xffffffff or not 1 <= width <= MAX_VIEWPORT_EDGE
                 or not 1 <= height <= MAX_VIEWPORT_EDGE or width * height > MAX_VIEWPORT_PIXELS
                 or width * height * 4 > self.slot_size):
-            raise ValueError('Invalid desktop browser viewport')
+            raise ValueError('Invalid browser viewport')
         before = self.viewport
         self.viewport = generation, width, height
-        if before is None:
+        if before is None or self.mobile and self.desktop and before[1] != width:
             for view in self.tabs.values():
                 self.set_zoom(view)
         self.touch = None
@@ -385,7 +392,7 @@ if __name__ == '__main__':
     if sandbox_permission_denied():
         # The renderer uses this exit status even when WebKit cannot start a child.
         sys.exit(78)
-    browser = Browser()
+    browser = Browser(mobile="--mobile" in sys.argv[1:])
     try:
         Gtk.main()
     finally:

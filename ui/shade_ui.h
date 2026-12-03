@@ -382,7 +382,7 @@ static bool shade_pointer(App*a,bool down,int x,int y){
     Shade*s=&a->qs;
     if(!s->visible){
         if(!qs_can_open(a))return false;
-        if(down&&!a->pointer_down&&!s->armed&&y<STATUS_ZONE_Y){s->armed=true;s->arm_x=x;s->arm_y=y;return false;}
+        if(down&&!a->pointer_down&&!s->armed&&y<status_touch_height(a)){s->armed=true;s->arm_x=x;s->arm_y=y;return false;}
         if(!s->armed)return false;
         if(!down){s->armed=false;return false;}
         if(y-s->arm_y<QS_PULL_START)return false;

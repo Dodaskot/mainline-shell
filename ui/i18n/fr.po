@@ -9201,3 +9201,21 @@ msgstr "Fermer la vidéo"
 
 msgid "Resize video"
 msgstr "Redimensionner la vidéo"
+
+msgid "Browser menu"
+msgstr "Menu du navigateur"
+
+msgid "Start page"
+msgstr "Page de démarrage"
+
+msgid "Tabs"
+msgstr "Onglets"
+
+msgid "Forward"
+msgstr "Suivant"
+
+msgid "Reload"
+msgstr "Recharger"
+
+msgid "Close tab"
+msgstr "Fermer l’onglet"
