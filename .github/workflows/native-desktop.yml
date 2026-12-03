@@ -128,6 +128,10 @@ jobs:
             --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-terminal"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_notifications.py" \
             --stage "$mobile_stage" --results "$out/mobile-notifications"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_themes.py" \
+            --stage "$mobile_stage" --results "$out/mobile-themes"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_player.py" \
+            --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-player"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_display_provider.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-display"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_power_button.py" \
@@ -231,6 +235,9 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/gpu-startup/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-direct/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-terminal/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/mobile-notifications/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/mobile-themes/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/mobile-player/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-display/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/pointer-resize/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/deferred-restore/**/*
