@@ -34,7 +34,7 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     double scale=desktop_file_width_scale(a,width-18,height-DESKTOP_FILE_MARGIN);
     if(!desktop_files_own_frame)scale=fmin(scale,(double)(height-DESKTOP_FILE_MARGIN)/canvas_height);
     int natural=(int)lround(canvas_width*scale);
-    int extra=desktop_files_own_frame&&!desktop_files_grid&&desktop_files.menu==FILE_MENU_NONE&&a->screen==FILE_BROWSER
+    int extra=desktop_files_own_frame&&!desktop_files_grid
         ? CLAMP(width-2*DESKTOP_CONTENT_MARGIN_LP-natural,0,320) : 0;
     int ox=(width-natural-extra)/2;
     int oy=NH>NATIVE_HEIGHT?DESKTOP_FILE_MARGIN/2:(height-(int)lround(canvas_height*scale))/2;
@@ -48,7 +48,7 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     if(sidebar)
         layout_box(&layout,(Rect){0,places_top,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    0,DESKTOP_FILE_BODY,scale,ox,oy);
-    if(extra){
+    if(extra&&desktop_files.menu==FILE_MENU_NONE&&a->screen==FILE_BROWSER){
         /* Grow the gap after the name column. The date/size columns, glyphs and hit targets keep their size. */
         const int split=FILE_LIST_TOP, start=340, end=346;
         const int top=DESKTOP_FILE_BODY+split-toolbar,rows=list_end-split;
