@@ -55,6 +55,7 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_viewporter.h>
+#include <wlr/util/box.h>
 #include <wlr/util/log.h>
 #include <xf86drmMode.h>
 #include <xkbcommon/xkbcommon.h>
@@ -857,6 +858,23 @@ static int locate_contact(struct mainline_server *server, struct wlr_touch *touc
 	return -1;
 }
 
+static void touch_absolute_to_layout_coords(struct mainline_server *server,
+		struct wlr_input_device *device, double x, double y, double *lx, double *ly) {
+	/* Nested Wayland touch arrives normalized in the parent surface axes.
+	 * A single output makes the mapping to that surface unambiguous. */
+	struct wl_list *outputs = &server->output_layout->outputs;
+	if (wlr_input_device_is_wl(device) && wl_list_length(outputs) == 1) {
+		struct wlr_output_layout_output *entry = wl_container_of(outputs->next, entry, link);
+		if (entry->output->enabled && wlr_output_is_wl(entry->output)) {
+			struct wlr_fbox point = { .x = x, .y = y };
+			wlr_fbox_transform(&point, &point, entry->output->transform, 1, 1);
+			x = point.x;
+			y = point.y;
+		}
+	}
+	wlr_cursor_absolute_to_layout_coords(server->cursor, device, x, y, lx, ly);
+}
+
 static void touch_down(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, touch_down);
 	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
@@ -869,7 +887,7 @@ static void touch_down(struct wl_listener *listener, void *data) {
 		return;
 	}
 	double x, y, sx, sy;
-	wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base, event->x, event->y, &x, &y);
+	touch_absolute_to_layout_coords(server, &event->touch->base, event->x, event->y, &x, &y);
 	struct wlr_surface *surface = NULL;
 	struct window_geometry_mapping scale;
 	struct mainline_toplevel *window = desktop_toplevel_at(server, x, y, &surface, &sx, &sy, &scale);
@@ -897,7 +915,7 @@ static void touch_motion(struct wl_listener *listener, void *data) {
 	int slot = locate_contact(server, event->touch, event->touch_id);
 	if (slot >= 0) {
 		double x, y;
-		wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base, event->x, event->y, &x, &y);
+		touch_absolute_to_layout_coords(server, &event->touch->base, event->x, event->y, &x, &y);
 		const struct mainline_contact *contact = &server->contacts[slot];
 		double sx = (x - contact->x) * contact->scale_x, sy = (y - contact->y) * contact->scale_y;
 		if (server->seat->drag && server->seat->drag->grab_touch_id == slot) {
