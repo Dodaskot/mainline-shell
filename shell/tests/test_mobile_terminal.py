@@ -26,6 +26,7 @@ TUI = r'''
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import sys
 import termios
@@ -45,7 +46,9 @@ def write_state(event):
     staging.write_text(json.dumps(payload))
     staging.replace(result)
 
-signal.signal(signal.SIGWINCH, lambda *_: write_state("SIGWINCH"))
+resize_read, resize_write = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+signal.signal(signal.SIGWINCH, lambda *_: None)
+signal.set_wakeup_fd(resize_write)
 previous = termios.tcgetattr(0)
 tty.setraw(0)
 try:
@@ -53,12 +56,20 @@ try:
     sys.stdout.flush()
     write_state("start")
     while True:
-        data = os.read(0, 64)
-        if not data or data == b"q":
-            break
-        received.extend(data)
-        write_state(None)
+        readable, _, _ = select.select([0, resize_read], [], [])
+        if resize_read in readable:
+            os.read(resize_read, 4096)
+            write_state("SIGWINCH")
+        if 0 in readable:
+            data = os.read(0, 64)
+            if not data or data == b"q":
+                break
+            received.extend(data)
+            write_state(None)
 finally:
+    signal.set_wakeup_fd(-1)
+    os.close(resize_write)
+    os.close(resize_read)
     sys.stdout.write("\x1b[?1l\x1b[?1049l")
     sys.stdout.flush()
     termios.tcsetattr(0, termios.TCSANOW, previous)
