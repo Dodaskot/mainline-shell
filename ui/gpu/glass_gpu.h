@@ -778,11 +778,8 @@ static const char*GG_GLASS_FS=
     "void main(){\n"
     "  vec2 p=uv*res,g;float d=-sdb(p,box,prm.x,g);\n"
     "  mediump vec4 fr=PX(texture(frame,uv));\n"
-    "#ifdef ROOT\n"
-    "  if(d<0.){o=vec4(fr.rgb,1.);return;}\n"
-    "#else\n"
+    /* Preserve lower panes at the transparent corners of a covering pane. */
     "  if(d<0.){discard;}\n"
-    "#endif\n"
     /* A fully opaque front pixel is independent of every glass ray. It also prevents unnecessary
        texture and optical work behind text and solid icons; rounded-corner rejection is already done. */
     "#ifdef FLAT_COMPLEMENT\n"
@@ -1639,9 +1636,8 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
         gg_glActiveTexture(GG_GL_TEXTURE0+6);gg_glBindTexture(GG_GL_TEXTURE_2D,g->lower_light);gg_glActiveTexture(GG_GL_TEXTURE0);
     }
     }
-    /* the page, then the roots' glass over it: a root's shader throws no fragment away (outside its rounded corners it
-       writes the page again), so the GPU may drop the copy's fragments it covers (a depth buffer to keep the copy from
-       under the roots cost more than it saved on the Mali-G57: 16.6 ms a frame for 12.8) */
+    /* Paint the page before the roots. Their transparent corners expose the
+       current composition, which may contain a previously drawn root. */
     if(!(gg_skip&1)){gg_glUseProgram(g->prog_copy);gg_glDrawArrays(GG_GL_TRIANGLES,0,3);}
     if(g->roots&&!(gg_skip&2)){
         for(int first=0;first<g->roots;first=g->root_batch_end[first]){
