@@ -201,22 +201,34 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 	bool hover = visual->hovered == target;
 	bool pushed = hover && visual->pressed == target;
 	bool close_hot = hover && target == CAPTION_TARGET_CLOSE;
-	uint32_t top = hover ? (close_hot ? 0xbc2a44 : palette->accent) : palette->glass;
-	uint32_t bottom = close_hot ? 0x79192b : palette->shade;
-	uint32_t rim = close_hot ? 0xd47685 : hover ? palette->accent : palette->rim;
-	uint32_t ink = close_hot ? 0xffffff : palette->text;
-	cairo_pattern_t *shine = cairo_pattern_create_linear(0, y, w / 4, y + CAPTION_BUTTON_HEIGHT);
-	cairo_pattern_add_color_stop_rgba(shine, 0, CAPTION_RGB(top), close_hot ? 1 : pushed ? .62 : hover ? .42 : .95);
-	cairo_pattern_add_color_stop_rgba(shine, 1, CAPTION_RGB(bottom), .92);
-
 	double radius = w < 16 ? w / 3 : 7;
+	/* Hovered controls glow instead of gaining an outline; Close glows in an even red tint,
+	   never a dark gradient (2026-12-03, the owner). */
+	uint32_t glow = close_hot ? 0xff4b5e : palette->accent;
+	if (hover) {
+		for (int ring = 4; ring >= 1; ring--) {
+			double spread = ring * (pushed ? 1.6 : 1.3);
+			caption_rounded_rect(cr, x - spread, y - spread, w + 2 * spread, CAPTION_BUTTON_HEIGHT + 2 * spread,
+				radius + spread);
+			cairo_set_source_rgba(cr, CAPTION_RGB(glow), (close_hot ? .10 : .07) * (5 - ring) / 4.0);
+			cairo_fill(cr);
+		}
+	}
+	uint32_t top = close_hot ? (pushed ? 0xffbfc6 : 0xffd7dc) : palette->glass;
+	uint32_t bottom = close_hot ? top : palette->shade;
+	uint32_t ink = close_hot ? (pushed ? 0xa00f25 : 0xc4192f) : palette->text;
+	cairo_pattern_t *shine = cairo_pattern_create_linear(0, y, w / 4, y + CAPTION_BUTTON_HEIGHT);
+	cairo_pattern_add_color_stop_rgba(shine, 0, CAPTION_RGB(top), close_hot ? .97 : .95);
+	cairo_pattern_add_color_stop_rgba(shine, 1, CAPTION_RGB(bottom), close_hot ? .97 : .92);
 	caption_rounded_rect(cr, x + .5, y + .5, w - 1, CAPTION_BUTTON_HEIGHT - 1, radius);
 	cairo_set_source(cr, shine);
 	cairo_fill_preserve(cr);
 	cairo_pattern_destroy(shine);
-	cairo_set_source_rgba(cr, CAPTION_RGB(rim), hover ? .9 : .65);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
+	if (hover && !close_hot) {
+		cairo_set_source_rgba(cr, 1, 1, 1, pushed ? .10 : .28);
+		cairo_fill_preserve(cr);
+	}
+	cairo_new_path(cr);
 	if (visual->keyboard_focus == target && w > 8) {
 		caption_rounded_rect(cr, x + 2.5, y + 2.5, w - 5, CAPTION_BUTTON_HEIGHT - 5, radius - 1);
 		cairo_set_source_rgb(cr, CAPTION_RGB(ink));

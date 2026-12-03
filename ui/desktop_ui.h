@@ -1072,10 +1072,9 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         int id=D_CAPTION_MIN+n;
         Rect key={controls+n*(size+4),(DESKTOP_CAPTION_LP-size)/2,size,size};
         uint32_t ink=TEXT;
-        if(id==D_CAPTION_CLOSE&&(pressed(a,id)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y)))){
-            gradient(a,key,12,pressed(a,id)?0x952237u:0xbc2a44u,0x79192bu);
-            ink=0xffffffu;
-        }else desktop_settings_tile(a,key,id,12,-1);
+        if(id==D_CAPTION_CLOSE&&(pressed(a,id)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y))))
+            ink=desktop_close_glow(a,key,12,pressed(a,id));
+        else desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
         else if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a))
@@ -1136,12 +1135,15 @@ static void desktop_caption(App *a)
         bool close = action == D_CAPTION_CLOSE;
         uint32_t ink = TEXT;
         if (close && (hover || down)) {
-            gradient(a, key, 18, down ? 0x952237u : 0xbc2a44u, 0x79192bu);
-            ink = 0xffffffu;
+            ink = desktop_close_glow(a, key, 18, down);
         } else {
+            if ((hover || down) && desktop_pc_glass())
+                desktop_pane_glow(a, key, 18, mix_rgb(ui_theme->accent, 0xffffffu, 120u), down);
             shell_glass(a, key, 18);
-            if (hover || down)
+            if ((hover || down) && !desktop_pc_glass())
                 veil(a, key, 18, ORANGE, down ? 94u : 52u);
+            else if (hover || down)
+                veil(a, key, 18, 0xffffffu, down ? 30u : 60u);
         }
         if (ui_effects != FX_OFF)
             veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
