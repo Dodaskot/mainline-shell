@@ -189,6 +189,20 @@ def exercise(stage, artifacts, selected, gpu=False):
                     frame = page()
                     return frame and frame.get_description() == path
 
+                def painted_file_rows(frame, window_rect):
+                    # The matte Graphite pane can be close to the test wallpaper. Check bright
+                    # filename pixels in each accessibility rectangle, even on a wide output.
+                    painted = []
+                    for name, row in boxes():
+                        if not ROW.fullmatch(name) or row.height < 24:
+                            continue
+                        x, y = window_rect["x"] + row.x, window_rect["y"] + row.y
+                        probe = (x, y, x + min(row.width, 120), y + row.height)
+                        difference = ImageChops.difference(frame.crop(probe), reference.crop(probe)).convert("L")
+                        if sum(difference.histogram()[88:]) >= 36:
+                            painted.append(row.y + row.height)
+                    return painted
+
                 original = wait_for(window, f"{label} Files toplevel", files)["rect"]
                 wait_for(lambda: path_is("~") and box("Actions for Documents"), f"{label} Home folder", files)
                 click("Documents")
@@ -208,7 +222,9 @@ def exercise(stage, artifacts, selected, gpu=False):
                     return {name: [box(name).width, box(name).height] for name in (*control_labels, caption)}
 
                 floating_controls = control_sizes("Maximize")
-                original_bounds = painted_rows(reference, grab(label + "-windowed", size))
+                original_frame = grab(label + "-windowed", size)
+                original_bounds = painted_rows(reference, original_frame)
+                assert len(painted_file_rows(original_frame, original)) >= len(original_rows) - 2
                 click("Maximize")
 
                 def committed_work_area():
@@ -224,6 +240,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                 frame = grab(label + "-maximized", size)
                 bounds = painted_rows(reference, frame)
                 max_rows = rows()
+                painted_list = painted_file_rows(frame, maximized)
                 caption_y = box("Restore size").y
                 row_height = median(item[2] for item in max_rows)
                 maximized_controls = control_sizes("Restore size")
@@ -234,7 +251,9 @@ def exercise(stage, artifacts, selected, gpu=False):
                                        "windowed_rows":len(original_rows), "maximized_rows":len(max_rows),
                                        "list_bottom_surface_y":max(point + h for _, point, h, _ in max_rows),
                                        "row_height":row_height, "floating_controls":floating_controls,
-                                       "maximized_controls":maximized_controls}
+                                       "maximized_controls":maximized_controls,
+                                       "painted_filename_rows":len(painted_list),
+                                       "last_painted_filename_surface_y":max(painted_list, default=0)}
                 record = observations[label]
                 (artifacts / "observations.json").write_text(json.dumps(observations, indent=2))
                 print(label, json.dumps(record), flush=True)
@@ -244,7 +263,8 @@ def exercise(stage, artifacts, selected, gpu=False):
                     assert abs(floating[1]-expanded[1]) <= 1, record
                 assert abs(median(item[2] for item in original_rows) - row_height) <= 1, record
                 content_bottom = record["list_bottom_surface_y"]
-                if not (TOP <= bounds[0] <= TOP + 44 and bounds[1] >= height - BOTTOM - 100 and
+                if not (TOP <= bounds[0] <= TOP + 44 and len(painted_list) >= len(max_rows) - 2 and
+                        record["last_painted_filename_surface_y"] >= maximized["height"] - 128 and
                         0 <= caption_y < 60 and content_bottom >= maximized["height"] - 128 and
                         len(max_rows) >= len(original_rows) + 5 and 20 <= row_height <= 72 and
                         box("Home folder")):
@@ -285,15 +305,16 @@ def exercise(stage, artifacts, selected, gpu=False):
                 assert (restored["width"], restored["height"]) == (original["width"], original["height"]), restored
                 record["restored_rect"] = restored
                 record["last_focus_after_scrolling"] = last + 3
-                restored_bounds = painted_rows(reference, grab(label + "-restored", size))
+                restored_frame = grab(label + "-restored", size)
+                restored_bounds = painted_rows(reference, restored_frame)
                 assert abs(box("Maximize").y - original_caption) <= 3
                 restored_controls = control_sizes("Maximize")
                 assert all(abs(restored_size[1]-floating[1]) <= 1
                            for restored_size, floating in zip(restored_controls.values(), floating_controls.values())), record
-                # The scrolled list can show a different partial row at the bottom.
                 assert restored["y"] <= restored_bounds[0] <= restored["y"] + 44, restored_bounds
-                assert restored["y"] + restored["height"] - 90 <= restored_bounds[1] <= (
-                    restored["y"] + restored["height"]), restored_bounds
+                # The scrolled list can show a different partial row at the bottom.
+                painted_restored = painted_file_rows(restored_frame, restored)
+                assert len(painted_restored) >= len(rows()) - 2 and max(painted_restored, default=0) >= restored["height"]-100
                 record["restored_painted_y"] = restored_bounds
             (artifacts / "observations.json").write_text(json.dumps(observations, indent=2))
 
