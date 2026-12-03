@@ -39,7 +39,11 @@ def pixel_bounds(image):
     masks = [channel.point([255 if abs(value - tone) <= 7 else 0 for value in range(256)])
              for channel, tone in zip(image.split(), TINT)]
     mask = ImageChops.multiply(ImageChops.multiply(*masks[:2]), masks[2])
-    return mask.getbbox() if mask.histogram()[255] > 2000 else None
+    bounds = mask.getbbox()
+    if bounds is None:
+        return None
+    x1, y1, x2, y2 = bounds
+    return bounds if mask.histogram()[255] > max(2000, .85 * (x2 - x1) * (y2 - y1)) else None
 
 
 def intermediate_boxes(frames, start, end):
@@ -63,7 +67,9 @@ def exercise(stage, artifacts, animated):
         runtime = Path(private)
         config = runtime / "config/mainline-shell"
         config.mkdir(parents=True, mode=0o700)
-        (config / "desktop.json").write_text(json.dumps({"panel_defaults": {"motion_ms": MOTION_MS, "dock_mode": "gesture"}}))
+        (config / "desktop.json").write_text(json.dumps({"panel_defaults": {
+            "motion_ms": MOTION_MS, "dock_mode": "gesture", "height": TOP, "handle": HANDLE,
+        }}))
         (config / "settings.json").write_text(json.dumps({"theme": "graphite", "animation": 3 if animated else 5,
                                                           "language": 0}))
         env = dict(os.environ, XDG_RUNTIME_DIR=private, XDG_CONFIG_HOME=str(config.parent),
@@ -188,6 +194,7 @@ def verify(samples, foot_trace, animated):
         old, new = phase["before"]["rect"], state["rect"]
         old_size, new_size = (old["width"], old["height"]), (new["width"], new["height"])
         sizes = [size for size in phase["configures"] if all(size)]
+        assert len(phase["configures"]) <= 3, (name, phase["configures"])
         assert new_size in sizes and len(sizes) <= 2 and set(sizes) <= {old_size, new_size}, (name, sizes)
         bounds = phase["intermediate_bounds"]
         assert (len(bounds) >= 2 if animated else not bounds), (name, bounds, foot_trace.parent / "result.json")
