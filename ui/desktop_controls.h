@@ -130,7 +130,6 @@ static void controls_accept(App *a, const Json *j) {
     controls.muted = json_bool(j, json_get(j, sound, "muted"), false);
     if (a->qs.slider != QS_SLIDER_VOLUME)
         a->sound_volume = (int)json_uint(j, json_get(j, sound, "percent"), 0);
-    copy(a->mu.output_name, sizeof(a->mu.output_name), "Default output");
     a->display_light_known = a->display_brightness_supported = control_object(j, light);
     a->display_percent = json_uint(j, json_get(j, light, "percent"), 0);
     jstring(j, light, "device", controls.backlight, sizeof(controls.backlight));

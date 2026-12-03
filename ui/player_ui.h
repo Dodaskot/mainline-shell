@@ -14,7 +14,13 @@
 static bool player_item_shown(const App*a,int n){return n>=0&&n<a->mu.count&&a->mu.queue[n].video==(a->mu.tab==1);}
 static int player_shown_count(const App*a){int c=0;for(int n=0;n<a->mu.count;n++)c+=player_item_shown(a,n);return c;}
 static void player_time(char*out,size_t size,uint32_t ms){unsigned int s=ms/1000u;if(s>=3600)snprintf(out,size,"%u:%02u:%02u",s/3600,s/60%60,s%60);else snprintf(out,size,"%u:%02u",s/60,s%60);}
-static const char*player_output_label(const App*a){return a->mu.output_name[0]?a->mu.output_name:tr("Phone speaker");}
+static const char*player_output_label(const App*a){
+    if(a->mu.output_name[0])return a->mu.output_name;
+#ifdef MAINLINE_SHELL
+    if(desktop_mode)return tr("Default output");
+#endif
+    return tr("Phone speaker");
+}
 
 /* The picture the player sent, at native pixels, with its top left at layout point (x,y), clipped to CLIP. */
 static bool player_blit(App*a,int x,int y,int w,int h,Rect clip){
@@ -131,7 +137,7 @@ static void render_player(App*a){
 #ifdef MAINLINE_SHELL
      if(desktop_mode){vol=a->mu.volume;label="Player volume";}
 #endif
-     Rect v={48,cy,624,92};rounded(a,v,26,PANEL2);icon(a,vol==0?ICON_MUTE:ICON_SPEAKER,68,cy+24,44,TEXT);text(a,128,cy+28,0,TEXT,label);char p[12];snprintf(p,sizeof(p),"%d%%",vol);text(a,652-text_width(p,0),cy+28,0,MUTED,p);
+     Rect v={48,cy,624,92};rounded(a,v,26,PANEL2);icon(a,vol==0?ICON_MUTE:ICON_SPEAKER,68,cy+24,44,TEXT);ellipsis(a,128,cy+28,186,0,TEXT,label);char p[12];snprintf(p,sizeof(p),"%d%%",vol);text(a,652-text_width(p,0),cy+28,0,MUTED,p);
      int x0=332,x1=560,k=x0+(x1-x0)*vol/100;if(!w7_trackbar(a,x0,x1,cy+45,k,true,false)){rounded(a,(Rect){x0,cy+40,x1-x0,10},5,PANEL);rounded(a,(Rect){x0,cy+40,k-x0,10},5,ORANGE);vector_circle(a,k,cy+45,13,13,ORANGE);}
      register_button(a,(Rect){x0-20,cy,x1-x0+40,92},A_PL_VOLUME,true,0);a->mu.drag_dy=x0;a->mu.drag_dx=x1;
      /* the finger's zone: the row's height and more, from just after the label to the percent */

@@ -2088,6 +2088,9 @@ msgstr "Debian, Ubuntu y más"
 msgid "December"
 msgstr "diciembre"
 
+msgid "Default output"
+msgstr "Salida predeterminada"
+
 msgid "Delete"
 msgstr "Eliminar"
 
@@ -4884,6 +4887,9 @@ msgstr "Reproducir"
 msgid "Player"
 msgstr "Reproductor"
 
+msgid "Player volume"
+msgstr "Volumen del reproductor"
+
 msgid "playing="
 msgstr ""
 
@@ -6317,6 +6323,9 @@ msgstr "SISTEMA"
 
 msgid "System"
 msgstr "Sistema"
+
+msgid "System audio"
+msgstr "Audio del sistema"
 
 msgid "System image"
 msgstr "Imagen del sistema"

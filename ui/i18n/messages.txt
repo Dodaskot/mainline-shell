@@ -698,6 +698,7 @@ Debian
 Debian GNU/Linux 13 (trixie)
 Debian, Ubuntu and more
 December
+Default output
 Delete
 Delete (%u)
 Delete a saved system that is not running.
@@ -1643,6 +1644,7 @@ PLATFORM CHECKPOINT
 Platform file permissions or owner differ
 Play
 Player
+Player volume
 playing=
 Please wait
 Podcasts
@@ -2127,6 +2129,7 @@ Symbolic link
 Synthetic preview: this is not a phone capture.
 SYSTEM
 System
+System audio
 System image
 System image source
 System language

@@ -2088,6 +2088,9 @@ msgstr "Debian, Ubuntu та інші"
 msgid "December"
 msgstr "грудня"
 
+msgid "Default output"
+msgstr "Типовий вихід"
+
 msgid "Delete"
 msgstr "Видалити"
 
@@ -4884,6 +4887,9 @@ msgstr "Відтворити"
 msgid "Player"
 msgstr "Плеєр"
 
+msgid "Player volume"
+msgstr "Гучність плеєра"
+
 msgid "playing="
 msgstr ""
 
@@ -6317,6 +6323,9 @@ msgstr "СИСТЕМА"
 
 msgid "System"
 msgstr "Система"
+
+msgid "System audio"
+msgstr "Системний звук"
 
 msgid "System image"
 msgstr "Образ системи"
