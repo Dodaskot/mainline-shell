@@ -76,16 +76,25 @@ def run(stage, result):
         def page(name=None):
             return wait_for(lambda: find(app, name, Atspi.Role.FRAME), f"visible page {name}", session)
 
-        def bounds(frame, name, height=None):
+        def bounds(frame, name, height=None, *, enabled=False):
             def measured():
                 child = find(frame, name)
                 if child is None:
                     return None
-                rect = child.get_extents(Atspi.CoordType.WINDOW)
+                try:
+                    state = child.get_state_set()
+                    if not state.contains(Atspi.StateType.SHOWING) or (
+                        enabled and not state.contains(Atspi.StateType.ENABLED)
+                    ):
+                        return None
+                    rect = child.get_extents(Atspi.CoordType.WINDOW)
+                except GLib.Error:
+                    return None
                 if rect.width <= 0 or rect.height <= 0 or (height is not None and rect.height != height):
                     return None
                 return rect.x, rect.y, rect.width, rect.height
-            return wait_for(measured, f"visible bounds for {name}", session)
+            readiness = "visible, enabled bounds" if enabled else "visible bounds"
+            return wait_for(measured, f"{readiness} for {name}", session)
 
         control = lib / "mainline-desktop-control"
         modes = lib / "mainline-shell-output-modes"
@@ -117,7 +126,7 @@ def run(stage, result):
             pointer.send("release")
 
         def tap(frame, name, height=None):
-            box = bounds(frame, name, height)
+            box = bounds(frame, name, height, enabled=True)
             x, y, w, h = box
             click(x+w//2, y+h//2)
             return box
@@ -196,11 +205,13 @@ def run(stage, result):
         themes = page("Theme")
         for code, name, look in imports:
             tap(themes, "Add a theme from a file", 48)
-            volumes = page("Storage volumes")
-            tap(volumes, "Home")
-            files = page()
-            tap(files, f"{code}.a22xtheme")
             try:
+                volumes = page("Storage volumes")
+                # A cached Home row can be visible during the fresh inventory.
+                # Wait until it can accept the click before looking for the file.
+                tap(volumes, "Home")
+                files = page("Files")
+                tap(files, f"{code}.a22xtheme")
                 active(name)
             except RuntimeError:
                 snap(f"import-{look}-timeout")
