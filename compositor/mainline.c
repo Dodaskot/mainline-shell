@@ -533,18 +533,27 @@ static bool handle_keybinding(struct mainline_server *server, xkb_keysym_t sym, 
 static bool keyboard_switch_vt(const struct mainline_keyboard *keyboard,
 		uint32_t key, uint32_t modifiers) {
 	const struct mainline_server *server = keyboard->server;
+	struct wlr_keyboard *wlr = keyboard->wlr_keyboard;
 	if (server->mobile || server->testing || !server->session || !server->session->active ||
-			!wlr_input_device_is_libinput(&keyboard->wlr_keyboard->base) ||
+			!wlr_input_device_is_libinput(&wlr->base) ||
 			modifiers != (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) {
 		return false;
 	}
+	unsigned vt;
 	if (key >= KEY_F1 && key <= KEY_F10) {
-		return wlr_session_change_vt(server->session, key - KEY_F1 + 1);
+		vt = key - KEY_F1 + 1;
+	} else if (key >= KEY_F11 && key <= KEY_F12) {
+		vt = key - KEY_F11 + 11;
+	} else {
+		return false;
 	}
-	if (key >= KEY_F11 && key <= KEY_F12) {
-		return wlr_session_change_vt(server->session, key - KEY_F11 + 11);
+	/* With the Alt+Shift group toggle, a held Shift can be absent from XKB's modifier mask. */
+	for (size_t i = 0; i < wlr->num_keycodes; i++) {
+		if (wlr->keycodes[i] == KEY_LEFTSHIFT || wlr->keycodes[i] == KEY_RIGHTSHIFT) {
+			return false;
+		}
 	}
-	return false;
+	return wlr_session_change_vt(server->session, vt);
 }
 
 static void keyboard_handle_key(
