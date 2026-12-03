@@ -119,7 +119,10 @@ static void render_mobile_link_info(App *a){
 
     int top=view.y-(int)a->page_scroll;
     Rect info={view.x,top,card_width,property_height};
-    Rect link={wide?view.x+card_width+gap:view.x,wide?top:top+property_height+gap,link_width,link_height};
+    /* A short target card stays readable beside scrolling properties. Long
+       targets use the same scroll viewport so the complete path is reachable. */
+    int link_y=wide?(link_height<=view.h?view.y:top):top+property_height+gap;
+    Rect link={wide?view.x+card_width+gap:view.x,link_y,link_width,link_height};
     a->clip=view;
     a->clip_active=true;
     desktop_settings_tile(a,info,0,20,0);
