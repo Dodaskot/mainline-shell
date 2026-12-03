@@ -146,6 +146,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/hotplug/
             ${{ steps.verify.outputs.artifacts_dir }}/panel-display-hotplug/
             ${{ steps.verify.outputs.artifacts_dir }}/dock/
+            ${{ steps.verify.outputs.artifacts_dir }}/dock-keyboard/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/light/
             ${{ steps.verify.outputs.artifacts_dir }}/cross-output-*/
             ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*
