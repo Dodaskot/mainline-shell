@@ -1320,6 +1320,28 @@ static void shell_wl_render(App *a){
     if(mapped)a->backdrop=wall;
 }
 
+static uint64_t shell_wl_gpu_warm_up(App *a, uint64_t deadline){
+    if(!gg.warming)return 0;
+    if(!gg.ready){
+        struct pollfd hello={gg.sock,POLLIN,0};
+        if(poll(&hello,1,0)<=0&&a->now<deadline)return deadline;
+        if(!gg_client_receive_hello(0))return 0;
+        gg.warming=false;
+        shell_wl_render(a);
+        a->dirty=true;
+        if(!gg_mode||!gg_hand(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT))return 0;
+        /* Warm the shader using this page while the live UI keeps drawing on the CPU. */
+        gg_mode=false;
+        gg.warming=true;
+        return a->now+GG_STARTUP_TIMEOUT_MS;
+    }
+    if(!gg_answered()&&a->now<deadline)return deadline;
+    if(gg_take(0))gg.warming=false;
+    /* The user may have changed screens during warm-up. Render the current page. */
+    a->dirty=true;
+    return 0;
+}
+
 static bool shell_wl_present(App*a,bool light_only){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
@@ -1448,8 +1470,9 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
     char gpu_path[PATH_LEN];const char*lib=getenv("MAINLINE_SHELL_LIBDIR");if(!lib||!*lib)lib="/usr/lib/mainline-shell";
     if(!gpu_helper){gpu_helper=getenv("MAINLINE_SHELL_GPU");if(!gpu_helper||!*gpu_helper){snprintf(gpu_path,sizeof(gpu_path),"%s/glass_gpu",lib);gpu_helper=gpu_path;}}
     desktop_gpu_helper=gpu_helper;desktop_gpu_libs=gpu_libs;
-    if(desktop_gpu_available())desktop_gpu_apply(a);
-    else fprintf(stderr,"mainline-shell: CPU material (GPU helper disabled or unavailable)\n");
+    bool start_gpu=a->glass_gpu&&desktop_gpu_available();
+    uint64_t gpu_deadline=0;
+    if(!start_gpu)fprintf(stderr,"mainline-shell: CPU material (GPU helper disabled or unavailable)\n");
     signal(SIGINT,on_signal);signal(SIGTERM,on_signal);signal(SIGUSR1,shell_wl_signal);
     if(desktop_window_page)signal(SIGRTMIN+3,shell_wl_signal);
     a->screen=HOME;a->dirty=true;a->now=milliseconds();a->last_activity=a->now;
@@ -1522,6 +1545,14 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(a->qs.visible&&a->qs.settle_at){qs_tick(a);a->dirty=true;}
         hold_tick(a);
         {int minute=(int)(time(NULL)/60);if(minute!=a->clock_minute){a->clock_minute=minute;a->dirty=true;}}
+        if(start_gpu&&w->callbacks){
+            start_gpu=false;
+            if(a->glass_gpu&&gg.sock<0&&gg_client_spawn(gpu_helper,gpu_libs,-1)){
+                gg.warming=true;
+                gpu_deadline=a->now+GG_STARTUP_TIMEOUT_MS;
+            }
+        }
+        if(gpu_deadline)gpu_deadline=shell_wl_gpu_warm_up(a,gpu_deadline);
         if(smoke_frames&&w->submitted<smoke_frames)a->dirty=true;
         if(w->window_light.manager)desktop_window_light_tick(a,&w->window_light);
         else shell_wl_motion(a);

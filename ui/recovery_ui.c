@@ -2947,7 +2947,8 @@ static void aero_glow(App*a,int x,int y,int w,int h){
    not taken yet (PENDING_OUT: where it will be, PENDING_AT: when it was handed over). PANES: the page's panes as they
    are noted, copied to the shared memory when the frame is handed over. */
 typedef struct{pid_t pid;int sock,mem;GgShared*sh;uint32_t*room,*frame,*under,*unders[2],*out,*outs[2],*dense;int cur,under_sent;size_t size;bool ready,failed,panel;uint32_t serial;char note[96];GgReply last;GlassFrameStamp pending_frame,last_frame;
-    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+#define GG_STARTUP_TIMEOUT_MS 12000u
 #define GG_STRIDE ((size_t)gg_stride(NW))   /* a row of the shared frames, pixels */
 static GgClient gg={.sock=-1,.mem=-1};
 static struct{bool light_only;unsigned int page_cpu_us;GlassRenderStamp cpu;}gg_handed;
@@ -3029,10 +3030,8 @@ static void gg_client_stop(bool failed){
     bool was=gg.failed||failed;memset(&gg,0,sizeof(gg));gg.sock=gg.mem=-1;gg_cpu_init(&gg.cpu);gg.failed=was;gg_mode=false;glass_live_fine=false;
 }
 static bool gg_reply(GgReply*r,int timeout_ms){return gg_cpu_reply(gg.sock,r,timeout_ms,NULL);}
-/* The helper started: HELPER its program, LIBS where the GPU's libraries are (NULL: the system's), CARD the panel's
-   DRM card for showing frames (-1: frames are only read back, a preview). False: no GPU glass. */
-static bool gg_client_start(const char*helper,const char*libs,int card){
-    if(gg.ready)return true;
+/* Start the helper on CARD, or use readback when CARD is -1. */
+static bool gg_client_spawn(const char*helper,const char*libs,int card){
     if(gg.failed||!helper||access(helper,X_OK))return false;
     gg.scanout_protocol=gg_start_scanout_protocol;
     gg.size=(size_t)gg_shared_size(NW,NH);gg.mem=memfd_create("a22x-glass",MFD_ALLOW_SEALING);
@@ -3061,11 +3060,11 @@ static bool gg_client_start(const char*helper,const char*libs,int card){
         _exit(127);
     }
     close(pair[1]);gg.sock=pair[0];gg.pid=pid;fcntl(gg.sock,F_SETFD,FD_CLOEXEC);
+    return true;
+}
+static bool gg_client_receive_hello(int timeout_ms){
     GgReply hello={0};
-    /* The recovery helper compiles its GLES programs from a cold Mesa cache.
-       A Mali-G57 can take seven seconds before it can return the shared FDs.
-       This deadline covers initialization only; frame and restore waits are separate. */
-    if(!gg_cpu_reply(gg.sock,&hello,12000,&gg.cpu)||hello.status){fprintf(stderr,"[recovery-ui:gpu] no GPU glass: %s\n",hello.magic==GG_MAGIC&&hello.note[0]?hello.note:"the helper did not answer");gg_client_stop(true);return false;}
+    if(!gg_cpu_reply(gg.sock,&hello,timeout_ms,&gg.cpu)||hello.status){fprintf(stderr,"[recovery-ui:gpu] no GPU glass: %s\n",hello.magic==GG_MAGIC&&hello.note[0]?hello.note:"the helper did not answer");gg_client_stop(true);return false;}
     /* Establish the two OUT mappings' CPU/device ownership before the first GPU write. The buffers are untouched:
        the empty read leases also initialize udmabuf's lazy synchronization mapping. */
     for(unsigned int slot=2;slot<=3;slot++)if(!gg_cpu_begin(&gg.cpu,slot,false)||!gg_cpu_end(&gg.cpu,slot)){
@@ -3073,6 +3072,10 @@ static bool gg_client_start(const char*helper,const char*libs,int card){
     snprintf(gg.note,sizeof(gg.note),"%s",hello.note);gg.ready=true;
     fprintf(stderr,"[recovery-ui:gpu] glass on the GPU: %s\n",gg.note);
     return true;
+}
+static bool gg_client_start(const char*helper,const char*libs,int card){
+    /* A cold Mali cache can take several seconds before the shared FDs are ready. */
+    return gg.ready||(gg_client_spawn(helper,libs,card)&&gg_client_receive_hello(GG_STARTUP_TIMEOUT_MS));
 }
 /* The ASP1 pool is owned by display.py. This UI never opens a DRM master or
  * infers slot release from GPU completion. A fault keeps one quarantined epoch.
@@ -3387,8 +3390,8 @@ static bool desktop_gpu_available(void){
 }
 static void desktop_gpu_apply(App *a){
     if(!a->glass_gpu){
-        if(gg.ready)gg_client_stop(false);
-    }else if(desktop_gpu_available()&&!gg.ready){
+        if(gg.sock>=0)gg_client_stop(false);
+    }else if(desktop_gpu_available()&&gg.sock<0){
         gg.failed=false;
         if(!gg_client_start(desktop_gpu_helper,desktop_gpu_libs,-1)){
             gg.failed=true;
@@ -7412,7 +7415,7 @@ static void render(App*a){
         a->frame_uses_home_gutter=a->painting_home_gutter;
     }
     a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
-    gg_mode=gg.ready&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
+    gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
     home_stats_frame_begin(a);home_status_frame_begin(a);
     optical_begin(gg_mode&&!gg_matte_page()?a->pixels:NULL);
     if(gg_mode&&!gg_matte_page()){gg.under=gg.unders[1-gg.under_sent];
