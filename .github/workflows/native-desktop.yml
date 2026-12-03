@@ -126,6 +126,8 @@ jobs:
             --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-osk"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_terminal.py" \
             --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-terminal"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_notifications.py" \
+            --stage "$mobile_stage" --results "$out/mobile-notifications"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_display_provider.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-display"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_power_button.py" \

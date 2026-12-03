@@ -284,15 +284,19 @@ def exercise(stage, control, result):
                                f"PTY={pty()}") from error
 
         press(68, 1)  # Shift+F10 opens the native terminal menu.
-        wait_for(lambda: word("09-context-menu", "Select"), "visible Select all", session)
-        press(108)
-        press(108)
-        press(28)
-        wait_for(lambda: MARKER in subprocess.run(["wl-paste", "--primary"], env=env, capture_output=True,
-                                                   text=True, timeout=4).stdout, "selected Unicode output", session)
+        click(wait_for(lambda: word("09-context-menu", "Select"), "visible Select all", session))
+        screen("09-selection-after-menu")
+
+        def clipboard(*options):
+            try:
+                result = subprocess.run(["wl-paste", *options], env=env, capture_output=True, text=True, timeout=2)
+            except subprocess.TimeoutExpired:
+                return None
+            return result.stdout if MARKER in result.stdout else None
+
         press(46, 5)  # Ctrl+Shift+C copies without interrupting the PTY child.
-        copied = wait_for(lambda: MARKER in subprocess.run(["wl-paste"], env=env, capture_output=True,
-                                                          text=True, timeout=4).stdout, "copied Unicode", session)
+        copied = wait_for(clipboard, "copied Unicode", session)
+        wait_for(lambda: clipboard("--primary"), "selected Unicode output", session)
         assert copied and pty()["pid"] == start["pid"]
         screen("09-unicode-selection")
         os.kill(renderer, signal.SIGUSR2)
