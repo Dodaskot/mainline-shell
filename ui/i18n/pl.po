@@ -4561,7 +4561,10 @@ msgid "Only this reviewed plan can be started."
 msgstr "Można uruchomić tylko ten sprawdzony plan."
 
 msgid "Open"
-msgstr "Otwarta"
+msgstr "Otwórz"
+
+msgid "Open network"
+msgstr "Sieć otwarta"
 
 msgid "Open %s for writing"
 msgstr "Otwórz %s do zapisu"

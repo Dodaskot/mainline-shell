@@ -1545,6 +1545,7 @@ Only the name changes: its files stay as they are.
 Only this choice is saved. The unlocked session ends when recovery restarts.
 Only this reviewed plan can be started.
 Open
+Open network
 Open %s for writing
 Open a photo and choose Set as background
 Open Android data

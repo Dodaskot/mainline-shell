@@ -78,7 +78,7 @@ static void render_wifi(App*a){
         if(w->connected)copy(note,sizeof(note),tr("Connected"));
         else if(!w->supported)snprintf(note,sizeof(note),T("%s is not supported"),w->security);
         else if(w->saved)snprintf(note,sizeof(note),"%s  /  %s",tr("Saved"),w->band);
-        else snprintf(note,sizeof(note),"%s  /  %s",w->secure?w->security:tr("Open"),w->band);
+        else snprintf(note,sizeof(note),"%s  /  %s",w->secure?w->security:tr("Open network"),w->band);
         raw_text(true);ellipsis(a,128,y+60,468,0,w->connected?GREEN:MUTED,note);raw_text(false);
         if(w->secure)icon(a,ICON_LOCK,622,y+32,40,w->supported?MUTED:PANEL2);
         register_button(a,r,A_WIFI_NET+(int)i,usable,0);

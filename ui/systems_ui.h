@@ -205,7 +205,8 @@ static void render_systems_extras(App*a){
     bool network=a->systems_wifi_ssid[0]!=0,script=a->systems_script_path[0]!=0;
     rounded(a,(Rect){28,226,664,188},18,PANEL);text(a,52,246,0,ORANGE,"WI-FI");
     ellipsis(a,52,282,610,1,network?TEXT:MUTED,network?a->systems_wifi_ssid:tr("No network"));
-    if(network)text(a,a->systems_wifi_saved?500:560,250,0,MUTED,a->systems_wifi_saved?"Saved":(a->systems_wifi_password[0]?"WPA":"Open"));
+    if(network){const char*security=a->systems_wifi_saved?"Saved":(a->systems_wifi_password[0]?"WPA":"Open network");
+        text(a,668-text_width(security,0),250,0,MUTED,security);}
     button(a,(Rect){52,330,network?296:616,68},network?"Change":"Enter network",A_SYS_WIFI,ui_free(a),!network,0);
     if(network)button(a,(Rect){372,330,296,68},"Remove",A_SYS_WIFI_CLEAR,ui_free(a),false,0);
     render_apps_card(a,430);
