@@ -84,6 +84,7 @@ jobs:
           mkdir -p "$archive_tests"
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
           cmp "$archive_tests/mainline-shell-$version/shell/session/wallpaper-daylight.png" "$lib/wallpaper-daylight.png"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_sleep.py"
           GDK_BACKEND=x11 xvfb-run -a /usr/bin/python -B \
             "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_lock_cover.py" \
             "$lib/lock-keyboard.so" "$lib/lock-keyboard-4.so"

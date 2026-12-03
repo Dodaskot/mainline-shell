@@ -114,17 +114,21 @@ class Controls:
         return {"percent": round(props["Percentage"]), "charging": props.get("State") in (1, 4, 5)}
 
     def sleep(self):
-        if (os.environ.get("MAINLINE_SHELL_SESSION") != "1" or os.environ.get("MAINLINE_SHELL_NESTED") != "0"
-                or not os.environ.get("MAINLINE_SHELL_IDLE_PID", "").isdecimal()):
+        if os.environ.get("MAINLINE_SHELL_NESTED") != "0":
             return None
-        # The session's own swayidle must hold the delay inhibitor. It acquires
-        # the compositor lock at PrepareForSleep, after any interactive Polkit check.
+        if not direct_desktop() and os.environ.get("MAINLINE_SHELL_SESSION") != "1":
+            return None
+        guard = os.environ.get("MAINLINE_SHELL_IDLE_PID", "")
+        if not guard.isdecimal():
+            return None
+        # The session's lock helper owns the delay inhibitor. It acquires the
+        # compositor lock at PrepareForSleep, after interactive authorization.
         path = "/org/freedesktop/login1"
         props = self.properties(LOGIN, path + "/session/auto", LOGIN + ".Session")
         if not props.get("Active") or props.get("Remote") or not props.get("Seat", ("",))[0]:
             return None
         inhibitors, = self.call(LOGIN, path, LOGIN + ".Manager", "ListInhibitors")
-        pid = int(os.environ["MAINLINE_SHELL_IDLE_PID"])
+        pid = int(guard)
         if not any("sleep" in what.split(":") and mode == "delay" and uid == os.getuid() and holder == pid
                    for what, _, _, mode, uid, holder in inhibitors):
             return None

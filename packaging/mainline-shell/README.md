@@ -31,8 +31,11 @@ user’s GNOME screen keyboard and input source preferences. On a
 touchpad, swipe up with three fingers for the launcher or sideways to switch
 applications. **Super+H** goes Home, **Super+A** shows the workspace of running applications, **Super+Tab** and
 **Super+Shift+Tab** cycle applications, and **Super+F** toggles fullscreen.
-**Super+L** locks the session. A dedicated login also starts the five-minute
-idle lock. Settings offers Suspend when logind permits it and the session’s swayidle process holds the pre-sleep delay inhibitor. The compositor locks before sleep and the PAM locker handles unlock after resume.
+**Super+L** locks the session. The mobile and compatibility profiles can use
+`swayidle` for a five-minute idle lock. The direct desktop starts its own sleep
+guard. Settings offers Suspend when logind permits it and the session's guard
+holds a delay inhibitor. The guard waits for the PAM locker to acquire the
+Wayland session lock before releasing the inhibitor.
 
 Settings → Power offers logout on the dedicated compositor and queries logind for restart and power-off on an active local seat. System information shows the current Linux system and links to the Files volume list.
 
