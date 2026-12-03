@@ -39,7 +39,8 @@ from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, Z
                            Sway, WaylandDesktop, panel_profile, read_settings)
 from desktop_state import mode_tuple, placement, windows_in
 from desktop_update_view import UpdateView
-from desktop_widgets import app_icon, button, icon, label, layer, mark, palette, replace_contents, style
+from desktop_widgets import (GlyphMotion, app_icon, button, icon, label, layer, luminance, mark, palette,
+                             replace_contents, style)
 
 
 BUILTINS = {
@@ -67,17 +68,40 @@ MOD_NAMES = {
     "wifi": ("Wi-Fi", "Wi-Fi"), "bluetooth": ("Bluetooth", "Bluetooth"),
     "volume": ("Volume", "Гучність"), "battery": ("Battery", "Акумулятор"),
     "notifications": ("Notifications", "Сповіщення"), "panel": ("Quick settings", "Швидкі налаштування"),
+    "power": ("Power", "Живлення"),
 }
+MODULE_GLYPHS = {"clock": "clock", "workspaces": "home-grid", "wifi": "wifi", "bluetooth": "bluetooth",
+                 "volume": "speaker", "battery": "battery", "notifications": "notifications", "panel": "sliders",
+                 "power": "power"}
+MODULE_TINTS = {"clock": "apricot", "workspaces": "sky", "wifi": "mint", "bluetooth": "lavender", "volume": "aqua",
+                "notifications": "rose", "battery": "mint", "panel": "lavender", "power": "rose"}
 SIDE_NAMES = {"left": ("Left", "Ліворуч"), "center": ("Center", "Посередині"), "right": ("Right", "Праворуч")}
 PANEL_KEYS = {
     "height": ("Top panel height", "Висота верхньої панелі"), "handle": ("Handle height", "Висота смуги"),
     "hold_ms": ("Hold (ms)", "Утримання (мс)"), "dock_mm": ("Dock threshold (mm)", "Поріг дока (мм)"),
     "overview_mm": ("Overview threshold (mm)", "Поріг огляду (мм)"),
-    "px_per_mm": ("Logical pixels per mm (0 = default)", "Логічних пікселів на мм (0 = типово)"),
+    "px_per_mm": ("Pixels per mm (0 = auto)", "Пікселів на мм (0 = авто)"),
     "motion_ms": ("Motion duration (ms)", "Тривалість анімацій (мс)"),
 }
 DIGITS = (0, 0, 0, 1, 1, 2, 0)
+TOP_POPUPS = ("quick", "notifications", "editor", "bindings", "power", "updates")
+# These popups reuse a compositor glass shape of the same radius until the
+# compositor names them itself. The role selects shape only.
+GLASS_ROLES = {"power": "quick", "updates": "quick", "editor": "quick", "bindings": "quick",
+               "desktop-menu": "window-menu", "dock-menu": "window-menu"}
 UI_ERRORS = (ValueError, OSError, ShellError, GLib.Error, subprocess.SubprocessError)
+# Native Settings and other session programs ask the desktop chrome to show one
+# of its own panels on the focused display. The XDG session bus belongs to
+# the same user; the method only opens chrome that a shortcut can open too.
+BUS_NAME = "org.dodaskot.MainlineShell.Desktop"
+BUS_PATH = "/org/dodaskot/MainlineShell/Desktop"
+BUS_INTERFACE = Gio.DBusNodeInfo.new_for_xml("""
+<node>
+  <interface name="org.dodaskot.MainlineShell.Desktop1">
+    <method name="Open"><arg name="panel" type="s" direction="in"/></method>
+  </interface>
+</node>""").interfaces[0]
+BUS_PANELS = ("editor", "bindings", "quick", "power", "launcher", "overview", "notifications", "updates")
 
 
 def quoted(value):
@@ -161,11 +185,32 @@ class Desktop:
         self.subscriber = Gio.Subprocess.new(monitor, Gio.SubprocessFlags.STDOUT_PIPE)
         self.events = Gio.DataInputStream.new(self.subscriber.get_stdout_pipe())
         self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
+        self.bus_registration = None
+        self.bus_owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
+                                          self.bus_acquired, None, None)
         self.tick()
         self.refresh()
         self.refresh_controls()
         GLib.timeout_add_seconds(1, self.tick)
         GLib.timeout_add_seconds(4, self.refresh_controls)
+
+    def bus_acquired(self, connection, _name):
+        try:
+            self.bus_registration = (connection, connection.register_object(BUS_PATH, BUS_INTERFACE, self.bus_call))
+        except GLib.Error as error:
+            print(f"mainline-shell: desktop bus: {error}", file=sys.stderr)
+
+    def bus_call(self, _connection, _sender, _path, _interface, method, parameters, invocation):
+        panel, = parameters.unpack()
+        if method != "Open" or panel not in BUS_PANELS:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "Unknown desktop panel")
+            return
+        bar = self.bars.get(self.focused_output())
+        if bar is None:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "No desktop output")
+            return
+        GLib.idle_add(lambda: bar.open(panel) and False)
+        invocation.return_value(None)
 
     def tr(self, english, ukrainian, german=None):
         chosen = self.settings.get("language")
@@ -236,6 +281,7 @@ class Desktop:
             for bar in self.bars.values():
                 bar.rebuild_top()
                 bar.wall.queue_draw()
+                bar.update_dock_shadow()
                 if bar.fixed_dock:
                     bar.resize_bottom()
                 elif bar.dock_canvas:
@@ -269,6 +315,8 @@ class Desktop:
                 bar.details.refresh(self.device)
             elif bar.popup_kind == "quick":
                 bar.refresh_quick()
+            elif bar.popup_kind == "power":
+                bar.refresh_power()
         if self.control_refresh_pending:
             self.control_refresh_pending = False
             self.refresh_controls()
@@ -298,6 +346,8 @@ class Desktop:
     def refresh_update_view(self):
         if self.active_popup and self.active_popup.update_view:
             self.active_popup.update_view.refresh(self.update_state, self.update_busy, self.update_error)
+        elif self.active_popup and self.active_popup.popup_kind == "quick" and not self.active_popup.popup_closing:
+            self.active_popup.render_controls()
 
     def start_update(self, operation="check"):
         if self.update_busy or (operation == "install" and self.update_state.get("state") != "available"):
@@ -599,6 +649,10 @@ class Desktop:
             screen.destroy()
         if self.overview_preview:
             self.overview_preview.close()
+        if self.bus_registration:
+            connection, registration = self.bus_registration
+            connection.unregister_object(registration)
+        Gio.bus_unown_name(self.bus_owner)
         self.subscriber.force_exit()
         self.subscriber.wait(None)
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -617,6 +671,8 @@ class Output:
         self.fullscreen = None
         self.popup = None
         self.popup_menu_target = None
+        self.popup_anchor = None
+        self.popup_back = False
         self.details = None
         self.update_view = None
         self.popup_kind = ""
@@ -646,10 +702,15 @@ class Output:
         self.dock_keyboard = False
         self.fixed_dock_key = ()
         self.bottom_size = None
+        self.dock_shadow = None
         self.wall = layer("mainline-wallpaper", monitor, Layer.Layer.BACKGROUND, ("TOP", "RIGHT", "BOTTOM", "LEFT"), -1)
         self.wall.connect("draw", self.draw_wallpaper)
+        self.wall.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.wall.connect("button-press-event", self.wallpaper_pressed)
         self.wall.show()
-        check_input(self.wall, False)
+        # The wallpaper takes pointer input only for its context panel. As a
+        # background layer without keyboard interactivity it never takes focus.
+        check_input(self.wall, True)
         self.top = layer("mainline-topbar", monitor, Layer.Layer.TOP, ("TOP", "LEFT", "RIGHT"), self.profile["height"])
         self.top.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.top.connect("button-press-event", self.top_menu)
@@ -685,6 +746,12 @@ class Output:
             cr.scale(scale, scale)
             cr.set_source_surface(image)
         cr.paint()
+        return False
+
+    def wallpaper_pressed(self, _widget, event):
+        if event.button == 3 and event.type == Gdk.EventType.BUTTON_PRESS:
+            self.open("desktop-menu", anchor=(int(event.x), int(event.y), "point", "desktop"))
+            return True
         return False
 
     def resize(self):
@@ -724,6 +791,7 @@ class Output:
             height = max(68, self.handle.get_child().get_preferred_height()[1])
         else:
             width, height = 144, self.profile["handle"]
+        self.update_dock_shadow(width)
         if self.bottom_size == (width, height):
             return
         self.bottom_size = width, height
@@ -731,10 +799,59 @@ class Output:
         self.handle.set_size_request(width, height)
         self.handle.resize(width, height)
 
+    def update_dock_shadow(self, width=None):
+        """A soft shadow cast upwards by the fixed dock onto windows that pass under it.
+
+        It is a separate, input-transparent layer just above the dock's
+        reservation, so the dock's glass keeps the exact dock shape.
+        """
+        wanted = self.fixed_dock and self.desktop.settings.get("effects") != 0 and not (
+            self.fullscreen and not self.desktop.direct)
+        if not wanted:
+            if self.dock_shadow:
+                self.dock_shadow.destroy()
+                self.dock_shadow = None
+            return
+        if self.dock_shadow is None:
+            self.dock_shadow = layer("mainline-dock-shadow", self.monitor, Layer.Layer.TOP, ("BOTTOM",), 0)
+            self.dock_shadow.set_app_paintable(True)
+            self.dock_shadow.connect("draw", self.draw_dock_shadow)
+            self.dock_shadow.show()
+            check_input(self.dock_shadow, False)
+        width = (width or self.dock_target_width or 400) + 36
+        if self.dock_shadow.get_size() != (width, 14):
+            self.dock_shadow.set_size_request(width, 14)
+            self.dock_shadow.resize(width, 14)
+        self.dock_shadow.queue_draw()
+
+    def draw_dock_shadow(self, widget, cr):
+        width, height = widget.get_allocated_width(), widget.get_allocated_height()
+        light = luminance(palette(self.desktop.settings)[0]) < .35
+        red, green, blue = (.17, .21, .40) if light else (0, 0, 0)
+        vertical = cairo.LinearGradient(0, 0, 0, height)
+        vertical.add_color_stop_rgba(0, red, green, blue, 0)
+        vertical.add_color_stop_rgba(.5, red, green, blue, .06 if light else .14)
+        vertical.add_color_stop_rgba(1, red, green, blue, .22 if light else .42)
+        ends = cairo.LinearGradient(0, 0, width, 0)
+        fade = min(.2, 40 / max(1, width))
+        for offset, alpha in ((0, 0), (fade, 1), (1 - fade, 1), (1, 0)):
+            ends.add_color_stop_rgba(offset, 0, 0, 0, alpha)
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.push_group()
+        cr.set_source(vertical)
+        cr.paint()
+        cr.pop_group_to_source()
+        cr.mask(ends)
+        return True
+
     def refresh(self, output, fullscreen):
         resized = output["rect"] != self.output["rect"]
         self.output = output
-        if resized and (self.details or self.update_view or self.popup_menu_target or self.launcher_grid or self.dock_canvas):
+        if resized and (self.details or self.update_view or self.popup_menu_target or self.popup_anchor
+                        or self.launcher_grid or self.dock_canvas):
             self.position_popup()
         if resized and self.popup_kind == "overview":
             self.size_overview()
@@ -768,6 +885,7 @@ class Output:
                 if not self.desktop.direct:
                     self.top.hide()
                     self.handle.hide()
+            self.update_dock_shadow()
             # The native compositor suppresses these mapped TOP layers on
             # fullscreen outputs without giving up their exclusive zones.
             if (self.desktop.direct and initial) or (not self.desktop.direct and not fullscreen):
@@ -823,9 +941,24 @@ class Output:
         if event.button != 3:
             return False
         menu = Gtk.Menu()
-        edit = Gtk.MenuItem(label=self.tr("Configure panel", "Налаштувати панель"))
-        edit.connect("activate", lambda _: self.open("editor"))
-        menu.append(edit)
+        for title, action in ((self.tr("Configure panel", "Налаштувати панель"), lambda: self.open("editor")),
+                              (self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"))):
+            item = Gtk.MenuItem(label=title)
+            item.connect("activate", lambda _, use=action: use())
+            menu.append(item)
+        entries = [ws for ws in self.desktop.workspaces if ws["output"] == self.name] if self.desktop.direct else []
+        if entries:
+            # The workspace numbers in the panel show the first three. Every
+            # workspace of this display stays reachable from here.
+            menu.append(Gtk.SeparatorMenuItem())
+            branch = Gtk.MenuItem(label=self.tr("All workspaces", "Усі робочі столи"))
+            targets = Gtk.Menu()
+            for entry in entries:
+                item = Gtk.MenuItem(label=self.workspace_label(entry["num"], entry["windows"], entry["visible"]))
+                item.connect("activate", lambda _, target=entry["num"]: self.desktop.workspace_action(self.name, target))
+                targets.append(item)
+            branch.set_submenu(targets)
+            menu.append(branch)
         menu.show_all()
         menu.popup_at_pointer(event)
         return True
@@ -867,8 +1000,6 @@ class Output:
             if active:
                 mark(item, "ml-active")
             self.workspaces.add(item)
-        if self.desktop.direct and entries:
-            self.workspaces.add(self.workspace_picker(entries, self.tr("All workspaces", "Усі робочі столи")))
         self.workspaces.show_all()
 
     def workspace_label(self, number, count, active=False):
@@ -900,7 +1031,7 @@ class Output:
         bt = data.get("bluetooth")
         volume = data.get("sound")
         battery = data.get("battery")
-        icons = {"panel": ("sliders", ""), "notifications": ("notifications", "")}
+        icons = {"panel": ("sliders", ""), "notifications": ("notifications", ""), "power": ("power", "")}
         if wifi:
             strength = wifi.get("strength") or 0
             levels = ("none", "weak", "ok", "good", "excellent")
@@ -924,9 +1055,21 @@ class Output:
             if wanted:
                 symbol, detail = wanted
                 text = self.tr(*MOD_NAMES[name]) + (f" · {detail}" if detail else "")
-                target = "notifications" if name == "notifications" else STATUS_DETAILS.get(name, "quick")
-                module.add(button(text, lambda destination=target: self.open(destination, toggle=True), symbol, focus=False))
+                target = name if name in ("notifications", "power") else STATUS_DETAILS.get(name, "quick")
+                control = button(text, lambda destination=target: self.open(destination, toggle=True), symbol, focus=False)
+                if name == "power":
+                    # The sheet opens under its button, wherever the module sits.
+                    control = button(text, lambda owner=module: self.open("power", toggle=True, anchor=self.below(owner)),
+                                     symbol, focus=False)
+                    mark(control, "ml-power")
+                module.add(control)
                 module.show_all()
+
+    def below(self, widget):
+        """Anchor a top popup centred under a panel widget, in output-local coordinates."""
+        point = widget.translate_coordinates(self.top, 0, 0)
+        x = 3 + (point[0] if point else self.output["rect"]["width"] // 2) + widget.get_allocated_width() // 2
+        return x, (8 if self.fullscreen else self.profile["height"] + 8), "below", "panel"
 
     def touch(self, _widget, event):
         kind = event.type
@@ -1010,14 +1153,17 @@ class Output:
         elif self.popup_kind == "overview":
             self.fill_overview()
 
-    def open(self, kind, *, toggle=False, preview=False, menu=None):
+    def open(self, kind, *, toggle=False, preview=False, menu=None, anchor=None, back=False):
         active = self.desktop.active_popup
         if active and active != self:
             active.cancel_gesture(immediate=True)
             active.dismiss(immediate=True)
         if self.gesture is not None and not preview:
             self.cancel_gesture(immediate=True)
-        if self.popup and self.popup_kind == kind and (not menu or self.popup_menu_target[0].id == menu[0].id):
+        same_anchor = not anchor or (self.popup_anchor and self.popup_anchor[3] == anchor[3]
+                                     and (kind != "desktop-menu" or self.popup_anchor == anchor))
+        if (self.popup and self.popup_kind == kind and same_anchor and (not menu or self.popup_menu_target[0].id == menu[0].id)
+                and back == self.popup_back):
             if kind == "dock" and self.dock_closing:
                 self.dock_closing = False
                 self.popup_preview = preview
@@ -1040,14 +1186,16 @@ class Output:
         self.desktop.active_popup = self
         self.popup_kind = kind
         self.popup_menu_target = menu
+        self.popup_anchor = anchor
+        self.popup_back = back
         self.popup_preview = preview
-        from_top = kind in DETAILS or kind in ("quick", "notifications", "editor", "bindings")
-        anchors = ("TOP", "LEFT") if menu else ("TOP", "RIGHT") if from_top else ("BOTTOM",)
+        from_top = kind in DETAILS or kind in TOP_POPUPS
+        anchors = ("TOP", "LEFT") if menu or anchor else ("TOP", "RIGHT") if from_top else ("BOTTOM",)
         keyboard = Layer.KeyboardMode.NONE if preview else Layer.KeyboardMode.EXCLUSIVE
-        self.popup = layer(f"mainline-{kind}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
+        self.popup = layer(f"mainline-{GLASS_ROLES.get(kind, kind)}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
         self.popup.connect("key-press-event", self.popup_key_pressed)
         self.popup_edge = Layer.Edge.TOP if from_top else Layer.Edge.BOTTOM
-        if not menu:
+        if not menu and not anchor:
             self.position_popup()
         if from_top:
             Layer.set_margin(self.popup, Layer.Edge.RIGHT, 8)
@@ -1067,7 +1215,8 @@ class Output:
             self.popup.add(self.popup_body)
         builds = {"dock": self.dock, "overview": self.overview, "launcher": self.launcher,
                   "quick": self.quick_settings, "notifications": self.notifications, "editor": self.editor,
-                  "bindings": self.bindings, "window-menu": self.build_window_menu, "updates": self.updates}
+                  "bindings": self.bindings, "window-menu": self.build_window_menu, "updates": self.updates,
+                  "power": self.power_sheet, "desktop-menu": self.desktop_menu, "dock-menu": self.dock_menu}
         if kind in DETAILS:
             self.details = QuickDetails(self, kind)
             self.desktop.change_control(["radio-page", kind], self.details.error_text)
@@ -1080,7 +1229,7 @@ class Output:
         else:
             natural = self.popup_body.get_preferred_size()[1]
             self.popup.set_default_size(max(1, natural.width), max(1, natural.height))
-            if menu:
+            if menu or anchor:
                 self.position_popup()
         self.popup.show_all()
         if kind != "dock":
@@ -1104,6 +1253,19 @@ class Output:
             Layer.set_margin(self.popup, Layer.Edge.BOTTOM, 0)
             if self.dock_canvas:
                 self.size_dock()
+            return
+        if self.popup_anchor:
+            x, y, mode, _ = self.popup_anchor
+            rect = self.output["rect"]
+            natural = self.popup_body.get_preferred_size()[1]
+            top_limit = 8 if self.fullscreen else self.profile["height"] + 8
+            bottom = 8 if self.fullscreen or mode == "above" else self.bottom_size[1] + 8
+            left, top = ((x - natural.width // 2, y - natural.height) if mode == "above" else
+                         (x - natural.width // 2, y) if mode == "below" else (x, y))
+            left = max(8, min(left, rect["width"] - natural.width - 8))
+            top = max(top_limit, min(top, rect["height"] - natural.height - bottom))
+            Layer.set_margin(self.popup, Layer.Edge.LEFT, left)
+            Layer.set_margin(self.popup, Layer.Edge.TOP, top)
             return
         if self.popup_menu_target:
             _, x, y = self.popup_menu_target
@@ -1234,7 +1396,7 @@ class Output:
             self.cancel_gesture()
             self.dismiss()
             return True
-        if self.popup_menu_target and event.keyval in (Gdk.KEY_Up, Gdk.KEY_Down):
+        if (self.popup_menu_target or self.popup_anchor) and event.keyval in (Gdk.KEY_Up, Gdk.KEY_Down):
             direction = Gtk.DirectionType.TAB_BACKWARD if event.keyval == Gdk.KEY_Up else Gtk.DirectionType.TAB_FORWARD
             self.popup.child_focus(direction)
             return True
@@ -1316,6 +1478,8 @@ class Output:
             self.launcher_grid = None
             self.refresh_launcher = None
             self.popup_menu_target = None
+            self.popup_anchor = None
+            self.popup_back = False
             self.popup_kind = ""
             self.popup_preview = False
             self.popup_closing = False
@@ -1336,6 +1500,9 @@ class Output:
         self.top.destroy()
         self.handle.destroy()
         self.wall.destroy()
+        if self.dock_shadow:
+            self.dock_shadow.destroy()
+            self.dock_shadow = None
 
     def set_dock_tooltip(self):
         title = self.tr("Open dock", "Відкрити док")
@@ -1347,12 +1514,248 @@ class Output:
 
     def heading(self, text, action=None):
         row = Gtk.Box(spacing=8)
+        if self.popup_back:
+            # Opened from Quick settings: return there like the Wi-Fi page.
+            back = mark(button(self.tr("Quick settings", "Швидкі налаштування"), lambda: self.open("quick"),
+                               "go-previous-symbolic"), "ml-detail-control", "ml-header-action")
+            back.set_valign(Gtk.Align.CENTER)
+            row.pack_start(back, False, False, 0)
         row.pack_start(mark(label(text, xalign=0), "ml-heading"), True, True, 0)
         if action:
             row.pack_start(action, False, False, 0)
         row.pack_end(self.close_button(), False, False, 0)
         self.popup_body.pack_start(row, False, False, 0)
         return row
+
+    def sheet_heading(self, text, glyph, action=None):
+        heading = mark(self.heading(text, action), "ml-detail-heading")
+        symbol = mark(icon(glyph, 22), "ml-chrome-glyph")
+        heading.pack_start(symbol, False, False, 0)
+        heading.reorder_child(symbol, 1 if self.popup_back else 0)
+        close = mark(heading.get_children()[-1], "ml-detail-control", "ml-header-action")
+        close.set_valign(Gtk.Align.CENTER)
+        if action:
+            action.set_valign(Gtk.Align.CENTER)
+        return heading
+
+    # Context panels: the desktop, dock items. They are layer surfaces placed
+    # inside the output, so they never open below the bottom edge.
+    def context_panel(self, title=None):
+        mark(self.popup_body, "ml-context")
+        self.popup_body.set_spacing(1)
+        self.popup_body.set_size_request(min(260, self.output["rect"]["width"] - 16), -1)
+        if title:
+            self.popup_body.add(mark(label(title, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=26),
+                                     "ml-context-title"))
+        self.popup_focus = None
+
+    def context_item(self, title, symbol, action, *, danger=False, sensitive=True):
+        def run():
+            self.dismiss(immediate=True)
+            action()
+
+        item = mark(button(title, run, symbol, show_label=True), "ml-context-item")
+        item.get_child().set_spacing(10)
+        if danger:
+            mark(item, "ml-danger")
+        item.set_sensitive(sensitive)
+        self.popup_body.add(item)
+        if self.popup_focus is None and sensitive:
+            self.popup_focus = item
+        return item
+
+    def context_separator(self):
+        children = self.popup_body.get_children()
+        if children and "ml-context-separator" not in children[-1].get_style_context().list_classes():
+            self.popup_body.add(mark(Gtk.Box(), "ml-context-separator"))
+
+    def safe_launch(self, key):
+        try:
+            self.desktop.launch(self, key)
+        except UI_ERRORS as error:
+            print(f"mainline-shell: launch {key}: {error}", file=sys.stderr)
+
+    def desktop_menu(self):
+        self.popup.get_accessible().set_name(self.tr("Desktop", "Робочий стіл"))
+        self.context_panel()
+        self.context_item(self.tr("Terminal", "Термінал"), "terminal", lambda: self.safe_launch("terminal"))
+        self.context_item(self.tr("Files", "Файли"), "folder", lambda: self.safe_launch("files"))
+        self.context_separator()
+        self.context_item(self.tr("Applications", "Програми"), "stack", lambda: self.open("launcher"))
+        self.context_item(self.tr("Windows", "Вікна"), "restore", lambda: self.open("overview"))
+        self.context_separator()
+        self.context_item(self.tr("Change wallpaper…", "Змінити шпалери…"), "wallpaper",
+                          lambda: self.safe_launch("settings"))
+        self.context_item(self.tr("Displays…", "Дисплеї…"), "monitor", lambda: self.safe_launch("settings"))
+        self.context_item(self.tr("Configure panel", "Налаштувати панель"), "panel", lambda: self.open("editor"))
+        self.context_item(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), "keyboard",
+                          lambda: self.open("bindings"))
+        self.context_separator()
+        self.context_item(self.tr("Settings", "Налаштування"), "sliders", lambda: self.safe_launch("settings"))
+
+    def dock_menu(self):
+        key = self.popup_anchor[3]
+        group = self.dock_groups().get(key, []) if key != "windows" else []
+        if key in DOCK_QUICK_ACTIONS:
+            en, uk, _ = DOCK_QUICK_ACTIONS[key]
+            name = self.tr(en, uk)
+        elif key == "windows":
+            name = self.tr("Windows", "Вікна")
+        else:
+            name = self.desktop.app_details(key, group[0] if group else None)[0]
+        self.popup.get_accessible().set_name(self.tr(f"{name} actions", f"Дії «{name}»"))
+        self.context_panel(name)
+        for window in group[:8]:
+            self.context_item(window.title or name, "restore", lambda target=window: self.activate_window(target))
+        self.context_separator()
+        launchable = key in BUILTINS or key in self.desktop.apps or key == "home"
+        if key == "apps":
+            self.context_item(self.tr("Open", "Відкрити"), "stack", lambda: self.open("launcher"))
+        elif key == "windows":
+            self.context_item(self.tr("Open", "Відкрити"), "restore", lambda: self.open("overview"))
+        elif launchable and group:
+            self.context_item(self.tr("New window", "Нове вікно"), "window-new", lambda: self.safe_launch(key))
+        elif launchable:
+            self.context_item(self.tr("Open", "Відкрити"), "window-new", lambda: self.safe_launch(key))
+        if group:
+            title = (self.tr("Close window", "Закрити вікно") if len(group) == 1
+                     else self.tr(f"Close {len(group)} windows", f"Закрити вікна ({len(group)})"))
+            self.context_item(title, "close", lambda: [self.desktop.change_window(w, "close") for w in group],
+                              danger=True)
+        if key in BUILTINS or key in self.desktop.apps:
+            pinned = key in self.desktop.profiles.pins()
+            self.context_item(self.tr("Unpin from dock", "Відкріпити з дока") if pinned else self.tr("Pin to dock", "Закріпити в доці"),
+                              "pin", lambda: self.pin_entry(key, not pinned))
+        self.context_separator()
+        self.context_item(self.tr("Configure panel", "Налаштувати панель"), "panel", lambda: self.open("editor"))
+
+    def power_sheet(self):
+        title = self.tr("Power", "Живлення")
+        self.popup.get_accessible().set_name(title)
+        mark(self.popup_body, "ml-power-sheet")
+        self.popup_body.set_size_request(min(380, self.output["rect"]["width"] - 20), -1)
+        self.sheet_heading(title, "power")
+        self.power_confirm = None
+        self.power_view = None
+        self.power_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_start=2, margin_end=2,
+                                  margin_bottom=2)
+        self.popup_body.add(self.power_rows)
+        self.power_error = mark(label(wrap=True, xalign=0, max_width_chars=40), "ml-muted")
+        self.power_error.set_no_show_all(True)
+        self.popup_body.add(self.power_error)
+        self.popup_focus = None
+        self.render_power()
+
+    def power_choices(self):
+        device = self.desktop.device
+        session = device.get("power") or {}
+        unavailable = self.tr("Unavailable in this session", "Недоступно в цьому сеансі")
+        return (
+            ("lock", self.tr("Lock session", "Заблокувати"), "lock", "sky", True, None),
+            ("suspend", self.tr("Suspend", "Сон"), "moon", "lavender", bool(device.get("sleep")), None),
+            ("logout", self.tr("Log out", "Вийти"), "logout", "apricot", bool(session.get("logout")),
+             (self.tr("Log out of this session?", "Вийти із цього сеансу?"),
+              self.tr("Save your work in open applications before continuing.",
+                      "Перш ніж продовжити, збережіть роботу у відкритих програмах."))),
+            ("restart", self.tr("Restart", "Перезапустити"), "refresh", "aqua", bool(session.get("restart")),
+             (self.tr("Restart the computer?", "Перезапустити комп’ютер?"),
+              self.tr("Open applications will close. Save your work first.",
+                      "Відкриті програми буде закрито. Спершу збережіть роботу."))),
+            ("off", self.tr("Power off", "Вимкнути"), "power", "rose", bool(session.get("off")),
+             (self.tr("Power off the computer?", "Вимкнути комп’ютер?"),
+              self.tr("Open applications will close. Save your work first.",
+                      "Відкриті програми буде закрито. Спершу збережіть роботу."))),
+        ), unavailable
+
+    def render_power(self):
+        choices, unavailable = self.power_choices()
+        view = (tuple(choice[4] for choice in choices), self.power_confirm)
+        if view == self.power_view:
+            return
+        self.power_view = view
+        focused = getattr(self.popup.get_focus(), "power_key", None)
+        replace_contents(self.power_rows)
+        targets = {}
+        for key, title, glyph, tint, available, confirm in choices:
+            row = mark(Gtk.Button(), "ml-button", "ml-chrome-tile", "ml-power-row", "ml-" + tint)
+            row.power_key = key
+            row.get_accessible().set_name(title)
+            contents = Gtk.Box(spacing=12)
+            contents.pack_start(mark(icon(glyph, 22), "ml-chrome-glyph"), False, False, 0)
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+            words.add(mark(label(title, xalign=0), "ml-detail-title"))
+            if not available:
+                words.add(mark(label(unavailable, xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted"))
+            contents.pack_start(words, True, True, 0)
+            contents.pack_end(mark(icon("chevron-up" if self.power_confirm == key else "chevron", 18),
+                                   "ml-chrome-glyph"), False, False, 0)
+            row.add(contents)
+            row.set_sensitive(available)
+            row.connect("clicked", lambda _, action=key, ask=confirm: self.power_pressed(action, ask))
+            self.power_rows.add(row)
+            targets[key] = row
+            if confirm and self.power_confirm == key:
+                question, detail = confirm
+                card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6),
+                            "ml-chrome-tile", "ml-power-confirm", "ml-" + tint)
+                card.add(mark(label(question, xalign=0, wrap=True, max_width_chars=34), "ml-detail-title"))
+                card.add(mark(label(detail, xalign=0, wrap=True, max_width_chars=40), "ml-muted"))
+                actions = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+                cancel = mark(button(self.tr("Cancel", "Скасувати"), lambda: self.power_pressed(None, None)),
+                              "ml-detail-control")
+                cancel.power_key = "cancel"
+                accept = mark(button(title, lambda action=key: self.power_run(action)), "ml-detail-control", "ml-primary")
+                accept.get_accessible().set_name(self.tr(f"Confirm: {title}", f"Підтвердити: {title}"))
+                accept.power_key = "confirm"
+                actions.add(cancel)
+                actions.add(accept)
+                card.add(actions)
+                self.power_rows.add(card)
+                targets["cancel"], targets["confirm"] = cancel, accept
+        self.power_rows.show_all()
+        target = targets.get(focused) or targets.get("cancel") or next(
+            (row for row in self.power_rows.get_children() if row.get_sensitive()), None)
+        if self.popup_focus is None:
+            self.popup_focus = target or self.popup_body
+        elif target is not None and self.popup.get_mapped():
+            target.grab_focus()
+        if self.popup.get_mapped():
+            natural = self.popup_body.get_preferred_size()[1]
+            self.popup.resize(max(1, natural.width), max(1, natural.height))
+
+    def power_pressed(self, action, confirm):
+        self.power_error.set_text("")
+        self.power_error.hide()
+        if confirm is None and action is not None:
+            self.power_run(action)
+            return
+        self.power_confirm = None if action == self.power_confirm else action
+        self.render_power()
+
+    def power_run(self, action):
+        def failed(message):
+            if self.popup_kind == "power":
+                self.power_error.set_text(message)
+                self.power_error.show()
+
+        if action == "lock":
+            try:
+                subprocess.Popen(["mainline-shell", "--lock"], stdin=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                failed(self.tr("Could not start screen lock", "Не вдалося запустити блокування екрана"))
+                return
+            self.dismiss()
+            return
+        self.power_confirm = None
+        self.render_power()
+        words = ["sleep", "suspend"] if action == "suspend" else ["power", action]
+        self.desktop.change_control(words, failed)
+        if action == "suspend":
+            self.dismiss()
+
+    def refresh_power(self):
+        if self.popup_kind == "power" and not self.popup_closing:
+            self.render_power()
 
     def context(self, widget, options):
         widget.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
@@ -1393,6 +1796,7 @@ class Output:
         self.update_view = UpdateView(self)
         self.popup_focus = self.update_view.close
         self.desktop.start_update()
+        self.update_view.refresh(self.desktop.update_state, self.desktop.update_busy, self.desktop.update_error)
 
     def toggle_keyboard_dock(self):
         if self.dock_keyboard:
@@ -1434,13 +1838,18 @@ class Output:
         self.dock_restore_offset = None
         self.dock_active_id = None
         self.dock_reveal_key = None
+        self.dock_shown_keys = None
         self.dock_row = Gtk.Box(spacing=8)
         launch = button(self.tr("Search apps (Super+Space)", "Пошук програм (Super+Space)"),
                         lambda: self.open("launcher"), "search", show_label=True)
         mark(launch, "ml-dock-search")
+        launch.set_valign(Gtk.Align.CENTER)
+        launch.set_size_request(-1, 44)
         self.dock_search_label = launch.get_child().get_children()[-1]
+        self.dock_search_label.set_no_show_all(True)
         self.dock_row.pack_start(launch, False, False, 0)
-        self.dock_flow = Gtk.Box(spacing=5)
+        self.dock_row.pack_start(mark(Gtk.Box(), "ml-dock-separator"), False, False, 0)
+        self.dock_flow = mark(Gtk.Box(spacing=6), "ml-dock-flow")
         self.scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
         self.scroller.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
         self.scroller.set_kinetic_scrolling(True)
@@ -1453,31 +1862,24 @@ class Output:
         for cue in (self.before, self.after):
             cue.get_child().show()
             cue.set_size_request(36, 44)
+            cue.set_valign(Gtk.Align.CENTER)
             cue.set_no_show_all(True)
         self.dock_row.pack_start(self.before, False, False, 0)
-        self.dock_row.reorder_child(self.before, 1)
+        self.dock_row.reorder_child(self.before, 2)
         self.dock_row.pack_start(self.after, False, False, 0)
-        overview = button(self.tr("Windows (Super+Tab)", "Вікна (Super+Tab)"), lambda: self.open("overview"), "restore")
+        # The overview is a dock tile with a visible caption. A GTK tooltip at
+        # the bottom edge would be placed below the output.
+        overview = self.dock_tile("windows", self.tr("Windows", "Вікна"), "restore", "lavender")
+        overview.get_accessible().set_name(self.tr("Windows (Super+Tab)", "Вікна (Super+Tab)"))
+        overview.connect("clicked", lambda _: self.open("overview"))
+        mark(overview, "ml-dock-overview")
+        self.dock_menu_handlers(overview, "windows")
+        self.dock_overview = overview
         self.dock_row.pack_end(overview, False, False, 0)
-        self.dock_all = Gtk.ToggleButton(label=self.tr("All displays", "Усі екрани"))
-        mark(self.dock_all, "ml-button")
-        self.dock_all.connect("toggled", lambda _: self.fill_dock())
-        self.dock_row.pack_end(self.dock_all, False, False, 0)
-        self.dock_controls = launch, overview, self.dock_all
-        if self.desktop.direct:
-            updates = mark(button(self.tr("Updates", "Оновлення", "Updates"),
-                                  lambda: self.open("updates"), "refresh", show_label=True),
-                           "ml-detail-control", "ml-chrome-tile", "ml-aqua")
-            # The caption is visible even at the bottom of the output, where
-            # a Gtk tooltip can fall outside the layer-shell surface.
-            updates.set_tooltip_text(None)
-            self.dock_update_label = updates.get_child().get_children()[-1]
-            self.dock_update_label.set_ellipsize(Pango.EllipsizeMode.NONE)
-            self.dock_update = updates
-            self.dock_search_label.set_no_show_all(True)
-            self.adapt_dock_controls()
-            self.dock_row.pack_end(updates, False, False, 0)
-            self.dock_controls += (updates,)
+        self.dock_controls = launch, overview
+        for control in (launch, self.before, self.after):
+            control.set_has_tooltip(False)
+        self.adapt_dock_controls()
         body.pack_start(self.dock_row, False, False, 0)
         body.connect("size-allocate", self.scroll_cues)
         self.adjust.connect("changed", self.scroll_cues)
@@ -1487,14 +1889,28 @@ class Output:
         self.fill_dock()
         return launch
 
+    def dock_tile(self, key, name, symbol, tint, app=None):
+        item = mark(Gtk.Button(), "ml-button", "ml-dock-item", "ml-chrome-tile", "ml-" + tint)
+        item.dock_key = key
+        item.set_size_request(DOCK_ITEM_WIDTHS[self.profile["density"]], DOCK_ITEM_HEIGHT)
+        item.set_valign(Gtk.Align.CENTER)
+        item.get_accessible().set_name(name)
+        contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
+        glyph = app_icon(app, symbol, size=22)
+        if app is None or app.get_icon() is None:
+            mark(glyph, "ml-chrome-glyph")
+            # Room for the hover lift without changing the item size.
+            glyph.set_size_request(30, 26)
+            GlyphMotion(item, glyph, lambda: bool(self.desktop.duration(self)))
+        contents.add(glyph)
+        contents.add(label(name, ellipsize=Pango.EllipsizeMode.END, max_width_chars=4))
+        item.dock_dot = mark(Gtk.Box(halign=Gtk.Align.CENTER), "ml-dot")
+        contents.add(item.dock_dot)
+        item.add(contents)
+        return item
+
     def adapt_dock_controls(self):
-        if not self.desktop.direct:
-            return
         self.dock_search_label.set_visible(self.output["rect"]["width"] >= DOCK_SEARCH_LABEL_MIN_WIDTH)
-        title = self.tr("Updates", "Оновлення", "Updates")
-        if self.dock_update_label.get_text() != title:
-            self.dock_update_label.set_text(title)
-            self.dock_update.get_accessible().set_name(title)
 
     def dock_width(self):
         self.adapt_dock_controls()
@@ -1594,48 +2010,34 @@ class Output:
             self.dock_reveal_key = self.desktop.app_key(active) if active else None
         replace_contents(self.dock_flow)
         pinned = [key for key in self.desktop.profiles.pins() if key in BUILTINS or key in self.desktop.apps]
-        groups = {}
-        for window in self.desktop.windows:
-            if self.dock_all.get_active() or window.output in (self.name, ""):
-                groups.setdefault(self.desktop.app_key(window), []).append(window)
+        groups = self.dock_groups()
         if self.fixed_dock:
             self.fixed_dock_key = self.fixed_dock_snapshot()
         else:
             self.popup_key = self.window_key()
-        width = DOCK_ITEM_WIDTHS[self.profile["density"]]
-        for key in dict.fromkeys([*DOCK_QUICK_ACTIONS, *pinned, *groups]):
+        keys = list(dict.fromkeys([*DOCK_QUICK_ACTIONS, *pinned, *groups]))
+        # Items that join an existing dock fade in. The first fill appears at once.
+        appearing = set(keys) - self.dock_shown_keys if self.dock_shown_keys is not None else set()
+        self.dock_shown_keys = set(keys)
+        for key in keys:
             group = groups.get(key, [])
             if key in DOCK_QUICK_ACTIONS:
                 en, uk, symbol = DOCK_QUICK_ACTIONS[key]
                 name, app = self.tr(en, uk), None
             else:
                 name, symbol, app = self.desktop.app_details(key, group[0] if group else None)
-            item = mark(Gtk.Button(), "ml-button", "ml-dock-item", "ml-chrome-tile", "ml-" + DOCK_TINTS.get(key, "sky"))
-            item.dock_key = key
-            item.set_size_request(width, DOCK_ITEM_HEIGHT)
-            item.set_tooltip_text(name)
-            item.get_accessible().set_name(name)
-            contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
-            glyph = app_icon(app, symbol, size=22)
-            contents.add(mark(glyph, "ml-chrome-glyph") if key in DOCK_TINTS else glyph)
-            contents.add(label(name, ellipsize=Pango.EllipsizeMode.END, max_width_chars=4))
+            item = self.dock_tile(key, name, symbol, DOCK_TINTS.get(key, "sky"), app)
             state = "ml-active" if any(window.focused for window in group) else "ml-running" if group else ""
-            dot = mark(Gtk.Box(halign=Gtk.Align.CENTER), "ml-dot")
             if state:
-                mark(dot, state)
-            if state == "ml-active":
+                mark(item.dock_dot, state)
                 mark(item, state)
-            contents.add(dot)
-            item.add(contents)
             item.connect("clicked", self.dock_item, key, group)
             item.connect("focus-in-event", self.reveal_item)
             item.connect("key-press-event", self.dock_arrows)
-            if key in pinned or key in self.desktop.apps:
-                self.context(item, lambda target=key: [
-                    (self.tr("Unpin from dock", "Відкріпити з дока") if target in self.desktop.profiles.pins()
-                     else self.tr("Pin to dock", "Закріпити в доці"),
-                     lambda: self.pin_entry(target, target not in self.desktop.profiles.pins()))])
+            self.dock_menu_handlers(item, key)
             self.dock_flow.pack_start(item, False, False, 0)
+            if key in appearing:
+                self.fade_in(item)
             if key == keep_key:
                 item.grab_focus()
         self.dock_flow.show_all()
@@ -1646,15 +2048,36 @@ class Output:
                 self.size_dock()
             self.scroll_cues()
 
+    def dock_groups(self):
+        groups = {}
+        for window in self.desktop.windows:
+            if window.output in (self.name, ""):
+                groups.setdefault(self.desktop.app_key(window), []).append(window)
+        return groups
+
+    def fade_in(self, widget):
+        duration = self.desktop.duration(self) / 1000
+        if not duration:
+            return
+        widget.set_opacity(0.0)
+        began = time.monotonic()
+
+        def step(target, _clock):
+            progress = min(1.0, (time.monotonic() - began) / max(.12, duration * 1.2))
+            target.set_opacity(progress * progress * (3 - 2 * progress))
+            return GLib.SOURCE_CONTINUE if progress < 1 else GLib.SOURCE_REMOVE
+
+        widget.add_tick_callback(step)
+
     def resize_dock_items(self):
         # Keep the existing buttons, focus and scroll adjustment. Only the
         # horizontal density changes, leaving panel reservations stable.
         width = DOCK_ITEM_WIDTHS[self.profile["density"]]
         window = self.handle if self.fixed_dock else self.popup
         focus = window.get_focus() if window.has_toplevel_focus() else None
-        for item in self.dock_flow.get_children():
+        for item in [*self.dock_flow.get_children(), self.dock_overview]:
             item.set_size_request(width, DOCK_ITEM_HEIGHT)
-            if item is focus:
+            if item is focus and item is not self.dock_overview:
                 self.dock_reveal_key = item.dock_key
 
     def activate_window(self, window):
@@ -1669,17 +2092,34 @@ class Output:
         elif len(group) == 1:
             self.activate_window(group[0])
         else:
-            menu = Gtk.Menu()
-            for window in group:
-                item = Gtk.MenuItem(label=window.title)
-                item.connect("activate", lambda _, target=window: self.activate_window(target))
-                menu.append(item)
-            if key in BUILTINS or key in self.desktop.apps:
-                item = Gtk.MenuItem(label=self.tr("New window", "Нове вікно"))
-                item.connect("activate", lambda _: self.desktop.launch(self, key))
-                menu.append(item)
-            menu.show_all()
-            menu.popup_at_widget(widget, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, None)
+            self.open_dock_menu(widget, key)
+
+    def dock_menu_handlers(self, item, key):
+        item.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+
+        def pressed(widget, event):
+            if event.button != 3 or event.type != Gdk.EventType.BUTTON_PRESS:
+                return False
+            self.open_dock_menu(widget, key)
+            return True
+
+        item.connect("button-press-event", pressed)
+        item.connect("popup-menu", lambda widget: self.open_dock_menu(widget, key) or True)
+
+    def widget_origin(self, widget):
+        """Output-local logical position of a widget on a bottom-centred layer surface."""
+        toplevel = widget.get_toplevel()
+        point = widget.translate_coordinates(toplevel, 0, 0)
+        rect = self.output["rect"]
+        if point is None:
+            return rect["width"] // 2, rect["height"] - 80
+        left = (rect["width"] - toplevel.get_allocated_width()) // 2
+        top = rect["height"] - toplevel.get_allocated_height()
+        return left + point[0], top + point[1]
+
+    def open_dock_menu(self, widget, key):
+        x, y = self.widget_origin(widget)
+        self.open("dock-menu", anchor=(x + widget.get_allocated_width() // 2, y - 8, "above", key))
 
     def overview(self):
         self.popup.get_accessible().set_name(self.tr("Window overview", "Огляд вікон"))
@@ -1755,7 +2195,7 @@ class Output:
         window, _, _ = self.popup_menu_target
         self.popup.set_focus_visible(True)
         self.popup.get_accessible().set_name(self.tr("Window actions", "Дії з вікном"))
-        mark(self.popup_body, "ml-overview", "ml-window-menu")
+        mark(self.popup_body, "ml-overview", "ml-window-menu", "ml-context")
         self.popup_body.set_size_request(max(1, min(260, self.output["rect"]["width"] - 16)), -1)
         title = mark(label(window.title, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=24), "ml-heading")
         self.popup_body.add(title)
@@ -1774,6 +2214,9 @@ class Output:
         actions.append(("close", "Close", "Закрити", "close"))
         for change, en, uk, symbol in actions:
             action = self.caption_action(window, en, uk, symbol, lambda change=change: act(change), show_label=True)
+            mark(action, "ml-context-item")
+            if change == "close":
+                mark(action, "ml-danger")
             self.popup_body.add(action)
             if change == "minimize":
                 self.popup_focus = action
@@ -1816,7 +2259,7 @@ class Output:
                 mark(card, "ml-current-window")
             actions = Gtk.Box(spacing=5)
             activate = mark(button(window.title, lambda target=window: self.activate_window(target), symbol, show_label=True),
-                            "ml-detail-control", "ml-overview-activate")
+                            "ml-detail-control", "ml-overview-activate", "ml-flat")
             title = window.title
             activate.set_tooltip_text(self.tr("Activate", "Активувати"))
             activate.get_accessible().set_name(
@@ -1825,23 +2268,32 @@ class Output:
             self.overview_actions[window.id, "focus"] = activate
             activate.set_hexpand(True)
             actions.add(activate)
+            # The design's card: title and window buttons, then the preview,
+            # then where the window lives and how to place it.
             card.add(actions)
+            buttons = actions
             if self.desktop.overview_preview and self.desktop.overview_preview.ready():
                 well = mark(Gtk.DrawingArea(), "ml-overview-well")
                 well.set_size_request(-1, 120)
                 well.connect("size-allocate", self.queue_overview_preview)
                 self.preview_wells[window.id] = well
                 card.add(well)
-            elif app is not None:
-                card.add(app_icon(app, symbol, 28))
+            else:
+                well = mark(Gtk.Box(), "ml-overview-well")
+                well.set_size_request(-1, 96)
+                glyph = app_icon(app, symbol, 24)
+                glyph.set_halign(Gtk.Align.CENTER)
+                glyph.set_valign(Gtk.Align.CENTER)
+                well.set_center_widget(mark(glyph, "ml-chrome-glyph"))
+                card.add(well)
             details = [window.output] if self.overview_all.get_active() else []
             if self.desktop.direct and window.workspace:
                 details.append(self.tr(f"Workspace {window.workspace}", f"Робочий стіл {window.workspace}"))
             if window.hidden:
                 details.append(self.tr("Minimized", "Згорнуто"))
-            if details:
-                card.add(mark(label(" · ".join(details), xalign=0), "ml-muted"))
-            buttons = Gtk.Box(spacing=5)
+            footer = Gtk.Box(spacing=5)
+            footer.pack_start(mark(label(" · ".join(details), xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted"),
+                              True, True, 0)
             destinations = [ws for ws in self.desktop.workspaces
                             if ws["output"] == window.output and ws["name"] != window.workspace]
             placement = Gtk.Box(spacing=5)
@@ -1871,15 +2323,15 @@ class Output:
                     else:
                         buttons.add(self.overview_action(window, "maximize", "Maximize", "Розгорнути", "maximize"))
             close = self.overview_action(window, "close", "Close", "Закрити", "close")
-            buttons.pack_end(mark(close, "ml-close"), False, False, 0)
-            card.add(buttons)
+            buttons.add(mark(close, "ml-close"))
             if self.desktop.direct and self.desktop.direct.supports_snap and window.workspace_active and not window.hidden:
                 placement.add(self.overview_action(window, "snap-left", "Snap left", "Прикріпити ліворуч", "snap-left"))
                 placement.add(self.overview_action(window, "snap-right", "Snap right", "Прикріпити праворуч", "snap-right"))
                 if window.snap:
                     placement.add(self.overview_action(window, "unsnap", "Restore floating size of", "Повернути вільний розмір", "unsnap"))
-            if placement.get_children():
-                card.add(placement)
+            footer.pack_end(placement, False, False, 0)
+            if placement.get_children() or details:
+                card.add(footer)
             self.context(activate, lambda w=window: [
                 (widget.get_tooltip_text(), widget.clicked) for change in ("focus", "minimize", "maximize", "snap-left",
                  "snap-right", "unsnap", "close") if (widget := self.overview_actions.get((w.id, change))) is not None
@@ -2034,7 +2486,6 @@ class Output:
                 item.set_size_request(APPLICATION_CARD_WIDTH, APPLICATION_CARD_HEIGHT)
                 item.app_key = key
                 item.get_accessible().set_name(name)
-                item.set_tooltip_text(name)
                 if key == "window-actions":
                     item.window_id = window.id
                 contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=10)
@@ -2289,22 +2740,16 @@ class Output:
     def quick_settings(self):
         mark(self.popup_body, "ml-quick")
         self.popup_body.set_size_request(min(427, self.output["rect"]["width"] - 20), -1)
-        actions = Gtk.Box(spacing=5)
-
-        def lock_screen():
-            try:
-                subprocess.Popen(["mainline-shell", "--lock"], stdin=subprocess.DEVNULL, start_new_session=True)
-            except OSError:
-                self.quick_error.set_text(self.tr("Could not start screen lock", "Не вдалося запустити блокування екрана"))
-                return
-            self.dismiss()
-
-        actions.add(mark(button(self.tr("Lock screen", "Заблокувати екран"), lock_screen, "system-lock-screen-symbolic"),
-                         "ml-quick-header"))
+        actions = Gtk.Box(spacing=6)
+        # The same power sheet as the panel button: lock, suspend, log out,
+        # restart and power off, with confirmation for the session actions.
+        actions.add(mark(button(self.tr("Power", "Живлення"), lambda: self.open("power", back=True), "power"),
+                         "ml-quick-header", "ml-detail-control"))
         actions.add(mark(button(self.tr("Settings", "Налаштування"),
-                                lambda: self.desktop.launch(self, "settings"), "sliders"), "ml-quick-header"))
+                                lambda: self.desktop.launch(self, "settings"), "sliders"),
+                         "ml-quick-header", "ml-detail-control"))
         header = self.heading(self.tr("Quick settings", "Швидкі налаштування"), actions)
-        mark(header.get_children()[-1], "ml-quick-header")
+        mark(header.get_children()[-1], "ml-quick-header", "ml-detail-control")
         self.quick_error = mark(label(wrap=True, xalign=0, max_width_chars=42), "ml-muted")
         self.quick_error.set_no_show_all(True)
         self.quick_error.connect("notify::label", lambda error, _: error.set_visible(bool(error.get_text())))
@@ -2315,6 +2760,30 @@ class Output:
         self.popup_body.add(self.quick_scroller)
         self.popup_body.add(self.quick_error)
         self.render_controls()
+
+    def quick_updates_tile(self):
+        """Mainline Shell updates, moved from the dock. Opens the check/install sheet."""
+        title = self.tr("Updates", "Оновлення", "Updates")
+        tile = mark(Gtk.Button(), "ml-button", "ml-chrome-tile", "ml-aqua", "ml-quick-updates")
+        tile.get_accessible().set_name(title)
+        contents = Gtk.Box(spacing=8)
+        contents.pack_start(mark(icon("refresh", 20), "ml-chrome-glyph"), False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        words.add(label(title, xalign=0))
+        state = self.desktop.update_state.get("state")
+        busy = self.desktop.update_busy
+        detail = (self.tr("Checking…", "Перевірка…", "Wird geprüft…") if busy == "check" else
+                  self.tr("Installing…", "Встановлення…", "Wird installiert…") if busy == "install" else
+                  self.tr("Update available", "Доступне оновлення", "Update verfügbar") if state == "available" else
+                  self.tr("Up to date", "Оновлено", "Aktuell") if state == "current" else
+                  self.tr("Sign out to finish", "Вийдіть, щоб завершити", "Zum Abschließen abmelden") if state == "pending" else
+                  self.tr("Check for updates", "Перевірити оновлення", "Nach Updates suchen"))
+        words.add(mark(label(detail, xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted"))
+        contents.pack_start(words, True, True, 0)
+        contents.pack_end(mark(icon("chevron", 19), "ml-chrome-glyph"), False, False, 0)
+        tile.add(contents)
+        tile.connect("clicked", lambda _: self.open("updates", back=True))
+        return tile
 
     def size_quick(self):
         rect = self.output["rect"]
@@ -2368,6 +2837,8 @@ class Output:
                        "ml-chrome-tile", "ml-lavender")
         notices.get_child().pack_end(mark(icon("chevron", 19), "ml-chrome-glyph"), False, False, 0)
         self.quick_body.add(notices)
+        if self.desktop.direct:
+            self.quick_body.add(self.quick_updates_tile())
         self.quick_body.show_all()
         self.refresh_quick()
         self.size_quick()
@@ -2498,40 +2969,79 @@ class Output:
         return True
 
     def editor(self):
-        self.popup_body.set_size_request(min(560, self.output["rect"]["width"] - 24), -1)
-        shortcuts = button(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"),
-                           "preferences-desktop-keyboard-shortcuts-symbolic")
-        shortcuts.set_tooltip_text(self.desktop.shortcuts.get("bindings"))
-        self.heading(self.tr("Configure panel", "Налаштувати панель"), shortcuts)
+        mark(self.popup_body, "ml-editor")
+        rect = self.output["rect"]
+        self.popup_body.set_size_request(min(760, rect["width"] - 24), -1)
+        title = self.tr("Configure panel", "Налаштувати панель")
+        self.popup.get_accessible().set_name(title)
+        shortcuts = mark(button(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"),
+                                "keyboard"), "ml-detail-control", "ml-header-action")
+        if hint := self.desktop.shortcuts.get("bindings"):
+            shortcuts.set_tooltip_text(f"{shortcuts.get_tooltip_text()} ({hint})")
+        self.sheet_heading(title, "panel", shortcuts)
         self.edit_original = deepcopy(self.profile)
         self.edit_next = deepcopy(self.profile)
         self.edit_saved = deepcopy(self.desktop.profiles.data)
         scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        # A layer-shell popup has no outer window decoration to provide a
-        # useful default height for this viewport. Reserve space for its rows.
-        view_height = min(520, max(72, self.output["rect"]["height"] - 200))
-        scrolled.set_min_content_height(view_height)
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scrolled.set_propagate_natural_height(True)
+        # A layer-shell popup has no outer window to scroll. Keep the footer
+        # visible and scroll the rows inside the work area.
+        # Header, footer, message and the margins around the popup.
+        reserved = (16 if self.fullscreen else self.profile["height"] + (self.bottom_size or (0, 0))[1] + 24) + 190
+        limit = max(160, rect["height"] - reserved)
+        scrolled.set_max_content_height(limit)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=4, margin_end=8,
+                         margin_top=2, margin_bottom=6)
         scrolled.add(column)
         self.popup_body.pack_start(scrolled, True, True, 0)
         self.rotation_controls(column)
         self.popup_focus = self.edit_grid(column)
-        commands = Gtk.Box(spacing=7)
-        for text, action in (
-                (self.tr("Apply", "Застосувати"), self.apply_editor),
-                (self.tr("Undo", "Скасувати останню зміну"), self.undo_editor),
-                (self.tr("Reset", "Скинути"), self.reset_editor),
-                (self.tr("Save display layout", "Зберегти розміщення моніторів"), self.save_layout)):
-            commands.add(button(text, action))
+        column.show_all()
+        _, content = column.get_preferred_height_for_width(max(1, min(760, rect["width"] - 24) - 40))
+        scrolled.set_min_content_height(min(content, limit))
+        commands = Gtk.Box(spacing=8, margin_top=2)
+        for text, action, primary in (
+                (self.tr("Apply", "Застосувати"), self.apply_editor, True),
+                (self.tr("Undo", "Скасувати останню зміну"), self.undo_editor, False),
+                (self.tr("Reset", "Скинути"), self.reset_editor, False)):
+            control = mark(button(text, action), "ml-detail-control")
+            if primary:
+                mark(control, "ml-primary")
+                control.set_size_request(132, -1)
+            commands.add(control)
+        commands.pack_end(mark(button(self.tr("Save display layout", "Зберегти розміщення моніторів"), self.save_layout),
+                               "ml-detail-control"), False, False, 0)
         self.popup_body.add(commands)
-        self.edit_message = label(xalign=0, wrap=True, max_width_chars=42)
+        self.edit_message = mark(label(xalign=0, wrap=True, max_width_chars=60), "ml-muted")
         self.popup_body.add(self.edit_message)
+        self.edit_preview_hint()
+
+    def edit_preview_hint(self):
+        if self.popup_kind != "editor" or not hasattr(self, "edit_message"):
+            return
+        if panel_profile(self.edit_next) != panel_profile(self.desktop.profiles.panel(self.identity)):
+            self.edit_message.set_text(self.tr("The panel shows a preview. Apply keeps it; closing restores the saved panel.",
+                                               "Панель показує попередній перегляд. «Застосувати» зберігає зміни, "
+                                               "закриття повертає збережену панель."))
 
     def rotation_controls(self, column):
+        rect = self.output["rect"]
+        current = Gtk.Box(spacing=10)
+        current.pack_start(mark(label(self.tr("Current display", "Поточний екран"), xalign=0), "ml-editor-section"),
+                           False, False, 0)
+        model = self.output.get("model")
+        mode = self.output.get("current_mode") or {}
+        size = (f"{mode['width']} × {mode['height']}" if mode.get("width") and mode.get("height")
+                else f"{rect['width']} × {rect['height']}")
+        current.pack_start(mark(label(f"{model} · {self.name} ({size})" if model else f"{self.name} ({size})",
+                                      xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted"), True, True, 0)
+        self.edit_all = Gtk.CheckButton(label=self.tr("Apply to all displays", "Застосувати до всіх екранів"))
+        current.pack_end(self.edit_all, False, False, 0)
+        column.add(current)
         title = self.tr("Display rotation", "Поворот екрана")
-        column.add(mark(label(title, xalign=0), "ml-heading"))
         row = Gtk.Box(spacing=8)
+        row.pack_start(label(title, xalign=0, width_chars=14), False, False, 0)
         self.rotation_display = Gtk.ComboBoxText()
         self.rotation_display.get_accessible().set_name(self.tr("Display", "Екран"))
         row.pack_start(self.rotation_display, True, True, 0)
@@ -2545,7 +3055,7 @@ class Output:
         self.rotation_handler = self.rotation_display.connect("changed", self.update_rotation_choice)
         self.refresh_rotation_displays()
         row.add(self.rotation)
-        row.add(button(self.tr("Apply rotation", "Застосувати поворот"), self.apply_rotation))
+        row.add(mark(button(self.tr("Apply rotation", "Застосувати поворот"), self.apply_rotation), "ml-detail-control"))
         column.add(row)
 
     def refresh_rotation_displays(self):
@@ -2606,19 +3116,20 @@ class Output:
             self.edit_message.set_text(str(error))
 
     def edit_grid(self, column):
-        self.edit_options = Gtk.Grid(row_spacing=6, column_spacing=8)
+        self.edit_options = Gtk.Grid(row_spacing=8, column_spacing=12, column_homogeneous=False)
         column.add(self.edit_options)
         self.edit_widgets = {}
-        for index, (key, (low, high)) in enumerate(PANEL_NUMBERS.items()):
-            self.edit_options.attach(label(self.tr(*PANEL_KEYS[key]), xalign=0), 0, index, 1, 1)
+        cells = []
+        for key, (low, high) in PANEL_NUMBERS.items():
             digits = dict(zip(PANEL_NUMBERS, DIGITS))[key]
             control = Gtk.SpinButton.new_with_range(low, high, 1 if not digits else .1)
             control.set_digits(digits)
             control.set_value(self.edit_next[key])
+            control.set_width_chars(5)
             control.get_accessible().set_name(self.tr(*PANEL_KEYS[key]))
             control.connect("value-changed", lambda w, field=key: self.edit_value(field, w.get_value()))
-            self.edit_options.attach(control, 1, index, 1, 1)
             self.edit_widgets[key] = control
+            cells.append((self.tr(*PANEL_KEYS[key]), control))
         for key, title, indexes in (
                 ("density", self.tr("Density", "Щільність"), (("compact", "Compact", "Компактна"), ("regular", "Regular", "Звичайна"), ("large", "Large", "Велика"))),
                 ("dock_mode", self.tr("Bottom dock", "Нижня панель"),
@@ -2626,82 +3137,112 @@ class Output:
                   ("gesture", "Show on gesture or click", "Показувати жестом або натисканням"))),
                 ("time", self.tr("Clock", "Годинник"), (("24h-date", "24h with date", "24 год із датою"), ("24h", "24h", "24 год"),
                                                        ("12h-date", "12h with date", "12 год із датою"), ("12h", "12h", "12 год")))):
-            row = len(self.edit_widgets)
             choice = Gtk.ComboBoxText()
             for token, en, uk in indexes:
                 choice.append(token, self.tr(en, uk))
             choice.set_active_id(self.edit_next[key])
             choice.get_accessible().set_name(title)
             choice.connect("changed", lambda w, field=key: self.edit_value(field, w.get_active_id()))
-            self.edit_options.attach(label(title, xalign=0), 0, row, 1, 1)
-            self.edit_options.attach(choice, 1, row, 1, 1)
             self.edit_widgets[key] = choice
-        self.edit_all = Gtk.CheckButton(label=self.tr("Apply to all displays", "Застосувати до всіх екранів"))
-        column.add(self.edit_all)
-        module_title = mark(label(self.tr("Panel modules", "Модулі панелі"), xalign=0), "ml-heading")
-        column.add(module_title)
-        self.edit_list = Gtk.ListStore(str, str, str, str)
-        self.edit_tree = Gtk.TreeView(model=self.edit_list, reorderable=True)
-        self.edit_tree.append_column(Gtk.TreeViewColumn(self.tr("Module", "Модуль"), Gtk.CellRendererText(), text=1))
-        choices = Gtk.ListStore(str, str)
-        for zone, names in SIDE_NAMES.items():
-            choices.append((zone, self.tr(*names)))
-        choices.append(("hidden", self.tr("Hidden", "Приховано")))
-        which = Gtk.CellRendererCombo(editable=True, has_entry=False, model=choices, text_column=1)
-        which.connect("changed", self.edit_zone, choices)
-        self.edit_tree.append_column(Gtk.TreeViewColumn(self.tr("Position", "Позиція"), which, text=3))
-        column.add(self.edit_tree)
-        order = Gtk.Box(spacing=6)
-        order.add(button(self.tr("Move earlier", "Перемістити раніше"), lambda: self.reorder_edit(-1), "go-up-symbolic", show_label=True))
-        order.add(button(self.tr("Move later", "Перемістити пізніше"), lambda: self.reorder_edit(1), "go-down-symbolic", show_label=True))
-        column.add(order)
+            cells.append((title, choice))
+        # Two columns at desktop width, one on a narrow portrait output.
+        columns = 2 if self.output["rect"]["width"] >= 760 else 1
+        rows = (len(cells) + columns - 1) // columns
+        for index, (title, control) in enumerate(cells):
+            place, line = divmod(index, rows)
+            name = label(title, xalign=0, wrap=True, max_width_chars=26)
+            name.set_hexpand(True)
+            self.edit_options.attach(name, place * 2, line, 1, 1)
+            control.set_valign(Gtk.Align.CENTER)
+            control.set_size_request(176 if columns == 2 else -1, -1)
+            self.edit_options.attach(control, place * 2 + 1, line, 1, 1)
+        column.add(mark(label(self.tr("Panel modules", "Модулі панелі"), xalign=0), "ml-editor-section"))
+        self.edit_modules = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        column.add(self.edit_modules)
         self.load_edit_rows()
-        self.edit_list.connect("rows-reordered", lambda *_: self.edit_from_rows())
-        self.edit_tree.connect("drag-end", self.editor_drag_end)
         return self.edit_widgets["height"]
 
-    def editor_drag_end(self, tree, _context):
-        def finish():
-            if self.popup_kind == "editor" and self.edit_tree is tree:
-                self.edit_from_rows()
-            return GLib.SOURCE_REMOVE
-
-        GLib.idle_add(finish)
-
     def load_edit_rows(self):
-        self.edit_list.clear()
         used = set()
+        self.edit_rows = []
         for zone in ZONES:
             for name in self.edit_next[zone]:
-                self.edit_list.append((name, self.tr(*MOD_NAMES[name]), zone, self.tr(*SIDE_NAMES[zone])))
+                self.edit_rows.append([name, zone])
                 used.add(name)
-        for name in MODULES:
-            if name not in used:
-                self.edit_list.append((name, self.tr(*MOD_NAMES[name]), "hidden", self.tr("Hidden", "Приховано")))
+        self.edit_rows.extend([name, "hidden"] for name in MODULES if name not in used)
+        self.render_edit_rows()
 
-    def edit_zone(self, _renderer, path, selected, choices):
-        row = self.edit_list[path]
-        row[2], row[3] = choices[selected]
+    def render_edit_rows(self, focus=None):
+        replace_contents(self.edit_modules)
+        zones = (*ZONES, "hidden")
+        titles = {**{zone: self.tr(*SIDE_NAMES[zone]) for zone in ZONES}, "hidden": self.tr("Hidden", "Приховано")}
+        for index, (name, zone) in enumerate(self.edit_rows):
+            module = self.tr(*MOD_NAMES[name])
+            tint = MODULE_TINTS.get(name, "sky")
+            row = mark(Gtk.Box(spacing=8), "ml-chrome-tile", "ml-module-row", "ml-" + tint)
+            row.pack_start(mark(icon(MODULE_GLYPHS[name], 20), "ml-chrome-glyph"), False, False, 0)
+            row.pack_start(mark(label(module, xalign=0, ellipsize=Pango.EllipsizeMode.END, width_chars=12),
+                                "ml-detail-title"), True, True, 0)
+            segment = mark(Gtk.Box(spacing=2, valign=Gtk.Align.CENTER), "ml-segment")
+            group = None
+            for choice in zones:
+                toggle = mark(Gtk.RadioButton.new_with_label_from_widget(group, titles[choice]), "ml-button")
+                toggle.set_mode(False)
+                group = group or toggle
+                toggle.get_accessible().set_name(f"{module} · {titles[choice]}")
+                toggle.set_active(choice == zone)
+                toggle.connect("toggled", lambda button, row_name=name, value=choice:
+                               button.get_active() and self.edit_zone(row_name, value))
+                segment.add(toggle)
+            row.pack_start(segment, False, False, 0)
+            for direction, glyph, en, uk in ((-1, "arrow-up", f"Move {module} earlier", f"Перемістити «{module}» раніше"),
+                                             (1, "arrow-down", f"Move {module} later", f"Перемістити «{module}» пізніше")):
+                move = mark(button(self.tr(en, uk), lambda row_name=name, step=direction: self.reorder_edit(row_name, step),
+                                   glyph), "ml-detail-control", "ml-header-action")
+                move.set_valign(Gtk.Align.CENTER)
+                target = index + direction
+                move.set_sensitive(0 <= target < len(self.edit_rows) and self.edit_rows[target][1] == zone)
+                row.pack_start(move, False, False, 0)
+                if focus == (name, direction):
+                    GLib.idle_add(lambda widget=move: widget.grab_focus() and False)
+            self.edit_modules.add(row)
+        self.edit_modules.show_all()
+
+    def edit_zone(self, name, zone):
+        row = next(row for row in self.edit_rows if row[0] == name)
+        if row[1] == zone:
+            return
+        # A module joins the end of its new zone.
+        self.edit_rows.remove(row)
+        row[1] = zone
+        last = max((index for index, item in enumerate(self.edit_rows) if item[1] == zone), default=None)
+        if last is None:
+            order = (*ZONES, "hidden")
+            last = max((index for index, item in enumerate(self.edit_rows)
+                        if order.index(item[1]) < order.index(zone)), default=-1)
+        self.edit_rows.insert(last + 1, row)
         self.edit_from_rows()
+        GLib.idle_add(lambda: self.popup_kind == "editor" and self.render_edit_rows() and False)
 
     def edit_from_rows(self):
         for zone in ZONES:
-            self.edit_next[zone] = [row[0] for row in self.edit_list if row[2] == zone]
+            self.edit_next[zone] = [name for name, side in self.edit_rows if side == zone]
+        self.edit_next["hidden"] = [name for name, side in self.edit_rows if side == "hidden"]
         self.set_profile(self.edit_next)
+        self.edit_preview_hint()
 
-    def reorder_edit(self, direction):
-        _, row = self.edit_tree.get_selection().get_selected()
-        if row is None:
-            return
-        old = self.edit_list.get_path(row).get_indices()[0]
-        new = old + direction
-        if 0 <= new < len(self.edit_list):
-            self.edit_list.swap(row, self.edit_list.get_iter((new,)))
+    def reorder_edit(self, name, direction):
+        index = next(index for index, row in enumerate(self.edit_rows) if row[0] == name)
+        target = index + direction
+        if 0 <= target < len(self.edit_rows) and self.edit_rows[target][1] == self.edit_rows[index][1]:
+            self.edit_rows[index], self.edit_rows[target] = self.edit_rows[target], self.edit_rows[index]
             self.edit_from_rows()
+            self.render_edit_rows(focus=(name, direction))
 
     def edit_value(self, key, value):
         self.edit_next[key] = value
         self.set_profile(self.edit_next)
+        self.edit_preview_hint()
 
     def apply_editor(self):
         try:

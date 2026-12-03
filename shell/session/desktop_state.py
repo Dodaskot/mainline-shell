@@ -20,14 +20,17 @@ from display_settings import peer, settings_dir
 
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
-MODULES = ("clock", "workspaces", "wifi", "bluetooth", "volume", "battery", "notifications", "panel")
+MODULES = ("clock", "workspaces", "wifi", "bluetooth", "volume", "battery", "notifications", "panel", "power")
+# Modules added after a profile was saved appear at their default place,
+# unless the profile hides them explicitly.
+NEW_MODULES = ("power",)
 ZONES = ("left", "center", "right")
 DEFAULT_PANEL = {
     "height": 38, "handle": 26, "time": "24h-date", "density": "regular",
     "dock_mode": "always",
     "hold_ms": 450, "dock_mm": 10.0, "overview_mm": 24.0, "px_per_mm": 0.0,
     "motion_ms": 180,
-    "left": ["clock"], "center": ["workspaces"], "right": list(MODULES[2:]),
+    "left": ["clock"], "center": ["workspaces", "power"], "right": list(MODULES[2:8]),
 }
 PANEL_NUMBERS = {
     "height": (32, 80), "handle": (20, 52), "hold_ms": (100, 1000),
@@ -240,15 +243,24 @@ def windows_in(root, previous=()):
 def panel_profile(saved):
     result = deepcopy(DEFAULT_PANEL)
     remaining = set(MODULES)
+    hidden = saved.get("hidden")
+    explicit = isinstance(hidden, list)
     for zone in ZONES:
         items = saved.get(zone, result[zone])
         if not isinstance(items, list):
             items = result[zone]
+        if not explicit and zone in saved:
+            # A profile from before NEW_MODULES existed: add them at their default place.
+            listed = {item for side in ZONES for item in saved.get(side, ()) if isinstance(saved.get(side), list)}
+            for item in NEW_MODULES:
+                if item not in listed and item in DEFAULT_PANEL[zone]:
+                    items = [*items, item]
         result[zone] = []
         for item in items:
             if isinstance(item, str) and item in remaining:
                 result[zone].append(item)
                 remaining.remove(item)
+    result["hidden"] = [item for item in MODULES if item in remaining]
     for field, (low, high) in PANEL_NUMBERS.items():
         value = saved.get(field)
         if type(value) in (int, float) and math.isfinite(value) and low <= value <= high:

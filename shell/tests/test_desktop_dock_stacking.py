@@ -271,7 +271,8 @@ def exercise(stage, out):
         maximized = wait_for(lambda: entry if (entry := window(overlap))['maximized'] and entry['rect'] == expected else None,
                              'maximized workarea leaves permanent dock reservation', compositor)
         expanded = snapshot(LEFT, '05-maximized-workarea')
-        assert expanded.getpixel((LARGE_WIDTH//2, LARGE_HEIGHT-dock_height-5)) == COLOURS[overlap]
+        # The fixed dock casts a 14-pixel soft shadow upwards onto the client.
+        assert expanded.getpixel((LARGE_WIDTH//2, LARGE_HEIGHT-dock_height-20)) == COLOURS[overlap]
         assert expanded.getpixel(left_dock) != COLOURS[overlap]
         click(left_dock)
         wait_for(loaded_popup, 'visible dock button remains clickable beside a maximized client', chrome)
