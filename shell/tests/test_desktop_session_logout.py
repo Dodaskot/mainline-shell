@@ -92,11 +92,16 @@ def exercise(stage, out, expect_disabled):
             assert node.do_action(0), label
 
         def capture(tag, previous=None):
-            def next_frame():
-                frame = run("grim", "-o", OUTPUT, "-")
-                return frame if frame != previous else None
+            sampled = None
 
-            image = wait_for(next_frame, f"visible {tag}", compositor, timeout=4)
+            def settled_frame():
+                nonlocal sampled
+                frame = run("grim", "-o", OUTPUT, "-")
+                settled = frame != previous and frame == sampled
+                sampled = frame
+                return frame if settled else None
+
+            image = wait_for(settled_frame, f"settled {tag}", compositor, timeout=4)
             (out / (tag + ".png")).write_bytes(image)
             return image
 
