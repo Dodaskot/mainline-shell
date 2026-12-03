@@ -56,7 +56,7 @@ else
 fi
 install -Dm644 "$root/shell/session/mainline-shell.svg" "$share/icons/hicolor/scalable/apps/mainline-shell.svg"
 greeter="$share/sddm/themes/mainline-shell"
-for file in Main.qml GlassButton.qml LockCover.qml StatusRow.qml TouchKeyboard.qml metadata.desktop theme.conf; do
+for file in Main.qml GlassButton.qml DaylightBackdrop.qml DaylightGlass.qml SignInIcon.qml LockCover.qml StatusRow.qml TouchKeyboard.qml metadata.desktop theme.conf; do
     install -Dm644 "$root/shell/greeter/$file" "$greeter/$file"
 done
 if command -v cmake >/dev/null && pkg-config --exists Qt6Qml Qt6Concurrent Qt6DBus; then

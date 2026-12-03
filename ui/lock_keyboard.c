@@ -124,9 +124,10 @@ static gboolean apply_layout(gpointer data) {
     GtkWidget *box = data;
     GtkWidget *window = gtk_widget_get_toplevel(box);
     int width = gtk_widget_get_allocated_width(window), height = gtk_widget_get_allocated_height(window);
-    gboolean compact = height <= 600 && width > height;
+    gboolean daylight = daylight_desktop_lock();
+    gboolean compact = !daylight && height <= 600 && width > height;
     gboolean desktop = g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0;
-    int margin = MAX(12, (width - (desktop ? 540 : 820)) / 2);
+    int margin = MAX(12, (width - (daylight ? 420 : desktop ? 540 : 820)) / 2);
     g_object_set_data(G_OBJECT(box), "layout-pending", NULL);
     if (gtk_widget_get_margin_start(box) != margin) {
         gtk_widget_set_margin_start(box, margin);
@@ -170,6 +171,40 @@ static void show_message(GtkLabel *label, GParamSpec *property, gpointer data) {
     gtk_widget_set_visible(GTK_WIDGET(label), *gtk_label_get_text(label) != '\0');
 }
 
+static void style_desktop_lock_form(GtkWidget *grid, GtkWidget *entry, GtkWidget *label,
+                                    GtkWidget *keyboard_toggle, const struct LockLabels *labels) {
+    gtk_style_context_add_class(gtk_widget_get_style_context(grid), "desktop-lock-card");
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
+    for (int row = 0; row <= 4; row++) {
+        GtkWidget *child = gtk_grid_get_child_at(GTK_GRID(grid), 0, row);
+        if (child) gtk_container_child_set(GTK_CONTAINER(grid), child, "width", 2, NULL);
+    }
+
+    GtkWidget *account = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
+    gtk_widget_set_name(account, "desktop-lock-account");
+    gtk_widget_set_halign(account, GTK_ALIGN_CENTER);
+    GtkWidget *avatar = gtk_image_new_from_icon_name("avatar-default-symbolic", GTK_ICON_SIZE_BUTTON);
+    gtk_image_set_pixel_size(GTK_IMAGE(avatar), 22);
+    gtk_box_pack_start(GTK_BOX(account), avatar, FALSE, FALSE, 0);
+    GtkWidget *name = gtk_label_new(g_get_user_name());
+    gtk_label_set_max_width_chars(GTK_LABEL(name), 24);
+    gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(account), name, FALSE, FALSE, 0);
+    gtk_grid_attach(GTK_GRID(grid), account, 0, -1, 2, 1);
+
+    if (GTK_IS_LABEL(label)) gtk_label_set_text(GTK_LABEL(label), labels->enter_password);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), labels->password);
+    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(entry), GTK_ENTRY_ICON_PRIMARY, "changes-prevent-symbolic");
+    gtk_entry_set_icon_activatable(GTK_ENTRY(entry), GTK_ENTRY_ICON_PRIMARY, FALSE);
+    gtk_entry_set_icon_sensitive(GTK_ENTRY(entry), GTK_ENTRY_ICON_PRIMARY, FALSE);
+    GtkWidget *keyboard = gtk_image_new_from_icon_name("input-keyboard-symbolic", GTK_ICON_SIZE_BUTTON);
+    gtk_image_set_pixel_size(GTK_IMAGE(keyboard), 20);
+    gtk_button_set_image(GTK_BUTTON(keyboard_toggle), keyboard);
+    gtk_button_set_always_show_image(GTK_BUTTON(keyboard_toggle), TRUE);
+}
+
 /* The module interface passes two opaque handles. Use public GTK widgets
  * from our supplied layout to avoid coupling to gtklock's private structs. */
 G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) {
@@ -203,16 +238,18 @@ G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) 
         g_object_set_data_full(G_OBJECT(entry), "mainline-keys", keyboard, g_free);
         GtkWidget *toggle = gtk_toggle_button_new_with_label(keyboard->labels->keyboard);
         gtk_widget_set_name(toggle, "keyboard-toggle");
-        gtk_widget_set_can_focus(toggle, FALSE);
-        gtk_grid_attach(GTK_GRID(grid), toggle, 0, 6, 1, 1);
+        gboolean daylight = daylight_desktop_lock();
+        gtk_widget_set_can_focus(toggle, daylight);
+        gtk_grid_attach(GTK_GRID(grid), toggle, daylight ? 1 : 0, daylight ? 5 : 6, 1, 1);
         GtkWidget *revealer = gtk_revealer_new();
         gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_NONE);
-        gtk_grid_attach(GTK_GRID(grid), revealer, 0, 7, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), revealer, 0, daylight ? 6 : 7, daylight ? 2 : 1, 1);
         keyboard->rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
         gtk_widget_set_name(keyboard->rows, "lock-keys");
         gtk_container_add(GTK_CONTAINER(revealer), keyboard->rows);
         build_rows(keyboard);
         g_signal_connect(toggle, "toggled", G_CALLBACK(toggle_keys), revealer);
+        if (daylight) style_desktop_lock_form(grid, entry, label, toggle, keyboard->labels);
         add_lock_cover(item->data, entry, grid, toggle, keyboard->labels);
     }
     g_list_free(windows);

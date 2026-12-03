@@ -9,6 +9,7 @@ Item {
     required property date now
     required property bool showClock
     required property bool ukrainianLabels
+    property bool showIdentity: true
     property var hardware: ({})
     readonly property color foreground: "#f4f5f7"
     readonly property color accent: "#fca65c"
@@ -20,6 +21,7 @@ Item {
         Canvas {
             width: 20
             height: 20
+            visible: status.showIdentity
             anchors.verticalCenter: parent.verticalCenter
             onPaint: {
                 const pen = getContext("2d")

@@ -23,19 +23,129 @@ def lock_preferences():
     colors = ("0e1013", "191c21", "f4f5f7", "ff9a4b", "2b1605")
     language = None
     reduce_motion = True
+    daylight = False
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
         settings = json.loads((config / "mainline-shell/settings.json").read_text())
         if not isinstance(settings, dict):
-            return colors, language, reduce_motion
+            return colors, language, reduce_motion, daylight
         language = settings.get("language")
         reduce_motion = settings.get("animation", "off") in (5, "off")
+        daylight = settings.get("theme") == "daylight" and settings.get("effects") != 0
         values = settings.get("lock_palette", [])
         if len(values) == 5 and all(type(v) is int and 0 <= v <= 0xffffff for v in values):
             colors = tuple(f"{value:06x}" for value in values)
     except (OSError, ValueError, TypeError):
         pass
-    return colors, language if type(language) is int else None, reduce_motion
+    return colors, language if type(language) is int else None, reduce_motion, daylight
+
+
+DAYLIGHT_LOCK_CSS = """
+    /* A safe lock backdrop composed from color, independent of the session scene. */
+    window.mainline-daylight-lock {
+        background-color: #132849;
+        background-image:
+            radial-gradient(ellipse at 29% 42%, alpha(#be9acb, .74), transparent 49%),
+            radial-gradient(ellipse at 5% 110%, transparent 32%, alpha(#54c6f7, .69) 44%, transparent 54%),
+            radial-gradient(ellipse at 88% 12%, alpha(#6bb7c5, .76), transparent 58%),
+            linear-gradient(128deg, transparent 37%, alpha(#b4cbe6, .29) 42%,
+                transparent 49%, alpha(#61b3d2, .28) 56%, transparent 65%),
+            linear-gradient(130deg, #102746 5%, #274777 56%, #162d4d);
+        color: #f0f3ff;
+    }
+    .mainline-daylight-lock label { color: #f0f3ff; }
+    .mainline-daylight-lock #desktop-lock-auth-mark,
+    .mainline-daylight-lock #desktop-lock-cover #lock-cover-mark { color: #e1d1ff; }
+    .mainline-daylight-lock #desktop-lock-auth-clock,
+    .mainline-daylight-lock #desktop-lock-cover #mobile-lock-clock {
+        font-family: Inter, Sans;
+        font-size: 88px;
+        font-weight: 300;
+        font-feature-settings: "tnum";
+        text-shadow: 0 2px 6px alpha(#142541, .5);
+    }
+    .mainline-daylight-lock #desktop-lock-auth-date,
+    .mainline-daylight-lock #desktop-lock-cover #mobile-lock-date {
+        font-size: 19px;
+        text-shadow: 0 1px 3px alpha(#142541, .6);
+    }
+    .mainline-daylight-lock #desktop-lock-cover #mobile-lock-open {
+        border-color: alpha(#d0d5f7, .62);
+        background: alpha(#344876, .68);
+    }
+    .mainline-daylight-lock #desktop-lock-cover #mobile-lock-open:hover,
+    .mainline-daylight-lock #desktop-lock-cover #mobile-lock-open:focus {
+        border-color: #e2d4ff;
+        background: alpha(#425584, .55);
+    }
+    .mainline-daylight-lock .desktop-lock-card {
+        padding: 20px;
+        border: 1px solid alpha(white, .86);
+        border-radius: 26px;
+        color: #1c1c2e;
+        background-color: alpha(#cde7ff, .75);
+        background-image: linear-gradient(127deg, alpha(#eedbff, .83),
+            alpha(#cde7ff, .25) 53%, alpha(#bdf3da, .66));
+        box-shadow: inset 1px 2px 2px alpha(white, .88),
+            inset -2px -2px 3px alpha(#f4e3b1, .77),
+            inset 1px -2px 5px alpha(#d0a6fb, .76), 0 12px 30px alpha(#101c3d, .43);
+    }
+    .mainline-daylight-lock .desktop-lock-card label { color: #1c1c2e; font-size: 15px; }
+    .mainline-daylight-lock .desktop-lock-card #input-label { color: #494a63; }
+    .mainline-daylight-lock .desktop-lock-card #desktop-lock-account label {
+        font-size: 17px;
+        font-weight: 600;
+    }
+    .mainline-daylight-lock #desktop-lock-account image {
+        color: #4a41e4; background: alpha(#eedbff, .88);
+        border: 1px solid alpha(white, .7); border-radius: 12px; padding: 5px;
+    }
+    .mainline-daylight-lock .desktop-lock-card #input-field,
+    .mainline-daylight-lock .desktop-lock-card #unlock-button,
+    .mainline-daylight-lock .desktop-lock-card #keyboard-toggle {
+        font-size: 15px;
+        min-height: 38px;
+        padding: 0 12px;
+        color: #1c1c2e;
+        border: 1px solid alpha(white, .82);
+        border-radius: 12px;
+        background-image: linear-gradient(173deg, alpha(white, .49), transparent 40%,
+            alpha(white, .17));
+        box-shadow: inset 0 1px 2px alpha(white, .8),
+            inset 0 -1px 2px alpha(#f0f0f9, .8), 0 3px 7px alpha(#465896, .27);
+    }
+    .mainline-daylight-lock .desktop-lock-card #input-field { background-color: alpha(#eedbff, .74); }
+    .mainline-daylight-lock .desktop-lock-card #unlock-button { background-color: #ffe4b3; }
+    .mainline-daylight-lock .desktop-lock-card #unlock-button label { color: #1c1c2e; }
+    .mainline-daylight-lock .desktop-lock-card #keyboard-toggle { background-color: #baf0f6; }
+    .mainline-daylight-lock .desktop-lock-card #input-field image,
+    .mainline-daylight-lock .desktop-lock-card #keyboard-toggle image { color: #4a41e4; }
+    .mainline-daylight-lock .desktop-lock-card #input-field:focus,
+    .mainline-daylight-lock .desktop-lock-card #unlock-button:focus,
+    .mainline-daylight-lock .desktop-lock-card #keyboard-toggle:focus {
+        border-color: #4a41e4;
+    }
+    .mainline-daylight-lock .desktop-lock-card #unlock-button:hover { background-color: #fff1d2; }
+    .mainline-daylight-lock .desktop-lock-card #keyboard-toggle:hover { background-color: #d3faff; }
+    .mainline-daylight-lock .desktop-lock-card #unlock-button:active,
+    .mainline-daylight-lock .desktop-lock-card #keyboard-toggle:checked {
+        background-color: #cdc7ff;
+        box-shadow: inset 0 2px 3px alpha(#554bba, .4);
+    }
+    .mainline-daylight-lock .desktop-lock-card #unlock-button:disabled,
+    .mainline-daylight-lock .desktop-lock-card #input-field:disabled { opacity: .66; }
+    .mainline-daylight-lock .desktop-lock-card #lock-keys button {
+        color: #1c1c2e; background: alpha(#f5f4ff, .82); padding: 0 1px;
+    }
+    .mainline-daylight-lock.desktop-lock-touch .desktop-lock-card #input-field,
+    .mainline-daylight-lock.desktop-lock-touch .desktop-lock-card #unlock-button,
+    .mainline-daylight-lock.desktop-lock-touch .desktop-lock-card #keyboard-toggle {
+        min-height: 46px;
+    }
+    .mainline-daylight-lock.desktop-lock-touch .desktop-lock-card #lock-keys button {
+        min-height: 48px;
+    }
+"""
 
 
 def wait_for_gtk_lock(command, ready, env):
@@ -67,7 +177,7 @@ def wait_for_gtk_lock(command, ready, env):
         time.sleep(.025)
 
 
-def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motion=True):
+def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motion=True, daylight=False):
     # Both releases support ext-session-lock and our GTK layout. The loader
     # requires the module's exported major ABI to match the executable.
     version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=2)
@@ -119,7 +229,7 @@ def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motio
     with tempfile.TemporaryDirectory(dir=runtime, prefix="lock-") as directory:
         style = Path(directory) / "style.css"
         config = Path(directory) / "config.ini"
-        style.write_text(css)
+        style.write_text(css + DAYLIGHT_LOCK_CSS if daylight else css)
         config.write_text("[main]\n")
         command = [executable, "--style", str(style),
                    "--config", str(config), "--layout", str(layout),
@@ -132,6 +242,7 @@ def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motio
         if wallpaper.is_file():
             command.extend(["--background", str(wallpaper)])
         env = os.environ.copy()
+        env["MAINLINE_SHELL_DAYLIGHT_LOCK"] = "1" if daylight else "0"
         env["MAINLINE_SHELL_LOCK_REDUCED_MOTION"] = "1" if reduce_motion else "0"
         if language is not None:
             env["MAINLINE_SHELL_LOCK_LANGUAGE"] = str(language)
@@ -143,11 +254,15 @@ def lock():
             "Use the Android power button to lock this phone")
     runtime = runtime_directory()
     wallpaper = runtime / "lock-wallpaper.png"
-    colors, language, reduce_motion = lock_preferences()
+    colors, language, reduce_motion, daylight = lock_preferences()
+    daylight = (daylight and os.environ.get("MAINLINE_SHELL_DIRECT") == "1"
+                and os.environ.get("MAINLINE_SHELL_DESKTOP") == "1"
+                and os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") != "mobile"
+                and os.environ.get("MAINLINE_SHELL_ANDROID_PREVIEW") != "1")
     gtk = shutil.which("gtklock")
     if gtk:
         try:
-            if gtk_lock(gtk, runtime, wallpaper, colors, language, reduce_motion):
+            if gtk_lock(gtk, runtime, wallpaper, colors, language, reduce_motion, daylight):
                 return {"ok": True, "mode": "desktop", "operation": "lock", "backend": "gtklock"}
         except (OSError, subprocess.SubprocessError):
             pass

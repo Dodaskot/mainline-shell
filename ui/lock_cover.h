@@ -80,6 +80,14 @@ static gboolean cover_moves(GtkWidget *widget) {
     return enabled && g_strcmp0(g_getenv("MAINLINE_SHELL_LOCK_REDUCED_MOTION"), "1") != 0;
 }
 
+static gboolean daylight_desktop_lock(void) {
+    return g_strcmp0(g_getenv("MAINLINE_SHELL_DAYLIGHT_LOCK"), "1") == 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") == 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") != 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") != 0;
+}
+
 static void update_cover_date(GtkLabel *clock, GParamSpec *property, gpointer data) {
     (void)clock;
     (void)property;
@@ -172,6 +180,34 @@ static void lock_cover_size(GtkWidget *widget, GtkAllocation *size, gpointer dat
     else gtk_style_context_remove_class(style, "compact-cover");
 }
 
+static void add_desktop_lock_heading(GtkWidget *info, GtkWidget *clock, const struct LockLabels *labels) {
+    GtkWidget *heading = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *mark = gtk_drawing_area_new();
+    gtk_widget_set_name(mark, "desktop-lock-auth-mark");
+    gtk_widget_set_size_request(mark, 28, 28);
+    g_signal_connect(mark, "draw", G_CALLBACK(draw_cover_symbol), NULL);
+    gtk_box_pack_start(GTK_BOX(heading), mark, FALSE, FALSE, 0);
+
+    GtkWidget *digits = gtk_label_new(NULL);
+    gtk_widget_set_name(digits, "desktop-lock-auth-clock");
+    g_object_bind_property(clock, "label", digits, "label", G_BINDING_SYNC_CREATE);
+    gtk_box_pack_start(GTK_BOX(heading), digits, FALSE, FALSE, 0);
+
+    GtkWidget *date = gtk_label_new(NULL);
+    gtk_widget_set_name(date, "desktop-lock-auth-date");
+    gtk_label_set_line_wrap(GTK_LABEL(date), TRUE);
+    gtk_label_set_justify(GTK_LABEL(date), GTK_JUSTIFY_CENTER);
+    g_object_set_data(G_OBJECT(date), "lock-calendar-labels", (gpointer)labels);
+    g_signal_connect_object(clock, "notify::label", G_CALLBACK(update_cover_date), date, 0);
+    update_cover_date(GTK_LABEL(clock), NULL, date);
+    gtk_box_pack_start(GTK_BOX(heading), date, FALSE, FALSE, 0);
+
+    GtkBox *content = GTK_BOX(gtk_widget_get_parent(info));
+    gtk_box_set_spacing(content, 22);
+    gtk_box_pack_start(content, heading, FALSE, FALSE, 0);
+    gtk_box_reorder_child(content, heading, 0);
+}
+
 static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
                            GtkWidget *keyboard_toggle, const struct LockLabels *labels) {
     gboolean mobile = g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") == 0;
@@ -205,7 +241,18 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     g_object_unref(scroll);
     gtk_widget_set_no_show_all(info, TRUE);
     gtk_widget_hide(info);
-    gtk_style_context_add_class(gtk_widget_get_style_context(gtk_widget_get_parent(info)), "mainline-lock-auth");
+    gboolean daylight = daylight_desktop_lock();
+    if (daylight) {
+        GtkStyleContext *style = gtk_widget_get_style_context(window);
+        gtk_style_context_add_class(style, "mainline-daylight-lock");
+        GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(window));
+        if (seat && (gdk_seat_get_capabilities(seat) & GDK_SEAT_CAPABILITY_TOUCH))
+            gtk_style_context_add_class(style, "desktop-lock-touch");
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        add_desktop_lock_heading(info, clock, labels);
+    } else {
+        gtk_style_context_add_class(gtk_widget_get_style_context(gtk_widget_get_parent(info)), "mainline-lock-auth");
+    }
 
     GtkWidget *status = lock_status_bar(clock, &cover->status_clock);
     gtk_box_pack_start(GTK_BOX(root), status, FALSE, FALSE, 0);
@@ -223,13 +270,14 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     gtk_grid_attach(GTK_GRID(view), summary, 0, 0, 1, 2);
 
     GtkWidget *icon = gtk_drawing_area_new();
+    gtk_widget_set_name(icon, "lock-cover-mark");
     gtk_widget_set_size_request(icon, 34, 34);
     g_signal_connect(icon, "draw", G_CALLBACK(draw_cover_symbol), NULL);
     gtk_box_pack_start(GTK_BOX(summary), icon, FALSE, FALSE, 0);
     GtkWidget *digits = gtk_label_new(NULL);
     gtk_widget_set_name(digits, "mobile-lock-clock");
     g_object_bind_property(clock, "label", digits, "label", G_BINDING_SYNC_CREATE);
-    g_signal_connect(digits, "draw", G_CALLBACK(draw_lock_clock), NULL);
+    if (!daylight) g_signal_connect(digits, "draw", G_CALLBACK(draw_lock_clock), NULL);
     gtk_box_pack_start(GTK_BOX(summary), digits, FALSE, FALSE, 0);
     GtkWidget *calendar = gtk_label_new(NULL);
     gtk_widget_set_name(calendar, "mobile-lock-date");

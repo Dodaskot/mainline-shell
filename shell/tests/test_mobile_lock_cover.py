@@ -57,11 +57,11 @@ def check_failure_label(builder, expected):
     assert not warning.get_visible()
 
 
-def exercise(module, expect_status, desktop=False, ukrainian=False):
+def exercise(module, expect_status, desktop=False, ukrainian=False, size=None, daylight=False):
     layout = Path(__file__).resolve().parents[1] / "session/lock.ui"
     builder = Gtk.Builder.new_from_file(str(layout))
     window = Gtk.Window()
-    width, height = (2560, 1440) if desktop else (540, 960)
+    width, height = size or ((2560, 1440) if desktop else (540, 960))
     window.set_default_size(width, height)
     window.add(builder.get_object("window-box"))
     entry = builder.get_object("input-field")
@@ -116,6 +116,27 @@ def exercise(module, expect_status, desktop=False, ukrainian=False):
         button.clicked()
         wait_for(entry.get_mapped)
         assert not submitted and not entry.get_text()
+    if daylight:
+        grid = builder.get_object("body-grid")
+        unlock = builder.get_object("unlock-button")
+        keyboard = find(window, "keyboard-toggle")
+        account = find(window, "desktop-lock-account")
+        heading = find(window, "desktop-lock-auth-clock")
+        calendar = find(window, "desktop-lock-auth-date")
+        wait_for(lambda: entry.get_allocated_height() >= 40 and heading.get_mapped())
+        assert window.get_style_context().has_class("mainline-daylight-lock")
+        assert grid.get_style_context().has_class("desktop-lock-card")
+        assert account is not None and account.get_children()[1].get_text() == GLib.get_user_name()
+        assert heading.get_text() == "12:35" and calendar.get_text() == date
+        assert grid.get_child_at(0, 5) == unlock and grid.get_child_at(1, 5) == keyboard
+        assert entry.get_placeholder_text() == ("Пароль" if ukrainian else "Password")
+        assert entry.is_focus() and keyboard.get_can_focus()
+        measurements = [widget.get_allocated_height() for widget in (entry, unlock, keyboard)]
+        assert all(abs(length - 40) <= 1 for length in measurements), (size, measurements)
+        assert grid.get_allocated_width() <= 420, grid.get_allocated_width()
+        keyboard.set_active(True)
+        assert grid.get_child_at(0, 6).get_reveal_child()
+        keyboard.set_active(False)
     if expect_status:
         wait_for(lambda: not wifi.get_visible() and not battery.get_visible(), seconds=10)
         assert bt.get_visible() and bt.get_icon_name().icon_name == "bluetooth-disabled-symbolic"
@@ -144,5 +165,17 @@ if __name__ == "__main__":
         os.environ["MAINLINE_SHELL_LOCK_LANGUAGE"] = language
         for argument in sys.argv[2:]:
             exercise(Path(argument).resolve(), expect_status=False, desktop=True, ukrainian=language == "1")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from locker import DAYLIGHT_LOCK_CSS
+    css = Gtk.CssProvider()
+    css.load_from_data(DAYLIGHT_LOCK_CSS.encode())
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    os.environ["MAINLINE_SHELL_DAYLIGHT_LOCK"] = "1"
+    for language in ("0", "1"):
+        os.environ["MAINLINE_SHELL_LOCK_LANGUAGE"] = language
+        for argument in sys.argv[2:]:
+            for size in ((2560, 1440), (1080, 1920), (720, 480)):
+                exercise(Path(argument).resolve(), expect_status=False, desktop=True, size=size,
+                         daylight=True, ukrainian=language == "1")
     providers.close_sync()
-    print("PASS desktop and mobile cover, private status bindings, masked entry, and generic locker errors (EN/UA)")
+    print("PASS desktop and mobile cover, Daylight geometry, private status, masked entry, and locker errors (EN/UA)")
