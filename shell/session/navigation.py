@@ -214,6 +214,11 @@ class Navigation:
         """)
         touch = HandleTouch(self)
         window.connect("unmap", touch.reset)
+        if self.direct:
+            # The native lower edge includes the padding around the buttons.
+            # A button consumes its own touch before it reaches this fallback.
+            window.add_events(Gdk.EventMask.TOUCH_MASK)
+            window.connect("touch-event", touch.event, "home")
         window.navigation_widgets = []
         window.navigation_row = row
         for page, glyph in zip(PAGES, SYMBOLS):
