@@ -1735,6 +1735,44 @@ static uint32_t shell_wl_premultiply(uint32_t color,unsigned alpha){
     return alpha<<24|red<<16|green<<8|blue;
 }
 
+/* Shade only the rounded perimeter. The inner highlight follows the bevel
+ * in logical pixels, leaving labels, controls and the quiet body untouched. */
+static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radius,uint32_t scale){
+    const float logical_per_pixel=(float)SHELL_SCALE_DENOMINATOR/(float)scale;
+    const int thickness=(int)ceilf(DESKTOP_FRAME_RIM_LP/logical_per_pixel);
+    for(int y=0;y<height;y++){
+        int edge_y=MIN(y,height-1-y);
+        int first=MAX(0,rim_inset((float)radius,edge_y)-1);
+        int last=edge_y<thickness?(width+1)/2:
+                 MIN((width+1)/2,thickness+rim_inset((float)MAX(0,radius-thickness),edge_y-thickness)+1);
+        float vertical=(float)y/MAX(1,height-1);
+        float warm=vertical*vertical;
+        uint32_t lavender=canvas_mix(0xc9c5f9u,0xe9bff2u,warm);
+        uint32_t aqua=canvas_mix(0xbdebf3u,0xffefb9u,warm);
+        uint32_t *line=pixels+(size_t)y*width;
+        for(int x=first;x<last;x++){
+            float px=(float)x+.5f,py=(float)edge_y+.5f;
+            float cx=MAX(0.f,radius-px),cy=MAX(0.f,radius-py);
+            float depth=cx>0.f&&cy>0.f?radius-sqrtf(cx*cx+cy*cy):MIN(px,py);
+            float lp=depth*logical_per_pixel;
+            if(lp<-.65f||lp>=DESKTOP_FRAME_RIM_LP)continue;
+            float pigment=.58f*CLAMP(1.f-fabsf(lp-1.6f)/2.6f,0.f,1.f);
+            float shine=.65f*CLAMP(1.f-fabsf(lp-3.35f)/1.5f,0.f,1.f);
+            float shading=.19f*CLAMP(1.f-fabsf(lp-5.0f)/1.2f,0.f,1.f);
+            float edge=(.30f+.28f*(1.f-vertical))*CLAMP(1.f-fabsf(lp-.48f)/.92f,0.f,1.f);
+            float across=(float)x/MAX(1,width-1);
+            for(int side=0;side<2;side++){
+                int column=side?width-1-x:x;
+                uint32_t ink=canvas_mix(lavender,aqua,side?1.f-across:across);
+                uint32_t color=canvas_mix(line[column],ink,pigment);
+                color=canvas_mix(color,ui_theme->shadow,shading);
+                line[column]=canvas_mix(color,0xffffffu,MAX(shine,edge));
+                if(column==width-1-column)break;
+            }
+        }
+    }
+}
+
 static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body){
     int width=buffer->width,height=buffer->height;
     uint32_t *pixels=buffer->pixels;
@@ -1753,19 +1791,8 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
     if(radius&&ui_effects!=FX_OFF&&!fx_aero()){
         Bounds bounds={0,0,width,height};
         Rect outer={0,0,width,height};
-        if(daylight){
-            int inset=MAX(1,(int)shell_wl_scaled_extent(1,scale));
-            Rect bevel={inset,inset,width-2*inset,height-2*inset};
-            glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
-                              (int)shell_wl_scaled_extent(DESKTOP_FRAME_RIM_LP-1,scale),ui_theme->shadow,77,105);
-            glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
-                              (int)shell_wl_scaled_extent(3,scale),ui_theme->tile_fill[4],82,154);
-            int sheen=(int)shell_wl_scaled_extent(2,scale);
-            Rect inner={sheen,sheen,width-2*sheen,height-2*sheen};
-            glass_edge_pixels(pixels,width,bounds,inner,(float)(radius-sheen),
-                              inset,0xffffffu,134,196);
-        }
-        glass_root_rim(pixels,width,bounds,outer,(float)radius,(int)shell_wl_scaled_extent(2,scale));
+        if(daylight)shell_wl_daylight_rim(pixels,width,height,radius,scale);
+        else glass_root_rim(pixels,width,bounds,outer,(float)radius,(int)shell_wl_scaled_extent(2,scale));
     }
 
     /* The canvas's top byte represents optical coverage. XDG needs premultiplied surface alpha. */
