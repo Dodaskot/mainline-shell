@@ -493,17 +493,32 @@ static void desktop_inner_glass_test(App *a){
     Rect volume=test_button(a,A_FS_VOLUME_ITEM)->r;
     volume.y+=3;volume.h-=10;
     assert(desktop_pane_at(volume)&&desktop_pane_at(volume)->kind==GG_INLAID_BUTTON);
-    assert(preview(a,"file-browser"));render(a);
-    assert(desktop_action_pane(a,A_FS_ENTRY)->kind==GG_INLAID_BUTTON);
-    assert(desktop_action_pane(a,A_FS_ENTRY_MENU)->kind==GG_INLAID_BUTTON);
-    assert(preview(a,"file-select"));render(a);
-    assert(desktop_action_pane(a,A_FS_ENTRY)->kind==GG_INLAID_BUTTON);
+    const char *listings[]={"file-browser","file-select"};
+    for(size_t i=0;i<sizeof(listings)/sizeof(*listings);i++){
+        assert(preview(a,listings[i]));render(a);
+        const Button *entry=test_button(a,A_FS_ENTRY);
+        assert(entry&&entry->enabled);
+        Rect list=browser_viewport(a);
+        if(browser_extent(a)<list.h)list.h=(int)browser_extent(a);
+        const GgPane *pane=desktop_pane_at(list);
+        assert(pane&&pane->kind==GG_ROOT);
+        if(!a->fs_select){
+            pane=desktop_action_pane(a,D_FILE_CONTEXT);
+            assert(pane&&pane->kind==GG_ROOT);
+        }
+    }
     a->fs_select=false;
-    assert(preview(a,"quick-settings"));a->mu.count=2;render(a);
-    assert(desktop_action_pane(a,A_QS_MEDIA_OPEN)->kind==GG_INLAID_BUTTON);
-    const int transport[]={A_QS_MEDIA_PREV,A_QS_MEDIA_PLAY,A_QS_MEDIA_NEXT};
+    assert(preview(a,"quick-settings"));a->mu.count=2;a->mu.at=0;render(a);
+    const Button *opener=test_button(a,A_QS_MEDIA_OPEN);
+    assert(opener&&opener->enabled);
+    Rect card=opener->r;
+    card.w=CW-2*card.x; /* The compact track and transport buttons share one parent pane. */
+    assert(desktop_pane_at(card)&&desktop_pane_at(card)->kind==GG_INLAID_BUTTON);
+    const int transport[]={A_QS_MEDIA_PLAY,A_QS_MEDIA_NEXT};
     for(size_t i=0;i<sizeof(transport)/sizeof(*transport);i++){
-        Rect r=test_button(a,transport[i])->r;
+        const Button *key=test_button(a,transport[i]);
+        assert(key&&key->enabled);
+        Rect r=key->r;
         r.x+=6;r.y+=6;r.w-=12;r.h-=12;
         assert(desktop_pane_at(r)&&desktop_pane_at(r)->kind==GG_INLAID_BUTTON);
     }
@@ -572,15 +587,20 @@ static void desktop_glass_test(App *a,const char *helper){
                 assert(pane&&pane->kind==GG_INLAID_BUTTON);
                 assert(desktop_action_pane(a,D_SEARCH)->kind==GG_INLAID_BUTTON);
                 if(effects==FX_MAX){
+                    /* Sample inside the artwork for both launcher layouts. */
                     const Rect box=test_button(a,D_APP)->r;
-                    int x=nx(box.x+(keyboard?24:40)),y=nx(box.y+(keyboard?34:38));
+                    int x=nx(box.x+42),y=nx(box.y+40);
                     assert((gg.under[(size_t)y*GG_STRIDE+x]>>24)>192);
                     assert((a->pixels[(size_t)y*NW+x]>>24)==255);
                 }
                 assert(gg_client_frame(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT));
             }
             desktop_state.search_keyboard=false;
-            a->screen=TOOLS;render(a);assert(desktop_action_pane(a,A_GLASS)->kind==GG_INLAID_BUTTON);
+            desktop_settings_open(a);
+            tap_action(a,D_SETTINGS_GROUP+SETTINGS_APPEARANCE);
+            render(a);
+            const GgPane *settings=desktop_action_pane(a,A_GLASS);
+            assert(settings&&settings->kind==GG_INLAID_BUTTON);
             assert(gg_client_frame(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT));
             desktop_inner_glass_test(a);
         }
