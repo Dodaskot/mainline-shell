@@ -56,6 +56,7 @@ jobs:
           MAKEFLAGS=-j2 sh packaging/mainline-shell/desktop/build-arch.sh "$out"
           stage="$out/pkg/mainline-shell-desktop/usr"
           lib="$stage/lib/mainline-shell"
+          version=$(cat packaging/mainline-shell/VERSION)
           /usr/bin/python -B shell/tests/test_desktop_hotplug.py --stage "$stage" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/hotplug"
           /usr/bin/python -B shell/tests/test_desktop_dock_morph.py \
@@ -68,7 +69,11 @@ jobs:
             --stage "$stage" --artifacts "$out/window-geometry-motion"
           /usr/bin/python -B shell/tests/test_desktop_screenshot.py \
             --compositor "$lib/mainline-compositor" --artifacts "$out/screenshot"
-          /usr/bin/python -B shell/tests/test_desktop_decoration.py \
+          # Compile the real client fixture from the distributed source tree.
+          archive_tests="$out/archive-tests"
+          mkdir -p "$archive_tests"
+          tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_decoration.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
           /usr/bin/python -B shell/tests/test_desktop_window_overview.py \
             --stage "$stage" --artifacts "$out/window-overview"
@@ -90,7 +95,6 @@ jobs:
           PATH="$out/portal-fixture/bin:$PATH" /usr/bin/python -B shell/tests/test_desktop_session_portals.py \
             --stage "$stage" --artifacts "$out/session-portals"
           /usr/bin/python -B shell/tests/test_desktop_gtk_palette.py --stage "$stage" --artifacts "$out/gtk-palette"
-          version=$(cat packaging/mainline-shell/VERSION)
           (cd "$out" && sha256sum "mainline-shell-desktop-$version"-*.pkg.tar.zst > package.sha256)
           read -r digest package < "$out/package.sha256"
           signing=$(mktemp -d)
