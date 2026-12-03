@@ -1266,6 +1266,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
     }
     if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
+    if(!(a->hw_mods&(HW_CTRL|HW_ALT))&&mobile_text_query_key(a,key,pressed))return;
     if(!(a->hw_mods&(HW_CTRL|HW_ALT))&&mobile_text_dialog_key(a,key,pressed))return;
     if(desktop_file_fixed_dialog(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_dialog_key(a,key,pressed))return;
     if(!a->web_mode&&desktop_browser_start_scrolls(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
@@ -1491,7 +1492,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     if(mobile_text_fixed(a)&&a->screen!=FILE_DISCARD){
         xkb_keysym_t shortcut=xkb_keysym_to_lower(symbol);
         if(ctrl&&!alt&&!logo){
-            if(shortcut==XKB_KEY_f||shortcut==XKB_KEY_Cyrillic_a){tap_action(a,D_TEXT_FIND);return;}
+            if(shortcut==XKB_KEY_f||shortcut==XKB_KEY_Cyrillic_a){action(a,D_TEXT_FIND);return;}
             if((shortcut==XKB_KEY_v||shortcut==XKB_KEY_Cyrillic_em)&&mobile_text.find_focus)return;
             if((shortcut==XKB_KEY_a||shortcut==XKB_KEY_Cyrillic_ef)&&a->screen==FILE_EDIT&&!mobile_text.find_focus){
                 tap_action(a,D_TEXT_SELECT_ALL);return;

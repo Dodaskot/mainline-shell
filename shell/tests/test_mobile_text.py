@@ -231,8 +231,8 @@ def run_editor(stage, result, cpu, link_properties=False):
                 frame(label)
             return rect
 
-        def find_query_suffix(label, expected):
-            def painted_suffix():
+        def find_query_word(label, expected):
+            def painted_word():
                 rect = wait_entry('Find in document').get_extents(Atspi.CoordType.WINDOW)
                 path = frame(label)
                 bounds = state()['outputs'][0]['rect']
@@ -249,7 +249,7 @@ def run_editor(stage, result, cpu, link_properties=False):
                                                env=dict(env, OMP_THREAD_LIMIT='1'), stderr=subprocess.DEVNULL,
                                                timeout=10)
                 return expected.casefold() in text.casefold()
-            wait_for(painted_suffix, f'visible Find query suffix {expected}', session)
+            wait_for(painted_word, f'visible Find query word {expected}', session)
 
         accessible(None, 'Folder actions')
         if link_properties:
@@ -346,9 +346,10 @@ def run_editor(stage, result, cpu, link_properties=False):
         assert Atspi.Text.get_text(accessible(None, 'Text'), 0, -1) == BASE
         press(33, 4)  # Ctrl+F
         accessible('05-find', 'Find in document')
-        query = 'Find in a long document with many words ' * 3 + 'Findtail'
+        query = 'First Startmark ' + 'Find in a long document with many words ' * 3 + 'Findtail'
         assert Atspi.EditableText.set_text_contents(wait_entry('Find in document'), query)
         wait_for(lambda: contents('Find in document') == query, 'long Find query', session)
+        press(107)  # End follows the real caret to the last word.
         resize(360, 320)
         field = touch_rect('Find in document', '05-compact-find-ime')
         actions = [touch_rect(action, width=lambda width: width == 48)
@@ -360,7 +361,7 @@ def run_editor(stage, result, cpu, link_properties=False):
         assert body.y + body.height <= first_key.y, (body, first_key)
         assert all(action.y == field.y for action in actions), (field, actions)
         assert all(left.x + left.width <= right.x for left, right in zip([field] + actions, actions))
-        find_query_suffix('05-compact-find-query-tail', 'Findtail')
+        find_query_word('05-compact-find-query-tail', 'Findtail')
         press_control(None, 'Keyboard')
         wait_for(lambda: not accessible(None, 'Space', optional=True), 'hidden Find keyboard', session)
         assert_entry('Find in document', query)
@@ -377,16 +378,43 @@ def run_editor(stage, result, cpu, link_properties=False):
         restored_key = wait_for(find_keyboard_restored, 'Keyboard restored to the title bar', session)
         click((restored_key.x + restored_key.width // 2, restored_key.y + restored_key.height // 2))
         accessible(None, 'Space')
+        press(102)  # Home reveals the beginning of the long query.
         resize(360, 800)
         rotate('90')
         accessible('05-landscape-find-ime', 'Space')
+        landscape_field = touch_rect('Find in document')
+        landscape_close = touch_rect('Close search')
+        landscape_first_key = accessible(None, '1').get_extents(Atspi.CoordType.WINDOW)
+        assert landscape_field.y == landscape_close.y, (landscape_field, landscape_close)
+        assert landscape_close.x + landscape_close.width <= landscape_first_key.x, (
+            landscape_close, landscape_first_key)
+        find_query_word('05-landscape-find-query-start', 'Startmark')
+        press(107)
         assert_entry('Find in document', query)
-        find_query_suffix('05-landscape-find-query-tail', 'Findtail')
+        find_query_word('05-landscape-find-query-tail', 'Findtail')
         resize(390, 630)
         assert Atspi.EditableText.set_text_contents(wait_entry('Find in document'), '')
         wait_for(lambda: contents('Find in document') == '', 'cleared Find query', session)
         for code in (40, 21, 36, 49):  # Єнот using the Ukrainian XKB layout
             press(code, 1 if code == 40 else 0, group=1)
+        wait_for(lambda: contents('Find in document') == MATCH, 'typed Cyrillic query', session)
+        press(102)  # Home
+        press(106)  # Right across Є
+        press(14)  # Backspace removes the whole multi-byte character.
+        wait_for(lambda: contents('Find in document') == MATCH[1:], 'UTF-8 Backspace in Find', session)
+        press(40, 1, group=1)
+        press(107)  # End
+        press(105)  # Left
+        press(111)  # Delete removes the final multi-byte character.
+        wait_for(lambda: contents('Find in document') == MATCH[:-1], 'UTF-8 Delete in Find', session)
+        press(49, group=1)
+        field_at_pointer = touch_rect('Find in document')
+        click((field_at_pointer.x + 42, field_at_pointer.y + field_at_pointer.height // 2))
+        press(30)  # Insert a before the first character at the clicked caret.
+        wait_for(lambda: contents('Find in document') == 'a' + MATCH, 'insertion at the pointed Find caret', session)
+        press(14)
+        wait_for(lambda: contents('Find in document') == MATCH, 'restored Cyrillic query', session)
+        press(107)
         press(28)
         doc = accessible('06-match', 'Text')
         assert Atspi.Text.get_n_selections(doc) == 1
@@ -529,7 +557,10 @@ def run_editor(stage, result, cpu, link_properties=False):
                           'rotated_path_edit': True, 'paginated_review': True, 'cpu_requested': cpu,
                           'compact_find': {'viewport_lp': [360, 320], 'field_lp': [field.x, field.y, field.width, field.height],
                                            'document_lp': [body.x, body.y, body.width, body.height],
-                                           'visible_query_tail_after_rotation': True}}, indent=2))
+                                           'landscape_field_lp': [landscape_field.x, landscape_field.y,
+                                                                  landscape_field.width, landscape_field.height],
+                                           'visible_query_tail_after_rotation': True,
+                                           'utf8_keyboard_and_pointer_edits': True}}, indent=2))
 
 
 def main():
