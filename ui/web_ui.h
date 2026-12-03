@@ -295,7 +295,14 @@ static void web_control_message(App *a,char *msg,ssize_t n){
     }else if(msg[0]=='Y'){
         /* A download finished (2026-11-20, the owner: show it among the downloads at once). */
         copy(a->web_done_name,sizeof(a->web_done_name),msg+1);a->web_snack_download=a->web_done_follow=true;a->web_snack_until=a->now+WEB_SNACK_MS;
-        if(a->screen==WEB_BROWSER&&!a->web_mode&&!a->web_fullscreen&&!a->web_menu&&!a->web_grid){a->web_page=1;a->page_scroll=0;a->web_file_sheet=-1;web_scan_downloads(a);}
+        bool show_downloads=a->screen==WEB_BROWSER&&!a->web_mode&&!a->web_fullscreen&&!a->web_menu&&!a->web_grid;
+#ifdef MAINLINE_SHELL
+        if(desktop_mobile_session&&a->web_page)show_downloads=false;
+#endif
+        if(show_downloads){
+            a->web_downloads_from_settings=false;
+            a->web_page=1;a->page_scroll=0;a->web_file_sheet=-1;web_scan_downloads(a);
+        }
         a->dirty=true;
     }else if(msg[0]=='W'){
         copy(a->web_title,sizeof(a->web_title),msg+1);
@@ -1182,6 +1189,7 @@ static void render_web(App *a){
 #ifdef MAINLINE_SHELL
     if(desktop_browser_fixed(a)){desktop_browser_render(a);return;}
     if(mobile_browser_fixed(a)){render_mobile_browser(a);return;}
+    if(mobile_browser_leaf_fixed(a)){render_mobile_browser_leaf(a);return;}
 #endif
     heading(a,"",NULL,false);
     if(a->web_menu&&a->menu_backdrop&&a->web_menu_plain){
@@ -1240,6 +1248,13 @@ static void web_resume(App *a){
     copy(a->web_url,sizeof(a->web_url),url);copy(a->web_title,sizeof(a->web_title),a->web_tabs[a->web_tab].title);
 }
 
+static void web_leave_subpage(App *a){
+    a->web_page=a->web_page==1&&a->web_downloads_from_settings?2:0;
+    a->web_downloads_from_settings=false;
+    a->page_scroll=0;
+    a->web_file_sheet=-1;
+}
+
 static bool web_action(App *a,int id){
     if(a->screen!=WEB_BROWSER)return false;
     web_tabs_init(a);
@@ -1253,13 +1268,31 @@ static bool web_action(App *a,int id){
     if(id==A_WEB_MENU_CLOSE){web_menu_close(a);return true;}
     if(a->web_menu&&id!=A_BACK)a->web_menu=false;
     if(id==A_WEB_TYPE&&a->web_mode==1)id=A_KB_ENTER;
-    if(id>=A_WEB_FILE&&id<A_WEB_FILE+64){if(id-A_WEB_FILE<a->web_file_count)a->web_file_sheet=id-A_WEB_FILE;}
+    if(id>=A_WEB_FILE&&id<A_WEB_FILE+64){
+        if(id-A_WEB_FILE<a->web_file_count){
+            a->web_file_sheet=id-A_WEB_FILE;
+#ifdef MAINLINE_SHELL
+            mobile_browser_reveal_download(a);
+#endif
+        }
+    }
     else if(id==A_WEB_FILE_CLOSE)a->web_file_sheet=-1;
     else if(id==A_WEB_FILE_SHOW&&a->web_file_sheet>=0&&a->web_file_sheet<a->web_file_count){struct WebFile f=a->web_files[a->web_file_sheet];return web_show_in_files(a,&f);}
     else if(id==A_WEB_FILE_OPEN&&a->web_file_sheet>=0&&a->web_file_sheet<a->web_file_count){struct WebFile f=a->web_files[a->web_file_sheet];return web_open_file(a,&f);}
-    else if(id==A_WEB_SNACK_OPEN){a->web_page=1;a->page_scroll=0;a->web_file_sheet=-1;a->web_snack_until=0;web_scan_downloads(a);}
-    else if(id==A_WEB_PAGE_BACK){a->web_page=0;a->page_scroll=0;a->web_file_sheet=-1;}
-    else if(id==A_WEB_DOWNLOADS){a->web_page=1;a->page_scroll=0;web_scan_downloads(a);}
+    else if(id==A_WEB_SNACK_OPEN){a->web_downloads_from_settings=false;a->web_page=1;a->page_scroll=0;a->web_file_sheet=-1;a->web_snack_until=0;web_scan_downloads(a);}
+    else if(id==A_WEB_PAGE_BACK){
+#ifdef MAINLINE_SHELL
+        if(mobile_browser_leaf_fixed(a)&&a->web_file_sheet>=0)a->web_file_sheet=-1;
+        else
+#endif
+        web_leave_subpage(a);
+    }
+    else if(id==A_WEB_DOWNLOADS){
+#ifdef MAINLINE_SHELL
+        a->web_downloads_from_settings=desktop_mobile_session&&a->web_page==2;
+#endif
+        a->web_page=1;a->page_scroll=0;web_scan_downloads(a);
+    }
     else if(id==A_WEB_SETTINGS){a->web_page=2;a->page_scroll=0;}
     else if(id==A_WEB_OPEN_FILES){a->web_page=0;screen(a,FILE_VOLUMES);return true;}
     else if(id==A_WEB_DESKTOP){a->web_desktop=!a->web_desktop;web_send(a,a->web_desktop?"Y1":"Y0");}
@@ -1311,7 +1344,7 @@ static bool web_action(App *a,int id){
     else if(id==A_BACK){
         if(a->web_file_sheet>=0)a->web_file_sheet=-1;
         else if(a->web_menu)web_menu_close(a);
-        else if(a->web_page){a->web_page=0;a->page_scroll=0;}
+        else if(a->web_page)web_leave_subpage(a);
         else if(a->web_grid)a->web_grid=false;
         else if(a->web_mode)a->web_mode=0;
         else screen(a,HOME);

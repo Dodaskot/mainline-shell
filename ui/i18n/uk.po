@@ -9351,3 +9351,18 @@ msgstr "Вимкнути цей пристрій?"
 
 msgid "Some power actions require an active local session and system permission."
 msgstr "Деякі дії потребують активного локального сеансу й дозволу системи."
+
+msgid "Today"
+msgstr "Сьогодні"
+
+msgid "No downloads yet"
+msgstr "Завантажень ще немає"
+
+msgid "Cookies and other site data"
+msgstr "Файли cookie та інші дані сайтів"
+
+msgid "View downloaded files"
+msgstr "Переглянути завантажені файли"
+
+msgid "Browsing data cleared"
+msgstr "Дані перегляду очищено"

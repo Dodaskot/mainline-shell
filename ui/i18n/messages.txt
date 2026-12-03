@@ -3119,3 +3119,8 @@ Switch user
 Restart this computer?
 Power off this computer?
 Some power actions require an active local session and system permission.
+Today
+No downloads yet
+Cookies and other site data
+View downloaded files
+Browsing data cleared

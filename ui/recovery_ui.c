@@ -383,7 +383,7 @@ typedef struct {
     /* Tabs as Chrome on Android shows them (web_ui.h): address, title and a small picture each. */
     struct {char url[2049],title[300];uint32_t*thumb;unsigned int id;} web_tabs[WEB_TABS];
     int web_tab_count,web_tab;unsigned int web_tab_id,web_tab_request,web_tab_ack;
-    bool web_grid,web_menu;char web_title[300];uint64_t web_snack_until;
+    bool web_grid,web_menu,web_downloads_from_settings;char web_title[300];uint64_t web_snack_until;
     /* Desktop site, the Downloads and Settings pages of the browser, and where downloads go (settings.py web_downloads). */
     /* Recent screens (recents_ui.h). */
     struct {enum Screen screen;char title[96];uint32_t*shot;} recents[8];int recent_count,recents_card,recents_x0,recents_y0,recents_dy;
@@ -785,6 +785,10 @@ static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
 static bool mobile_home_fixed(const App *a);
 static bool mobile_browser_fixed(const App *a);
+static bool mobile_browser_reflow(const App *a);
+static bool mobile_browser_leaf_fixed(const App *a);
+static void mobile_browser_reveal_download(App *a);
+static void render_mobile_browser_leaf(App *a);
 static bool mobile_browser_scrolls(const App *a);
 static int mobile_browser_status_height(const App *a);
 static Rect mobile_browser_scroll_view(const App *a);
@@ -7647,7 +7651,7 @@ static bool files_open_viewer(App*a,int index){
 #endif
 static int status_touch_height(const App *a){
 #ifdef MAINLINE_SHELL
-    if(mobile_browser_fixed(a))return mobile_browser_status_height(a);
+    if(mobile_browser_reflow(a))return mobile_browser_status_height(a);
 #else
     (void)a;
 #endif
@@ -7759,7 +7763,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_browser_fixed(a)&&!mobile_system_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);

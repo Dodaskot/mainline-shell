@@ -9261,3 +9261,18 @@ msgstr "Diesen Computer ausschalten?"
 
 msgid "Some power actions require an active local session and system permission."
 msgstr "Einige Aktionen erfordern eine aktive lokale Sitzung und eine Systemberechtigung."
+
+msgid "Today"
+msgstr "Heute"
+
+msgid "No downloads yet"
+msgstr "Noch keine Downloads"
+
+msgid "Cookies and other site data"
+msgstr "Cookies und weitere Websitedaten"
+
+msgid "View downloaded files"
+msgstr "Heruntergeladene Dateien ansehen"
+
+msgid "Browsing data cleared"
+msgstr "Browserdaten gelöscht"

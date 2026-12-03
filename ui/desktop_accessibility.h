@@ -645,7 +645,8 @@ static void accessible_sync(App *a)
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
         mobile_text_fixed(a) ? (a->screen==FILE_EDIT ? "Edit text" : a->screen==FILE_DISCARD ? "Discard edits?" : "Text file") :
         a->screen == FILE_VOLUMES ? "Storage volumes" : a->screen == FILE_BROWSER ? "Files" : a->screen == TERMINAL ? "Terminal" :
-        a->screen == PLAYER ? "Media player" : a->screen == WEB_BROWSER ? (a->web_page == 1 ? "Downloads" : "Web browser") : "Mainline Shell";
+        a->screen == PLAYER ? "Media player" : a->screen == WEB_BROWSER ? (a->web_page == 1 ? "Downloads" :
+            mobile_browser_leaf_fixed(a) && a->web_page == 2 ? "Browser settings" : "Web browser") : "Mainline Shell";
     if (g_strcmp0(atk_object_get_name(accessible_page), tr(page))) {
         accessible_trim(accessible_page, 0);
         atk_object_set_name(accessible_page, tr(page));

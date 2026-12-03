@@ -9240,3 +9240,18 @@ msgstr "Éteindre cet appareil ?"
 
 msgid "Some power actions require an active local session and system permission."
 msgstr "Certaines actions nécessitent une session locale active et une autorisation du système."
+
+msgid "Today"
+msgstr "Aujourd’hui"
+
+msgid "No downloads yet"
+msgstr "Aucun téléchargement"
+
+msgid "Cookies and other site data"
+msgstr "Cookies et autres données des sites"
+
+msgid "View downloaded files"
+msgstr "Voir les fichiers téléchargés"
+
+msgid "Browsing data cleared"
+msgstr "Données de navigation effacées"

@@ -46,7 +46,7 @@ class Site(BaseHTTPRequestHandler):
         if url.path == '/file':
             self.send_response(200)
             self.send_header('Content-type', 'application/octet-stream')
-            self.send_header('Content-Disposition', 'attachment; filename="Fixture.bin"')
+            self.send_header('Content-Disposition', 'attachment; filename="Fixture.txt"')
             self.send_header('Content-Length', str(len(PAYLOAD)))
             self.end_headers()
             self.wfile.write(PAYLOAD)
@@ -61,11 +61,14 @@ class Site(BaseHTTPRequestHandler):
                 f'</style>{body}<script>'
                 'function report() {const note=document.querySelector("input");'
                 'fetch("/metrics?"+new URLSearchParams({page:location.pathname,width:innerWidth,height:innerHeight,'
-                'value:note?note.value:""}));}'
+                'value:note?note.value:"",cookie:document.cookie}));}'
                 'addEventListener("resize", report); addEventListener("input", report);'
                 'addEventListener("pageshow", report); report();</script>')
         self.send_response(200)
         self.send_header('Content-type', 'text/html; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        if self.server.requests.count('/') == 1 and url.path == '/':
+            self.send_header('Set-Cookie', 'ml_fixture=present; Path=/')
         self.end_headers()
         self.wfile.write(html.encode())
 
@@ -90,6 +93,8 @@ def run_browser(stage, result, cpu):
                    DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={work}/absent-system', GTK_USE_PORTAL='0')
         if cpu:
             env['MAINLINE_SHELL_GPU'] = str(work / 'absent-gles')
+        downloads = Path(env['HOME']) / 'Received over Browser'
+        (Path(env['XDG_CONFIG_HOME']) / 'user-dirs.dirs').write_text('XDG_DOWNLOAD_DIR="$HOME/Received over Browser"\n')
         settings = Path(env['XDG_CONFIG_HOME']) / 'mainline-shell'
         settings.mkdir(mode=0o700)
         (settings / 'settings.json').write_text(json.dumps({'theme': 'daylight', 'effects': 2, 'language': 0}))
@@ -157,17 +162,25 @@ def run_browser(stage, result, cpu):
         def find(name, role=None, last=False):
             return wait_for(lambda: (nodes := controls(name, role)) and nodes[-1 if last else 0], name, session)
 
-        def click(x, y):
+        def click(x, y, hold=0):
             rect = output()['rect']
             pointer.send(f'move {x} {y} {rect["width"]} {rect["height"]}')
             pointer.send('press')
+            if hold:
+                time.sleep(hold)
             pointer.send('release')
 
-        def click_control(name, *, last=False, height=None):
-            rect = find(name, last=last).get_extents(Atspi.CoordType.WINDOW)
-            if height:
-                assert rect.height == height and rect.width >= height, rect
-            click(rect.x + rect.width//2, rect.y + rect.height//2)
+        def control_rect(name, last=False):
+            nodes = controls(name)
+            return nodes[-1 if last else 0].get_extents(Atspi.CoordType.WINDOW) if nodes else None
+
+        def click_control(name, *, last=False, height=None, hold=0):
+            def ready():
+                rect = control_rect(name, last)
+                return rect if rect and (height is None or rect.height == height and rect.width >= height) else None
+            target = name if height is None else f'{name} with a {height} lp target'
+            rect = wait_for(ready, target, session)
+            click(rect.x + rect.width//2, rect.y + rect.height//2, hold)
 
         def resize(width, height):
             run('wlr-randr', '--output', output()['name'], '--custom-mode',
@@ -293,11 +306,34 @@ def run_browser(stage, result, cpu):
         click_control('Fixture reference')
         wait_for(lambda: web_frame('14-download-tab', (166, 84, 50)), 'download tab restored', session)
         click(75, 120)
-        downloaded = Path(env['HOME']) / 'Downloads/Fixture.bin'
+        downloaded = downloads / 'Fixture.txt'
         wait_for(lambda: downloaded.exists() and downloaded.read_bytes() == PAYLOAD, 'real WebKit download', session)
         find('Open in Files')  # completed downloads automatically open the established Downloads page
         frame('15-completed-download')
+        click_control('Fixture.txt', height=70)
+        find('Show in Files')
+        frame('15b-download-actions')
+        rotate('90')
+        wait_for(lambda: (node := control_rect('Open it')) and node.width > 220
+                 and node.height == 48 and node.y + node.height <= 390, 'reflowed download actions', session)
+        frame('15c-rotated-download-actions')
+        click_control('Open it', height=48)
+        find('Open as text')
+        frame('15d-opened-downloaded-file')
         click_control('Back')
+        find('Fixture.txt')
+        click_control('Back')
+        find('Open in Files')
+        rotate('0')
+        wait_for(lambda: (node := control_rect('Fixture.txt')) and node.width == 358
+                 and node.height == 70, 'portrait download row restored', session)
+        click_control('Fixture.txt', height=70)
+        click_control('Show in Files', height=48)
+        find('Fixture.txt')
+        click_control('Back')
+        find('Open in Files')
+        assert downloaded.read_bytes() == PAYLOAD
+        click_control('Back', height=48)
         click_control('Browser menu', height=48)
         find('Downloads')
         frame('16-menu')
@@ -319,8 +355,47 @@ def run_browser(stage, result, cpu):
         press(109)  # Page Down reveals actions that overflow the compact menu.
         find('Quit browser')
         frame('18-compact-menu-scroll')
+        click_control('Browser settings', height=48)
+        find('Browser settings', Atspi.Role.FRAME)
+        find('Clear browsing data')
+        frame('19-browser-settings')
+        rotate('270')
+        wait_for(lambda: (node := control_rect('Open downloads')) and node.width > 300
+                 and node.y + node.height <= 320, 'reflowed browser settings', session)
+        frame('20-browser-settings-rotated')
+        click_control('Open downloads')
+        find('Open in Files')
+        click_control('Back', height=48)
+        find('Clear browsing data')
+        wait_for(lambda: (row := probe('/article')) and row.get('cookie') == ['ml_fixture=present'],
+                 'test cookie persisted before clearing', session)
+        click_control('Clear browsing data')
+        wait_for(lambda: 'Browsing data cleared' in (result / 'session.log').read_text(), 'WebKit clear acknowledgement', session)
+        click_control('Back', height=48)
+        wait_for(lambda: web_frame('21-settings-return', (50, 120, 68)), 'retained WebKit tab from settings', session)
+        rotate('0')
+        click_control('Browser menu', height=48)
+        prior = len(server.views)
+        requests = server.requests.count('/article')
+        click_control('Reload', height=48)
+        wait_for(lambda: server.requests.count('/article') > requests
+                 and any(r.get('page') == ['/article'] and not r.get('cookie') for r in server.views[prior:]),
+                 'actual cookie cleared on reloaded article', session)
+        click_control('Browser menu', height=48)
+        click_control('Downloads', height=48)
+        click_control('Open in Files', height=48)
+        click_control('Actions for Fixture.txt', height=48)
+        click_control('Select', height=48)
+        click_control('Trash', height=48)
+        click_control('Hold to move to Trash', hold=2.2)
+        wait_for(lambda: not downloaded.exists(), 'downloaded fixture moved to local trash', session)
+        click_control('Back')
+        find('Open in Files')
+        assert not controls('Fixture.txt'), 'removed download must disappear from the live list'
+        frame('22-download-trash-return')
         print(json.dumps({'portrait_css': portrait, 'landscape_css': landscape, 'requests': server.requests,
-                          'compact_css': compact, 'download_bytes': len(PAYLOAD), 'cpu_requested': cpu}, indent=2))
+                          'compact_css': compact, 'download_bytes': len(PAYLOAD), 'xdg_download_open_trash': True,
+                          'site_cookie_cleared': True, 'cpu_requested': cpu}, indent=2))
 
 
 def main():

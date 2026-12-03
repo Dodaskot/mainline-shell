@@ -9240,3 +9240,18 @@ msgstr "Wyłączyć ten komputer?"
 
 msgid "Some power actions require an active local session and system permission."
 msgstr "Niektóre działania wymagają aktywnej sesji lokalnej i uprawnień systemowych."
+
+msgid "Today"
+msgstr "Dzisiaj"
+
+msgid "No downloads yet"
+msgstr "Nie ma jeszcze pobranych plików"
+
+msgid "Cookies and other site data"
+msgstr "Pliki cookie i inne dane witryn"
+
+msgid "View downloaded files"
+msgstr "Zobacz pobrane pliki"
+
+msgid "Browsing data cleared"
+msgstr "Usunięto dane przeglądania"

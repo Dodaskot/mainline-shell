@@ -4,19 +4,29 @@
 
 enum { MOBILE_BROWSER_RADIUS=16, MOBILE_BROWSER_GAP=8, MOBILE_BROWSER_CARD_HEIGHT=196 };
 
-static bool mobile_browser_fixed(const App *a){
+static bool mobile_browser_reflow(const App *a){
     return desktop_mobile_session&&desktop_mode&&!desktop_window_page&&a->screen==WEB_BROWSER&&
-        !a->web_page&&!a->web_fullscreen&&!a->qs.visible&&!a->locked&&!a->mu.output_sheet&&
+        a->web_page>=0&&a->web_page<=2&&!a->web_fullscreen&&!a->qs.visible&&!a->locked&&!a->mu.output_sheet&&
         !a->bt.pairing_kind&&!pip_shown(a)&&!task_shown(a)&&!w7_on()&&
         desktop_file_output_width>=320&&desktop_file_output_height>=320;
 }
+
+static bool mobile_browser_fixed(const App *a){
+    return mobile_browser_reflow(a)&&!a->web_page;
+}
+
+static bool mobile_browser_leaf_fixed(const App *a){
+    return mobile_browser_reflow(a)&&a->web_page;
+}
+
+static Rect mobile_browser_leaf_viewport(const App *a);
 
 static bool mobile_browser_keyboard(const App *a){
     return a->web_mode&&!a->web_grid&&!a->web_menu;
 }
 
 static bool mobile_browser_scrolls(const App *a){
-    return mobile_browser_fixed(a)&&(a->web_menu||a->web_grid||web_ntp(a));
+    return mobile_browser_leaf_fixed(a)||(mobile_browser_fixed(a)&&(a->web_menu||a->web_grid||web_ntp(a)));
 }
 
 typedef struct {
@@ -53,11 +63,13 @@ static MobileBrowserLayout mobile_browser_layout(const App *a){
 }
 
 static int mobile_browser_status_height(const App *a){
+    if(mobile_browser_leaf_fixed(a))return MOBILE_HOME_STATUS_HEIGHT;
     MobileBrowserLayout layout=mobile_browser_layout(a);
     return layout.header.y>=MOBILE_HOME_STATUS_HEIGHT?MOBILE_HOME_STATUS_HEIGHT:0;
 }
 
 static Rect mobile_browser_scroll_view(const App *a){
+    if(mobile_browser_leaf_fixed(a))return mobile_browser_leaf_viewport(a);
     MobileBrowserLayout box=mobile_browser_layout(a);
     if(!a->web_menu)return box.body;
     return (Rect){box.menu.x+8,box.menu.y+MOBILE_CONTROL_LP+16,box.menu.w-16,
