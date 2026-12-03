@@ -174,16 +174,6 @@ def exercise(out, stage):
                     appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
                     tap(get(appearance_page,"Скло",Atspi.Role.PUSH_BUTTON))
                     glass = get(app,"Скло",Atspi.Role.FRAME)
-                    reflection = get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON)
-                    tilt = get(glass,"Світло стежить за телефоном",Atspi.Role.TOGGLE_BUTTON)
-                    assert not tilt.get_state_set().contains(Atspi.StateType.SENSITIVE)
-                    def has_reflection():
-                        current = get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON)
-                        return current.get_state_set().contains(Atspi.StateType.CHECKED)
-                    assert has_reflection() and reflection.do_action(0)
-                    wait_for(lambda: not has_reflection(), "reflection disabled", shell)
-                    assert get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON).do_action(0)
-                    wait_for(has_reflection, "reflection restored", shell)
                     def options():
                         return [get(glass,name,Atspi.Role.RADIO_BUTTON) for name in modes]
                     def selected():
@@ -201,15 +191,60 @@ def exercise(out, stage):
                             tap(options()[index])
                         wait_for(lambda: selection(index) and json.loads(prefs.read_text())["effects"]==index,"selected + saved "+modes[index],shell)
                         capture(("off","balanced","maximum")[index])
+                    settings_slider = None
+                    if stage:
+                        assert all(rect[3] == 48 for rect in targets), targets
+                        assert bounds(get(glass,"Назад",Atspi.Role.PUSH_BUTTON))[2:] == [48,48]
+                        direction = get(glass,"Напрямок світла",Atspi.Role.SLIDER)
+                        sx, sy, sw, sh = bounds(direction)
+                        settings_slider = [sx,sy,sw,sh]
+                        assert sh == 48 and direction.get_minimum_value() == 0 and direction.get_maximum_value() == 359
+                        if width > height:
+                            assert targets[-1][0]+targets[-1][2]<=sx, (targets,settings_slider)
+                        assert direction.set_current_value(30)
+                        wait_for(lambda: direction.get_current_value()==30 and json.loads(prefs.read_text())["glass_light"]==30,
+                                 "AT-SPI light direction saved",shell)
+                        pointer.send(f"move {sx+sw//3} {sy+sh//2} {width} {height}")
+                        pointer.send("press")
+                        pointer.send(f"move {sx+2*sw//3} {sy+sh//2} {width} {height}")
+                        pointer.send("release")
+                        wait_for(lambda: 230 <= direction.get_current_value() <= 250, "light slider drag", shell)
+                        direction_value = direction.get_current_value()
+                        pointer.send(f"move {sx+sw//2} {sy+sh//2} {width} {height}")
+                        pointer.send("press")
+                        pointer.send(f"move {sx+sw//2} {sy+sh//2-80} {width} {height}")
+                        pointer.send("release")
+                        wait_for(lambda: json.loads(prefs.read_text())["glass_light"]==direction_value,
+                                 "vertical swipe preserves value",shell)
+                        pointer.send(f"move {sx+sw//2} {height//2} {width} {height}")
+                        pointer.send("scroll 300")
+
+                    reflection = get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON)
+                    tilt = get(glass,"Світло стежить за телефоном",Atspi.Role.TOGGLE_BUTTON)
+                    assert not tilt.get_state_set().contains(Atspi.StateType.SENSITIVE)
+                    def has_reflection():
+                        current = get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON)
+                        return current.get_state_set().contains(Atspi.StateType.CHECKED)
+                    assert has_reflection() and reflection.do_action(0)
+                    wait_for(lambda: not has_reflection(), "reflection disabled", shell)
+                    assert get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON).do_action(0)
+                    wait_for(has_reflection, "reflection restored", shell)
                     gpu_toggle=get(glass,"Скло на GPU",Atspi.Role.TOGGLE_BUTTON)
                     assert gpu_toggle.get_state_set().contains(Atspi.StateType.CHECKABLE)
                     gpu=bounds(gpu_toggle)
-                    if width>height:
+                    if stage:
+                        assert gpu[3] == 60
+                        reset = get(glass,"Скинути світло і скло",Atspi.Role.PUSH_BUTTON)
+                        assert bounds(reset)[3] == 48 and reset.do_action(0)
+                        wait_for(lambda: json.loads(prefs.read_text())["glass_light"]==315,"reset saved",shell)
+                        capture("overflow-actions")
+                    elif width>height:
                         assert targets[-1][0]+targets[-1][2]<=gpu[0], (targets,gpu)
                     receipt[label]={"size":[width,height],"screen":screen_box,"appearance":appearance_box,
                                     "title_ink_xyxy":title,"search_box":search_box,
                                     "accessible_theme_selection_and_undo":True,"accessible_panel_volume":"Гучність",
-                                    "effect_radio_controls":targets,"gpu":gpu,"initial_effect":initial,"saved":2}
+                                    "effect_radio_controls":targets,"gpu":gpu,"light_slider_bounds":settings_slider,
+                                    "initial_effect":initial,"saved":2}
                 wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",compositor)
     (out/"result.json").write_text(json.dumps(receipt,indent=2)+"\n")
     print("PASS Ukrainian Panel, Settings and Glass, theme selection and undo, pointer, and both orientations")

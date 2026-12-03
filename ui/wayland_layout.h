@@ -283,7 +283,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
         return layout_settings_window(a,width,height);
     if(desktop_home_fixed(a))return layout_home_window(width,height);
     if(desktop_browser_fixed(a))return layout_browser_window(a,width,height);
-    if(mobile_display_fixed(a))return layout_mobile_display(a,width,height);
+    if(mobile_display_fixed(a)||mobile_glass_fixed(a))return layout_mobile_display(a,width,height);
     if(desktop_panel_landscape(a,width,height))
         return layout_mobile_panel(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */

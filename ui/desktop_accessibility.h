@@ -328,7 +328,15 @@ static void action_interface(AtkActionIface *iface)
     iface->get_localized_name = accessible_action_name;
 }
 
-static int slider_minimum(const MainlineSlider *node) { return node->action == A_QS_BRIGHTNESS ? 1 : 0; }
+static int slider_minimum(const MainlineSlider *node)
+{
+    if (mobile_glass_slider(node->action)) return glass_ranges[node->action - D_GLASS_SLIDER].low;
+    return node->action == A_QS_BRIGHTNESS ? 1 : 0;
+}
+static int slider_maximum(const MainlineSlider *node)
+{
+    return mobile_glass_slider(node->action) ? glass_ranges[node->action - D_GLASS_SLIDER].high : 100;
+}
 static void slider_number(GValue *value, gdouble number)
 {
     g_value_init(value, G_TYPE_DOUBLE);
@@ -336,14 +344,20 @@ static void slider_number(GValue *value, gdouble number)
 }
 static void slider_current(AtkValue *object, GValue *value) { slider_number(value, ((MainlineSlider *)object)->value); }
 static void slider_min(AtkValue *object, GValue *value) { slider_number(value, slider_minimum((MainlineSlider *)object)); }
-static void slider_max(AtkValue *object, GValue *value) { (void)object; slider_number(value, 100); }
-static void slider_step(AtkValue *object, GValue *value) { (void)object; slider_number(value, 5); }
-static gdouble slider_increment(AtkValue *object) { (void)object; return 5; }
+static void slider_max(AtkValue *object, GValue *value) { slider_number(value, slider_maximum((MainlineSlider *)object)); }
+static gdouble slider_increment(AtkValue *object)
+{
+    int action = ((MainlineSlider *)object)->action;
+    return mobile_glass_slider(action) ? glass_ranges[action - D_GLASS_SLIDER].step : 5;
+}
+static void slider_step(AtkValue *object, GValue *value) { slider_number(value, slider_increment(object)); }
 
 static gboolean slider_request(MainlineSlider *node, gdouble next)
 {
-    return isfinite(next) && accessible_current(node) && accessible_app->buttons[node->index].enabled &&
-        desktop_panel_adjust(accessible_app, node->action, (int)lround(CLAMP(next, slider_minimum(node), 100)));
+    if (!isfinite(next) || !accessible_current(node) || !accessible_app->buttons[node->index].enabled) return FALSE;
+    int level = (int)lround(CLAMP(next, slider_minimum(node), slider_maximum(node)));
+    if (mobile_glass_slider(node->action)) return mobile_glass_set(accessible_app, node->action - D_GLASS_SLIDER, level);
+    return desktop_panel_adjust(accessible_app, node->action, level);
 }
 
 static gboolean slider_legacy_set(AtkValue *object, const GValue *value)
@@ -357,12 +371,13 @@ static void slider_read(AtkValue *object, gdouble *out, gchar **text)
 {
     MainlineSlider *node = (MainlineSlider *)object;
     *out = node->value;
-    if (text) *text = node->enabled ? g_strdup_printf("%d%%", node->value) : g_strdup(tr("Unavailable"));
+    bool angle = mobile_glass_slider(node->action) && node->action < D_GLASS_SLIDER + GLASS_POWER;
+    if (text) *text = node->enabled ? g_strdup_printf(angle ? "%d°" : "%d%%", node->value) : g_strdup(tr("Unavailable"));
 }
 
 static AtkRange *slider_range(AtkValue *object)
 {
-    return atk_range_new(slider_minimum((MainlineSlider *)object), 100, NULL);
+    return atk_range_new(slider_minimum((MainlineSlider *)object), slider_maximum((MainlineSlider *)object), NULL);
 }
 
 static void value_interface(AtkValueIface *iface)
@@ -572,7 +587,8 @@ static void accessible_sync(App *a)
         bool effect = button->action >= A_EFFECTS && button->action < A_EFFECTS + FX_COUNT;
         bool glass_style = button->action >= A_GLASS_STYLE && button->action < A_GLASS_STYLE + GLASS_STYLE_COUNT;
         const Theme *theme = accessible_theme(a, button->action);
-        bool slider = button->action == A_QS_BRIGHTNESS || button->action == A_QS_VOLUME;
+        bool glass_slider = mobile_glass_slider(button->action);
+        bool slider = glass_slider || button->action == A_QS_BRIGHTNESS || button->action == A_QS_VOLUME;
         int toggle = accessible_toggle(a, button->action);
         size_t capacity;
         const char *query=accessible_query(a,button->action,&capacity);
@@ -599,7 +615,8 @@ static void accessible_sync(App *a)
         seen++;
         node->index = i;
         if (slider) {
-            int level = CLAMP(desktop_panel_level(a, button->action), slider_minimum(node), 100);
+            int current = glass_slider ? glass_setting(button->action - D_GLASS_SLIDER) : desktop_panel_level(a, button->action);
+            int level = CLAMP(current, slider_minimum(node), slider_maximum(node));
             if (node->value != level) {
                 node->value = level;
                 g_signal_emit_by_name(node, "value-changed", (gdouble)level, NULL);

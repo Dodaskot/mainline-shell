@@ -720,6 +720,7 @@ enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SOR
        D_FILE_PREVIEW=53516,D_FILE_PREVIEW_OPEN,D_FILE_VIEW,D_FILE_HISTORY_BACK,D_FILE_SORT_ITEM=53520,D_FILE_CONTEXT=53600,
        D_FILE_PREVIEW_ROW=54000 };
 enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_WALLPAPER_RESET, D_SETTINGS_GROUP=53710 };
+enum { D_GLASS_SLIDER=53730 };
 static bool desktop_can_rotate(void);
 static bool desktop_rotation_enabled(void);
 static void desktop_rotation_switch(App*a);
@@ -762,6 +763,10 @@ static bool desktop_theme_fixed(const App *a);
 static bool desktop_glass_fixed(const App *a);
 static Rect desktop_glass_viewport(const App *a);
 static void render_desktop_glass_settings(App *a);
+static bool mobile_glass_fixed(const App *a);
+static Rect mobile_glass_viewport(const App *a);
+static void render_mobile_glass_settings(App *a);
+static bool mobile_glass_slider_pointer(App *a,bool down,int x,int y);
 static Rect desktop_theme_viewport(const App *a);
 static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
@@ -1002,6 +1007,7 @@ static int page_height(const App*a){
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
+    if(mobile_glass_fixed(a))return mobile_glass_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
 #endif
     int h=page_height_base(a),room=shell_bottom(a)-page_top(a);return a->screen!=WEB_BROWSER&&room<h?room:h;
@@ -1011,6 +1017,7 @@ static Rect page_viewport(const App*a){
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
+    if(mobile_glass_fixed(a))return mobile_glass_viewport(a);
     if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport();
 #endif
@@ -1018,7 +1025,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_display_fixed(a))return true;
+    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_glass_fixed(a)||mobile_display_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
@@ -5890,6 +5897,7 @@ static void animation_glyph(App*a,Rect box,int kind,bool chosen){
 static void render_glass_settings(App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_glass_fixed(a)){render_desktop_glass_settings(a);return;}
+    if(mobile_glass_fixed(a)){render_mobile_glass_settings(a);return;}
 #endif
     int y=232,row_step=136;bool lit=ui_effects==FX_MAX||gg_readable();
 #ifdef MAINLINE_SHELL
@@ -11607,6 +11615,9 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     if(nav_gesture(a,down,x,y,now))return;
     if(recents_pointer(a,down,x,y))return;
     if(web_pointer(a,down,x,y))return;
+#ifdef MAINLINE_SHELL
+    if(mobile_glass_slider_pointer(a,down,x,y))return;
+#endif
     if(down&&!a->pointer_down){
         enum ScrollSurface moving=a->kinetic.active?a->motion_surface:SCROLL_NONE;stop_inertia(a,"touch");
         a->pointer_down=true;a->scroll_moved=a->scroll_dragging=false;a->scroll_surface=scroll_candidate(a,x,y);a->scroll_touch=a->scroll_surface!=SCROLL_NONE;

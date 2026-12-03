@@ -129,7 +129,7 @@ static void desktop_settings_step_focus(App *a,int step){
     if(n==count)n=step>0?0:count-1;
     else n=step>0?(n+1)%count:(n+count-1)%count;
     SettingsFocusable focus=desktop_settings.focus_order[n];
-    bool page=desktop_theme_fixed(a)||desktop_glass_fixed(a);
+    bool page=desktop_theme_fixed(a)||desktop_glass_fixed(a)||mobile_glass_fixed(a);
     int64_t scroll=page?a->page_scroll:a->tools_scroll;
     if(focus.top>=0){
         int height=page?page_viewport(a).h:tools_viewport(a).h;

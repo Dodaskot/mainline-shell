@@ -873,6 +873,7 @@ static void desktop_home_draw_fixed(App *a){
 
 #include "mobile_home.h"
 #include "mobile_settings.h"
+#include "mobile_glass_settings.h"
 static void desktop_show(App*a,int view){
     desktop_file_hide(a);
     desktop_state.search_keyboard=false;
@@ -1178,7 +1179,7 @@ static bool desktop_action(App*a,int id){
         if(desktop_motion_present()){a->glass_motion=!a->glass_motion;a->dirty=true;}
         return true;
     }
-    if(id==A_GLASS_RESET){for(int k=0;k<GLASS_SETTING_COUNT;k++)glass_setting_set(k,glass_ranges[k].initial);glass_style_set(GLASS_REAL);glass_mirror_wanted=true;a->glass_motion=true;a->dirty=true;return true;}
+    if(id==A_GLASS_RESET)return false;
     if(id>=A_FS_ENTRY&&id<A_FS_ENTRY+a->file_count){
         if(a->fs_select)return false;
         FileEntry*e=&a->files[id-A_FS_ENTRY];
