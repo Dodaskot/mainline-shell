@@ -21,7 +21,7 @@ def focused_client(state_file):
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    from gi.repository import Gdk, GLib, Gtk
+    from gi.repository import Gdk, GLib, Gtk, Pango
 
     app = Gtk.Application(application_id="org.mainline.OcclusionFixture")
 
@@ -37,9 +37,11 @@ def focused_client(state_file):
         content.pack_end(entry, False, False, 0)
         window.add(content)
 
+        Gtk.Settings.get_default().set_property("gtk-cursor-blink", False)
         css = Gtk.CssProvider()
         css.load_from_data(b"#fixture { background: #102437; } #fixture label { color:#d5e0ef; } "
-                           b"#fixture-bottom-entry { background:#ff5944; color:#102437; min-height:36px; }")
+                           b"#fixture-bottom-entry { background:#ff5944; color:#102437; min-height:36px; "
+                           b"caret-color:#29ff57; }")
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
@@ -47,16 +49,26 @@ def focused_client(state_file):
             position = entry.translate_coordinates(window, 0, 0)
             if position is None:
                 return False
+            offset_x, offset_y = entry.get_layout_offsets()
+            byte_index = len(entry.get_text()[:entry.get_position()].encode("utf-8"))
+            cursor, _ = entry.get_layout().get_cursor_pos(byte_index)
             payload = {"size": list(window.get_size()), "entry": [*position, entry.get_allocated_width(),
                        entry.get_allocated_height()], "focused": entry.is_focus(),
-                       "selection": list(entry.get_selection_bounds()), "text": entry.get_text()}
+                       "has_keyboard_focus": entry.has_focus(), "window_active": window.is_active(),
+                       "selection": list(entry.get_selection_bounds()), "text": entry.get_text(),
+                       "caret": [position[0] + offset_x + cursor.x // Pango.SCALE,
+                                 position[1] + offset_y + cursor.y // Pango.SCALE,
+                                 max(1, cursor.height // Pango.SCALE)]}
             temporary = state_file.with_suffix(".tmp")
             temporary.write_text(json.dumps(payload))
             temporary.replace(state_file)
             return False
 
         window.connect("size-allocate", lambda *_: GLib.idle_add(publish))
+        window.connect("notify::is-active", lambda *_: GLib.idle_add(publish))
         entry.connect("changed", lambda *_: GLib.idle_add(publish))
+        entry.connect("notify::cursor-position", lambda *_: GLib.idle_add(publish))
+        entry.connect("notify::has-focus", lambda *_: GLib.idle_add(publish))
         window.show_all()
         entry.grab_focus()
         entry.select_region(0, 6)
@@ -114,31 +126,66 @@ def exercise(stage, control, result):
                                                env, result / "client.log"))
         wait_for(client, "focused client's first allocation", session)
         window = wait_for(lambda: next(iter(state()["windows"]), None), "native GTK client", session)
+        assert window["maximized"] and not window["fullscreen"], window
         subprocess.run([control, "window", str(window["id"]), "fullscreen"], env=env, check=True, timeout=3)
         wait_for(lambda: state()["windows"][0]["fullscreen"], "fullscreen state", session)
 
-        def capture(name, *, selection=True):
+        def capture(name, *, selection=True, fullscreen=True, require_caret=False):
             path = result / (name + ".png")
-            subprocess.run(["grim", path], env=env, check=True, timeout=3)
-            current = state()["windows"][0]
-            current_client = client()
-            scale = output()["scale"]
-            with Image.open(path) as frame:
-                pixels = sum(red > 220 and green < 120 and blue < 115
-                             for red, green, blue in frame.convert("RGB").get_flattened_data())
-                assert pixels > frame.width * current_client["entry"][3] * scale * .60, (name, pixels)
-            assert current["fullscreen"] and current["id"] == window["id"], (name, current)
+
+            def visible_entry():
+                current = state()["windows"][0]
+                current_client = client()
+                head = output()
+                scale = head["scale"]
+                rect, bounds = current["rect"], head["rect"]
+                if current_client["size"] != [rect["width"], rect["height"]]:
+                    return None  # The latest Wayland configure is still in flight.
+                x, y, width, height = current_client["entry"]
+                cursor_x, cursor_y, cursor_height = current_client["caret"]
+                assert x <= cursor_x < x + width and y <= cursor_y < cursor_y + cursor_height <= y + height
+                left, top = rect["x"] - bounds["x"], rect["y"] - bounds["y"]
+                assert 0 <= left + x < left + x + width <= bounds["width"]
+                assert 0 <= top + y < top + y + height <= bounds["height"]
+                subprocess.run(["grim", path], env=env, check=True, timeout=3)
+                with Image.open(path) as image:
+                    if image.size != (round(bounds["width"] * scale), round(bounds["height"] * scale)):
+                        return None
+                    frame = image.convert("RGB")
+                    field = frame.crop(tuple(round(v * scale) for v in
+                                             (left + x, top + y, left + x + width, top + y + height)))
+                    caret = frame.crop(tuple(round(v * scale) for v in
+                                             (left + max(x, cursor_x - 2), top + cursor_y,
+                                              left + min(x + width, cursor_x + 3), top + cursor_y + cursor_height)))
+                    pixels = sum(r > 220 and g < 120 and b < 115 for r, g, b in field.get_flattened_data())
+                    cursor_pixels = sum(r < 95 and g > 200 and b < 135 for r, g, b in caret.get_flattened_data())
+                    if pixels < field.width * field.height * .60:
+                        return None
+                    if require_caret and (not current_client["has_keyboard_focus"] or cursor_pixels < cursor_height):
+                        return None
+                return current, current_client, head, pixels, cursor_pixels
+
+            target = f"{name} field and caret" if require_caret else f"{name} field"
+            current, current_client, head, pixels, cursor_pixels = wait_for(visible_entry, target, session)
+            assert current["fullscreen"] == fullscreen and current["id"] == window["id"], (name, current)
             assert current_client["focused"], (name, current_client)
             if selection:
                 assert current_client["text"] == "Retain this selection", current_client
                 assert current_client["selection"] == [0, 6], current_client
-            return {"output": output(), "window": current, "client": current_client, "field_pixels": pixels}
+            reserved_bottom = head["rect"]["height"] - (current["rect"]["y"] - head["rect"]["y"] + current["rect"]["height"])
+            return {"output": head, "window": current, "client": current_client, "field_pixels": pixels,
+                    "caret_pixels": cursor_pixels, "bottom_reserved_lp": reserved_bottom}
 
         before = capture("portrait-before-osk")
         keyboard_or_logout(b"keyboard-toggle")
         wait_for(lambda: client()["size"][1] < before["client"]["size"][1],
                  "fullscreen reserves keyboard", session)
         portrait = capture("portrait-with-osk")
+        assert portrait["bottom_reserved_lp"] > before["bottom_reserved_lp"]
+        configure("--transform", head["name"], "270")
+        wait_for(lambda: output()["transform"] == "270", "reverse portrait with keyboard", session)
+        reverse = capture("portrait-270-with-osk")
+        assert reverse["bottom_reserved_lp"] > before["bottom_reserved_lp"]
         configure("--transform", head["name"], "0")
         head = wait_for(lambda: output() if output()["transform"] == "normal" else None,
                         "landscape with visible keyboard", session)
@@ -161,15 +208,25 @@ def exercise(stage, control, result):
         pointer.send("press")
         pointer.send("release")
         wait_for(lambda: client()["text"] == "  this selection", "Space replaces the selected text", session)
+        typed = capture("landscape-typed-with-osk", selection=False, require_caret=True)
+        assert typed["client"]["selection"] == [], typed
         keyboard_or_logout(b"keyboard-toggle")
         wait_for(lambda: client()["size"][1] > landscape["client"]["size"][1], "resized after IME hide", session)
+        # The headless seat can have no keyboard after the OSK disconnects. Check
+        # the field and the stored GTK focus target here even without a painted caret.
         restored = capture("landscape-after-osk", selection=False)
         assert restored["client"]["text"] == "  this selection"
+        assert restored["bottom_reserved_lp"] < typed["bottom_reserved_lp"]
+        subprocess.run([control, "window", str(window["id"]), "fullscreen"], env=env, check=True, timeout=3)
+        wait_for(lambda: not state()["windows"][0]["fullscreen"], "fullscreen exits to mobile maximization", session)
+        maximized = capture("landscape-restored-maximized", selection=False, fullscreen=False)
+        assert maximized["window"]["maximized"] and maximized["client"]["text"] == "  this selection"
         assert fixture.poll() is None
         keyboard_or_logout(b"logout")
         assert session.wait(timeout=12) == 0
-        return {"portrait": before, "portrait_osk": portrait, "landscape_osk": landscape,
-                "scaled_osk": scaled, "landscape_restored": restored, "keyboard_delivered": "Space"}
+        return {"portrait": before, "portrait_osk": portrait, "portrait_270_osk": reverse, "landscape_osk": landscape,
+                "scaled_osk": scaled, "landscape_typed_osk": typed, "landscape_restored": restored,
+                "restored_maximized": maximized, "keyboard_delivered": "Space"}
 
 
 if __name__ == "__main__":
