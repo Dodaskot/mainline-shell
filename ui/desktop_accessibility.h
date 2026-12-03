@@ -655,6 +655,7 @@ static void accessible_sync(App *a)
         a->screen == DISPLAY_SETTINGS ? "Display settings" : a->screen == SYSTEM ? "System information" : a->screen == POWER_CONFIRM ? "Power action" :
         a->screen == POWER || a->screen == POWER_MENU ? "Power" :
         a->screen == TOOLS ? (desktop_settings.group>=0&&!desktop_settings.query[0]?settings_groups[desktop_settings.group].label:"Settings") :
+        a->screen == LANGUAGE ? "Language" :
         a->screen == GLASS_SETTINGS ? "Glass" : a->screen == THEME ? "Theme" : a->screen == ANIMATIONS ? "Animations" :
         a->screen == THEME_EDITOR ? te_label("Theme editor","Редактор теми","Themeneditor") :
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
@@ -756,6 +757,7 @@ static void accessible_sync(App *a)
         bool effect = button->action >= A_EFFECTS && button->action < A_EFFECTS + FX_COUNT;
         bool glass_style = button->action >= A_GLASS_STYLE && button->action < A_GLASS_STYLE + GLASS_STYLE_COUNT;
         bool animation = button->action >= A_ANIMATION_ITEM && button->action < A_ANIMATION_ITEM + ANIMATION_COUNT;
+        bool language = button->action >= A_LANGUAGE_ITEM && button->action < A_LANGUAGE_ITEM + LANGUAGE_COUNT;
         const Theme *theme = accessible_theme(a, button->action);
         bool glass_slider = mobile_glass_slider(button->action);
         bool theme_slider = mobile_theme_slider_action(button->action);
@@ -773,7 +775,7 @@ static void accessible_sync(App *a)
             g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
             accessible_trim(accessible_page, seen);
             AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER :
-                (effect || theme || glass_style || animation) ? ATK_ROLE_RADIO_BUTTON :
+                (effect || theme || glass_style || animation || language) ? ATK_ROLE_RADIO_BUTTON :
                 toggle >= 0 ? ATK_ROLE_TOGGLE_BUTTON : ATK_ROLE_PUSH_BUTTON;
             GType type = entry ? mainline_entry_get_type() : slider ? mainline_slider_get_type() : mainline_button_get_type();
             node = (MainlineAccessible *)accessible_object(type, role, label);
@@ -809,6 +811,7 @@ static void accessible_sync(App *a)
         bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) || (theme && desktop_theme_selected(a,theme)) ||
             (glass_style && button->action == A_GLASS_STYLE + (int)glass_light.style) ||
             (animation && button->action == A_ANIMATION_ITEM + (int)a->animation) ||
+            (language && button->action == A_LANGUAGE_ITEM + (int)ui_language) ||
             (toggle > 0 && button->enabled);
         if (node->checked != checked) {
             node->checked = checked;

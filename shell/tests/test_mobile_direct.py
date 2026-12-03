@@ -155,7 +155,7 @@ def initial_mobile_output(compositor, control, env, result):
         return head
 
 
-def exercise_home_apps(session, click, screenshot, rotate, resize=None):
+def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     from gi.repository import Atspi, GLib
 
     def named(parent, name, role=None):
@@ -238,6 +238,7 @@ def exercise_home_apps(session, click, screenshot, rotate, resize=None):
     tap(apps, "Home")
     frame("Home")
     matrix = {}
+    language_matrix = {}
     if resize:
         for width, height, columns, card_width, card_height in (
                 (320, 800, 1, 192, 128), (360, 800, 2, 158, 105),
@@ -268,11 +269,76 @@ def exercise_home_apps(session, click, screenshot, rotate, resize=None):
             screenshot(f"apps-logical-{width}x{height}")
             tap(apps, "Home")
             matrix[f"{width}x{height}"] = bounds
+
+        def language_route(settings, group, title):
+            tap(frame("Home"), settings)
+            tap(frame(settings), group)
+            tap(frame(group), title)
+            return frame(title)
+
+        languages = ("English", "Українська", "Deutsch", "Español", "Français", "Polski")
+
+        def choices(title, columns, width):
+            page = frame(title)
+
+            def reflowed():
+                nodes = [named(page, name, Atspi.Role.RADIO_BUTTON) for name in languages]
+                if not all(nodes):
+                    return None
+                bounds = [box(node) for node in nodes]
+                if any(rect[2:] != (width, 60) for rect in bounds):
+                    return None
+                return bounds if len({rect[0] for rect in bounds}) == columns else None
+
+            bounds = wait_for(reflowed, f"six 60 lp language choices in {columns} columns", session)
+            assert named(page, "Apps") is None and named(page, "Panel") is None
+            return bounds
+
+        resize(360, 800)
+        language_route("Settings", "Input and navigation", "Language")
+        time.sleep(.4)  # Capture the settled page after the Settings transition.
+        for width, height in ((360, 800), (540, 1204)):
+            resize(width, height)
+            bounds = choices("Language", 1, width - 32)
+            screenshot(f"language-{width}x{height}")
+            language_matrix[f"{width}x{height}"] = bounds
+        resize(360, 640)
+        for transform in ("90", "270"):
+            rotate(transform)
+            bounds = choices("Language", 2, (640 - 32 - 12) // 2)
+            assert bounds[0][1] == bounds[1][1] < bounds[2][1], bounds
+            screenshot(f"language-rotation-{transform}")
+            language_matrix[transform] = bounds
+        resize(360, 420)
+        language = frame("Language")
+        def compact_language_ready():
+            english = named(language, "English")
+            return english and box(english)[2] == 328 and named(language, "Polski") is None
+
+        wait_for(compact_language_ready, "short Language viewport with overflow", session)
+        scroll(100, 274, 120)
+        def polish_bounds():
+            node = named(language, "Polski", Atspi.Role.RADIO_BUTTON)
+            return box(node) if node and box(node)[3] == 60 else None
+
+        language_matrix["compact_scrolled"] = wait_for(polish_bounds, "scroll to Polski", session)
+        screenshot("language-compact-scrolled")
+        resize(360, 800)
+        choices("Language", 1, 328)
+        assert element(frame("Language"), "English").get_state_set().contains(Atspi.StateType.CHECKED)
+        tap(frame("Language"), "Deutsch", Atspi.Role.RADIO_BUTTON)
+        tap(frame("Eingabe und Navigation"), "Sprache")
+        choices("Sprache", 1, 328)
+        assert element(frame("Sprache"), "Deutsch").get_state_set().contains(Atspi.StateType.CHECKED)
+        time.sleep(.4)
+        screenshot("language-german-selected")
+        tap(frame("Sprache"), "English", Atspi.Role.RADIO_BUTTON)
+        tap(frame("Input and navigation"), "Home")
         resize(640, 360)
         rotate("90")
     return {"favorites": favorites, "apps": apps_before, "settings": settings, "search": portrait_search,
             "landscape_search": landscape_search, "landscape_enter": ime_action, "query_survived_rotation": True,
-            "continued_input_after_rotate": True, "viewport_matrix": matrix}
+            "continued_input_after_rotate": True, "viewport_matrix": matrix, "language_matrix": language_matrix}
 
 
 def panel_fixture(work, env, result, stack):
@@ -436,7 +502,8 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                      f"Home and Apps viewport {next_width}x{next_height}", session)
             width, height = next_width, next_height
 
-        home_apps = exercise_home_apps(session, click, screenshot, rotate_home, resize_home if home_apps_matrix else None)
+        home_apps = exercise_home_apps(session, click, screenshot, rotate_home, scroll,
+                                       resize_home if home_apps_matrix else None)
 
         typed = work / "typed"
         reader = ("import os,sys,tty; print(sys.argv[2], flush=True); "

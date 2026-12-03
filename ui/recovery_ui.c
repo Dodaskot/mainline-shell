@@ -783,6 +783,7 @@ static Rect mobile_settings_leaf_viewport(const App *a);
 static void render_mobile_glass_settings(App *a);
 static bool mobile_glass_slider_pointer(App *a,bool down,int x,int y);
 static void render_mobile_animations(App *a);
+static void render_mobile_language(App *a);
 static Rect desktop_theme_viewport(const App *a);
 static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
@@ -6159,12 +6160,15 @@ static void render_terminal_theme(App*a){
     a->page_content=y+a->page_scroll-230+16;a->clip_active=false;scroll_indicator(a,(Rect){698,230,5,1254},a->page_scroll,a->page_content,ORANGE);
 }
 static void render_language(App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_settings_leaf_fixed(a)){render_mobile_language(a);return;}
+#endif
     heading(a,"Language",NULL,true);
     for(unsigned int n=0;n<LANGUAGE_COUNT;n++){
         glass_inlay=glass_theme_profile()!=0;
         Rect r={28,214+(int)n*112,664,100};int action=A_LANGUAGE_ITEM+(int)n;bool selected=n==ui_language;surface(a,r,24,chosen_fill(selected,PANEL),action);
         glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});
-        raw_text(true);text(a,56,r.y+30,1,on_chosen(selected,TEXT),language_names[n]);raw_text(false);ui_radio(a,644,r.y+50,selected);register_button(a,r,action,ui_free(a),0);
+        raw_text(true);text(a,56,r.y+30,1,on_chosen(selected,TEXT),language_names[n]);raw_text(false);ui_radio(a,644,r.y+50,selected);register_labeled_button(a,r,action,ui_free(a),0,language_names[n]);
     }
 }
 

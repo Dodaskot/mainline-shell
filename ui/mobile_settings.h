@@ -24,14 +24,15 @@ static int mobile_settings_header_end(void){
 }
 
 static bool mobile_settings_leaf_fixed(const App *a){
-    return desktop_mobile_session&&(a->screen==GLASS_SETTINGS||a->screen==ANIMATIONS)&&!a->locked&&!a->qs.visible&&
+    return desktop_mobile_session&&(a->screen==GLASS_SETTINGS||a->screen==ANIMATIONS||a->screen==LANGUAGE)&&!a->locked&&!a->qs.visible&&
         !a->mu.output_sheet&&!a->bt.pairing_kind&&!pip_shown(a)&&!task_shown(a)&&!w7_on()&&
         desktop_file_output_width>=320&&desktop_file_output_height>=320;
 }
 
 static Rect mobile_settings_leaf_viewport(const App *a){
     const int pad=MOBILE_PAGE_MARGIN_LP,top=mobile_settings_header_end();
-    return (Rect){pad,top,mobile_home_width()-2*pad,MAX(0,mobile_display_bottom(a)-top-pad)};
+    int bottom_gap=a->screen==LANGUAGE?8:pad;
+    return (Rect){pad,top,mobile_home_width()-2*pad,MAX(0,mobile_display_bottom(a)-top-bottom_gap)};
 }
 
 static bool mobile_settings_side_keyboard(void){
@@ -81,11 +82,47 @@ static void mobile_settings_caption(App *a,const char *label){
     Rect title={pad,MOBILE_HOME_STATUS_HEIGHT,mobile_home_width()-2*pad,MOBILE_SETTINGS_CAPTION_LP};
     desktop_settings_tile(a,title,0,20,3);
     Rect back={title.x+4,title.y+4,touch,touch};
-    desktop_settings_tile(a,back,A_BACK,14,-1);
+    /* A button set into the caption glass shares its backdrop. */
+    veil(a,back,16,PANEL,fx_light()?164u:96u);
+    glass_edge(a,back,16,1,0,0xffffffu,fx_light()?190u:90u,44u);
+    if(pressed(a,A_BACK)||(a->mouse_shown&&inside(back,a->mouse_x,a->mouse_y)))
+        veil(a,back,16,ORANGE,pressed(a,A_BACK)?58u:24u);
     icon(a,ICON_BACK,back.x+12,back.y+12,MOBILE_ICON_LP,ORANGE);
     desktop_settings_control(a,back,A_BACK,true,"Back",-1);
     mobile_home_label(a,(Rect){title.x+64,title.y,title.w-112,title.h},DESKTOP_FONT_TITLE,1,TEXT,tr(label),false);
     icon(a,ICON_TUNE,title.x+title.w-38,title.y+16,MOBILE_ICON_LP,ORANGE);
+}
+
+static void render_mobile_language(App *a){
+    const int height=60,gap=MOBILE_GRID_GAP_LP;
+    const int palette[]={0,2,1,3,4,5};
+    desktop_settings.focus_count=0;
+    mobile_settings_caption(a,"Language");
+    Rect view=mobile_settings_leaf_viewport(a);
+    int columns=mobile_home_width()>=MOBILE_SETTINGS_COLUMNS_LP?2:1;
+    int width=(view.w-(columns-1)*gap)/columns;
+    int rows=(LANGUAGE_COUNT+columns-1)/columns;
+    a->page_content=rows*(height+gap)-gap+8;
+    a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
+    a->clip=view;
+    a->clip_active=true;
+    for(unsigned n=0;n<LANGUAGE_COUNT;n++){
+        int offset=4+((int)n/columns)*(height+gap);
+        Rect row={view.x+((int)n%columns)*(width+gap),view.y+offset-(int)a->page_scroll,width,height};
+        int action=A_LANGUAGE_ITEM+(int)n;
+        bool enabled=ui_free(a);
+        if(row.y+height>view.y&&row.y<view.y+view.h){
+            desktop_settings_tile(a,row,action,18,palette[n]);
+            mobile_home_label(a,(Rect){row.x+20,row.y,row.w-66,height},MOBILE_FONT_BODY,1,
+                              enabled?TEXT:MUTED,language_names[n],false);
+            if(n==ui_language)icon(a,ICON_CHECK,row.x+row.w-40,row.y+18,MOBILE_ICON_LP,ORANGE);
+        }
+        raw_text(true);
+        desktop_settings_control(a,row,action,enabled,language_names[n],offset);
+        raw_text(false);
+    }
+    a->clip_active=false;
+    scroll_indicator(a,(Rect){view.x+view.w+3,view.y,3,view.h},a->page_scroll,a->page_content,ORANGE);
 }
 
 static void mobile_settings_search(App *a,Rect view,bool searching){
