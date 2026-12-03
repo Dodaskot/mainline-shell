@@ -347,8 +347,14 @@ def run(artifacts, compositor_dir=COMP, theme="graphite", mixed=False):
         from_quick = wait_for(lambda: fitted(left, "wifi"), "Wi-Fi tile opens details without toggling the radio", compositor)
         assert from_quick["details"][0]["enabled"] and from_quick["details"][1]["rows"][0]["connected"]
 
-    receipt = {"source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-               "tracked_diff": subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip(),
+    manifest = ROOT / "SOURCE_MANIFEST.json"
+    if manifest.is_file():
+        commit = json.loads(manifest.read_text())["base_commit"]
+        tracked_diff = None
+    else:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        tracked_diff = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
+    receipt = {"source_commit": commit, "tracked_diff": tracked_diff,
                "theme": theme, "outputs": outputs, "wayland_pointer_status_clicks": ["wifi", "bluetooth", "volume", "quick"],
                "private_dbus": ["Wi-Fi masked/revealed input and WPA join",
                                 "Bluetooth discovery/stop, filter, pair/connect and cleanup"],

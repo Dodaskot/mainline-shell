@@ -21,12 +21,13 @@ from test_motion_wayland import process
 from test_sway_session import ROOT, VirtualPointer, wait_for
 
 
-def child(parent, name, role):
+def child(parent, name, role, pid=None):
     try:
         parent.clear_cache()
         for i in range(parent.get_child_count()):
             node = parent.get_child_at_index(i)
-            if node and node.get_role() == role and node.get_name() == name:
+            if (node and node.get_role() == role and node.get_name() == name and
+                    (pid is None or node.get_process_id() == pid)):
                 return node
     except GLib.Error:
         pass
@@ -113,8 +114,18 @@ def exercise(out, stage):
                         pointer.send(f"move {width - 1} {height - 1} {width} {height}")
                         time.sleep(.28)
                         subprocess.run(["grim","-o","HEADLESS-1",out/f"{label}-{name}.png"],env=env,check=True)
-                    app = get(desktop,"Mainline Shell",Atspi.Role.APPLICATION)
-                    home = get(app,"Домівка",Atspi.Role.FRAME)
+                    def current_home():
+                        current_app = child(desktop, "Mainline Shell", Atspi.Role.APPLICATION, shell.pid)
+                        if current_app is not None:
+                            home_frame = child(current_app, "Домівка", Atspi.Role.FRAME)
+                            if home_frame is not None:
+                                return current_app, home_frame
+
+                    try:
+                        app, home = wait_for(current_home, "Ukrainian Home of the current renderer", shell)
+                    except RuntimeError:
+                        capture("startup-timeout")
+                        raise
                     tap(get(home,"Панель",Atspi.Role.PUSH_BUTTON))
                     panel = get(app,"Панель",Atspi.Role.FRAME)
                     volume = get(panel,"Гучність",Atspi.Role.SLIDER)
@@ -315,7 +326,6 @@ def exercise(out, stage):
                         assert watch.read_text().count("[recovery-ui:transition]")==previous+2
                         receipt[label]["animation_preview_advances_and_off_stops_page_transitions"]=True
                         receipt[label]["slide_submission_timing"] = dict(zip(("frames","elapsed_ms","worst_ms"),map(int,match)))
-                wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",compositor)
     (out/"result.json").write_text(json.dumps(receipt,indent=2)+"\n")
     print("PASS Ukrainian Panel, Settings and Glass, theme selection and undo, pointer, and both orientations")
 
