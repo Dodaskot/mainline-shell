@@ -31,14 +31,9 @@ def address(text):
 
 
 def sandbox_permission_denied():
-    # A user namespace can be created on Noble even when uid_map or
-    # capabilities inside it are denied. Exercise its actual setup with the
-    # distribution's bubblewrap and a fixed payload that only exits.
-    try:
-        restricted = Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns').read_text().strip()
-    except OSError:
-        return False
-    if restricted != '1' or Path('/.flatpak-info').exists():
+    # AppArmor, container policy and a namespace-wide limit can each reject
+    # bubblewrap. Probe with the same sandbox executable as the WebKit worker.
+    if Path('/.flatpak-info').exists():
         return False
     try:
         result = subprocess.run(['/usr/bin/bwrap', '--unshare-user', '--die-with-parent',

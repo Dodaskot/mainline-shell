@@ -139,7 +139,7 @@ jobs:
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_text.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-text" --cpu
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_browser.py" \
-            --stage "$mobile_stage" --artifacts "$out/mobile-browser" --cpu
+            --stage "$mobile_stage" --artifacts "$out/mobile-browser" --cpu --allow-sandbox-fallback
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_display_provider.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-display"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_power_button.py" \
@@ -204,6 +204,8 @@ jobs:
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_dialogs.py" \
             --stage "$stage" --artifacts "$out/files-dialogs"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_name_dialogs.py" \
+            --stage "$stage" --artifacts "$out/files-name-dialogs" --portrait
           /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
           # Arch gives Sway CAP_SYS_NICE. A plain copy can run headless in the container's bounding set.
           install -Dm755 /usr/bin/sway "$out/portal-fixture/bin/sway"
@@ -266,6 +268,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-browser/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-system-power/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-pip/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/files-name-dialogs/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/caption-accessibility/
             ${{ steps.verify.outputs.artifacts_dir }}/window-overview/
             ${{ steps.verify.outputs.artifacts_dir }}/launcher-window-actions/**/*

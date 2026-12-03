@@ -73,7 +73,7 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(html.encode())
 
 
-def run_browser(stage, result, cpu):
+def run_browser(stage, result, cpu, allow_sandbox_fallback=False):
     with tempfile.TemporaryDirectory(prefix='ml-browser.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), Site))
@@ -198,9 +198,15 @@ def run_browser(stage, result, cpu):
                          and (not width or int(row['width'][0]) == width)
                          and (value is None or row.get('value') == [value])), None)
 
-        def web_frame(label, color):
+        def web_frame(label, color, settled=False):
             with Image.open(frame(label)) as image:
                 pixels = image.convert('RGB')
+                if settled:
+                    # A CSS resize notification can precede the shell's new
+                    # Wayland layer buffer. Sample the full intended viewport.
+                    probes = ((pixels.width//2, pixels.height*4//5),
+                              (pixels.width*9//10, pixels.height*3//5))
+                    return all(pixels.getpixel(point) == color for point in probes)
                 return any(rgb == color and count > image.width*image.height//4
                            for count, rgb in pixels.getcolors(image.width*image.height))
 
@@ -256,16 +262,31 @@ def run_browser(stage, result, cpu):
         wait_for(lambda: text_expected(url), 'address after rotation 270°', session)
         frame('04-address-landscape-270')
         click_control('Enter', height=48)
+        def loaded_or_blocked():
+            if loaded := probe('/', 598):
+                return 'webview', loaded
+            if allow_sandbox_fallback and '[recovery-ui:web-exit] code=78' in (result / 'session.log').read_text():
+                return 'sandbox-denial', None
+
         try:
-            landscape = wait_for(lambda: probe('/', 598), 'real landscape CSS viewport', session, 16)
+            coverage, landscape = wait_for(loaded_or_blocked, 'real landscape CSS viewport or reported sandbox denial', session, 16)
         except RuntimeError as error:
             frame('05-viewport-timeout')
             print((result / 'session.log').read_text()[-12000:], flush=True)
             raise RuntimeError(f'{error}; loopback requests: {server.requests!r}; page metrics: {server.views!r}') from error
-        wait_for(lambda: web_frame('05-page-landscape', (18, 102, 164)), 'visible WebKit page', session, 16)
+        if coverage == 'sandbox-denial':
+            assert not server.requests, server.requests
+            find('Try again')
+            find('Open in system browser')
+            frame('05-sandbox-fallback')
+            print(json.dumps({'coverage': coverage, 'system_browser_action': True, 'loopback_requests': []}))
+            return
+        wait_for(lambda: web_frame('05-page-landscape', (18, 102, 164), settled=True),
+                 'visible WebKit page throughout landscape', session, 16)
         rotate('0')
         portrait = wait_for(lambda: probe('/', 358), 'real portrait CSS viewport', session)
-        wait_for(lambda: web_frame('05b-page-portrait', (18, 102, 164)), 'painted portrait viewport', session)
+        wait_for(lambda: web_frame('05b-page-portrait', (18, 102, 164), settled=True),
+                 'painted full portrait viewport', session)
         click(72, 124)  # real document link inside the viewport
         wait_for(lambda: '/article' in server.requests, 'article request', session)
         wait_for(lambda: web_frame('06-article', (50, 120, 68)), 'article WebKit pixels', session)
@@ -393,7 +414,7 @@ def run_browser(stage, result, cpu):
         find('Open in Files')
         assert not controls('Fixture.txt'), 'removed download must disappear from the live list'
         frame('22-download-trash-return')
-        print(json.dumps({'portrait_css': portrait, 'landscape_css': landscape, 'requests': server.requests,
+        print(json.dumps({'coverage': coverage, 'portrait_css': portrait, 'landscape_css': landscape, 'requests': server.requests,
                           'compact_css': compact, 'download_bytes': len(PAYLOAD), 'xdg_download_open_trash': True,
                           'site_cookie_cleared': True, 'cpu_requested': cpu}, indent=2))
 
@@ -403,9 +424,11 @@ def main():
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--cpu', action='store_true')
+    parser.add_argument('--allow-sandbox-fallback', action='store_true',
+                        help='Record the explicit fallback on a runner that denies browser sandbox setup')
     options = parser.parse_args()
     options.artifacts.mkdir(parents=True, exist_ok=True)
-    run_browser(options.stage.resolve(), options.artifacts.resolve(), options.cpu)
+    run_browser(options.stage.resolve(), options.artifacts.resolve(), options.cpu, options.allow_sandbox_fallback)
 
 
 if __name__ == '__main__':

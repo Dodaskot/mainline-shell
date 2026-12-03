@@ -17,21 +17,20 @@ from browser_policy import address, sandbox_permission_denied
 
 def check_probe():
     scenarios = [
-        ('1', 1, b'bwrap: setting up uid map: Permission denied', True),
-        ('1', 1, b'bwrap: Creating new namespace failed: Operation not permitted', True),
-        ('1', 1, b'bwrap: No permissions to create new namespace', True),
-        ('1', 1, b'bwrap: execvp /usr/bin/true: Permission denied', False),
-        ('1', 0, b'', False),
-        ('1', 1, b'bwrap: execvp /usr/bin/true: No such file or directory', False),
-        ('0', 1, b'bwrap: setting up uid map: Permission denied', False),
+        (False, 1, b'bwrap: setting up uid map: Permission denied', True),
+        (False, 1, b'bwrap: Creating new namespace failed: Operation not permitted', True),
+        (False, 1, b'bwrap: No permissions to create new namespace', True),
+        (False, 1, b'bwrap: execvp /usr/bin/true: Permission denied', False),
+        (False, 0, b'', False),
+        (False, 1, b'bwrap: execvp /usr/bin/true: No such file or directory', False),
+        (True, 1, b'bwrap: setting up uid map: Permission denied', False),
     ]
-    for setting, code, error, expected in scenarios:
+    for flatpak, code, error, expected in scenarios:
         result = subprocess.CompletedProcess([], code, stderr=error)
-        with patch('browser_policy.Path.read_text', return_value=setting), \
-             patch('browser_policy.Path.exists', return_value=False), \
+        with patch('browser_policy.Path.exists', return_value=flatpak), \
              patch('browser_policy.subprocess.run', return_value=result) as run:
             assert sandbox_permission_denied() == expected
-            if setting == '1':
+            if not flatpak:
                 argv = run.call_args.args[0]
                 assert argv[0] == '/usr/bin/bwrap' and argv[-2:] == ['--', '/usr/bin/true']
             else:

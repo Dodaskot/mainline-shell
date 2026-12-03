@@ -330,6 +330,21 @@ static void mobile_browser_notice(App *a,Rect body){
                                               A_WEB_SNACK_OPEN,0,tr("Open"),true);
 }
 
+static void mobile_browser_unavailable(App *a,Rect body){
+    int width=MIN(body.w,400);
+    Rect card={body.x+(body.w-width)/2,body.y+MAX(0,(body.h-156)/2),width,156};
+    if(body.h<card.h){
+        mobile_home_label(a,body,MOBILE_FONT_BODY,2,MUTED,tr(a->web_note),true);
+        return;
+    }
+    mobile_browser_plate(a,card,18);
+    mobile_home_label(a,(Rect){card.x+12,card.y+6,card.w-24,38},MOBILE_FONT_BODY,2,TEXT,tr(a->web_note),true);
+    Rect key={card.x+10,card.y+46,card.w-20,MOBILE_CONTROL_LP};
+    mobile_browser_key(a,key,A_WEB_RELOAD,ICON_ROTATE,tr("Try again"),!a->web_pid);
+    key.y+=MOBILE_CONTROL_LP+6;
+    mobile_browser_key(a,key,D_SYSTEM_BROWSER,ICON_BROWSER,tr("Open in system browser"),true);
+}
+
 static void render_mobile_browser(App *a){
     MobileBrowserLayout page=mobile_browser_layout(a);
     char clock[64],date[64];
@@ -346,8 +361,10 @@ static void render_mobile_browser(App *a){
                 Rect dst={nx(box.x),nx(box.y),nx(box.w),nx(box.h)};
                 web_copy_picture(a->pixels,NW,NH,frame,a->web_fw,a->web_fh,dst,false);
             }
-        }else if(!mobile_browser_live_frame(a))
-            mobile_home_label(a,page.body,MOBILE_FONT_BODY,1,MUTED,tr(a->web_note[0]?a->web_note:"Loading page"),true);
+        }else if(!mobile_browser_live_frame(a)){
+            if(a->web_fd<0&&a->web_note[0])mobile_browser_unavailable(a,page.body);
+            else mobile_home_label(a,page.body,MOBILE_FONT_BODY,1,MUTED,tr(a->web_note[0]?a->web_note:"Loading page"),true);
+        }
         if(a->web_menu)mobile_browser_menu(a,page.menu);
         else mobile_browser_notice(a,page.body);
         if(page.keyboard.h){
