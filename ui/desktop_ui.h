@@ -111,8 +111,8 @@ static void desktop_prefs_load(App*a){
     }free(data);
 }
 static bool desktop_independent_wallpaper(void){
-    const char *profile=getenv("MAINLINE_SHELL_SESSION_PROFILE");
-    return !desktop_mobile_session&&(!profile||strcmp(profile,"mobile"));
+    const char *desktop=getenv("MAINLINE_SHELL_DESKTOP"),*profile=getenv("MAINLINE_SHELL_SESSION_PROFILE");
+    return desktop&&!strcmp(desktop,"1")&&!desktop_mobile_session&&(!profile||strcmp(profile,"mobile"));
 }
 static bool desktop_wallpaper_path(char *path,size_t size){
     const char *settings=desktop_state.config_path,*separator=strrchr(settings,'/');
