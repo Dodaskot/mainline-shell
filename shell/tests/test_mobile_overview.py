@@ -6,7 +6,9 @@ from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
+import re
 import signal
+from statistics import median, quantiles
 import subprocess
 import time
 
@@ -57,7 +59,8 @@ def exercise(stage, artifacts, gpu, ukrainian):
             assert (rect["width"], rect["height"], output["scale"]) == (*size, 2), output
 
         resize("720x1600", "normal", (360, 800))
-        shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"], env, artifacts / "shell.log"))
+        trace = artifacts / "shell.log"
+        shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"], env, trace))
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
@@ -210,8 +213,21 @@ def exercise(stage, artifacts, gpu, ukrainian):
         drag_edge((1204, 540), 5, 135)
         page(home_label)
         time.sleep(.15)
+        presented = re.findall(r"shell-profile presented frame=(\d+) flags=(\d+) commit_us=(\d+)"
+                               r"(?: dispatch_us=(\d+))?[^\n]* present_ns=(\d+) refresh_ns=(\d+)",
+                               trace.read_text())
+        assert len(presented) > 5, "native compositor did not send presentation feedback"
+        times = [int(entry[4]) for entry in presented]
+        assert all(previous <= current for previous, current in zip(times, times[1:])), times
+        commits = [int(entry[2]) for entry in presented]
+        dispatches = [int(entry[3]) for entry in presented if entry[3]]
+        assert dispatches, "no presentation feedback was linked to overview input"
         return {"views": frames, "scale": 2, "language": "uk" if ukrainian else "en",
                 "focused_window": target, "closed_window": closed_id,
+                "presentation": {"samples": len(presented), "flags": sorted({int(entry[1]) for entry in presented}),
+                                 "refresh_ns": sorted({int(entry[5]) for entry in presented}),
+                                 "commit_median_us": median(commits), "commit_p95_us": quantiles(commits, n=20)[18],
+                                 "input_samples": len(dispatches), "input_median_us": median(dispatches)},
                 "actions": ["open from Home", "native overview", "wheel scroll", "Home/End", "Tab/Enter activation",
                             "pointer close", "Escape to Home", "edge drag cancels below threshold", "edge Back on both sides"]}
 

@@ -42,6 +42,7 @@
 #include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/types/wlr_output_swapchain_manager.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_scene.h>
@@ -3039,6 +3040,8 @@ int main(int argc, char *argv[]) {
 	wlr_primary_selection_v1_device_manager_create(server.wl_display);
 	wlr_viewporter_create(server.wl_display);
 	wlr_fractional_scale_manager_v1_create(server.wl_display, 1);
+	/* Scene surfaces attach feedback to the output that sampled them. */
+	wlr_presentation_create(server.wl_display, server.backend, 1);
 	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
 	if (!server.idle_notifier) {
 		return 1;

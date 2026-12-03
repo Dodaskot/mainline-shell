@@ -48,7 +48,7 @@ static void profile_clear(ShellPresentationSample *s) {
 static void profile_presented(void *data, struct wp_presentation_feedback *feedback, uint32_t hi,
                              uint32_t lo, uint32_t ns, uint32_t refresh, uint32_t seq_hi,
                              uint32_t seq_lo, uint32_t flags) {
-    (void)feedback; (void)seq_hi; (void)seq_lo; (void)refresh;
+    (void)feedback; (void)seq_hi; (void)seq_lo;
     ShellPresentationSample *s = data;
     uint64_t at = (((uint64_t)hi << 32) + lo) * 1000000000u + ns;
     if (s->commit_ns && at >= s->commit_ns) {
@@ -58,6 +58,7 @@ static void profile_presented(void *data, struct wp_presentation_feedback *feedb
             fprintf(stderr, " dispatch_us=%" PRIu64, (at-s->input_ns)/1000);
         if (s->motion_observed_ns && at >= s->motion_observed_ns)
             fprintf(stderr, " motion_observed_us=%" PRIu64, (at-s->motion_observed_ns)/1000);
+        fprintf(stderr, " present_ns=%" PRIu64 " refresh_ns=%u", at, refresh);
         fputc('\n', stderr);
     }
     profile_clear(s);
