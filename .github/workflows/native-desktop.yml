@@ -108,6 +108,12 @@ jobs:
             --player "$lib/mainline-shell-player"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_density.py" \
             --stage "$stage" --artifacts "$out/dock-density"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_material.py" \
+            "$stage" "$out/dock-material" daylight pixman
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_material.py" \
+            "$stage" "$out/dock-material-gesture" graphite pixman --gesture
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_stacking.py" \
+            --stage "$stage" --artifacts "$out/dock-stacking"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_terminal_shortcuts.py" \
             --stage "$stage" --artifacts "$out/terminal-shortcuts"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_decoration.py" \
@@ -220,12 +226,6 @@ jobs:
             --stage "$stage" --artifacts "$out/terminal-frame-aurora" --theme aurora
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_glass_backdrop.py" \
             "$stage" "$out/glass-backdrop-pixman" normal 1 pixman
-          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_material.py" \
-            "$stage" "$out/dock-material" daylight pixman
-          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_material.py" \
-            "$stage" "$out/dock-material-gesture" graphite pixman --gesture
-          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_stacking.py" \
-            --stage "$stage" --artifacts "$out/dock-stacking"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
             --stage "$stage" --artifacts "$out/files-german"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
