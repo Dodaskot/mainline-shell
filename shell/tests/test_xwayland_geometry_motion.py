@@ -94,19 +94,20 @@ def exercise(stage, evidence, scale, reduced, transfer, popup=False):
             windows = json.loads(cli(control, "state"))["windows"]
             return next((w for w in windows if w["title"] == "Mainline external X11 geometry fixture"), None)
 
-        def capture(basename):
+        def capture(basename, left_only=False):
             path = evidence / f"{basename}.png"
             started = time.monotonic()
             capture_top, capture_height = 0, layout_height
+            capture_width = WIDTH if left_only else layout_width
             if transfer:
                 capture_top, capture_height = 220, 570
-                cli("grim", "-l", "1", "-s", "1", "-g", f"0,{capture_top} {layout_width}x{capture_height}", path)
+                cli("grim", "-l", "1", "-s", "1", "-g", f"0,{capture_top} {capture_width}x{capture_height}", path)
             else:
                 cli("grim", "-l", "1", "-o", LEFT, path)
             ended = time.monotonic()
             capture_scale = 1 if transfer else scale
             with Image.open(path) as frame:
-                assert frame.size == (round(layout_width * capture_scale), round(capture_height * capture_scale)), frame.size
+                assert frame.size == (round(capture_width * capture_scale), round(capture_height * capture_scale)), frame.size
                 red, green, blue = frame.convert("RGB").split()
 
                 def colour_bounds(colour):
@@ -119,7 +120,8 @@ def exercise(stage, evidence, scale, reduced, transfer, popup=False):
                 bounds, marker = colour_bounds(PAINT), colour_bounds(MARKER)
                 extra = ({"popup": colour_bounds(POPUP), "popup_marker": colour_bounds(POPUP_MARKER),
                           "submenu": colour_bounds(SUBMENU)} if popup else {})
-            return {"start": started, "end": ended, "box": bounds, "marker": marker, **extra}
+            return {"start": started, "end": ended, "box": bounds, "marker": marker,
+                    "capture_output": LEFT if left_only or not transfer else "layout", **extra}
 
         def press(marker, target="parent", button=1):
             left, top, right, bottom = marker
@@ -145,7 +147,10 @@ def exercise(stage, evidence, scale, reduced, transfer, popup=False):
                 pointer.send(f"move {round((left + right) / 2)} {round((top + bottom) / 2)} {layout_width} {layout_height}")
             pointer.send("press")
             try:
-                frozen = capture(label)
+                # During a transfer, outputs can hold different presented
+                # poses. An implicit X grab keeps the input origin from the
+                # first press, so measure the marker on that same output.
+                frozen = capture(label, left_only=transfer)
                 assert between(frozen, endpoints), frozen
                 left, top, right, bottom = frozen["marker"]
                 x, y = round((left + right) / 2), round((top + bottom) / 2)
@@ -301,8 +306,13 @@ def exercise(stage, evidence, scale, reduced, transfer, popup=False):
                 pair = (origin["rect"]["x"], rect["x"])
                 # Sample the path under a stationary cursor. A full-size capture can
                 # take long enough for the interpolating window to move past it.
-                x = round(pair[0] + (pair[1] - pair[0]) * .45)
-                y = round(origin["rect"]["y"] + (rect["y"] - origin["rect"]["y"]) * .45 + rect["height"] * .45)
+                # Pick a point left of the seam in both directions. Leave a
+                # full client width for its painted marker when entering it
+                # from the right, matching the output of the implicit grab.
+                dx = pair[1] - pair[0]
+                x = min(round(min(pair) + abs(dx) * .45), WIDTH - rect["width"] - 8)
+                progress = (x - pair[0]) / dx
+                y = round(origin["rect"]["y"] + (rect["y"] - origin["rect"]["y"]) * progress + rect["height"] * .45)
                 if not reduced:
                     pointer.send(f"move {x} {y} {layout_width} {layout_height}")
                 probe = evidence / f"{label}-path-probe.png"
@@ -315,7 +325,10 @@ def exercise(stage, evidence, scale, reduced, transfer, popup=False):
                         held = press_in_motion(None, f"{label}-held", pair)
                         relative = held["x11"]
                         px, py = held["layout"]
-                        left, top, _, _ = held["painted"]["box"]
+                        left, top, right, bottom = held["painted"]["box"]
+                        assert 0 < left < px < right < WIDTH and top < py < bottom, held
+                        assert abs(right - left - rect["width"]) <= 1, held
+                        assert abs(bottom - top - rect["height"]) <= 1, held
                         assert abs(relative["x"] - (px - left)) <= 2, held
                         assert abs(relative["y"] - (py - top)) <= 2, held
                         assert abs(relative["root_x"] - relative["x"] - rect["x"]) <= 1, (held, target)
