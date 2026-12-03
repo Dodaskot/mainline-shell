@@ -751,6 +751,10 @@ static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
 static bool desktop_settings_fixed(const App *a);
 static Rect desktop_settings_viewport(const App *a);
+struct DesktopSetting;
+static bool mobile_settings_fixed(const App *a);
+static Rect mobile_settings_viewport(const App *a);
+static void render_mobile_settings(App *,const struct DesktopSetting *const *,int,bool,bool);
 static bool desktop_theme_fixed(const App *a);
 static bool desktop_glass_fixed(const App *a);
 static Rect desktop_glass_viewport(const App *a);
@@ -926,6 +930,7 @@ static bool start_systems_job(App*a,int kind);
 static int complete_systems_job(App*a,const Json*j,int kind,bool ok);
 static Rect tools_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_settings_fixed(a))return mobile_settings_viewport(a);
     if(desktop_settings_fixed(a))return desktop_settings_viewport(a);
     if(desktop_mode){
         int bottom=desktop_settings_keyboard(a)?820:shell_bottom(a);
@@ -7620,7 +7625,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);

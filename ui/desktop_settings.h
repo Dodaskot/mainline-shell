@@ -26,7 +26,7 @@ static const struct { const char *label; int icon; } settings_groups[SETTINGS_GR
     {"System and session",ICON_TUNE},
 };
 
-typedef struct {
+typedef struct DesktopSetting {
     int group,id,icon;
     const char *label, *hint;
 } DesktopSetting;
@@ -132,7 +132,7 @@ static void desktop_settings_step_focus(App *a,int step){
     bool page=desktop_theme_fixed(a)||desktop_glass_fixed(a);
     int64_t scroll=page?a->page_scroll:a->tools_scroll;
     if(focus.top>=0){
-        int height=page?page_viewport(a).h:desktop_settings_viewport(a).h;
+        int height=page?page_viewport(a).h:tools_viewport(a).h;
         if(focus.top<scroll)scroll=focus.top;
         else if(focus.top+focus.height>scroll+height)scroll=focus.top+focus.height-height;
     }
@@ -394,7 +394,8 @@ static void desktop_tools(App *a){
         }
         g_strfreev(words);g_free(folded);
     }
-    if(desktop_settings_fixed(a))desktop_tools_fixed(a,shown,count,overview,searching);
+    if(mobile_settings_fixed(a))render_mobile_settings(a,shown,count,overview,searching);
+    else if(desktop_settings_fixed(a))desktop_tools_fixed(a,shown,count,overview,searching);
     else desktop_tools_legacy(a,shown,count,overview,searching);
 }
 
@@ -403,6 +404,9 @@ static bool desktop_settings_action(App *a,int id){
     if(id==D_SETTINGS_SEARCH){
         if(desktop_settings_fixed(a)){
             if(desktop_settings.touch_action)desktop_settings.keyboard=!desktop_settings.keyboard;
+            desktop_settings_focus_search(a);
+        }else if(mobile_settings_fixed(a)){
+            desktop_settings.keyboard=true;
             desktop_settings_focus_search(a);
         }else{
             desktop_settings.keyboard=!desktop_settings.keyboard;
@@ -413,14 +417,14 @@ static bool desktop_settings_action(App *a,int id){
     if(id==D_SETTINGS_CLEAR){
         desktop_settings.query[0]=0;
         desktop_settings_changed(a);
-        if(desktop_settings_fixed(a))desktop_settings_focus_search(a);
+        if(desktop_settings_fixed(a)||mobile_settings_fixed(a))desktop_settings_focus_search(a);
         return true;
     }
     if(id>=D_SETTINGS_GROUP&&id<D_SETTINGS_GROUP+SETTINGS_GROUPS){
         desktop_settings.overview_scroll=a->tools_scroll;
         desktop_settings.group=id-D_SETTINGS_GROUP;
         desktop_settings_changed(a);
-        if(desktop_settings_fixed(a)){a->focus=-1;desktop_settings.focus_action=A_BACK;}
+        if(desktop_settings_fixed(a)||mobile_settings_fixed(a)){a->focus=-1;desktop_settings.focus_action=A_BACK;}
         return true;
     }
     if(id==A_BACK){
@@ -428,7 +432,7 @@ static bool desktop_settings_action(App *a,int id){
         if(desktop_settings.query[0]){
             desktop_settings.query[0]=0;
             desktop_settings_changed(a);
-            if(desktop_settings_fixed(a))desktop_settings_focus_search(a);
+            if(desktop_settings_fixed(a)||mobile_settings_fixed(a))desktop_settings_focus_search(a);
             return true;
         }
         if(desktop_settings.group>=0){
@@ -436,7 +440,7 @@ static bool desktop_settings_action(App *a,int id){
             desktop_settings.group=-1;
             desktop_settings_changed(a);
             a->tools_scroll=desktop_settings.overview_scroll;
-            if(desktop_settings_fixed(a)){a->focus=-1;desktop_settings.focus_action=D_SETTINGS_GROUP+previous;}
+            if(desktop_settings_fixed(a)||mobile_settings_fixed(a)){a->focus=-1;desktop_settings.focus_action=D_SETTINGS_GROUP+previous;}
             return true;
         }
     }

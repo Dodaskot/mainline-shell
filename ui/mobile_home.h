@@ -265,17 +265,14 @@ static void mobile_apps_builtin(App *a,Rect r,int index){
     else mobile_home_card(a,r,D_TASKS,ICON_OVERVIEW,tones[index],tr("Windows"),NULL,NULL);
 }
 
-static void mobile_apps_keyboard(App *a){
-    bool side=mobile_home_keyboard_side(a);
-    int top=mobile_home_keyboard_top(a);
-    int width=side?314:mobile_home_width()-16;
-    Rect panel={mobile_home_width()-width-8,top,width,mobile_home_nav_top(a)-top-4};
+static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
+    int step=row_height+MOBILE_KEY_GAP;
     desktop_settings_tile(a,panel,0,16,-1);
     a->keyboard_count=0;
     const char *rows[4];
     keyboard_layout_rows(rows,a->kb_symbols,a->kb_uk,false);
     for(int n=0;n<4;n++){
-        int count=(int)g_utf8_strlen(rows[n],-1),row_y=top+4+n*(MOBILE_KEY_ROW+MOBILE_KEY_GAP);
+        int count=(int)g_utf8_strlen(rows[n],-1),row_y=panel.y+4+n*step;
         int inner=panel.w-8;
         const char *text=rows[n];
         for(int k=0;k<count;k++){
@@ -287,10 +284,10 @@ static void mobile_apps_keyboard(App *a){
             utf8_encode(cp,label);
             int id=A_KB_KEY+a->keyboard_count;
             a->keyboard_keys[a->keyboard_count++]=cp;
-            mobile_home_button(a,(Rect){left+1,row_y,right-left-2,MOBILE_KEY_ROW},id,0,label,true);
+            mobile_home_button(a,(Rect){left+1,row_y,right-left-2,row_height},id,0,label,true);
         }
     }
-    int y=top+4+4*(MOBILE_KEY_ROW+MOBILE_KEY_GAP),inner=panel.w-8;
+    int y=panel.y+4+4*step,inner=panel.w-8;
     static const int actions[]={A_KB_LANG,A_KB_SYMBOLS,A_KB_SHIFT,A_KB_SPACE,A_KB_BACKSPACE,A_KB_ENTER};
     const char *labels[]={a->kb_uk?"UK":"EN",a->kb_symbols?"abc":"#+=",tr("Shift"),tr("Space"),
         tr("Backspace"),tr("Enter")};
@@ -300,6 +297,13 @@ static void mobile_apps_keyboard(App *a){
         int right=panel.x+4+((int)n+1)*inner/(int)G_N_ELEMENTS(actions);
         mobile_home_button(a,(Rect){left,y,right-left,MOBILE_CONTROL_LP},actions[n],glyphs[n],labels[n],true);
     }
+}
+
+static void mobile_apps_keyboard(App *a){
+    int top=mobile_home_keyboard_top(a);
+    int width=mobile_home_keyboard_side(a)?314:mobile_home_width()-16;
+    Rect panel={mobile_home_width()-width-8,top,width,mobile_home_nav_top(a)-top-4};
+    mobile_draw_keyboard(a,panel,MOBILE_KEY_ROW);
 }
 
 static void mobile_apps_draw(App *a){

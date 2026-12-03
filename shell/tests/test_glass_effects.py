@@ -35,14 +35,20 @@ def child(parent, name, role):
 def heading_bounds(frame, back):
     # The heading keeps its relationship to Back when search moves columns.
     x, y, width, height = back
-    sx, sy = width / 76, height / 84
-    origin_x, origin_y = x - 16 * sx, y - 84 * sy
-    box = tuple(round(v) for v in (origin_x + 99 * sx, origin_y + 84 * sy,
-                                   origin_x + 690 * sx, origin_y + 172 * sy))
+    fixed_mobile = (width, height) == (48, 48)
+    if fixed_mobile:
+        box = (x + 56, y - 4, x + 308, y + height + 4)
+        min_width = 100
+    else:
+        sx, sy = width / 76, height / 84
+        origin_x, origin_y = x - 16 * sx, y - 84 * sy
+        box = tuple(round(v) for v in (origin_x + 99 * sx, origin_y + 84 * sy,
+                                       origin_x + 690 * sx, origin_y + 172 * sy))
+        min_width = 170 * sx
     with Image.open(frame) as image:
         ink = image.convert("RGB").crop(box).convert("L").point(lambda value: 255 if value < 80 else 0)
         bounds = ink.getbbox()
-    assert bounds and bounds[2] - bounds[0] > 170 * sx, (box, bounds)
+    assert bounds and bounds[2] - bounds[0] > min_width, (box, bounds)
     assert 0 < bounds[1] < bounds[3] < box[3] - box[1], (box, bounds)
     return [box[0] + bounds[0], box[1] + bounds[1], box[0] + bounds[2], box[1] + bounds[3]]
 
@@ -119,6 +125,9 @@ def exercise(out, stage):
                     screen_box = bounds(get(settings,"Екран",Atspi.Role.PUSH_BUTTON))
                     appearance = get(settings,"Оформлення",Atspi.Role.PUSH_BUTTON)
                     appearance_box = bounds(appearance)
+                    if stage:
+                        assert back_box[2:] == [48,48] and search_box[3] == 48
+                        assert appearance_box[3] == screen_box[3] == 64
                     assert search_box[1]+search_box[3]<=screen_box[1]
                     if width>height:
                         assert screen_box[0]+screen_box[2]<=appearance_box[0]
@@ -127,8 +136,23 @@ def exercise(out, stage):
                         assert screen_box[0]==appearance_box[0] and screen_box[2]==appearance_box[2]
                     capture("settings")
                     title = heading_bounds(out / f"{label}-settings.png", back_box)
+                    if stage:
+                        tap(get(settings,"Пошук налаштувань",Atspi.Role.ENTRY))
+                        enter = get(settings,"Enter",Atspi.Role.PUSH_BUTTON)
+                        ex, ey, _, eh = bounds(enter)
+                        sx, sy, sw, sh = bounds(get(settings,"Пошук налаштувань",Atspi.Role.ENTRY))
+                        assert eh == sh == 48 and (ex >= sx+sw or ey >= sy+sh)
+                        tap(get(settings,"b",Atspi.Role.PUSH_BUTTON))
+                        get(settings,"Bluetooth",Atspi.Role.PUSH_BUTTON)
+                        entry = get(settings,"Пошук налаштувань",Atspi.Role.ENTRY)
+                        assert Atspi.Text.get_text(entry,0,-1)=="b"
+                        capture("search-keyboard")
+                        tap(get(settings,"Enter",Atspi.Role.PUSH_BUTTON))
+                        tap(get(settings,"Clear search",Atspi.Role.PUSH_BUTTON))
+                        appearance = get(settings,"Оформлення",Atspi.Role.PUSH_BUTTON)
                     tap(appearance)
                     appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
+                    capture("appearance")
                     tap(get(appearance_page,"Тема",Atspi.Role.PUSH_BUTTON))
                     themes = get(app,"Тема",Atspi.Role.FRAME)
                     theme_names = ("Graphite", "Daylight", "Aurora", "AMOLED")

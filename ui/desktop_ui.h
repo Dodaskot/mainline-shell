@@ -871,6 +871,7 @@ static void desktop_home_draw_fixed(App *a){
 }
 
 #include "mobile_home.h"
+#include "mobile_settings.h"
 static void desktop_show(App*a,int view){
     desktop_file_hide(a);
     desktop_state.search_keyboard=false;
