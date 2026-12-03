@@ -4,6 +4,15 @@
 
 enum { MOBILE_BROWSER_RADIUS=16, MOBILE_BROWSER_GAP=8, MOBILE_BROWSER_CARD_HEIGHT=196 };
 
+static bool mobile_browser_fullscreen(const App *a){
+    return desktop_mobile_session&&a->screen==WEB_BROWSER&&a->web_fullscreen=='N'&&
+           !a->qs.visible&&!a->locked&&!a->soft_blanked&&!a->mu.output_sheet&&!a->bt.pairing_kind;
+}
+
+static Rect mobile_browser_fullscreen_exit(void){
+    return (Rect){MOBILE_PAGE_MARGIN_LP,MOBILE_PAGE_MARGIN_LP,MOBILE_CONTROL_LP,MOBILE_CONTROL_LP};
+}
+
 static bool mobile_browser_reflow(const App *a){
     return desktop_mobile_session&&desktop_mode&&!desktop_window_page&&a->screen==WEB_BROWSER&&
         a->web_page>=0&&a->web_page<=2&&!a->web_fullscreen&&!a->qs.visible&&!a->locked&&!a->mu.output_sheet&&
@@ -77,6 +86,13 @@ static Rect mobile_browser_scroll_view(const App *a){
 }
 
 static Rect mobile_browser_page_viewport(const App *a){
+    if(mobile_browser_fullscreen(a)){
+        int width=desktop_file_output_width,height=desktop_file_output_height;
+        if(width<=0||height<=0)return (Rect){0};
+        double fit=MIN(1.,MIN((double)WEB_DESKTOP_SLOT_EDGE/MAX(width,height),
+                             sqrt((double)web_slot_pixels(a)/((double)width*height))));
+        return (Rect){0,0,MAX(1,(int)(width*fit)),MAX(1,(int)(height*fit))};
+    }
     MobileBrowserLayout layout=mobile_browser_layout(a);
     Rect view=layout.body;
     int margin=(desktop_file_output_width-mobile_home_width())/2;
@@ -87,7 +103,7 @@ static Rect mobile_browser_page_viewport(const App *a){
 }
 
 static bool mobile_browser_frame_ready(const App *a,Rect view){
-    return mobile_browser_fixed(a)&&a->web_visible&&a->web_frame_generation&&
+    return (mobile_browser_fixed(a)||mobile_browser_fullscreen(a))&&a->web_visible&&a->web_frame_generation&&
         a->web_frame_generation==a->web_viewport_generation&&
         a->web_fw==view.w&&a->web_fh==view.h&&web_page_shown(a);
 }
@@ -101,7 +117,7 @@ static bool mobile_browser_live_frame(const App *a){
 }
 
 static void mobile_browser_request_viewport(App *a){
-    if(a->web_fd<0||!mobile_browser_fixed(a)||a->web_menu||a->web_grid)return;
+    if(a->web_fd<0||(!mobile_browser_fixed(a)&&!mobile_browser_fullscreen(a))||a->web_menu||a->web_grid)return;
     Rect view=mobile_browser_page_viewport(a);
     if(!view.w||!view.h||(view.w==a->web_viewport_width&&view.h==a->web_viewport_height))return;
     unsigned next=a->web_viewport_generation+1u;
@@ -343,6 +359,29 @@ static void mobile_browser_unavailable(App *a,Rect body){
     mobile_browser_key(a,key,A_WEB_RELOAD,ICON_ROTATE,tr("Try again"),!a->web_pid);
     key.y+=MOBILE_CONTROL_LP+6;
     mobile_browser_key(a,key,D_SYSTEM_BROWSER,ICON_BROWSER,tr("Open in system browser"),true);
+}
+
+static void render_mobile_browser_fullscreen(App *a){
+    Rect exit=mobile_browser_fullscreen_exit();
+    Rect viewport=mobile_browser_page_viewport(a);
+    const uint32_t *frame=mobile_browser_frame_ready(a,viewport)?web_current_frame(a):NULL;
+    if(frame){
+        int x0=nx(exit.x),y0=nx(exit.y),w=nx(exit.w),h=nx(exit.h);
+        for(int y=0;y<h;y++){
+            int y_source=MIN(viewport.h-1,(int)((int64_t)(y+y0)*viewport.h/nx(desktop_file_output_height)));
+            const uint32_t *source=frame+(size_t)y_source*viewport.w;
+            uint32_t *target=a->pixels+(size_t)(y+y0)*NW+x0;
+            for(int x=0;x<w;x++){
+                int x_source=MIN(viewport.w-1,(int)((int64_t)(x+x0)*viewport.w/nx(desktop_file_output_width)));
+                target[x]=source[x_source];
+            }
+        }
+    }else rectangle(a,exit,BG);
+    desktop_settings_tile(a,exit,A_BACK,14,3);
+    int inset=(MOBILE_CONTROL_LP-MOBILE_ICON_LP)/2;
+    icon(a,ICON_BACK,exit.x+inset,exit.y+inset,MOBILE_ICON_LP,ORANGE);
+    mobile_browser_register(a,exit,A_BACK,true,tr("Exit full screen"));
+    a->web_frame_changed=false;
 }
 
 static void render_mobile_browser(App *a){

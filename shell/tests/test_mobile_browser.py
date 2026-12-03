@@ -26,7 +26,9 @@ from test_sway_session import VirtualPointer, wait_for
 
 
 PAGES = {
-    '/': ('Fixture start', '#1266a4', '<a href="/article">Continue</a>'),
+    '/': ('Fixture start', '#1266a4', '<a href="/article">Continue</a>'
+          '<section id="surface" style="background:#d51984"><button onclick="toggleFullscreen()">'
+          'Toggle fullscreen</button></section>'),
     '/article': ('Fixture article', '#327844', '<input aria-label="Note">'
                  '<a href="/reference" target="_blank">Reference</a>'),
     '/reference': ('Fixture reference', '#a65432', '<a href="/file">Download file</a>'),
@@ -57,11 +59,15 @@ class Site(BaseHTTPRequestHandler):
         title, color, body = PAGES[url.path]
         html = (f'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
                 f'<title>{title}</title><style>body{{margin:0;background:{color}}}'
-                f'a,input{{box-sizing:border-box;display:block;width:60%;height:48px;color:#161616;background:#fff}}'
+                f'a,input,button{{box-sizing:border-box;display:block;width:60%;height:48px;color:#161616;background:#fff}}'
+                f'#surface:fullscreen button{{position:absolute;left:100px;top:76px}}'
                 f'</style>{body}<script>'
+                'function toggleFullscreen(){if(document.fullscreenElement) document.exitFullscreen();'
+                'else document.querySelector("#surface").requestFullscreen();}'
                 'function report() {const note=document.querySelector("input");'
                 'fetch("/metrics?"+new URLSearchParams({page:location.pathname,width:innerWidth,height:innerHeight,'
-                'value:note?note.value:"",cookie:document.cookie}));}'
+                'fullscreen:!!document.fullscreenElement,value:note?note.value:"",cookie:document.cookie}));}'
+                'addEventListener("fullscreenchange", report);'
                 'addEventListener("resize", report); addEventListener("input", report);'
                 'addEventListener("pageshow", report); report();</script>')
         self.send_response(200)
@@ -287,6 +293,61 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False):
         portrait = wait_for(lambda: probe('/', 358), 'real portrait CSS viewport', session)
         wait_for(lambda: web_frame('05b-page-portrait', (18, 102, 164), settled=True),
                  'painted full portrait viewport', session)
+        def fullscreen_change(since, enabled, size):
+            return next((row for row in server.views[since:] if row.get('page') == ['/']
+                         and row['fullscreen'] == [str(enabled).lower()]
+                         and tuple(int(row[key][0]) for key in ('width', 'height')) == size), None)
+
+        def fullscreen_image(label):
+            with Image.open(frame(label)) as image:
+                pixels = image.convert('RGB')
+                probes = ((2, 2), (2, pixels.height-3), (pixels.width-3, 2),
+                          (pixels.width-3, pixels.height-3), (pixels.width//2, pixels.height//2))
+                return all(pixels.getpixel(point) == (213, 25, 132) for point in probes)
+
+        first = len(server.views)
+        click(72, 172)  # Button calls the real DOM Fullscreen API.
+        fullscreen = {}
+        for angle, size in (('0', (390, 630)), ('90', (630, 390)), ('270', (630, 390))):
+            if angle != '0':
+                first = len(server.views) if angle == '90' else first
+                rotate(angle)
+            fullscreen[angle] = wait_for(lambda: fullscreen_change(first, True, size),
+                                         f'fullscreen CSS viewport {angle}', session)
+            exit_button = find('Exit full screen').get_extents(Atspi.CoordType.WINDOW)
+            assert (exit_button.x, exit_button.y, exit_button.width, exit_button.height) == (16, 16, 48, 48)
+            assert not controls('Browser menu')
+            wait_for(lambda: fullscreen_image(f'05c-fullscreen-{angle}'), 'page paints full output', session)
+        rotate('0')
+        first = len(server.views)
+        press(1)
+        wait_for(lambda: fullscreen_change(first, False, (358, 510)), 'Escape restores Browser viewport', session)
+        find('Browser menu')
+        wait_for(lambda: web_frame('05d-fullscreen-escape', (18, 102, 164), settled=True),
+                 'Escape restores the same visible document', session)
+
+        for exit_route in ('page', 'button', 'edge'):
+            first = len(server.views)
+            click(72, 172)
+            wait_for(lambda: fullscreen_change(first, True, (390, 630)), 're-enter fullscreen', session)
+            first = len(server.views)
+            if exit_route == 'page':
+                wait_for(lambda: fullscreen_image('05e-fullscreen-before-page-exit'), 'ready fullscreen input', session)
+                click(120, 96)
+            elif exit_route == 'button':
+                click_control('Exit full screen', height=48)
+            else:
+                pointer.send('move 3 300 390 630')
+                pointer.send('press')
+                for x in range(12, 72, 10):
+                    pointer.send(f'move {x} 300 390 630')
+                    time.sleep(.025)
+                pointer.send('release')
+            wait_for(lambda: fullscreen_change(first, False, (358, 510)), f'{exit_route} restores the viewport', session)
+            find('Browser menu')
+            wait_for(lambda: web_frame(f'05f-fullscreen-exit-{exit_route}', (18, 102, 164), settled=True),
+                     'restore the same document', session)
+
         click(72, 124)  # real document link inside the viewport
         wait_for(lambda: '/article' in server.requests, 'article request', session)
         wait_for(lambda: web_frame('06-article', (50, 120, 68)), 'article WebKit pixels', session)
@@ -415,7 +476,8 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False):
         assert not controls('Fixture.txt'), 'removed download must disappear from the live list'
         frame('22-download-trash-return')
         print(json.dumps({'coverage': coverage, 'portrait_css': portrait, 'landscape_css': landscape, 'requests': server.requests,
-                          'compact_css': compact, 'download_bytes': len(PAYLOAD), 'xdg_download_open_trash': True,
+                          'compact_css': compact, 'fullscreen_css': fullscreen, 'fullscreen_exit': ['Escape', 'page', 'button', 'edge'],
+                          'download_bytes': len(PAYLOAD), 'xdg_download_open_trash': True,
                           'site_cookie_cleared': True, 'cpu_requested': cpu}, indent=2))
 
 

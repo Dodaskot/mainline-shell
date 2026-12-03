@@ -42,6 +42,7 @@ class Browser:
         self.snapshot_pending = False
         self.tabs = {}
         self.current = None
+        self.fullscreen_view = None
         self.revision = None
         self.pending_window = None
         self.next_tab_view = None
@@ -141,10 +142,33 @@ class Browser:
         view.connect('notify::uri', self.state)
         if self.mobile:
             view.get_back_forward_list().connect('changed', lambda *_: self.state(view))
+            view.connect('enter-fullscreen', self.enter_fullscreen)
+            view.connect('leave-fullscreen', self.leave_fullscreen)
         view.connect('decide-policy', self.policy)
         view.connect('permission-request', lambda _v, req: (req.deny(), True)[1])
         view.connect('web-process-terminated', lambda *_: self.send('SPage process stopped. Reload the page.'))
         view.connect('create', self.create_window)
+
+    def enter_fullscreen(self, view):
+        if view == self.current and self.visible:
+            self.fullscreen_view = view
+            self.send('VN')
+        else:
+            self.exit_fullscreen(view)
+        return True
+
+    def leave_fullscreen(self, view):
+        if view == self.fullscreen_view:
+            self.fullscreen_view = None
+            self.send('V0')
+        return True
+
+    @staticmethod
+    def exit_fullscreen(view):
+        view.evaluate_javascript(
+            'if (document.fullscreenElement) document.exitFullscreen()',
+            -1, 'mainline-browser', None, None, None, None,
+        )
 
     def create_window(self, opener, action):
         if opener != self.current or not self.visible or not action.is_user_gesture():
@@ -181,12 +205,18 @@ class Browser:
                 view.load_uri(address(fallback))
         self.revision = revision
         self.current = self.tabs[ident]
+        leaving_fullscreen = self.fullscreen_view and self.current != self.fullscreen_view
+        if leaving_fullscreen:
+            self.exit_fullscreen(self.fullscreen_view)
+            self.fullscreen_view = None
         self.stack.set_visible_child(self.current)
         self.current.grab_focus()
         self.touch = None
         self.mouse_pressed = False
         self.apply_focus()
         self.send('I' + revision)
+        if leaving_fullscreen:
+            self.send('V0')
         self.state(self.current)
 
     def policy(self, view, decision, kind):
@@ -318,6 +348,8 @@ class Browser:
             v.go_forward()
         elif op == 'R':
             v.reload()
+        elif op == 'F' and text == '0' and self.fullscreen_view:
+            self.exit_fullscreen(self.fullscreen_view)
         elif op == 'O':
             closed = [text] if text else [k for k, view in self.tabs.items() if view != v]
             for ident in closed:

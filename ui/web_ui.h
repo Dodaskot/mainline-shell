@@ -41,6 +41,8 @@ static bool web_float_visible(const App*a);
 #include "desktop_downloads.h"
 static void web_tab_new(App*a);
 static bool desktop_browser_fixed(const App *a);
+static bool mobile_browser_fullscreen(const App *a);
+static void render_mobile_browser_fullscreen(App *a);
 static void desktop_browser_request_viewport(App *a);
 static bool desktop_browser_legacy_capture;
 #endif
@@ -282,6 +284,13 @@ static void web_control_message(App *a,char *msg,ssize_t n){
     }else if(msg[0]=='U'&&strcmp(a->web_url,msg+1)){
         copy(a->web_url,sizeof(a->web_url),msg+1);a->dirty=true;
         if(a->web_tab_count&&strcmp(msg+1,"about:blank"))copy(a->web_tabs[a->web_tab].url,sizeof(a->web_tabs[0].url),msg+1);
+#ifdef MAINLINE_SHELL
+    }else if(msg[0]=='V'&&n==2&&msg[1]=='N'&&desktop_mobile_session){
+        if(!web_page_shown(a)||a->web_menu||a->locked||a->qs.visible){web_send(a,"F0");return;}
+        a->web_fullscreen='N';a->web_mode=0;a->web_kb_shown=false;a->focus=-1;a->dirty=true;
+    }else if(msg[0]=='V'&&n==2&&msg[1]=='0'&&desktop_mobile_session){
+        if(a->web_fullscreen=='N'){a->web_fullscreen=0;a->focus=-1;a->dirty=true;}
+#endif
     }else if(msg[0]=='V'&&n==2&&(msg[1]=='0'||msg[1]=='P'||msg[1]=='L')){
         /* A video went into full screen (upright or on its side) or left it (2026-11-20). */
         a->web_fullscreen=msg[1]=='0'?0:msg[1];a->web_mode=0;a->web_menu=false;a->dirty=true;
@@ -1181,7 +1190,10 @@ static void render_web_starting(App*a){
 #endif
 
 static void render_web(App *a){
-    if(a->web_fullscreen&&a->web_visible){
+#ifdef MAINLINE_SHELL
+    if(mobile_browser_fullscreen(a)){render_mobile_browser_fullscreen(a);return;}
+#endif
+    if((a->web_fullscreen=='P'||a->web_fullscreen=='L')&&a->web_visible){
         rectangle(a,(Rect){0,0,CW,CH},0xff000000u);web_render_frame(a);a->web_pixels_stale=false;return;
     }
     if(!a->web_mode)a->web_kb_shown=false;
@@ -1340,7 +1352,12 @@ static bool web_action(App *a,int id){
         web_send(a,id==A_WEB_HISTORY?"B":"G");
     }
     else if(id==A_WEB_RELOAD){if(a->web_fd<0)web_resume(a);else web_send(a,"R");}
-    else if(id==A_BACK&&a->web_fullscreen){web_send(a,"F0");}
+    else if(id==A_BACK&&a->web_fullscreen){
+        web_send(a,"F0");
+#ifdef MAINLINE_SHELL
+        if(a->web_fullscreen=='N'){a->web_fullscreen=0;a->focus=-1;}
+#endif
+    }
     else if(id==A_BACK){
         if(a->web_file_sheet>=0)a->web_file_sheet=-1;
         else if(a->web_menu)web_menu_close(a);
@@ -1379,6 +1396,9 @@ static void web_cancel_touch(App *a){
 }
 
 static bool web_pointer(App *a,bool down,int x,int y){
+#ifdef MAINLINE_SHELL
+    if(a->web_fullscreen=='N')return false;  /* Native input uses the full Wayland viewport. */
+#endif
     if(a->screen!=WEB_BROWSER||!a->web_visible||(!web_page_shown(a)&&!a->web_fullscreen)||a->web_menu)return false;
     if(!down){
         if(!a->web_drag)return false;

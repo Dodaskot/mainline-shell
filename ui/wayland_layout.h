@@ -314,6 +314,11 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
         }
         return layout;
     }
+    if(mobile_browser_fullscreen(a)){
+        Rect exit=mobile_browser_fullscreen_exit();
+        layout_box(&layout,exit,exit.x,exit.y,1.0,0,0);
+        return layout;
+    }
     if(mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_file_volumes_fixed(a)||mobile_settings_fixed(a)||mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a)||mobile_text_dialog_fixed(a)||mobile_browser_reflow(a)||mobile_system_fixed(a)){
         int canvas=mobile_home_width(),content_height=mobile_home_height();
         layout_box(&layout,(Rect){0,0,canvas,content_height},(width-canvas)/2,0,1.0,0,0);
