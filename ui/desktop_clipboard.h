@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: MIT
- * Text transfers between the editor and other Wayland clients via wl-clipboard.
- * Pending data lives in an anonymous file. The renderer never waits for a source.
+ * Text transfers between the editor and other Wayland clients. The mobile
+ * editor reads its focused Wayland selection without blocking the renderer.
  */
 #ifndef MAINLINE_DESKTOP_CLIPBOARD_H
 #define MAINLINE_DESKTOP_CLIPBOARD_H
 static struct {
     pid_t pid;
     int fd;
-    bool paste, abandoned;
+    bool paste, receiving, abandoned;
     uint64_t deadline;
     size_t cursor;
     char original[TEXT_LIMIT+1];
+    char received[TEXT_LIMIT+1];
+    size_t received_length;
 } clipboard = {.fd=-1};
 
 static bool clipboard_utf8(const char *text, size_t length) {
@@ -28,16 +30,28 @@ static void clipboard_reset(void) {
     if (clipboard.fd >= 0) close(clipboard.fd);
     clipboard.fd = -1;
     clipboard.pid = 0;
+    clipboard.receiving = false;
+    clipboard.received_length = 0;
     clipboard.original[0] = 0;
     clipboard.abandoned = false;
 }
 
 static void clipboard_start(App *a, bool paste) {
-    if (clipboard.pid) {toast(a,"Clipboard transfer in progress"); return;}
+    if (clipboard.fd>=0) {toast(a,"Clipboard transfer in progress"); return;}
     if (a->screen != FILE_EDIT && (paste || a->screen != FILE_TEXT)) return;
     if (paste && a->fs_truncated) return;
     if (!paste && shell_wl_copy_touch(a)) return;
-    int fd = memfd_create("mainline-clipboard", MFD_CLOEXEC);
+    int fd;
+    if (paste && shell_wl_receive_text(&fd)) {
+        if (fd<0) {toast(a,"Clipboard text unavailable"); return;}
+        clipboard.fd=fd;
+        clipboard.receiving=clipboard.paste=true;
+        clipboard.deadline=milliseconds()+5000;
+        clipboard.cursor=a->fs_cursor;
+        copy(clipboard.original,sizeof(clipboard.original),a->fs_text);
+        return;
+    }
+    fd = memfd_create("mainline-clipboard", MFD_CLOEXEC);
     if (fd < 0) {toast(a,"Clipboard unavailable"); return;}
     if (!paste && (write(fd,a->fs_text,a->fs_length)!=(ssize_t)a->fs_length || lseek(fd,0,SEEK_SET)<0)) {
         close(fd); toast(a,"Could not copy text"); return;
@@ -59,7 +73,48 @@ static void clipboard_start(App *a, bool paste) {
     if (paste) copy(clipboard.original,sizeof(clipboard.original),a->fs_text);
 }
 
+static bool clipboard_paste_target(const App *a) {
+    return !clipboard.abandoned && a->screen==FILE_EDIT && !a->fs_truncated &&
+        a->fs_cursor==clipboard.cursor && !strcmp(a->fs_text,clipboard.original);
+}
+
+static void clipboard_insert(App *a, const char *text, size_t length) {
+    if (!clipboard_paste_target(a)) return;
+    if (length>TEXT_LIMIT-a->fs_length) toast(a,"Clipboard text exceeds editor limit");
+    else if (!clipboard_utf8(text,length)) toast(a,"Clipboard text is not UTF-8");
+    else if (length) {
+        size_t at=a->fs_cursor;
+        memmove(a->fs_text+at+length,a->fs_text+at,a->fs_length-at+1);
+        memcpy(a->fs_text+at,text,length);
+        a->fs_cursor+=length; a->fs_length+=length;
+        a->fs_dirty=a->fs_caret_follow=a->dirty=true;
+    }
+}
+
+static void clipboard_read(App *a) {
+    if (!clipboard_paste_target(a)) {
+        clipboard_reset();
+        return;
+    }
+    if (milliseconds()>=clipboard.deadline) toast(a,"Clipboard text unavailable");
+    else {
+        size_t length=clipboard.received_length;
+        ssize_t used=read(clipboard.fd,clipboard.received+length,sizeof(clipboard.received)-length);
+        if (used>0) {
+            clipboard.received_length+=(size_t)used;
+            if (clipboard.received_length<=TEXT_LIMIT-a->fs_length) return;
+            toast(a,"Clipboard text exceeds editor limit");
+        } else if (used==0) {
+            clipboard.received[length]=0;
+            clipboard_insert(a,clipboard.received,length);
+        } else if (errno==EAGAIN||errno==EINTR) return;
+        else toast(a,"Clipboard text unavailable");
+    }
+    clipboard_reset();
+}
+
 static void clipboard_tick(App *a) {
+    if (clipboard.receiving) {clipboard_read(a); return;}
     if (!clipboard.pid) return;
     int status=0;
     pid_t ended=waitpid(clipboard.pid,&status,WNOHANG);
@@ -72,26 +127,21 @@ static void clipboard_tick(App *a) {
         toast(a,"Clipboard text unavailable");
     } else if (!clipboard.paste) {
         toast(a,"Text copied");
-    } else if (!clipboard.abandoned && a->screen==FILE_EDIT && a->fs_cursor==clipboard.cursor &&
-               !strcmp(a->fs_text,clipboard.original)) {
+    } else if (clipboard_paste_target(a)) {
         char text[TEXT_LIMIT+2];
         ssize_t used=pread(clipboard.fd,text,sizeof(text)-1,0);
-        if (used<0 || (size_t)used>TEXT_LIMIT-a->fs_length) toast(a,"Clipboard text exceeds editor limit");
+        if (used<0) toast(a,"Clipboard text unavailable");
         else {
             text[used]=0;
-            if (!clipboard_utf8(text,(size_t)used)) toast(a,"Clipboard text is not UTF-8");
-            else if (used) {
-                size_t at=a->fs_cursor;
-                memmove(a->fs_text+at+used,a->fs_text+at,a->fs_length-at+1);
-                memcpy(a->fs_text+at,text,(size_t)used);
-                a->fs_cursor+=(size_t)used; a->fs_length+=(size_t)used;
-                a->fs_dirty=a->fs_caret_follow=a->dirty=true;
-            }
+            clipboard_insert(a,text,(size_t)used);
         }
     }
     clipboard_reset();
 }
 
-static void clipboard_leave_editor(void) {if (clipboard.pid && clipboard.paste) clipboard.abandoned=true;}
+static void clipboard_leave_editor(void) {
+    if (clipboard.receiving) clipboard_reset();
+    else if (clipboard.pid && clipboard.paste) clipboard.abandoned=true;
+}
 static void clipboard_stop(void) {desktop_stop_child(clipboard.pid); clipboard_reset();}
 #endif

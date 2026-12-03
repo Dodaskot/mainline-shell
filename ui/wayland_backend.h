@@ -40,6 +40,11 @@ typedef struct {
     bool entered;
 } ShellWlOutput;
 typedef struct {
+    struct wl_data_offer *proxy;
+    unsigned preference;
+    char mime[sizeof("text/plain;charset=utf-8")];
+} ShellWlTextOffer;
+typedef struct {
     App *app;
     ShellLayout layout;
     struct wl_display *display;
@@ -59,6 +64,7 @@ typedef struct {
     struct wl_data_device_manager *data_manager;
     struct wl_data_device *data_device;
     struct wl_data_source *copy_source;
+    ShellWlTextOffer pending_offer, selection_offer;
     uint32_t data_manager_name, touch_action_serial;
     size_t copy_length;
     char copy_text[TEXT_LIMIT];
@@ -155,26 +161,49 @@ static const struct wl_data_source_listener shell_wl_copy_listener={
     .target=shell_wl_copy_target,.send=shell_wl_copy_send,.cancelled=shell_wl_copy_cancel
 };
 
-static void shell_wl_ignore_mime(void *data,struct wl_data_offer *offer,const char *mime){
-    (void)data;(void)offer;(void)mime;
+static void shell_wl_clear_offer(ShellWlTextOffer *offer){
+    if(offer->proxy)wl_data_offer_destroy(offer->proxy);
+    *offer=(ShellWlTextOffer){0};
 }
 
-static const struct wl_data_offer_listener shell_wl_ignore_offer_listener={.offer=shell_wl_ignore_mime};
+static void shell_wl_offer_mime(void *data,struct wl_data_offer *offer,const char *mime){
+    ShellWayland *w=data;
+    ShellWlTextOffer *pending=&w->pending_offer;
+    if(pending->proxy!=offer)return;
+    unsigned preference=!g_ascii_strcasecmp(mime,shell_wl_copy_mime)?3:
+        !strcmp(mime,"UTF8_STRING")?2:!g_ascii_strcasecmp(mime,"text/plain")?1:0;
+    if(preference<=pending->preference)return;
+    pending->preference=preference;
+    copy(pending->mime,sizeof(pending->mime),mime);
+}
+
+static const struct wl_data_offer_listener shell_wl_offer_listener={.offer=shell_wl_offer_mime};
 
 static void shell_wl_offer(void *data,struct wl_data_device *device,struct wl_data_offer *offer){
-    (void)data;(void)device;
-    wl_data_offer_add_listener(offer,&shell_wl_ignore_offer_listener,NULL);
+    (void)device;
+    ShellWayland *w=data;
+    shell_wl_clear_offer(&w->pending_offer);
+    w->pending_offer.proxy=offer;
+    wl_data_offer_add_listener(offer,&shell_wl_offer_listener,w);
 }
 
-static void shell_wl_ignore_selection(void *data,struct wl_data_device *device,struct wl_data_offer *offer){
-    (void)data;(void)device;
-    if(offer)wl_data_offer_destroy(offer);
+static void shell_wl_selection(void *data,struct wl_data_device *device,struct wl_data_offer *offer){
+    (void)device;
+    ShellWayland *w=data;
+    shell_wl_clear_offer(&w->selection_offer);
+    /* The core protocol introduces the selection offer and its MIME types
+     * immediately before this event. Read it only on an explicit Paste. */
+    if(offer&&offer==w->pending_offer.proxy){
+        w->selection_offer=w->pending_offer;
+        w->pending_offer=(ShellWlTextOffer){0};
+    }
 }
 
 static void shell_wl_ignore_drag_enter(void *data,struct wl_data_device *device,uint32_t serial,
         struct wl_surface *surface,wl_fixed_t x,wl_fixed_t y,struct wl_data_offer *offer){
-    (void)serial;(void)surface;(void)x;(void)y;
-    shell_wl_ignore_selection(data,device,offer);
+    (void)device;(void)serial;(void)surface;(void)x;(void)y;
+    ShellWayland *w=data;
+    if(offer&&offer==w->pending_offer.proxy)shell_wl_clear_offer(&w->pending_offer);
 }
 
 static void shell_wl_ignore_drag(void *data,struct wl_data_device *device){
@@ -185,12 +214,25 @@ static void shell_wl_ignore_motion(void *data,struct wl_data_device *device,uint
     (void)data;(void)device;(void)time;(void)x;(void)y;
 }
 
-static const struct wl_data_device_listener shell_wl_copy_device_listener={
+static const struct wl_data_device_listener shell_wl_data_device_listener={
     .data_offer=shell_wl_offer,.enter=shell_wl_ignore_drag_enter,.leave=shell_wl_ignore_drag,
-    .motion=shell_wl_ignore_motion,.drop=shell_wl_ignore_drag,.selection=shell_wl_ignore_selection
+    .motion=shell_wl_ignore_motion,.drop=shell_wl_ignore_drag,.selection=shell_wl_selection
 };
 
-static void shell_wl_copy_close(ShellWayland *w){
+static void shell_wl_bind_clipboard(ShellWayland *w){
+    if(!w->data_manager||!w->seat||w->data_device)return;
+    w->data_device=wl_data_device_manager_get_data_device(w->data_manager,w->seat);
+    if(w->data_device)wl_data_device_add_listener(w->data_device,&shell_wl_data_device_listener,w);
+}
+
+static void shell_wl_clear_selection(ShellWayland *w){
+    if(clipboard.receiving)clipboard_leave_editor();
+    shell_wl_clear_offer(&w->selection_offer);
+}
+
+static void shell_wl_clipboard_close(ShellWayland *w){
+    shell_wl_clear_selection(w);
+    shell_wl_clear_offer(&w->pending_offer);
     if(w->copy_source)wl_data_source_destroy(w->copy_source);
     if(w->data_device)wl_data_device_release(w->data_device);
     if(w->copy_writer_watch)g_source_remove(w->copy_writer_watch);
@@ -206,11 +248,7 @@ static bool shell_wl_copy_touch(App *a){
     ShellWayland *w=&shell_wl;
     if(!w->mobile||w->keyboard||!w->touch_action_serial||!w->data_manager||!w->seat)return false;
     /* Use the actual activation event from this renderer, never a cached focus serial. */
-    if(!w->data_device){
-        w->data_device=wl_data_device_manager_get_data_device(w->data_manager,w->seat);
-        if(!w->data_device){toast(a,"Clipboard unavailable");return true;}
-        wl_data_device_add_listener(w->data_device,&shell_wl_copy_device_listener,w);
-    }
+    if(!w->data_device){toast(a,"Clipboard unavailable");return true;}
     struct wl_data_source *source=wl_data_device_manager_create_data_source(w->data_manager);
     if(!source){toast(a,"Clipboard unavailable");return true;}
     wl_data_source_add_listener(source,&shell_wl_copy_listener,w);
@@ -222,6 +260,22 @@ static bool shell_wl_copy_touch(App *a){
     w->copy_length=a->fs_length;
     memcpy(w->copy_text,a->fs_text,w->copy_length);
     toast(a,"Text copied");
+    return true;
+}
+
+static bool shell_wl_receive_text(int *fd){
+    ShellWayland *w=&shell_wl;
+    if(!w->data_device)return false;
+    *fd=-1;
+    const ShellWlTextOffer *offer=&w->selection_offer;
+    if(!offer->proxy||!offer->preference)return true;
+    int channel[2];
+    if(pipe2(channel,O_CLOEXEC)<0)return true;
+    if(fcntl(channel[0],F_SETFL,O_NONBLOCK)==0){
+        wl_data_offer_receive(offer->proxy,offer->mime,channel[1]);
+        *fd=channel[0];
+    }else close(channel[0]);
+    close(channel[1]);
     return true;
 }
 
@@ -301,6 +355,7 @@ static void shell_wl_set_overlay(bool overlay){
          * while the external keyboard releases its reserved area. */
         zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,overlay?-1:0);
         if(overlay)(void)shell_wl_mobile_control("keyboard-hide");
+        else shell_wl_clear_selection(w);
     }
     shell_wl_layer_keyboard(overlay);wl_surface_commit(w->surface);wl_display_flush(w->display);
 }
@@ -875,6 +930,7 @@ static void shell_wl_keyboard_enter(void*data,struct wl_keyboard*k,uint32_t seri
 }
 static void shell_wl_keyboard_leave(void*data,struct wl_keyboard*k,uint32_t serial,struct wl_surface*s){
     (void)data;(void)k;(void)serial;(void)s;shell_wl.repeat_at=0;shell_wl.app->hw_mods=0;if(shell_wl.compose)xkb_compose_state_reset(shell_wl.compose);
+    if(shell_wl.data_device)shell_wl_clear_selection(&shell_wl);
 }
 /* Browser chrome handles these once per physical key press, before text input or repeat. */
 static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
@@ -974,11 +1030,12 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
         w->toplevel_manager=wl_registry_bind(r,name,&zwlr_foreign_toplevel_manager_v1_interface,version<3?version:3);
         zwlr_foreign_toplevel_manager_v1_add_listener(w->toplevel_manager,&shell_wl_toplevel_listener,w);
     }
+    shell_wl_bind_clipboard(w);
 }
 static void shell_wl_global_remove(void*data,struct wl_registry*r,uint32_t name){
     (void)data;(void)r;ShellWayland*w=&shell_wl;
     if(name==w->seat_name&&w->seat){
-        shell_wl_copy_close(w);
+        shell_wl_clipboard_close(w);
         if(w->pointer){wl_pointer_destroy(w->pointer);w->pointer=NULL;}
         if(w->keyboard){wl_keyboard_destroy(w->keyboard);w->keyboard=NULL;}
         if(w->touch){wl_touch_destroy(w->touch);w->touch=NULL;}
@@ -987,7 +1044,7 @@ static void shell_wl_global_remove(void*data,struct wl_registry*r,uint32_t name)
         shell_wl_touch_cancel(NULL,NULL);if(w->compose)xkb_compose_state_reset(w->compose);
     }
     if(name==w->data_manager_name&&w->data_manager){
-        shell_wl_copy_close(w);
+        shell_wl_clipboard_close(w);
         wl_data_device_manager_destroy(w->data_manager);
         w->data_manager=NULL;w->data_manager_name=0;
     }
@@ -1118,7 +1175,7 @@ static bool shell_wl_wait(int timeout){
     /* The AT-SPI bridge receives requests on GLib's main context. Include
      * those descriptors in the same wait as Wayland so an idle screen can
      * answer assistive clients immediately, without periodic busy polling. */
-    enum { shell_fds=5, local_capacity=16 };
+    enum { shell_fds=6, local_capacity=16 };
     GPollFD local[shell_fds+local_capacity],*fds=local;
     GMainContext *context=g_main_context_default();
     bool acquired=g_main_context_acquire(context);
@@ -1139,6 +1196,7 @@ static bool shell_wl_wait(int timeout){
     fds[2]=(GPollFD){w->app->job.pid?w->app->job.fderr:-1,G_IO_IN,0};
     fds[3]=(GPollFD){w->app->web_fd,G_IO_IN,0};
     fds[4]=(GPollFD){desktop_motion_fd(),G_IO_IN,0};
+    fds[5]=(GPollFD){clipboard.receiving?clipboard.fd:-1,G_IO_IN,0};
     int rc=g_poll(fds,(guint)count+shell_fds,timeout);
     bool ok=rc>=0||errno==EINTR;
     if(rc>0&&(fds[0].revents&G_IO_IN))ok=wl_display_read_events(w->display)>=0;
@@ -1213,7 +1271,7 @@ static bool shell_wl_paths(App*a){
 }
 static void shell_wl_close(void){
     ShellWayland*w=&shell_wl;
-    shell_wl_copy_close(w);
+    shell_wl_clipboard_close(w);
     if(w->data_manager)wl_data_device_manager_destroy(w->data_manager);
     if(w->frame)wl_callback_destroy(w->frame);
     if(w->motion_probe)wl_callback_destroy(w->motion_probe);
