@@ -2334,6 +2334,9 @@ msgstr "Cada sistema tiene sus propios /etc y /var. El /home compartido requiere
 msgid "Each ZIP's own script decides what is written. They can reach only these partitions:"
 msgstr "El script de cada ZIP decide qué se escribe. Solo alcanzan estas particiones:"
 
+msgid "Edit"
+msgstr "Editar"
+
 msgid "Edit current theme"
 msgstr "Editar tema actual"
 

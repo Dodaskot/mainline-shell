@@ -2337,6 +2337,9 @@ msgstr "Jedes System hat eigene /etc und /var. Gemeinsames /home braucht gleiche
 msgid "Each ZIP's own script decides what is written. They can reach only these partitions:"
 msgstr "Was geschrieben wird, entscheidet das eigene Skript jedes ZIPs. Sie erreichen nur diese Partitionen:"
 
+msgid "Edit"
+msgstr "Ändern"
+
 msgid "Edit current theme"
 msgstr "Aktuelles Design bearbeiten"
 
@@ -9300,3 +9303,15 @@ msgstr "8 bis 63 Zeichen oder 64 Hexadezimalziffern eingeben."
 
 msgid "Allow this device to pair?"
 msgstr "Dieses Gerät koppeln lassen?"
+
+msgid "Edit folder path"
+msgstr "Ordnerpfad bearbeiten"
+
+msgid "Folder path"
+msgstr "Ordnerpfad"
+
+msgid "Folder path is too long"
+msgstr "Der Ordnerpfad ist zu lang"
+
+msgid "Volume-relative path"
+msgstr "Pfad relativ zum Volume-Stamm"

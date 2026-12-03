@@ -37,17 +37,25 @@ class FilesLocale:
     dates: tuple[str, str, str]
     clear: str
     apply: str
+    edit_path: str
+    edit_short: str
+    folder_path: str
+    open_folder: str
+    cancel: str
+    space: str
 
 
 LOCALES = {
     "de": FilesLocale(2, "deu", "Startseite", "Dateien", "Persönlicher Ordner", "Im Ordner suchen",
                       "Sortieren nach", ("Nach Name", "Neueste zuerst", "Älteste zuerst", "Größte zuerst"),
                       "Suche und Filter", "Geändert", ("Beliebiges Datum", "Letzte 7 Tage", "Letzte 30 Tage"),
-                      "Filter leeren", "Anwenden"),
+                      "Filter leeren", "Anwenden", "Ordnerpfad bearbeiten", "Ändern", "Ordnerpfad", "Ordner öffnen",
+                      "Abbrechen", "Leertaste"),
     "uk": FilesLocale(1, "ukr", "Домівка", "Файли", "Домівка", "Пошук у папці",
                       "Сортувати за", ("За назвою", "Спочатку новіші", "Спочатку старіші", "Спочатку більші"),
                       "Пошук і фільтри", "Дата зміни", ("Будь-яка дата", "За 7 днів", "За 30 днів"),
-                      "Очистити фільтри", "Застосувати"),
+                      "Очистити фільтри", "Застосувати", "Змінити шлях до папки", "Змінити", "Шлях до папки", "Відкрити теку",
+                      "Скасувати", "Пробіл"),
 }
 
 
@@ -56,7 +64,7 @@ def normalized_label(value):
                             if not unicodedata.combining(char)).split())
 
 
-def exercise(stage, output, profile, gpu=False, language="de"):
+def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=False):
     locale = LOCALES[language]
     by_name, newest, oldest, largest = locale.sort_options
     import gi
@@ -146,17 +154,18 @@ def exercise(stage, output, profile, gpu=False, language="de"):
                         frame.resize((frame.width * 2, frame.height * 2), Image.Resampling.BICUBIC).save(ocr_input)
                 words = subprocess.check_output(
                     ["tesseract", ocr_input, "stdout", "-l", locale.ocr, "--psm", segmentation],
-                    stderr=subprocess.DEVNULL, text=True, timeout=8)
+                    env=dict(env, OMP_THREAD_LIMIT="1"), stderr=subprocess.DEVNULL, text=True, timeout=8)
                 (output / (screenshot.stem + ".ocr.txt")).write_text(words)
-                return all(normalized_label(label) in normalized_label(words) for label in labels)
+                text = normalized_label(words)
+                return text if all(text.count(normalized_label(label)) >= labels.count(label) for label in labels) else None
 
-            wait_for(heading_visible, f"visible localized text {labels}", client)
+            return wait_for(heading_visible, f"visible localized text {labels}", client)
 
         def box(node):
             rect = node.get_extents(Atspi.CoordType.WINDOW)
             return rect.x, rect.y, rect.width, rect.height
 
-        def filter_crop(node):
+        def displayed_rect(node):
             state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
             output = state["outputs"][0]
             x, y, w, h = box(node)
@@ -164,7 +173,11 @@ def exercise(stage, output, profile, gpu=False, language="de"):
                 view = next(item["rect"] for item in state["windows"] if item["app"] == "org.dodaskot.MainlineShell.Files")
                 x += view["x"] - output["rect"]["x"]
                 y += view["y"] - output["rect"]["y"]
-            return tuple(round(value * output["scale"]) for value in (x + 42, y + 3, x + w - 24, y + h - 3))
+            return x, y, w, h, output["scale"]
+
+        def filter_crop(node):
+            x, y, w, h, scale = displayed_rect(node)
+            return tuple(round(value * scale) for value in (x + 42, y + 3, x + w - 24, y + h - 3))
 
         def tap(pointer, node, width, height):
             x, y, w, h = box(node)
@@ -180,6 +193,112 @@ def exercise(stage, output, profile, gpu=False, language="de"):
             bounds = [box(found[name]) for name in names]
             return bounds if {item[3] for item in bounds} == {48} and len({item[0] for item in bounds}) == columns else None
 
+        def path_dialog():
+            target = home / "Home folder Єнотk"
+            target.mkdir()
+            # A real filename that also has a catalog translation must stay literal.
+            marker = target / "Edit"
+            marker.write_text("Opened the literal path.\n")
+            literal = f"/{target.name}"
+            controls = (locale.folder_path, locale.cancel, locale.open_folder)
+
+            def open_path():
+                edit = wait_for(lambda: nodes().get(locale.edit_path), locale.edit_path, client)
+                assert edit.do_action(0)
+
+            def dialog():
+                shown = nodes(locale.folder_path)
+                entry = shown.get(locale.folder_path)
+                if (entry and entry.get_role() == Atspi.Role.ENTRY and all(name in shown for name in controls)
+                        and entry.get_state_set().contains(Atspi.StateType.EDITABLE)):
+                    return shown
+                return None
+
+            def ready():
+                return wait_for(dialog, f"localized path sheet with AT-SPI label {locale.folder_path}", client)
+
+            def value():
+                shown = dialog()
+                return Atspi.Text.get_text(shown[locale.folder_path], 0, -1) if shown else None
+
+            def verify_caret(path):
+                shown = ready()
+                entry = shown[locale.folder_path]
+                assert value() == path
+                assert Atspi.Text.get_caret_offset(entry) == len(path), path
+                assert box(entry)[3] == (48 if mobile else 40), box(entry)
+                return shown
+
+            def capture_dialog(name):
+                x, y, width, _, scale = displayed_rect(ready()[locale.folder_path])
+                labels = tuple(round(value * scale) for value in (x, y - 64, x + width, y - 3))
+                text = capture_text(name, locale.folder_path, locale.folder_path, crop=labels, segmentation="6")
+                assert normalized_label("Folder path") not in text, text
+
+            if not mobile:
+                edit = wait_for(lambda: nodes().get(locale.edit_path), locale.edit_path, client)
+                x, y, width, height, scale = displayed_rect(edit)
+                label = tuple(round(value * scale) for value in (x + 2, y + 2, x + width - 2, y + height - 2))
+                capture_text("path-toolbar.png", locale.edit_short, crop=label, segmentation="7")
+            open_path()
+            verify_caret("/")
+            assert Atspi.EditableText.set_text_contents(ready()[locale.folder_path], "/Cancelled folder")
+            verify_caret("/Cancelled folder")
+            capture_dialog("path-dialog-cancel.png")
+            assert ready()[locale.cancel].do_action(0)
+            wait_for(lambda: matching(*NAMES), "Cancel leaves the original folder open", client)
+            assert not nodes().get(marker.name)
+
+            open_path()
+            verify_caret("/")
+            draft = literal[:-1] if mobile else literal
+            assert Atspi.EditableText.set_text_contents(ready()[locale.folder_path], draft)
+            verify_caret(draft)
+            rotations = []
+            if mobile:
+                pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+                initial = ready()
+                assert locale.space in initial
+                capture_dialog("path-dialog-portrait.png")
+                for angle, expected in (("90", draft), ("270", literal)):
+                    subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--transform", angle],
+                                   env=env, check=True, timeout=5)
+
+                    def side_keyboard():
+                        shown = dialog()
+                        if shown and locale.space in shown and "k" in shown:
+                            field, key = box(shown[locale.folder_path]), box(shown["k"])
+                            if field[0] + field[2] <= key[0] and key[0] + key[2] <= 1204 and key[1] + key[3] <= 540:
+                                return shown
+                        return None
+
+                    rotated = wait_for(side_keyboard, "rotated path field and separate visible keyboard", client)
+                    verify_caret(expected)
+                    capture_dialog(f"path-dialog-{angle}.png")
+                    rotations.append({"transform": angle, "field": box(rotated[locale.folder_path]),
+                                      "keyboard_key": box(rotated["k"]), "caret": len(expected)})
+                    if angle == "90":
+                        tap(pointer, rotated["k"], 1204, 540)
+                        wait_for(lambda: value() == literal, "real virtual key enters the literal path", client)
+                        verify_caret(literal)
+                subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--transform", "normal"],
+                               env=env, check=True, timeout=5)
+                wait_for(lambda: (shown := dialog()) and (key := shown.get("k")) and box(key)[1] > 540,
+                         "portrait path keyboard restored", client)
+            verify_caret(literal)
+            capture_dialog("path-dialog-open.png")
+            assert ready()[locale.open_folder].do_action(0)
+            wait_for(lambda: nodes().get(marker.name), "Open folder reaches the real literal directory", client)
+            capture("path-dialog-result.png")
+            open_path()
+            verify_caret(literal)
+            assert ready()[locale.cancel].do_action(0)
+            wait_for(lambda: nodes().get(marker.name), "Cancel from literal directory preserves that folder", client)
+            return {"title_and_entry": locale.folder_path, "accessible_open_action": locale.edit_path,
+                    "toolbar_label": locale.edit_short if not mobile else None,
+                    "cancel": locale.cancel, "submit": locale.open_folder,
+                    "literal_path": literal, "literal_marker": marker.name, "rotations": rotations}
+
         if mobile:
             files = wait_for(lambda: nodes(locale.home).get(locale.files),
                              "mobile Files launcher", client)
@@ -188,6 +307,12 @@ def exercise(stage, output, profile, gpu=False, language="de"):
         assert all(rows[name].get_extents(Atspi.CoordType.WINDOW).width > 0 for name in NAMES)
         if gpu:
             wait_for(lambda: "glass on the GPU:" in (output / "files.log").read_text(), "GPU material", client)
+        if path_dialog_only:
+            result = {"profile": profile, "language": language, "path_dialog": path_dialog()}
+            (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+            return
+
         toolbar = (locale.search, locale.sort_title)
         if mobile:
             capture_text("files.png", locale.home_folder, by_name)
@@ -332,7 +457,7 @@ def exercise(stage, output, profile, gpu=False, language="de"):
                   "sort_title": locale.sort_title, "sort_options": locale.sort_options, "applied_orders": expected_orders,
                   "modified": locale.modified, "date_options": locale.dates, "seven_days_matches": [NAMES[1]],
                   "thirty_days_matches": list(NAMES[1:]),
-                  "literal_filenames": list(NAMES), "responsive": responsive}
+                  "literal_filenames": list(NAMES), "responsive": responsive, "path_dialog": path_dialog()}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         print(json.dumps(result, ensure_ascii=False), flush=True)
 
@@ -345,6 +470,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile", choices=("desktop", "mobile"), default="desktop")
     parser.add_argument("--language", choices=LOCALES, default="de")
     parser.add_argument("--gpu", action="store_true", help="run the same GUI assertions with the GPU helper")
+    parser.add_argument("--path-dialog-only", action="store_true", help="run only the localized folder path dialog")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language, args.path_dialog_only)

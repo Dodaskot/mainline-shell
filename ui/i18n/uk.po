@@ -2334,6 +2334,9 @@ msgstr "Кожна система має власні /etc і /var. Для сп�
 msgid "Each ZIP's own script decides what is written. They can reach only these partitions:"
 msgstr "Що записати, вирішує власний скрипт кожного ZIP. Вони дістають лише до цих розділів:"
 
+msgid "Edit"
+msgstr "Змінити"
+
 msgid "Edit current theme"
 msgstr "Редагувати поточну тему"
 

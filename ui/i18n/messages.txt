@@ -783,6 +783,7 @@ Each shell is installed with its packages. Sxmo and Lomiri come from Debian and 
 Each shell is installed with its packages; the sign-in screen switches between them.
 Each system keeps its own /etc and /var. Shared /home requires matching account IDs. A full Linux backup includes all slots.
 Each ZIP's own script decides what is written. They can reach only these partitions:
+Edit
 Edit current theme
 Edit text
 Editing disabled: file exceeds the 64 KiB UI limit.
