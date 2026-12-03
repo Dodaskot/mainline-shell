@@ -45,13 +45,15 @@ TERMINAL_FRAME = b"""
         linear-gradient(119deg, alpha(#eedbff, .56), alpha(#cde7ff, .27) 48%, alpha(#bdf3da, .53)),
         linear-gradient(173deg, alpha(white, .22), alpha(#cde7ff, .18));
     }
-    window.ml-terminal-glass decoration {
+    window.ml-terminal-frame.ml-terminal-glass decoration {
+      border-color: alpha(#f2edff, .80);
       box-shadow: 0 6px 14px 0 alpha(#3a2f7a, .30), 0 2px 3px 0 alpha(#3a2f7a, .38),
-        inset 0 1px 2px alpha(white, .90),
-        inset 2px 0 3px alpha(#eedbff, .80),
-        inset -2px 0 3px alpha(#bdf3da, .70),
-        inset 0 -2px 3px alpha(#ffe4b3, .64),
-        inset 0 0 0 4px alpha(white, .16);
+        inset 0 0 1px 2px alpha(#70618f, .61),
+        inset 0 0 1px 4px alpha(white, .74),
+        inset 2px 0 3px 3px alpha(#eedbff, .75),
+        inset -2px 0 3px 3px alpha(#bdf3da, .70),
+        inset 0 -2px 3px 3px alpha(#ffe4b3, .64),
+        inset 0 0 4px 5px alpha(white, .20);
     }
     .ml-terminal-glass .ml-caption {
       background-color: transparent;

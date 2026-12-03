@@ -1954,11 +1954,18 @@ static uint32_t shell_wl_premultiply(uint32_t color,unsigned alpha){
     return alpha<<24|red<<16|green<<8|blue;
 }
 
-/* Shade only the rounded perimeter. The inner highlight follows the bevel
- * in logical pixels, leaving labels, controls and the quiet body untouched. */
-static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radius,uint32_t scale){
+static float shell_wl_rim_lobe(float depth,float center,float half_width){
+    return MAX(0.f,1.f-fabsf(depth-center)/half_width);
+}
+
+/* The inner highlight sits behind a narrow, more transmissive groove.
+ * A rounded distance keeps both bands the same width around each corner. */
+static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radius,uint32_t scale,unsigned body_alpha){
     const float logical_per_pixel=(float)SHELL_SCALE_DENOMINATOR/(float)scale;
     const int thickness=(int)ceilf(DESKTOP_FRAME_RIM_LP/logical_per_pixel);
+    const float inverse_alpha=1.f/body_alpha,inverse_width=1.f/MAX(1,width-1);
+    uint32_t white=shell_wl_premultiply(0xffffffu,body_alpha);
+    uint32_t shadow=shell_wl_premultiply(ui_theme->shadow,body_alpha);
     for(int y=0;y<height;y++){
         int edge_y=MIN(y,height-1-y);
         int first=MAX(0,rim_inset((float)radius,edge_y)-1);
@@ -1966,8 +1973,8 @@ static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radi
                  MIN((width+1)/2,thickness+rim_inset((float)MAX(0,radius-thickness),edge_y-thickness)+1);
         float vertical=(float)y/MAX(1,height-1);
         float warm=vertical*vertical;
-        uint32_t lavender=canvas_mix(0xc9c5f9u,0xe9bff2u,warm);
-        uint32_t aqua=canvas_mix(0xbdebf3u,0xffefb9u,warm);
+        uint32_t lavender=shell_wl_premultiply(canvas_mix(0xc9c5f9u,0xe9bff2u,warm),body_alpha);
+        uint32_t aqua=shell_wl_premultiply(canvas_mix(0xbdebf3u,0xffefb9u,warm),body_alpha);
         uint32_t *line=pixels+(size_t)y*width;
         for(int x=first;x<last;x++){
             float px=(float)x+.5f,py=(float)edge_y+.5f;
@@ -1975,21 +1982,34 @@ static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radi
             float depth=cx>0.f&&cy>0.f?radius-sqrtf(cx*cx+cy*cy):MIN(px,py);
             float lp=depth*logical_per_pixel;
             if(lp<-.65f||lp>=DESKTOP_FRAME_RIM_LP)continue;
-            float pigment=.58f*CLAMP(1.f-fabsf(lp-1.6f)/2.6f,0.f,1.f);
-            float shine=.65f*CLAMP(1.f-fabsf(lp-3.35f)/1.5f,0.f,1.f);
-            float shading=.19f*CLAMP(1.f-fabsf(lp-5.0f)/1.2f,0.f,1.f);
-            float edge=(.30f+.28f*(1.f-vertical))*CLAMP(1.f-fabsf(lp-.48f)/.92f,0.f,1.f);
-            float across=(float)x/MAX(1,width-1);
+            float groove=shell_wl_rim_lobe(lp,2.1f,1.55f);
+            float shoulder=shell_wl_rim_lobe(lp,4.65f,1.85f);
+            float pigment=.58f*shell_wl_rim_lobe(lp,1.6f,2.6f);
+            float shine=(.76f+.17f*(1.f-vertical))*shoulder;
+            float shading=.18f*groove+.13f*shell_wl_rim_lobe(lp,7.f,2.f);
+            float edge=(.30f+.28f*(1.f-vertical))*shell_wl_rim_lobe(lp,.48f,.92f);
+            unsigned alpha=body_alpha==255?255u:(unsigned)(body_alpha-48.f*groove+28.f*shoulder+.5f);
+            float alpha_ratio=alpha*inverse_alpha;
+            float across=x*inverse_width;
             for(int side=0;side<2;side++){
                 int column=side?width-1-x:x;
                 uint32_t ink=canvas_mix(lavender,aqua,side?1.f-across:across);
                 uint32_t color=canvas_mix(line[column],ink,pigment);
-                color=canvas_mix(color,ui_theme->shadow,shading);
-                line[column]=canvas_mix(color,0xffffffu,MAX(shine,edge));
+                color=canvas_mix(color,shadow,shading);
+                color=canvas_mix(color,white,MAX(shine,edge));
+                unsigned red=(unsigned)(((color>>16)&255u)*alpha_ratio+.5f);
+                unsigned green=(unsigned)(((color>>8)&255u)*alpha_ratio+.5f);
+                unsigned blue=(unsigned)((color&255u)*alpha_ratio+.5f);
+                line[column]=alpha<<24|red<<16|green<<8|blue;
                 if(column==width-1-column)break;
             }
         }
     }
+}
+
+static uint32_t shell_wl_frame_coverage(uint32_t pixel,unsigned coverage){
+    unsigned alpha=((pixel>>24)*coverage+127u)/255u;
+    return (shell_wl_premultiply(pixel,coverage)&0xffffffu)|(alpha<<24);
 }
 
 static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body){
@@ -2007,11 +2027,10 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
             for(int x=0;x<width;x++)if((row[x]&0xffffffu)==BG)row[x]=tint;
         }
     }
-    if(radius&&ui_effects!=FX_OFF&&!fx_aero()){
+    if(radius&&!daylight&&ui_effects!=FX_OFF&&!fx_aero()){
         Bounds bounds={0,0,width,height};
         Rect outer={0,0,width,height};
-        if(daylight)shell_wl_daylight_rim(pixels,width,height,radius,scale);
-        else glass_root_rim(pixels,width,bounds,outer,(float)radius,(int)shell_wl_scaled_extent(2,scale));
+        glass_root_rim(pixels,width,bounds,outer,(float)radius,(int)shell_wl_scaled_extent(2,scale));
     }
 
     /* The canvas's top byte represents optical coverage. XDG needs premultiplied surface alpha. */
@@ -2019,6 +2038,7 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
     if(body_alpha==255)for(size_t i=0;i<count;i++)pixels[i]|=0xff000000u;
     else for(size_t i=0;i<count;i++)pixels[i]=shell_wl_premultiply(pixels[i],body_alpha);
     if(!radius)return;
+    if(daylight)shell_wl_daylight_rim(pixels,width,height,radius,scale,body_alpha);
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     for(int y=0;y<radius;y++){
         uint32_t *top=pixels+(size_t)y*width,*bottom=pixels+(size_t)(height-1-y)*width;
@@ -2028,11 +2048,10 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
             float opacity=coverage?coverage[x]:canvas_corner_coverage((float)radius,y,x);
             int right=width-1-x;
             unsigned coverage_byte=(unsigned)(opacity*255.f+.5f);
-            unsigned alpha=(coverage_byte*body_alpha+127u)/255u;
-            top[x]=(shell_wl_premultiply(top[x],coverage_byte)&0xffffffu)|(alpha<<24);
-            top[right]=(shell_wl_premultiply(top[right],coverage_byte)&0xffffffu)|(alpha<<24);
-            bottom[x]=(shell_wl_premultiply(bottom[x],coverage_byte)&0xffffffu)|(alpha<<24);
-            bottom[right]=(shell_wl_premultiply(bottom[right],coverage_byte)&0xffffffu)|(alpha<<24);
+            top[x]=shell_wl_frame_coverage(top[x],coverage_byte);
+            top[right]=shell_wl_frame_coverage(top[right],coverage_byte);
+            bottom[x]=shell_wl_frame_coverage(bottom[x],coverage_byte);
+            bottom[right]=shell_wl_frame_coverage(bottom[right],coverage_byte);
         }
     }
 }
