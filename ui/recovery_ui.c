@@ -373,6 +373,9 @@ typedef struct {
     /* 2026-11-20: frames straight from the compositor (web_frames_fd), and page frames shown
      * from the shared slot without a copy in pixels (web_pixels_stale until a full render). */
     int web_frames_fd,web_frame_source;bool web_pixels_stale;
+    size_t web_slot_pixels;
+    unsigned web_viewport_generation,web_frame_generation;
+    int web_viewport_width,web_viewport_height;
     bool web_loading;int web_download;uint64_t web_ring_at;uint32_t web_ring_bg[WEB_RING_PIXELS];
     uint32_t *web_map,*web_frame;char web_note[192],web_url[2049],web_entry[2049],web_last_url[2049];
     uint64_t web_caret_at;  /* the address field's caret blinks from here; typing restarts it on */
@@ -12636,7 +12639,17 @@ static void mouse_wheel(App*a,int notches){
     int x=a->mouse_x,y=a->mouse_y;
     if(a->screen==WEB_BROWSER&&a->web_visible&&web_page_shown(a)&&!a->web_menu&&!a->web_fullscreen&&button_at(a,x,y)<0){
         int bottom=web_page_bottom(a);
-        if(y>=WEB_TOP&&y<bottom){char message[48];snprintf(message,sizeof(message),"W%d %d %d",x/2,(y-WEB_TOP)/2,-notches*MOUSE_WHEEL_PX/2);web_send(a,message);return;}
+        if(y>=WEB_TOP&&y<bottom){
+            int tx=x/2,ty=(y-WEB_TOP)/2;
+            if(a->web_frame_generation){
+                Rect box=web_snapshot_box(a);
+                if(!inside(box,x,y))return;
+                web_picture_coordinates(a,box,x,y,&tx,&ty);
+            }
+            char message[48];
+            snprintf(message,sizeof(message),"W%d %d %d",tx,ty,-notches*MOUSE_WHEEL_PX/2);
+            web_send(a,message);return;
+        }
     }
     enum ScrollSurface kind=scroll_candidate(a,x,y);
     if(kind==SCROLL_NONE)return;

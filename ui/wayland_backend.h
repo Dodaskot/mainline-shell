@@ -121,6 +121,9 @@ typedef struct {
     uint64_t repeat_at;
     double pointer_x,pointer_y,axis;
     bool configured,ready,closed,pointer_inside,pointer_pressed,overlay;
+    bool browser_mouse,browser_touch;
+    bool keyboard_focused,browser_focus_sent;
+    pid_t browser_focus_pid;
     bool square_frame;
     bool mobile,mobile_apps,mobile_activated,mobile_keyboard_target;
     unsigned submitted,released,callbacks;
@@ -752,12 +755,31 @@ static bool shell_wl_press_position(double x,double y,int*px,int*py){
            x>=0&&x<w->width&&(x<w->vx||x>=w->vx+w->vw)&&
            *py>=170&&*py<NAV_BOTTOM;
 }
+static bool shell_wl_browser_hit(const ShellWayland *w,Rect box,double x,double y){
+    return desktop_browser_live_frame(w->app)&&
+           x>=box.x&&x<box.x+box.w&&y>=box.y&&y<box.y+box.h;
+}
+
+static void shell_wl_browser_release(App *a,Rect box,double x,double y,bool mouse){
+    if(a->web_drag){
+        if(!desktop_browser_input_ready(a,box))web_cancel_touch(a);
+        else if(mouse){if(!desktop_browser_point(a,box,x,y,'e'))web_cancel_touch(a);}
+        else web_send(a,"E");
+    }
+    a->web_drag=a->pointer_down=a->pointer_requires_release=false;
+}
+
 static void shell_wl_pointer_location(double x,double y){
     ShellWayland*w=&shell_wl;App*a=w->app;w->pointer_x=x;w->pointer_y=y;a->now=milliseconds();
     shell_wl_update_cursor(w,false);
     bool inside=shell_wl_position(x,y,&a->mouse_x,&a->mouse_y);
     a->mouse_shown=inside;a->mouse_moved_at=a->now;a->last_activity=a->now;a->dirty=true;
     if(w->pointer_pressed)pointer(a,true,a->mouse_x,a->mouse_y,a->now);
+    else if(!w->touch_count){
+        Rect box=desktop_browser_page_viewport();
+        if((w->browser_mouse&&a->web_drag)||shell_wl_browser_hit(w,box,x,y))
+            desktop_browser_point(a,box,x,y,'m');
+    }
 }
 static enum xdg_toplevel_resize_edge shell_wl_resize_at(const ShellWayland *w){
     if(!w->native_cursor||!w->configured||!w->pointer_inside||!w->seat||!w->xdg_toplevel||
@@ -811,6 +833,7 @@ static void shell_wl_pointer_enter(void*data,struct wl_pointer*p,uint32_t serial
 static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface){
     (void)data;(void)p;(void)serial;(void)surface;ShellWayland*w=&shell_wl;
     w->pointer_inside=w->pointer_pressed=false;w->cursor_serial=0;
+    w->browser_mouse=false;
     w->resize_press=XDG_TOPLEVEL_RESIZE_EDGE_NONE;
     w->app->mouse_down=false;w->app->mouse_shown=false;cancel_pointer(w->app);w->app->pointer_requires_release=false;
 }
@@ -833,6 +856,19 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         }else if(w->resize_press){
             w->resize_press=XDG_TOPLEVEL_RESIZE_EDGE_NONE;
             shell_wl_update_cursor(w,false);
+            return;
+        }
+        Rect box=desktop_browser_page_viewport();
+        if(state==WL_POINTER_BUTTON_STATE_PRESSED&&!a->pointer_down&&!w->touch_count&&
+           shell_wl_browser_hit(w,box,w->pointer_x,w->pointer_y)){
+            w->browser_mouse=a->mouse_down=true;
+            a->pointer_down=a->web_drag=desktop_browser_point(a,box,w->pointer_x,w->pointer_y,'b');
+            if(a->web_drag&&a->web_mode==1){a->web_mode=0;a->dirty=true;}
+            return;
+        }
+        if(state==WL_POINTER_BUTTON_STATE_RELEASED&&w->browser_mouse){
+            w->browser_mouse=a->mouse_down=false;
+            shell_wl_browser_release(a,box,w->pointer_x,w->pointer_y,true);
             return;
         }
     }
@@ -888,6 +924,17 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
 static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,uint32_t axis,wl_fixed_t value){
     profile_input();
     (void)data;(void)p;(void)time;if(axis!=WL_POINTER_AXIS_VERTICAL_SCROLL)return;
+    ShellWayland *w=&shell_wl;App *a=w->app;
+    Rect box=desktop_browser_page_viewport();
+    if(shell_wl_browser_hit(w,box,w->pointer_x,w->pointer_y)){
+        if(desktop_browser_input_ready(a,box)){
+            char command[56];
+            snprintf(command,sizeof(command),"W%d %d %d",(int)(w->pointer_x-box.x),
+                     (int)(w->pointer_y-box.y),(int)lround(wl_fixed_to_double(value)));
+            web_send(a,command);
+        }
+        return;
+    }
     shell_wl.axis+=wl_fixed_to_double(value)/10.;
     int notches=(int)shell_wl.axis;
     if(notches){
@@ -904,7 +951,14 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
     (void)data;(void)t;(void)serial;(void)time;(void)surface;ShellWayland*w=&shell_wl;App*a=w->app;
     w->touch_count++;
     if(w->touch_count>1||a->mouse_down){
-        w->touch_blocked=true;w->touch_id=-1;cancel_pointer(a);return;
+        w->touch_blocked=true;w->touch_id=-1;w->browser_touch=false;cancel_pointer(a);return;
+    }
+    Rect box=desktop_browser_page_viewport();
+    double lx=wl_fixed_to_double(x),ly=wl_fixed_to_double(y);
+    if(shell_wl_browser_hit(w,box,lx,ly)){
+        w->touch_id=id;w->browser_touch=true;a->touch_seen=true;a->mouse_shown=false;
+        a->pointer_down=a->web_drag=desktop_browser_point(a,box,lx,ly,'D');
+        return;
     }
     int px,py;if(!shell_wl_press_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&px,&py))return;
     w->touch_id=id;w->touch_x=px;w->touch_y=py;a->now=milliseconds();a->touch_seen=true;a->mouse_shown=false;pointer(a,true,px,py,a->now);
@@ -915,6 +969,11 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
     if(w->touch_count)w->touch_count--;
     if(w->touch_id==id&&!w->touch_blocked){
         w->touch_id=-1;a->now=milliseconds();
+        if(w->browser_touch){
+            w->browser_touch=false;
+            shell_wl_browser_release(a,desktop_browser_page_viewport(),0,0,false);
+            return;
+        }
         w->touch_action_serial=serial;
         desktop_settings.touch_action=desktop_settings_fixed(a);
         pointer(a,false,w->touch_x,w->touch_y,a->now);
@@ -926,12 +985,18 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
 static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
     (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;if(w->touch_id!=id||w->touch_blocked)return;
+    if(w->browser_touch){
+        if(w->app->web_drag)
+            desktop_browser_point(w->app,desktop_browser_page_viewport(),wl_fixed_to_double(x),wl_fixed_to_double(y),'M');
+        return;
+    }
     shell_wl_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&w->touch_x,&w->touch_y);
     w->app->now=milliseconds();pointer(w->app,true,w->touch_x,w->touch_y,w->app->now);
 }
 static void shell_wl_touch_frame(void*data,struct wl_touch*t){(void)data;(void)t;}
 static void shell_wl_touch_cancel(void*data,struct wl_touch*t){
     (void)data;(void)t;shell_wl.touch_id=-1;shell_wl.touch_count=0;shell_wl.touch_blocked=false;
+    shell_wl.browser_touch=false;
     cancel_pointer(shell_wl.app);shell_wl.app->pointer_requires_release=false;
 }
 static const struct wl_touch_listener shell_wl_touch_listener={
@@ -1199,10 +1264,12 @@ static void shell_wl_keymap(void*data,struct wl_keyboard*k,uint32_t format,int32
     w->keymap=keymap;w->keys=state;w->repeat_at=0;if(w->compose)xkb_compose_state_reset(w->compose);
 }
 static void shell_wl_keyboard_enter(void*data,struct wl_keyboard*k,uint32_t serial,struct wl_surface*s,struct wl_array*keys){
-    (void)data;(void)k;(void)serial;(void)s;(void)keys;shell_wl.repeat_at=0;
+    (void)data;(void)k;(void)serial;(void)keys;shell_wl.repeat_at=0;
+    shell_wl.keyboard_focused=s==shell_wl.surface;
 }
 static void shell_wl_keyboard_leave(void*data,struct wl_keyboard*k,uint32_t serial,struct wl_surface*s){
     (void)data;(void)k;(void)serial;(void)s;shell_wl.repeat_at=0;shell_wl.app->hw_mods=0;if(shell_wl.compose)xkb_compose_state_reset(shell_wl.compose);
+    shell_wl.keyboard_focused=false;
     if(shell_wl.data_device)shell_wl_clear_selection(&shell_wl);
 }
 /* Browser chrome handles these once per physical key press, before text input or repeat. */
@@ -1270,11 +1337,12 @@ static void shell_wl_seat_capabilities(void*data,struct wl_seat*seat,uint32_t ca
     if((caps&WL_SEAT_CAPABILITY_POINTER)&&!w->pointer){w->pointer=wl_seat_get_pointer(seat);wl_pointer_add_listener(w->pointer,&shell_wl_pointer_listener,w);}
     else if(!(caps&WL_SEAT_CAPABILITY_POINTER)&&w->pointer){
         wl_pointer_destroy(w->pointer);w->pointer=NULL;w->pointer_pressed=w->pointer_inside=false;
+        w->browser_mouse=false;
         w->cursor_serial=0;w->resize_press=XDG_TOPLEVEL_RESIZE_EDGE_NONE;
         cancel_pointer(w->app);
     }
     if((caps&WL_SEAT_CAPABILITY_KEYBOARD)&&!w->keyboard){w->keyboard=wl_seat_get_keyboard(seat);wl_keyboard_add_listener(w->keyboard,&shell_wl_keyboard_listener,w);}
-    else if(!(caps&WL_SEAT_CAPABILITY_KEYBOARD)&&w->keyboard){wl_keyboard_destroy(w->keyboard);w->keyboard=NULL;w->repeat_at=0;w->app->hw_mods=0;}
+    else if(!(caps&WL_SEAT_CAPABILITY_KEYBOARD)&&w->keyboard){wl_keyboard_destroy(w->keyboard);w->keyboard=NULL;w->keyboard_focused=false;w->repeat_at=0;w->app->hw_mods=0;}
     if((caps&WL_SEAT_CAPABILITY_TOUCH)&&!w->touch){w->touch=wl_seat_get_touch(seat);wl_touch_add_listener(w->touch,&shell_wl_touch_listener,w);}
     else if(!(caps&WL_SEAT_CAPABILITY_TOUCH)&&w->touch){wl_touch_destroy(w->touch);w->touch=NULL;shell_wl_touch_cancel(NULL,NULL);}
 }
@@ -1734,6 +1802,24 @@ static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layou
     }
 }
 
+static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
+    if(!desktop_browser_live_frame(a))return;
+    const uint32_t *source=web_current_frame(a);
+    if(!source)return;
+    Rect view=desktop_browser_page_viewport();
+    view.w=MIN(view.w,a->web_fw);view.h=MIN(view.h,a->web_fh);
+    Rect box=layout_raster_box(grid,view);
+    if(box.w<1||box.h<1)return;
+    int xmap[8192];
+    if(box.w!=view.w)for(int x=0;x<box.w;x++)xmap[x]=x*view.w/box.w;
+    for(int y=0;y<box.h;y++){
+        const uint32_t *row=source+(size_t)(y*view.h/box.h)*a->web_fw;
+        uint32_t *out=buffer->pixels+(size_t)(box.y+y)*buffer->width+box.x;
+        if(box.w==view.w)memcpy(out,row,(size_t)box.w*sizeof(*out));
+        else for(int x=0;x<box.w;x++)out[x]=row[xmap[x]];
+    }
+}
+
 static bool shell_wl_present(App*a,bool light_only){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
@@ -1775,6 +1861,7 @@ static bool shell_wl_present(App*a,bool light_only){
         shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,&grid);
     }
+    shell_wl_browser_frame(a,b,&grid);
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
         fprintf(stderr,"shell-profile submit frame=%u draw_us=%" PRIu64 " helper_us=%" PRIu64 " copy_us=%" PRIu64 " compose_us=%" PRIu64 " light_only=%d\n",
@@ -1793,6 +1880,14 @@ static bool shell_wl_present(App*a,bool light_only){
     else wl_surface_damage(w->surface,0,0,w->width,w->height);
     b->busy=true;w->ready=false;wl_surface_commit(w->surface);w->submitted++;
     int rc=wl_display_flush(w->display);return rc>=0||errno==EAGAIN;
+}
+static void shell_wl_browser_focus(ShellWayland *w){
+    App *a=w->app;
+    if(a->web_fd<0||!a->web_viewport_generation){w->browser_focus_pid=0;return;}
+    bool focused=w->keyboard_focused&&web_page_shown(a)&&!a->web_menu&&a->web_mode!=1&&!a->qs.visible&&!a->locked;
+    if((a->web_pid!=w->browser_focus_pid||focused!=w->browser_focus_sent)&&web_send(a,focused?"k1":"k0")){
+        w->browser_focus_pid=a->web_pid;w->browser_focus_sent=focused;
+    }
 }
 static void shell_wl_signal(int sig){
     if(sig==SIGRTMIN)shell_wl_apps=1;
@@ -1951,7 +2046,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             tap_action(a,A_NAV_HOME);a->dirty=true;
         }
         if(w->mobile&&w->layer_shell&&!w->surface&&!shell_wl_create_layer(w)){rc=1;break;}
-        web_poll(a);web_tick(a);
+        web_poll(a);desktop_browser_request_viewport(a);web_tick(a);shell_wl_browser_focus(w);
         if(web_frame_wanted(a)||web_animating(a))a->dirty=true;
         clipboard_tick(a);notices_tick(a);controls_tick(a);desktop_tick(a);poll_job(a);desktop_player_tick(a);photo_pump(a);desktop_file_preview_tick(a);terminal_pump(a);tick_inertia(a,a->now);
         if(w->xdg_toplevel){

@@ -209,9 +209,9 @@ static ShellLayout layout_browser_window(const App *a,int width,int height){
         if(view.h>0)layout_box(&layout,view,left,view.y,1.0,0,0);
         layout_box(&layout,(Rect){0,DESKTOP_BROWSER_FOOTER_Y,canvas,DESKTOP_CONTROL_LP},
                    left,height-DESKTOP_CONTROL_LP-DESKTOP_CONTENT_MARGIN_LP,1.0,0,0);
+    }else if(desktop_browser_live_frame(a)){
+        /* Wayland composites the live WebKit page directly in logical units. */
     }else if(a->web_visible){
-        /* The helper still publishes its legacy CSS viewport. Preserve aspect
-           and map input back to the same source while resizing the Shell. */
         int pad=DESKTOP_CONTENT_MARGIN_LP,room=MAX(0,height-top-pad);
         double scale=fmin(1.0,(double)(width-2*pad)/CW);
         int shown=MIN(WEB_PAGE_BOTTOM-WEB_TOP,(int)floor((double)room/scale));

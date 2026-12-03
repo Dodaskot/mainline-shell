@@ -10,6 +10,8 @@
 /* A slot holds a whole screen: the page, or a video in full screen (1080 x 2400, or 2400 x 1080 on its side). */
 #define WEB_SLOT_PIXELS ((size_t)NW * NATIVE_HEIGHT)
 #define WEB_BYTES (WEB_SLOT_PIXELS * sizeof(uint32_t))
+#define WEB_DESKTOP_SLOT_PIXELS ((size_t)3840 * 2160)
+#define WEB_DESKTOP_SLOT_EDGE 4096
 #define WEB_SLOTS 2
 /* Down to just above the gesture handle (2026-11-20, the owner: less room under the page). The bottom
  * strip under NAV_BOTTOM still starts the navigation gestures, as on Android; with navigation buttons
@@ -39,12 +41,19 @@ static bool web_float_visible(const App*a);
 #include "desktop_downloads.h"
 static void web_tab_new(App*a);
 static bool desktop_browser_fixed(const App *a);
+static void desktop_browser_request_viewport(App *a);
 static bool desktop_browser_legacy_capture;
 #endif
+static size_t web_slot_pixels(const App *a){
+    return a->web_slot_pixels?a->web_slot_pixels:WEB_SLOT_PIXELS;
+}
+
 static void web_close(App *a){
     if(a->web_fd>=0){close(a->web_fd);a->web_fd=-1;}
     if(a->web_frames_fd>=0){close(a->web_frames_fd);a->web_frames_fd=-1;}
-    if(a->web_map){munmap(a->web_map,WEB_BYTES*WEB_SLOTS);a->web_map=NULL;}
+    if(a->web_map){munmap(a->web_map,web_slot_pixels(a)*sizeof(uint32_t)*WEB_SLOTS);a->web_map=NULL;}
+    a->web_slot_pixels=0;a->web_viewport_generation=a->web_frame_generation=0;
+    a->web_viewport_width=a->web_viewport_height=0;
     free(a->web_frame);a->web_frame=NULL;
     if(a->web_drag)a->pointer_down=false;
     a->web_visible=a->web_drag=a->web_frame_changed=a->web_pixels_stale=false;a->web_view_sent=false;
@@ -82,14 +91,20 @@ static bool web_start(App *a){
 #endif
     int sockets[2],frames[2]={-1,-1},fd=memfd_create("browser-frame",MFD_CLOEXEC|MFD_ALLOW_SEALING);
     if(fd<0)return false;
-    if(ftruncate(fd,WEB_BYTES*WEB_SLOTS)||fcntl(fd,F_ADD_SEALS,F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL)<0||
+    size_t slots=WEB_SLOT_PIXELS;
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&desktop_browser_native())slots=WEB_DESKTOP_SLOT_PIXELS;
+#endif
+    size_t map_bytes=slots*sizeof(uint32_t)*WEB_SLOTS;
+    if(ftruncate(fd,(off_t)map_bytes)||fcntl(fd,F_ADD_SEALS,F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL)<0||
        socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,sockets)){
         close(fd);return false;
     }
     /* The compositor's frame messages come on a socket of their own (fd 6 in the session);
      * without it they are relayed by the session, as before. */
     if(socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,frames))frames[0]=frames[1]=-1;
-    a->web_map=mmap(NULL,WEB_BYTES*WEB_SLOTS,PROT_READ,MAP_SHARED,fd,0);
+    a->web_slot_pixels=slots;
+    a->web_map=mmap(NULL,map_bytes,PROT_READ,MAP_SHARED,fd,0);
     if(a->web_map==MAP_FAILED)a->web_map=NULL;
     a->web_frame=malloc(WEB_BYTES);
     pid_t child=a->web_map&&a->web_frame?fork():-1;
@@ -118,6 +133,9 @@ static bool web_start(App *a){
     if(a->web_dark)web_send(a,"L1");
     if(!a->web_keep)web_send(a,"G0");
     if(a->web_desktop)web_send(a,"Y1");
+#ifdef MAINLINE_SHELL
+    desktop_browser_request_viewport(a);
+#endif
     return true;
 }
 
@@ -127,16 +145,29 @@ static bool web_start(App *a){
 static bool web_frame_message(App *a,const char *msg,ssize_t n,int from){
     if(msg[0]!='F'||n<1||n>24)return false;
     int fw=NW,fh=WEB_H,head=n>=2&&msg[1]>='0'&&msg[1]<'0'+WEB_SLOTS?2:1;
+    unsigned generation=0;
     if(n>head){
         char text[24];memcpy(text,msg+head,(size_t)(n-head));text[n-head]=0;
-        if(sscanf(text,":%dx%d",&fw,&fh)!=2||fw<=0||fh<=0||(size_t)fw*(size_t)fh>WEB_SLOT_PIXELS)return false;
+        int length=0;
+        if(sscanf(text,":%4dx%4d%n",&fw,&fh,&length)!=2||fw<=0||fh<=0||
+           (size_t)fw*(size_t)fh>web_slot_pixels(a))return false;
+        if(text[length]){
+            if(head!=2||text[length]!=':'||text[length+1]<'0'||text[length+1]>'9'||
+               fw>WEB_DESKTOP_SLOT_EDGE||fh>WEB_DESKTOP_SLOT_EDGE)return false;
+            char *end;
+            unsigned long value=strtoul(text+length+1,&end,10);
+            if(*end||!value||value>UINT_MAX)return false;
+            generation=(unsigned)value;
+        }
     }
-    if(a->web_tab_ack!=a->web_tab_request){
+    if(a->web_tab_ack!=a->web_tab_request||
+       (generation&&(generation!=a->web_viewport_generation||
+                     fw!=a->web_viewport_width||fh!=a->web_viewport_height))){
         const char release[]={'A',head==2?msg[1]:0,0};
         web_send_frames(a,from,release);
         return true;
     }
-    a->web_fw=fw;a->web_fh=fh;
+    a->web_fw=fw;a->web_fh=fh;a->web_frame_generation=generation;
     if(head==1&&n==1){
         memcpy(a->web_frame,a->web_map,WEB_BYTES);
         if(a->web_frame_slot>=0){
@@ -369,7 +400,7 @@ static int web_page_bottom(const App *a){
     return a->web_mode?WEB_KEYBOARD_TOP:(a->nav_mode==NAV_BUTTONS?WEB_BUTTONS_BOTTOM:WEB_PAGE_BOTTOM);
 }
 static const uint32_t *web_current_frame(const App *a){
-    return a->web_frame_slot<0?a->web_frame:a->web_map+(size_t)a->web_frame_slot*WEB_SLOT_PIXELS;
+    return a->web_frame_slot<0?a->web_frame:a->web_map+(size_t)a->web_frame_slot*web_slot_pixels(a);
 }
 /* The frame drawn over the whole of DST (stride in pixels, ROWS high): the page under the toolbar, a
  * full screen video upright from the top, or on its side turned a quarter clockwise (its top along the
@@ -377,11 +408,43 @@ static const uint32_t *web_current_frame(const App *a){
 static bool web_frame_fits(const App*a){
     if(a->web_fullscreen=='L')return a->web_fw==NATIVE_HEIGHT&&a->web_fh==NW;
     if(a->web_fullscreen=='P')return a->web_fw==NW&&a->web_fh==NATIVE_HEIGHT;
-    return a->web_fw==NW&&a->web_fh==WEB_H;
+    return a->web_frame_generation||(a->web_fw==NW&&a->web_fh==WEB_H);
+}
+static Rect web_fit_picture(Rect box,int width,int height){
+    int w=MIN(box.w,(int)((int64_t)box.h*width/height));
+    int h=MIN(box.h,(int)((int64_t)box.w*height/width));
+    return (Rect){box.x+(box.w-w)/2,box.y+(box.h-h)/2,w,h};
+}
+
+static Rect web_snapshot_box(const App *a){
+    return web_fit_picture((Rect){0,WEB_TOP,CW,web_page_bottom(a)-WEB_TOP},a->web_fw,a->web_fh);
+}
+static void web_picture_coordinates(const App *a,Rect box,int x,int y,int *tx,int *ty){
+    *tx=(x-box.x)*a->web_fw/MAX(1,box.w);
+    *ty=(y-box.y)*a->web_fh/MAX(1,box.h);
+    *tx=CLAMP(*tx,0,a->web_fw-1);*ty=CLAMP(*ty,0,a->web_fh-1);
+}
+
+static void web_copy_picture(uint32_t *dst,size_t stride,int rows,const uint32_t *frame,
+                             int width,int height,Rect box,bool opaque){
+    for(int y=0;y<box.h&&box.y+y<rows;y++){
+        const uint32_t *in=frame+(size_t)(y*height/box.h)*width;
+        uint32_t *out=dst+(size_t)(box.y+y)*stride+box.x;
+        for(int x=0;x<box.w;x++){
+            uint32_t color=in[x*width/box.w];
+            out[x]=opaque?color|0xff000000u:color;
+        }
+    }
 }
 static void web_draw_frame(const App*a,uint32_t*dst,size_t stride,int rows,bool opaque){
     const uint32_t*frame=web_current_frame(a);
-    if(!web_frame_fits(a))return;
+    if(!frame||!web_frame_fits(a))return;
+    if(a->web_frame_generation){
+        Rect box=web_snapshot_box(a);
+        box=(Rect){nx(box.x),nx(box.y),nx(box.x+box.w)-nx(box.x),nx(box.y+box.h)-nx(box.y)};
+        web_copy_picture(dst,stride,rows,frame,a->web_fw,a->web_fh,box,opaque);
+        return;
+    }
     if(a->web_fullscreen=='L'){
         /* Blocks of 32 x 32 keep both sides in the cache. */
         for(int by=0;by<NATIVE_HEIGHT&&by<rows;by+=32)for(int bx=0;bx<NW;bx+=32)
@@ -507,6 +570,13 @@ static void web_thumb_capture(App*a){
     if(!*thumb)*thumb=malloc((size_t)WEB_THUMB_W*WEB_THUMB_H*sizeof(uint32_t));
     if(!*thumb)return;
     const uint32_t*frame=web_current_frame(a);
+    if(!frame)return;
+    if(a->web_frame_generation){
+        Rect box=web_fit_picture((Rect){0,0,WEB_THUMB_W,WEB_THUMB_H},a->web_fw,a->web_fh);
+        for(size_t i=0;i<(size_t)WEB_THUMB_W*WEB_THUMB_H;i++)(*thumb)[i]=BG;
+        web_copy_picture(*thumb,WEB_THUMB_W,WEB_THUMB_H,frame,a->web_fw,a->web_fh,box,false);
+        return;
+    }
     for(int y=0;y<WEB_THUMB_H;y++)for(int x=0;x<WEB_THUMB_W;x++)(*thumb)[(size_t)y*WEB_THUMB_W+x]=frame[(size_t)(y*3+1)*NW+(size_t)(x*3+1)];
 }
 
@@ -532,6 +602,7 @@ static bool web_tab_select(App*a,const char *restore){
         web_send_frames(a,a->web_frame_source,release);
     }
     a->web_frame_slot=a->web_frame_source=-1;
+    a->web_frame_generation=0;
     a->web_visible=a->web_frame_changed=a->web_pixels_stale=a->web_loading=false;
     a->web_fullscreen=0;
     web_media_message(a,"");
@@ -1260,6 +1331,11 @@ static bool web_pointer(App *a,bool down,int x,int y){
     if(!start&&!a->web_drag)return false;
     int cx=x<0?0:x>=CW?CW-1:x,cy=y<top?top:y>=bottom?bottom-1:y;
     int touch_x=cx/2,touch_y=(cy-top)/2;
+    if(a->web_frame_generation){
+        Rect box=web_snapshot_box(a);
+        if(start&&!inside(box,x,y))return false;
+        web_picture_coordinates(a,box,x,y,&touch_x,&touch_y);
+    }
     if(a->web_fullscreen=='L'){touch_x=cy/2;touch_y=(CW-1-cx)/2;}
     if(start||touch_x!=a->web_x||touch_y!=a->web_y){
         char message[40];snprintf(message,sizeof(message),"%c%d %d",start?'D':'M',touch_x,touch_y);
@@ -1330,7 +1406,10 @@ static void render_web_float(App*a){
     vector_line(a,fold.x+18,r.y+40,fold.x+42,r.y+40,4,TEXT);web_float_button(a,fold,A_WF_FOLD,true);
     icon(a,ICON_EXPAND,full.x+12,r.y+14,36,TEXT);web_float_button(a,full,A_WF_FULL,true);
     icon(a,ICON_CLOSE,close.x+13,r.y+14,36,TEXT);web_float_button(a,close,A_WF_CLOSE,true);
-    if(a->web_visible&&!a->web_fullscreen&&web_frame_fits(a)&&!web_ntp(a))web_blit_smooth(a,web_current_frame(a),NW,WEB_H,body,22);
+    if(a->web_visible&&!a->web_fullscreen&&web_frame_fits(a)&&!web_ntp(a)){
+        Rect picture=a->web_frame_generation?web_fit_picture(body,a->web_fw,a->web_fh):body;
+        web_blit_smooth(a,web_current_frame(a),a->web_fw,a->web_fh,picture,22);
+    }
     else{
         rounded(a,body,22,BG);icon(a,ICON_BROWSER,body.x+body.w/2-36,body.y+body.h/2-60,72,MUTED);
         centered(a,(Rect){body.x,body.y+body.h/2+28,body.w,44},0,MUTED,web_ntp(a)?"New tab":web_starting_title(a));
@@ -1350,6 +1429,7 @@ static void web_float_touch(App*a,bool start,int x,int y,Rect body){
     if(py<0)py=0;
     if(py>WEB_PAGE_H-1)py=WEB_PAGE_H-1;
     int tx=px/2,ty=py/2;
+    if(a->web_frame_generation)web_picture_coordinates(a,web_fit_picture(body,a->web_fw,a->web_fh),x,y,&tx,&ty);
     if(start||tx!=a->web_x||ty!=a->web_y){char message[40];snprintf(message,sizeof(message),"%c%d %d",start?'D':'M',tx,ty);web_send(a,message);a->web_x=tx;a->web_y=ty;}
 }
 /* Touches of the window and of its bubble. Returns whether it took the touch. */

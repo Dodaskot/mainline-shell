@@ -22,17 +22,18 @@ from common import private_directory
 WIDTH, HEIGHT = 1080, 2058
 SCALE = 3
 MAX_TABS = 12
+MAX_VIEWPORT_EDGE = 4096
+MAX_VIEWPORT_PIXELS = 3840 * 2160
 
 
 class Browser:
     def __init__(self):
         self.socket = socket.socket(fileno=0)
         self.frames = mmap.mmap(5, 0)
-        slot_size = len(self.frames) // 2
-        if slot_size < WIDTH * HEIGHT * 4:
+        self.slot_size = len(self.frames) // 2
+        if self.slot_size < WIDTH * HEIGHT * 4:
             raise ValueError('Page frame buffer is too small')
-        self.surfaces = [cairo.ImageSurface.create_for_data(memoryview(self.frames)[offset:offset+WIDTH*HEIGHT*4],
-                         cairo.FORMAT_ARGB32, WIDTH, HEIGHT) for offset in (0, slot_size)]
+        self.viewport = None
         self.free = {0, 1}
         self.visible = True
         self.damaged = False
@@ -44,6 +45,9 @@ class Browser:
         self.pending_window = None
         self.next_tab_view = None
         self.touch = None
+        self.mouse_pressed = False
+        self.page_focused = False
+        self.focused_view = None
         self.desktop = False
         self.keep = True
         self.cache = private_directory(Path(GLib.get_user_cache_dir())/'mainline-shell/browser')
@@ -58,6 +62,7 @@ class Browser:
         self.window.set_default_size(WIDTH, HEIGHT)
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.stack.connect('size-allocate', lambda *_: self.damage())
         self.window.add(self.stack)
         self.window.connect('damage-event', lambda *_: self.damage() or False)
         self.window.show_all()
@@ -75,31 +80,46 @@ class Browser:
 
     def schedule(self):
         if self.visible and self.current and self.free and self.damaged and not self.timer and not self.snapshot_pending:
-            self.timer = GLib.timeout_add(32, self.capture)
+            _, width, height = self.viewport or (0, 0, 0)
+            interval = max(32, 32 * width * height // (2560 * 1440))
+            self.timer = GLib.timeout_add(interval, self.capture)
+
+    @staticmethod
+    def allocated(view, viewport):
+        return (not viewport or (view.get_allocated_width(), view.get_allocated_height()) == viewport[1:])
 
     def capture(self):
         self.timer = 0
         view = self.current
         if not view or not self.visible or not self.free:
             return False
+        if not self.allocated(view, self.viewport):
+            return False
         self.damaged = False
         self.snapshot_pending = True
-        view.get_snapshot(Web.SnapshotRegion.VISIBLE, Web.SnapshotOptions.NONE, None, self.captured)
+        view.get_snapshot(Web.SnapshotRegion.VISIBLE, Web.SnapshotOptions.NONE, None, self.captured, self.viewport)
         return False
 
-    def captured(self, view, result):
+    def captured(self, view, result, viewport):
         self.snapshot_pending = False
         try:
             image = view.get_snapshot_finish(result)
-            if view == self.current and self.visible and image.get_width() > 0 and image.get_height() > 0:
-                slot = self.free.pop()
-                target = self.surfaces[slot]
+            if (view == self.current and self.visible and viewport == self.viewport and self.allocated(view, viewport)
+                    and image.get_width() > 0 and image.get_height() > 0):
+                generation, width, height = viewport or (0, WIDTH, HEIGHT)
+                slot = next(iter(self.free))
+                offset = slot * self.slot_size
+                target = cairo.ImageSurface.create_for_data(memoryview(self.frames)[offset:offset + width * height * 4],
+                                                             cairo.FORMAT_ARGB32, width, height)
                 paint = cairo.Context(target)
-                paint.scale(WIDTH / image.get_width(), HEIGHT / image.get_height())
+                paint.set_operator(cairo.OPERATOR_SOURCE)
+                paint.scale(width / image.get_width(), height / image.get_height())
                 paint.set_source_surface(image)
                 paint.paint()
                 target.flush()
-                self.send(f'F{slot}:{WIDTH}x{HEIGHT}')
+                self.free.remove(slot)
+                suffix = f':{generation}' if generation else ''
+                self.send(f'F{slot}:{width}x{height}{suffix}')
         except GLib.Error as error:
             self.send('S' + error.message)
         self.schedule()
@@ -114,7 +134,7 @@ class Browser:
 
     def configure(self, view):
         view.get_settings().set_hardware_acceleration_policy(Web.HardwareAccelerationPolicy.NEVER)
-        view.set_zoom_level(WIDTH/980 if self.desktop else SCALE)
+        self.set_zoom(view)
         view.connect('notify::title', self.state)
         view.connect('load-changed', self.state)
         view.connect('notify::uri', self.state)
@@ -161,6 +181,8 @@ class Browser:
         self.stack.set_visible_child(self.current)
         self.current.grab_focus()
         self.touch = None
+        self.mouse_pressed = False
+        self.apply_focus()
         self.send('I' + revision)
         self.state(self.current)
 
@@ -176,23 +198,71 @@ class Browser:
             return True
         return False
 
+    def set_zoom(self, view):
+        view.set_zoom_level(1.0 if self.viewport else WIDTH / 980 if self.desktop else SCALE)
+
+    def set_viewport(self, text):
+        generation, width, height = map(int, text.split())
+        if (not 0 < generation <= 0xffffffff or not 1 <= width <= MAX_VIEWPORT_EDGE
+                or not 1 <= height <= MAX_VIEWPORT_EDGE or width * height > MAX_VIEWPORT_PIXELS
+                or width * height * 4 > self.slot_size):
+            raise ValueError('Invalid desktop browser viewport')
+        before = self.viewport
+        self.viewport = generation, width, height
+        if before is None:
+            for view in self.tabs.values():
+                self.set_zoom(view)
+        self.touch = None
+        self.mouse_pressed = False
+        # Gtk.OffscreenWindow allocates its child's requisition. A normal
+        # Gtk.Window.resize() request is ignored by this window type.
+        self.window.set_default_size(width, height)
+        self.stack.set_size_request(width, height)
+        self.window.queue_resize()
+        self.damage()
+
+    def apply_focus(self):
+        desired = self.current if self.viewport and self.visible and self.page_focused else None
+        if desired == self.focused_view:
+            return
+        # Offscreen windows never receive seat focus from the compositor.
+        # Project the real Shell window's keyboard focus onto its WebView.
+        for view, focused in ((self.focused_view, False), (desired, True)):
+            if view is None or view.get_window() is None:
+                continue
+            if focused:
+                view.grab_focus()
+            event = Gdk.Event.new(Gdk.EventType.FOCUS_CHANGE)
+            event.focus_change.window = view.get_window()
+            event.focus_change.in_ = focused
+            view.send_focus_change(event)
+        self.focused_view = desired
+
     def pointer(self, event_type, x, y, delta=0):
         v = self.current
         event = Gdk.Event.new(event_type)
         scrolling = event_type == Gdk.EventType.SCROLL
-        fields = event.scroll if scrolling else event.button
+        motion = event_type == Gdk.EventType.MOTION_NOTIFY
+        fields = event.scroll if scrolling else event.motion if motion else event.button
         fields.window = v.get_window()
         fields.device = v.get_display().get_default_seat().get_pointer()
         fields.time = Gdk.CURRENT_TIME
-        fields.x, fields.y = x*SCALE, y*SCALE
+        scale = 1 if self.viewport else SCALE
+        fields.x, fields.y = x * scale, y * scale
+        if self.viewport:
+            fields.x_root, fields.y_root = fields.x, fields.y
+            fields.time = (GLib.get_monotonic_time() // 1000) & 0xffffffff
         if scrolling:
             fields.direction = Gdk.ScrollDirection.SMOOTH
             fields.delta_x, fields.delta_y = 0., delta/35.
+        elif motion:
+            fields.state = Gdk.ModifierType.BUTTON1_MASK if self.mouse_pressed else 0
         else:
             fields.button = 1
             fields.state = 0 if event_type == Gdk.EventType.BUTTON_PRESS else Gdk.ModifierType.BUTTON1_MASK
         v.event(event)
-        self.damage()
+        if not motion:
+            self.damage()
 
     def command(self, packet):
         op, text = packet[:1], packet[1:]
@@ -202,6 +272,7 @@ class Browser:
             self.schedule()
         elif op == 'V':
             self.visible = text == '1'
+            self.apply_focus()
             if self.visible:
                 self.damage()
         elif op == 'q' and self.pending_window is not None:
@@ -219,8 +290,13 @@ class Browser:
         elif op == 'Y':
             self.desktop = text == '1'
             for view in self.tabs.values():
-                view.set_zoom_level(WIDTH/980 if self.desktop else SCALE)
+                self.set_zoom(view)
             self.damage()
+        elif op == 'v':
+            self.set_viewport(text)
+        elif op == 'k' and text in ('0', '1'):
+            self.page_focused = text == '1'
+            self.apply_focus()
         elif op == 'C':
             self.data.clear(Web.WebsiteDataTypes.ALL, 0, None, lambda d, r: (d.clear_finish(r), self.send('SBrowsing data cleared')))
         elif not v:
@@ -253,7 +329,24 @@ class Browser:
         elif op == 'W':
             x,y,dy = map(int,text.split())
             self.pointer(Gdk.EventType.SCROLL,x,y,dy)
+        elif op in ('b', 'm', 'e') and self.viewport:
+            x, y = map(int, text.split())
+            if not (0 <= x < self.viewport[1] and 0 <= y < self.viewport[2]):
+                return
+            if op == 'b':
+                self.page_focused = True
+                self.apply_focus()
+                self.pointer(Gdk.EventType.BUTTON_PRESS, x, y)
+                self.mouse_pressed = True
+            elif op == 'm':
+                self.pointer(Gdk.EventType.MOTION_NOTIFY, x, y)
+            elif self.mouse_pressed:
+                self.pointer(Gdk.EventType.BUTTON_RELEASE, x, y)
+                self.mouse_pressed = False
         elif op == 'D':
+            if self.viewport:
+                self.page_focused = True
+                self.apply_focus()
             x,y = map(int,text.split())
             self.touch = (x,y,y,False)
         elif op == 'M' and self.touch:
@@ -271,6 +364,7 @@ class Browser:
             self.touch = None
         elif op == 'X':
             self.touch = None
+            self.mouse_pressed = False
 
     def read(self, _fd, _flags):
         try:

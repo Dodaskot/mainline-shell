@@ -21,6 +21,7 @@ static unsigned desktop_browser_focus_count;
 static int desktop_browser_pending_focus;
 
 static void cancel_pointer(App *a);
+static bool web_page_covered(const App *a);
 
 static int desktop_browser_width(void){
     return MIN(CW,desktop_file_output_width);
@@ -51,6 +52,49 @@ static bool desktop_browser_fixed(const App *a){
         !a->web_grid&&!a->web_page&&!a->web_fullscreen&&a->web_mode!=2&&
         !a->locked&&!a->qs.visible&&!a->mu.output_sheet&&!a->bt.pairing_kind&&!desktop_browser_legacy_capture&&
         !(a->web_visible&&a->web_note[0]&&a->now<a->web_snack_until);
+}
+
+static Rect desktop_browser_page_viewport(void){
+    const int pad=DESKTOP_CONTENT_MARGIN_LP,top=desktop_browser_body_top();
+    int width=CLAMP(desktop_file_output_width-2*pad,0,WEB_DESKTOP_SLOT_EDGE);
+    int height=CLAMP(desktop_file_output_height-top-pad,0,WEB_DESKTOP_SLOT_EDGE);
+    if(width>0)height=MIN(height,(int)(WEB_DESKTOP_SLOT_PIXELS/(size_t)width));
+    return (Rect){(desktop_file_output_width-width)/2,top,width,height};
+}
+
+static void desktop_browser_request_viewport(App *a){
+    if(a->web_fd<0||!desktop_browser_fixed(a)||web_slot_pixels(a)!=WEB_DESKTOP_SLOT_PIXELS)return;
+    Rect box=desktop_browser_page_viewport();
+    if(!box.w||!box.h||(box.w==a->web_viewport_width&&box.h==a->web_viewport_height))return;
+    unsigned generation=a->web_viewport_generation+1u;
+    if(!generation)generation=1;
+    char command[48];
+    snprintf(command,sizeof(command),"v%u %d %d",generation,box.w,box.h);
+    if(web_send(a,command)){
+        a->web_viewport_generation=generation;
+        a->web_viewport_width=box.w;a->web_viewport_height=box.h;
+        a->web_x=a->web_y=-1;
+    }
+}
+
+static bool desktop_browser_live_frame(const App *a){
+    return a->web_visible&&a->web_frame_generation&&desktop_browser_fixed(a)&&web_page_shown(a)&&!web_page_covered(a);
+}
+
+static bool desktop_browser_input_ready(const App *a,Rect box){
+    return desktop_browser_live_frame(a)&&a->web_frame_generation==a->web_viewport_generation&&
+           a->web_fw==box.w&&a->web_fh==box.h;
+}
+
+static bool desktop_browser_point(App *a,Rect box,double x,double y,char action){
+    if(!desktop_browser_input_ready(a,box))return false;
+    int px=(int)CLAMP(x-box.x,0,box.w-1),py=(int)CLAMP(y-box.y,0,box.h-1);
+    if((action=='m'||action=='M')&&px==a->web_x&&py==a->web_y)return true;
+    char command[40];
+    snprintf(command,sizeof(command),"%c%d %d",action,px,py);
+    if(!web_send(a,command))return false;
+    a->web_x=px;a->web_y=py;
+    return true;
 }
 
 static Rect desktop_browser_start_viewport(void){
@@ -294,7 +338,8 @@ static void desktop_browser_render(App *a){
     desktop_browser_tabs(a);
     if(web_ntp(a))desktop_browser_start(a);
     else{
-        web_render_frame(a);
+        if(desktop_browser_live_frame(a))a->web_frame_changed=a->web_pixels_stale=false;
+        else web_render_frame(a);
         if(!a->web_visible){
             int width=desktop_browser_width(),top=desktop_browser_body_top(),action=MIN(248,width-32);
             desktop_settings_label(a,(Rect){16,top+14,width-32,32},DESKTOP_FONT_BODY,1,MUTED,tr(web_starting_title(a)));

@@ -146,6 +146,12 @@ jobs:
             --stage "$stage" --artifacts "$out/pointer-resize"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_fractional_scale.py" \
             --stage "$stage" --artifacts "$out/fractional-scale"
+          if bwrap --unshare-all --ro-bind / / /usr/bin/true; then
+            /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_browser_viewport.py" \
+              --stage "$stage" --artifacts "$out/browser-viewport" --4k
+          else
+            printf '%s\n' 'SKIP WebKit viewport: runner cannot start a bubblewrap namespace'
+          fi
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_deferred_restore.py" \
             --stage "$stage" --artifacts "$out/deferred-restore"
           /usr/bin/python -B shell/tests/test_desktop_launcher_window_actions.py \
