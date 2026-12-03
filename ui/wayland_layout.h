@@ -277,7 +277,17 @@ static ShellLayout layout_mobile_display(const App *a,int width,int height){
 
 static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
-    if(mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)){
+    if(mobile_player_fixed(a)&&a->mu.full&&mobile_player_full_reflow()){
+        MobileCinema cinema=mobile_player_cinema(a);
+        layout.topmost_first=true;
+        layout.groups[layout.count++]=(ShellGroup){.source=cinema.picture,.destination=cinema.picture_on_output};
+        if(a->mu.controls){
+            layout.groups[layout.count++]=(ShellGroup){.source=cinema.caption,.destination=cinema.caption_on_output};
+            layout.groups[layout.count++]=(ShellGroup){.source=cinema.controls,.destination=cinema.controls_on_output};
+        }
+        return layout;
+    }
+    if(mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)){
         int canvas=mobile_home_width(),content_height=mobile_home_height();
         layout_box(&layout,(Rect){0,0,canvas,content_height},(width-canvas)/2,0,1.0,0,0);
         if(mobile_files_fixed(a)&&desktop_files.menu!=FILE_MENU_NONE)layout.background_scrim=MOBILE_FILES_SCRIM_ALPHA;
@@ -550,7 +560,7 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
                            size_t stride,uint32_t *frame,const ShellRasterGrid *grid){
     const int width=grid->width,height=grid->height;
     const uint32_t *wall=theme_frame_backdrop(a);
-    bool cinema=desktop_media_fixed(a)&&a->screen==PLAYER&&a->mu.full;
+    bool cinema=(desktop_media_fixed(a)||mobile_player_fixed(a))&&a->screen==PLAYER&&a->mu.full;
     if(!source_wall)source_wall=wall;
     int xmap[8192];
     for(int x=0;x<width;x++)xmap[x]=x*NW/width;

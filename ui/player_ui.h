@@ -30,7 +30,7 @@ static bool player_blit(App*a,int x,int y,int w,int h,Rect clip){
     int dw=(int)fw,dh=(int)fh;
 #ifdef MAINLINE_SHELL
     /* A paused decoder may still hold the previous viewport-sized frame. */
-    if(desktop_media_fixed(a)){
+    if(desktop_media_fixed(a)||mobile_player_fixed(a)){
         const int room_w=nx(w),room_h=nx(h);
         if((int64_t)room_w*fh<=(int64_t)room_h*fw){
             dw=room_w;dh=(int)((int64_t)room_w*fh/fw);
@@ -391,6 +391,7 @@ static void render_player(App*a){
     if(w7_on()){w7_render_player(a);return;}
 #ifdef MAINLINE_SHELL
     if(desktop_media_fixed(a)){render_desktop_player(a);return;}
+    if(mobile_player_fixed(a)){render_mobile_player(a);return;}
 #endif
     heading(a,"Player",NULL,true);
     /* Music and video, as two tabs of one queue; photos, a third (2026-11-28, the owner). */
@@ -526,6 +527,7 @@ static void render_pip(App*a){
     if(a->mu.full){
 #ifdef MAINLINE_SHELL
         if(desktop_media_fixed(a)){render_desktop_player_full(a);return;}
+        if(mobile_player_fixed(a)){render_mobile_player_full(a);return;}
 #endif
         /* The whole panel: the picture fitted, its controls for a while after a touch. */
         for(int n=0;n<a->button_count;n++)a->buttons[n].enabled=false;  /* the page under it takes no touch */

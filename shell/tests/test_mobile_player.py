@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Drive the installed mobile Player and measure the decoded picture after rotation."""
+import argparse
+import csv
+import io
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import time
+
+import gi
+from PIL import Image, ImageChops
+
+from test_motion_wayland import process
+from test_sway_session import VirtualPointer, wait_for
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, GLib
+
+
+def make_media(home, work):
+    (home / "Audio").mkdir()
+    (home / "Clips").mkdir()
+    (home / "Pictures").mkdir()
+    Image.new("RGB", (480, 320), (32, 180, 90)).save(home / "Pictures/Frame.png")
+    alsa = work / "alsa.conf"
+    alsa.write_text("pcm.!default { type null }\n")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
+                    str(home / "Audio/Tone.wav")], check=True, timeout=15)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=8:d=12",
+                    "-f", "lavfi", "-i", "color=blue:s=320x180:r=8:d=12", "-filter_complex",
+                    "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-c:v", "mpeg4",
+                    "-g", "8", str(home / "Clips/Clip.mp4")], check=True, timeout=20)
+    return alsa
+
+
+def exercise(stage, control, result):
+    with tempfile.TemporaryDirectory(prefix="ml-mob-player.", dir="/tmp") as name, ExitStack() as stack:
+        work = Path(name)
+        env = os.environ.copy()
+        for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(key, None)
+        for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+            directory = work / key.lower()
+            directory.mkdir(mode=0o700)
+            env[key] = str(directory)
+        home = Path(env["HOME"])
+        settings = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
+        settings.mkdir(mode=0o700)
+        (settings / "settings.json").write_text(json.dumps({"theme": "daylight", "effects": 2, "language": 0}))
+        env.update(MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2",
+                   LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", ALSA_CONFIG_PATH=str(make_media(home, work)),
+                   PULSE_SERVER=f"unix:{work}/absent-pulse", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system")
+        session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"], env,
+                                              result / "session.log"))
+        runtime = Path(env["XDG_RUNTIME_DIR"])
+        display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*") if path.is_socket()), None),
+                           "private mobile Wayland display", session)
+        env.update(XDG_RUNTIME_DIR=str(display.parent), WAYLAND_DISPLAY=display.name)
+        state_dir = display.parent / "mainline-shell"
+        renderer = wait_for(lambda: int((state_dir / "shell.pid").read_text()) if (state_dir / "shell.pid").exists() else None,
+                            "mobile renderer", session)
+        prefix = b"DBUS_SESSION_BUS_ADDRESS="
+        address = next(value[len(prefix):] for value in Path(f"/proc/{renderer}/environ").read_bytes().split(b"\0")
+                       if value.startswith(prefix))
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = os.fsdecode(address)
+        os.environ.pop("AT_SPI_BUS_ADDRESS", None)
+        Atspi.init()
+        stack.callback(Atspi.exit)
+
+        def run(*command):
+            return subprocess.check_output(command, env=env, timeout=8)
+
+        def output():
+            return json.loads(run(control, "state"))["outputs"][0]
+
+        def pose(transform, expected):
+            modes = stage / "lib/mainline-shell/mainline-shell-output-modes"
+            run(modes, "--transform", output()["name"], transform)
+            wait_for(lambda: (output()["rect"]["width"], output()["rect"]["height"]) == expected,
+                     f"viewport {expected}", session)
+
+        pose("90", (360, 640))
+        pointer = VirtualPointer(work, env)
+        stack.callback(pointer.close)
+
+        def children(node):
+            node.clear_cache()
+            for index in range(node.get_child_count()):
+                child = node.get_child_at_index(index)
+                if child is not None:
+                    yield child
+
+        def node(name, frame=None):
+            while GLib.MainContext.default().iteration(False):
+                pass
+            try:
+                for app in children(Atspi.get_desktop(0)):
+                    if app.get_process_id() != renderer:
+                        continue
+                    for branch in children(app):
+                        if frame and branch.get_name() != frame:
+                            continue
+                        for item in children(branch):
+                            if item.get_name() == name:
+                                rect = item.get_extents(Atspi.CoordType.WINDOW)
+                                if rect.width and rect.height:
+                                    return [rect.x, rect.y, rect.width, rect.height, item.get_state_set().contains(
+                                        Atspi.StateType.SENSITIVE)]
+            except GLib.Error:
+                return None
+            return None
+
+        def target(name, frame=None):
+            return wait_for(lambda: node(name, frame), f"visible {name}", session)
+
+        def move(x, y):
+            bounds = output()["rect"]
+            pointer.send(f"move {x} {y} {bounds['width']} {bounds['height']}")
+
+        def tap(x, y):
+            move(x, y)
+            pointer.send("press")
+            pointer.send("release")
+
+        def click(name, frame=None):
+            x, y, w, h, active = target(name, frame)
+            assert active, (name, x, y, w, h)
+            tap(x+w//2, y+h//2)
+            time.sleep(.28)
+
+        def screen(label):
+            path = result / (label + ".png")
+            run("grim", path)
+            (result / (label + ".json")).write_text(json.dumps(output(), indent=2))
+            return path
+
+        def word(label, name, band=None):
+            path = screen(label)
+            tsv = subprocess.check_output(["tesseract", path, "stdout", "--psm", "11", "tsv"], text=True,
+                                          env=dict(env, OMP_THREAD_LIMIT="1"), stderr=subprocess.DEVNULL, timeout=10)
+            bounds = output()["rect"]
+            with Image.open(path) as frame:
+                for box in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
+                    if box["text"].casefold() != name.casefold():
+                        continue
+                    x = round((int(box["left"])+int(box["width"])/2)*bounds["width"]/frame.width)
+                    y = round((int(box["top"])+int(box["height"])/2)*bounds["height"]/frame.height)
+                    if band is None or band[0] <= y <= band[1]:
+                        return x, y
+            return None
+
+        def folder(name):
+            try:
+                wait_for(lambda: node(name), name, session, timeout=3)
+            except RuntimeError:
+                tap(*wait_for(lambda: word("files-volumes", "Home", (105, 440)), "Home volume", session))
+            click(name)
+
+        def fit(label, channel):
+            path = screen(label)
+            with Image.open(path) as frame:
+                red, green, blue = frame.convert("RGB").split()
+                # Media test solids dominate one channel. Glass and UI colors do not.
+                dominant, others = (red, (green, blue)) if channel == "red" else (
+                    (green, (red, blue)) if channel == "green" else (blue, (red, green)))
+                amount = 100 if channel != "green" else 60
+                mask = ImageChops.multiply(*(ImageChops.subtract(dominant, other).point(
+                    lambda value: 255 if value > amount else 0) for other in others))
+                # Exclude two narrow status/transport bands where app icons use accent colors.
+                mask.paste(0, (0, 0, mask.width, 138 if label.startswith("full") else 2*154))
+                mask.paste(0, (0, mask.height-125, mask.width, mask.height))
+                box = mask.getbbox()
+                if not box or box[2]-box[0]<180:
+                    return None
+                return box
+
+        def controls():
+            items = {name: target(name)[:4] for name in ("Music", "Video", "Photos")}
+            assert all(width >= 48 and height == 48 for _, _, width, height in items.values()), items
+            assert not node("Windows", "Media player"), "Player leaf duplicated global navigation"
+            return items
+
+        def home_folder(name):
+            os.kill(renderer, signal.SIGUSR2)
+            click("Files", "Home")
+            folder(name)
+
+        click("Player", "Home")
+        portrait = controls()
+        assert not target("Play")[-1], "empty Music has a working playback control"
+        screen("music-empty")
+        run("wlr-randr", "--output", output()["name"], "--custom-mode", "1280x640", "--scale", "2")
+        pose("90", (320, 640))
+        try:
+            wait_for(lambda: (entry := node("Photos")) and entry[3] == 48 and entry[0]+entry[2] <= 320,
+                     "reflowed compact tabs", session)
+        except RuntimeError as error:
+            screen("failed-compact")
+            raise RuntimeError(f"{error}; output={output()}, tabs={node('Photos')}") from error
+        compact = controls()
+        screen("music-compact-320")
+        run("wlr-randr", "--output", output()["name"], "--custom-mode", "1280x720", "--scale", "2")
+        pose("90", (360, 640))
+        wait_for(lambda: (entry := node("Photos")) and entry[3] == 48 and entry[0]+entry[2] > 320,
+                 "larger portrait tabs", session)
+        controls()
+        move(160, 555)
+        pointer.send("scroll 42")
+        time.sleep(.55)
+        click("Add files")
+        folder("Audio")
+        click("Tone.wav")
+        controls()
+        screen("music-current")
+
+        home_folder("Clips")
+        click("Clip.mp4")
+        wait_for(lambda: fit("video-first-frame", "red"), "decoded red video", session)
+        click("Pause")
+        seek = target("Playback position")
+        tap(seek[0]+seek[2]*4//5, seek[1]+seek[3]//2)
+        wait_for(lambda: fit("video-paused-sought", "blue"), "paused seek into decoded blue video", session)
+        click("Full screen")
+        pose("0", (640, 360))
+        time.sleep(1.0)
+        box = wait_for(lambda: fit("full-landscape", "blue"), "same paused video rotated", session)
+        assert box[0] in range(0, 5) and box[2] in range(1275, 1281), box
+        assert target("Exit full screen")[2:4] == [48, 48]
+        run("wlr-randr", "--output", output()["name"], "--custom-mode", "1600x720", "--scale", "2")
+        wait_for(lambda: output()["rect"]["width"] == 800, "wide fullscreen", session)
+        wide_box = wait_for(lambda: (region := fit("full-wide-letterbox", "blue")) and
+                            abs(region[0]-160) < 5 and abs(region[2]-1440) < 5 and region,
+                            "paused blue frame fitted in 20:9", session)
+        with Image.open(result / "full-wide-letterbox.png") as picture:
+            assert picture.convert("RGB").getpixel((80, 350)) == (0, 0, 0)
+            assert picture.convert("RGB").getpixel((1480, 350)) == (0, 0, 0)
+        if not node("Exit full screen"):
+            tap(400, 180)
+        assert target("Exit full screen")[2:4] == [48, 48]
+        click("Exit full screen")
+        run("wlr-randr", "--output", output()["name"], "--custom-mode", "1280x720", "--scale", "2")
+        wait_for(lambda: output()["rect"]["width"] == 640, "regular landscape", session)
+        landscape = controls()
+        assert target("Clip.mp4")[0] > output()["rect"]["width"]//2, "wide queue not at the right"
+        screen("video-landscape-player")
+        pose("90", (360, 640))
+        wait_for(lambda: fit("video-portrait-restored", "blue"), "same paused video back in portrait", session)
+        move(160, 550)
+        pointer.send("scroll 42")
+        time.sleep(.55)
+        click("Remove from queue")
+        screen("video-queue-removed")
+        assert not node("Clip.mp4", "Media player"), "clip removal did not update Player"
+
+        home_folder("Pictures")
+        click("Actions for Frame.png")
+        click("Properties")
+        tap(*wait_for(lambda: word("photo-file-actions", "Add", (205, 325)), "Add photo to Player", session))
+        os.kill(renderer, signal.SIGUSR2)
+        click("Player", "Home")
+        click("Photos")
+        photo = wait_for(lambda: fit("photo-portrait", "green"), "decoded queued photo", session)
+        assert 1.46 < (photo[2]-photo[0])/(photo[3]-photo[1]) < 1.54, photo
+        pose("0", (640, 360))
+        controls()
+        screen("photo-landscape")
+        return {"compact": compact, "portrait": portrait, "landscape": landscape, "fullscreen_blue_box": box, "wide_black_letterbox": wide_box,
+                "photo_box": photo, "seek_held_across_rotation": True, "queue_removed": True}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--desktop-control", type=Path, required=True)
+    parser.add_argument("--results", type=Path, required=True)
+    args = parser.parse_args()
+    args.results.mkdir(parents=True, exist_ok=True)
+    report = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve())
+    (args.results / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
+    print("PASS native mobile Player, touch metrics, paused seek and rotation")

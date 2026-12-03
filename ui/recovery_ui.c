@@ -788,6 +788,11 @@ static void mobile_panel_begin_touch(const App *a,int x,int y);
 static bool mobile_panel_scroll_drag(App *a,int x,int y);
 static Rect mobile_home_viewport(const App *a);
 static bool desktop_media_fixed(const App *a);
+static bool mobile_player_fixed(const App *a);
+static Rect mobile_player_viewport(void);
+static void render_mobile_player(App *a);
+static void render_mobile_player_full(App *a);
+
 static Rect desktop_player_queue_view(const App *a);
 static void desktop_fixed_caption(App *,const char *,int,int,bool);
 static void desktop_settings_label(App *,Rect,int,int,uint32_t,const char *);
@@ -1011,6 +1016,7 @@ static int page_height_base(const App*a){
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_player_fixed(a))return mobile_player_viewport().h;
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a).h;
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
@@ -1027,6 +1033,7 @@ static Rect page_viewport(const App*a){
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a);
+    if(mobile_player_fixed(a))return mobile_player_viewport();
     if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport();
 #endif
@@ -7602,7 +7609,7 @@ static void render(App*a){
     }
     bool media_window=false;
 #ifdef MAINLINE_SHELL
-    media_window=desktop_media_fixed(a);
+    media_window=desktop_media_fixed(a)||mobile_player_fixed(a);
 #endif
     a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
     gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
@@ -11621,7 +11628,11 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
             a->mu.slider_drag=0;a->pointer_down=false;a->pressed_action=0;}
         a->dirty=true;return;
     }
-    if(down&&!a->pointer_down&&a->screen==PLAYER&&a->mu.tab==0&&!a->mu.output_sheet){   /* (the page's scrolling viewport is its queue below them) */
+    bool player_sliders=a->mu.tab==0;
+#ifdef MAINLINE_SHELL
+    player_sliders=player_sliders||(a->mu.tab==1&&mobile_player_fixed(a));
+#endif
+    if(down&&!a->pointer_down&&a->screen==PLAYER&&player_sliders&&!a->mu.output_sheet){
         Rect vz={a->mu.vol_zone[0],a->mu.vol_zone[1],a->mu.vol_zone[2],a->mu.vol_zone[3]},sz={a->mu.seek_zone[0],a->mu.seek_zone[1],a->mu.seek_zone[2],a->mu.seek_zone[3]};
         bool volume=vz.w>8&&inside(vz,x,y),seek=!volume&&sz.w>8&&a->mu.local.duration_ms&&inside(sz,x,y);
         if(volume||seek){stop_inertia(a,"player");a->pointer_down=true;a->pressed_action=0;a->mu.slider_drag=volume?1:2;
