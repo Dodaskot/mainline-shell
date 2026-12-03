@@ -124,7 +124,9 @@ static const char *accessible_label(App *a, int i)
 static const char *accessible_identity(const App *a, int id, char *key, size_t size)
 {
     const DesktopNotice *notice = accessible_notice_row(a, id);
-    if (!notice && a->screen == HOME && desktop_state.view == 4 &&
+    bool notice_page=(a->screen==HOME&&desktop_state.view==4)||
+                     (mobile_panel_fixed(a)&&desktop_panel_notices);
+    if (!notice && notice_page &&
         (id == NOTICE_REMOVE || (id >= NOTICE_INVOKE && id < NOTICE_INVOKE + NOTICE_ACTION_COUNT)))
         notice = notice_detail();
     if (notice) {
@@ -530,8 +532,15 @@ static void accessible_sync(App *a)
         }
         if (g_strcmp0(atk_object_get_description(accessible_page), details))
             atk_object_set_description(accessible_page, details);
-    } else if (!protected && !a->qs.visible && a->screen == HOME && desktop_state.view == 4 && notice_detail()) {
-        accessible_notice_description(accessible_page, notice_detail());
+    } else if (!protected && ((!a->qs.visible && a->screen == HOME && desktop_state.view == 4)||
+               (mobile_panel_fixed(a)&&desktop_panel_notices))) {
+        if(notice_detail())accessible_notice_description(accessible_page,notice_detail());
+        else{
+            const char *description=!notices.ready?tr("Notification history requires the dedicated session service"):
+                                    !notices.total?tr("No notifications"):"";
+            if(g_strcmp0(atk_object_get_description(accessible_page),description))
+                atk_object_set_description(accessible_page,description);
+        }
     } else if (!protected && !a->qs.visible && a->screen == DISPLAY_SETTINGS) {
         if (g_strcmp0(atk_object_get_description(accessible_page), desktop_display.description))
             atk_object_set_description(accessible_page, desktop_display.description);

@@ -642,6 +642,7 @@ static void render_mobile_home(App *a);
 
 static void desktop_home(App*a){
     if(mobile_home_fixed(a)){render_mobile_home(a);return;}
+    if(mobile_notices_history_fixed(a)){notices_render(a);return;}
     if(desktop_state.view==2){desktop_window_list(a);return;}
     if(desktop_home_fixed(a)){desktop_home_draw_fixed(a);return;}
     a->home_scroll=0;
@@ -1026,6 +1027,7 @@ static bool desktop_action(App*a,int id){
     if(id==D_TASKS||id==A_NAV_TERMINAL||id==A_TAB+TAB_FILES){desktop_show(a,2);return true;}
     if(id==A_TAB+TAB_TOOLS){if(a->qs.visible)qs_close(a);else qs_open(a,true);return true;}
     if(id==D_PANEL_CONTROLS||id==D_PANEL_NOTICES){
+        if(mobile_panel_fixed(a)&&desktop_panel_notices!=(id==D_PANEL_NOTICES))mobile_panel_scroll_reset();
         desktop_panel_notices=id==D_PANEL_NOTICES;
         qs_settle(a,(float)qs_compact_height(a));return true;
     }

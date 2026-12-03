@@ -10,7 +10,7 @@ enum {
 static struct {int offset,origin;bool body_touch,dragging;} mobile_panel_scroll;
 
 static bool mobile_panel_fixed(const App *a){
-    return desktop_mobile_session&&a->qs.visible&&!desktop_panel_notices&&
+    return desktop_mobile_session&&a->qs.visible&&
         !a->tr.active&&!a->tr.armed&&!a->locked&&!a->soft_blanked&&!a->display_blanked&&
         !a->bt.pairing_kind&&!sound_overlay_active(a)&&desktop_file_output_width>=320&&
         desktop_file_output_height>=320;
@@ -24,19 +24,27 @@ static int mobile_panel_bottom(const App *a){
     return (mobile_panel_side()?mobile_home_height():mobile_home_nav_top(a))-MOBILE_GRID_GAP_LP;
 }
 
+static int mobile_panel_width(void){
+    int canvas=mobile_home_width();
+    return mobile_panel_side()?MAX(324,canvas*56/100):canvas-2*MOBILE_PAGE_MARGIN_LP;
+}
+
 static int mobile_panel_content_height(const App *a){
+    if(desktop_panel_notices)
+        return mobile_notices_list_height(mobile_panel_width()-2*MOBILE_GRID_GAP_LP,true)+MOBILE_NOTICE_TOOLS_LP;
     return MOBILE_PANEL_RADIO_LP+MOBILE_PANEL_BRIGHTNESS_LP+MOBILE_PANEL_VOLUME_LP+MOBILE_PANEL_QUICK_LP+
         3*MOBILE_GRID_GAP_LP+(a->media.playing?MOBILE_GRID_GAP_LP+MOBILE_PANEL_MEDIA_LP:0);
 }
 
 static int mobile_panel_height(const App *a){
+    if(desktop_panel_notices)return mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT;
     return MIN(MOBILE_PANEL_HEADER_LP+mobile_panel_content_height(a)+MOBILE_GRID_GAP_LP,
                mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT);
 }
 
 static Rect mobile_panel_bounds(const App *a){
     int canvas=mobile_home_width(),pad=MOBILE_PAGE_MARGIN_LP;
-    int width=mobile_panel_side()?MAX(324,canvas*56/100):canvas-2*pad;
+    int width=mobile_panel_width();
     int shown=MIN(mobile_panel_height(a),MAX(0,(int)lroundf(a->qs.height)));
     return (Rect){canvas-width-pad,mobile_panel_bottom(a)-shown,width,shown};
 }
@@ -234,16 +242,21 @@ static void render_mobile_panel(App *a){
         mobile_home_button(a,close,A_NAV_BACK,ICON_CLOSE,tr("Close"),true);
         int tab_width=(sheet.w-30)/2;
         Rect tab={sheet.x+12,sheet.y+60,tab_width,MOBILE_CONTROL_LP};
-        desktop_settings_tile(a,tab,D_PANEL_CONTROLS,14,0);
-        mobile_home_label(a,tab,MOBILE_FONT_BODY,1,TEXT,tr("Controls"),true);
-        register_labeled_button(a,tab,D_PANEL_CONTROLS,true,0,tr("Controls"));
+        if(desktop_panel_notices)mobile_home_button(a,tab,D_PANEL_CONTROLS,0,tr("Controls"),true);
+        else{
+            desktop_settings_tile(a,tab,D_PANEL_CONTROLS,14,0);
+            mobile_home_label(a,tab,MOBILE_FONT_BODY,1,TEXT,tr("Controls"),true);
+            register_labeled_button(a,tab,D_PANEL_CONTROLS,true,0,tr("Controls"));
+        }
         tab.x+=tab.w+6;
-        mobile_home_button(a,tab,D_PANEL_NOTICES,0,tr("Notifications"),true);
+        if(desktop_panel_notices)mobile_notice_key(a,tab,D_PANEL_NOTICES,tr("Notifications"),1,true);
+        else mobile_home_button(a,tab,D_PANEL_NOTICES,0,tr("Notifications"),true);
         a->clip_active=false;
     }
-    if(body.h>0){
+    mobile_panel_scroll_to(a,mobile_panel_scroll.offset);
+    if(desktop_panel_notices)mobile_notices_shade(a,body,mobile_panel_scroll.offset);
+    else if(body.h>0){
         int gap=MOBILE_GRID_GAP_LP,half=(body.w-gap)/2;
-        mobile_panel_scroll_to(a,mobile_panel_scroll.offset);
         int y=body.y-mobile_panel_scroll.offset;
         a->clip=body;a->clip_active=true;
         const char *wifi=!a->wifi_available?tr(controls.android_preview?"Managed in Android":"Unavailable"):

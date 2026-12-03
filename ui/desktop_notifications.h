@@ -57,6 +57,7 @@ static void notices_tick(App *a){
     if(rows<0||j.tokens[rows].type!=J_ARRAY)return;
     notices.dnd=json_bool(&j,json_get(&j,0,"dnd"),false);
     notices.total=(int)json_uint(&j,json_get(&j,0,"total"),0);
+    int old_page=notices.page;
     notices.page=(int)json_uint(&j,json_get(&j,0,"page"),0);
     notices.count=0;notices.ready=true;
     bool selection_present=false;
@@ -79,6 +80,10 @@ static void notices_tick(App *a){
         if(row->id==notices.selected)selection_present=true;
     }
     if(!selection_present)notices.selected=0;
+    if(desktop_mobile_session&&old_page!=notices.page){
+        if(history)a->home_scroll=0;
+        if(a->qs.visible&&desktop_panel_notices)mobile_panel_scroll_reset();
+    }
     if(history||(a->qs.visible&&desktop_panel_notices)){
         cancel_pointer(a);a->button_count=0;
     }
@@ -90,7 +95,10 @@ static DesktopNotice *notice_detail(void){
     return NULL;
 }
 
+#include "mobile_notifications.h"
+
 static void notices_render(App *a){
+    if(mobile_notices_history_fixed(a)){render_mobile_notices_history(a);return;}
     DesktopNotice *row=notice_detail();
     if(row){
         desktop_title(a,"Notification",row->time);
@@ -129,8 +137,16 @@ static bool notices_action(App *a,int id){
     if(id==D_NOTIFICATIONS){notices.selected=0;desktop_show(a,4);return true;}
     bool history=a->screen==HOME&&desktop_state.view==4;
     if(!history&&!(a->qs.visible&&(desktop_panel_notices||id==NOTICE_DND)))return false;
-    if(id==NOTICE_LIST||(id==A_BACK&&notices.selected)){notices.selected=0;a->dirty=true;return true;}
-    if(id>=NOTICE_ROW&&id<NOTICE_ROW+notices.count){notices.selected=notices.rows[id-NOTICE_ROW].id;a->dirty=true;return true;}
+    if(id==NOTICE_LIST||(id==A_BACK&&notices.selected)){
+        notices.selected=0;
+        if(mobile_notices_history_fixed(a))a->home_scroll=0;
+        a->dirty=true;return true;
+    }
+    if(id>=NOTICE_ROW&&id<NOTICE_ROW+notices.count){
+        notices.selected=notices.rows[id-NOTICE_ROW].id;
+        if(mobile_notices_history_fixed(a))a->home_scroll=0;
+        a->dirty=true;return true;
+    }
     if(!notices.ready)return false;
     char command[96];
     if(id==NOTICE_DND)snprintf(command,sizeof(command),"dnd %d",!notices.dnd);
