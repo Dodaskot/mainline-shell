@@ -100,7 +100,7 @@ static int shell_bottom(const App*a){
 static void shell_glass(App*a,Rect r,int radius){
     /* The floating bars are glass in every mode (they were before the effects); the maximum makes them the
        engine's frosted glass with its gloss and rims (2026-11-28). */
-    if((ui_effects==FX_MAX||gg_readable())||fx_aero()){bool clip=a->clip_active;Rect saved=a->clip;a->clip_active=true;a->clip=(Rect){0,0,CW,CH};glass_surface(a,r,radius,false);a->clip_active=clip;a->clip=saved;return;}  /* clipped: the bar draws its own shadow */
+    if((ui_effects==FX_MAX||gg_readable())||fx_aero()){bool clip=a->clip_active;Rect saved=a->clip;a->clip_active=true;a->clip=(Rect){0,0,CW,NH*2/3};glass_surface(a,r,radius,false);a->clip_active=clip;a->clip=saved;return;}  /* clipped: the bar draws its own shadow */
     const uint32_t*frost=fx_frost(a);
     if(frost){frost_fill(a,r,radius,frost);veil(a,r,radius,PANEL,205);}
     else rounded(a,r,radius,PANEL);
