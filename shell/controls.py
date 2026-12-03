@@ -32,6 +32,12 @@ SINK = "@DEFAULT_AUDIO_SINK@"
 UNAVAILABLE = (GLib.Error, OSError, ValueError, ShellError, subprocess.SubprocessError)
 
 
+def direct_desktop():
+    return (os.environ.get("MAINLINE_SHELL_DIRECT") == "1"
+            and os.environ.get("MAINLINE_SHELL_DESKTOP") == "1"
+            and not direct_mobile())
+
+
 class Controls:
     def __init__(self):
         self.bus = None
@@ -126,6 +132,14 @@ class Controls:
         return {"authorization": permission} if permission in ("yes", "challenge") else None
 
     def power(self):
+        if direct_desktop():
+            # Desktop Settings is a regular window. Its control is scoped to
+            # the Wayland compositor and does not require the layer-shell role.
+            display = os.environ.get("WAYLAND_DISPLAY")
+            runtime = os.environ.get("XDG_RUNTIME_DIR")
+            if display and runtime and (Path(runtime) / display).is_socket():
+                return {"logout": True}
+            return None
         compositor = os.environ.get("SWAYSOCK")
         socket_path = control_endpoint() if direct_mobile() else Path(compositor) if compositor else None
         if os.environ.get("MAINLINE_SHELL_SESSION") != "1" or not socket_path or not socket_path.is_socket():
@@ -157,6 +171,9 @@ class Controls:
         if action == "logout":
             if direct_mobile():
                 send_action(b"logout")
+            elif direct_desktop():
+                lib = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", "/usr/lib/mainline-shell"))
+                subprocess.run([lib / "mainline-desktop-control", "logout"], check=True, timeout=5)
             else:
                 subprocess.run(["swaymsg", "-q", "exit"], check=True, timeout=5)
         elif action == "switch":

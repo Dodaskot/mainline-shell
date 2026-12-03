@@ -243,6 +243,16 @@ static void desktop_reload_decoration_theme(struct wl_client *client, struct wl_
 	mainline_desktop_v1_send_result(resource, !server->mobile);
 }
 
+static void desktop_logout(struct wl_client *client, struct wl_resource *resource) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	bool available = !server->mobile && !server->locked;
+	mainline_desktop_v1_send_result(resource, available);
+	if (available) {
+		wl_client_flush(client);
+		stop_compositor(server);
+	}
+}
+
 static const struct mainline_desktop_v1_interface desktop_impl = {
 	.destroy = desktop_destroy,
 	.get_state = desktop_get_state,
@@ -252,6 +262,7 @@ static const struct mainline_desktop_v1_interface desktop_impl = {
 	.select_workspace = desktop_select_workspace,
 	.move_to_workspace = desktop_move_to_workspace,
 	.reload_decoration_theme = desktop_reload_decoration_theme,
+	.logout = desktop_logout,
 };
 
 static void desktop_resource_destroy(struct wl_resource *resource) {

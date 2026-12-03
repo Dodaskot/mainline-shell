@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_desktop_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_desktop_v1" version="6">
+  <interface name="mainline_desktop_v1" version="7">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
       Toplevels are sent in most-recent-focus order, with the newest first.
@@ -119,6 +119,12 @@
     </event>
     <request name="reload_decoration_theme" since="6">
       <description summary="reload the selected theme for server-side window decorations"/>
+    </request>
+    <request name="logout" since="7">
+      <description summary="end the current unlocked desktop session">
+        This request applies only to the connected desktop compositor. It
+        receives a result before the compositor closes its Wayland connections.
+      </description>
     </request>
   </interface>
 </protocol>

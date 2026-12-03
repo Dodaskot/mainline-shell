@@ -205,7 +205,7 @@ static bool positive_uint(const char *text, uint32_t *value) {
 
 int main(int argc, char **argv) {
 	if (argc < 2) {
-		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT] | workspace OUTPUT NUMBER | move-workspace ID NUMBER | check-bindings FILE | apply-bindings FILE | reload-decoration-theme\n", argv[0]);
+		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT] | workspace OUTPUT NUMBER | move-workspace ID NUMBER | check-bindings FILE | apply-bindings FILE | reload-decoration-theme | logout\n", argv[0]);
 		return 2;
 	}
 	struct client client = {0};
@@ -249,6 +249,15 @@ int main(int argc, char **argv) {
 			mainline_desktop_v1_reload_decoration_theme(client.desktop);
 			status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;
 		}
+	} else if (strcmp(argv[1], "logout") == 0 && argc == 2) {
+		if (mainline_desktop_v1_get_version(client.desktop) < MAINLINE_DESKTOP_V1_LOGOUT_SINCE_VERSION) {
+			fprintf(stderr, "This compositor cannot end the desktop session\n");
+			goto finish;
+		}
+		mainline_desktop_v1_logout(client.desktop);
+		while (!client.done && wl_display_dispatch(display) >= 0) {
+		}
+		status = client.success ? 0 : 1;
 	} else if (strcmp(argv[1], "focus-output") == 0 && argc == 3) {
 		mainline_desktop_v1_focus_output(client.desktop, argv[2]);
 		status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;

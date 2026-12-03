@@ -89,6 +89,8 @@ jobs:
             --stage "$stage" --artifacts "$out/popup-output-loss"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_notifications_live.py" \
             --stage "$stage" --artifacts "$out/notifications-live"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_session_logout.py" \
+            --stage "$stage" --artifacts "$out/session-logout"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_visible_back.py" \
             --stage "$stage" --artifacts "$out/files-visible-back"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_player_video_seek.py" \
