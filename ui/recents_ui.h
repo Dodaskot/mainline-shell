@@ -10,7 +10,7 @@
 #define RECENTS_MAX 8
 /* Half the screen's pixels each, averaged 2x2, drawn smooth (2026-11-20, the owner: sharper cards). */
 #define RECENT_W (NW/2)
-#define RECENT_H (NH/2)
+#define RECENT_H (NATIVE_HEIGHT/2)
 #define RECENT_CARD_W 440
 #define RECENT_CARD_H (RECENT_CARD_W*CH/CW)
 #define RECENT_CARD_Y 236

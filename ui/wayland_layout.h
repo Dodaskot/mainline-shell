@@ -22,17 +22,19 @@ static void layout_group(ShellLayout *layout,int y,int height,int x,int top,
 
 static ShellLayout layout_file_window(const App *a,int width,int height){
     ShellLayout layout={0};
+    if(width<=18||height<=DESKTOP_FILE_MARGIN)return layout;
     bool sidebar=desktop_file_has_sidebar(a);
     const int rail=sidebar?DESKTOP_FILE_PLACES_WIDTH+20:0, toolbar=DESKTOP_FILE_TOOLBAR;
     const int actions=FILE_ACTIONS_ROW-68,controls=desktop_file_footer_height(a),list_end=file_list_bottom(a);
     bool preview=desktop_file_preview_visible(a);
     const int main_width=rail+CW;
+    const int places_top=desktop_file_places_top(a);
     const int canvas_width=desktop_file_canvas_width(a);
     const int canvas_height=list_end+controls+DESKTOP_FILE_BODY-toolbar;
     double scale=fmin(desktop_file_width_scale(a,width-18,height-DESKTOP_FILE_MARGIN),
                       (double)(height-DESKTOP_FILE_MARGIN)/canvas_height);
     int ox=(width-(int)lround(canvas_width*scale))/2;
-    int oy=(height-(int)lround(canvas_height*scale))/2;
+    int oy=NH>NATIVE_HEIGHT?DESKTOP_FILE_MARGIN/2:(height-(int)lround(canvas_height*scale))/2;
     /* Expand the caption's empty center. Title and controls stay anchored. */
     const int left=270, right=250;
     layout_box(&layout,(Rect){0,0,left,88},0,0,scale,ox,oy);
@@ -40,12 +42,12 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     layout.groups[1].destination.w=(int)lround((canvas_width-right)*scale)-(int)lround(left*scale);
     layout_box(&layout,(Rect){CW-right,0,right,88},canvas_width-right,0,scale,ox,oy);
     if(sidebar)
-        layout_box(&layout,(Rect){0,DESKTOP_FILE_PLACES_TOP,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
+        layout_box(&layout,(Rect){0,places_top,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    0,DESKTOP_FILE_BODY,scale,ox,oy);
     layout_group(&layout,toolbar,list_end-toolbar,rail,DESKTOP_FILE_BODY,scale,ox,oy);
     if(controls)layout_group(&layout,actions,controls,rail,DESKTOP_FILE_BODY+list_end-toolbar,scale,ox,oy);
     if(preview)
-        layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_TOP,
+        layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,places_top,
                                   DESKTOP_FILE_PREVIEW_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    main_width+14,DESKTOP_FILE_BODY,scale,ox,oy);
     return layout;
@@ -198,7 +200,7 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
     int xmap[8192];
     for(int x=0;x<width;x++)xmap[x]=x*NW/width;
     for(int y=0;y<height;y++){
-        const uint32_t *line=wall?wall+(size_t)(y*NH/height)*NW:NULL;
+        const uint32_t *line=wall?wall+(size_t)(y*NATIVE_HEIGHT/height)*NW:NULL;
         uint32_t *target=frame+(size_t)y*width;
         for(int x=0;x<width;x++)target[x]=line?line[xmap[x]]:BG;
     }

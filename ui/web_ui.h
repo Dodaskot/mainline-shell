@@ -8,7 +8,7 @@
 #define WEB_TOP 186
 #define WEB_H 2058
 /* A slot holds a whole screen: the page, or a video in full screen (1080 x 2400, or 2400 x 1080 on its side). */
-#define WEB_SLOT_PIXELS ((size_t)NW * NH)
+#define WEB_SLOT_PIXELS ((size_t)NW * NATIVE_HEIGHT)
 #define WEB_BYTES (WEB_SLOT_PIXELS * sizeof(uint32_t))
 #define WEB_SLOTS 2
 /* Down to just above the gesture handle (2026-11-20, the owner: less room under the page). The bottom
@@ -363,8 +363,8 @@ static const uint32_t *web_current_frame(const App *a){
  * full screen video upright from the top, or on its side turned a quarter clockwise (its top along the
  * panel's right edge, as a phone held in landscape). A frame of another size than the mode waits. */
 static bool web_frame_fits(const App*a){
-    if(a->web_fullscreen=='L')return a->web_fw==NH&&a->web_fh==NW;
-    if(a->web_fullscreen=='P')return a->web_fw==NW&&a->web_fh==NH;
+    if(a->web_fullscreen=='L')return a->web_fw==NATIVE_HEIGHT&&a->web_fh==NW;
+    if(a->web_fullscreen=='P')return a->web_fw==NW&&a->web_fh==NATIVE_HEIGHT;
     return a->web_fw==NW&&a->web_fh==WEB_H;
 }
 static void web_draw_frame(const App*a,uint32_t*dst,size_t stride,int rows,bool opaque){
@@ -372,14 +372,14 @@ static void web_draw_frame(const App*a,uint32_t*dst,size_t stride,int rows,bool 
     if(!web_frame_fits(a))return;
     if(a->web_fullscreen=='L'){
         /* Blocks of 32 x 32 keep both sides in the cache. */
-        for(int by=0;by<NH&&by<rows;by+=32)for(int bx=0;bx<NW;bx+=32)
-            for(int y=by;y<by+32&&y<NH&&y<rows;y++){
+        for(int by=0;by<NATIVE_HEIGHT&&by<rows;by+=32)for(int bx=0;bx<NW;bx+=32)
+            for(int y=by;y<by+32&&y<NATIVE_HEIGHT&&y<rows;y++){
                 uint32_t*out=dst+(size_t)y*stride;
-                for(int x=bx;x<bx+32&&x<NW;x++){uint32_t v=frame[(size_t)(NW-1-x)*NH+(size_t)y];out[x]=opaque?v|0xff000000u:v;}
+                for(int x=bx;x<bx+32&&x<NW;x++){uint32_t v=frame[(size_t)(NW-1-x)*NATIVE_HEIGHT+(size_t)y];out[x]=opaque?v|0xff000000u:v;}
             }
         return;
     }
-    int top=a->web_fullscreen=='P'?0:nx(WEB_TOP),count=a->web_fullscreen=='P'?NH:web_frame_rows(a);
+    int top=a->web_fullscreen=='P'?0:nx(WEB_TOP),count=a->web_fullscreen=='P'?NATIVE_HEIGHT:web_frame_rows(a);
     for(int r=0;r<count;r++){
         int y=top+r;if(y<0||y>=rows)continue;
         uint32_t*out=dst+(size_t)y*stride;const uint32_t*in=frame+(size_t)r*NW;

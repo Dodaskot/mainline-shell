@@ -236,12 +236,19 @@ static double desktop_file_width_scale(const App *a,int width,int height){
 static int desktop_file_body_bottom(const App *a){
     /* Keep a whole row of files visible and scroll the rest on short windows. */
     const int minimum=FILE_LIST_TOP+(desktop_files_grid?134:46+72)+24;
-    const int maximum=DESKTOP_FILE_PLACES_TOP-10;
-    const int remainder=desktop_file_footer_height(a)+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
+    const int footer=desktop_file_footer_height(a);
+    const int maximum=NH>NATIVE_HEIGHT
+        ? NH*2/3-DESKTOP_FILE_PLACES_HEIGHT-footer-20 : DESKTOP_FILE_PLACES_TOP-10;
+    const int remainder=footer+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
     int width=desktop_file_output_width-18,height=desktop_file_output_height-DESKTOP_FILE_MARGIN;
     if(width<=0||height<=0)return maximum;
     double scale=fmin(desktop_file_width_scale(a,width,height),(double)height/(minimum+remainder));
     return CLAMP((int)floor(height/scale)-remainder,minimum,maximum);
+}
+
+static int desktop_file_places_top(const App *a){
+    if(NH==NATIVE_HEIGHT)return DESKTOP_FILE_PLACES_TOP;
+    return MAX(DESKTOP_FILE_PLACES_TOP,desktop_file_body_bottom(a)+desktop_file_footer_height(a)+10);
 }
 
 static void desktop_file_preview_tick(App *a){
@@ -355,7 +362,7 @@ static void desktop_file_keyboard_context(App *a){
 }
 
 static void desktop_file_sidebar(App *a){
-    const int top=DESKTOP_FILE_PLACES_TOP;
+    const int top=desktop_file_places_top(a);
     shell_glass(a,(Rect){12,top+2,DESKTOP_FILE_PLACES_WIDTH-22,DESKTOP_FILE_PLACES_HEIGHT-4},24);
     FileVolume *volume=current_volume(a);
     char *current=volume?(!strcmp(a->fs_path,"/")?g_strdup(volume->mountpoint):
@@ -626,7 +633,7 @@ static const char *desktop_file_word(const char *const labels[LANGUAGE_COUNT]){
 }
 
 static void desktop_file_preview_draw(App *a){
-    const int left=DESKTOP_FILE_PLACES_WIDTH+8, top=DESKTOP_FILE_PLACES_TOP;
+    const int left=DESKTOP_FILE_PLACES_WIDTH+8, top=desktop_file_places_top(a);
     const int width=DESKTOP_FILE_PREVIEW_WIDTH-20;
     Rect panel={left,top+2,width,DESKTOP_FILE_PLACES_HEIGHT-4};
     shell_glass(a,panel,24);
@@ -738,7 +745,8 @@ static void desktop_file_browser(App *a){
         text(a,548,FILE_LIST_TOP+7,0,MUTED,desktop_file_word(size));
     }
     Rect pane=view;
-    pane.h=a->file_total?(extent<view.h?(int)extent:view.h):120;
+    if(!workspace||NH==NATIVE_HEIGHT)
+        pane.h=a->file_total?(extent<view.h?(int)extent:view.h):120;
     surface(a,pane,25,PANEL,0);
     a->clip_active=true;a->clip=pane;
     for(unsigned index=(unsigned)(a->browser_scroll/stride*columns);index<a->file_total;index++){

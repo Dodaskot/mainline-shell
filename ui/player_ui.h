@@ -20,7 +20,7 @@ static const char*player_output_label(const App*a){return a->mu.output_name[0]?a
 static bool player_blit(App*a,int x,int y,int w,int h,Rect clip){
     if(!a->mu.shm||!a->mu.frame_seq)return false;
     const uint32_t*head=(const uint32_t*)a->mu.shm;uint32_t fw=head[1],fh=head[2],stride=head[3];
-    if(!fw||!fh||fw>NW||fh>NH||stride<fw*4u)return false;
+    if(!fw||!fh||fw>NW||fh>NATIVE_HEIGHT||stride<fw*4u)return false;
     int ox=nx(x)+(nx(w)-(int)fw)/2,oy=nx(y)+(nx(h)-(int)fh)/2;
     int cx0=nx(clip.x),cy0=nx(clip.y),cx1=nx(clip.x+clip.w),cy1=nx(clip.y+clip.h);if(cx0<0)cx0=0;if(cy0<0)cy0=0;if(cx1>NW)cx1=NW;if(cy1>NH)cy1=NH;
     const uint8_t*pixels=a->mu.shm+16;

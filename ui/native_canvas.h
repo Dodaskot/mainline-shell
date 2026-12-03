@@ -14,7 +14,17 @@
 #include "theme_assets.h"
 
 #define NW 1080
-#define NH 2400
+#define NATIVE_HEIGHT 2400
+#ifdef MAINLINE_SHELL
+/* Only the desktop Files window uses the taller atlas. The renderer and GPU
+ * helper agree on this height for the lifetime of the window. */
+#define CANVAS_MAX_HEIGHT 4096
+static int canvas_height=NATIVE_HEIGHT;
+#define NH canvas_height
+#else
+#define CANVAS_MAX_HEIGHT NATIVE_HEIGHT
+#define NH NATIVE_HEIGHT
+#endif
 
 typedef struct { int x0,y0,x1,y1; } Bounds;
 
@@ -319,7 +329,10 @@ static void canvas_backdrop(uint32_t*out,const uint8_t*source,int width,int heig
     if(!noise_ready){for(int y=0;y<8;y++)for(int x=0;x<NW;x++)noise[y][x]=(float)canvas_bayer[y][x&7]/64.f;noise_ready=true;}
     int mixed=-1;
     for(int y=0;y<NH;y++){
-        float fy=((float)y+.5f)*(float)height/(float)NH-.5f;fy=fy<0?0:fy;int y0=(int)fy,y1=y0+1<height?y0+1:y0;float ty=fy-(float)y0,keep=1-ty;
+        /* Keep the original backdrop on fixed pages. Reflect it below the
+         * original raster so the additional Files rows have a continuous underlay. */
+        int source_y=y<NATIVE_HEIGHT?y:2*NATIVE_HEIGHT-1-y;
+        float fy=((float)source_y+.5f)*(float)height/(float)NATIVE_HEIGHT-.5f;fy=fy<0?0:fy;int y0=(int)fy,y1=y0+1<height?y0+1:y0;float ty=fy-(float)y0,keep=1-ty;
         if(y0!=mixed){
             mixed=y0;
             for(int x=0;x<NW;x++){
@@ -348,10 +361,11 @@ static inline void canvas_mix_run(uint32_t*restrict out,const uint32_t*restrict 
 #define BLUR_STEP 8
 #define BLUR_W (NW/BLUR_STEP)
 #define BLUR_H (NH/BLUR_STEP)
+#define BLUR_MAX_H (CANVAS_MAX_HEIGHT/BLUR_STEP)
 #define BLUR_RADIUS 6
 /* One soft pass over the small picture: a running sum along each line, forwards and back. */
 static void canvas_blur_line(uint16_t*line,int count,int stride){
-    static uint16_t copy[BLUR_H>BLUR_W?BLUR_H:BLUR_W];
+    static uint16_t copy[BLUR_MAX_H>BLUR_W?BLUR_MAX_H:BLUR_W];
     for(int n=0;n<count;n++)copy[n]=line[n*stride];
     uint32_t sum=0;
     for(int n=-BLUR_RADIUS;n<=BLUR_RADIUS;n++)sum+=copy[n<0?0:(n>=count?count-1:n)];
@@ -364,7 +378,7 @@ static void canvas_blur_line(uint16_t*line,int count,int stride){
 /* A frosted copy of a frame, made once and shown as a still picture: reduced eight times,
  * softened twice each way, and stretched back with dither so the gradients do not band. */
 static void canvas_blur(uint32_t*restrict out,const uint32_t*restrict source){
-    static uint16_t plane[3][BLUR_H][BLUR_W];
+    static uint16_t plane[3][BLUR_MAX_H][BLUR_W];
     static uint32_t upper[3][NW],lower[3][NW],noise[8][NW];
     static int first[NW],second[NW],weight[NW];
     for(int y=0;y<BLUR_H;y++)for(int x=0;x<BLUR_W;x++){
@@ -415,8 +429,8 @@ static void canvas_mask(uint32_t*pixels,Bounds b,int x,int y,int width,int heigh
  * Remember only rows touched by ink. Compare the painted RGB on extraction
  * so later opaque controls and icons still replace an earlier caption. */
 typedef struct { uint32_t base, painted; } CanvasInk;
-static CanvasInk optical_ink[NH][NW];
-static struct { int left,right; } optical_span[NH];
+static CanvasInk optical_ink[CANVAS_MAX_HEIGHT][NW];
+static struct { int left,right; } optical_span[CANVAS_MAX_HEIGHT];
 static uint32_t *optical_canvas;
 static void optical_begin(uint32_t *pixels){
     for(int y=0;y<NH;y++){

@@ -523,11 +523,28 @@ static bool shell_wl_size(int width,int height){
     if(width<=0)width=w->width;
     if(height<=0)height=w->height;
     if(width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u)return false;
-    if(width!=w->width||height!=w->height){w->layout.count=0;cancel_pointer(w->app);w->app->dirty=true;}
+    bool resized=width!=w->width||height!=w->height;
+    if(resized){w->layout.count=0;cancel_pointer(w->app);w->app->dirty=true;}
     w->width=width;w->height=height;
     desktop_files_wide=desktop_files_window()&&width>=800;
     desktop_files_preview_room=desktop_files_wide&&width>=940;
     desktop_file_output_width=width;desktop_file_output_height=height;
+    App *a=w->app;
+    if(resized&&NH>NATIVE_HEIGHT&&a->screen==FILE_BROWSER&&desktop_file_workspace(a)){
+        if(desktop_files.menu==FILE_MENU_NONE&&a->focus>=0&&a->focus<a->button_count){
+            int action=a->buttons[a->focus].action;
+            desktop_files.refocus_action=action;
+            int index=desktop_file_row_index(action,D_FILE_PREVIEW_ROW,a->file_count);
+            if(index>=0){
+                int stride=file_list_stride(a),visible=browser_viewport(a).h;
+                int64_t row=(int64_t)(a->file_offset+index)/file_list_columns(a)*stride;
+                a->browser_scroll=CLAMP(a->browser_scroll,row+stride-visible,row);
+            }
+            a->focus=-1;
+        }
+        browser_clamp(a);
+        browser_maybe_load(a);
+    }
     if((int64_t)width*CH<=(int64_t)height*CW){w->vw=width;w->vh=width*CH/CW;}
     else{w->vh=height;w->vw=height*CW/CH;}
     w->vx=(width-w->vw)/2;w->vy=(height-w->vh)/2;shell_wl_scale_update();
@@ -537,7 +554,7 @@ static bool shell_wl_position(double x,double y,int*px,int*py){
     ShellWayland*w=&shell_wl;
     /* The gesture begins at the physical output edge, including letterbox margins.
        Keep its coordinates continuous while it crosses reflowed content. */
-    if(w->width>0&&w->height>0&&x>=0&&x<w->width&&
+    if(!desktop_files_window()&&w->width>0&&w->height>0&&x>=0&&x<w->width&&
        ((y>=w->height-12&&y<w->height)||w->app->gesture==GESTURE_BOTTOM)){
         *px=(int)(x*CW/w->width);
         *py=(int)(fmax(0,fmin(w->height-1,y))*CH/w->height);
@@ -1231,6 +1248,14 @@ static void shell_wl_close(void){
 }
 static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_helper,const char*gpu_libs){
     if(geteuid()==0){fprintf(stderr,"mainline-shell: run the Wayland session as an ordinary user\n");return 2;}
+    const char *profile=getenv("MAINLINE_SHELL_SESSION_PROFILE");
+    if(desktop_files_window()&&(!profile||strcmp(profile,"mobile"))){
+        uint32_t *pixels=realloc(a->pixels,(size_t)NW*CANVAS_MAX_HEIGHT*sizeof(*pixels));
+        if(!pixels){perror("desktop Files canvas");return 1;}
+        a->pixels=pixels;
+        canvas_height=CANVAS_MAX_HEIGHT;
+        if(a->backdrop){free(a->backdrop);a->backdrop=NULL;theme_backdrop(a);}
+    }
     if(!shell_wl_paths(a))return 2;
     if(!desktop_initialize(a))return 1;
     if(!shell_wl_open(a,layer)){desktop_shutdown(a);shell_wl_close();return 1;}
@@ -1333,10 +1358,10 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             if(!light_only){
                 if(a->tr.armed)transition_start(a);
                 if(!a->tr.active||!transition_frame(a,a->now))render(a);
-                accessible_sync(a);
             }
             gg_light_dirty=false;
             if(!shell_wl_present(a,light_only)){rc=1;break;}
+            if(!light_only)accessible_sync(a);
             if(a->tr.active)a->dirty=true;
         }
         if(smoke_frames&&w->callbacks>=smoke_frames)break;

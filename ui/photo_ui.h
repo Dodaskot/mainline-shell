@@ -466,7 +466,7 @@ static void render_photo_view(App*a){
     const PhotoItem*it=photo_item(a);
     bool shown=it&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
     if(a->ph.pixels&&a->ph.shown[0]){
-        photo_draw(a,0,0,NW,NH,0x000000u,a->ph.swipe_dx*3/2,a->ph.dragging||a->ph.swiping);
+        photo_draw(a,0,0,NW,NATIVE_HEIGHT,0x000000u,a->ph.swipe_dx*3/2,a->ph.dragging||a->ph.swiping);
         /* the picture before, while the next one comes or cannot: dimmed, so it is not taken for the one named */
         if(!shown)veil(a,(Rect){0,0,CW,CH},0,0x000000u,205);
     }
@@ -595,7 +595,7 @@ static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
     int dx=x-a->ph.drag_x,dy=y-a->ph.drag_y;
     if(down){
         if(!a->ph.dragging&&!a->ph.swiping&&(dx*dx+dy*dy)>18*18){if(a->ph.zoom>1.01f)a->ph.dragging=true;else a->ph.swiping=true;}
-        if(a->ph.dragging){int w,h;photo_turned(a,&w,&h);(void)w;(void)h;float s=photo_fit_scale(a,NW,NH)*a->ph.zoom;
+        if(a->ph.dragging){int w,h;photo_turned(a,&w,&h);(void)w;(void)h;float s=photo_fit_scale(a,NW,NATIVE_HEIGHT)*a->ph.zoom;
             a->ph.cx=a->ph.drag_cx-(float)nx(dx)/s;a->ph.cy=a->ph.drag_cy-(float)nx(dy)/s;a->dirty=true;}
         if(a->ph.swiping){a->ph.swipe_dx=dx;a->dirty=true;}
         return true;
@@ -608,8 +608,8 @@ static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
     if(now-a->ph.last_tap<320){
         a->ph.last_tap=0;
         if(a->ph.zoom>1.01f){a->ph.zoom=1.f;}
-        else if(a->ph.pixels){float s=photo_fit_scale(a,NW,NH);int w,h;photo_turned(a,&w,&h);
-            a->ph.cx=a->ph.cx+(float)(nx(x)-NW/2)/s;a->ph.cy=a->ph.cy+(float)(nx(y)-NH/2)/s;a->ph.zoom=2.5f;}
+        else if(a->ph.pixels){float s=photo_fit_scale(a,NW,NATIVE_HEIGHT);int w,h;photo_turned(a,&w,&h);
+            a->ph.cx=a->ph.cx+(float)(nx(x)-NW/2)/s;a->ph.cy=a->ph.cy+(float)(nx(y)-NATIVE_HEIGHT/2)/s;a->ph.zoom=2.5f;}
         a->ph.view_key=0;a->dirty=true;return true;
     }
     a->ph.last_tap=now;a->ph.bars=!a->ph.bars;a->ph.info=false;a->dirty=true;return true;

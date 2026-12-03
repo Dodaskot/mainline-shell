@@ -87,7 +87,11 @@
 static const char*const web_download_codes[4]={"auto","sdcard","usb","ram"};
 #define WEB_RING_D 44
 #define WEB_RING_PIXELS ((WEB_RING_D*3/2)*(WEB_RING_D*3/2))
+#ifdef MAINLINE_SHELL
+#define MAX_BUTTONS 128
+#else
 #define MAX_BUTTONS 96
+#endif
 #define MAX_BACKUPS 48
 #define MAX_INPUTS 16
 #define MAX_SLOTS 16
@@ -1222,9 +1226,10 @@ static unsigned int fx_tint_alpha(void){
 #define GLASS_DETAIL 12
 #define GLASS_DW ((NW+GLASS_CELL-1)/GLASS_CELL)
 #define GLASS_DH ((NH+GLASS_CELL-1)/GLASS_CELL)
-static uint8_t glass_detail[GLASS_DW*GLASS_DH];
+#define GLASS_MAX_DH ((CANVAS_MAX_HEIGHT+GLASS_CELL-1)/GLASS_CELL)
+static uint8_t glass_detail[GLASS_DW*GLASS_MAX_DH];
 static void glass_detail_make(const uint32_t*frost){
-    static uint8_t raw[GLASS_DW*GLASS_DH];
+    static uint8_t raw[GLASS_DW*GLASS_MAX_DH];
     for(int cy=0;cy<GLASS_DH;cy++)for(int cx=0;cx<GLASS_DW;cx++){
         unsigned int lo[3]={255u,255u,255u},hi[3]={0u,0u,0u};
         int y1=(cy+1)*GLASS_CELL<NH?(cy+1)*GLASS_CELL:NH,x1=(cx+1)*GLASS_CELL<NW?(cx+1)*GLASS_CELL:NW;
@@ -1445,7 +1450,7 @@ static const uint32_t*aero_bar_frost(App*a){
        clearly through it, as the owner's sample of Windows 7 shows its taskbar */
     uint32_t tint=0x74b8fcu;unsigned int intensity=0x6bu;aero_glass_color(a,&tint,&intensity);
     if(aero_bar_theme!=(const void*)ui_theme||aero_bar_tint!=tint||aero_bar_intensity!=intensity){
-        static uint32_t line[NH>NW?NH:NW];
+        static uint32_t line[CANVAS_MAX_HEIGHT>NW?CANVAS_MAX_HEIGHT:NW];
         memcpy(aero_bar_glass,a->backdrop,(size_t)NW*NH*sizeof(uint32_t));
         for(int pass=0;pass<2;pass++){
             for(int y=0;y<NH;y++)aero_box_line(aero_bar_glass+(size_t)y*NW,NW,1,line);
@@ -1495,7 +1500,7 @@ static const uint32_t*aero_frost(App*a){
         memcpy(a->shell.glass,aero_base,(size_t)NW*NH*sizeof(uint32_t));
         /* one line of the streaks, from the least T on the screen on: the pixel x of row y lies at
            T = x * CX + y * CY + offset, entry (y * CY + offset - least) / CX + x of the line */
-        static uint8_t line[NW+NH+1024];
+        static uint8_t line[NW+CANVAS_MAX_HEIGHT+1024];
         float least=(AERO_CY<0.f?(float)NH*AERO_CY:0.f)+(float)offset-4.f;
         int count=NW+(int)ceilf((float)NH*fabsf(AERO_CY)/AERO_CX)+16;
         if(count>(int)sizeof(line))count=(int)sizeof(line);
@@ -2439,12 +2444,12 @@ static void glass_lens(App*a,const Liquid*L,float zoom,bool light,const GlassBas
     if(!S.C)return;
     S.mid=(int)floorf(L->cy);if(S.mid<S.ya)S.mid=S.ya;if(S.mid>S.yb)S.mid=S.yb;
     S.split=(int)floorf(L->cx);if(S.split<S.xa)S.split=S.xa;if(S.split>S.xb)S.split=S.xb;
-    static int16_t cols[NW],rows[NH];
+    static int16_t cols[NW],rows[CANVAS_MAX_HEIGHT];
     for(int x=S.xa;x<S.xb;x++){int s=glass_zx(&S,(float)x);cols[x]=(int16_t)(x>=S.split&&s<S.split?S.split:s);}
     for(int y=S.ya;y<S.yb;y++){int s=glass_zy(&S,(float)y);rows[y]=(int16_t)(y>=S.mid&&s<S.mid?S.mid:s);}
     S.col=cols;S.row=rows;
     /* what the pane showed: the frosted picture under its own colour, a colour to each row (as canvas_rounded laid it) */
-    static uint32_t tints[NH];
+    static uint32_t tints[CANVAS_MAX_HEIGHT];
     S.frost=base&&base->alpha<255u?base->frost:NULL;S.tint=tints;S.tint_alpha=S.frost?base->alpha:0u;
     S.rest=256-(int)(S.tint_alpha+(S.tint_alpha>>7));
     if(S.tint_alpha)for(int y=S.ya;y<S.yb;y++)tints[y]=base->top==base->bottom?base->top:canvas_mix(base->top,base->bottom,((float)(y-L->y0)+.5f)/(float)h);
@@ -6032,7 +6037,7 @@ static void file_icon(App*a,const FileEntry*e,int x,int y){
 /* Windows 7's look: its taskbar is on every page, so the row stands above it (2026-11-29, the audit of every page) */
 static int file_actions_row(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_file_workspace(a))return 1462;
+    if(desktop_file_workspace(a)&&NH>NATIVE_HEIGHT)return desktop_file_body_bottom(a)+68;
 #endif
     int bottom=shell_bottom(a);return bottom<1484||w7_on()?bottom-84:1462;
 }
@@ -7389,7 +7394,8 @@ static void render(App*a){
     a->mu.frame_wanted=false;
     if(a->screen==POWER_MENU&&a->menu_backdrop)memcpy(a->pixels,a->menu_backdrop,(size_t)NW*NH*sizeof(uint32_t));
     else if(a->locked&&a->lock_backdrop&&a->screen!=SPLASH)memcpy(a->pixels,a->lock_backdrop,(size_t)NW*NH*sizeof(uint32_t));
-    else if(ui_theme->backdrop&&a->backdrop)memcpy(a->pixels,a->backdrop,(size_t)NW*NH*sizeof(uint32_t));else rectangle(a,(Rect){0,0,CW,CH},BG);
+    else if(ui_theme->backdrop&&a->backdrop)memcpy(a->pixels,a->backdrop,(size_t)NW*NH*sizeof(uint32_t));
+    else canvas_rect(a->pixels,canvas_bounds(a),0,0,NW,NH,BG,255);
 #ifdef MAINLINE_SHELL
     if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
     else
@@ -8073,6 +8079,14 @@ static bool browser_maybe_load(App*a){
     uint64_t end=(uint64_t)a->file_offset+(unsigned int)a->file_count;
     bool near_edge=first<a->file_offset||last>end||(a->file_offset&&first<a->file_offset+12u)||(end<a->file_total&&(uint64_t)last+12u>end);
     unsigned int wanted=first>16u?((first-16u)/FILE_WINDOW_STEP)*FILE_WINDOW_STEP:0;
+#ifdef MAINLINE_SHELL
+    /* A tall grid may need more of the loaded batch below the viewport. */
+    if(NH>NATIVE_HEIGHT&&last>(uint64_t)wanted+FILE_BATCH){
+        unsigned int spare=FILE_BATCH-MIN(FILE_BATCH,last-first);
+        unsigned int after=MIN(MIN(spare/2,12u),a->file_total-last);
+        wanted=last+after-FILE_BATCH;
+    }
+#endif
     if(!near_edge||(wanted==a->file_offset&&a->file_count))return false;
     FileRequest q=file_request(a,J_FS_LIST);q.offset=wanted;return start_files_request(a,&q);
 }
@@ -11418,7 +11432,7 @@ static bool compose_native_stride(const uint32_t*pixels,size_t stride,uint32_t*f
     if(stride<NW||!pixels||!frame||width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u||vw<1||vh<1)return false;
     int xmap[8192];for(int x=0;x<width;x++)xmap[x]=x>=vx&&x<vx+vw?(x-vx)*NW/vw:-1;
     for(int y=0;y<height;y++){
-        int source=y>=vy&&y<vy+vh?(y-vy)*NH/vh:-1;uint32_t*row=frame+(size_t)y*width;
+        int source=y>=vy&&y<vy+vh?(y-vy)*NATIVE_HEIGHT/vh:-1;uint32_t*row=frame+(size_t)y*width;
         if(source>=0&&vw==NW&&width==NW&&!vx)memcpy(row,pixels+(size_t)source*stride,(size_t)NW*sizeof(*row));
         else for(int x=0;x<width;x++)row[x]=source>=0&&xmap[x]>=0?pixels[(size_t)source*stride+(size_t)xmap[x]]:BG;
     }
@@ -11593,7 +11607,7 @@ static void scroll_compose(uint32_t*dest,int from,int to,Rect view,unsigned int 
    the panel already contains the constant spans of this same interval. */
 #define LIGHT_TILE 64
 _Static_assert((NW+LIGHT_TILE-1)/LIGHT_TILE<32,"one change mask and a stop bit per row");
-static uint32_t light_changed[NH];
+static uint32_t light_changed[CANVAS_MAX_HEIGHT];
 static void light_changes(const uint32_t *from,const uint32_t *to){
     for(int y=0;y<NH;y++,from+=NW,to+=NW){
         uint32_t mask=0;
