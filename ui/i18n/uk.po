@@ -150,6 +150,24 @@ msgstr ""
 msgid "; %u device files left out"
 msgstr "; пропущено файлів пристроїв: %u"
 
+msgid "Display unavailable"
+msgstr "Дисплей недоступний"
+
+msgid "Free space"
+msgstr "Вільне місце"
+
+msgid "Logical CPUs online"
+msgstr "Активні логічні процесори"
+
+msgid "Session"
+msgstr "Сеанс"
+
+msgid "System information"
+msgstr "Відомості про систему"
+
+msgid "Wayland surface"
+msgstr "Поверхня Wayland"
+
 msgid "\\zxcvbnm,./"
 msgstr ""
 

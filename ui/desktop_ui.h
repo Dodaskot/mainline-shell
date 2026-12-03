@@ -940,7 +940,7 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         }else desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
-        else if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a))
+        else if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a))
             desktop_settings_control(a,key,id,true,labels[n],-1);
         else if(desktop_browser_start_scrolls(a))desktop_browser_register(a,key,id,true,tr(labels[n]),-1);
         else register_labeled_button(a,key,id,true,0,tr(labels[n]));
@@ -949,6 +949,14 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
 
 static void desktop_caption(App *a)
 {
+    if(desktop_system_fixed(a)){
+        desktop_fixed_caption(a,"System information",ICON_INFO,desktop_settings_caption_controls(),false);
+        return;
+    }
+    if(desktop_power_fixed(a)){
+        desktop_fixed_caption(a,a->screen==POWER_CONFIRM?"Power action":"Power",A_POWER,desktop_settings_caption_controls(),false);
+        return;
+    }
     if(desktop_theme_fixed(a)){
         desktop_fixed_caption(a,"Theme",ICON_LAYERS,desktop_settings_caption_controls(),false);
         return;

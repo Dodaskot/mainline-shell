@@ -39,7 +39,7 @@ typedef struct {
 typedef struct {
     struct wl_output *handle;
     uint32_t name;
-    int scale,transform;
+    int scale,transform,width,height;
     char connector[64];
     bool entered,layer_rejected;
 } ShellWlOutput;
@@ -567,9 +567,17 @@ static void shell_wl_output_geometry(void*data,struct wl_output*output,int32_t x
     ShellWlOutput *o=data;o->transform=transform;
 }
 static void shell_wl_output_mode(void*data,struct wl_output*output,uint32_t flags,int32_t width,int32_t height,int32_t refresh){
-    (void)data;(void)output;(void)flags;(void)width;(void)height;(void)refresh;
+    (void)output;(void)refresh;
+    if(flags&WL_OUTPUT_MODE_CURRENT){
+        ShellWlOutput *entry=data;
+        entry->width=width;entry->height=height;
+    }
 }
-static void shell_wl_output_done(void*data,struct wl_output*output){(void)data;(void)output;shell_wl_scale_update();}
+static void shell_wl_output_done(void*data,struct wl_output*output){
+    (void)data;(void)output;
+    shell_wl_scale_update();
+    if(shell_wl.app->screen==SYSTEM)shell_wl.app->dirty=true;
+}
 static void shell_wl_output_scale(void*data,struct wl_output*output,int32_t scale){
     (void)output;ShellWlOutput*o=data;o->scale=scale<1?1:scale>8?8:scale;shell_wl_scale_update();
 }
@@ -591,11 +599,13 @@ static void shell_wl_surface_enter(void*data,struct wl_surface*surface,struct wl
     (void)data;(void)surface;
     for(int n=0;n<MS_WL_OUTPUTS;n++)if(shell_wl.outputs[n].handle==output)shell_wl.outputs[n].entered=true;
     shell_wl_scale_update();
+    if(shell_wl.app->screen==SYSTEM)shell_wl.app->dirty=true;
 }
 static void shell_wl_surface_leave(void*data,struct wl_surface*surface,struct wl_output*output){
     (void)data;(void)surface;
     for(int n=0;n<MS_WL_OUTPUTS;n++)if(shell_wl.outputs[n].handle==output)shell_wl.outputs[n].entered=false;
     shell_wl_scale_update();
+    if(shell_wl.app->screen==SYSTEM)shell_wl.app->dirty=true;
 }
 static const struct wl_surface_listener shell_wl_surface_listener={.enter=shell_wl_surface_enter,.leave=shell_wl_surface_leave};
 
@@ -884,7 +894,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         :shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
     if(button==BTN_LEFT){
         bool caption=inside&&y<84&&x<CW-240;
-        if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)){
+        if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)){
             int controls=w->width-desktop_settings_width()+desktop_settings_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
@@ -1157,7 +1167,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             return;
         }
     }
-    if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)||
+    if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||
         ((desktop_settings_fixed(a)||mobile_settings_fixed(a))&&!desktop_settings.keyboard))&&
        !(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
@@ -1168,7 +1178,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             if(pressed){
                 cancel_pointer(a);
                 int step=key==KEY_PAGEUP?-1:1;
-                if(desktop_theme_fixed(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)){
+                if(desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)){
                     int control=mobile_settings_leaf_fixed(a)?MOBILE_CONTROL_LP:DESKTOP_CONTROL_LP;
                     int page=MAX(control,page_viewport(a).h-control);
                     page_scroll_to(a,a->page_scroll+step*page);

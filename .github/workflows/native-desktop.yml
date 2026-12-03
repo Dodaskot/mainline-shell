@@ -186,6 +186,8 @@ jobs:
           /usr/bin/python -B shell/tests/test_desktop_files_height.py --stage "$stage" --artifacts "$out/files-height"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_settings_glass.py" \
             --stage "$stage" --artifacts "$out/settings-glass"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_settings_glass.py" \
+            --stage "$stage" --artifacts "$out/system-power" --mode portrait --system
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_terminal_frame.py" \
             --stage "$stage" --artifacts "$out/terminal-frame"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_glass_backdrop.py" \
@@ -251,6 +253,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/drag-drop/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/client-close-*/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/shell-glass-accessibility/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/system-power/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/caption-accessibility/
             ${{ steps.verify.outputs.artifacts_dir }}/window-overview/
             ${{ steps.verify.outputs.artifacts_dir }}/launcher-window-actions/**/*

@@ -26,7 +26,7 @@ MODES = {
 }
 
 
-def exercise(stage, output, mode, gpu):
+def exercise(stage, output, mode, gpu, system_only):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -40,7 +40,7 @@ def exercise(stage, output, mode, gpu):
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", WLR_HEADLESS_OUTPUTS="1",
                LC_ALL="C.UTF-8", LANGUAGE="en", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
-               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system", PATH=f"{stage / 'bin'}:{os.environ['PATH']}")
     env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
     env.pop("WAYLAND_DEBUG", None)
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
@@ -49,6 +49,9 @@ def exercise(stage, output, mode, gpu):
     Atspi.init()
     registry = Atspi.get_desktop(0)
     physical, transform, scale, size = MODES[mode]
+    settings_env = dict(env, WAYLAND_DEBUG="client")
+    if system_only and mode == "portrait":
+        settings_env["MAINLINE_SHELL_SIZE"] = "360x400"
 
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
@@ -74,7 +77,7 @@ def exercise(stage, output, mode, gpu):
         stack.callback(keyboard.terminate)
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
         client = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "settings"],
-                                             dict(env, WAYLAND_DEBUG="client"), output / "settings.log"))
+                                             settings_env | {"WAYLAND_DISPLAY": env["WAYLAND_DISPLAY"]}, output / "settings.log"))
 
         def children(node):
             node.clear_cache()
@@ -90,6 +93,16 @@ def exercise(stage, output, mode, gpu):
             except GLib.Error:
                 pass
             return {}
+
+        def page_description():
+            try:
+                for app in children(registry):
+                    if app.get_process_id() == client.pid:
+                        frame = next(iter(children(app)), None)
+                        return frame.get_description() if frame else ""
+            except GLib.Error:
+                pass
+            return ""
 
         def visible(name):
             node = nodes().get(name)
@@ -214,6 +227,65 @@ def exercise(stage, output, mode, gpu):
                 return samples
 
         original = wait_for(window, "Settings toplevel", client)
+        if system_only:
+            for name in ("Search settings", *GROUPS):
+                key(15)
+                wait_for(lambda: focused(name), name, client)
+            key(28)
+            click("System information")
+            panel = "2560 × 1440" if mode == "qhd" else "1080 × 1920"
+            def verify_system():
+                description = page_description()
+                return all(value in description for value in (panel, "Wayland surface", os.uname().release))
+            wait_for(verify_system, "live display geometry and kernel version", client)
+            facts = page_description()
+            size_before = f"{original['rect']['width']} × {original['rect']['height']}"
+            assert size_before in facts, (size_before, facts)
+            assert ("100%" if mode == "qhd" else "125%") in facts, facts
+            capture("system-floating")
+            click("Maximize")
+            wait_for(lambda: window()["maximized"] and size_before not in page_description(), "live resized surface", client)
+            capture("system-maximized")
+            click("Restore size")
+            wait_for(lambda: window()["rect"] == original["rect"], "restored System window", client)
+            if mode == "portrait":
+                key(109)  # Page Down reveals the compact Storage button.
+            click("Storage")
+            wait_for(lambda: visible("Open in Files"), "scrolled to the storage card", client)
+            storage = geometry(("Open in Files", "Refresh volumes"))
+            assert {item[3] for item in storage.values()} == {40}, storage
+            click("Refresh volumes")
+            capture("system-storage")
+            click("Open in Files")
+            wait_for(lambda: any(entry["app"] == "org.dodaskot.MainlineShell.Files" for entry in
+                                 json.loads(control("state"))["windows"]), "real Files toplevel", client)
+            control("window", str(original["id"]), "focus")
+            click("Settings")
+            click("Power")
+            names = ("Lock session", "Suspend", "Log out", "Restart", "Power off", "System information")
+            power = geometry(names)
+            key(109)  # Reveal the complete last row when the viewport clips it.
+            power["Cancel"] = wait_for(lambda: (box := visible("Cancel")) and box[3] == 40 and box,
+                                       "full-size Cancel after scrolling", client)
+            assert {item[3] for item in power.values()} == {40}, power
+            assert not any(enabled(name) for name in ("Suspend", "Restart", "Power off"))
+            wait_for(lambda: enabled("Log out"), "logout from only the test compositor", client)
+            capture("power")
+            click("Log out")
+            wait_for(lambda: "Log out of this session?" in page_description(), "logout confirmation", client)
+            confirmation = geometry(("Cancel", "Confirm"))
+            assert {item[3] for item in confirmation.values()} == {40}, confirmation
+            capture("power-confirm")
+            click("Cancel")
+            wait_for(lambda: visible("Log out"), "reopened Power after cancelling", client)
+            click("Cancel")
+            wait_for(lambda: visible("Power"), "back to Settings", client)
+            receipt = {"mode": mode, "window": original["rect"], "facts": facts, "storage": storage,
+                       "power": power, "confirmation": confirmation, "logout_cancelled": True}
+            (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
+            print(json.dumps(receipt), flush=True)
+            return
+
         wide = geometry(GROUPS)
         assert {box[2:] for box in wide.values()} == {(288, 60)}, wide
         assert [wide[group][0] for group in GROUPS] == [wide[GROUPS[0]][0], wide[GROUPS[1]][0]] * 3, wide
@@ -340,6 +412,7 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--mode", choices=MODES, default="qhd")
     parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--system", action="store_true", help="Test the System information and Power pages")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu, args.system)

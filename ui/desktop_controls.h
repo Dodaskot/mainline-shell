@@ -197,7 +197,74 @@ static const char *desktop_power_question(int id){
            id==A_REBOOT?"Restart this computer?":"Power off this computer?";
 }
 
+static bool desktop_power_fixed(const App *a){
+    return desktop_own_glass_frame&&g_strcmp0(desktop_window_page,"settings")==0&&
+           (a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM)&&
+           !a->locked&&!a->qs.visible&&!a->mu.output_sheet&&!a->bt.pairing_kind;
+}
+
+static Rect desktop_power_viewport(const App *a){
+    (void)a;
+    int total=desktop_settings_width(),pad=DESKTOP_CONTENT_MARGIN_LP;
+    int width=CLAMP(total-2*pad,0,500),y=DESKTOP_CAPTION_LP+DESKTOP_GRID_GAP_LP;
+    return (Rect){(total-width)/2,y,width,MAX(0,MIN(CH,desktop_file_output_height)-y-pad)};
+}
+
+static void desktop_power_key(App *a,Rect row,int id,int glyph,const char *label,int tone,bool can_use,int offset){
+    uint32_t ink=can_use?TEXT:MUTED;
+    desktop_settings_tile(a,row,can_use?id:0,12,can_use?tone:-1);
+    icon(a,glyph,row.x+10,row.y+9,22,can_use?ORANGE:MUTED);
+    desktop_settings_label(a,(Rect){row.x+42,row.y,row.w-61,row.h},DESKTOP_FONT_BODY,1,ink,tr(label));
+    desktop_settings_control(a,row,id,can_use,label,offset);
+}
+
+static void desktop_power_draw_fixed(App *a){
+    const Rect view=desktop_power_viewport(a);
+    const bool confirm=a->screen==POWER_CONFIRM;
+    const int size=DESKTOP_CONTROL_LP,stride=size+8;
+    desktop_settings.focus_count=0;
+    a->page_content=confirm?3*stride:(controls.switch_user_available?8:7)*stride;
+    a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
+    const int top=view.y-(int)a->page_scroll;
+    a->clip=view;a->clip_active=true;
+    if(confirm){
+        Rect card={view.x,top,view.w,2*stride-8};
+        desktop_settings_tile(a,card,0,16,5);
+        icon(a,A_POWER,card.x+12,card.y+14,22,ORANGE);
+        desktop_settings_label(a,(Rect){card.x+42,card.y,card.w-53,45},DESKTOP_FONT_TITLE,1,TEXT,
+                               tr(desktop_power_question(a->power_intent)));
+        desktop_settings_label(a,(Rect){card.x+12,card.y+45,card.w-24,31},DESKTOP_FONT_SECONDARY,2,MUTED,
+                               tr(desktop_power_warning));
+        int width=(view.w-DESKTOP_GRID_GAP_LP)/2;
+        Rect key={view.x,top+2*stride,width,size};
+        desktop_power_key(a,key,A_BACK,ICON_BACK,"Cancel",2,true,key.y-top);
+        key.x+=width+DESKTOP_GRID_GAP_LP;
+        key.w=view.x+view.w-key.x;
+        desktop_power_key(a,key,A_POWER_CONFIRM,ICON_CHECK,"Confirm",5,desktop_power_available(a->power_intent),key.y-top);
+    }else{
+        const struct {int id,glyph,tone;const char *label;bool available;} actions[]={
+            {D_LOCK,ICON_LOCK,0,"Lock session",desktop_state.locker},
+            {D_SUSPEND,ICON_CLOCK,3,"Suspend",controls.suspend_available},
+            {D_LOGOUT,ICON_BACK,1,"Log out",desktop_power_available(D_LOGOUT)},
+            {A_REBOOT,ICON_ROTATE,4,"Restart",desktop_power_available(A_REBOOT)},
+            {A_SHUTDOWN,A_POWER,5,"Power off",desktop_power_available(A_SHUTDOWN)},
+            {A_SYSTEM,ICON_INFO,0,"System information",true},
+            {A_BACK,ICON_CLOSE,2,"Cancel",true},
+            {D_SWITCH_USER,ICON_OVERVIEW,3,"Switch user",controls.switch_user_available},
+        };
+        for(unsigned n=0;n<G_N_ELEMENTS(actions);n++){
+            if(actions[n].id==D_SWITCH_USER&&!actions[n].available)continue;
+            Rect key={view.x,top+(int)n*stride,view.w,size};
+            desktop_power_key(a,key,actions[n].id,actions[n].glyph,actions[n].label,
+                              actions[n].tone,actions[n].available,key.y-top);
+        }
+    }
+    a->clip_active=false;
+    scroll_indicator(a,(Rect){view.x+view.w+5,view.y,3,view.h},a->page_scroll,a->page_content,ORANGE);
+}
+
 static void desktop_power_render(App *a){
+    if(desktop_power_fixed(a)){desktop_power_draw_fixed(a);return;}
     if(a->screen==POWER_CONFIRM){
         heading(a,"Power action",NULL,true);
         wrapped(a,40,354,640,2,TEXT,desktop_power_question(a->power_intent),3);
@@ -220,6 +287,7 @@ static void desktop_power_render(App *a){
 static bool desktop_power_action(App *a,int id){
     if(id==A_POWER){
         a->qs.visible=false;
+        a->page_scroll=0;
         screen(a,POWER);
         return true;
     }
@@ -229,11 +297,13 @@ static bool desktop_power_action(App *a,int id){
         return true;
     }
     if(id==A_BACK||id==A_MENU_CLOSE){
+        a->page_scroll=0;
         screen(a,a->screen==POWER_CONFIRM?POWER:TOOLS);
         return true;
     }
     if(a->screen!=POWER_CONFIRM&&desktop_power_available(id)){
         a->power_intent=id;
+        a->page_scroll=0;
         screen(a,POWER_CONFIRM);
         return true;
     }

@@ -150,6 +150,24 @@ msgstr ""
 msgid "; %u device files left out"
 msgstr "; %u fichiers de périphérique ignorés"
 
+msgid "Display unavailable"
+msgstr "Écran indisponible"
+
+msgid "Free space"
+msgstr "Espace libre"
+
+msgid "Logical CPUs online"
+msgstr "Processeurs logiques actifs"
+
+msgid "Session"
+msgstr "Session"
+
+msgid "System information"
+msgstr "Informations système"
+
+msgid "Wayland surface"
+msgstr "Surface Wayland"
+
 msgid "\\zxcvbnm,./"
 msgstr ""
 

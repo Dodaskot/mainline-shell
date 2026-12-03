@@ -150,6 +150,24 @@ msgstr ""
 msgid "; %u device files left out"
 msgstr "; %u Gerätedateien ausgelassen"
 
+msgid "Display unavailable"
+msgstr "Anzeige nicht verfügbar"
+
+msgid "Free space"
+msgstr "Freier Speicherplatz"
+
+msgid "Logical CPUs online"
+msgstr "Aktive logische Prozessoren"
+
+msgid "Session"
+msgstr "Sitzung"
+
+msgid "System information"
+msgstr "Systeminformationen"
+
+msgid "Wayland surface"
+msgstr "Wayland-Oberfläche"
+
 msgid "\\zxcvbnm,./"
 msgstr ""
 

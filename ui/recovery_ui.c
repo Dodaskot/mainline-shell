@@ -728,11 +728,15 @@ static void desktop_rotation_switch(App*a);
 static void desktop_suspend(App*a);
 static void desktop_power_render(App *a);
 static bool desktop_power_action(App *a,int id);
+static bool desktop_power_fixed(const App *a);
+static Rect desktop_power_viewport(const App *a);
 static void desktop_display_render(App *a);
 static bool mobile_display_fixed(const App *a);
 static Rect mobile_display_viewport(const App *a);
 static void desktop_system_render(App *a);
 static bool desktop_system_action(App *a,int id);
+static bool desktop_system_fixed(const App *a);
+static Rect desktop_system_viewport(const App *a);
 static void clipboard_start(App *a,bool paste);
 static bool shell_wl_copy_selection(App *a);
 static bool shell_wl_receive_text(int *fd);
@@ -1037,6 +1041,8 @@ static int page_height(const App*a){
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a).h;
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
+    if(desktop_system_fixed(a))return desktop_system_viewport(a).h;
+    if(desktop_power_fixed(a))return desktop_power_viewport(a).h;
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
 #endif
@@ -1048,6 +1054,8 @@ static Rect page_viewport(const App*a){
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a);
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
+    if(desktop_system_fixed(a))return desktop_system_viewport(a);
+    if(desktop_power_fixed(a))return desktop_power_viewport(a);
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a);
     if(mobile_player_fixed(a))return mobile_player_viewport();
     if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a);
@@ -1059,7 +1067,7 @@ static Rect page_viewport(const App*a){
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
-    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
+    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */

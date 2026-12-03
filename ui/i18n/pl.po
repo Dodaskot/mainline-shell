@@ -150,6 +150,24 @@ msgstr ""
 msgid "; %u device files left out"
 msgstr "; pominięto plików urządzeń: %u"
 
+msgid "Display unavailable"
+msgstr "Ekran niedostępny"
+
+msgid "Free space"
+msgstr "Wolne miejsce"
+
+msgid "Logical CPUs online"
+msgstr "Aktywne procesory logiczne"
+
+msgid "Session"
+msgstr "Sesja"
+
+msgid "System information"
+msgstr "Informacje o systemie"
+
+msgid "Wayland surface"
+msgstr "Powierzchnia Wayland"
+
 msgid "\\zxcvbnm,./"
 msgstr ""
 
