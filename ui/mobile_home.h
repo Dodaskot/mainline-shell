@@ -223,12 +223,12 @@ static void mobile_home_draw(App *a,const char *clock,const char *date){
                        tr(desktop_state.edit_pins?"Done":"Edit favorites"),true);
     y+=section+gap;
     static const int tones[]={0,3,2,1};
-    static const char *notes[]={"Home and mounted storage","Web pages and tabs","Current user session",NULL};
+    static const char *notes[]={"Home and mounted storage","Web pages and tabs","Current user session","Media playback"};
     for(unsigned n=0;n<HOME_PIN_COUNT;n++){
         int app=desktop_state.pins[n];
         Rect card=mobile_home_card_rect(grid,(int)n,y);
         mobile_home_card(a,card,D_PIN+(int)n,home_apps[app].icon,tones[app],tr(home_apps[app].label),
-                         notes[app]?tr(notes[app]):NULL,NULL);
+                         tr(notes[app]),NULL);
         if(desktop_state.edit_pins&&desktop_state.selected_pin==n+1)
             icon(a,ICON_CHECK,card.x+card.w-37,card.y+14,22,ORANGE);
     }

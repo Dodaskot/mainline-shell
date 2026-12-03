@@ -9258,3 +9258,6 @@ msgstr "Données de navigation effacées"
 
 msgid "Hold to save"
 msgstr "Maintenir pour enregistrer"
+
+msgid "Media playback"
+msgstr "Lecture multimédia"

@@ -9369,3 +9369,6 @@ msgstr "Дані перегляду очищено"
 
 msgid "Hold to save"
 msgstr "Утримуйте, щоб зберегти"
+
+msgid "Media playback"
+msgstr "Відтворення медіа"

@@ -9258,3 +9258,6 @@ msgstr "Usunięto dane przeglądania"
 
 msgid "Hold to save"
 msgstr "Przytrzymaj, aby zapisać"
+
+msgid "Media playback"
+msgstr "Odtwarzanie multimediów"

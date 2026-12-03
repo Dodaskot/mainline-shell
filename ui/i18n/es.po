@@ -9258,3 +9258,6 @@ msgstr "Datos de navegación borrados"
 
 msgid "Hold to save"
 msgstr "Mantén pulsado para guardar"
+
+msgid "Media playback"
+msgstr "Reproducción multimedia"

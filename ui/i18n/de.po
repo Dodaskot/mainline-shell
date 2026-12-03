@@ -9279,3 +9279,6 @@ msgstr "Browserdaten gelöscht"
 
 msgid "Hold to save"
 msgstr "Zum Speichern halten"
+
+msgid "Media playback"
+msgstr "Medienwiedergabe"
