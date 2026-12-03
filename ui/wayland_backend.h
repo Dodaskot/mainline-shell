@@ -972,6 +972,7 @@ static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,
 static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t serial,uint32_t time,uint32_t button,uint32_t state){
     profile_input();
     (void)data;(void)p;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
+    if(state==WL_POINTER_BUTTON_STATE_PRESSED)desktop_focus_visible=false;
     if(button==BTN_LEFT){
         if(state==WL_POINTER_BUTTON_STATE_PRESSED){
             shell_wl_cancel_file_confirm_contact(w);
@@ -1083,6 +1084,7 @@ static const struct wl_pointer_listener shell_wl_pointer_listener={
 static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,struct wl_surface*surface,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
     (void)data;(void)t;(void)serial;(void)time;(void)surface;ShellWayland*w=&shell_wl;App*a=w->app;
+    desktop_focus_visible=false;
     shell_wl_cancel_file_confirm_contact(w);
     w->touch_count++;
     if(w->touch_count>1||a->mouse_down){
@@ -1185,6 +1187,7 @@ static uint32_t shell_wl_edit_shortcut(uint32_t key,uint32_t raw_key){
 }
 
 static void shell_wl_key_press(App *a, uint32_t key) {
+    desktop_focus_visible = true;
     key_event(a, key, 1);
     if (key == KEY_UP || key == KEY_DOWN) desktop_apps_remember_focus(a, a->focus);
 }
@@ -1657,6 +1660,7 @@ static void shell_wl_keyboard_key(void*data,struct wl_keyboard*k,uint32_t serial
     profile_input();
     (void)data;(void)k;(void)serial;(void)time;ShellWayland*w=&shell_wl;bool pressed=state==WL_KEYBOARD_KEY_STATE_PRESSED;
     App*a=w->app;
+    if(pressed)desktop_focus_visible=true;
     if(a->qs.visible&&(w->keys?xkb_state_key_get_one_sym(w->keys,key+8)==XKB_KEY_Escape:key==KEY_ESC)){
         w->repeat_at=0;
         if(pressed){a->last_activity=a->now=milliseconds();qs_close(a);}

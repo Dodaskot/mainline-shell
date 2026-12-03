@@ -884,6 +884,9 @@ static unsigned desktop_file_review_pages(const FileRequest *q);
 static void desktop_file_dialog_render(App *a);
 static void desktop_file_dialog_caret_at(App *a);
 static void desktop_focus_ring(App *a);
+/* Keyboard focus is drawn only after keyboard input; a pointer or touch press hides it
+   without moving it, so Tab continues from the same control. */
+static bool desktop_focus_visible=true;
 static bool desktop_file_mkdir_prompt(const App *a);
 static bool desktop_file_has_sidebar(const App *a);
 static int desktop_file_body_bottom(const App *a);
@@ -7794,14 +7797,15 @@ static bool home_foreground_redraw(App*a);
 #ifdef MAINLINE_SHELL
 static void desktop_focus_ring(App *a)
 {
-    if(a->focus<0||a->focus>=a->button_count||!a->buttons[a->focus].enabled)return;
+    if(!desktop_focus_visible||a->focus<0||a->focus>=a->button_count||!a->buttons[a->focus].enabled)return;
     Rect r=a->buttons[a->focus].r;
+    /* Follow the rounded controls: 12 lp for a 40 lp control, up to the 18 lp of tiles.
+       A dark and a light outline keep the ring visible on every theme. */
+    int radius=CLAMP(r.h*3/10,6,18);
     for(int inset=2;inset<=4;inset+=2){
-        int l=r.x+inset,t=r.y+inset,right=r.x+r.w-1-inset,bottom=r.y+r.h-1-inset;
-        if(l>=right||t>=bottom)break;
-        uint32_t color=inset==2?0x101010u:0xffffffu;
-        line(a,l,t,right,t,2,color);line(a,l,bottom,right,bottom,2,color);
-        line(a,l,t,l,bottom,2,color);line(a,right,t,right,bottom,2,color);
+        Rect ring={r.x+inset,r.y+inset,r.w-2*inset,r.h-2*inset};
+        if(ring.w<=4||ring.h<=4)break;
+        tile_outline(a,ring,MAX(2,radius-inset),nx(2),inset==2?0x101010u:0xffffffu,255);
     }
 }
 #endif
