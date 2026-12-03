@@ -214,7 +214,7 @@ def exercise(stage, output, profile, gpu=False):
             assert {box(context[name])[3] for name in ("Auswählen", copy_name)} == {48}
             capture("file-context.png")
             tap(pointer, context["Auswählen"], 540, 1204)
-            selected = wait_for(lambda: matching("Abbrechen", copy_name), "file selection footer", client)
+            selected = wait_for(lambda: matching("Abbrechen", copy_name, folder_label), "file selection controls", client)
             capture("selection.png")
             tap(pointer, selected[folder_label], 540, 1204)
             selection_actions = wait_for(lambda: matching("Archivieren", "Abbrechen", "Schließen"), "selection actions", client)

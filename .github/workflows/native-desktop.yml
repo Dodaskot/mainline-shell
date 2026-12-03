@@ -43,7 +43,7 @@ jobs:
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
             adwaita-icon-theme foot gnupg grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
-            tesseract tesseract-data-eng xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo xorg-server-xvfb xorg-xauth
+            tesseract tesseract-data-eng tesseract-data-deu xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo xorg-server-xvfb xorg-xauth
       - name: Build and verify the desktop package as an ordinary user
         id: verify
         run: |
