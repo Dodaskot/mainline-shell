@@ -94,7 +94,7 @@ def exercise(binary, out):
         home = get(app, 'Home', Atspi.Role.FRAME)
         width, height = 540, 960
         tap(get(home, 'Panel'))
-        shade = get(app, 'Quick settings', Atspi.Role.FRAME)
+        shade = get(app, 'Panel', Atspi.Role.FRAME)
         time.sleep(.45)  # let the bottom sheet reach its touch coordinates
         for label, minimum in [('Brightness', 1), ('Volume', 0)]:
             slider = get(shade, label, Atspi.Role.SLIDER)
