@@ -2119,8 +2119,8 @@ static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radi
             if(lp<-.65f||lp>=DESKTOP_FRAME_RIM_LP)continue;
             float groove=shell_wl_rim_lobe(lp,2.1f,1.55f);
             float shoulder=shell_wl_rim_lobe(lp,4.65f,1.85f);
-            float pigment=.58f*shell_wl_rim_lobe(lp,1.6f,2.6f);
-            float shine=(.76f+.17f*(1.f-vertical))*shoulder;
+            float pigment=.72f*shell_wl_rim_lobe(lp,1.6f,2.6f);
+            float shine=(.84f+.14f*(1.f-vertical))*shoulder;
             float shading=.18f*groove+.13f*shell_wl_rim_lobe(lp,7.f,2.f);
             float edge=(.30f+.28f*(1.f-vertical))*shell_wl_rim_lobe(lp,.48f,.92f);
             unsigned alpha=body_alpha==255?255u:(unsigned)(body_alpha-48.f*groove+28.f*shoulder+.5f);
@@ -2154,20 +2154,25 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
     int radius=square?0:MIN((int)shell_wl_scaled_extent(aero_corner(DESKTOP_FRAME_RADIUS_LP),scale),MIN(width,height)/2);
     unsigned body_alpha=radius&&daylight&&glass_body?226u:255u;
     if(body_alpha<255){
-        uint32_t upper=canvas_mix(BG,ui_theme->tile_fill[3],.43f);
-        uint32_t lower=canvas_mix(BG,ui_theme->tile_fill[4],.41f);
+        /* The approved desktop's iridescent body (sampled from references/01-files.png):
+           rose at the top left, lavender at the top right, aqua down the left, a blue
+           lavender at the bottom right. */
+        const uint32_t top_left=0xf0d6efu,top_right=0xe0d9fbu,bottom_left=0xcbeefbu,bottom_right=0xcfd3f6u;
         /* Shadows and glows around controls are drawn over BG. Keying only exact BG left
            them untinted, as square islands round every pane. Move every pixel by the
            tint's offset from BG, weighted by how close it is to BG: the ground and soft
            effects follow the body, content keeps its colour, and no threshold shows. */
         int br=(int)(BG>>16&255u),bgc=(int)(BG>>8&255u),bb=(int)(BG&255u);
+        float inverse_width=1.f/MAX(1,width-1);
         for(int y=0;y<height;y++){
-            uint32_t tint=canvas_mix(upper,lower,(float)y/height);
-            int dr=(int)(tint>>16&255u)-br,dg=(int)(tint>>8&255u)-bgc,db=(int)(tint&255u)-bb;
+            float fy=(float)y/MAX(1,height-1);
+            uint32_t left=canvas_mix(top_left,bottom_left,fy),right=canvas_mix(top_right,bottom_right,fy);
             uint32_t *row=pixels+(size_t)y*width;
             for(int x=0;x<width;x++){
+                uint32_t tint=canvas_mix(left,right,(float)x*inverse_width);
                 uint32_t c=row[x]&0xffffffu;
                 if(c==BG){row[x]=tint;continue;}
+                int dr=(int)(tint>>16&255u)-br,dg=(int)(tint>>8&255u)-bgc,db=(int)(tint&255u)-bb;
                 int r=(int)(c>>16&255u),g=(int)(c>>8&255u),b=(int)(c&255u);
                 int d=MAX(abs(r-br),MAX(abs(g-bgc),abs(b-bb)));
                 if(d>=56)continue;
