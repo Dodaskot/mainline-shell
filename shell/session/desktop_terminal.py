@@ -26,6 +26,10 @@ from theme_store import codec
 
 
 TERMINAL_FRAME = b"""
+    window.ml-terminal-frame:not(.ml-terminal-glass):not(.maximized):not(.fullscreen):not(.tiled),
+    window.ml-terminal-frame:not(.ml-terminal-glass):not(.maximized):not(.fullscreen):not(.tiled) decoration {
+      border-radius: 26px;
+    }
     .ml-terminal-frame .ml-caption {
       padding: 3px 15px 4px; min-height: 40px;
       border-width: 0 0 1px;

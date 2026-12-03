@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Verify the Daylight Terminal frame and PTY geometry on an isolated Wayland output."""
+"""Verify Terminal frame clipping and PTY geometry on an isolated Wayland output."""
 
 import argparse
 from contextlib import ExitStack
@@ -124,14 +124,14 @@ Gtk.main()
 """
 
 
-def exercise(stage, artifacts, mode, scale):
+def exercise(stage, artifacts, mode, scale, theme):
     lib = stage / "lib/mainline-shell"
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="vte-frame-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
         config = runtime / "config" / "mainline-shell"
         config.mkdir(parents=True)
-        (config / "settings.json").write_text(json.dumps({"theme": "daylight", "effects": 2, "animation": 5}))
+        (config / "settings.json").write_text(json.dumps({"theme": theme, "effects": 2, "animation": 5}))
         pty = runtime / "pty"
         pty.write_text(PTY_FIXTURE)
         pty.chmod(0o700)
@@ -204,8 +204,14 @@ def exercise(stage, artifacts, mode, scale):
             assert max(abs(value - reference) for value, reference in zip(edge, expected_b)) > 40, edge
             return max(abs(value - reference) for value, reference in zip(corner, expected_b))
 
-        assert delta(corner) > 70, ("clear rounded corner", delta(corner))
-        assert 12 < delta(center) < 90, ("glass body follows the changing backdrop", delta(center))
+        left, top = box["x"] + 2, box["y"] + 2
+        right, bottom = box["x"] + box["width"] - 3, box["y"] + box["height"] - 3
+        corner_deltas = [delta(point) for point in ((left, top), (right, top), (left, bottom), (right, bottom))]
+        assert min(corner_deltas) > 70, ("all floating corners reveal the backdrop", corner_deltas)
+        if theme == "daylight":
+            assert 12 < delta(center) < 90, ("glass body follows the changing backdrop", delta(center))
+        else:
+            assert delta(center) <= 2, ("dark terminal keeps its body color", delta(center))
         assert first.getpixel(center) != expected_a and second.getpixel(center) != expected_b
 
         run(control, "window", str(floating["id"]), "maximize")
@@ -224,15 +230,17 @@ def exercise(stage, artifacts, mode, scale):
         snapped = wait_for(lambda: synchronized_metrics(lambda state: state["grid"] != before["grid"]),
                            "snapped terminal reports its new PTY size", terminal)
         snapped_corner = corner_to_backdrop(capture("snapped"), window()["rect"])
-        assert max(maximized_corner, snapped_corner) < 30, (maximized_corner, snapped_corner)
+        if theme == "daylight":
+            assert max(maximized_corner, snapped_corner) < 30, (maximized_corner, snapped_corner)
         for state in (before, maximized, restored, snapped):
             assert state["caption"] == 48 and state["buttons"] == [[40, 40]] * 3, state
             assert state["caption_text"] == ["Terminal"], state
             assert state["cell"] == before["cell"], state
         assert "Theme parsing error" not in (artifacts / "terminal.log").read_text()
 
-    evidence = {"output": mode, "scale": scale, "floating": before, "maximized": maximized,
+    evidence = {"output": mode, "scale": scale, "theme": theme, "floating": before, "maximized": maximized,
                 "restored": restored, "snapped": snapped, "corner_delta": delta(corner), "glass_body_delta": delta(center),
+                "floating_corner_deltas": corner_deltas,
                 "corner_error_from_backdrop": {"maximized": maximized_corner, "snapped": snapped_corner}}
     (artifacts / "result.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print(json.dumps(evidence))
@@ -245,5 +253,6 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", required=True, type=Path)
     parser.add_argument("--mode", default="2560x1440")
     parser.add_argument("--scale", default=1.0, type=float)
+    parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
     args = parser.parse_args()
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.scale)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.scale, args.theme)
