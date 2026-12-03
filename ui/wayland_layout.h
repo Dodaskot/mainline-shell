@@ -87,17 +87,17 @@ static ShellLayout layout_home(const App *a,int width,int height){
     int favorites=desktop_state.favorites_y>0?desktop_state.favorites_y:404;
     Rect view={0};
     int content=0,split=0,list_y=0;
-    if(apps||settings){
-        view=apps?desktop_apps_viewport(a):tools_viewport(a);
-        int64_t scroll=apps?a->app_list_scroll:a->tools_scroll;
-        int64_t extent=apps?a->home_content:a->tools_content;
-        int stride=apps?APP_GRID_STEP:SETTINGS_ROW_STEP;
+    if(apps||settings||tasks){
+        view=apps?desktop_apps_viewport(a):tasks?desktop_windows_viewport(a):tools_viewport(a);
+        int64_t scroll=apps?a->app_list_scroll:tasks?a->home_scroll:a->tools_scroll;
+        int64_t extent=settings?a->tools_content:a->home_content;
+        int stride=apps?APP_GRID_STEP:tasks?WINDOW_ROW_STEP:SETTINGS_ROW_STEP;
         content=layout_list_height(view,extent-scroll,stride);
         split=layout_column_break(content,stride,scroll);
-        list_y=apps?252:236;
+        list_y=apps?252:tasks?270:236;
     }
-    int total=history?980:glass?880:display?940:tasks?950:files?MAX(1040,list_bottom-list_top+38):
-        apps||settings?list_y+MAX(split,content-split)+nav_height+24:MAX(favorites+346,670)+nav_height;
+    int total=history?980:glass?880:display?940:files?MAX(1040,list_bottom-list_top+38):
+        apps||settings||tasks?list_y+MAX(split,content-split)+nav_height+24:MAX(favorites+346,670)+nav_height;
     double scale=fmin((double)(width-16)/columns,(double)(height-8)/total);
     int ox=(width-(int)lround(columns*scale))/2,oy=(height-(int)lround(total*scale))/2;
     if(history){
@@ -139,13 +139,15 @@ static ShellLayout layout_home(const App *a,int width,int height){
         return layout;
     }
     if(tasks){
-        layout_group(&layout,0,250,0,0,scale,ox,oy);
-        layout_group(&layout,1296,104,744,128,scale,ox,oy);
-        if(desktop_state.task_count>0){
-            for(int row=0;row<8;row++)
-                layout_group(&layout,264+row*124,124,(row%2)*744,260+(row/2)*124,scale,ox,oy);
-        }else layout_group(&layout,410,142,372,368,scale,ox,oy);
-        layout_group(&layout,1400,200,372,750,scale,ox,oy);
+        layout_group(&layout,0,view.y,0,0,scale,ox,oy);
+        if (a->home_content > 0) {
+            layout_group(&layout,view.y,split,0,list_y,scale,ox,oy);
+            if (content > split)
+                layout_group(&layout,view.y+split,content-split,744,list_y,scale,ox,oy);
+        } else {
+            layout_group(&layout,view.y,140,744,82,scale,ox,oy);
+        }
+        layout_group(&layout,nav_y,nav_height,372,total-nav_height,scale,ox,oy);
         return layout;
     }
     if(apps||settings){

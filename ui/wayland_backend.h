@@ -31,6 +31,7 @@ typedef struct {
     struct zwlr_foreign_toplevel_handle_v1 *handle;
     char title[256],app_id[192];
     bool active,minimized;uint32_t id;
+    uint64_t activation_order;
 } ShellWlWindow;
 typedef struct {
     struct wl_output *handle;
@@ -92,6 +93,7 @@ typedef struct {
     ShellWlOutput outputs[MS_WL_OUTPUTS];int scale;
     unsigned compositor_version,layer_version;
     uint32_t compositor_name,shm_name,wm_name,seat_name,next_window_id;
+    uint64_t activation_order;
     int width,height,vx,vy,vw,vh,touch_id,touch_x,touch_y;
     int bounds_width,bounds_height;
     unsigned touch_count;bool touch_blocked;
@@ -302,6 +304,37 @@ static int wayland_window_count(void){
     int count=0;for(int n=0;n<MS_WL_WINDOWS;n++)if(shell_wl.windows[n].handle&&!shell_wl_is_ours(&shell_wl.windows[n]))count++;
     return count;
 }
+static bool shell_wl_more_recent(const ShellWlWindow *window, const ShellWlWindow *other) {
+    if (!other) return true;
+    if (window->activation_order != other->activation_order)
+        return window->activation_order > other->activation_order;
+    return window->id > other->id;
+}
+
+static int wayland_recent_windows(int indices[], int limit) {
+    if (!wayland_has_window_management()) return 0;
+    const ShellWlWindow *previous = NULL;
+    int count = 0;
+    while (count < limit) {
+        const ShellWlWindow *best = NULL;
+        int index = 0, selected = 0;
+        for (int n = 0; n < MS_WL_WINDOWS; ++n) {
+            const ShellWlWindow *window = &shell_wl.windows[n];
+            if (!window->handle || shell_wl_is_ours(window)) continue;
+            if ((!previous || shell_wl_more_recent(previous, window)) &&
+                shell_wl_more_recent(window, best)) {
+                best = window;
+                selected = index;
+            }
+            ++index;
+        }
+        if (!best) break;
+        indices[count++] = selected;
+        previous = best;
+    }
+    return count;
+}
+
 static const char*wayland_window_title(int index){
     ShellWlWindow*w=shell_wl_window(index);return w?(w->title[0]?w->title:(w->app_id[0]?w->app_id:"Application")):"";
 }
@@ -400,8 +433,16 @@ static void shell_wl_window_state(void*data,struct zwlr_foreign_toplevel_handle_
         if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED)w->active=true;
         if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)w->minimized=true;
     }
-    if(shell_wl.mobile&&w->active&&!was_active&&!shell_wl_is_ours(w))shell_wl.mobile_activated=true;
-    shell_wl_windows_changed(false);
+    bool new_activation = w->active && !was_active && !shell_wl_is_ours(w);
+    if (new_activation) {
+        w->activation_order = ++shell_wl.activation_order;
+        if (shell_wl.mobile) shell_wl.mobile_activated = true;
+    }
+    /* Home's Continue links can move when another client activates.
+     * Discard a contact targeting the old link before drawing the new order. */
+    App *a = shell_wl.app;
+    shell_wl_windows_changed(new_activation && a && a->screen == HOME &&
+                             desktop_state.view == 0 && !a->qs.visible);
 }
 static void shell_wl_window_done(void*data,struct zwlr_foreign_toplevel_handle_v1*handle){
     (void)data;(void)handle;
@@ -809,6 +850,21 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     }
     if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
     if((!editing||a->qs.visible)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+        if (!a->qs.visible && desktop_windows_visible(a) &&
+            (key == KEY_PAGEUP || key == KEY_PAGEDOWN || key == KEY_HOME || key == KEY_END)) {
+            if (pressed) {
+                cancel_pointer(a);
+                int64_t offset = a->home_scroll;
+                if (key == KEY_HOME) offset = 0;
+                else if (key == KEY_END) offset = home_max_scroll(a);
+                else {
+                    int page = desktop_windows_viewport(a).h - WINDOW_ROW_STEP;
+                    offset += key == KEY_PAGEUP ? -page : page;
+                }
+                home_scroll_to(a, offset);
+            }
+            return;
+        }
         if(key==KEY_TAB){
             if(pressed&&a->button_count){
                 cancel_pointer(a);

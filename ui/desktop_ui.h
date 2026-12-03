@@ -5,12 +5,13 @@
 #ifndef MAINLINE_DESKTOP_UI_H
 #define MAINLINE_DESKTOP_UI_H
 
-enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_PREVIOUS,D_NEXT,D_BROWSER,
+enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_BROWSER=49006,
        D_MEDIA,D_NETWORK,D_BLUETOOTH,D_SOUND,D_LOCK,D_HOME,D_SYSTEM_SETTINGS,
        D_SEARCH,D_CLEAR_SEARCH,D_HOME_FIND,D_EDIT_PINS,D_PIN=49100,D_BUILTIN=49120,D_APP=50000,D_ACTIVATE=51000,D_CLOSE=52000 };
 #include <glib.h>
 
-#define DESKTOP_PAGE 8
+#define WINDOW_ROW_STEP 124
+#define WINDOW_VISIBLE (CH/WINDOW_ROW_STEP+2)
 #define DESKTOP_ICON_PX 72
 #define APP_BATCH 24
 #define APP_GRID_COLS 3
@@ -38,14 +39,14 @@ typedef struct {
 static struct {
     DesktopAppBatch catalog[3];
     DesktopApp *visible_apps[APP_VISIBLE];
-    int total,matched,view,page,task_count,favorites_y;
+    int total,matched,view,favorites_y;
     char query[192];
     char focused_app[APP_ID_LEN];
     int focused_builtin;
     bool search_keyboard,catalog_pending,catalog_failed,edit_pins;
     unsigned pins[HOME_PIN_COUNT], selected_pin;
     uint64_t catalog_due;
-    uint32_t task_ids[DESKTOP_PAGE];
+    uint32_t task_ids[WINDOW_VISIBLE];
     pid_t pid;bool catalog_job,hide_after,locker,system_keyboard,config_failed;
     uint64_t checked_at,save_at,job_started;
     char config_path[PATH_LEN],result_path[PATH_LEN],os_name[192],last_config[1024];
@@ -248,6 +249,11 @@ static Rect desktop_apps_viewport(const App *a) {
     return (Rect){28,340,664,bottom-340};
 }
 
+static Rect desktop_windows_viewport(const App *a) {
+    const int top = 260;
+    return (Rect){28, top, 676, shell_bottom(a) - top - 12};
+}
+
 static int desktop_apps_needed(const App *a) {
     if (!desktop_apps_visible(a) || desktop_state.matched <= 0) return -1;
     int builtins[HOME_PIN_COUNT];
@@ -319,7 +325,6 @@ static void desktop_tick(App*a){
         }
     }
     if(a->now-desktop_state.save_at>500){desktop_state.save_at=a->now;desktop_prefs_save(a);}
-    int tasks=wayland_window_count();if(tasks!=desktop_state.task_count){desktop_state.task_count=tasks;if(desktop_state.view==2||desktop_state.view==0){cancel_pointer(a);a->button_count=0;a->dirty=true;}}
 }
 static bool desktop_system_keyboard_available(void){
     return desktop_state.system_keyboard&&(!desktop_mobile_session||wayland_mobile_keyboard_available());
@@ -392,6 +397,10 @@ static void desktop_tile(App*a,Rect box,const char*title,const char*note,int gly
 }
 static bool desktop_apps_visible(const App *a){
     return desktop_mode&&a->screen==HOME&&desktop_state.view==1&&!a->qs.visible;
+}
+
+static bool desktop_windows_visible(const App *a) {
+    return desktop_mode&&a->screen==HOME&&desktop_state.view==2;
 }
 
 static bool desktop_apps_has_focus(void) {
@@ -521,23 +530,57 @@ static void desktop_home_media(App *a, int y) {
 static const char *desktop_file_resume_name(void);
 static void desktop_file_hide(App *a);
 
+static void desktop_window_list(App *a) {
+    bool available = wayland_has_window_management();
+    desktop_title(a, "Running applications",
+                  tr(available?"Select a window to return to it":"Window management is unavailable in this session"));
+    int count = available ? wayland_window_count() : 0;
+    Rect view = desktop_windows_viewport(a);
+    a->home_content = (int64_t)count * WINDOW_ROW_STEP;
+    a->home_scroll = MIN(a->home_scroll, home_max_scroll(a));
+    if (!count) {
+        if (available)
+            centered(a, (Rect){28, view.y+40, 664, 96}, 1, MUTED, "No application windows");
+        return;
+    }
+
+    int first = (int)(a->home_scroll / WINDOW_ROW_STEP);
+    a->clip_active = true;
+    a->clip = view;
+    for (int index = first; index < count; ++index) {
+        int y = view.y + index * WINDOW_ROW_STEP - (int)a->home_scroll;
+        if (y >= view.y + view.h) break;
+        int slot = index - first;
+        int activate = D_ACTIVATE + slot, close = D_CLOSE + slot;
+        const char *title = wayland_window_title(index);
+        desktop_state.task_ids[slot] = wayland_window_id(index);
+        Rect row = {28, y, 664, 112}, mark = {48, y+35, 40, 40};
+        desktop_tile_surface(a, row, 24, activate);
+        icon(a, ICON_WINDOWS, mark.x, mark.y, mark.w, ORANGE);
+        glass_close_inlay(a, row, mark);
+        raw_text(true);
+        ellipsis(a, 108, y+22, 468, 1, TEXT, title);
+        ellipsis(a, 108, y+66, 468, 0, MUTED, wayland_window_app_id(index));
+        raw_text(false);
+        register_labeled_button(a, (Rect){28, y, 544, 112}, activate, true, 0, title);
+        Rect close_button = {584, y+14, 88, 84};
+        desktop_tile_surface(a, close_button, 21, close);
+        icon(a, ICON_CLOSE, close_button.x+26, close_button.y+24, 36, TEXT);
+        glass_close_inlay(a, close_button, (Rect){close_button.x+26, close_button.y+24, 36, 36});
+        char label[320];
+        snprintf(label, sizeof(label), "%s: %s", tr("Close"), title);
+        register_labeled_button(a, close_button, close, true, 0, label);
+    }
+    a->clip_active = false;
+    scroll_indicator(a, (Rect){698, view.y, 5, view.h}, a->home_scroll, a->home_content, ORANGE);
+}
+
 static void desktop_home(App*a){
+    if(desktop_state.view==2){desktop_window_list(a);return;}
     a->home_scroll=0;
     if(desktop_state.view!=1)a->home_content=0;
     if(desktop_state.view==4){notices_render(a);return;}
     if(desktop_state.view==1){desktop_app_list(a);return;}
-    if(desktop_state.view==2){
-        desktop_title(a,"Running applications",tr(wayland_has_window_management()?"Select a window to return to it":"Window management is unavailable in this session"));
-        int count=wayland_window_count(),pages=(count+DESKTOP_PAGE-1)/DESKTOP_PAGE;if(pages<1)pages=1;if(desktop_state.page>=pages)desktop_state.page=pages-1;
-        memset(desktop_state.task_ids,0,sizeof(desktop_state.task_ids));
-        for(int n=0;n<DESKTOP_PAGE;n++){int index=desktop_state.page*DESKTOP_PAGE+n;if(index>=count)break;desktop_state.task_ids[n]=wayland_window_id(index);
-            int y=270+n*124;Rect row={28,y,664,112};desktop_tile_surface(a,row,24,D_ACTIVATE+n);icon(a,A_OS,48,y+35,40,ORANGE);
-            glass_close_inlay(a,row,(Rect){48,y+35,40,40});
-            raw_text(true);ellipsis(a,108,y+22,468,1,TEXT,wayland_window_title(index));ellipsis(a,108,y+66,468,0,MUTED,wayland_window_app_id(index));raw_text(false);
-            register_labeled_button(a,(Rect){28,y,552,112},D_ACTIVATE+n,true,0,wayland_window_title(index));button(a,(Rect){592,y+16,82,80},"×",D_CLOSE+n,true,false,0);}
-        if(!count)centered(a,(Rect){28,430,664,96},1,MUTED,"No application windows");
-        button(a,(Rect){28,1304,320,86},"Previous",D_PREVIOUS,desktop_state.page>0,false,0);button(a,(Rect){372,1304,320,86},"Next",D_NEXT,desktop_state.page+1<pages,false,0);return;
-    }
     status_row(a);
     char clock[24], date[128];
     clock_text(a, clock, sizeof(clock), date, sizeof(date));
@@ -549,10 +592,11 @@ static void desktop_home(App*a){
     icon(a, ICON_GEAR, gear.x+22, gear.y+19, 38, ORANGE);
     register_labeled_button(a, gear, D_SETTINGS, true, 0, tr("Settings"));
 
-    int y = 216, windows = wayland_window_count();
+    int y = 216;
+    bool has_windows = wayland_has_window_management() && wayland_window_count() > 0;
     const char *resume_files = desktop_file_resume_name();
     bool resume_terminal = terminal_session_open(a);
-    if (resume_files || resume_terminal || windows > 0) {
+    if (resume_files || resume_terminal || has_windows) {
         text(a, 30, y, 1, TEXT, "Continue");
         y += 52;
         int remaining = 2;
@@ -566,9 +610,11 @@ static void desktop_home(App*a){
             y += 112;
             remaining--;
         }
-        for (int n = 0; n < windows && n < remaining; ++n) {
-            desktop_state.task_ids[n] = wayland_window_id(n);
-            desktop_continue_row(a, y, wayland_window_title(n), wayland_window_app_id(n),
+        int recent[2], count = wayland_recent_windows(recent, remaining);
+        for (int n = 0; n < count; ++n) {
+            int index = recent[n];
+            desktop_state.task_ids[n] = wayland_window_id(index);
+            desktop_continue_row(a, y, wayland_window_title(index), wayland_window_app_id(index),
                                  ICON_WINDOWS, D_ACTIVATE+n);
             y += 112;
         }
@@ -603,7 +649,7 @@ static void desktop_show(App*a,int view){
     desktop_file_hide(a);
     desktop_state.search_keyboard=false;
     desktop_state.edit_pins=false;desktop_state.selected_pin=0;
-    desktop_state.view=view;desktop_state.page=0;a->qs.visible=false;a->home_scroll=0;cancel_pointer(a);screen(a,HOME);a->shell.tab=desktop_selected_tab(a);a->dirty=true;
+    desktop_state.view=view;a->qs.visible=false;a->home_scroll=0;cancel_pointer(a);screen(a,HOME);a->shell.tab=desktop_selected_tab(a);a->dirty=true;
 }
 #include "desktop_files.h"
 static void desktop_caption_icon(App *a, Rect button, int action, uint32_t c)
@@ -771,7 +817,6 @@ static bool desktop_action(App*a,int id){
             }
         }
     }
-    if(id==D_PREVIOUS||id==D_NEXT){desktop_state.page+=id==D_NEXT?1:-1;if(desktop_state.page<0)desktop_state.page=0;cancel_pointer(a);a->dirty=true;return true;}
     if(id>=D_APP&&id<D_APP+APP_VISIBLE){
         DesktopApp *entry=desktop_state.visible_apps[id-D_APP];
         if(desktop_apps_visible(a)&&entry){
@@ -783,8 +828,8 @@ static bool desktop_action(App*a,int id){
         }
         return true;
     }
-    if(id>=D_ACTIVATE&&id<D_ACTIVATE+DESKTOP_PAGE){if(!wayland_window_activate_id(desktop_state.task_ids[id-D_ACTIVATE]))toast(a,"This window is no longer available");return true;}
-    if(id>=D_CLOSE&&id<D_CLOSE+DESKTOP_PAGE){if(!wayland_window_close_id(desktop_state.task_ids[id-D_CLOSE]))toast(a,"This window is no longer available");a->dirty=true;return true;}
+    if(id>=D_ACTIVATE&&id<D_ACTIVATE+WINDOW_VISIBLE){if(!wayland_window_activate_id(desktop_state.task_ids[id-D_ACTIVATE]))toast(a,"This window is no longer available");return true;}
+    if(id>=D_CLOSE&&id<D_CLOSE+WINDOW_VISIBLE){if(!wayland_window_close_id(desktop_state.task_ids[id-D_CLOSE]))toast(a,"This window is no longer available");a->dirty=true;return true;}
     if(id==A_PLAYER||id==D_MEDIA){a->qs.visible=false;a->page_scroll=0;screen(a,PLAYER);return true;}
     if(id==A_PL_OUTPUT){(void)desktop_spawn(a,"role","sound",NULL,NULL);return true;}
     if((id>=A_PL_TAB && id<=A_PL_CLOSE_PIP)||(id>=A_PL_ITEM && id<A_PL_ITEM+MEDIA_QUEUE_MAX)||

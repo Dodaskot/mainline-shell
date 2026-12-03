@@ -754,6 +754,7 @@ static bool desktop_initialize(App*a);
 static void desktop_tick(App*a);
 static void desktop_shutdown(App*a);
 static int wayland_window_count(void);
+static int wayland_recent_windows(int indices[], int limit);
 static const char*wayland_window_title(int index);
 static const char*wayland_window_app_id(int index);
 static bool wayland_window_activate(int index);
@@ -893,12 +894,15 @@ static Rect tools_viewport(const App*a){
 #define HOME_TOP 206
 #ifdef MAINLINE_SHELL
 static bool desktop_apps_visible(const App *a);
+static bool desktop_windows_visible(const App *a);
 static void desktop_apps_clear_focus(void);
 static Rect desktop_apps_viewport(const App *a);
+static Rect desktop_windows_viewport(const App *a);
 #endif
 static Rect home_viewport(const App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_mode&&desktop_apps_visible(a))return desktop_apps_viewport(a);
+    if(desktop_windows_visible(a))return desktop_windows_viewport(a);
 #endif
     return(Rect){0,HOME_TOP,CW,shell_bottom(a)-HOME_TOP};
 }
