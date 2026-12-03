@@ -131,14 +131,17 @@ def run(stage, result, arm_replay, fontconfig):
 
             command('wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', '1080x2408@60Hz', '--scale', '2')
             sample = result / 'capture.png'
+            pending = result / 'capture-pending.png'
             home_labels = ('Startseite', 'Favoriten', 'Dateien')
             visible = None
             while child.poll() is None and time.monotonic() < deadline:
                 remaining = max(.01, deadline - time.monotonic())
                 try:
-                    command('grim', sample, timeout=remaining)
+                    command('grim', pending, timeout=remaining)
                 except subprocess.TimeoutExpired:
+                    pending.unlink(missing_ok=True)
                     break
+                pending.replace(sample)
                 captured = time.monotonic()
                 body = body_crop(sample)
                 luma = ImageStat.Stat(body).mean[0]
