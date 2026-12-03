@@ -3,6 +3,7 @@
 """Exercise native mobile gallery, editor and theme storage in a private seat."""
 import argparse
 from contextlib import ExitStack
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,20 @@ from PIL import Image
 
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
+
+
+def preview_label(path, layout):
+    # This fixture uses a 360 × 640 lp portrait at 2×. The label is in the
+    # right card in the grid and the second full-width row in the list.
+    region = (382, 426, 562, 472) if layout == "tiles" else (144, 444, 320, 491)
+    with Image.open(path) as frame:
+        if frame.size != (720, 1280):
+            return ""
+        crop = io.BytesIO()
+        frame.crop(region).save(crop, format="PNG")
+    return subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "7"],
+                          input=crop.getvalue(), capture_output=True, check=True, timeout=5,
+                          env=dict(os.environ, OMP_THREAD_LIMIT="1")).stdout.decode().strip()
 
 
 def delayed_inventory_lib(lib, work):
@@ -170,6 +185,21 @@ def run(stage, result, volume_picker=False):
             time.sleep(.09)
             subprocess.run(["grim", result / (name + ".png")], env=env, check=True, timeout=4)
 
+        def capture_preview(layout):
+            name = "portrait-" + layout
+            path = result / (name + ".png")
+            first = result / (name + "-first-rejected.png")
+            first.unlink(missing_ok=True)
+
+            def presented():
+                subprocess.run(["grim", path], env=env, check=True, timeout=4)
+                if preview_label(path, layout) == "Terminal":
+                    return True
+                if not first.exists():
+                    shutil.copyfile(path, first)
+                return False
+            wait_for(presented, f"Terminal label painted in {layout} preview", session)
+
         def active(name):
             def updated():
                 frame = find(app, "Theme", Atspi.Role.FRAME)
@@ -323,7 +353,7 @@ def run(stage, result, volume_picker=False):
         tap(name_page, "Done")
         editor = page("Theme editor")
         tap(editor, "Tiles", 48)
-        snap("portrait-tiles")
+        capture_preview("tiles")
         rotate("normal")
         editor = page("Theme editor")
         assert bounds(editor,"Tiles",48)[2] >= 48
@@ -335,7 +365,7 @@ def run(stage, result, volume_picker=False):
         rotate("270")
         editor = page("Theme editor")
         scroll(30, 230, -80)
-        snap("portrait-list")
+        capture_preview("list")
         # In a tile grid Terminal occupies the right column. In list mode its
         # label and glyph move to the left of the second full-width row.
         def terminal_pixels(name):
