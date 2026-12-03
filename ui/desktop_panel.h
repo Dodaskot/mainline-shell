@@ -19,7 +19,14 @@ static void panel_radio(App *a, int y, const char *name, const char *status, int
     if (available) icon(a, ICON_CHEVRON, 468, y+29, 29, MUTED);
     register_labeled_button(a, link, details, available, 0, tr(name));
     Rect hit = {528,y,160,90};
-    rounded(a, (Rect){556,y+24,104,42}, 21, available&&enabled?ORANGE:PANEL2);
+    Rect track = {556,y+24,104,42};
+    bool on = available && enabled;
+    /* The track is drawn on the radio group's optical surface. A second
+       refracting pane here would overwrite the group's shared backing. */
+    if (gg_mode && gg_modern()) {
+        if (on) accent_fill(a, track, 21, false);
+        else glass_button(a, track, 21);
+    } else rounded(a, track, 21, on?ORANGE:PANEL2);
     vector_circle(a, enabled?635:580, y+45, 16, 16, available?ui_theme->knob:MUTED);
     const char *state = tr(enabled?"On":"Off");
     char label[144];
