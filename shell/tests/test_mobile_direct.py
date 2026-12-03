@@ -143,6 +143,19 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
                 screenshot("wifi-empty-password")
                 assert not element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED)
                 assert "accepted secured" not in radio_log.read_text()
+                assert "64 hexadecimal digits" in credentials.get_description()
+                for _ in range(64):
+                    press(2)
+                wait_for(lambda: element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED),
+                         "64 hexadecimal digits enable Connect", session)
+                press(keys["s"])
+                wait_for(lambda: not element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED),
+                         "invalid longer credential disables Connect", session)
+                click(*center(credentials, "Cancel"))
+                wifi = page("Wi-Fi")
+                click(*center(wifi, "Private"))
+                credentials = page("Join a network")
+                assert not element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED)
                 for char in "test-key-only":
                     press(keys[char])
                 wait_for(lambda: element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED),
@@ -156,7 +169,13 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
                            for i in range(credentials.get_child_count()))
                 click(*center(credentials, "Hide"))
                 element(credentials, "Show")
-                rotate("0")
+                rotate("0", (320, 520))
+                compact_actions = {name: box(credentials, name) for name in actions}
+                assert all(rect[3] == 48 and rect[1] + rect[3] <= 520
+                           for rect in compact_actions.values()), compact_actions
+                assert element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED)
+                screenshot("wifi-masked-password-compact")
+                rotate("0", (640, 360))
                 actions_after_rotate = {name: box(credentials, name) for name in actions}
                 assert all(rect[3] == 48 for rect in actions_after_rotate.values()), actions_after_rotate
                 assert element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED)
@@ -187,8 +206,9 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
                 wait_for(lambda: "accepted hidden" in radio_log.read_text(), "private hidden association", session)
             finally:
                 keyboard.terminate()
-        wifi_metrics = {"portrait_lp": wifi_metrics, "landscape_lp": actions_after_rotate,
-                        "passwd_nodes_have_no_text": True, "secured_and_hidden_join": True}
+        wifi_metrics = {"portrait_lp": wifi_metrics, "compact_lp": compact_actions,
+                        "landscape_lp": actions_after_rotate, "passwd_nodes_have_no_text": True,
+                        "secured_and_hidden_join": True}
         click(*center(wifi, "Back"))
         click(*center(page("Home"), "Panel"))
         time.sleep(.4)
@@ -545,14 +565,22 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
             move(x, y)
             pointer.send(f"scroll {steps}")
 
-        def rotate_panel(angle="90"):
+        def rotate_panel(angle="90", size=None):
             nonlocal head, width, height
-            subprocess.run([modes, "--transform", head["name"], angle], env=env, check=True, timeout=3)
             transform = "normal" if angle == "0" else angle
-            head = wait_for(lambda: output() if output()["transform"] == transform else None,
-                            "output rotation", session)
-            width, height = (head["rect"][size] for size in ("width", "height"))
-            assert (width, height) == ((640, 360) if angle == "0" else (360, 640)), head
+            expected = size or ((640, 360) if angle == "0" else (360, 640))
+            if size:
+                subprocess.run(["wlr-randr", "--output", head["name"], "--custom-mode",
+                                f"{size[0]*2}x{size[1]*2}@60Hz", "--transform", transform, "--scale", "2"],
+                               env=env, check=True, timeout=3)
+            else:
+                subprocess.run([modes, "--transform", head["name"], angle], env=env, check=True, timeout=3)
+            def updated():
+                current = output()
+                dims = tuple(current["rect"][key] for key in ("width", "height"))
+                return current if current["transform"] == transform and dims == expected else None
+            head = wait_for(updated, "output rotation or resize", session)
+            width, height = (head["rect"][key] for key in ("width", "height"))
             time.sleep(.36)
             return width, height
 

@@ -9294,3 +9294,6 @@ msgstr "Eigenschaften"
 
 msgid "Size"
 msgstr "Größe"
+
+msgid "Use 8 to 63 characters or 64 hexadecimal digits."
+msgstr "8 bis 63 Zeichen oder 64 Hexadezimalziffern eingeben."

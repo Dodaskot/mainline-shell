@@ -118,7 +118,7 @@ static const char *mobile_wifi_join_problem(const App *a){
     const char *secret=naming?a->wifi_edit_password:a->fs_prompt;
     if(!name[0]||(!a->wifi_edit_fixed&&strlen(name)>32))return "A network name has 1 to 32 bytes";
     if(!naming&&(!systems_wifi_password_ok(secret)||(a->wifi_edit_fixed&&!secret[0])))
-        return "A Wi-Fi password has 8 to 63 characters.";
+        return "Use 8 to 63 characters or 64 hexadecimal digits.";
     return NULL;
 }
 #endif

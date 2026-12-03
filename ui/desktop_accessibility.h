@@ -692,6 +692,13 @@ static void accessible_sync(App *a)
                  tr("RESOLVED INSIDE THIS VOLUME"),mobile_link_info_resolved_target(a));
         if(g_strcmp0(atk_object_get_description(accessible_page),details))
             atk_object_set_description(accessible_page,details);
+    } else if (!protected && mobile_wifi_prompt(a)&&mobile_text_dialog_input(a)) {
+        const char *description=mobile_wifi_join_problem(a);
+        if(!description&&a->fs_prompt_kind==J_WIFI_PASS&&!a->wifi_edit_fixed)
+            description="Leave the password empty for an open network.";
+        const char *label=description?tr(description):"";
+        if(g_strcmp0(atk_object_get_description(accessible_page),label))
+            atk_object_set_description(accessible_page,label);
     } else if (!protected && a->screen==RESULT&&mobile_text_dialog_fixed(a)) {
         char details[sizeof(a->message)+sizeof(a->status)+8];
         snprintf(details,sizeof(details),"%s · %s",a->status,a->message);

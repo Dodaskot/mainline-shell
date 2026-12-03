@@ -9381,3 +9381,6 @@ msgstr "Вікна"
 
 msgid "Size"
 msgstr "Розмір"
+
+msgid "Use 8 to 63 characters or 64 hexadecimal digits."
+msgstr "Введіть від 8 до 63 символів або 64 шістнадцяткові цифри."
