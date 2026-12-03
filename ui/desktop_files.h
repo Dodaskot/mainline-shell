@@ -777,7 +777,14 @@ static void desktop_file_browser(App *a){
     register_labeled_button(a,back_button,back,can_back,0,tr("Back"));
     if(!workspace)text(a,124,111,3,TEXT,"Files");
     else{
-        button(a,(Rect){120,toolbar_y,190,toolbar_height},"Terminal",D_FILE_TERMINAL,ui_free(a)&&!a->fs_select&&files_browse(a),false,0);
+        Rect terminal={120,toolbar_y,190,toolbar_height};
+        bool terminal_on=ui_free(a)&&!a->fs_select&&files_browse(a);
+        /* the approved toolbar: the action's icon beside its label */
+        rounded(a,terminal,terminal.h/2>44?44:terminal.h/2,PANEL2);
+        if(terminal_on&&pressed(a,D_FILE_TERMINAL)&&!desktop_pc_glass())veil(a,terminal,terminal.h/2,0xffffffu,24);
+        icon(a,ICON_TERMINAL,terminal.x+20,terminal.y+(terminal.h-32)/2,32,terminal_on?ORANGE:MUTED);
+        ellipsis(a,terminal.x+64,terminal.y+(terminal.h-30)/2,terminal.w-80,desktop_files_own_frame?1:0,terminal_on?TEXT:MUTED,"Terminal");
+        register_labeled_button(a,terminal,D_FILE_TERMINAL,terminal_on,0,tr("Terminal"));
         desktop_file_view_button(a,(Rect){324,toolbar_y,76,toolbar_height});
         bool new_folder=!a->job.pid&&files_writable(a)&&!a->fs_select;
         Rect key={412,toolbar_y,180,toolbar_height};
@@ -786,7 +793,10 @@ static void desktop_file_browser(App *a){
             fx_tone=1;
             desktop_tile_surface(a,key,22,A_FS_MKDIR);
             fx_tone=previous_tone;
-            centered(a,key,0,TEXT,"New folder");
+            icon(a,A_FILES,key.x+18,key.y+(key.h-32)/2,32,ORANGE);
+            vector_line(a,key.x+44,key.y+key.h/2+2,key.x+44,key.y+key.h/2+14,2,ORANGE);
+            vector_line(a,key.x+38,key.y+key.h/2+8,key.x+50,key.y+key.h/2+8,2,ORANGE);
+            ellipsis(a,key.x+58,key.y+(key.h-26)/2,key.w-66,0,TEXT,"New folder");
             register_labeled_button(a,key,A_FS_MKDIR,true,0,tr("New folder"));
         }else button(a,key,"New folder",A_FS_MKDIR,new_folder,true,0);
     }
@@ -809,8 +819,11 @@ static void desktop_file_browser(App *a){
     }
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid&&!a->fs_select,0,tr("Search in folder"));
     surface(a,sort,23,PANEL,D_FILE_SORT);
-    ellipsis(a,sort.x+16,sort.y+22,sort.w-52,desktop_files_own_frame?1:0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
-    icon(a,ICON_CHEVRON,sort.x+sort.w-38,sort.y+23,23,MUTED);
+    ellipsis(a,sort.x+16,sort.y+22,sort.w-46,desktop_files_own_frame?1:0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
+    {   /* a drop-down: the chevron points down */
+        int cx=sort.x+sort.w-20,cy=sort.y+sort.h/2;
+        vector_line(a,cx-6,cy-3,cx,cy+3,2,MUTED);vector_line(a,cx,cy+3,cx+6,cy-3,2,MUTED);
+    }
     register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid&&!a->fs_select,0,tr(desktop_file_sort_label));
     if(details_toggle)
         button(a,(Rect){544,286,148,70},"Details",D_FILE_PREVIEW,!a->job.pid,desktop_file_preview.enabled,0);
