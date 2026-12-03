@@ -37,7 +37,11 @@ fi
 install -m644 "$root/shell/session/lock.ui" "$lib/lock.ui"
 install -m644 "$root/shell/session/keyboard.py" "$lib/keyboard.py"
 install -Dm644 "$root/shell/session/mainline-portals.conf" "$share/xdg-desktop-portal/mainline-portals.conf"
-install -Dm644 "$root/shell/session/mainline-shell.desktop" "$share/applications/org.dodaskot.MainlineShell.desktop"
+# The preview opens the phone's Recovery-style shell in a window. The PC desktop
+# lists only desktop applications, so its package does not install that launcher.
+if [ "$profile" != desktop ]; then
+    install -Dm644 "$root/shell/session/mainline-shell.desktop" "$share/applications/org.dodaskot.MainlineShell.desktop"
+fi
 if [ "$profile" = desktop ]; then
     install -m755 "$root/compositor/mainline-compositor" "$root/compositor/mainline-desktop-control" \
         "$root/shell/session/mainline-xwayland-launch" "$lib/"
