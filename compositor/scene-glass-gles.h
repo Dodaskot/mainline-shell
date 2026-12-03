@@ -2,6 +2,7 @@
 #ifndef MAINLINE_SCENE_GLASS_GLES_H
 #define MAINLINE_SCENE_GLASS_GLES_H
 
+#include <math.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 #include <wlr/render/egl.h>
@@ -11,9 +12,9 @@
  * compose into its currently bound FBO, which has a buffer-local origin
  * matching gl_FragCoord. Scratch textures stay in the renderer's EGL context. */
 struct glass_gles {
-	GLuint program, framebuffer, vertex_array, vertices, source, horizontal;
+	GLuint program, framebuffer, vertex_array, vertices, source, horizontal, vertical;
 	GLint pixel, extent, origin, source_size, step, mask, radius, opacity, bevel;
-	int source_width, source_height, horizontal_width, horizontal_height;
+	int source_width, source_height, horizontal_width, horizontal_height, vertical_width, vertical_height;
 	PFNGLBINDVERTEXARRAYOESPROC bind_vertex_array;
 	bool unavailable, reported;
 };
@@ -123,8 +124,9 @@ static bool glass_gles_init(struct glass_gles *glass) {
 	glGenFramebuffers(1, &glass->framebuffer);
 	glGenTextures(1, &glass->source);
 	glGenTextures(1, &glass->horizontal);
+	glGenTextures(1, &glass->vertical);
 	glass->unavailable = !glass->framebuffer || !glass->source ||
-		!glass->horizontal || !glass->vertex_array || !glass->vertices;
+		!glass->horizontal || !glass->vertical || !glass->vertex_array || !glass->vertices;
 	return !glass->unavailable;
 }
 
@@ -182,34 +184,62 @@ static bool glass_gles_draw(struct glass_gles *glass, struct wlr_renderer *rende
 	if (glGetError() != GL_NO_ERROR) {
 		goto restore;
 	}
-	int small_width = (region->width + 1) / 2;
-	int small_height = (region->height + 1) / 2;
-	if (!glass_allocate_texture(glass->horizontal, &glass->horizontal_width,
+	/* A frosted pane needs a wide, smooth blur. One sparse 5-tap pass with a large step left
+	 * gaps between its taps that showed as blocks. Blur at a quarter of the size instead:
+	 * downsample while blurring across, then three across/down passes about one texel apart,
+	 * ping-ponging two textures, and let bilinear sampling scale the result back up. */
+	int half_width = (region->width + 1) / 2, half_height = (region->height + 1) / 2;
+	int small_width = (half_width + 1) / 2, small_height = (half_height + 1) / 2;
+	if (!glass_allocate_texture(glass->vertical, &glass->vertical_width,
+			&glass->vertical_height, half_width, half_height) ||
+			!glass_allocate_texture(glass->horizontal, &glass->horizontal_width,
 			&glass->horizontal_height, small_width, small_height)) {
 		goto restore;
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, glass->framebuffer);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, glass->horizontal, 0);
-	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-		goto restore;
-	}
-	glViewport(0, 0, small_width, small_height);
 	glDisable(GL_BLEND);
 	glass->bind_vertex_array(glass->vertex_array);
 	glUseProgram(glass->program);
-	glBindTexture(GL_TEXTURE_2D, glass->source);
-	glUniform2f(glass->pixel, 1.f / glass->source_width, 1.f / glass->source_height);
-	glUniform2f(glass->extent, region->width, region->height);
-	glUniform2f(glass->origin, 0, 0);
-	glUniform2f(glass->source_size, (float)region->width / small_width,
-		(float)region->height / small_height);
-	glUniform2f(glass->step, blur, 0);
-	glUniform4f(glass->mask, 0, 0, small_width + 1, small_height + 1);
 	glUniform1f(glass->radius, 0);
 	glUniform1f(glass->opacity, 1);
 	glUniform1f(glass->bevel, 0);
-	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
+	glUniform2f(glass->origin, 0, 0);
+	/* per-pass step in quarter texels, from the configured blur (output pixels) */
+	float step = fmaxf(.75f, fminf(1.6f, blur / 7.5f));
+	struct { GLuint from, to; int from_w, from_h, from_tw, from_th, to_w, to_h; float sx, sy; } passes[8] = {
+		/* two exact 2x2 box reductions: a sample between four texels averages them */
+		{glass->source, glass->vertical, region->width, region->height,
+			glass->source_width, glass->source_height, half_width, half_height, 0, 0},
+		{glass->vertical, glass->horizontal, half_width, half_height,
+			glass->vertical_width, glass->vertical_height, small_width, small_height, 0, 0},
+	};
+	for (int n = 0; n < 6; n++) {
+		bool across = n % 2 == 0;
+		GLuint from = across ? glass->horizontal : glass->vertical, to = across ? glass->vertical : glass->horizontal;
+		int tw = across ? glass->horizontal_width : glass->vertical_width;
+		int th = across ? glass->horizontal_height : glass->vertical_height;
+		passes[2 + n].from = from; passes[2 + n].to = to;
+		passes[2 + n].from_w = small_width; passes[2 + n].from_h = small_height;
+		passes[2 + n].from_tw = tw; passes[2 + n].from_th = th;
+		passes[2 + n].to_w = small_width; passes[2 + n].to_h = small_height;
+		passes[2 + n].sx = across ? step : 0; passes[2 + n].sy = across ? 0 : step;
+	}
+	for (int n = 0; n < 8; n++) {
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, passes[n].to, 0);
+		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+			goto restore;
+		}
+		glViewport(0, 0, passes[n].to_w, passes[n].to_h);
+		glBindTexture(GL_TEXTURE_2D, passes[n].from);
+		glUniform2f(glass->pixel, 1.f / passes[n].from_tw, 1.f / passes[n].from_th);
+		glUniform2f(glass->extent, passes[n].from_w, passes[n].from_h);
+		glUniform2f(glass->source_size, (float)passes[n].from_w / passes[n].to_w,
+			(float)passes[n].from_h / passes[n].to_h);
+		glUniform4f(glass->mask, 0, 0, passes[n].to_w + 1, passes[n].to_h + 1);
+		glUniform2f(glass->step, passes[n].sx, passes[n].sy);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	}
+	/* the last pass ended down, in HORIZONTAL; scale it back up through the rounded mask */
 	glBindFramebuffer(GL_FRAMEBUFFER, output);
 	glViewport(visible->x, visible->y, visible->width, visible->height);
 	glEnable(GL_BLEND);
@@ -219,7 +249,7 @@ static bool glass_gles_draw(struct glass_gles *glass, struct wlr_renderer *rende
 	glUniform2f(glass->origin, region->x, region->y);
 	glUniform2f(glass->source_size, (float)small_width / region->width,
 		(float)small_height / region->height);
-	glUniform2f(glass->step, 0, blur * small_height / region->height);
+	glUniform2f(glass->step, 0, 0);
 	glUniform4f(glass->mask, frame->x + frame->width * .5f, frame->y + frame->height * .5f,
 		frame->width * .5f, frame->height * .5f);
 	glUniform1f(glass->radius, radius);

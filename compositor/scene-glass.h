@@ -48,7 +48,8 @@ static bool scene_glass_geometry(struct scene_glass_view *view,
 	sample->blur = 6.0f * scale;
 	sample->bevel = 11.0f * scale;
 	/* Cover both filter taps and the maximum displacement at the rim. */
-	int padding = (int)ceilf(3.24f * sample->blur + .29f * sample->bevel) + 2;
+	/* the quarter-size passes reach about 6 blur units; keep that much of the backdrop */
+	int padding = (int)ceilf(6.f * sample->blur + .29f * sample->bevel) + 4;
 	const struct wlr_box region = {
 		.x = sample->visible.x - padding, .y = sample->visible.y - padding,
 		.width = sample->visible.width + 2 * padding,
