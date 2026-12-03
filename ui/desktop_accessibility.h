@@ -74,6 +74,15 @@ static void accessible_notice_description(AtkObject *object, const DesktopNotice
     if (g_strcmp0(atk_object_get_description(object), details)) atk_object_set_description(object, details);
 }
 
+static const Theme *accessible_theme(const App *a, int action)
+{
+    if (a->screen != THEME || action < A_THEME_ITEM) return NULL;
+    unsigned index = (unsigned)(action - A_THEME_ITEM);
+    if (index < THEME_COUNT) return &themes[index];
+    index -= THEME_COUNT;
+    return index < theme_file_count && theme_file_ui(&theme_files[index]) ? &theme_files[index].theme : NULL;
+}
+
 static const char *accessible_label(App *a, int i)
 {
     if (a->accessible_labels[i][0]) return a->accessible_labels[i];
@@ -84,7 +93,7 @@ static const char *accessible_label(App *a, int i)
     case A_WEB_HISTORY: return tr("Back");
     case A_WEB_PAGE_BACK: return tr("Back");
     case A_QS_BRIGHTNESS: return tr("Brightness");
-    case A_QS_VOLUME: return tr("Volume");
+    case A_QS_VOLUME: return tr(sound_volume_label());
     case A_BACK: case A_NAV_BACK: return tr("Back");
     case A_NAV_HOME: return tr("Home");
     case A_NAV_TERMINAL: return tr("Running applications");
@@ -95,6 +104,8 @@ static const char *accessible_label(App *a, int i)
     case A_KB_SPACE: return tr("Space");
     case A_KB_ENTER: return tr("Enter");
     }
+    const Theme *theme = accessible_theme(a, id);
+    if (theme) return theme->name;
     const DesktopNotice *row = accessible_notice_row(a, id);
     if (row) return row->summary[0] ? row->summary : row->app;
     if (a->screen == WIFI && id >= A_WIFI_NET && id < A_WIFI_NET + (int)a->wifi_count)
@@ -486,7 +497,7 @@ static void accessible_sync(App *a)
     bool protected = accessible_protected(a);
     const char *prompt = accessible_file_prompt(a);
     const char *mkdir_error = !protected && !a->qs.visible ? desktop_file_mkdir_error(a) : NULL;
-    const char *page = protected ? "Protected input" : a->qs.visible ? "Quick settings" :
+    const char *page = protected ? "Protected input" : a->qs.visible ? desktop_tab_label(TAB_TOOLS) :
         prompt ? prompt :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ? "Running applications" :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
@@ -538,6 +549,7 @@ static void accessible_sync(App *a)
         if (!label || !*label) continue;
         Button *button = &a->buttons[i];
         bool effect = button->action >= A_EFFECTS && button->action < A_EFFECTS + FX_COUNT;
+        const Theme *theme = accessible_theme(a, button->action);
         bool slider = button->action == A_QS_BRIGHTNESS || button->action == A_QS_VOLUME;
         int toggle = accessible_toggle(a, button->action);
         size_t capacity;
@@ -549,7 +561,7 @@ static void accessible_sync(App *a)
         if (!node || node->action != button->action || g_strcmp0(node->identity, identity) ||
             g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
             accessible_trim(accessible_page, seen);
-            AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER : effect ? ATK_ROLE_RADIO_BUTTON :
+            AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER : (effect || theme) ? ATK_ROLE_RADIO_BUTTON :
                 toggle >= 0 ? ATK_ROLE_TOGGLE_BUTTON : ATK_ROLE_PUSH_BUTTON;
             GType type = entry ? mainline_entry_get_type() : slider ? mainline_slider_get_type() : mainline_button_get_type();
             node = (MainlineAccessible *)accessible_object(type, role, label);
@@ -570,7 +582,7 @@ static void accessible_sync(App *a)
                 g_signal_emit_by_name(node, "value-changed", (gdouble)level, NULL);
             }
         }
-        bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) ||
+        bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) || (theme && theme == ui_theme) ||
             (toggle > 0 && button->enabled);
         if (node->checked != checked) {
             node->checked = checked;

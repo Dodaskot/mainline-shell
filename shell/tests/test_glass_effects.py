@@ -90,6 +90,12 @@ def exercise(out):
                         subprocess.run(["grim","-o","HEADLESS-1",out/f"{label}-{name}.png"],env=env,check=True)
                     app = get(desktop,"Mainline Shell",Atspi.Role.APPLICATION)
                     home = get(app,"Домівка",Atspi.Role.FRAME)
+                    tap(get(home,"Панель",Atspi.Role.PUSH_BUTTON))
+                    panel = get(app,"Панель",Atspi.Role.FRAME)
+                    volume = get(panel,"Гучність",Atspi.Role.SLIDER)
+                    assert volume.get_value_iface() is not None
+                    tap(get(panel,"Закрити",Atspi.Role.PUSH_BUTTON))
+                    home = get(app,"Домівка",Atspi.Role.FRAME)
                     tap(get(home,"Налаштування",Atspi.Role.PUSH_BUTTON))
                     settings = get(app,"Налаштування",Atspi.Role.FRAME)
                     back_box = bounds(get(settings,"Назад",Atspi.Role.PUSH_BUTTON))
@@ -106,6 +112,23 @@ def exercise(out):
                     capture("settings")
                     title = heading_bounds(out / f"{label}-settings.png", back_box)
                     tap(appearance)
+                    appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
+                    tap(get(appearance_page,"Тема",Atspi.Role.PUSH_BUTTON))
+                    themes = get(app,"Тема",Atspi.Role.FRAME)
+                    theme_names = ("Graphite", "Daylight", "Aurora", "AMOLED")
+
+                    def current_theme(name):
+                        radios = [get(themes, theme, Atspi.Role.RADIO_BUTTON) for theme in theme_names]
+                        assert all(radio.get_state_set().contains(Atspi.StateType.CHECKABLE) for radio in radios)
+                        return [radio.get_state_set().contains(Atspi.StateType.CHECKED) for radio in radios] == [
+                            theme == name for theme in theme_names]
+
+                    assert current_theme("Daylight")
+                    assert get(themes,"Aurora",Atspi.Role.RADIO_BUTTON).do_action(0)
+                    wait_for(lambda: current_theme("Aurora"), "accessible theme selection", shell)
+                    assert get(themes,"Скасувати зміну",Atspi.Role.PUSH_BUTTON).do_action(0)
+                    wait_for(lambda: current_theme("Daylight"), "accessible theme selection after undo", shell)
+                    tap(get(themes,"Назад",Atspi.Role.PUSH_BUTTON))
                     appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
                     tap(get(appearance_page,"Скло",Atspi.Role.PUSH_BUTTON))
                     glass = get(app,"Скло",Atspi.Role.FRAME)
@@ -141,10 +164,11 @@ def exercise(out):
                         assert targets[-1][0]+targets[-1][2]<=gpu[0], (targets,gpu)
                     receipt[label]={"size":[width,height],"screen":screen_box,"appearance":appearance_box,
                                     "title_ink_xyxy":title,"search_box":search_box,
+                                    "accessible_theme_selection_and_undo":True,"accessible_panel_volume":"Гучність",
                                     "effect_radio_controls":targets,"gpu":gpu,"initial_effect":initial,"saved":2}
                 wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",sway)
     (out/"result.json").write_text(json.dumps(receipt,indent=2)+"\n")
-    print("PASS Ukrainian Settings and Glass, pointer, radio states, persistence and both orientations")
+    print("PASS Ukrainian Panel, Settings and Glass, theme selection and undo, pointer, and both orientations")
 
 
 if __name__=="__main__":
