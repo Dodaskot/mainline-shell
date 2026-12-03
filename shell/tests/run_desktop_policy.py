@@ -53,30 +53,13 @@ def clipboard_test(binary, build, env):
 def main():
     if os.geteuid() == 0:
         raise SystemExit('Run the real desktop-service tests as an ordinary user')
-    protocols = Path(subprocess.check_output(['pkg-config', '--variable=pkgdatadir', 'wayland-protocols'], text=True).strip())
-    flags = shlex.split(subprocess.check_output(['pkg-config', '--cflags', '--libs', 'wayland-client', 'xkbcommon', 'pangocairo', 'atk-bridge-2.0', 'atk'], text=True))
     with tempfile.TemporaryDirectory(prefix='mainline-desktop-policy-') as name:
         build = Path(name)
-        definitions = (
-            ('presentation-time', protocols / 'stable/presentation-time/presentation-time.xml'),
-            ('xdg-shell', protocols / 'stable/xdg-shell/xdg-shell.xml'),
-            ('wlr-layer-shell', UI / 'wayland-protocols/wlr-layer-shell-unstable-v1.xml'),
-            ('wlr-foreign-toplevel', UI / 'wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml'),
-        )
-        sources = []
-        for stem, xml in definitions:
-            header = build / (stem + '-client-protocol.h')
-            source = build / (stem + '-protocol.c')
-            run(['wayland-scanner', 'client-header', xml, header])
-            run(['wayland-scanner', 'private-code', xml, source])
-            sources.append(source)
         binary = build / 'test-desktop-policy'
         # Assertions and behavior matter here; use O0 to avoid optimizing the
         # entire shared renderer for several minutes merely to test its policy.
-        run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', '-O0', '-Wall', '-Wextra', '-Werror',
-             '-Wno-format-truncation', '-DMAINLINE_SHELL', '-I' + str(build), '-I' + str(UI),
-             UI / 'test_desktop_policy.c', UI / 'json_min.c', *sources, '-o', binary,
-             '-lm', '-pthread', *flags])
+        run(['make', '-C', UI, f'MS_WL={build}',
+             'CFLAGS=-O0 -Wall -Wextra -Werror -Wno-format-truncation', binary])
         if '--glass' in sys.argv:
             helper = build / 'glass-gpu'
             run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', '-O2', '-DMAINLINE_SHELL',

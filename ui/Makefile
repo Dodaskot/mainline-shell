@@ -255,6 +255,7 @@ MS_WINDOW_LIGHT = ../compositor/mainline-window-light-v1.xml
 MS_PROTOCOLS = $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol.c $(MS_WL)/wlr-layer-shell-protocol.c $(MS_WL)/wlr-foreign-toplevel-protocol.c $(MS_WL)/mainline-window-light-v1.c
 MS_WL_CFLAGS = $(shell pkg-config --cflags wayland-client wayland-cursor xkbcommon pangocairo atk-bridge-2.0 atk)
 MS_WL_LIBS = $(shell pkg-config --libs wayland-client wayland-cursor xkbcommon pangocairo atk-bridge-2.0 atk)
+MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_files.h desktop_settings.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h desktop_downloads.h desktop_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h desktop_panel.h wayland_layout.h wayland_profile.h wayland_backend.h $(MS_WL)/protocols.stamp
 .PHONY: wayland wayland-clean
 wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes
 
@@ -290,7 +291,7 @@ $(MS_WL)/protocols.stamp: Makefile $(WAYLAND_PROTOCOLS)/stable/presentation-time
 	wayland-scanner private-code $(MS_WINDOW_LIGHT) $(MS_WL)/mainline-window-light-v1.c
 	touch $@
 
-mainline-shell: recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_files.h desktop_settings.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h desktop_downloads.h desktop_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h desktop_panel.h wayland_layout.h wayland_profile.h wayland_backend.h $(MS_WL)/protocols.stamp
+mainline-shell: $(MS_RENDERER_DEPS)
 	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -I$(MS_WL) $(MS_WL_CFLAGS) recovery_ui.c json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
 
 mainline-shell-glass-gpu: gpu/glass_gpu.c $(wildcard gpu/*.h)
@@ -305,6 +306,9 @@ wayland-clean:
 	rm -rf $(MS_WL)
 
 .PHONY: wayland-input-test
-wayland-input-test: recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_files.h desktop_settings.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h desktop_downloads.h desktop_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h desktop_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_input_test.c $(MS_WL)/protocols.stamp
+wayland-input-test: wayland_input_test.c $(MS_RENDERER_DEPS)
 	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -I$(MS_WL) $(MS_WL_CFLAGS) wayland_input_test.c json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $(MS_WL)/input-test $(LDLIBS) $(MS_WL_LIBS) -pthread
 	./$(MS_WL)/input-test
+
+$(MS_WL)/test-desktop-policy: test_desktop_policy.c $(MS_RENDERER_DEPS)
+	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -I$(MS_WL) $(MS_WL_CFLAGS) test_desktop_policy.c json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
