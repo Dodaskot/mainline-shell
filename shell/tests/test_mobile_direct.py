@@ -332,8 +332,19 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         return wait_for(lambda: named(parent, name, role), name, session)
 
     def tap(parent, name, role=None):
-        x, y, width, height = box(element(parent, name, role))
-        click(x + width // 2, y + height // 2)
+        def center():
+            node = named(parent, name, role)
+            if node is None:
+                return None
+            try:
+                x, y, width, height = box(node)
+            except GLib.Error:
+                return None
+            # A redraw can retire this AT-SPI object between lookup and GetExtents.
+            if width > 0 and height > 0:
+                return x + width // 2, y + height // 2
+
+        click(*wait_for(center, f"visible bounds for {name}", session))
 
     home = frame("Home")
     favorites = {name: box(element(home, name)) for name in ("Files", "Browser", "Terminal", "Player")}
