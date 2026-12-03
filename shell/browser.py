@@ -1,23 +1,113 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """WebKitGTK page engine for the Mainline Shell browser's frame/control socket."""
+from contextlib import contextmanager
 import mmap
 import os
 from pathlib import Path
+import select
 import socket
+import subprocess
 import sys
+import tempfile
+import time
 from urllib.parse import urlsplit
 
 from browser_downloads import Downloads
 from browser_policy import address, sandbox_permission_denied
+from common import ShellError, private_directory
 
-import cairo
-import gi
-gi.require_version('Gtk', '3.0')
-gi.require_version('Gdk', '3.0')
-gi.require_version('WebKit2', '4.1')
-from gi.repository import Gdk, GLib, Gtk, WebKit2 as Web
-from common import private_directory
+
+def stop_child(child):
+    if child.poll() is None:
+        child.terminate()
+    try:
+        child.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
+def serve_mapped_display():
+    # The supervisor owns the socket directory even if the Browser process
+    # exits without Python cleanup. Its private stdin closes with the Browser.
+    os.umask(0o077)
+    library = Path(__file__).resolve().parent
+    runtime = private_directory(Path(os.environ.get("XDG_RUNTIME_DIR", "")))
+    with tempfile.TemporaryDirectory(prefix="ml-web.", dir=runtime) as directory:
+        config = Path(directory) / "config"
+        config.mkdir()
+        env = {
+            "HOME": str(Path.home()),
+            "XDG_RUNTIME_DIR": directory,
+            "XDG_CONFIG_HOME": str(config),
+            # Keep the embedding window floating so GTK can match the C
+            # viewport. A mobile compositor would force its output size.
+            "MAINLINE_SHELL_XWAYLAND": "0",
+            "WLR_BACKENDS": "headless",
+            "WLR_RENDERER": "pixman",
+            "WLR_HEADLESS_OUTPUTS": "1",
+            "WLR_LIBINPUT_NO_DEVICES": "1",
+        }
+        server = subprocess.Popen([library / "mainline-compositor"], env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        try:
+            display = Path(directory) / "wayland-0"
+            deadline = time.monotonic() + 2
+            while not display.is_socket() and server.poll() is None:
+                if select.select([sys.stdin], [], [], .025)[0] or time.monotonic() >= deadline:
+                    break
+            if not display.is_socket() or server.poll() is not None:
+                return 1
+            print(display, flush=True)
+            while server.poll() is None and not select.select([sys.stdin], [], [], .25)[0]:
+                pass
+            return 0
+        finally:
+            stop_child(server)
+
+
+def mapped_mobile_session(mobile):
+    return (mobile and os.environ.get("MAINLINE_SHELL_DIRECT") == "1"
+            and os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") == "mobile"
+            and os.environ.get("MAINLINE_SHELL_NESTED") == "0"
+            and os.environ.get("MAINLINE_SHELL_ANDROID_PREVIEW") != "1")
+
+
+@contextmanager
+def mapped_display(enabled):
+    if enabled:
+        try:
+            supervisor = subprocess.Popen([sys.executable, "-B", __file__, "--serve-mapped-display"],
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        except OSError as error:
+            print(f"Mainline Browser: private display startup failed: {error}", file=sys.stderr)
+        else:
+            try:
+                if select.select([supervisor.stdout], [], [], 3)[0]:
+                    display = supervisor.stdout.readline().strip()
+                    if display and Path(display).is_socket():
+                        os.environ.pop("WAYLAND_SOCKET", None)
+                        os.environ.update(WAYLAND_DISPLAY=display, GDK_BACKEND="wayland")
+                        yield True
+                        return
+            finally:
+                supervisor.stdin.close()
+                supervisor.stdout.close()
+                try:
+                    supervisor.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    stop_child(supervisor)
+        print("Mainline Browser: using the offscreen backend", file=sys.stderr)
+    yield False
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--serve-mapped-display"]:
+    try:
+        sys.exit(serve_mapped_display())
+    except (OSError, ShellError) as error:
+        sys.exit(f"Mainline Browser: {error}")
+
 
 WIDTH, HEIGHT = 1080, 2058
 SCALE = 3
@@ -27,8 +117,9 @@ MAX_VIEWPORT_PIXELS = 3840 * 2160
 
 
 class Browser:
-    def __init__(self, mobile=False):
+    def __init__(self, mobile=False, mapped=False):
         self.mobile = mobile
+        self.mapped = mapped
         self.socket = socket.socket(fileno=0)
         self.frames = mmap.mmap(5, 0)
         self.slot_size = len(self.frames) // 2
@@ -60,14 +151,21 @@ class Browser:
         self.context.get_cookie_manager().set_persistent_storage(str(self.profile/'cookies.sqlite'), Web.CookiePersistentStorage.SQLITE)
         self.downloads = Downloads(self.send)
         self.context.connect('download-started', self.downloads.start)
-        self.window = Gtk.OffscreenWindow()
-        self.window.set_default_size(WIDTH, HEIGHT)
+        self.window = Gtk.Window() if self.mapped else Gtk.OffscreenWindow()
+        if self.mapped:
+            self.window.set_decorated(False)
+            self.window.set_default_size(360, 540)
+        else:
+            self.window.set_default_size(WIDTH, HEIGHT)
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         self.stack.connect('size-allocate', lambda *_: self.damage())
         self.window.add(self.stack)
-        self.window.connect('damage-event', lambda *_: self.damage() or False)
         self.window.show_all()
+        if self.mapped:
+            self.window.get_frame_clock().connect('after-paint', lambda *_: self.damage())
+        else:
+            self.window.connect('damage-event', lambda *_: self.damage() or False)
         GLib.io_add_watch(self.socket.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, self.read)
 
     def send(self, message):
@@ -98,6 +196,24 @@ class Browser:
         if not self.allocated(view, self.viewport):
             return False
         self.damaged = False
+        if self.mapped and self.fullscreen_view == view and self.viewport and view.get_mapped():
+            # A WebKit document snapshot can omit an accelerated fullscreen
+            # video. Paint this owned Gtk widget's composited backing store.
+            generation, width, height = self.viewport
+            slot, target = self.frame_slot(width, height)
+            try:
+                clear = cairo.Context(target)
+                clear.set_operator(cairo.OPERATOR_CLEAR)
+                clear.paint()
+                view.draw(cairo.Context(target))
+            except (cairo.Error, GLib.Error):
+                # The document snapshot remains usable on engines that cannot
+                # paint an accelerated backing store through GTK.
+                pass
+            else:
+                self.send_frame(slot, target, generation)
+                self.schedule()
+                return False
         self.snapshot_pending = True
         view.get_snapshot(Web.SnapshotRegion.VISIBLE, Web.SnapshotOptions.NONE, None, self.captured, self.viewport)
         return False
@@ -109,22 +225,28 @@ class Browser:
             if (view == self.current and self.visible and viewport == self.viewport and self.allocated(view, viewport)
                     and image.get_width() > 0 and image.get_height() > 0):
                 generation, width, height = viewport or (0, WIDTH, HEIGHT)
-                slot = next(iter(self.free))
-                offset = slot * self.slot_size
-                target = cairo.ImageSurface.create_for_data(memoryview(self.frames)[offset:offset + width * height * 4],
-                                                             cairo.FORMAT_ARGB32, width, height)
+                slot, target = self.frame_slot(width, height)
                 paint = cairo.Context(target)
                 paint.set_operator(cairo.OPERATOR_SOURCE)
                 paint.scale(width / image.get_width(), height / image.get_height())
                 paint.set_source_surface(image)
                 paint.paint()
-                target.flush()
-                self.free.remove(slot)
-                suffix = f':{generation}' if generation else ''
-                self.send(f'F{slot}:{width}x{height}{suffix}')
+                self.send_frame(slot, target, generation)
         except GLib.Error as error:
             self.send('S' + error.message)
         self.schedule()
+
+    def frame_slot(self, width, height):
+        slot = next(iter(self.free))
+        offset = slot * self.slot_size
+        data = memoryview(self.frames)[offset:offset + width * height * 4]
+        return slot, cairo.ImageSurface.create_for_data(data, cairo.FORMAT_ARGB32, width, height)
+
+    def send_frame(self, slot, target, generation):
+        target.flush()
+        self.free.remove(slot)
+        suffix = f':{generation}' if generation else ''
+        self.send(f'F{slot}:{target.get_width()}x{target.get_height()}{suffix}')
 
     def state(self, view, *_):
         if view == self.current:
@@ -135,7 +257,8 @@ class Browser:
             self.damage()
 
     def configure(self, view):
-        view.get_settings().set_hardware_acceleration_policy(Web.HardwareAccelerationPolicy.NEVER)
+        acceleration = Web.HardwareAccelerationPolicy.ALWAYS if self.mapped else Web.HardwareAccelerationPolicy.NEVER
+        view.get_settings().set_hardware_acceleration_policy(acceleration)
         self.set_zoom(view)
         view.connect('notify::title', self.state)
         view.connect('load-changed', self.state)
@@ -153,6 +276,11 @@ class Browser:
         if view == self.current and self.visible:
             self.fullscreen_view = view
             self.send('VN')
+            if self.mapped:
+                # The first capture can be scheduled even for an idle page.
+                # A subsequent size allocation requests the new viewport frame.
+                view.queue_draw()
+                self.damage()
         else:
             self.exit_fullscreen(view)
         return True
@@ -161,6 +289,9 @@ class Browser:
         if view == self.fullscreen_view:
             self.fullscreen_view = None
             self.send('V0')
+            if self.mapped:
+                view.queue_draw()
+                self.damage()
         return True
 
     @staticmethod
@@ -251,11 +382,14 @@ class Browser:
                 self.set_zoom(view)
         self.touch = None
         self.mouse_pressed = False
-        # Gtk.OffscreenWindow allocates its child's requisition. A normal
-        # Gtk.Window.resize() request is ignored by this window type.
-        self.window.set_default_size(width, height)
-        self.stack.set_size_request(width, height)
-        self.window.queue_resize()
+        if self.mapped:
+            self.window.resize(width, height)
+        else:
+            # Offscreen windows allocate their child's requisition and ignore
+            # normal Gtk.Window.resize() requests.
+            self.window.set_default_size(width, height)
+            self.stack.set_size_request(width, height)
+            self.window.queue_resize()
         self.damage()
 
     def apply_focus(self):
@@ -424,8 +558,20 @@ if __name__ == '__main__':
     if sandbox_permission_denied():
         # The renderer uses this exit status even when WebKit cannot start a child.
         sys.exit(78)
-    browser = Browser(mobile="--mobile" in sys.argv[1:])
-    try:
-        Gtk.main()
-    finally:
-        browser.downloads.close()
+    mobile = "--mobile" in sys.argv[1:]
+    with mapped_display(mapped_mobile_session(mobile)) as mapped:
+        # Importing Gtk initializes its display. Choose the transport first.
+        import cairo
+        import gi
+
+        gi.require_version('Gtk', '3.0')
+        gi.require_version('Gdk', '3.0')
+        gi.require_version('WebKit2', '4.1')
+        from gi.repository import Gdk, GLib, Gtk, WebKit2 as Web
+
+        browser = Browser(mobile=mobile, mapped=mapped)
+        try:
+            Gtk.main()
+        finally:
+            browser.downloads.close()
+            browser.window.destroy()

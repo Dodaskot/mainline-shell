@@ -3,10 +3,12 @@
 """Exercise a real WebKit page in the private native mobile compositor."""
 import argparse
 from contextlib import ExitStack
+from ctypes import CDLL
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import select
 import subprocess
 import tempfile
@@ -35,6 +37,52 @@ PAGES = {
 }
 PAYLOAD = 'Документ WebKit\n'.encode()
 
+VIDEO_PAGE = """<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixture video</title>
+<style>
+body { margin: 0; background: #1266a4 }
+a, button { box-sizing: border-box; display: block; width: 60%; height: 48px; color: #161616; background: #fff }
+#player:fullscreen { display: grid; place-items: center; background: black }
+#player:fullscreen video { width: 100%; height: 100%; object-fit: contain }
+</style>
+<a href="/article">Continue</a>
+<button id="play">Play clip</button>
+<button id="container">Fullscreen container</button>
+<button id="element">Fullscreen element</button>
+<div id="player"><video id="clip" muted playsinline preload="auto" width="160" height="90" src="/fixture.mp4"></video></div>
+<script>
+const video = document.querySelector('#clip');
+let error = '';
+function report() {
+    fetch('/metrics?' + new URLSearchParams({
+        page: location.pathname, width: innerWidth, height: innerHeight,
+        fullscreen: !!document.fullscreenElement, target: document.fullscreenElement?.localName || '',
+        time: video.currentTime, vw: video.videoWidth, vh: video.videoHeight,
+        ready: video.readyState, paused: video.paused, error
+    }));
+}
+function failed(reason) { error = reason.name; report(); }
+document.querySelector('#play').onclick = () => video.play().catch(failed);
+document.querySelector('#container').onclick = () => video.parentElement.requestFullscreen().catch(failed);
+document.querySelector('#element').onclick = () => video.requestFullscreen().catch(failed);
+for (const event of ['fullscreenchange', 'resize', 'pageshow'])
+    addEventListener(event, report);
+video.addEventListener('timeupdate', report);
+setInterval(report, 180);
+report();
+</script>"""
+
+
+def video_fixture(path):
+    subprocess.run([
+        'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=320x180:r=18:d=4',
+        '-f', 'lavfi', '-i', 'color=blue:s=320x180:r=18:d=16',
+        '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'libx264', '-threads', '1',
+        '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path,
+    ], check=True, timeout=20)
+    return path.read_bytes()
+
 
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -44,6 +92,16 @@ class Site(BaseHTTPRequestHandler):
             self.server.views.append(parse_qs(url.query))
             self.send_response(204)
             self.end_headers()
+            return
+        if url.path == '/fixture.mp4' and self.server.video:
+            self.send_clip()
+            return
+        if url.path == '/' and self.server.video:
+            self.send_response(200)
+            self.send_header('Content-type', 'text/html; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(VIDEO_PAGE.encode())
             return
         if url.path == '/file':
             self.send_response(200)
@@ -78,12 +136,39 @@ class Site(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(html.encode())
 
+    def send_clip(self):
+        clip = self.server.video
+        requested_range = self.headers.get('Range')
+        start, end = 0, len(clip) - 1
+        if requested_range:
+            match = re.fullmatch(r'bytes=(\d+)-(\d*)', requested_range)
+            if not match:
+                self.send_error(416)
+                return
+            start = int(match[1])
+            end = min(end, int(match[2])) if match[2] else end
+            if end < start:
+                self.send_error(416)
+                return
+        self.send_response(206 if requested_range else 200)
+        self.send_header('Content-Type', 'video/mp4')
+        self.send_header('Content-Length', str(end - start + 1))
+        self.send_header('Accept-Ranges', 'bytes')
+        if requested_range:
+            self.send_header('Content-Range', f'bytes {start}-{end}/{len(clip)}')
+        self.end_headers()
+        try:
+            self.wfile.write(clip[start:end + 1])
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
-def run_browser(stage, result, cpu, allow_sandbox_fallback=False):
+
+def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False):
     with tempfile.TemporaryDirectory(prefix='ml-browser.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), Site))
         server.requests, server.views = [], []
+        server.video = video_fixture(work / 'fixture.mp4') if video else None
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         stack.callback(server.shutdown)
@@ -104,10 +189,25 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False):
         settings = Path(env['XDG_CONFIG_HOME']) / 'mainline-shell'
         settings.mkdir(mode=0o700)
         (settings / 'settings.json').write_text(json.dumps({'theme': 'daylight', 'effects': 2, 'language': 0}))
-        session = stack.enter_context(process([stage / 'bin/mainline-shell-mobile', '--headless-test'], env,
-                                              result / 'session.log'))
+        lib = stage / 'lib/mainline-shell'
+        if video:
+            # Exercise the direct Browser profile on an isolated outer
+            # compositor with its own session bus and no host system bus.
+            env.update(MAINLINE_SHELL_SESSION_PROFILE='mobile', MAINLINE_SHELL_NESTED='0')
+            bus_log = result / 'session-bus.log'
+            bus = stack.enter_context(process(['dbus-daemon', '--session', '--nofork', '--print-address=1',
+                                               f'--address=unix:path={work}/session.bus'], env, bus_log))
+            env['DBUS_SESSION_BUS_ADDRESS'] = wait_for(
+                lambda: next((line for line in bus_log.read_text().splitlines() if line.startswith('unix:')), None),
+                'private D-Bus address', bus)
+            command = [lib / 'mainline-compositor', '--headless-test', '--', lib / 'mobile-session-start']
+            socket_pattern = 'wayland-*'
+        else:
+            command = [stage / 'bin/mainline-shell-mobile', '--headless-test']
+            socket_pattern = 'ml-mobile.*/wayland-*'
+        session = stack.enter_context(process(command, env, result / 'session.log'))
         runtime = Path(env['XDG_RUNTIME_DIR'])
-        display = wait_for(lambda: next((path for path in runtime.glob('ml-mobile.*/wayland-*') if path.is_socket()), None),
+        display = wait_for(lambda: next((path for path in runtime.glob(socket_pattern) if path.is_socket()), None),
                            'private mobile Wayland display', session)
         env.update(XDG_RUNTIME_DIR=str(display.parent), WAYLAND_DISPLAY=display.name)
         state_dir = display.parent / 'mainline-shell'
@@ -293,6 +393,92 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False):
         portrait = wait_for(lambda: probe('/', 358), 'real portrait CSS viewport', session)
         wait_for(lambda: web_frame('05b-page-portrait', (18, 102, 164), settled=True),
                  'painted full portrait viewport', session)
+        if video:
+            private_display = wait_for(
+                lambda: next((path for path in runtime.glob('ml-web.*/wayland-0') if path.is_socket()), None),
+                'mapped Browser on its private display', session)
+            assert all(path.stat().st_mode & 0o777 == 0o700 for path in (private_display, private_display.parent))
+            assert not state()['windows'], 'The Browser created a window on the outer display'
+
+            def video_state(since, dimensions, target, min_time=0):
+                return next((row for row in reversed(server.views[since:])
+                             if row.get('target', ['']) == [target] and int(row.get('ready', ['0'])[0]) >= 2
+                             and row.get('vw') == ['320'] and row.get('vh') == ['180']
+                             and row.get('paused') == ['false'] and not row.get('error')
+                             and (int(row['width'][0]), int(row['height'][0])) == dimensions
+                             and float(row['time'][0]) >= min_time), None)
+
+            def pixel(label, x, y):
+                with Image.open(frame(label)) as capture:
+                    return capture.convert('RGB').getpixel((x, y))
+
+            def colour(label, x, y, channel):
+                rgb = pixel(label, x, y)
+                if rgb[channel] > 225 and all(rgb[index] < 30 for index in range(3) if index != channel):
+                    return rgb
+
+            library = CDLL('libwebkit2gtk-4.1.so.0')
+            version = tuple(getattr(library, f'webkit_get_{part}_version')() for part in ('major', 'minor', 'micro'))
+            results = {'webkit_version': version}
+            try:
+                for target, button_y in (('div', 220), ('video', 268)):
+                    since = len(server.views)
+                    click(72, 172)
+                    inline = wait_for(lambda: video_state(since, (358, 510), '', .2), 'playing inline video', session)
+                    assert '/fixture.mp4' in server.requests
+                    wait_for(lambda: colour(f'{target}-inline', 168, 658, 0), 'red inline video pixels', session)
+                    started = time.monotonic()
+                    click(72, button_y)
+                    fullscreen = wait_for(lambda: video_state(since, (390, 630), target), 'fullscreen DOM target', session)
+                    observed = float(fullscreen['time'][0])
+                    try:
+                        portrait = wait_for(lambda: video_state(since, (390, 630), target, observed+.2)
+                                            and colour(f'{target}-portrait', 390, 630, 0),
+                                            'decoded red fullscreen video', session, 2.5)
+                    except RuntimeError:
+                        latest = video_state(since, (390, 630), target)
+                        if (target != 'video' or version != (2, 54, 3) or latest is None
+                                or float(latest['time'][0]) - observed > .15):
+                            frame(f'{target}-unexpected-black')
+                            raise
+                        results[target] = {'status': 'upstream-muted-fullscreen-suspension', 'before': fullscreen,
+                                           'after': latest, 'latency_s': time.monotonic()-started}
+                        frame(f'{target}-upstream-suspension')
+                        resume_at = len(server.views)
+                        press(1)
+                        wait_for(lambda: video_state(resume_at, (358, 510), '', observed+.15),
+                                 'inline playback resumes after Escape', session)
+                        find('Browser menu')
+                        continue
+                    latency = time.monotonic() - started
+                    rotate('90')
+                    landscape = wait_for(lambda: video_state(since, (630, 390), target, 4.5),
+                                         'rotated video progresses beyond four seconds', session, 10)
+                    blue = wait_for(lambda: colour(f'{target}-landscape', 630, 390, 2),
+                                    'decoded blue fullscreen video', session, 2.5)
+                    press(1)
+                    restored = wait_for(lambda: video_state(since, (598, 270), '', float(landscape['time'][0])+.2),
+                                        'video progresses after fullscreen restoration', session)
+                    find('Browser menu')
+                    frame(f'{target}-restored')
+                    results[target] = {'status': 'composed-video', 'inline': inline, 'portrait': portrait,
+                                       'first_fullscreen_pixel_s': latency, 'landscape': landscape,
+                                       'landscape_rgb': blue, 'restored': restored}
+                    if target == 'div':
+                        rotate('0')
+                        initial = len(server.requests)
+                        click_control('Browser menu', height=48)
+                        click_control('Reload', height=48)
+                        wait_for(lambda: '/' in server.requests[initial:], 'fresh video before bare fullscreen', session)
+                        wait_for(lambda: web_frame('video-reloaded', (18, 102, 164), settled=True),
+                                 'painted reloaded video document', session)
+            finally:
+                results['requests'] = server.requests
+                results['observations'] = server.views
+                (result / 'video-receipt.json').write_text(json.dumps(results, indent=2))
+            print(json.dumps({key: results[key]['status'] for key in ('div', 'video')}))
+            return
+
         def fullscreen_change(since, enabled, size):
             return next((row for row in server.views[since:] if row.get('page') == ['/']
                          and row['fullscreen'] == [str(enabled).lower()]
@@ -486,11 +672,16 @@ def main():
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--cpu', action='store_true')
+    parser.add_argument('--video', action='store_true',
+                        help='Verify decoded mobile video through the direct Wayland browser profile')
     parser.add_argument('--allow-sandbox-fallback', action='store_true',
                         help='Record the explicit fallback on a runner that denies browser sandbox setup')
     options = parser.parse_args()
     options.artifacts.mkdir(parents=True, exist_ok=True)
-    run_browser(options.stage.resolve(), options.artifacts.resolve(), options.cpu, options.allow_sandbox_fallback)
+    if options.video and options.allow_sandbox_fallback:
+        parser.error('--video requires an operational WebKit sandbox')
+    run_browser(options.stage.resolve(), options.artifacts.resolve(), options.cpu,
+                options.allow_sandbox_fallback, options.video)
 
 
 if __name__ == '__main__':

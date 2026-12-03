@@ -36,6 +36,10 @@ tracks the available desktop evidence. [Component register](../docs/mainline-she
 - In the embedded browser, Alt+Left and Alt+Right follow the current tab’s
   history. Ctrl+R or F5 reloads the page. Ctrl+T opens a tab ready for an
   address, and Ctrl+W closes the current tab.
+- The direct mobile session renders video in a private Wayland display owned
+  by Browser and composites it into the existing page. Fullscreen on a video
+  element was verified with WebKitGTK 2.54.4. On 2.54.3, a muted video can stop
+  advancing when its element enters fullscreen. [WebKit fix](https://github.com/WebKit/WebKit/commit/24a79ce2b750624bc47ba57c29cd7baf75b0ff13)
 - The existing terminal UI and supervisor, now with `--mode desktop`: current
   user shell, private IPC, bounded output ring, PTY resize and descendant
   cleanup, without a recovery storage lease.
