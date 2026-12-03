@@ -3,6 +3,7 @@
 """Run a headless test and its D-Bus-activated services in a disposable runtime."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,13 @@ def private_bus(command, **overrides):
         for key in ("DBUS_SESSION_BUS_ADDRESS", "AT_SPI_BUS_ADDRESS", "DISPLAY",
                     "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK", "I3SOCK", "NO_AT_BRIDGE"):
             env.pop(key, None)
+        # $XDG_RUNTIME_DIR/dbus-1/services precedes the system service files.
+        # Serve org.a11y.Bus with dbus-daemon independently of the caller's cgroup.
+        services = base / "dbus-1/services"
+        services.mkdir(parents=True)
+        launcher = shlex.join([sys.executable, "-I", "-B", str(Path(__file__).with_name("a11y_bus.py"))])
+        (services / "org.a11y.Bus.service").write_text(
+            f"[D-BUS Service]\nName=org.a11y.Bus\nExec={launcher}\n")
         return subprocess.call(["dbus-run-session", "--", *command], env=env)
     finally:
         # The document portal may still be unmounting its FUSE filesystem as
