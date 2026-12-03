@@ -530,6 +530,23 @@ static bool handle_keybinding(struct mainline_server *server, xkb_keysym_t sym, 
 	return true;
 }
 
+static bool keyboard_switch_vt(const struct mainline_keyboard *keyboard,
+		uint32_t key, uint32_t modifiers) {
+	const struct mainline_server *server = keyboard->server;
+	if (server->mobile || server->testing || !server->session || !server->session->active ||
+			!wlr_input_device_is_libinput(&keyboard->wlr_keyboard->base) ||
+			modifiers != (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) {
+		return false;
+	}
+	if (key >= KEY_F1 && key <= KEY_F10) {
+		return wlr_session_change_vt(server->session, key - KEY_F1 + 1);
+	}
+	if (key >= KEY_F11 && key <= KEY_F12) {
+		return wlr_session_change_vt(server->session, key - KEY_F11 + 11);
+	}
+	return false;
+}
+
 static void keyboard_handle_key(
 		struct wl_listener *listener, void *data) {
 
@@ -565,7 +582,10 @@ static void keyboard_handle_key(
 		keyboard->reserved[event->keycode] = false;
 	} else if (!handled && !server->locked && !keyboard_inhibited(server) &&
 			strcmp(server->binding_mode, "default") == 0 && keyboard->wlr_keyboard->keymap) {
-		if (event->keycode == KEY_SPACE && (modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2)) == WLR_MODIFIER_ALT) {
+		uint32_t shortcut_modifiers = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
+		if (keyboard_switch_vt(keyboard, event->keycode, shortcut_modifiers)) {
+			handled = true;
+		} else if (event->keycode == KEY_SPACE && shortcut_modifiers == WLR_MODIFIER_ALT) {
 			handled = shortcut_window_menu(server->focused);
 		} else if (modifiers & WLR_MODIFIER_LOGO) {
 			const xkb_keysym_t *syms;
