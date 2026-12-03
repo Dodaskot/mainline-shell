@@ -158,6 +158,9 @@ def exercise(stage, artifacts, gpu, ukrainian):
                 if not all(nodes):
                     return None
                 first, close, second, _ = measures = [box(node) for node in nodes]
+                # AT-SPI clears controls from the previous layout while a rotation is committed.
+                if any(width <= 0 or height <= 0 for _, _, width, height in measures):
+                    return None
                 nav = named(frame, windows_label)
                 if nav is None or box(nav)[1] < size[1] - 95 or box(nav)[1] >= size[1]:
                     return None
