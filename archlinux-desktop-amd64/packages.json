@@ -1,15 +1,15 @@
 {
   "schema": "mainline-shell.packages.v1",
   "target": "archlinux-desktop-amd64",
-  "version": "0.1.8-64",
+  "version": "0.1.8-65",
   "architecture": "x86_64",
   "signing_fingerprint": "AF8FA89C6EF24A2CC551E6BEB527FBF797719246",
   "packages": [
     {
-      "file": "mainline-shell-desktop-0.1.8-64-x86_64.pkg.tar.zst",
-      "sha256": "d2ad909b27400a6711be745ac3c64f5df483306f4190c59b72f7bad30695533e",
+      "file": "mainline-shell-desktop-0.1.8-65-x86_64.pkg.tar.zst",
+      "sha256": "db514f850eae99a485cd4595396639905fe568490c5300d04eede8ccdcb05e4a",
       "name": "mainline-shell-desktop",
-      "bytes": 6251511
+      "bytes": 6251892
     }
   ]
 }
