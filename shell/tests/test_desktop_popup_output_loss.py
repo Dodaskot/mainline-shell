@@ -238,7 +238,8 @@ def run_test(stage, directory):
         wait_for(lambda: contains_key(chrome_log, chrome_offset, match),
                  "Quick on surviving output still owns keyboard", shell)
         assert all(not contains_key(path, trace_offsets[app], match) for app, path in traces.items())
-        assert find("Lock screen", Atspi.Role.PUSH_BUTTON)
+        wait_for(lambda: find("Lock screen", Atspi.Role.PUSH_BUTTON),
+                 "Quick remains accessible after the unrelated output is removed", shell)
         cutouts("3-unrelated-output-removed", (CENTER, RIGHT))
         key(1)
         wait_for(lambda: not find("Lock screen", Atspi.Role.PUSH_BUTTON), "Escape dismisses surviving Quick", shell)
