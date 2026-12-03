@@ -155,8 +155,8 @@ static const char *accessible_identity(const App *a, int id, char *key, size_t s
              id == D_FILE_MOVE || id == D_FILE_PROPERTIES))
             return desktop_files.entry.token;
     }
-    if ((id >= D_ACTIVATE && id < D_ACTIVATE + WINDOW_VISIBLE) ||
-        (id >= D_CLOSE && id < D_CLOSE + WINDOW_VISIBLE)) {
+    if ((id >= D_ACTIVATE && id < D_ACTIVATE + WINDOW_ACTION_CAPACITY) ||
+        (id >= D_CLOSE && id < D_CLOSE + WINDOW_ACTION_CAPACITY)) {
         g_snprintf(key, size, "%u", desktop_state.task_ids[id >= D_CLOSE ? id - D_CLOSE : id - D_ACTIVATE]);
         return key;
     }
@@ -650,7 +650,8 @@ static void accessible_sync(App *a)
     const char *mkdir_error = !protected && !a->qs.visible ? desktop_file_mkdir_error(a) : NULL;
     const char *page = protected ? "Protected input" : a->qs.visible ? desktop_tab_label(TAB_TOOLS) :
         prompt ? prompt : desktop_file_fixed_dialog(a)&&desktop_file_rename_review(a) ? "Rename" :
-        a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ? "Running applications" :
+        a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ?
+                            (desktop_mobile_session ? "Windows" : "Running applications") :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
         a->screen == DISPLAY_SETTINGS ? "Display settings" : a->screen == SYSTEM ? "System information" : a->screen == POWER_CONFIRM ? "Power action" :
         a->screen == POWER || a->screen == POWER_MENU ? "Power" :
@@ -676,6 +677,11 @@ static void accessible_sync(App *a)
                  tr(desktop_power_warning));
         if (g_strcmp0(atk_object_get_description(accessible_page), details))
             atk_object_set_description(accessible_page, details);
+    } else if (!protected && desktop_windows_visible(a) && mobile_home_fixed(a)) {
+        char details[192];
+        mobile_overview_summary(details,sizeof(details));
+        if(g_strcmp0(atk_object_get_description(accessible_page),details))
+            atk_object_set_description(accessible_page,details);
     } else if (!protected && a->screen==RESULT&&mobile_text_dialog_fixed(a)) {
         char details[sizeof(a->message)+sizeof(a->status)+8];
         snprintf(details,sizeof(details),"%s · %s",a->status,a->message);

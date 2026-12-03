@@ -9261,3 +9261,9 @@ msgstr "Mantén pulsado para guardar"
 
 msgid "Media playback"
 msgstr "Reproducción multimedia"
+
+msgid "Focus"
+msgstr "Activar"
+
+msgid "Windows"
+msgstr "Ventanas"

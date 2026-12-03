@@ -20,7 +20,6 @@
 #include "wlr-layer-shell-client-protocol.h"
 #include "wlr-foreign-toplevel-client-protocol.h"
 
-#define MS_WL_WINDOWS 64
 #define MS_WL_BUFFERS 3
 #define MS_WL_OUTPUTS 8
 typedef struct {
@@ -108,7 +107,7 @@ typedef struct {
     struct xkb_compose_table *compose_table;
     struct xkb_compose_state *compose;
     ShellWlBuffer buffers[MS_WL_BUFFERS];
-    ShellWlWindow windows[MS_WL_WINDOWS];
+    ShellWlWindow windows[WINDOW_ACTION_CAPACITY];
     ShellWlOutput outputs[MS_WL_OUTPUTS];int scale;
     unsigned compositor_version,layer_version;
     uint32_t compositor_name,shm_name,wm_name,seat_name,next_window_id,mobile_output;
@@ -314,7 +313,7 @@ static bool shell_wl_is_ours(const ShellWlWindow *w){
     return !strcmp(w->app_id,"org.dodaskot.MainlineShell");
 }
 static bool shell_wl_visible_apps(void){
-    for(int n=0;n<MS_WL_WINDOWS;n++){
+    for(int n=0;n<WINDOW_ACTION_CAPACITY;n++){
         const ShellWlWindow*w=&shell_wl.windows[n];
         if(w->handle&&!w->minimized&&!shell_wl_is_ours(w))return true;
     }
@@ -322,14 +321,14 @@ static bool shell_wl_visible_apps(void){
 }
 static ShellWlWindow *shell_wl_window(int index){
     if(index<0)return NULL;
-    for(int n=0;n<MS_WL_WINDOWS;n++){
+    for(int n=0;n<WINDOW_ACTION_CAPACITY;n++){
         ShellWlWindow*w=&shell_wl.windows[n];
         if(w->handle&&!shell_wl_is_ours(w)){if(index==0)return w;index--;}
     }
     return NULL;
 }
 static int wayland_window_count(void){
-    int count=0;for(int n=0;n<MS_WL_WINDOWS;n++)if(shell_wl.windows[n].handle&&!shell_wl_is_ours(&shell_wl.windows[n]))count++;
+    int count=0;for(int n=0;n<WINDOW_ACTION_CAPACITY;n++)if(shell_wl.windows[n].handle&&!shell_wl_is_ours(&shell_wl.windows[n]))count++;
     return count;
 }
 static bool shell_wl_more_recent(const ShellWlWindow *window, const ShellWlWindow *other) {
@@ -346,7 +345,7 @@ static int wayland_recent_windows(int indices[], int limit) {
     while (count < limit) {
         const ShellWlWindow *best = NULL;
         int index = 0, selected = 0;
-        for (int n = 0; n < MS_WL_WINDOWS; ++n) {
+        for (int n = 0; n < WINDOW_ACTION_CAPACITY; ++n) {
             const ShellWlWindow *window = &shell_wl.windows[n];
             if (!window->handle || shell_wl_is_ours(window)) continue;
             if ((!previous || shell_wl_more_recent(previous, window)) &&
@@ -444,7 +443,11 @@ static bool wayland_window_close(int index){
 static void shell_wl_windows_changed(bool layout){
     if(!shell_wl.app)return;
     shell_wl.app->dirty=true;
-    if(layout){cancel_pointer(shell_wl.app);shell_wl.app->button_count=0;}
+    if(layout){
+        cancel_pointer(shell_wl.app);
+        shell_wl.app->button_count=0;
+        if(shell_wl.mobile&&desktop_windows_visible(shell_wl.app))shell_wl.app->focus=-1;
+    }
 }
 static void shell_wl_window_title_event(void*data,struct zwlr_foreign_toplevel_handle_v1*handle,const char*title){
     (void)handle;ShellWlWindow*w=data;copy(w->title,sizeof(w->title),title);shell_wl_windows_changed(false);
@@ -492,7 +495,7 @@ static const struct zwlr_foreign_toplevel_handle_v1_listener shell_wl_window_lis
 };
 static void shell_wl_toplevel(void*data,struct zwlr_foreign_toplevel_manager_v1*manager,struct zwlr_foreign_toplevel_handle_v1*handle){
     (void)data;(void)manager;
-    for(int n=0;n<MS_WL_WINDOWS;n++)if(!shell_wl.windows[n].handle){
+    for(int n=0;n<WINDOW_ACTION_CAPACITY;n++)if(!shell_wl.windows[n].handle){
         ShellWlWindow*w=&shell_wl.windows[n];w->handle=handle;w->id=++shell_wl.next_window_id;if(!w->id)w->id=++shell_wl.next_window_id;zwlr_foreign_toplevel_handle_v1_add_listener(handle,&shell_wl_window_listener,w);
         shell_wl_windows_changed(true);return;
     }
@@ -708,11 +711,22 @@ static bool shell_wl_size(int width,int height){
     bool resized=width!=w->width||height!=w->height;
     bool was_rename_review=desktop_file_rename_review(a);
     int previous_volume_columns=mobile_file_volumes_columns();
+    bool overview=resized&&desktop_windows_visible(a)&&mobile_home_fixed(a);
+    MobileOverviewGrid previous_overview={0};
+    if(overview)previous_overview=mobile_overview_grid();
     if(resized){w->layout.count=0;cancel_pointer(a);a->dirty=true;}
     w->width=width;w->height=height;
     desktop_files_wide=desktop_files_window()&&width>=(desktop_files_own_frame?640:800);
     desktop_files_preview_room=desktop_files_wide&&width>=940;
     desktop_file_output_width=width;desktop_file_output_height=height;
+    if(overview&&mobile_home_fixed(a)){
+        MobileOverviewGrid current=mobile_overview_grid();
+        if(current.columns!=previous_overview.columns||current.step!=previous_overview.step){
+            int64_t first=a->home_scroll/previous_overview.step*previous_overview.columns;
+            a->home_scroll=first/current.columns*current.step;
+        }
+        a->focus=-1;
+    }
     if(was_rename_review!=desktop_file_rename_review(a))a->fs_confirm_page=0;
     if(resized&&NH>NATIVE_HEIGHT&&a->screen==FILE_BROWSER&&desktop_file_workspace(a)){
         if(desktop_files.menu==FILE_MENU_NONE&&a->focus>=0&&a->focus<a->button_count){
@@ -754,6 +768,20 @@ static bool shell_wl_size(int width,int height){
 }
 static bool shell_wl_position(double x,double y,int*px,int*py){
     ShellWayland*w=&shell_wl;
+    App *a=w->app;
+    if(w->mobile&&desktop_windows_visible(a)&&mobile_home_fixed(a)&&a->nav_mode==NAV_GESTURES){
+        /* Reserve the physical edges independently of the centered card area.
+           Measure inward movement in logical pixels through the entire drag. */
+        const int edge=MOBILE_PAGE_MARGIN_LP;
+        Rect view=desktop_windows_viewport(a);
+        bool near_edge=x>=0&&x<w->width&&(x<edge||x>=w->width-edge);
+        if(a->gesture==GESTURE_BACK||(!a->pointer_down&&near_edge&&y>=170&&y<view.y+view.h)){
+            bool right=a->gesture==GESTURE_BACK?a->gesture_x0>CW/2:x>=w->width-edge;
+            *px=(int)(right?x-w->width+CW:x);
+            *py=(int)y;
+            return true;
+        }
+    }
     /* The gesture begins at the physical output edge, including letterbox margins.
        Keep its coordinates continuous while it crosses reflowed content. */
     if(!desktop_files_window()&&w->width>0&&w->height>0&&x>=0&&x<w->width&&
@@ -1310,7 +1338,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
                 if (key == KEY_HOME) offset = 0;
                 else if (key == KEY_END) offset = home_max_scroll(a);
                 else {
-                    int page = desktop_windows_viewport(a).h - WINDOW_ROW_STEP;
+                    int row=mobile_home_fixed(a)?mobile_overview_grid().step:WINDOW_ROW_STEP;
+                    int page = MAX(row,desktop_windows_viewport(a).h-row);
                     offset += key == KEY_PAGEUP ? -page : page;
                 }
                 home_scroll_to(a, offset);
@@ -2288,7 +2317,7 @@ static void shell_wl_close(void){
     if(w->motion_probe)wl_callback_destroy(w->motion_probe);
     desktop_window_light_close(&w->window_light);
     for(int n=0;n<MS_WL_BUFFERS;n++)shell_wl_buffer_free(&w->buffers[n]);
-    for(int n=0;n<MS_WL_WINDOWS;n++)if(w->windows[n].handle)zwlr_foreign_toplevel_handle_v1_destroy(w->windows[n].handle);
+    for(int n=0;n<WINDOW_ACTION_CAPACITY;n++)if(w->windows[n].handle)zwlr_foreign_toplevel_handle_v1_destroy(w->windows[n].handle);
     if(w->layer_surface)zwlr_layer_surface_v1_destroy(w->layer_surface);
     if(w->xdg_toplevel)xdg_toplevel_destroy(w->xdg_toplevel);
     if(w->xdg_surface)xdg_surface_destroy(w->xdg_surface);

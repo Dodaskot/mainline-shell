@@ -9372,3 +9372,9 @@ msgstr "Утримуйте, щоб зберегти"
 
 msgid "Media playback"
 msgstr "Відтворення медіа"
+
+msgid "Focus"
+msgstr "Активувати"
+
+msgid "Windows"
+msgstr "Вікна"

@@ -4,7 +4,7 @@
 
 enum {
     MOBILE_HOME_GESTURE = 20,
-    MOBILE_HOME_STATUS_HEIGHT = 42, MOBILE_APPS_TOP = 158,
+    MOBILE_HOME_STATUS_HEIGHT = 42, MOBILE_APPS_TOP = 158, MOBILE_OVERVIEW_TOP = 126,
     MOBILE_KEY_ROW = 36, MOBILE_KEY_GAP = 4,
     MOBILE_HOME_TITLE_FONT = 1, MOBILE_HOME_CLOCK_FONT = 2,
     MOBILE_TABLET_WIDTH = 720,
@@ -13,7 +13,7 @@ enum {
 typedef struct {int columns,width,height,left,step;} MobileHomeGrid;
 
 static bool mobile_home_fixed(const App *a){
-    return desktop_mobile_session&&desktop_mode&&a->screen==HOME&&desktop_state.view<=1&&
+    return desktop_mobile_session&&desktop_mode&&a->screen==HOME&&desktop_state.view<=2&&
         !desktop_window_page&&!a->locked&&!a->qs.visible&&!a->mu.output_sheet&&!a->bt.pairing_kind&&
         !task_shown(a)&&!w7_on()&&desktop_file_output_width>=320&&desktop_file_output_height>=320;
 }
@@ -45,7 +45,8 @@ static bool mobile_home_keyboard_side(const App *a){
 }
 
 static Rect mobile_home_viewport(const App *a){
-    int top=desktop_state.view==1?MOBILE_APPS_TOP:MOBILE_HOME_STATUS_HEIGHT;
+    int top=desktop_state.view==2?MOBILE_OVERVIEW_TOP:
+            desktop_state.view==1?MOBILE_APPS_TOP:MOBILE_HOME_STATUS_HEIGHT;
     bool side=mobile_home_keyboard_side(a),keyboard=desktop_state.view==1&&desktop_state.search_keyboard;
     int bottom=keyboard&&!side?mobile_home_keyboard_top(a):mobile_home_nav_top(a);
     int width=side?mobile_home_width()-322:mobile_home_width();
@@ -394,11 +395,14 @@ static void mobile_apps_draw(App *a){
     desktop_apps_restore_focus(a);
 }
 
+#include "mobile_overview.h"
+
 static void render_mobile_home(App *a){
     char clock[24],date[128];
     clock_text(a,clock,sizeof(clock),date,sizeof(date));
     mobile_home_status(a,clock);
     if(desktop_state.view==1)mobile_apps_draw(a);
+    else if(desktop_state.view==2)mobile_overview_draw(a);
     else mobile_home_draw(a,clock,date);
     mobile_home_nav(a);
 }

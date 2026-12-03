@@ -9261,3 +9261,9 @@ msgstr "Przytrzymaj, aby zapisać"
 
 msgid "Media playback"
 msgstr "Odtwarzanie multimediów"
+
+msgid "Focus"
+msgstr "Aktywuj"
+
+msgid "Windows"
+msgstr "Okna"

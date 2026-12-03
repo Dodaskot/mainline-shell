@@ -11,7 +11,7 @@ enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_PREVIOUS,D_NEXT,D_BROWSER,
 #include <glib.h>
 
 #define WINDOW_ROW_STEP 124
-#define WINDOW_VISIBLE (CH/WINDOW_ROW_STEP+2)
+#define WINDOW_ACTION_CAPACITY 64
 #define WINDOW_SCROLL_RAIL_X 694
 #define WINDOW_SCROLL_RAIL_WIDTH 14
 #define DESKTOP_ICON_PX 72
@@ -48,7 +48,7 @@ static struct {
     bool search_keyboard,catalog_pending,catalog_failed,edit_pins;
     unsigned pins[HOME_PIN_COUNT], selected_pin;
     uint64_t catalog_due;
-    uint32_t task_ids[WINDOW_VISIBLE];
+    uint32_t task_ids[WINDOW_ACTION_CAPACITY];
     pid_t pid;bool catalog_job,hide_after,locker,system_keyboard,config_failed;
     uint64_t checked_at,save_at,job_started;
     char config_path[PATH_LEN],result_path[PATH_LEN],os_name[192],last_config[1024];
@@ -283,6 +283,7 @@ static Rect desktop_apps_viewport(const App *a) {
 }
 
 static Rect desktop_windows_viewport(const App *a) {
+    if(mobile_home_fixed(a))return mobile_home_viewport(a);
     const int top = 260;
     return (Rect){28, top, 676, shell_bottom(a) - top - 12};
 }
@@ -1130,8 +1131,8 @@ static bool desktop_action(App*a,int id){
         }
         return true;
     }
-    if(id>=D_ACTIVATE&&id<D_ACTIVATE+WINDOW_VISIBLE){if(!wayland_window_activate_id(desktop_state.task_ids[id-D_ACTIVATE]))toast(a,"This window is no longer available");return true;}
-    if(id>=D_CLOSE&&id<D_CLOSE+WINDOW_VISIBLE){if(!wayland_window_close_id(desktop_state.task_ids[id-D_CLOSE]))toast(a,"This window is no longer available");a->dirty=true;return true;}
+    if(id>=D_ACTIVATE&&id<D_ACTIVATE+WINDOW_ACTION_CAPACITY){if(!wayland_window_activate_id(desktop_state.task_ids[id-D_ACTIVATE]))toast(a,"This window is no longer available");return true;}
+    if(id>=D_CLOSE&&id<D_CLOSE+WINDOW_ACTION_CAPACITY){if(!wayland_window_close_id(desktop_state.task_ids[id-D_CLOSE]))toast(a,"This window is no longer available");a->dirty=true;return true;}
     if(id==A_PLAYER||id==D_MEDIA){a->qs.visible=false;a->page_scroll=0;screen(a,PLAYER);return true;}
     if(id==A_PL_OUTPUT){(void)desktop_spawn(a,"role","sound",NULL,NULL);return true;}
     if((id>=A_PL_TAB && id<=A_PL_CLOSE_PIP)||(id>=A_PL_ITEM && id<A_PL_ITEM+MEDIA_QUEUE_MAX)||

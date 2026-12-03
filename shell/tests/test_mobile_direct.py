@@ -525,14 +525,14 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
             # Select Windows through the same bounded renderer signal as the
             # mobile edge, then select the real window from the native list.
             os.kill(renderer(), signal.SIGRTMIN + 1)
-            wait_for(lambda: screenshot("windows-resume", "Running applications"), "Windows list", session)
-            click(150, 125)
+            wait_for(lambda: screenshot("windows-resume", "Focus"), "Windows list", session)
+            click(210, 174)
             wait_for(lambda: screenshot("external-resumed", "External client running"),
                      "window activation", session)
             assert windows()[0]["id"] == window["id"] and windows()[0]["fullscreen"]
 
         pages = ((45, "home", "Favorites"), (135, "apps", "Applications"),
-                 (225, "windows", "Running applications"), (315, "panel", "Notifications"))
+                 (225, "windows", "Focus"), (315, "panel", "Notifications"))
         for x, name, text in pages:
             click(x, 610)
             wait_for(lambda: screenshot(f"external-{name}", text), f"{name} from fullscreen", session)

@@ -921,6 +921,7 @@ Flashing a partition
 Flashlight
 Flatpak
 Floating window
+Focus
 Folder
 folder
 Folder created
@@ -2988,6 +2989,7 @@ WILL BE ERASED
 Window Color
 Window color saved
 Window management is unavailable in this session
+Windows
 Windows: %d
 Wipe
 wipe

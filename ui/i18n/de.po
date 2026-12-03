@@ -9282,3 +9282,9 @@ msgstr "Zum Speichern halten"
 
 msgid "Media playback"
 msgstr "Medienwiedergabe"
+
+msgid "Focus"
+msgstr "Fokus"
+
+msgid "Windows"
+msgstr "Fenster"

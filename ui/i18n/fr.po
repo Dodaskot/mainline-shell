@@ -9261,3 +9261,9 @@ msgstr "Maintenir pour enregistrer"
 
 msgid "Media playback"
 msgstr "Lecture multimédia"
+
+msgid "Focus"
+msgstr "Activer"
+
+msgid "Windows"
+msgstr "Fenêtres"
