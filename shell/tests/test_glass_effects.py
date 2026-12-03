@@ -142,6 +142,8 @@ def exercise(out, stage):
                         ex, ey, _, eh = bounds(enter)
                         sx, sy, sw, sh = bounds(get(settings,"Пошук налаштувань",Atspi.Role.ENTRY))
                         assert eh == sh == 48 and (ex >= sx+sw or ey >= sy+sh)
+                        if width>height:
+                            assert ex >= sx+sw, (ex, sx, sw)
                         tap(get(settings,"b",Atspi.Role.PUSH_BUTTON))
                         get(settings,"Bluetooth",Atspi.Role.PUSH_BUTTON)
                         entry = get(settings,"Пошук налаштувань",Atspi.Role.ENTRY)

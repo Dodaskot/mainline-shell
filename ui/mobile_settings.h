@@ -23,28 +23,29 @@ static int mobile_settings_header_end(void){
     return MOBILE_HOME_STATUS_HEIGHT+MOBILE_SETTINGS_CAPTION_LP+MOBILE_GRID_GAP_LP;
 }
 
-static bool mobile_settings_side_keyboard(const App *a){
-    return desktop_settings.keyboard&&mobile_home_width()>=MOBILE_SETTINGS_COLUMNS_LP&&mobile_home_nav_top(a)<430;
+static bool mobile_settings_side_keyboard(void){
+    return desktop_settings.keyboard&&mobile_home_width()>=MOBILE_SETTINGS_COLUMNS_LP&&
+        desktop_file_output_width>desktop_file_output_height;
 }
 
-static bool mobile_settings_compact_keyboard(const App *a){
-    return desktop_settings.keyboard&&!mobile_settings_side_keyboard(a)&&mobile_home_height()<440;
+static bool mobile_settings_compact_keyboard(void){
+    return desktop_settings.keyboard&&!mobile_settings_side_keyboard()&&mobile_home_height()<440;
 }
 
 static int mobile_settings_nav_top(const App *a){
-    return mobile_settings_compact_keyboard(a)?mobile_home_height()-MOBILE_HOME_GESTURE:mobile_home_nav_top(a);
+    return mobile_settings_compact_keyboard()?mobile_home_height()-MOBILE_HOME_GESTURE:mobile_home_nav_top(a);
 }
 
 static int mobile_settings_key_height(const App *a){
     int rows=mobile_settings_nav_top(a)-mobile_settings_header_end()-MOBILE_CONTROL_LP;
-    if(!mobile_settings_side_keyboard(a))rows-=MOBILE_CONTROL_LP;
+    if(!mobile_settings_side_keyboard())rows-=MOBILE_CONTROL_LP;
     return CLAMP((rows-3*MOBILE_GRID_GAP_LP)/4-MOBILE_KEY_GAP,20,MOBILE_KEY_ROW);
 }
 
 static Rect mobile_settings_keybox(const App *a){
     const int pad=MOBILE_PAGE_MARGIN_LP;
     int height=4*(mobile_settings_key_height(a)+MOBILE_KEY_GAP)+MOBILE_CONTROL_LP+8;
-    int width=mobile_settings_side_keyboard(a)?MOBILE_SETTINGS_KEYBOARD_SIDE_LP:mobile_home_width()-2*pad;
+    int width=mobile_settings_side_keyboard()?MOBILE_SETTINGS_KEYBOARD_SIDE_LP:mobile_home_width()-2*pad;
     return (Rect){mobile_home_width()-width-pad,mobile_settings_nav_top(a)-height-6,width,height};
 }
 
@@ -54,7 +55,7 @@ static Rect mobile_settings_viewport(const App *a){
     int width=mobile_home_width()-2*pad,bottom=mobile_settings_nav_top(a)-gap;
     if(desktop_settings.keyboard){
         Rect panel=mobile_settings_keybox(a);
-        if(mobile_settings_side_keyboard(a))width=panel.x-gap-pad;
+        if(mobile_settings_side_keyboard())width=panel.x-gap-pad;
         else bottom=panel.y-gap;
     }
     return (Rect){pad,top,width,MAX(0,bottom-top)};
@@ -130,7 +131,7 @@ static void render_mobile_settings(App *a,const DesktopSetting *const *items,int
     a->clip_active=false;
     scroll_indicator(a,(Rect){view.x+view.w+5,view.y,3,view.h},a->tools_scroll,a->tools_content,ORANGE);
     if(desktop_settings.keyboard)mobile_draw_keyboard(a,mobile_settings_keybox(a),mobile_settings_key_height(a));
-    if(!mobile_settings_compact_keyboard(a))mobile_home_nav(a);
+    if(!mobile_settings_compact_keyboard())mobile_home_nav(a);
     else if(a->nav_mode==NAV_GESTURES)
         flat_fill(a,(Rect){(mobile_home_width()-126)/2,mobile_home_height()-9,126,4},2,MUTED);
 }
