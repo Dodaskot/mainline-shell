@@ -9240,3 +9240,24 @@ msgstr "Neu laden"
 
 msgid "Close tab"
 msgstr "Tab schließen"
+
+msgid "Lock session"
+msgstr "Sitzung sperren"
+
+msgid "Restart"
+msgstr "Neu starten"
+
+msgid "Suspend"
+msgstr "Energiesparmodus"
+
+msgid "Switch user"
+msgstr "Benutzer wechseln"
+
+msgid "Restart this computer?"
+msgstr "Diesen Computer neu starten?"
+
+msgid "Power off this computer?"
+msgstr "Diesen Computer ausschalten?"
+
+msgid "Some power actions require an active local session and system permission."
+msgstr "Einige Aktionen erfordern eine aktive lokale Sitzung und eine Systemberechtigung."

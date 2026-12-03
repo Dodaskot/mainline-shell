@@ -510,7 +510,7 @@ static void render_player_outputs(App*a){
 /* Under the shade and under a sheet of the page it gives way (2026-11-22, the owner: they always win). */
 static bool pip_shown(const App*a){
 #ifdef MAINLINE_SHELL
-    if(mobile_pip_suppressed(a))return false;
+    if(mobile_system_fixed(a)||mobile_pip_suppressed(a))return false;
 #endif
     return a->mu.video&&a->mu.pip&&!a->mu.full&&a->screen!=PLAYER&&!a->locked&&a->screen!=SPLASH&&a->screen!=LOCKSCREEN&&
            !(a->screen==WEB_BROWSER&&a->web_fullscreen)&&!a->qs.visible&&!page_sheet_open(a);

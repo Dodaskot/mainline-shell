@@ -9330,3 +9330,24 @@ msgstr "Перезавантажити"
 
 msgid "Close tab"
 msgstr "Закрити вкладку"
+
+msgid "Lock session"
+msgstr "Заблокувати сеанс"
+
+msgid "Restart"
+msgstr "Перезавантажити"
+
+msgid "Suspend"
+msgstr "Призупинити"
+
+msgid "Switch user"
+msgstr "Змінити користувача"
+
+msgid "Restart this computer?"
+msgstr "Перезавантажити цей пристрій?"
+
+msgid "Power off this computer?"
+msgstr "Вимкнути цей пристрій?"
+
+msgid "Some power actions require an active local session and system permission."
+msgstr "Деякі дії потребують активного локального сеансу й дозволу системи."

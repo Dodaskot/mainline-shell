@@ -143,6 +143,8 @@ jobs:
             --stage "$mobile_stage" --artifacts "$out/mobile-display"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_power_button.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-power-button"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_system.py" \
+            --stage "$mobile_stage" --artifacts "$out/mobile-system-power"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_drag_drop.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/drag-drop"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_client_window_close.py" \

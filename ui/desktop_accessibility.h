@@ -651,7 +651,7 @@ static void accessible_sync(App *a)
         atk_object_set_name(accessible_page, tr(page));
     }
     if (!protected && !a->qs.visible && a->screen == POWER_CONFIRM &&
-        (a->power_intent == D_LOGOUT||desktop_power_fixed(a))) {
+        (a->power_intent == D_LOGOUT||desktop_power_fixed(a)||mobile_system_fixed(a))) {
         char details[512];
         snprintf(details, sizeof(details), "%s\n%s", tr(desktop_power_question(a->power_intent)),
                  tr(desktop_power_warning));

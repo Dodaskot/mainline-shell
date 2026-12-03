@@ -9219,3 +9219,24 @@ msgstr "Odśwież"
 
 msgid "Close tab"
 msgstr "Zamknij kartę"
+
+msgid "Lock session"
+msgstr "Zablokuj sesję"
+
+msgid "Restart"
+msgstr "Uruchom ponownie"
+
+msgid "Suspend"
+msgstr "Wstrzymaj"
+
+msgid "Switch user"
+msgstr "Przełącz użytkownika"
+
+msgid "Restart this computer?"
+msgstr "Uruchomić ponownie ten komputer?"
+
+msgid "Power off this computer?"
+msgstr "Wyłączyć ten komputer?"
+
+msgid "Some power actions require an active local session and system permission."
+msgstr "Niektóre działania wymagają aktywnej sesji lokalnej i uprawnień systemowych."

@@ -1048,6 +1048,7 @@ static const struct wl_touch_listener shell_wl_touch_listener={
 };
 
 #include "desktop_system.h"
+#include "mobile_system.h"
 #include "desktop_accessibility.h"
 
 /* Wayland virtual keyboards can assign any XKB symbol to an arbitrary keycode.

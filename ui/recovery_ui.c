@@ -790,6 +790,9 @@ static int mobile_browser_status_height(const App *a);
 static Rect mobile_browser_scroll_view(const App *a);
 static void mobile_browser_request_viewport(App *a);
 static void render_mobile_browser(App *a);
+static bool mobile_system_fixed(const App *a);
+static Rect mobile_system_viewport(const App *a);
+static void render_mobile_system(App *a);
 static bool mobile_text_fixed(const App *a);
 static bool mobile_text_input(const App *a);
 static Rect mobile_text_box(const App *a);
@@ -1052,6 +1055,7 @@ static int page_height_base(const App*a){
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_system_fixed(a))return mobile_system_viewport(a).h;
     if(mobile_player_fixed(a))return mobile_player_viewport().h;
     if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a).h;
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
@@ -1068,6 +1072,7 @@ static int page_height(const App*a){
 }
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_system_fixed(a))return mobile_system_viewport(a);
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a);
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
@@ -1085,6 +1090,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_system_fixed(a)&&a->screen!=POWER_CONFIRM)return true;
     if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
     if(desktop_browser_start_scrolls(a)||mobile_browser_scrolls(a)||desktop_glass_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
 #endif
@@ -7712,7 +7718,8 @@ static void render(App*a){
     else if(wall)memcpy(a->pixels,wall,(size_t)NW*NH*sizeof(uint32_t));
     else canvas_rect(a->pixels,canvas_bounds(a),0,0,NW,NH,BG,255);
 #ifdef MAINLINE_SHELL
-    if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
+    if(mobile_system_fixed(a))render_mobile_system(a);
+    else if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
     else
 #endif
     if(w7_desktop_shown(a))w7_desktop(a);  /* Windows 7's desktop: no window shown */
@@ -7752,7 +7759,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_browser_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_browser_fixed(a)&&!mobile_system_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);

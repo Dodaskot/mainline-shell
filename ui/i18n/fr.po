@@ -9219,3 +9219,24 @@ msgstr "Recharger"
 
 msgid "Close tab"
 msgstr "Fermer l’onglet"
+
+msgid "Lock session"
+msgstr "Verrouiller la session"
+
+msgid "Restart"
+msgstr "Redémarrer"
+
+msgid "Suspend"
+msgstr "Mettre en veille"
+
+msgid "Switch user"
+msgstr "Changer d’utilisateur"
+
+msgid "Restart this computer?"
+msgstr "Redémarrer cet appareil ?"
+
+msgid "Power off this computer?"
+msgstr "Éteindre cet appareil ?"
+
+msgid "Some power actions require an active local session and system permission."
+msgstr "Certaines actions nécessitent une session locale active et une autorisation du système."
