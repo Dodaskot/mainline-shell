@@ -108,9 +108,13 @@ static void xwayland_associate(struct wl_listener *listener, void *data) {
 	struct mainline_xwayland_window *entry = wl_container_of(listener, entry, associate);
 	struct mainline_toplevel *window = &entry->window;
 	window->surface = window->x11->surface;
+	/* The exiting client's buffers are available until the scene unmaps. */
+	window->unmap.notify = xwayland_unmapped;
+	wl_signal_add(&window->surface->events.unmap, &window->unmap);
 	window->scene_tree = wlr_scene_tree_create(window->x11->override_redirect
 		? window->server->xwayland_popups : window->server->app_tree);
 	if (!window->scene_tree || !wlr_scene_subsurface_tree_create(window->scene_tree, window->surface)) {
+		wl_list_remove(&window->unmap.link);
 		if (window->scene_tree) {
 			wlr_scene_node_destroy(&window->scene_tree->node);
 			window->scene_tree = NULL;
@@ -121,8 +125,6 @@ static void xwayland_associate(struct wl_listener *listener, void *data) {
 	wl_signal_add(&window->scene_tree->node.events.destroy, &entry->scene_destroy);
 	window->map.notify = xwayland_mapped;
 	wl_signal_add(&window->surface->events.map, &window->map);
-	window->unmap.notify = xwayland_unmapped;
-	wl_signal_add(&window->surface->events.unmap, &window->unmap);
 	window->commit.notify = xwayland_committed;
 	wl_signal_add(&window->surface->events.commit, &window->commit);
 }

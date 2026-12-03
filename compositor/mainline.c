@@ -2350,10 +2350,10 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 }
 
 static void unmap_toplevel(struct mainline_toplevel *toplevel) {
+	window_transition_unmap(toplevel);
 	window_geometry_stop(toplevel);
 	toplevel->restore_pending = false;
 	toplevel->snap = WINDOW_FLOATING;
-	window_transition_unmap(toplevel);
 	window_decoration_cancel(toplevel);
 	window_decoration_draw(toplevel, false);
 
@@ -2569,15 +2569,22 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->id = ++server->next_window_id;
 	toplevel->xdg_toplevel = xdg_toplevel;
 	toplevel->surface = xdg_toplevel->base->surface;
+	/* Capture the exiting client while its scene buffers are still visible. */
+	toplevel->unmap.notify = toplevel_unmapped;
+	wl_signal_add(&toplevel->surface->events.unmap, &toplevel->unmap);
 	toplevel->scene_tree =
 		wlr_scene_xdg_surface_create(server->app_tree, xdg_toplevel->base);
+	if (!toplevel->scene_tree) {
+		wl_list_remove(&toplevel->unmap.link);
+		wl_resource_post_no_memory(xdg_toplevel->resource);
+		free(toplevel);
+		return;
+	}
 	toplevel->scene_tree->node.data = toplevel;
 	xdg_toplevel->base->data = toplevel->scene_tree;
 
 	toplevel->map.notify = xdg_toplevel_map;
 	wl_signal_add(&xdg_toplevel->base->surface->events.map, &toplevel->map);
-	toplevel->unmap.notify = toplevel_unmapped;
-	wl_signal_add(&xdg_toplevel->base->surface->events.unmap, &toplevel->unmap);
 	toplevel->commit.notify = xdg_toplevel_commit;
 	wl_signal_add(&xdg_toplevel->base->surface->events.commit, &toplevel->commit);
 

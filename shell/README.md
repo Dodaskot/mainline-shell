@@ -112,12 +112,12 @@ Open the Windows overview with **Super+Tab** and move between controls with
 restore, or close the named window. Screen readers can find and activate the
 same controls in the GTK overview through AT-SPI.
 
-The direct desktop compositor fades new and restored windows. Minimizing a
-shared-memory window shows a short fading snapshot while input and focus move
-immediately. A compositor close request reaches the app immediately. When the
-app promptly unmaps a supported shared-memory window, the frame captured at
-the request fades away. App-initiated closes, fullscreen windows, and
-unsupported snapshots settle immediately.
+The direct desktop compositor fades new and restored windows. Minimizing or
+closing a window can fade a short snapshot while input and focus move
+immediately. A compositor close request reaches the app immediately, and the
+fade starts when the app actually unmaps. The same transition runs when a
+Wayland or Xwayland app closes on its own. Fullscreen windows and unsupported
+snapshots settle immediately.
 Choose **Animations → Off** or set **Motion duration** to zero for all outputs
 to disable these transitions.
 

@@ -162,7 +162,9 @@ static struct window_transition *window_transition_start(struct mainline_server 
     }
     transition->tree = tree;
     transition->slot = slot;
-    *slot = transition;
+    if (slot) {
+        *slot = transition;
+    }
     transition->snapshot = snapshot;
     transition->awaiting_unmap = awaiting_unmap;
     transition->duration = duration;
@@ -233,14 +235,16 @@ static void snapshot_buffer(struct wlr_scene_buffer *buffer, int x, int y, void 
 
 static struct wlr_scene_tree *window_snapshot_create(struct mainline_toplevel *window) {
     struct wlr_scene_node *live = &window->scene_tree->node;
+    int x, y;
+    if (!wlr_scene_node_coords(&live->parent->node, &x, &y)) {
+        return NULL;
+    }
     struct window_snapshot snapshot = { .tree = wlr_scene_tree_create(live->parent) };
     if (!snapshot.tree) {
         return NULL;
     }
     wlr_scene_node_set_enabled(&snapshot.tree->node, false);
     wlr_scene_node_place_above(&snapshot.tree->node, live);
-    int x, y;
-    wlr_scene_node_coords(&live->parent->node, &x, &y);
     wlr_scene_node_set_position(&snapshot.tree->node, -x, -y);
     wlr_scene_node_for_each_buffer(live, snapshot_buffer, &snapshot);
     if (snapshot.unsupported || !snapshot.buffers) {
@@ -285,14 +289,27 @@ static void request_window_close(struct mainline_toplevel *window) {
 }
 
 static void window_transition_unmap(struct mainline_toplevel *window) {
+    float opacity = window->transition ? window->transition->opacity : 1.f;
     window_transition_finish(window->transition);
-    if (!window->closing) {
+    unsigned duration = window_motion_duration(window);
+    if (!duration || window->minimized) {
+        window_transition_finish(window->closing);
         return;
     }
     struct window_transition *transition = window->closing;
+    if (!transition) {
+        struct mainline_server *server = window->server;
+        if (wl_list_length(&server->transitions) >= WINDOW_MOTION_MAX_JOBS) {
+            return;
+        }
+        struct wlr_scene_tree *tree = window_visibility_snapshot(window);
+        if (tree && window_transition_start(server, NULL, tree, true, false, duration, opacity, 0.f)) {
+            wlr_scene_node_set_enabled(&tree->node, true);
+        }
+        return;
+    }
     uint64_t now = window_motion_clock();
-    unsigned duration = window_motion_duration(window);
-    if (!duration || window->minimized || now - transition->started >= WINDOW_CLOSE_GRACE_MS) {
+    if (now - transition->started >= WINDOW_CLOSE_GRACE_MS) {
         window_transition_finish(transition);
         return;
     }
