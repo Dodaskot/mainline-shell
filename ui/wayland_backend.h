@@ -79,7 +79,7 @@ typedef struct {
     struct wl_data_device *data_device;
     struct wl_data_source *copy_source;
     ShellWlTextOffer pending_offer, selection_offer;
-    uint32_t data_manager_name, touch_action_serial;
+    uint32_t data_manager_name, selection_action_serial;
     size_t copy_length;
     char copy_text[TEXT_LIMIT];
     GPid copy_writer;
@@ -266,24 +266,27 @@ static void shell_wl_clipboard_close(ShellWayland *w){
     w->data_device=NULL;
     w->copy_writer_watch=0;
     w->copy_writer=0;
-    w->touch_action_serial=0;
+    w->selection_action_serial=0;
 }
 
-static bool shell_wl_copy_touch(App *a){
+static bool shell_wl_copy_selection(App *a){
     ShellWayland *w=&shell_wl;
-    if(!w->mobile||w->keyboard||!w->touch_action_serial||!w->data_manager||!w->seat)return false;
-    /* Use the actual activation event from this renderer, never a cached focus serial. */
-    if(!w->data_device){toast(a,"Clipboard unavailable");return true;}
+    if(!w->mobile)return false;
+    /* A real pointer, touch or keyboard transition authorizes this selection. */
+    if(!w->selection_action_serial||!w->data_device||!w->data_manager){toast(a,"Clipboard unavailable");return true;}
     struct wl_data_source *source=wl_data_device_manager_create_data_source(w->data_manager);
     if(!source){toast(a,"Clipboard unavailable");return true;}
     wl_data_source_add_listener(source,&shell_wl_copy_listener,w);
     wl_data_source_offer(source,shell_wl_copy_mime);
     wl_data_source_offer(source,"text/plain");
-    wl_data_device_set_selection(w->data_device,source,w->touch_action_serial);
+    wl_data_device_set_selection(w->data_device,source,w->selection_action_serial);
     if(w->copy_source)wl_data_source_destroy(w->copy_source);
     w->copy_source=source;
-    w->copy_length=a->fs_length;
-    memcpy(w->copy_text,a->fs_text,w->copy_length);
+    size_t start,end;
+    mobile_text_range(a,&start,&end);
+    if(start==end){start=0;end=a->fs_length;}
+    w->copy_length=end-start;
+    memcpy(w->copy_text,a->fs_text+start,w->copy_length);
     toast(a,"Text copied");
     return true;
 }
@@ -715,6 +718,7 @@ static bool shell_wl_size(int width,int height){
         browser_clamp(a);
         browser_maybe_load(a);
     }
+    if(resized&&mobile_text_input(a))a->fs_caret_follow=true;
     if(resized&&mobile_panel_fixed(a)&&(a->qs.target>0||a->qs.dragging)){
         a->qs.slider=QS_SLIDER_NONE;
         qs_settle(a,(float)mobile_panel_height(a));
@@ -907,7 +911,9 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         }else if(state==WL_POINTER_BUTTON_STATE_RELEASED&&w->pointer_pressed){
             w->pointer_pressed=false;a->mouse_down=false;
             desktop_file_mouse_release=true;
+            w->selection_action_serial=serial;
             pointer(a,false,x,y,a->now);
+            w->selection_action_serial=0;
             desktop_file_mouse_release=false;
         }
     }else if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside){
@@ -977,11 +983,11 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
             shell_wl_browser_release(a,desktop_browser_page_viewport(),0,0,false);
             return;
         }
-        w->touch_action_serial=serial;
+        w->selection_action_serial=serial;
         desktop_settings.touch_action=desktop_settings_fixed(a);
         pointer(a,false,w->touch_x,w->touch_y,a->now);
         desktop_settings.touch_action=false;
-        w->touch_action_serial=0;
+        w->selection_action_serial=0;
     }
     if(!w->touch_count){w->touch_blocked=false;w->touch_id=-1;a->pointer_requires_release=false;}
 }
@@ -1175,7 +1181,12 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             return;
         }
     }
-    if((!editing||a->qs.visible)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+    bool text_controls=mobile_text_fixed(a)&&(mobile_text.menu||key==KEY_TAB);
+    if(mobile_text_fixed(a)&&(key==KEY_ENTER||key==KEY_KPENTER)&&a->focus>=0&&a->focus<a->button_count){
+        int focused=a->buttons[a->focus].action;
+        text_controls=focused!=A_FS_CARET&&focused!=D_TEXT_FIND;
+    }
+    if((!editing||a->qs.visible||text_controls)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if (!a->qs.visible && desktop_windows_visible(a) &&
             (key == KEY_PAGEUP || key == KEY_PAGEDOWN || key == KEY_HOME || key == KEY_END)) {
             if (pressed) {
@@ -1263,6 +1274,32 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     bool alt=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_ALT,XKB_STATE_MODS_EFFECTIVE)>0;
     bool logo=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_LOGO,XKB_STATE_MODS_EFFECTIVE)>0;
     if(ctrl&&!alt&&!logo)key=shell_wl_edit_shortcut(key,raw_key);
+    if(mobile_text_fixed(a)&&a->screen!=FILE_DISCARD){
+        xkb_keysym_t shortcut=xkb_keysym_to_lower(symbol);
+        if(ctrl&&!alt&&!logo){
+            if(shortcut==XKB_KEY_f||shortcut==XKB_KEY_Cyrillic_a){tap_action(a,D_TEXT_FIND);return;}
+            if((shortcut==XKB_KEY_v||shortcut==XKB_KEY_Cyrillic_em)&&mobile_text.find_focus)return;
+            if((shortcut==XKB_KEY_a||shortcut==XKB_KEY_Cyrillic_ef)&&a->screen==FILE_EDIT&&!mobile_text.find_focus){
+                tap_action(a,D_TEXT_SELECT_ALL);return;
+            }
+            if((shortcut==XKB_KEY_s||shortcut==XKB_KEY_Ukrainian_i)&&a->screen==FILE_EDIT&&
+               (a->fs_dirty||a->fs_new_file)&&ui_free(a)){tap_action(a,A_FS_SAVE);return;}
+            if(shortcut==XKB_KEY_Cyrillic_es||shortcut==XKB_KEY_Cyrillic_em){
+                clipboard_start(a,shortcut==XKB_KEY_Cyrillic_em);return;
+            }
+        }
+        if(key==KEY_ESC&&(mobile_text.menu||mobile_text.finding||mobile_text.keyboard)){tap_action(a,A_BACK);return;}
+        if(!ctrl&&!alt&&(key==KEY_PAGEUP||key==KEY_PAGEDOWN)){
+            tap_action(a,key==KEY_PAGEUP?A_FS_PAGE_UP:A_FS_PAGE_DOWN);return;
+        }
+        if(!ctrl&&!alt&&mobile_text_input(a)&&a->screen==FILE_EDIT&&!mobile_text.find_focus&&
+           (key==KEY_LEFT||key==KEY_RIGHT||key==KEY_UP||key==KEY_DOWN)){
+            if(a->hw_mods&HW_SHIFT){if(!mobile_text.select)mobile_text_selection_mode(a);}
+            else mobile_text_stop_selection();
+            int action=key==KEY_LEFT?A_FS_LEFT:key==KEY_RIGHT?A_FS_RIGHT:key==KEY_UP?A_FS_UP_LINE:A_FS_DOWN_LINE;
+            tap_action(a,action);return;
+        }
+    }
     if(ctrl&&!alt&&(a->screen==FILE_EDIT||a->screen==FILE_TEXT)&&(key==KEY_C||key==KEY_V)){
         clipboard_start(a,key==KEY_V);return;
     }
@@ -1315,6 +1352,11 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     }
     if(!ctrl&&!alt&&cp>=32&&n>0&&n<(int)sizeof(bytes)&&desktop_browser_editing(a)){
         desktop_browser_replace_address(a,bytes,(size_t)n);return;
+    }
+    if(!ctrl&&!alt&&mobile_text_input(a)&&n>0&&n<(int)sizeof(bytes)){
+        const char *part=bytes;
+        while(*part)hw_type_character(a,utf8_next(&part));
+        return;
     }
     if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(a->screen==WEB_BROWSER&&a->web_mode))){
         hw_type_character(a,cp);a->dirty=true;return;
@@ -1391,7 +1433,9 @@ static void shell_wl_keyboard_key(void*data,struct wl_keyboard*k,uint32_t serial
         return;
     }
     if(pressed&&shell_wl_browser_shortcut(w,key)){w->repeat_at=0;return;}
+    w->selection_action_serial=pressed?serial:0;
     shell_wl_key_text(key,pressed);
+    w->selection_action_serial=0;
     if(pressed&&w->keymap&&w->repeat_rate>0&&xkb_keymap_key_repeats(w->keymap,key+8)){w->repeat_key=key;w->repeat_at=milliseconds()+(unsigned)w->repeat_delay;}
     else if(!pressed&&key==w->repeat_key)w->repeat_at=0;
 }
@@ -1728,7 +1772,7 @@ static void shell_wl_render(App *a){
     bool fixed_panel=mobile_panel_fixed(a);
     bool panel=!fixed_panel&&desktop_panel_landscape(a,w->width,w->height);
     bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
-                       mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||fixed_panel||(mobile_player_fixed(a)&&!a->mu.full);
+                       mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||fixed_panel||(mobile_player_fixed(a)&&!a->mu.full)||mobile_text_fixed(a);
     bool landscape_home=!fixed_surface&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
                         !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
     if(panel||landscape_home||fixed_surface){
@@ -1766,7 +1810,8 @@ static void shell_wl_render(App *a){
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&
-       !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&!mobile_photo_fixed(a))return 0;
+       !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&
+       !mobile_photo_fixed(a)&&!mobile_text_fixed(a))return 0;
     /* Match layout_compose's physical source coordinates, including the
        pixels a reflowed group can paint below its nominal bounds. */
     int rows=0;
@@ -1984,7 +2029,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     if(w->layout.count){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||
             mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
-            mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a);
+            mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))

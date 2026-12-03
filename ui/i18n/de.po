@@ -9168,3 +9168,30 @@ msgstr "Diese Anzeigeänderung beibehalten?"
 
 msgid "Shell exited (%d)."
 msgstr "Shell beendet (%d)."
+
+msgid "Save"
+msgstr "Speichern"
+
+msgid "Find in document"
+msgstr "Im Dokument suchen"
+
+msgid "Find next"
+msgstr "Nächster Treffer"
+
+msgid "No results"
+msgstr "Keine Ergebnisse"
+
+msgid "Copy text"
+msgstr "Text kopieren"
+
+msgid "Document actions"
+msgstr "Dokumentaktionen"
+
+msgid "Select text"
+msgstr "Text auswählen"
+
+msgid "Close search"
+msgstr "Suche schließen"
+
+msgid "Tap to select text"
+msgstr "Zum Auswählen auf den Text tippen"

@@ -567,7 +567,7 @@ typedef struct {
 #endif
     uint32_t text_rows[TEXT_LIMIT+2];unsigned int text_row_count;
     uint64_t text_cache_hash;size_t text_cache_length;int text_cache_width;
-    bool text_cache_prompt,fs_caret_follow,prompt_caret_follow;
+    bool text_cache_prompt,text_cache_mobile,fs_caret_follow,prompt_caret_follow;
     bool fs_truncated,fs_dirty,fs_new_file,kb_shift,kb_uk,kb_symbols;
     /* Several entries of one folder chosen by a long press (2026-11-13): with fs_select_all the names
        are the ones left out, else the ones chosen. */
@@ -721,6 +721,7 @@ enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SOR
        D_FILE_PREVIEW_ROW=54000 };
 enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_WALLPAPER_RESET, D_SETTINGS_GROUP=53710 };
 enum { D_GLASS_SLIDER=53730 };
+enum { D_TEXT_MENU=53880,D_TEXT_KEYBOARD,D_TEXT_FIND,D_TEXT_FIND_NEXT,D_TEXT_SELECT,D_TEXT_SELECT_ALL };
 static bool desktop_can_rotate(void);
 static bool desktop_rotation_enabled(void);
 static void desktop_rotation_switch(App*a);
@@ -733,7 +734,7 @@ static Rect mobile_display_viewport(const App *a);
 static void desktop_system_render(App *a);
 static bool desktop_system_action(App *a,int id);
 static void clipboard_start(App *a,bool paste);
-static bool shell_wl_copy_touch(App *a);
+static bool shell_wl_copy_selection(App *a);
 static bool shell_wl_receive_text(int *fd);
 static void clipboard_leave_editor(void);
 static void notices_tick(App *a);
@@ -778,6 +779,15 @@ static Rect desktop_theme_viewport(const App *a);
 static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
 static bool mobile_home_fixed(const App *a);
+static bool mobile_text_fixed(const App *a);
+static bool mobile_text_input(const App *a);
+static Rect mobile_text_box(const App *a);
+static void mobile_text_range(const App *a,size_t *start,size_t *end);
+static bool mobile_text_delete_selection(App *a);
+static void mobile_text_reset(void);
+static bool mobile_text_search_key(App *a,uint32_t cp);
+static void render_mobile_text(App *a,bool editing);
+static void render_mobile_text_discard(App *a);
 static bool mobile_notices_history_fixed(const App *a);
 static Rect mobile_notices_history_view(const App *a);
 static bool mobile_panel_fixed(const App *a);
@@ -6838,15 +6848,25 @@ static size_t previous_row(const char*s,size_t start,int width){
 /* The text file's page: how far its lower part comes down to the gesture handle (#8, 2026-11-30), less the line of
    a note under its buttons when there is one. */
 static int text_drop(App*a){int d=foot_drop(a);return a->fs_truncated||!files_writable(a)?(d>40?d-40:0):d;}
-static Rect text_box(const App*a){return a->screen==FILE_PROMPT?(Rect){28,448,664,198}:(a->screen==FILE_EDIT?(Rect){28,232,664,586+foot_drop(a)}:(Rect){28,232,664,936+text_drop((App*)a)});}
+static Rect text_box(const App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_text_fixed(a)&&a->screen!=FILE_DISCARD)return mobile_text_box(a);
+#endif
+    return a->screen==FILE_PROMPT?(Rect){28,448,664,198}:(a->screen==FILE_EDIT?(Rect){28,232,664,586+foot_drop(a)}:(Rect){28,232,664,936+text_drop((App*)a)});}
 static Rect text_content(Rect box){return(Rect){box.x+18,box.y+14,box.w-36,box.h-28};}
 static void text_layout(App*a,bool prompt,int width){
     const char*s=prompt?a->fs_prompt:a->fs_text;uint64_t hash=UINT64_C(14695981039346656037);size_t length=0;
     while(s[length]){hash^=(unsigned char)s[length++];hash*=UINT64_C(1099511628211);}
-    if(a->text_row_count&&a->text_cache_prompt==prompt&&a->text_cache_width==width&&a->text_cache_length==length&&a->text_cache_hash==hash)return;
-    a->text_cache_prompt=prompt;a->text_cache_width=width;a->text_cache_length=length;a->text_cache_hash=hash;a->text_row_count=0;
+    bool mobile=false;
 #ifdef MAINLINE_SHELL
-    if(desktop_editor_prepare(a,s,width))return;
+    mobile=!prompt&&mobile_text_fixed(a);
+#endif
+    if(a->text_row_count&&a->text_cache_prompt==prompt&&a->text_cache_mobile==mobile&&
+       a->text_cache_width==width&&a->text_cache_length==length&&a->text_cache_hash==hash)return;
+    a->text_cache_prompt=prompt;a->text_cache_mobile=mobile;a->text_cache_width=width;
+    a->text_cache_length=length;a->text_cache_hash=hash;a->text_row_count=0;
+#ifdef MAINLINE_SHELL
+    if(desktop_editor_prepare(a,s,width,mobile))return;
 #endif
     size_t row=0;
     while(a->text_row_count<TEXT_LIMIT+1){
@@ -6872,9 +6892,14 @@ static void text_scroll_to(App*a,bool prompt,int64_t value){
 }
 static void text_viewport(App*a,Rect box,bool prompt,bool caret){
     const char*s=prompt?a->fs_prompt:a->fs_text;size_t cursor=prompt?a->prompt_cursor:a->fs_cursor,*scroll=prompt?&a->prompt_scroll:&a->fs_scroll;
-    bool*follow=prompt?&a->prompt_caret_follow:&a->fs_caret_follow;Rect content=text_content(box);rounded(a,box,14,PANEL);
+    bool*follow=prompt?&a->prompt_caret_follow:&a->fs_caret_follow;Rect content=text_content(box);
+    bool glass=false;
+#ifdef MAINLINE_SHELL
+    glass=!prompt&&mobile_text_fixed(a);
+#endif
+    if(!glass)rounded(a,box,14,PANEL);
     int64_t maximum=text_max_scroll(a,prompt,box);*scroll=(size_t)scroll_clamp((double)*scroll,(double)maximum);
-    if(caret&&*follow){
+    if((caret||glass)&&*follow){
         size_t top=(size_t)text_cursor_row(a,cursor)*TEXT_ROW_HEIGHT;
         if(top<*scroll)*scroll=top;else if(top+TEXT_ROW_HEIGHT>*scroll+(size_t)content.h)*scroll=top+TEXT_ROW_HEIGHT-(size_t)content.h;
         *scroll=(size_t)scroll_clamp((double)*scroll,(double)maximum);*follow=false;
@@ -6883,7 +6908,7 @@ static void text_viewport(App*a,Rect box,bool prompt,bool caret){
     unsigned int first=(unsigned int)(*scroll/TEXT_ROW_HEIGHT);
 #ifdef MAINLINE_SHELL
     if(a->desktop_editor){
-        desktop_editor_paint(a,content,first,*scroll);
+        desktop_editor_paint(a,content,first,*scroll,glass);
         if(caret){
             unsigned int index=text_cursor_row(a,cursor);
             int x=desktop_editor_x(a,(int)cursor);
@@ -6984,6 +7009,9 @@ static void cursor_buttons(App*a,int y){
     button(a,(Rect){368,y,154,64},"↓",A_FS_DOWN_LINE,ui_free(a),false,0);button(a,(Rect){538,y,154,64},"→",A_FS_RIGHT,ui_free(a),false,0);
 }
 static void render_file_text(App*a,bool editing){
+#ifdef MAINLINE_SHELL
+    if(mobile_text_fixed(a)){render_mobile_text(a,editing);return;}
+#endif
     heading(a,editing?"Edit text":"Text file",a->fs_file,true);
     /* Editing: the keyboard lies on the gesture handle, Cancel and Review save above it and the text grows into the
        room (2026-11-30, a tester, #8: «space below the keyboard; it should be tethered to the nav bar and the Cancel and
@@ -7676,7 +7704,11 @@ static void render(App*a){
     case WIPE_VOLUMES:render_wipe_volumes(a);break;case WIPE_VOLUME:render_wipe_volume(a);break;case WIPE_DALVIK:render_wipe_dalvik(a);break;
     case FILE_INFO:render_file_info(a);break;case FILE_TEXT:render_file_text(a,false);break;case FILE_EDIT:render_file_text(a,true);break;
     case FILE_PROMPT:render_file_prompt(a);break;case FILE_CONFIRM:render_file_confirmation(a);break;
-    case FILE_DISCARD:heading(a,"Discard edits?","The file on storage has not been changed.",true);wrapped(a,40,360,640,2,TEXT,"Leave without saving these edits?",4);button(a,(Rect){28,1200,664,100},"Keep editing",A_BACK,true,true,0);button(a,(Rect){28,1330,664,100},"Hold 1 second to discard",A_FS_DISCARD,true,false,1000);break;
+    case FILE_DISCARD:
+#ifdef MAINLINE_SHELL
+        if(mobile_text_fixed(a)){render_mobile_text_discard(a);break;}
+#endif
+        heading(a,"Discard edits?","The file on storage has not been changed.",true);wrapped(a,40,360,640,2,TEXT,"Leave without saving these edits?",4);button(a,(Rect){28,1200,664,100},"Keep editing",A_BACK,true,true,0);button(a,(Rect){28,1330,664,100},"Hold 1 second to discard",A_FS_DISCARD,true,false,1000);break;
     }
     fx_flush(a);  /* the page's last glass */
     w7_compose(a);  /* Windows 7's window lifted where a finger moved it, opening, closing */
@@ -7684,7 +7716,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);
@@ -7777,6 +7809,8 @@ static void android_cancel_schedule(App*a){if(a->android_pending&&!a->android_di
 static void screen(App*a,enum Screen s){
 #ifdef MAINLINE_SHELL
     if(desktop_mode&&a->screen==FILE_EDIT&&s!=FILE_EDIT)clipboard_leave_editor();
+    if(desktop_mobile_session&&((s==FILE_TEXT&&a->screen!=FILE_EDIT)||
+       (s==FILE_BROWSER&&(a->screen==FILE_EDIT||a->screen==FILE_DISCARD||a->screen==FILE_TEXT))))mobile_text_reset();
 #endif
     if(a->screen==WINDOW_COLOR&&s!=WINDOW_COLOR){a->w7.pal_open=false;a->w7.pal_drag=false;}  /* what was not saved is gone */
     if(shell_hold_result(a,s))return;
@@ -9986,10 +10020,20 @@ static char*editable_text(App*a,size_t**cursor,size_t**scroll,size_t*capacity){
     return NULL;
 }
 static void insert_character(App*a,uint32_t cp){
+#ifdef MAINLINE_SHELL
+    if(mobile_text_search_key(a,cp))return;
+#endif
     size_t*cursor=NULL,*scroll=NULL,capacity=0;char*s=editable_text(a,&cursor,&scroll,&capacity);(void)scroll;
     if(!s||!cp||(a->fs_prompt_kind==J_ANDROID_UNLOCK&&a->android_pattern_mode))return;
     if(cp=='\n'&&a->screen==FILE_PROMPT){accept_file_prompt(a);return;}
     char encoded[5];size_t count=utf8_encode(cp,encoded),length=strlen(s);
+#ifdef MAINLINE_SHELL
+    if(mobile_text_input(a)&&a->screen==FILE_EDIT){
+        size_t start,end;
+        mobile_text_range(a,&start,&end);
+        if(length-(end-start)+count<capacity&&mobile_text_delete_selection(a))length=a->fs_length;
+    }
+#endif
     if(length+count>=capacity){copy(a->fs_status,sizeof(a->fs_status),"Text limit reached");a->dirty=true;return;}
     if(*cursor>length)*cursor=length;
     memmove(s+*cursor+count,s+*cursor,length-*cursor+1);memcpy(s+*cursor,encoded,count);*cursor+=count;
@@ -9998,6 +10042,9 @@ static void insert_character(App*a,uint32_t cp){
     if(a->screen==FILE_EDIT){a->fs_length=length+count;a->fs_dirty=true;a->fs_caret_follow=true;}else a->prompt_caret_follow=true;a->dirty=true;
 }
 static void erase_character(App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_text_search_key(a,0)||mobile_text_delete_selection(a))return;
+#endif
     size_t*cursor=NULL,*scroll=NULL,capacity=0;char*s=editable_text(a,&cursor,&scroll,&capacity);(void)scroll;(void)capacity;if(!s||!*cursor)return;
     size_t length=strlen(s),previous=utf8_previous(s,*cursor);
 #ifdef MAINLINE_SHELL
@@ -12579,7 +12626,7 @@ static bool hw_key(App*a,unsigned code,int value){
     }
     if(!a->kb_drawn&&!(a->screen==WEB_BROWSER&&a->web_mode)
 #ifdef MAINLINE_SHELL
-       &&!desktop_file_prompt_window(a)
+       &&!desktop_file_prompt_window(a)&&!mobile_text_input(a)
 #endif
     )return false;
     if(code==KEY_ENTER){action(a,A_KB_ENTER);a->dirty=true;return true;}

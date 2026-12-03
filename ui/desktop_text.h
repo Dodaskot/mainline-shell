@@ -127,17 +127,24 @@ typedef struct DesktopEditor {
 /* Preserve original UTF-8 byte offsets for clipboard, cursor and hit testing.
  * A single layout shapes the editable document when the text or width changes.
  */
-static bool desktop_editor_prepare(App *a, const char *s, int width)
+static bool desktop_editor_prepare(App *a, const char *s, int width,bool mobile)
 {
     if (a->desktop_editor) {
         g_array_unref(a->desktop_editor->lines);
         g_object_unref(a->desktop_editor->layout);
         g_clear_pointer(&a->desktop_editor, g_free);
     }
-    if (!desktop_system_text(s) || !g_utf8_validate(s, -1, NULL)) return false;
+    if ((!mobile&&!desktop_system_text(s)) || !g_utf8_validate(s, -1, NULL)) return false;
     DesktopEditor *editor = g_new0(DesktopEditor, 1);
     a->desktop_editor = editor;
     editor->layout = pango_layout_copy(desktop_single_line("", 0, -1)->layout);
+    if(mobile){
+        PangoFontDescription *font=pango_font_description_new();
+        pango_font_description_set_family(font,"monospace");
+        pango_font_description_set_absolute_size(font,nx(16)*PANGO_SCALE);
+        pango_layout_set_font_description(editor->layout,font);
+        pango_font_description_free(font);
+    }
     pango_layout_set_single_paragraph_mode(editor->layout, FALSE);
     pango_layout_set_ellipsize(editor->layout, PANGO_ELLIPSIZE_NONE);
     pango_layout_set_wrap(editor->layout, PANGO_WRAP_WORD_CHAR);
@@ -171,15 +178,28 @@ static size_t desktop_editor_position(App *a, const char *s, int row, int x)
     return (size_t)(g_utf8_offset_to_pointer(s + index, trailing) - s);
 }
 
-static void desktop_editor_paint(App *a, Rect box, unsigned first, size_t scroll)
+static void desktop_editor_paint(App *a, Rect box, unsigned first, size_t scroll,bool mobile)
 {
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_A8, nx(box.w), nx(box.h));
     cairo_t *cr = cairo_create(surface);
     cairo_set_source_rgba(cr, 1, 1, 1, 1);
+    size_t start=0,end=0;
+    if(mobile)mobile_text_range(a,&start,&end);
     for (unsigned index = first; index < a->text_row_count; index++) {
         int y = (int)((int64_t)index * TEXT_ROW_HEIGHT - (int64_t)scroll);
         if (y >= box.h) break;
         DesktopEditorLine *row = &g_array_index(a->desktop_editor->lines, DesktopEditorLine, index);
+        size_t line_start=(size_t)row->line->start_index;
+        size_t line_end=line_start+(size_t)row->line->length;
+        if(start<end&&line_start<end&&start<line_end){
+            int *ranges=NULL,count=0;
+            pango_layout_line_get_x_ranges(row->line,(int)MAX(start,line_start),(int)MIN(end,line_end),&ranges,&count);
+            for(int n=0;n<count;n++){
+                int left=(PANGO_PIXELS(ranges[2*n])*2+1)/3,right=(PANGO_PIXELS(ranges[2*n+1])*2+1)/3;
+                veil(a,(Rect){box.x+left,box.y+y,MAX(1,right-left),TEXT_ROW_HEIGHT},3,ORANGE,75);
+            }
+            g_free(ranges);
+        }
         cairo_move_to(cr, (double)row->x / PANGO_SCALE, nx(y) + 29);
         pango_cairo_show_layout_line(cr, row->line);
     }

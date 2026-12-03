@@ -9147,3 +9147,30 @@ msgstr "¿Conservar este cambio de pantalla?"
 
 msgid "Shell exited (%d)."
 msgstr "El intérprete terminó (%d)."
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Find in document"
+msgstr "Buscar en el documento"
+
+msgid "Find next"
+msgstr "Siguiente coincidencia"
+
+msgid "No results"
+msgstr "Sin resultados"
+
+msgid "Copy text"
+msgstr "Copiar texto"
+
+msgid "Document actions"
+msgstr "Acciones del documento"
+
+msgid "Select text"
+msgstr "Seleccionar texto"
+
+msgid "Close search"
+msgstr "Cerrar búsqueda"
+
+msgid "Tap to select text"
+msgstr "Toca para seleccionar texto"

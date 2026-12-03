@@ -9147,3 +9147,30 @@ msgstr "Zachować tę zmianę ustawień ekranu?"
 
 msgid "Shell exited (%d)."
 msgstr "Powłoka zakończyła działanie (%d)."
+
+msgid "Save"
+msgstr "Zapisz"
+
+msgid "Find in document"
+msgstr "Szukaj w dokumencie"
+
+msgid "Find next"
+msgstr "Następne wystąpienie"
+
+msgid "No results"
+msgstr "Brak wyników"
+
+msgid "Copy text"
+msgstr "Kopiuj tekst"
+
+msgid "Document actions"
+msgstr "Działania dokumentu"
+
+msgid "Select text"
+msgstr "Zaznacz tekst"
+
+msgid "Close search"
+msgstr "Zamknij wyszukiwanie"
+
+msgid "Tap to select text"
+msgstr "Dotknij, aby zaznaczyć tekst"

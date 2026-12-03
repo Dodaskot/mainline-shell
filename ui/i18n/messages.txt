@@ -3089,3 +3089,12 @@ No notifications
 Select
 Text copied
 Clipboard text unavailable
+Save
+Find in document
+Find next
+No results
+Copy text
+Document actions
+Select text
+Close search
+Tap to select text

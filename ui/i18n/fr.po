@@ -9147,3 +9147,30 @@ msgstr "Conserver cette modification de l’écran ?"
 
 msgid "Shell exited (%d)."
 msgstr "Le shell s’est arrêté (%d)."
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Find in document"
+msgstr "Rechercher dans le document"
+
+msgid "Find next"
+msgstr "Occurrence suivante"
+
+msgid "No results"
+msgstr "Aucun résultat"
+
+msgid "Copy text"
+msgstr "Copier le texte"
+
+msgid "Document actions"
+msgstr "Actions du document"
+
+msgid "Select text"
+msgstr "Sélectionner le texte"
+
+msgid "Close search"
+msgstr "Fermer la recherche"
+
+msgid "Tap to select text"
+msgstr "Touchez pour sélectionner du texte"

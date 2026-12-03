@@ -9258,3 +9258,30 @@ msgstr "Зберегти цю зміну дисплея?"
 
 msgid "Shell exited (%d)."
 msgstr "Оболонка завершилася (%d)."
+
+msgid "Save"
+msgstr "Зберегти"
+
+msgid "Find in document"
+msgstr "Пошук у документі"
+
+msgid "Find next"
+msgstr "Наступний збіг"
+
+msgid "No results"
+msgstr "Нічого не знайдено"
+
+msgid "Copy text"
+msgstr "Копіювати текст"
+
+msgid "Document actions"
+msgstr "Дії з документом"
+
+msgid "Select text"
+msgstr "Виділити текст"
+
+msgid "Close search"
+msgstr "Закрити пошук"
+
+msgid "Tap to select text"
+msgstr "Торкніться, щоб виділити текст"

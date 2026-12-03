@@ -228,7 +228,8 @@ static AtkStateSet *accessible_states(AtkObject *object)
     if (node->focused) atk_state_set_add_state(states, ATK_STATE_FOCUSED);
     if (atk_object_get_role(object) == ATK_ROLE_ENTRY) {
         atk_state_set_add_state(states, ATK_STATE_EDITABLE);
-        atk_state_set_add_state(states, ATK_STATE_SINGLE_LINE);
+        atk_state_set_add_state(states, node->action==A_FS_CARET&&accessible_app&&accessible_app->screen==FILE_EDIT ?
+                                 ATK_STATE_MULTI_LINE : ATK_STATE_SINGLE_LINE);
     }
     return states;
 }
@@ -414,6 +415,16 @@ static char *accessible_query(App *a,int action,size_t *capacity)
         *capacity=sizeof(a->editor.name);
         return a->fs_prompt;
     }
+    if (mobile_text_fixed(a)&&a->screen!=FILE_DISCARD) {
+        if(action==A_FS_CARET&&a->screen==FILE_EDIT){
+            *capacity=sizeof(a->fs_text);
+            return a->fs_text;
+        }
+        if(action==D_TEXT_FIND&&mobile_text.finding){
+            *capacity=sizeof(mobile_text.query);
+            return mobile_text.query;
+        }
+    }
     if (action == A_FS_CARET && accessible_file_prompt(a)) {
         *capacity=a->fs_prompt_kind==J_FS_QUERY?sizeof(a->fs_query):sizeof(a->fs_prompt);
         return a->fs_prompt;
@@ -443,12 +454,83 @@ static gunichar entry_character(AtkText *object, gint offset)
     return offset >= 0 && offset < entry_length(object) ?
         g_utf8_get_char(g_utf8_offset_to_pointer(entry_contents(object), offset)) : 0;
 }
+static App *entry_document(AtkText *object)
+{
+    MainlineAccessible *node=(MainlineAccessible *)object;
+    if(accessible_current(node)&&node->action==A_FS_CARET&&
+       mobile_text_fixed(accessible_app)&&accessible_app->screen==FILE_EDIT)return accessible_app;
+    return NULL;
+}
+
+static gint entry_get_caret(AtkText *object)
+{
+    App *a=entry_document(object);
+    return a?(gint)g_utf8_pointer_to_offset(a->fs_text,a->fs_text+MIN(a->fs_cursor,a->fs_length)):entry_length(object);
+}
+
+static gboolean entry_set_caret(AtkText *object,gint offset)
+{
+    App *a=entry_document(object);
+    if(!a||offset<0||offset>entry_length(object))return FALSE;
+    const char *position=g_utf8_offset_to_pointer(a->fs_text,offset);
+    a->fs_cursor=(size_t)(position-a->fs_text);
+    mobile_text.find_focus=false;
+    mobile_text_stop_selection();
+    a->fs_caret_follow=a->dirty=true;
+    return TRUE;
+}
+
+static gint entry_selection_count(AtkText *object)
+{
+    App *a=entry_document(object);
+    size_t start,end;
+    if(!a)return 0;
+    mobile_text_range(a,&start,&end);
+    return start!=end;
+}
+
+static gchar *entry_selection(AtkText *object,gint number,gint *start,gint *end)
+{
+    App *a=entry_document(object);
+    size_t first,last;
+    if(!a||number||!entry_selection_count(object))return NULL;
+    mobile_text_range(a,&first,&last);
+    *start=(gint)g_utf8_pointer_to_offset(a->fs_text,a->fs_text+first);
+    *end=(gint)g_utf8_pointer_to_offset(a->fs_text,a->fs_text+last);
+    return g_strndup(a->fs_text+first,last-first);
+}
+
+static gboolean entry_add_selection(AtkText *object,gint start,gint end)
+{
+    App *a=entry_document(object);
+    if(!a||start<0||start>=end||!entry_set_caret(object,end))return FALSE;
+    mobile_text.anchor=(size_t)(g_utf8_offset_to_pointer(a->fs_text,start)-a->fs_text);
+    mobile_text.select=true;
+    return TRUE;
+}
+
+static gboolean entry_set_selection(AtkText *object,gint number,gint start,gint end)
+{
+    return !number&&entry_add_selection(object,start,end);
+}
+
+static gboolean entry_remove_selection(AtkText *object,gint number)
+{
+    return !number&&entry_selection_count(object)&&entry_set_caret(object,entry_get_caret(object));
+}
+
 static void text_interface(AtkTextIface *iface)
 {
     iface->get_text = entry_range;
     iface->get_character_count = entry_length;
     iface->get_character_at_offset = entry_character;
-    iface->get_caret_offset = entry_length;
+    iface->get_caret_offset = entry_get_caret;
+    iface->set_caret_offset = entry_set_caret;
+    iface->get_n_selections = entry_selection_count;
+    iface->get_selection = entry_selection;
+    iface->add_selection = entry_add_selection;
+    iface->set_selection = entry_set_selection;
+    iface->remove_selection = entry_remove_selection;
 }
 static void entry_replace(AtkEditableText *object, const gchar *value)
 {
@@ -459,12 +541,22 @@ static void entry_replace(AtkEditableText *object, const gchar *value)
     if(!query)return;
     size_t len = strnlen(value, capacity);
     if (len >= capacity || !g_utf8_validate(value, (gssize)len, NULL)) return;
-    for (const char *p = value; *p; p = g_utf8_next_char(p)) if (g_unichar_iscntrl(g_utf8_get_char(p))) return;
+    bool document=entry_document(ATK_TEXT(object))!=NULL;
+    for (const char *p = value; *p; p = g_utf8_next_char(p)) {
+        if(g_unichar_iscntrl(g_utf8_get_char(p))&&!(document&&(*p=='\t'||*p=='\n')))return;
+    }
     if (!strcmp(query, value)) return;
     memcpy(query, value, len + 1);
     if (node->action == D_SETTINGS_SEARCH) desktop_settings_changed(accessible_app);
     else if (node->action == D_SEARCH) desktop_request_catalog(accessible_app, 120);
-    else {
+    else if(document){
+        accessible_app->fs_cursor=accessible_app->fs_length=len;
+        accessible_app->fs_dirty=accessible_app->fs_caret_follow=accessible_app->dirty=true;
+        mobile_text_stop_selection();
+    }else if(node->action==D_TEXT_FIND){
+        mobile_text.not_found=false;
+        accessible_app->dirty=true;
+    }else {
         accessible_app->prompt_cursor = len;
         accessible_app->prompt_caret_follow = true;
         accessible_app->dirty = true;
@@ -536,6 +628,7 @@ static void accessible_sync(App *a)
         a->screen == GLASS_SETTINGS ? "Glass" : a->screen == THEME ? "Theme" : a->screen == ANIMATIONS ? "Animations" :
         a->screen == THEME_EDITOR ? te_label("Theme editor","Редактор теми","Themeneditor") :
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
+        mobile_text_fixed(a) ? (a->screen==FILE_EDIT ? "Edit text" : a->screen==FILE_DISCARD ? "Discard edits?" : "Text file") :
         a->screen == FILE_VOLUMES ? "Storage volumes" : a->screen == FILE_BROWSER ? "Files" : a->screen == TERMINAL ? "Terminal" :
         a->screen == PLAYER ? "Media player" : a->screen == WEB_BROWSER ? (a->web_page == 1 ? "Downloads" : "Web browser") : "Mainline Shell";
     if (g_strcmp0(atk_object_get_name(accessible_page), tr(page))) {

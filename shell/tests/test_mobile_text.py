@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Exercise the mobile editor with a real private file and compositor."""
+import argparse
+from contextlib import ExitStack
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import tempfile
+import time
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, GLib
+
+from PIL import Image
+
+from test_motion_wayland import process
+from test_native_bindings import build_input
+from test_sway_session import VirtualPointer, wait_for
+
+
+BASE = 'First line\nNeedle Єнот with UTF-8\nLast line\n'
+MATCH = 'Єнот'
+REPLACEMENT = MATCH + '\n'
+
+
+def run_editor(stage, result, cpu):
+    with tempfile.TemporaryDirectory(prefix='ml-text.', dir='/tmp') as tmp, ExitStack() as stack:
+        work = Path(tmp)
+        env = os.environ.copy()
+        for key in ('WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'SWAYSOCK', 'DBUS_SESSION_BUS_ADDRESS'):
+            env.pop(key, None)
+        for key in ('HOME', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME'):
+            directory = work / key.lower()
+            directory.mkdir(mode=0o700)
+            env[key] = str(directory)
+        env.update(MAINLINE_SHELL_LIBDIR=str(stage / 'lib/mainline-shell'), MAINLINE_SHELL_MOBILE_SCALE='2',
+                   LANG='C.UTF-8', LC_ALL='C.UTF-8', GIO_USE_VFS='local', GDK_BACKEND='wayland',
+                   DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={work}/absent-system', GTK_USE_PORTAL='0')
+        if cpu:
+            env['MAINLINE_SHELL_GPU'] = str(work / 'absent-gles')
+        home = Path(env['HOME'])
+        fixture = home / 'Notebook.txt'
+        fixture.write_text(BASE)
+        settings = Path(env['XDG_CONFIG_HOME']) / 'mainline-shell'
+        settings.mkdir(mode=0o700)
+        (settings / 'settings.json').write_text(json.dumps({'theme': 'daylight', 'effects': 2, 'language': 0}))
+        session = stack.enter_context(process([stage / 'bin/mainline-shell-mobile', '--headless-test'], env,
+                                              result / 'session.log'))
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+        display = wait_for(lambda: next((path for path in runtime.glob('ml-mobile.*/wayland-*') if path.is_socket()), None),
+                           'private mobile Wayland display', session)
+        env.update(XDG_RUNTIME_DIR=str(display.parent), WAYLAND_DISPLAY=display.name)
+        state_dir = display.parent / 'mainline-shell'
+        renderer = wait_for(lambda: int((state_dir / 'shell.pid').read_text()) if (state_dir / 'shell.pid').exists() else None,
+                            'mobile renderer', session)
+        prefix = b'DBUS_SESSION_BUS_ADDRESS='
+        process_env = Path(f'/proc/{renderer}/environ').read_bytes().split(b'\0')
+        address = next(value[len(prefix):] for value in process_env if value.startswith(prefix))
+        os.environ.pop('AT_SPI_BUS_ADDRESS', None)
+        os.environ['DBUS_SESSION_BUS_ADDRESS'] = os.fsdecode(address)
+        Atspi.init()
+        stack.callback(Atspi.exit)
+        control = stage / 'lib/mainline-shell/mainline-desktop-control'
+        modes = stage / 'lib/mainline-shell/mainline-shell-output-modes'
+
+        def run(*command):
+            return subprocess.check_output(command, env=env, timeout=5)
+
+        def state():
+            return json.loads(run(control, 'state'))
+
+        def frame(label):
+            path = result / (label + '.png')
+            run('grim', path)
+            (result / (label + '.state.json')).write_text(json.dumps(state(), indent=2))
+            return path
+
+        def word(label, expected):
+            path = frame(label)
+            tsv = subprocess.check_output(['tesseract', path, 'stdout', '--psm', '11', 'tsv'], text=True,
+                                          env=dict(env, OMP_THREAD_LIMIT='1'), stderr=subprocess.DEVNULL, timeout=10)
+            rows = csv.DictReader(io.StringIO(tsv), delimiter='\t')
+            hit = next((row for row in rows if row['text'].strip('.,:!?').casefold() == expected.casefold()), None)
+            if hit is None:
+                return None
+            with Image.open(path) as image:
+                rect = state()['outputs'][0]['rect']
+                return tuple(round((int(hit[offset]) + int(hit[size]) / 2) * rect[size] / dimension)
+                             for offset, size, dimension in zip(('left', 'top'), ('width', 'height'), image.size))
+
+        def find(label, text):
+            return wait_for(lambda: word(label, text), f'{text} in {label}', session)
+
+        def accessible(label, name, optional=False):
+            def children(node):
+                node.clear_cache()
+                for index in range(node.get_child_count()):
+                    if child := node.get_child_at_index(index):
+                        yield child
+
+            def walk(node):
+                if node.get_name() == name and node.get_state_set().contains(Atspi.StateType.SHOWING):
+                    return node
+                for child in children(node):
+                    if found := walk(child):
+                        return found
+                return None
+
+            def locate():
+                while GLib.MainContext.default().iteration(False):
+                    pass
+                try:
+                    for app in children(Atspi.get_desktop(0)):
+                        if app.get_process_id() == renderer and (found := walk(app)):
+                            return found
+                except GLib.Error:
+                    pass
+                return None
+
+            target = locate() if optional else wait_for(locate, f'accessible {name}', session)
+            if label:
+                time.sleep(.34)
+                frame(label)
+            return target
+
+        def click(point, hold=0):
+            bounds = state()['outputs'][0]['rect']
+            pointer.send(f'move {point[0]} {point[1]} {bounds["width"]} {bounds["height"]}')
+            pointer.send('press')
+            if hold:
+                time.sleep(hold)
+            pointer.send('release')
+
+        def press(code, mods=0, group=0):
+            for message in (f'm {mods} {group}', f'k {code} 1', f'k {code} 0', 'm 0 0'):
+                keyboard.stdin.write(message + '\n')
+                keyboard.stdin.flush()
+                assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ok'
+
+        def rotate(angle):
+            run(modes, '--transform', state()['outputs'][0]['name'], angle)
+            wait_for(lambda: state()['outputs'][0]['transform'] == ('normal' if angle == '0' else angle),
+                     f'transform {angle}', session)
+
+        def resize(width, height):
+            run('wlr-randr', '--output', state()['outputs'][0]['name'], '--custom-mode',
+                f'{width*2}x{height*2}@60Hz', '--transform', 'normal', '--scale', '2')
+            wait_for(lambda: (state()['outputs'][0]['rect']['width'], state()['outputs'][0]['rect']['height']) == (width, height),
+                     f'surface {width}×{height}', session)
+
+        def press_control(label, name, hold=0):
+            rect = accessible(label, name).get_extents(Atspi.CoordType.WINDOW)
+            click((rect.x + rect.width//2, rect.y + rect.height//2), hold)
+
+        resize(390, 630)
+        pointer = VirtualPointer(work, env)
+        stack.callback(pointer.close)
+        click(find('01-home', 'Files'))
+        notebook = find('02-files', 'Notebook.txt')
+        click(notebook)
+        press_control('03-reader', 'Edit text')
+        doc = accessible('04-editor', 'Text')
+        assert Atspi.Text.get_text(doc, 0, -1) == BASE
+        assert doc.get_state_set().contains(Atspi.StateType.MULTI_LINE)
+        keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
+                                                        stdout=subprocess.PIPE, text=True, bufsize=1))
+        stack.callback(keyboard.terminate)
+        assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ready'
+        press(33, 4)  # Ctrl+F
+        accessible('05-find', 'Find in document')
+        for code in (40, 21, 36, 49):  # Єнот using the Ukrainian XKB layout
+            press(code, 1 if code == 40 else 0, group=1)
+        press(28)
+        doc = accessible('06-match', 'Text')
+        assert Atspi.Text.get_n_selections(doc) == 1
+        selected = Atspi.Text.get_selection(doc, 0)
+        assert Atspi.Text.get_text(doc, selected.start_offset, selected.end_offset) == MATCH
+        press(46, 4)  # Ctrl+C, the matched range
+        press(1)  # close Find
+        wait_for(lambda: not accessible(None, 'Find in document', optional=True), 'closed Find bar', session)
+        doc = accessible('07-edit', 'Text')
+        wait_for(lambda: Atspi.Text.get_text(doc, 0, -1) == BASE, 'unchanged UTF-8 document', session)
+        keyboard_control = accessible(None, 'Keyboard').get_extents(Atspi.CoordType.WINDOW)
+        assert keyboard_control.width == keyboard_control.height == 48, keyboard_control
+        click((keyboard_control.x + 24, keyboard_control.y + 24))
+        accessible('08-ime-portrait', 'Space')
+        rotate('90')
+        accessible('09-ime-landscape', 'Space')
+        before = Atspi.Text.get_caret_offset(accessible(None, 'Text'))
+        assert 0 < before <= len(BASE), before
+        press_control(None, 'Space')
+        typed = BASE[:before] + ' ' + BASE[before:]
+        def document_equals(content):
+            doc = accessible(None, 'Text', optional=True)
+            return doc and Atspi.Text.get_text(doc, 0, -1) == content
+
+        wait_for(lambda: document_equals(typed), 'inline keyboard text at the rotated caret', session)
+        rect = accessible(None, 'Keyboard').get_extents(Atspi.CoordType.WINDOW)
+        assert rect.width == rect.height == 48, rect
+        rotate('270')
+        accessible('10-ime-landscape-270', 'Space')
+        rotate('0')
+        accessible('11-ime-portrait-return', 'Space')
+        assert document_equals(typed)
+        assert Atspi.Text.get_caret_offset(accessible(None, 'Text')) == before + 1
+        press(1)
+        wait_for(lambda: not accessible(None, 'Space', optional=True), 'closed keyboard', session)
+        resize(320, 520)
+        rect = accessible('11b-compact', 'Keyboard').get_extents(Atspi.CoordType.WINDOW)
+        assert rect.width == rect.height == 48, rect
+        click((rect.x + 24, rect.y + 24))
+        accessible('11c-compact-ime', 'Space')
+        press(1)
+        wait_for(lambda: not accessible(None, 'Space', optional=True), 'closed compact keyboard', session)
+        resize(390, 630)
+        press(30, 4)  # Ctrl+A
+        press(47, 4)  # Ctrl+V reads the mobile Wayland selection back into the document
+        wait_for(lambda: document_equals(MATCH), 'pasted UTF-8 selection', session)
+        press(28)
+        wait_for(lambda: document_equals(REPLACEMENT), 'new line after the pasted UTF-8 selection', session)
+        frame('12-draft')
+        assert fixture.read_text() == BASE, 'edit wrote to disk before review'
+        press(31, 4)  # Ctrl+S opens the existing review
+        press_control('13-write-review', 'Hold 1 second to confirm', 2.16)
+        wait_for(lambda: fixture.read_text() == REPLACEMENT, 'real SHA-checked file write', session)
+        frame('14-saved')
+        press_control('15-new-draft', 'Edit text')
+        wait_for(lambda: document_equals(REPLACEMENT), 'reopened stored document', session)
+        press(30)  # a regular edit must require discard confirmation
+        wait_for(lambda: document_equals('a' + REPLACEMENT), 'new unsaved edit', session)
+        press_control(None, 'Back')
+        press_control('16-discard', 'Hold 1 second to discard', .14)
+        assert fixture.read_text() == REPLACEMENT
+        press_control(None, 'Keep editing')
+        wait_for(lambda: document_equals('a' + REPLACEMENT), 'draft after keep editing', session)
+        press_control(None, 'Back')
+        press_control(None, 'Hold 1 second to discard', 1.18)
+        accessible('17-after-discard', 'Folder actions')
+        assert fixture.read_text() == REPLACEMENT
+        print(json.dumps({'file': fixture.name, 'original_bytes': len(BASE.encode()), 'saved_bytes': len(REPLACEMENT.encode()),
+                          'rotations': ['90', '270', '0'], 'clipboard_match': MATCH, 'discard_checked': True, 'cpu_requested': cpu}, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--stage', type=Path, required=True)
+    parser.add_argument('--artifacts', type=Path, required=True)
+    parser.add_argument('--cpu', action='store_true')
+    options = parser.parse_args()
+    options.artifacts.mkdir(parents=True, exist_ok=True)
+    run_editor(options.stage.resolve(), options.artifacts.resolve(), options.cpu)
+
+
+if __name__ == '__main__':
+    main()

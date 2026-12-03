@@ -9,7 +9,7 @@ static struct {
     int fd;
     bool paste, receiving, abandoned;
     uint64_t deadline;
-    size_t cursor;
+    size_t cursor, start, end;
     char original[TEXT_LIMIT+1];
     char received[TEXT_LIMIT+1];
     size_t received_length;
@@ -40,8 +40,9 @@ static void clipboard_start(App *a, bool paste) {
     if (clipboard.fd>=0) {toast(a,"Clipboard transfer in progress"); return;}
     if (a->screen != FILE_EDIT && (paste || a->screen != FILE_TEXT)) return;
     if (paste && a->fs_truncated) return;
-    if (!paste && shell_wl_copy_touch(a)) return;
+    if (!paste && shell_wl_copy_selection(a)) return;
     int fd;
+    mobile_text_range(a,&clipboard.start,&clipboard.end);
     if (paste && shell_wl_receive_text(&fd)) {
         if (fd<0) {toast(a,"Clipboard text unavailable"); return;}
         clipboard.fd=fd;
@@ -53,7 +54,9 @@ static void clipboard_start(App *a, bool paste) {
     }
     fd = memfd_create("mainline-clipboard", MFD_CLOEXEC);
     if (fd < 0) {toast(a,"Clipboard unavailable"); return;}
-    if (!paste && (write(fd,a->fs_text,a->fs_length)!=(ssize_t)a->fs_length || lseek(fd,0,SEEK_SET)<0)) {
+    size_t start=clipboard.start,end=clipboard.end;
+    if(start==end){start=0;end=a->fs_length;}
+    if (!paste && (write(fd,a->fs_text+start,end-start)!=(ssize_t)(end-start) || lseek(fd,0,SEEK_SET)<0)) {
         close(fd); toast(a,"Could not copy text"); return;
     }
     pid_t child = fork();
@@ -74,15 +77,18 @@ static void clipboard_start(App *a, bool paste) {
 }
 
 static bool clipboard_paste_target(const App *a) {
-    return !clipboard.abandoned && a->screen==FILE_EDIT && !a->fs_truncated &&
+    size_t start,end;
+    mobile_text_range(a,&start,&end);
+    return start==clipboard.start&&end==clipboard.end&& !clipboard.abandoned && a->screen==FILE_EDIT && !a->fs_truncated &&
         a->fs_cursor==clipboard.cursor && !strcmp(a->fs_text,clipboard.original);
 }
 
 static void clipboard_insert(App *a, const char *text, size_t length) {
     if (!clipboard_paste_target(a)) return;
-    if (length>TEXT_LIMIT-a->fs_length) toast(a,"Clipboard text exceeds editor limit");
+    if (length>TEXT_LIMIT-a->fs_length+clipboard.end-clipboard.start) toast(a,"Clipboard text exceeds editor limit");
     else if (!clipboard_utf8(text,length)) toast(a,"Clipboard text is not UTF-8");
     else if (length) {
+        (void)mobile_text_delete_selection(a);
         size_t at=a->fs_cursor;
         memmove(a->fs_text+at+length,a->fs_text+at,a->fs_length-at+1);
         memcpy(a->fs_text+at,text,length);
@@ -102,7 +108,7 @@ static void clipboard_read(App *a) {
         ssize_t used=read(clipboard.fd,clipboard.received+length,sizeof(clipboard.received)-length);
         if (used>0) {
             clipboard.received_length+=(size_t)used;
-            if (clipboard.received_length<=TEXT_LIMIT-a->fs_length) return;
+            if (clipboard.received_length<=TEXT_LIMIT-a->fs_length+clipboard.end-clipboard.start) return;
             toast(a,"Clipboard text exceeds editor limit");
         } else if (used==0) {
             clipboard.received[length]=0;

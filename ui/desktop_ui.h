@@ -885,6 +885,7 @@ static void desktop_show(App*a,int view){
     desktop_state.view=view;a->qs.visible=false;a->home_scroll=0;cancel_pointer(a);screen(a,HOME);a->shell.tab=desktop_selected_tab(a);a->dirty=true;
 }
 #include "desktop_files.h"
+#include "mobile_text.h"
 static void desktop_caption_icon(App *a, Rect button, int action, int size, uint32_t c)
 {
     int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
@@ -1018,6 +1019,7 @@ static bool desktop_action(App*a,int id){
     if(id==A_FS_SEL_DELETE&&(!a->fs_can_trash||a->screen!=FILE_BROWSER||!a->fs_select))return true;
     if(id==D_SUSPEND){desktop_suspend(a);return true;}
     if(id==D_ROTATION){desktop_rotation_switch(a);return true;}
+    if(mobile_text_action(a,id))return true;
     if(id==D_COPY_TEXT||id==D_PASTE_TEXT){clipboard_start(a,id==D_PASTE_TEXT);return true;}
     if(id>=A_NAV_MODE&&id<A_NAV_MODE+3){a->nav_mode=(unsigned)(id-A_NAV_MODE);a->dirty=true;return true;}
     if(!desktop_mode)return false;
