@@ -4,11 +4,11 @@ Mainline Shell is a Wayland shell for Linux phones, tablets and desktops. Its ow
 
 ## Screenshots
 
-**Desktop · Graphite**
+**Desktop · Daylight**
 
-<img src="docs/screenshots/desktop-graphite.png" alt="Mainline Shell desktop with the Files window, top panel and dock" width="1000">
+<img src="docs/screenshots/desktop-daylight.png" alt="Mainline Shell desktop with Files, Settings, Terminal, a top panel and a dock" width="1000">
 
-Native Arch Wayland session started through SDDM in a QHD KVM guest. Files shows the guest’s home directory.
+Native Arch Wayland session started through SDDM in a QHD KVM guest, with live Files, Settings and VTE Terminal windows. [View the same desktop in Graphite](docs/screenshots/desktop-graphite.png).
 
 **Mobile · Daylight**
 
