@@ -951,10 +951,14 @@ class Output:
             # The workspace numbers in the panel show the first three. Every
             # workspace of this display stays reachable from here.
             menu.append(Gtk.SeparatorMenuItem())
+            branch = Gtk.MenuItem(label=self.tr("All workspaces", "Усі робочі столи"))
+            targets = Gtk.Menu()
             for entry in entries:
                 item = Gtk.MenuItem(label=self.workspace_label(entry["num"], entry["windows"], entry["visible"]))
                 item.connect("activate", lambda _, target=entry["num"]: self.desktop.workspace_action(self.name, target))
-                menu.append(item)
+                targets.append(item)
+            branch.set_submenu(targets)
+            menu.append(branch)
         menu.show_all()
         menu.popup_at_pointer(event)
         return True
