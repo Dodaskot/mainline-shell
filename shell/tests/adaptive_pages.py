@@ -117,9 +117,9 @@ def verify_pages(shell, env, size, click, capture):
                  'selected window focused', shell)
         press(home(), 'Windows')
         tasks = page('Running applications')
-        close_buttons = [node for node in children(tasks) if node and node.get_name() == '×']
-        assert len(close_buttons) == 2
-        close = max(center(node) for node in close_buttons)
+        close_positions = [center(button(tasks, f'Close: Adaptive {i}')) for i in range(2)]
+        assert close_positions[0] != close_positions[1]
+        close = close_positions[index]
         click(*close)
         wait_for(lambda: clients[index].poll() is not None, 'selected window closed', shell)
         assert clients[1-index].poll() is None
