@@ -185,11 +185,32 @@ class Desktop:
         self.subscriber = Gio.Subprocess.new(monitor, Gio.SubprocessFlags.STDOUT_PIPE)
         self.events = Gio.DataInputStream.new(self.subscriber.get_stdout_pipe())
         self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
+        self.bus_registration = None
+        self.bus_owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE,
+                                          self.bus_acquired, None, None)
         self.tick()
         self.refresh()
         self.refresh_controls()
         GLib.timeout_add_seconds(1, self.tick)
         GLib.timeout_add_seconds(4, self.refresh_controls)
+
+    def bus_acquired(self, connection, _name):
+        try:
+            self.bus_registration = (connection, connection.register_object(BUS_PATH, BUS_INTERFACE, self.bus_call))
+        except GLib.Error as error:
+            print(f"mainline-shell: desktop bus: {error}", file=sys.stderr)
+
+    def bus_call(self, _connection, _sender, _path, _interface, method, parameters, invocation):
+        panel, = parameters.unpack()
+        if method != "Open" or panel not in BUS_PANELS:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "Unknown desktop panel")
+            return
+        bar = self.bars.get(self.focused_output())
+        if bar is None:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "No desktop output")
+            return
+        GLib.idle_add(lambda: bar.open(panel) and False)
+        invocation.return_value(None)
 
     def tr(self, english, ukrainian, german=None):
         chosen = self.settings.get("language")
@@ -627,6 +648,10 @@ class Desktop:
             screen.destroy()
         if self.overview_preview:
             self.overview_preview.close()
+        if self.bus_registration:
+            connection, registration = self.bus_registration
+            connection.unregister_object(registration)
+        Gio.bus_unown_name(self.bus_owner)
         self.subscriber.force_exit()
         self.subscriber.wait(None)
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -2866,40 +2891,79 @@ class Output:
         return True
 
     def editor(self):
-        self.popup_body.set_size_request(min(560, self.output["rect"]["width"] - 24), -1)
-        shortcuts = button(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"),
-                           "preferences-desktop-keyboard-shortcuts-symbolic")
-        shortcuts.set_tooltip_text(self.desktop.shortcuts.get("bindings"))
-        self.heading(self.tr("Configure panel", "Налаштувати панель"), shortcuts)
+        mark(self.popup_body, "ml-editor")
+        rect = self.output["rect"]
+        self.popup_body.set_size_request(min(760, rect["width"] - 24), -1)
+        title = self.tr("Configure panel", "Налаштувати панель")
+        self.popup.get_accessible().set_name(title)
+        shortcuts = mark(button(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), lambda: self.open("bindings"),
+                                "keyboard"), "ml-detail-control", "ml-header-action")
+        if hint := self.desktop.shortcuts.get("bindings"):
+            shortcuts.set_tooltip_text(f"{shortcuts.get_tooltip_text()} ({hint})")
+        self.sheet_heading(title, "panel", shortcuts)
         self.edit_original = deepcopy(self.profile)
         self.edit_next = deepcopy(self.profile)
         self.edit_saved = deepcopy(self.desktop.profiles.data)
         scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        # A layer-shell popup has no outer window decoration to provide a
-        # useful default height for this viewport. Reserve space for its rows.
-        view_height = min(520, max(72, self.output["rect"]["height"] - 200))
-        scrolled.set_min_content_height(view_height)
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scrolled.set_propagate_natural_height(True)
+        # A layer-shell popup has no outer window to scroll. Keep the footer
+        # visible and scroll the rows inside the work area.
+        # Header, footer, message and the margins around the popup.
+        reserved = (16 if self.fullscreen else self.profile["height"] + (self.bottom_size or (0, 0))[1] + 24) + 190
+        limit = max(160, rect["height"] - reserved)
+        scrolled.set_max_content_height(limit)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=4, margin_end=8,
+                         margin_top=2, margin_bottom=6)
         scrolled.add(column)
         self.popup_body.pack_start(scrolled, True, True, 0)
         self.rotation_controls(column)
         self.popup_focus = self.edit_grid(column)
-        commands = Gtk.Box(spacing=7)
-        for text, action in (
-                (self.tr("Apply", "Застосувати"), self.apply_editor),
-                (self.tr("Undo", "Скасувати останню зміну"), self.undo_editor),
-                (self.tr("Reset", "Скинути"), self.reset_editor),
-                (self.tr("Save display layout", "Зберегти розміщення моніторів"), self.save_layout)):
-            commands.add(button(text, action))
+        column.show_all()
+        _, content = column.get_preferred_height_for_width(max(1, min(760, rect["width"] - 24) - 40))
+        scrolled.set_min_content_height(min(content, limit))
+        commands = Gtk.Box(spacing=8, margin_top=2)
+        for text, action, primary in (
+                (self.tr("Apply", "Застосувати"), self.apply_editor, True),
+                (self.tr("Undo", "Скасувати останню зміну"), self.undo_editor, False),
+                (self.tr("Reset", "Скинути"), self.reset_editor, False)):
+            control = mark(button(text, action), "ml-detail-control")
+            if primary:
+                mark(control, "ml-primary")
+                control.set_size_request(132, -1)
+            commands.add(control)
+        commands.pack_end(mark(button(self.tr("Save display layout", "Зберегти розміщення моніторів"), self.save_layout),
+                               "ml-detail-control"), False, False, 0)
         self.popup_body.add(commands)
-        self.edit_message = label(xalign=0, wrap=True, max_width_chars=42)
+        self.edit_message = mark(label(xalign=0, wrap=True, max_width_chars=60), "ml-muted")
         self.popup_body.add(self.edit_message)
+        self.edit_preview_hint()
+
+    def edit_preview_hint(self):
+        if self.popup_kind != "editor" or not hasattr(self, "edit_message"):
+            return
+        if panel_profile(self.edit_next) != panel_profile(self.desktop.profiles.panel(self.identity)):
+            self.edit_message.set_text(self.tr("The panel shows a preview. Apply keeps it; closing restores the saved panel.",
+                                               "Панель показує попередній перегляд. «Застосувати» зберігає зміни, "
+                                               "закриття повертає збережену панель."))
 
     def rotation_controls(self, column):
+        rect = self.output["rect"]
+        current = Gtk.Box(spacing=10)
+        current.pack_start(mark(label(self.tr("Current display", "Поточний екран"), xalign=0), "ml-editor-section"),
+                           False, False, 0)
+        model = self.output.get("model")
+        mode = self.output.get("current_mode") or {}
+        size = (f"{mode['width']} × {mode['height']}" if mode.get("width") and mode.get("height")
+                else f"{rect['width']} × {rect['height']}")
+        current.pack_start(mark(label(f"{model} · {self.name} ({size})" if model else f"{self.name} ({size})",
+                                      xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted"), True, True, 0)
+        self.edit_all = Gtk.CheckButton(label=self.tr("Apply to all displays", "Застосувати до всіх екранів"))
+        current.pack_end(self.edit_all, False, False, 0)
+        column.add(current)
         title = self.tr("Display rotation", "Поворот екрана")
-        column.add(mark(label(title, xalign=0), "ml-heading"))
         row = Gtk.Box(spacing=8)
+        row.pack_start(label(title, xalign=0, width_chars=14), False, False, 0)
         self.rotation_display = Gtk.ComboBoxText()
         self.rotation_display.get_accessible().set_name(self.tr("Display", "Екран"))
         row.pack_start(self.rotation_display, True, True, 0)
@@ -2913,7 +2977,7 @@ class Output:
         self.rotation_handler = self.rotation_display.connect("changed", self.update_rotation_choice)
         self.refresh_rotation_displays()
         row.add(self.rotation)
-        row.add(button(self.tr("Apply rotation", "Застосувати поворот"), self.apply_rotation))
+        row.add(mark(button(self.tr("Apply rotation", "Застосувати поворот"), self.apply_rotation), "ml-detail-control"))
         column.add(row)
 
     def refresh_rotation_displays(self):
@@ -2974,19 +3038,20 @@ class Output:
             self.edit_message.set_text(str(error))
 
     def edit_grid(self, column):
-        self.edit_options = Gtk.Grid(row_spacing=6, column_spacing=8)
+        self.edit_options = Gtk.Grid(row_spacing=8, column_spacing=12, column_homogeneous=False)
         column.add(self.edit_options)
         self.edit_widgets = {}
-        for index, (key, (low, high)) in enumerate(PANEL_NUMBERS.items()):
-            self.edit_options.attach(label(self.tr(*PANEL_KEYS[key]), xalign=0), 0, index, 1, 1)
+        cells = []
+        for key, (low, high) in PANEL_NUMBERS.items():
             digits = dict(zip(PANEL_NUMBERS, DIGITS))[key]
             control = Gtk.SpinButton.new_with_range(low, high, 1 if not digits else .1)
             control.set_digits(digits)
             control.set_value(self.edit_next[key])
+            control.set_width_chars(5)
             control.get_accessible().set_name(self.tr(*PANEL_KEYS[key]))
             control.connect("value-changed", lambda w, field=key: self.edit_value(field, w.get_value()))
-            self.edit_options.attach(control, 1, index, 1, 1)
             self.edit_widgets[key] = control
+            cells.append((self.tr(*PANEL_KEYS[key]), control))
         for key, title, indexes in (
                 ("density", self.tr("Density", "Щільність"), (("compact", "Compact", "Компактна"), ("regular", "Regular", "Звичайна"), ("large", "Large", "Велика"))),
                 ("dock_mode", self.tr("Bottom dock", "Нижня панель"),
@@ -2994,82 +3059,112 @@ class Output:
                   ("gesture", "Show on gesture or click", "Показувати жестом або натисканням"))),
                 ("time", self.tr("Clock", "Годинник"), (("24h-date", "24h with date", "24 год із датою"), ("24h", "24h", "24 год"),
                                                        ("12h-date", "12h with date", "12 год із датою"), ("12h", "12h", "12 год")))):
-            row = len(self.edit_widgets)
             choice = Gtk.ComboBoxText()
             for token, en, uk in indexes:
                 choice.append(token, self.tr(en, uk))
             choice.set_active_id(self.edit_next[key])
             choice.get_accessible().set_name(title)
             choice.connect("changed", lambda w, field=key: self.edit_value(field, w.get_active_id()))
-            self.edit_options.attach(label(title, xalign=0), 0, row, 1, 1)
-            self.edit_options.attach(choice, 1, row, 1, 1)
             self.edit_widgets[key] = choice
-        self.edit_all = Gtk.CheckButton(label=self.tr("Apply to all displays", "Застосувати до всіх екранів"))
-        column.add(self.edit_all)
-        module_title = mark(label(self.tr("Panel modules", "Модулі панелі"), xalign=0), "ml-heading")
-        column.add(module_title)
-        self.edit_list = Gtk.ListStore(str, str, str, str)
-        self.edit_tree = Gtk.TreeView(model=self.edit_list, reorderable=True)
-        self.edit_tree.append_column(Gtk.TreeViewColumn(self.tr("Module", "Модуль"), Gtk.CellRendererText(), text=1))
-        choices = Gtk.ListStore(str, str)
-        for zone, names in SIDE_NAMES.items():
-            choices.append((zone, self.tr(*names)))
-        choices.append(("hidden", self.tr("Hidden", "Приховано")))
-        which = Gtk.CellRendererCombo(editable=True, has_entry=False, model=choices, text_column=1)
-        which.connect("changed", self.edit_zone, choices)
-        self.edit_tree.append_column(Gtk.TreeViewColumn(self.tr("Position", "Позиція"), which, text=3))
-        column.add(self.edit_tree)
-        order = Gtk.Box(spacing=6)
-        order.add(button(self.tr("Move earlier", "Перемістити раніше"), lambda: self.reorder_edit(-1), "go-up-symbolic", show_label=True))
-        order.add(button(self.tr("Move later", "Перемістити пізніше"), lambda: self.reorder_edit(1), "go-down-symbolic", show_label=True))
-        column.add(order)
+            cells.append((title, choice))
+        # Two columns at desktop width, one on a narrow portrait output.
+        columns = 2 if self.output["rect"]["width"] >= 760 else 1
+        rows = (len(cells) + columns - 1) // columns
+        for index, (title, control) in enumerate(cells):
+            place, line = divmod(index, rows)
+            name = label(title, xalign=0, wrap=True, max_width_chars=26)
+            name.set_hexpand(True)
+            self.edit_options.attach(name, place * 2, line, 1, 1)
+            control.set_valign(Gtk.Align.CENTER)
+            control.set_size_request(176 if columns == 2 else -1, -1)
+            self.edit_options.attach(control, place * 2 + 1, line, 1, 1)
+        column.add(mark(label(self.tr("Panel modules", "Модулі панелі"), xalign=0), "ml-editor-section"))
+        self.edit_modules = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        column.add(self.edit_modules)
         self.load_edit_rows()
-        self.edit_list.connect("rows-reordered", lambda *_: self.edit_from_rows())
-        self.edit_tree.connect("drag-end", self.editor_drag_end)
         return self.edit_widgets["height"]
 
-    def editor_drag_end(self, tree, _context):
-        def finish():
-            if self.popup_kind == "editor" and self.edit_tree is tree:
-                self.edit_from_rows()
-            return GLib.SOURCE_REMOVE
-
-        GLib.idle_add(finish)
-
     def load_edit_rows(self):
-        self.edit_list.clear()
         used = set()
+        self.edit_rows = []
         for zone in ZONES:
             for name in self.edit_next[zone]:
-                self.edit_list.append((name, self.tr(*MOD_NAMES[name]), zone, self.tr(*SIDE_NAMES[zone])))
+                self.edit_rows.append([name, zone])
                 used.add(name)
-        for name in MODULES:
-            if name not in used:
-                self.edit_list.append((name, self.tr(*MOD_NAMES[name]), "hidden", self.tr("Hidden", "Приховано")))
+        self.edit_rows.extend([name, "hidden"] for name in MODULES if name not in used)
+        self.render_edit_rows()
 
-    def edit_zone(self, _renderer, path, selected, choices):
-        row = self.edit_list[path]
-        row[2], row[3] = choices[selected]
+    def render_edit_rows(self, focus=None):
+        replace_contents(self.edit_modules)
+        zones = (*ZONES, "hidden")
+        titles = {**{zone: self.tr(*SIDE_NAMES[zone]) for zone in ZONES}, "hidden": self.tr("Hidden", "Приховано")}
+        for index, (name, zone) in enumerate(self.edit_rows):
+            module = self.tr(*MOD_NAMES[name])
+            tint = MODULE_TINTS.get(name, "sky")
+            row = mark(Gtk.Box(spacing=8), "ml-chrome-tile", "ml-module-row", "ml-" + tint)
+            row.pack_start(mark(icon(MODULE_GLYPHS[name], 20), "ml-chrome-glyph"), False, False, 0)
+            row.pack_start(mark(label(module, xalign=0, ellipsize=Pango.EllipsizeMode.END, width_chars=12),
+                                "ml-detail-title"), True, True, 0)
+            segment = mark(Gtk.Box(spacing=2, valign=Gtk.Align.CENTER), "ml-segment")
+            group = None
+            for choice in zones:
+                toggle = mark(Gtk.RadioButton.new_with_label_from_widget(group, titles[choice]), "ml-button")
+                toggle.set_mode(False)
+                group = group or toggle
+                toggle.get_accessible().set_name(f"{module} · {titles[choice]}")
+                toggle.set_active(choice == zone)
+                toggle.connect("toggled", lambda button, row_name=name, value=choice:
+                               button.get_active() and self.edit_zone(row_name, value))
+                segment.add(toggle)
+            row.pack_start(segment, False, False, 0)
+            for direction, glyph, en, uk in ((-1, "arrow-up", f"Move {module} earlier", f"Перемістити «{module}» раніше"),
+                                             (1, "arrow-down", f"Move {module} later", f"Перемістити «{module}» пізніше")):
+                move = mark(button(self.tr(en, uk), lambda row_name=name, step=direction: self.reorder_edit(row_name, step),
+                                   glyph), "ml-detail-control", "ml-header-action")
+                move.set_valign(Gtk.Align.CENTER)
+                target = index + direction
+                move.set_sensitive(0 <= target < len(self.edit_rows) and self.edit_rows[target][1] == zone)
+                row.pack_start(move, False, False, 0)
+                if focus == (name, direction):
+                    GLib.idle_add(lambda widget=move: widget.grab_focus() and False)
+            self.edit_modules.add(row)
+        self.edit_modules.show_all()
+
+    def edit_zone(self, name, zone):
+        row = next(row for row in self.edit_rows if row[0] == name)
+        if row[1] == zone:
+            return
+        # A module joins the end of its new zone.
+        self.edit_rows.remove(row)
+        row[1] = zone
+        last = max((index for index, item in enumerate(self.edit_rows) if item[1] == zone), default=None)
+        if last is None:
+            order = (*ZONES, "hidden")
+            last = max((index for index, item in enumerate(self.edit_rows)
+                        if order.index(item[1]) < order.index(zone)), default=-1)
+        self.edit_rows.insert(last + 1, row)
         self.edit_from_rows()
+        GLib.idle_add(lambda: self.popup_kind == "editor" and self.render_edit_rows() and False)
 
     def edit_from_rows(self):
         for zone in ZONES:
-            self.edit_next[zone] = [row[0] for row in self.edit_list if row[2] == zone]
+            self.edit_next[zone] = [name for name, side in self.edit_rows if side == zone]
+        self.edit_next["hidden"] = [name for name, side in self.edit_rows if side == "hidden"]
         self.set_profile(self.edit_next)
+        self.edit_preview_hint()
 
-    def reorder_edit(self, direction):
-        _, row = self.edit_tree.get_selection().get_selected()
-        if row is None:
-            return
-        old = self.edit_list.get_path(row).get_indices()[0]
-        new = old + direction
-        if 0 <= new < len(self.edit_list):
-            self.edit_list.swap(row, self.edit_list.get_iter((new,)))
+    def reorder_edit(self, name, direction):
+        index = next(index for index, row in enumerate(self.edit_rows) if row[0] == name)
+        target = index + direction
+        if 0 <= target < len(self.edit_rows) and self.edit_rows[target][1] == self.edit_rows[index][1]:
+            self.edit_rows[index], self.edit_rows[target] = self.edit_rows[target], self.edit_rows[index]
             self.edit_from_rows()
+            self.render_edit_rows(focus=(name, direction))
 
     def edit_value(self, key, value):
         self.edit_next[key] = value
         self.set_profile(self.edit_next)
+        self.edit_preview_hint()
 
     def apply_editor(self):
         try:
