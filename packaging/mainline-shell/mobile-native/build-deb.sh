@@ -22,7 +22,7 @@ for asset in font_w7.h app_icons_data.h; do
 done
 "$here/fetch-sources.sh" "$inputs" >&2
 package=mainline-shell-mobile-native
-version="$(cat "$here/../VERSION")-21"
+version="$(cat "$here/../VERSION")-22"
 stage=$(mktemp -d)
 work=$(mktemp -d)
 trap 'rm -rf -- "$stage" "$work"' EXIT

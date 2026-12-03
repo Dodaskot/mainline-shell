@@ -36,6 +36,44 @@ static inline uint32_t canvas_blend(uint32_t under,uint32_t color,unsigned int a
     return ((((color&0xff00ffu)*over+(under&0xff00ffu)*rest)>>8)&0xff00ffu)|
            (((((color>>8)&0x0000ffu)*over+((under>>8)&0xff00ffu)*rest))&0xff00ff00u);
 }
+
+/* Preserve the pixels beneath ink so optical inputs can omit the ink after
+ * the visible frame is painted. A later opaque draw invalidates the record. */
+typedef struct {
+    uint32_t base, painted;
+#ifdef MAINLINE_SHELL
+    uint32_t room_base;
+#endif
+} CanvasInk;
+static CanvasInk optical_ink[CANVAS_MAX_HEIGHT][NW];
+static struct { int left,right; } optical_span[CANVAS_MAX_HEIGHT];
+static uint32_t *optical_canvas;
+
+static inline bool optical_ink_matches(const CanvasInk *ink,uint32_t current){
+    return ink->painted==(0x1000000u|(current&0xffffffu));
+}
+static inline void optical_span_add(int y,int left,int right){
+    if(!optical_span[y].right||left<optical_span[y].left)optical_span[y].left=left;
+    if(right>optical_span[y].right)optical_span[y].right=right;
+}
+
+#ifdef MAINLINE_SHELL
+static bool optical_symbols;
+#endif
+/* Symbol artwork belongs to the pane that owns it. Keep it in FRAME and
+ * UNDER, and use the colour below it when another pane samples ROOM. */
+static inline void canvas_symbol_pixel(uint32_t *pixels,int x,int y,uint32_t painted){
+    uint32_t *dst=&pixels[(size_t)y*NW+x];
+#ifdef MAINLINE_SHELL
+    if(optical_symbols&&pixels==optical_canvas&&((painted^*dst)&0xffffffu)){
+        CanvasInk *ink=&optical_ink[y][x];
+        uint32_t room_base=optical_ink_matches(ink,*dst)?ink->room_base:*dst;
+        *ink=(CanvasInk){painted,0x1000000u|(painted&0xffffffu),room_base};
+        optical_span_add(y,x,x+1);
+    }
+#endif
+    *dst=painted;
+}
 static inline uint32_t canvas_mix(uint32_t from,uint32_t to,float amount){
     return canvas_blend(from,to,(unsigned int)(amount<=0?0:(amount>=1?255:amount*255.f+.5f)));
 }
@@ -68,7 +106,7 @@ static void canvas_rgba(uint32_t*pixels,Bounds b,int x0,int y0,const uint8_t*rgb
         for(int x=0;x<w;x++,s+=4){
             int px=x0+x;if(px<b.x0||px>=b.x1||!s[3])continue;
             uint32_t color=(uint32_t)s[0]<<16|(uint32_t)s[1]<<8|s[2];
-            row[px]=s[3]==255?color:canvas_blend(row[px],color,s[3]);
+            canvas_symbol_pixel(pixels,px,py,s[3]==255?color:canvas_blend(row[px],color,s[3]));
         }
     }
 }
@@ -159,7 +197,7 @@ static void canvas_capsule(uint32_t*pixels,Bounds b,float ax,float ay,float bx,f
             t=t<0?0:(t>1?1:t);
             float ex=px-(ax+t*dx),ey=py-(ay+t*dy);
             unsigned int value=(unsigned int)(canvas_cover(sqrtf(ex*ex+ey*ey)-radius)*255.f+.5f);
-            if(value)row[x]=canvas_blend(row[x],color,value);
+            if(value)canvas_symbol_pixel(pixels,x,y,canvas_blend(row[x],color,value));
         }
     }
 }
@@ -189,7 +227,7 @@ static void canvas_triangle(uint32_t*pixels,Bounds b,const float p[6],float radi
             }
             float distance=(side<0?sqrtf(nearest):-sqrtf(nearest))-radius;
             unsigned int value=(unsigned int)(canvas_cover(distance)*255.f+.5f);
-            if(value)row[x]=canvas_blend(row[x],color,value);
+            if(value)canvas_symbol_pixel(pixels,x,y,canvas_blend(row[x],color,value));
         }
     }
 }
@@ -207,7 +245,7 @@ static void canvas_ring(uint32_t*pixels,Bounds b,float cx,float cy,float radius,
             float dx=(float)x+.5f-cx,distance=sqrtf(dx*dx+dy*dy),value=canvas_cover(distance-radius);
             if(inner>0)value*=canvas_cover(inner-distance);
             unsigned int alpha=(unsigned int)(value*255.f+.5f);
-            if(alpha)row[x]=canvas_blend(row[x],color,alpha);
+            if(alpha)canvas_symbol_pixel(pixels,x,y,canvas_blend(row[x],color,alpha));
         }
     }
 }
@@ -425,44 +463,52 @@ static void canvas_mask(uint32_t*pixels,Bounds b,int x,int y,int width,int heigh
         for(int column=left;column<right;column++){unsigned int value=in[column];if(value)out[column]=canvas_blend(out[column],color,value);}
     }
 }
-/* The optical scene sees the page immediately below its typeset glyphs.
- * Remember only rows touched by ink. Compare the painted RGB on extraction
- * so later opaque controls and icons still replace an earlier caption. */
-typedef struct { uint32_t base, painted; } CanvasInk;
-static CanvasInk optical_ink[CANVAS_MAX_HEIGHT][NW];
-static struct { int left,right; } optical_span[CANVAS_MAX_HEIGHT];
-static uint32_t *optical_canvas;
 static void optical_begin(uint32_t *pixels){
-    for(int y=0;y<NH;y++){
+    for(int y=0;y<CANVAS_MAX_HEIGHT;y++){
         int left=optical_span[y].left,right=optical_span[y].right;
         if(left<right)memset(&optical_ink[y][left],0,(size_t)(right-left)*sizeof(CanvasInk));
     }
     memset(optical_span,0,sizeof(optical_span));optical_canvas=pixels;
-}
-static uint32_t optical_pixel(int x,int y,uint32_t current){
-    const CanvasInk *ink=&optical_ink[y][x];
-    return ink->painted==(0x1000000u|(current&0xffffffu))?ink->base:current;
 }
 static void canvas_text_mask(uint32_t*pixels,Bounds b,int x,int y,int w,int h,const uint8_t*alpha,uint32_t color){
     if(pixels!=optical_canvas){canvas_mask(pixels,b,x,y,w,h,alpha,color);return;}
     int l=x>b.x0?x:b.x0,r=x+w<b.x1?x+w:b.x1,t=y>b.y0?y:b.y0,e=y+h<b.y1?y+h:b.y1;
     if(l>=r)return;
     for(int py=t;py<e;py++){
-        if(!optical_span[py].right||l<optical_span[py].left)optical_span[py].left=l;
-        if(r>optical_span[py].right)optical_span[py].right=r;
+        optical_span_add(py,l,r);
         for(int px=l;px<r;px++){
             unsigned a=alpha[(size_t)(py-y)*w+px-x];if(!a)continue;
             uint32_t *dst=&pixels[(size_t)py*NW+px];
-            uint32_t base=optical_pixel(px,py,*dst);
+            CanvasInk *ink=&optical_ink[py][px];
+            if(!optical_ink_matches(ink,*dst)){
+                ink->base=*dst;
+#ifdef MAINLINE_SHELL
+                ink->room_base=*dst;
+#endif
+            }
             *dst=canvas_blend(*dst,color,a);
-            optical_ink[py][px]=(CanvasInk){base,0x1000000u|(*dst&0xffffffu)};
+            ink->painted=0x1000000u|(*dst&0xffffffu);
         }
     }
 }
-static void optical_row(uint32_t*dest,const uint32_t*src,int y,int left,int right){
+static void optical_extract_row(uint32_t*dest,const uint32_t*src,int y,int left,int right,bool room){
     memcpy(dest+left,src+left,(size_t)(right-left)*sizeof(*dest));
     if(left<optical_span[y].left)left=optical_span[y].left;
     if(right>optical_span[y].right)right=optical_span[y].right;
-    for(int x=left;x<right;x++)dest[x]=optical_pixel(x,y,src[x]);
+    for(int x=left;x<right;x++){
+        const CanvasInk *ink=&optical_ink[y][x];
+        if(!optical_ink_matches(ink,src[x]))continue;
+#ifdef MAINLINE_SHELL
+        dest[x]=room?ink->room_base:ink->base;
+#else
+        (void)room;dest[x]=ink->base;
+#endif
+    }
+}
+static void optical_row(uint32_t*dest,const uint32_t*src,int y,int left,int right){
+    optical_extract_row(dest,src,y,left,right,false);
+}
+static void optical_room_row(uint32_t*dest,const uint32_t*src,int y,int left,int right){
+    optical_extract_row(dest,src,y,left,right,true);
 }
 #endif

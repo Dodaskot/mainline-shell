@@ -512,7 +512,36 @@ static void desktop_inner_glass_test(App *a){
     a->qs.visible=false;
 }
 
+static void desktop_optical_ink_test(App *a){
+    const char *saved_theme=ui_theme->code;
+    assert(theme_select(a,"daylight"));
+    const uint32_t backdrop=0x97485470u;
+    const int x=nx(24),y=nx(24);
+    uint32_t room[NW],under[NW];
+    uint32_t *frame=a->pixels+(size_t)y*NW;
+    frame[x]=backdrop;
+    optical_begin(a->pixels);
+    icon(a,ICON_CLOSE,0,0,48,0x2545d5u);
+    uint32_t symbol=frame[x];
+    assert((symbol&0xffffffu)==0x2545d5u);
+
+    const uint8_t alpha=255;
+    canvas_text_mask(a->pixels,canvas_bounds(a),x,y,1,1,&alpha,0xc41560u);
+    assert(frame[x]==0xc41560u);
+    optical_room_row(room,frame,y,x,x+1);
+    optical_row(under,frame,y,x,x+1);
+    assert(room[x]==backdrop&&under[x]==symbol);
+
+    canvas_rect(a->pixels,canvas_bounds(a),x,y,x+1,y+1,0x007494aeu,255);
+    optical_room_row(room,frame,y,x,x+1);
+    optical_row(under,frame,y,x,x+1);
+    assert(room[x]==frame[x]&&under[x]==frame[x]);
+    optical_begin(NULL);
+    assert(theme_select(a,saved_theme));
+}
+
 static void desktop_glass_test(App *a,const char *helper){
+    desktop_optical_ink_test(a);
     const char *profiles[]={"daylight","aurora","amoled"};
     const int home[]={D_PIN,D_PIN+1,D_PIN+2,D_PIN+3,D_HOME_FIND};
     desktop_state.total=1;desktop_state.matched=1;
@@ -559,7 +588,7 @@ static void desktop_glass_test(App *a,const char *helper){
     ui_effects=FX_OFF;a->screen=HOME;desktop_state.view=0;render(a);
     assert(!gg_mode&&!gg_count&&!glass_inlay);
     gg_client_stop(false);
-    puts("PASS desktop glass across three profiles, Balanced and Maximum, icon underlay and effects off");
+    puts("PASS desktop glass, symbol isolation, icon underlay, Balanced, Maximum and effects off");
 }
 
 int main(int argc,char **argv){
@@ -583,6 +612,7 @@ int main(int argc,char **argv){
         int result=terminal_response(a,argc,argv);free(a->pixels);free(a);return result;
     }
     assert(argc==2&&private_workdir(argv[1]));
+    desktop_optical_ink_test(a);
     mpris_card_test(a);
     const struct {int action;enum Screen screen;int view;} departures[]={
         {A_NAV_HOME,HOME,0},{D_APPS,HOME,1},{D_TASKS,HOME,2},{A_NAV_TERMINAL,HOME,2},

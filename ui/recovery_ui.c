@@ -3304,7 +3304,7 @@ static bool gg_hand(const App*a,unsigned int flags){
         if(!gg_cpu_end(&gg.cpu,0)){gg_client_stop(true);return false;}}
     if((flags&GG_NEW_PANES)&&!(flags&GG_READABLE)){
         if(!gg_cpu_begin(&gg.cpu,GG_ROOM_SLOT,true)){gg_client_stop(true);return false;}
-        for(int y=0;y<NH;y++)optical_row(gg.room+(size_t)y*GG_STRIDE,a->pixels+(size_t)y*NW,y,0,NW);
+        for(int y=0;y<NH;y++)optical_room_row(gg.room+(size_t)y*GG_STRIDE,a->pixels+(size_t)y*NW,y,0,NW);
         if(!gg_cpu_end(&gg.cpu,GG_ROOM_SLOT)){gg_client_stop(true);return false;}
     }
     if(flags&GG_NEW_PANES){memcpy(gg.sh->panes,gg.panes,(size_t)gg_count*sizeof(GgPane));gg.sh->pane_count=(uint32_t)gg_count;gg.sh->look=gg_theme()->look;}
@@ -4142,6 +4142,10 @@ static bool w7_icon_box(App*a,int id,Rect box,bool enabled);
 static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     /* a theme's own picture of it (aero_ui.h, Windows 7's look): in its place */
     if(w7_icon(a,id,x,y,size,c!=MUTED))return;
+#ifdef MAINLINE_SHELL
+    bool previous_symbols=optical_symbols;
+    optical_symbols=true;
+#endif
     /* the icons of a function of their own (2026-11-29, the owner: no icon twice in Windows 7's look), as before */
     switch(id){
     case ICON_INSTALL_LINUX:case ICON_LINUX_SYSTEM:case ICON_TERM_COLORS:id=ICON_LINUX;break;
@@ -4243,6 +4247,9 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case ICON_TUNE:ICON_PATH(6,14,24,14);ICON_PATH(34,14,42,14);icon_ring(a,x,y,size,c,29,14,4);ICON_PATH(6,34,14,34);ICON_PATH(24,34,42,34);icon_ring(a,x,y,size,c,19,34,4);break;
     default:break;
     }
+#ifdef MAINLINE_SHELL
+    optical_symbols=previous_symbols;
+#endif
 }
 /* 2026-11-20 (a tester: holding to confirm was slow and annoying): a hold of 2 or 3 seconds is one
    second now, of 5 seconds two (erasing, formatting, installing); the labels say so. */

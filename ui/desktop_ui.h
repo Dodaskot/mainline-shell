@@ -389,8 +389,11 @@ static void desktop_tile(App*a,Rect box,const char*title,const char*note,int gly
     DesktopApp *entry = id>=D_APP && id<D_APP+APP_VISIBLE ? desktop_state.visible_apps[id-D_APP] : NULL;
     if(entry && entry->has_icon){
         fx_over(a,(Rect){box.x+26,box.y+24,48,48});
+        bool previous_symbols=optical_symbols;
+        optical_symbols=true;
         canvas_rgba(a->pixels,canvas_bounds(a),nx(box.x+26),nx(box.y+24),
                     entry->icon,DESKTOP_ICON_PX,DESKTOP_ICON_PX);
+        optical_symbols=previous_symbols;
     }else icon(a,glyph,box.x+32,box.y+30,36,ORANGE);
     glass_close_inlay(a,box,(Rect){box.x+20,box.y+18,60,60});
     /* GIO already localized desktop entry names and descriptions. */

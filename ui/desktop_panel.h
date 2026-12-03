@@ -27,7 +27,10 @@ static void panel_radio(App *a, int y, const char *name, const char *status, int
         if (on) accent_fill(a, track, 21, false);
         else glass_button(a, track, 21);
     } else rounded(a, track, 21, on?ORANGE:PANEL2);
+    bool previous_symbols=optical_symbols;
+    optical_symbols=true;
     vector_circle(a, enabled?635:580, y+45, 16, 16, available?ui_theme->knob:MUTED);
+    optical_symbols=previous_symbols;
     const char *state = tr(enabled?"On":"Off");
     char label[144];
     snprintf(label, sizeof(label), "%s, %s", tr(name), available?state:status);
