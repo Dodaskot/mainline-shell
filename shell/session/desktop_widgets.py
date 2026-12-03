@@ -74,10 +74,27 @@ PATHS = {
                        ((9, 12), (15, 12)), ((11, 10), (9, 12), (11, 14)), ((13, 10), (15, 12), (13, 14))),
     "workspaces": (((8, 6), (4, 9), (4, 20), (20, 20), (20, 9), (16, 6)),
                   ((8, 6), (8, 4), (16, 4), (16, 6), (8, 6))),
+    "chevron": (((9, 5), (15, 12), (9, 19)),),
+    "chevron-up": (((6, 15), (12, 9), (18, 15)),),
+    "lock": (((6, 21), (6, 10), (18, 10), (18, 21), (6, 21)),
+             ((8, 10), (8, 7), (9, 4), (12, 3), (15, 4), (16, 7), (16, 10)),
+             ((12, 15), (12, 17))),
+    "eye": (((2, 12), (6, 8), (9, 6), (15, 6), (18, 8), (22, 12),
+             (18, 16), (15, 18), (9, 18), (6, 16), (2, 12)),),
+    "headphones": (((4, 14), (4, 10), (5, 6), (8, 3.5), (12, 3), (16, 3.5), (19, 6), (20, 10), (20, 14)),
+                   ((7, 13), (4, 13), (3, 15), (3, 20), (7, 20), (7, 13)),
+                   ((17, 13), (20, 13), (21, 15), (21, 20), (17, 20), (17, 13))),
+    "keyboard": (((2, 5), (22, 5), (22, 19), (2, 19), (2, 5)),
+                 ((6, 9), (7, 9)), ((11, 9), (12, 9)), ((17, 9), (18, 9)),
+                 ((6, 12), (7, 12)), ((11, 12), (12, 12)), ((17, 12), (18, 12)), ((7, 16), (17, 16))),
+    "mouse": (((6, 8), (7, 4), (10, 2), (14, 2), (17, 4), (18, 8), (18, 16),
+              (17, 20), (14, 22), (10, 22), (7, 20), (6, 16), (6, 8)), ((12, 3), (12, 10))),
+    "speaker-off": (((3, 9), (7, 9), (12, 5), (12, 19), (7, 15), (3, 15), (3, 9)),
+                    ((15.5, 9), (21, 15)), ((15.5, 15), (21, 9))),
     "sliders": (((3, 8), (7, 8)), ((11, 8), (21, 8)), ((3, 16), (13, 16)), ((17, 16), (21, 16))),
 }
 CIRCLES = {"compass": ((12, 12, 8.5),), "search": ((10.5, 10.5, 6.5),), "brightness": ((12, 12, 4),),
-           "wifi": ((12, 20, .5),), "sliders": ((9, 8, 2), (15, 16, 2))}
+           "wifi": ((12, 20, .5),), "eye": ((12, 12, 2.8),), "sliders": ((9, 8, 2), (15, 16, 2))}
 DAYLIGHT_TILE_TINTS = {
     "sky": "#cde7ff", "apricot": "#ffe4b3", "mint": "#bdf3da",
     "lavender": "#eedbff", "aqua": "#baf0f6", "rose": "#ffd6d9",
@@ -170,6 +187,22 @@ def style(settings):
           border-color: alpha({accent}, .89);
           box-shadow: inset 0 1px 4px alpha({accent}, .30), inset 0 -1px 2px alpha(white, .82);
         }}
+        .ml-quick.ml-chrome-glass, .ml-detail.ml-chrome-glass {{
+          background-color: alpha(#dce2fb, .76);
+          background-image: linear-gradient(143deg, alpha(#e1caed, .26), transparent 49%, alpha(#aee8ed, .26)),
+                            linear-gradient(176deg, alpha(white, .32), transparent 24%);
+        }}
+        .ml-detail .ml-detail-state-action {{
+          background-image: linear-gradient(165deg, alpha(white, .47), transparent 70%);
+          border-color: alpha(white, .82);
+          box-shadow: inset 0 1px alpha(white, .84), 0 2px 3px alpha(#303863, .16);
+        }}
+        .ml-detail .ml-detail-state-action.ml-sky {{ background-color: alpha(#d2e7fb, .79); }}
+        .ml-detail .ml-detail-state-action.ml-mint {{ background-color: alpha(#d1eff9, .82); }}
+        .ml-detail .ml-detail-state-action.ml-apricot {{ background-color: alpha(#f7dfb9, .83); }}
+        .ml-detail .ml-detail-state-action.ml-lavender {{ background-color: alpha(#e8d8fa, .84); }}
+        .ml-detail .ml-detail-stream {{ background-color: alpha(#eee9fc, .40); border: 1px solid alpha(white, .54); }}
+        .ml-detail .ml-detail-app-icon {{ background-color: alpha(#cde7ff, .76); }}
         .ml-quick switch, .ml-detail switch, .ml-notices switch {{
           background-image: none; background-color: alpha({accent}, .22); border-radius: 15px;
         }}
@@ -296,11 +329,18 @@ def style(settings):
           background-color: alpha({glass}, .56); background-image: {button_light}; box-shadow: {button_rim};
         }}
         .ml-detail-item {{ min-height: 42px; }}
+        .ml-detail-title {{ font-weight: 600; }}
+        .ml-detail-level {{ font-size: 13px; }}
         .ml-detail-control, .ml-detail .ml-detail-device button {{
           min-width: 20px; min-height: 38px; padding: 0 9px; border-radius: 12px;
         }}
         .ml-detail switch {{ margin: 0 2px; min-width: 44px; }}
         .ml-detail-stream {{ background-color: alpha({shade}, .28); border-radius: 12px; padding: 2px 6px; }}
+        .ml-detail-app-icon {{ background-color: alpha({accent}, .18); min-width: 32px;
+                              border-radius: 9px; margin: 3px 0; }}
+        .ml-detail-password button.ml-password-reveal {{ min-width: 38px; padding: 0; }}
+        .ml-detail-password button.ml-password-reveal:checked {{ background-color: alpha({accent}, .22); }}
+        .ml-detail entry.ml-device-filter image {{ color: {accent}; }}
         .ml-overview-card {{ border-radius: 18px; padding: 8px; }}
         .ml-overview-well {{ border-radius: 10px; background: alpha({text}, .07); }}
         .ml-overview-card.ml-current-window {{ border-color: {accent}; }}

@@ -2244,7 +2244,7 @@ class Output:
                 self.quick_error.set_text(self.tr("Notifications are unavailable", "Сповіщення недоступні"))
 
         dnd_button = mark(button(self.tr("Do not disturb", "Не турбувати"), change_dnd, "moon", show_label=True),
-                          "ml-chrome-tile", "ml-sky")
+                          "ml-chrome-tile", "ml-lavender")
         if dnd:
             mark(dnd_button, "ml-active")
         tools.add(dnd_button)
@@ -2261,9 +2261,11 @@ class Output:
         self.quick_media.set_no_show_all(True)
         self.quick_media_view = ()
         self.quick_body.add(self.quick_media)
-        self.quick_body.add(mark(button(self.tr("Notifications", "Сповіщення"),
-                                        lambda: self.open("notifications"), "notifications", show_label=True),
-                                 "ml-chrome-tile", "ml-mint"))
+        notices = mark(button(self.tr("Notifications", "Сповіщення"),
+                              lambda: self.open("notifications"), "notifications", show_label=True),
+                       "ml-chrome-tile", "ml-lavender")
+        notices.get_child().pack_end(mark(icon("chevron", 19), "ml-chrome-glyph"), False, False, 0)
+        self.quick_body.add(notices)
         self.quick_body.show_all()
         self.refresh_quick()
         self.size_quick()
@@ -2279,6 +2281,7 @@ class Output:
         status = mark(label(xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted")
         words.add(status)
         contents.pack_start(words, True, True, 0)
+        contents.pack_end(mark(icon("chevron", 17), "ml-chrome-glyph"), False, False, 0)
         details.add(contents)
         line.pack_start(details, True, True, 0)
         switch = Gtk.Switch(active=enabled, sensitive=sensitive, valign=Gtk.Align.CENTER)

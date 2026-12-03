@@ -10,6 +10,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import time
 import wave
 
 from private_bus import start_private_test
@@ -65,19 +66,33 @@ def probe(endpoint):
                     + detail.get_allocated_width() // 2,
                     rect["y"] + Layer.get_margin(bar.popup, Layer.Edge.TOP) + y + detail.get_allocated_height() // 2)
         details = bar.details
+        if command == "detail-point":
+            widget = details.items[value]
+            x, y = widget.translate_coordinates(bar.popup, 0, 0)
+            rect = bar.output["rect"]
+            return (rect["x"] + rect["width"] - bar.popup.get_allocated_width() - 8 + x
+                    + widget.get_allocated_width() // 2,
+                    rect["y"] + Layer.get_margin(bar.popup, Layer.Edge.TOP) + y + widget.get_allocated_height() // 2)
+        if command == "password-visible":
+            return details.password_entry is not None and details.password_entry.get_visibility()
+        if command == "password-open":
+            return details.password_entry is not None
+        if command == "filter":
+            details.items["device-filter"].set_text(value)
+            return {"visible": [card.get_visible() for card, _ in details.device_rows],
+                    "empty": details.no_matching_devices.get_visible()}
+        if command == "dimensions":
+            return {name: details.items[name].get_allocated_height() for name in value}
         if command == "item":
             details.items[value].clicked()
         elif command == "password":
-            entry = next(widget for widget in details.prompt.get_children() if isinstance(widget, Gtk.Entry))
+            entry = details.password_entry
             assert not entry.get_visibility()
             assert details.prompt.get_parent() == details.network_cards[details.prompt_target]
             entry.set_text(value)
             entry.emit("activate")
         elif command == "confirm":
-            actions = details.body.get_children()[-1]
-            confirm = next(widget for widget in actions.get_children()
-                           if widget.get_accessible().get_name() == "Confirm")
-            confirm.clicked()
+            details.items["pair-confirm"].clicked()
         elif command == "output":
             assert details.items["output"].set_active_id(value)
         elif command == "app-volume":
@@ -112,7 +127,7 @@ def probe(endpoint):
     Gtk.main()
 
 
-def run(artifacts, compositor_dir=COMP, theme="graphite"):
+def run(artifacts, compositor_dir=COMP, theme="graphite", mixed=False):
     from controls import Controls
     from test_radios import ADDRESS, ADAPTER, BLUEZ, HCI
 
@@ -178,6 +193,10 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
             assert "error" not in result, result
             return result["result"]
 
+        if mixed:
+            subprocess.run(["wlr-randr", "--output", "HEADLESS-2", "--custom-mode", "2560x1440@60Hz",
+                            "--scale", "1", "--pos", "0,0", "--output", "HEADLESS-1", "--custom-mode", "1920x1080@60Hz",
+                            "--transform", "270", "--scale", "1.5", "--pos", "2560,0"], env=env, check=True, timeout=5)
         outputs = json.loads(subprocess.check_output([compositor_dir / "mainline-desktop-control", "state"], env=env))["outputs"]
         layouts = sorted(outputs, key=lambda item: item["rect"]["x"])
         left, right = [row["name"] for row in layouts]
@@ -186,10 +205,14 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
         pointer = VirtualPointer(runtime, env)
         stack.callback(pointer.close)
 
-        def click(output, name):
-            x, y = ask("indicator", output, name)
+        def click(output, name, command="indicator"):
+            x, y = ask(command, output, name)
             pointer.send(f"move {x} {y} {width} {height}")
+            if command == "detail-point":
+                time.sleep(.10)
             pointer.send("press")
+            if command == "detail-point":
+                time.sleep(.05)
             pointer.send("release")
 
         def panel(output, kind):
@@ -198,7 +221,7 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
 
         def record(name, output, state):
             path = artifacts / (name + ".png")
-            subprocess.run(["grim", "-o", output, path], env=env, check=True, timeout=4)
+            subprocess.run(["grim", "-s", "1", "-o", output, path], env=env, check=True, timeout=4)
             snapshots[name] = {"output": output, "panel_size": state["size"],
                                "file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
@@ -218,6 +241,18 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
         ask("item", left, network["target"])
         wait_for(lambda: ask("state")[left]["size"][1] > wifi["size"][1], "inline Wi-Fi prompt expands its card", compositor)
         record("wifi-password", left, ask("state")[left])
+        assert not ask("password-visible", left)
+        click(left, "password-reveal", "detail-point")
+        wait_for(lambda: ask("password-visible", left), "Wi-Fi password reveal through pointer", compositor)
+        time.sleep(.32)  # A separate click, outside the GTK double-click interval.
+        click(left, "password-reveal", "detail-point")
+        wait_for(lambda: not ask("password-visible", left), "Wi-Fi password mask restored", compositor)
+        assert ask("dimensions", left, ["password-reveal"])["password-reveal"] == 40
+        click(left, network["target"], "detail-point")
+        wait_for(lambda: not ask("password-open", left), "inline Wi-Fi form collapses from its card", compositor)
+        time.sleep(.32)
+        click(left, network["target"], "detail-point")
+        wait_for(lambda: ask("password-open", left), "inline Wi-Fi form reopens from its card", compositor)
         ask("password", left, "test-key-only")
         wait_for(lambda: panel(left, "wifi")["details"][1]["rows"][0]["connected"], "secured Wi-Fi join on private bus", compositor)
         ask("long-list", left)
@@ -232,10 +267,19 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
         assert bt["anchor_output"] and not ask("state")[left]["kind"]
         assert bt["details"][1]["rows"][0]["name"] == "Mouse"
         record("bluetooth", right, bt)
+        click(right, "device-filter", "detail-point")
+        assert ask("filter", right, "unmatched") == {"visible": [False], "empty": True}
+        record("bluetooth-filter-empty", right, ask("state")[right])
+        assert ask("filter", right, "mOuSe") == {"visible": [True], "empty": False}
+        assert ask("dimensions", right, ["device-filter", "search"]) == {"device-filter": 40, "search": 40}
         ask("item", right, "search")
         wait_for(lambda: panel(right, "bluetooth")["details"][1]["scanning"], "Bluetooth discovery on private bus", compositor)
+        record("bluetooth-scanning", right, ask("state")[right])
+        ask("item", right, "search")
+        wait_for(lambda: not panel(right, "bluetooth")["details"][1]["scanning"], "stop Bluetooth discovery", compositor)
         ask("item", right, ADDRESS)
         wait_for(lambda: panel(right, "bluetooth")["details"][1]["prompt"], "Bluetooth agent confirmation", compositor)
+        record("bluetooth-pair", right, ask("state")[right])
         ask("confirm", right)
         wait_for(lambda: panel(right, "bluetooth")["details"][1]["rows"][0]["paired"], "Bluetooth pairing confirmed", compositor)
         ask("item", right, ADDRESS)
@@ -305,8 +349,9 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
 
     receipt = {"source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                "tracked_diff": subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip(),
-               "theme": theme, "outputs": 2, "wayland_pointer_status_clicks": ["wifi", "bluetooth", "volume", "quick"],
-               "private_dbus": ["Wi-Fi WPA join", "Bluetooth discovery/pair/connect and cleanup"],
+               "theme": theme, "outputs": outputs, "wayland_pointer_status_clicks": ["wifi", "bluetooth", "volume", "quick"],
+               "private_dbus": ["Wi-Fi masked/revealed input and WPA join",
+                                "Bluetooth discovery/stop, filter, pair/connect and cleanup"],
                "private_pipewire": ["two audio sinks", "select default", "app volume 37%", "app mute and unmute",
                                     "master and the second app unchanged", "reject a stale audio stream"],
                "screenshots": snapshots}
@@ -323,5 +368,6 @@ if __name__ == "__main__":
         parser.add_argument("--artifacts", type=Path, required=True)
         parser.add_argument("--compositor-dir", type=Path, default=COMP)
         parser.add_argument("--theme", choices=("daylight", "graphite"), default="graphite")
+        parser.add_argument("--mixed", action="store_true", help="Use QHD and a rotated 1.5× display")
         args = parser.parse_args()
-        run(args.artifacts, args.compositor_dir.resolve(), args.theme)
+        run(args.artifacts, args.compositor_dir.resolve(), args.theme, args.mixed)
