@@ -474,22 +474,56 @@ static void photo_go(App*a,int delta){
 #ifdef MAINLINE_SHELL
 static bool desktop_photo_expanded;
 
+enum {
+    DESKTOP_PHOTO_ACTIONS = 10,
+    DESKTOP_PHOTO_ACTION_STEP = 44,
+    DESKTOP_PHOTO_ROW = 48,
+};
+
+static int desktop_photo_columns(int width){
+    return CLAMP((width+4)/DESKTOP_PHOTO_ACTION_STEP,1,DESKTOP_PHOTO_ACTIONS);
+}
+
+static int desktop_photo_toolbar_height(int width){
+    int columns=desktop_photo_columns(width);
+    return ((DESKTOP_PHOTO_ACTIONS+columns-1)/columns)*DESKTOP_PHOTO_ROW;
+}
+
 static Rect desktop_photo_area(const App *a){
+    if(desktop_photo_expanded){
+        const int width=desktop_file_output_width,height=desktop_file_output_height;
+        /* Reserve the rest of the canvas for controls which keep their own scale. */
+        double scale=fmin((double)CW/width,(double)(MEDIA_PANEL_Y-16)/height);
+        return (Rect){0,0,MAX(1,(int)lround(width*scale)),MAX(1,(int)lround(height*scale))};
+    }
     DesktopMedia media=desktop_media_layout(a);
     int height=media.primary_bottom;
     int widths=media.primary_width-24;
-    int columns=MAX(1,MIN(10,(widths+4)/44));
-    int rows=(10+columns-1)/columns;
     int details=!media.columns&&(a->ph.info||a->bg_pick)?78:0;
-    const int top=desktop_photo_expanded?12:60,bottom=height-12-rows*48-details;
+    const int top=60,bottom=height-12-desktop_photo_toolbar_height(widths)-details;
     return (Rect){12,top,widths,MAX(1,bottom-top)};
 }
 
+static Rect desktop_photo_full_toolbar(const App *a){
+    int width=MIN(CW,desktop_file_output_width-16);
+    int height=desktop_photo_toolbar_height(width-8)+8;
+    if((a->ph.loading[0]||a->ph.error[0])&&desktop_file_output_height>=height+44)height+=36;
+    return (Rect){0,MEDIA_PANEL_Y,width,height};
+}
+
+static Rect desktop_photo_full_info(const App *a){
+    if(!photo_item(a)||(!a->ph.info&&!a->bg_pick))return (Rect){0};
+    int width=MIN(280,desktop_file_output_width-24);
+    return (Rect){0,MEDIA_PANEL_Y+200,width,a->ph.info?194:120};
+}
+
 static void desktop_photo_image(App *a,Rect area,bool fit,bool cover){
-    const uint32_t matte=0x1b1b2du;
-    Rect inner={area.x+1,area.y+1,area.w-2,area.h-2};
+    bool fullscreen=a->screen==PHOTO_VIEW&&desktop_photo_expanded;
+    const uint32_t matte=fullscreen?0:0x1b1b2du;
+    Rect inner=fullscreen?area:(Rect){area.x+1,area.y+1,area.w-2,area.h-2};
     if(inner.h<=0||inner.w<=0)return;
-    rounded(a,area,16,PANEL2);
+    if(fullscreen)rectangle(a,area,matte);
+    else rounded(a,area,16,PANEL2);
     const PhotoItem *item=photo_item(a);
     if(item&&a->ph.pixels&&a->ph.shown[0]){
         desktop_media_pixels=inner;
@@ -513,51 +547,41 @@ static void desktop_photo_image(App *a,Rect area,bool fit,bool cover){
                 }
             }
         }
-    }else{
+    }else if(!fullscreen){
         rounded(a,inner,13,matte);
         icon(a,ICON_IMAGE,inner.x+(inner.w-22)/2,inner.y+(inner.h-22)/2,22,0xe2e7fbu);
     }
-    if(a->ph.loading[0]&&inner.h>=64)
+    if(!fullscreen&&a->ph.loading[0]&&inner.h>=64)
         desktop_settings_label(a,(Rect){inner.x+8,inner.y+8,inner.w-16,24},DESKTOP_FONT_SECONDARY,1,0xfaf8ffu,tr("Loading photo…"));
-    if(a->ph.error[0])
+    if(!fullscreen&&a->ph.error[0])
         desktop_settings_label(a,(Rect){inner.x+8,inner.y+8,inner.w-16,42},DESKTOP_FONT_BODY,2,0xfaf8ffu,a->ph.error);
 }
 
-static void desktop_photo_details(App *a,DesktopMedia layout,Rect image){
+static void desktop_photo_details(App *a,Rect box,bool side){
     const PhotoItem *item=photo_item(a);
     bool loaded=item&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
-    if(!item||(!layout.columns&&!a->ph.info&&!a->bg_pick))return;
-    Rect box=layout.columns?(Rect){4,MEDIA_PANEL_Y,layout.side_width-8,a->ph.info?194:120}:
-        (Rect){image.x,image.y+image.h+4,image.w,70};
+    if(!item||box.w<=0)return;
     rounded(a,box,16,PANEL);
     char description[100];
     if(loaded){int width,height;photo_turned(a,&width,&height);
         snprintf(description,sizeof(description),"%d × %d   ·   %d / %d",width,height,a->ph.at+1,a->ph.count);
     }else snprintf(description,sizeof(description),"%d / %d",a->ph.at+1,a->ph.count);
-    int action_w=layout.columns?box.w-20:MIN(198,box.w/2);
-    int text_w=layout.columns?box.w-24:box.w-action_w-26;
+    int action_w=side?box.w-20:MIN(198,box.w/2);
+    int text_w=side?box.w-24:box.w-action_w-26;
     desktop_settings_label(a,(Rect){box.x+12,box.y+6,text_w,40},DESKTOP_FONT_TITLE,1,TEXT,item->name);
     desktop_settings_label(a,(Rect){box.x+12,box.y+38,text_w,22},DESKTOP_FONT_SECONDARY,1,MUTED,description);
-    if(layout.columns&&a->ph.info){
+    if(side&&a->ph.info){
         char bytes[32];human_bytes((uint64_t)a->ph.bytes,bytes,sizeof(bytes));
         desktop_settings_label(a,(Rect){box.x+12,box.y+58,box.w-24,24},DESKTOP_FONT_SECONDARY,1,MUTED,bytes);
         desktop_settings_label(a,(Rect){box.x+12,box.y+86,box.w-24,35},DESKTOP_FONT_SECONDARY,2,MUTED,item->path);
     }
-    Rect action=layout.columns?(Rect){box.x+10,box.y+box.h-54,action_w,40}:
+    Rect action=side?(Rect){box.x+10,box.y+box.h-54,action_w,40}:
         (Rect){box.x+box.w-action_w-8,box.y+15,action_w,40};
     desktop_media_button(a,action,A_PH_BACKGROUND,ICON_IMAGE,1,tr("Set as background"),loaded&&!a->job.pid,false,action.w>=160);
 }
 
-static void render_desktop_photo(App *a){
-    photo_load(a);
-    desktop_media_pixels=(Rect){0};
-    DesktopMedia layout=desktop_media_layout(a);
+static void desktop_photo_controls(App *a,Rect toolbar){
     const PhotoItem *item=photo_item(a);
-    Rect image=desktop_photo_area(a);
-    if(!desktop_photo_expanded)
-        desktop_fixed_caption(a,item?item->name:tr("Photos"),ICON_IMAGE,desktop_media_caption_controls(layout),false);
-    desktop_photo_image(a,image,false,true);
-    desktop_photo_details(a,layout,image);
     bool loaded=item&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
     bool many=a->ph.count>1;
     static const int actions[]={A_PH_BACK,A_PH_PREV,A_PH_ROTATE,A_PH_SLIDE,A_PH_ZOOM_OUT,A_PH_ZOOM_IN,
@@ -565,18 +589,18 @@ static void render_desktop_photo(App *a){
     const int icons[]={ICON_BACK,ICON_PREV,ICON_ROTATE,a->ph.slideshow?ICON_PAUSE:ICON_PLAY,ICON_SEARCH,ICON_SEARCH,
                        ICON_NEXT,ICON_EXPAND,ICON_INFO,ICON_QUEUE};
     const int tones[]={3,3,2,0,5,2,3,4,3,0};
-    const bool enabled[]={true,many,loaded,many,loaded&&a->ph.zoom>1.01f,loaded,many,loaded,loaded,item&&!a->ph.from_queue};
+    const bool enabled[]={true,many,loaded,many,loaded&&a->ph.zoom>1.01f,loaded,many,loaded||desktop_photo_expanded,loaded,item&&!a->ph.from_queue};
     const char *labels[]={"Back","Previous","Rotate",a->ph.slideshow?"Pause slideshow":"Slideshow","Zoom out","Zoom in",
                          "Next",desktop_photo_expanded?"Exit full screen":"Full screen","Information","Add to the player"};
-    int columns=MAX(1,MIN(10,(image.w+4)/44));
-    int count=(int)(sizeof(actions)/sizeof(actions[0]));
-    int y=layout.primary_bottom-12-((count+columns-1)/columns)*48;
+    int columns=desktop_photo_columns(toolbar.w);
+    int count=DESKTOP_PHOTO_ACTIONS;
+    int y=toolbar.y;
     for(int row=0;row*columns<count;row++){
         int visible=MIN(columns,count-row*columns);
-        int x=image.x+(image.w-visible*44+4)/2;
+        int x=toolbar.x+(toolbar.w-visible*DESKTOP_PHOTO_ACTION_STEP+4)/2;
         for(int c=0;c<visible;c++){
             int n=row*columns+c;
-            Rect control={x+c*44,y+row*48,40,40};
+            Rect control={x+c*DESKTOP_PHOTO_ACTION_STEP,y+row*DESKTOP_PHOTO_ROW,40,40};
             desktop_media_button(a,control,actions[n],icons[n],tones[n],tr(labels[n]),enabled[n],
                                  (n==3&&a->ph.slideshow)||(n==8&&a->ph.info),false);
             if(n==4||n==5){
@@ -587,6 +611,35 @@ static void render_desktop_photo(App *a){
             }
         }
     }
+}
+
+static void render_desktop_photo(App *a){
+    photo_load(a);
+    desktop_media_pixels=(Rect){0};
+    Rect image=desktop_photo_area(a);
+    const PhotoItem *item=photo_item(a);
+    if(desktop_photo_expanded){
+        desktop_photo_image(a,image,false,false);
+        Rect panel=desktop_photo_full_toolbar(a);
+        rounded(a,panel,16,PANEL2);
+        Rect toolbar={panel.x+4,panel.y+panel.h-desktop_photo_toolbar_height(panel.w-8)-4,panel.w-8,0};
+        if(toolbar.y-panel.y>4)
+            desktop_settings_label(a,(Rect){panel.x+12,panel.y+4,panel.w-24,30},DESKTOP_FONT_SECONDARY,1,TEXT,
+                                   a->ph.error[0]?a->ph.error:tr("Loading photo…"));
+        desktop_photo_controls(a,toolbar);
+        desktop_photo_details(a,desktop_photo_full_info(a),true);
+        register_labeled_button(a,image,A_PH_TAP,true,0,item?item->name:tr("Photo"));
+        return;
+    }
+    DesktopMedia layout=desktop_media_layout(a);
+    desktop_fixed_caption(a,item?item->name:tr("Photos"),ICON_IMAGE,desktop_media_caption_controls(layout),false);
+    desktop_photo_image(a,image,false,true);
+    if(layout.columns||a->ph.info||a->bg_pick){
+        Rect details=layout.columns?(Rect){4,MEDIA_PANEL_Y,layout.side_width-8,a->ph.info?194:120}:
+            (Rect){image.x,image.y+image.h+4,image.w,70};
+        desktop_photo_details(a,details,layout.columns);
+    }
+    desktop_photo_controls(a,(Rect){image.x,layout.primary_bottom-12-desktop_photo_toolbar_height(image.w),image.w,0});
     register_labeled_button(a,image,A_PH_TAP,true,0,item?item->name:tr("Photo"));
 }
 

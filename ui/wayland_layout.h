@@ -187,6 +187,16 @@ static ShellLayout layout_apps_window(int width,int height){
 
 static ShellLayout layout_media_window(const App *a,int width,int height){
     ShellLayout layout={0};
+    if(a->screen==PHOTO_VIEW&&desktop_photo_expanded){
+        layout.topmost_first=true;
+        Rect picture=desktop_photo_area(a),toolbar=desktop_photo_full_toolbar(a),info=desktop_photo_full_info(a);
+        double scale=fmin((double)width/picture.w,(double)height/picture.h);
+        layout_box(&layout,picture,0,0,scale,(width-(int)lround(picture.w*scale))/2,
+                   (height-(int)lround(picture.h*scale))/2);
+        layout_box(&layout,toolbar,(width-toolbar.w)/2,MAX(0,height-toolbar.h-12),1.,0,0);
+        if(info.w>0)layout_box(&layout,info,width-info.w-12,12,1.,0,0);
+        return layout;
+    }
     if(a->screen==PLAYER&&a->mu.full){
         layout.topmost_first=true;
         Rect picture=desktop_player_full_picture(a);
@@ -201,13 +211,10 @@ static ShellLayout layout_media_window(const App *a,int width,int height){
     }
     DesktopMedia media=desktop_media_layout(a);
     int controls=desktop_media_caption_controls(media);
-    bool framed=!(a->screen==PHOTO_VIEW&&desktop_photo_expanded);
-    if(framed){
-        layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.,0,0);
-        layout_box(&layout,(Rect){controls,0,media.caption_width-controls,DESKTOP_CAPTION_LP},
-                   width-media.caption_width+controls,0,1.,0,0);
-    }
-    const int main_top=framed?DESKTOP_CAPTION_LP:0;
+    layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.,0,0);
+    layout_box(&layout,(Rect){controls,0,media.caption_width-controls,DESKTOP_CAPTION_LP},
+               width-media.caption_width+controls,0,1.,0,0);
+    const int main_top=DESKTOP_CAPTION_LP;
     int span=media.primary_width+(media.columns?media.side_width+DESKTOP_GRID_GAP_LP:0);
     int left=(width-span)/2;
     if(media.primary_bottom>main_top)
@@ -664,7 +671,8 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
                            size_t stride,uint32_t *frame,const ShellRasterGrid *grid){
     const int width=grid->width,height=grid->height;
     const uint32_t *wall=theme_frame_backdrop(a);
-    bool cinema=mobile_photo_fixed(a)||((desktop_media_fixed(a)||mobile_player_fixed(a))&&a->screen==PLAYER&&a->mu.full);
+    bool cinema=mobile_photo_fixed(a)||((desktop_media_fixed(a)||mobile_player_fixed(a))&&a->screen==PLAYER&&a->mu.full)||
+        (a->screen==PHOTO_VIEW&&desktop_photo_expanded&&desktop_media_fixed(a));
     if(!source_wall)source_wall=wall;
     int xmap[8192];
     for(int x=0;x<width;x++)xmap[x]=x*NW/width;

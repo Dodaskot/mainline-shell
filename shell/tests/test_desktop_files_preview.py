@@ -73,7 +73,7 @@ def exercise(stage, output):
             for app in children(registry):
                 if app:
                     for frame in children(app):
-                        if frame and frame.get_name() in ("Files", "New folder"):
+                        if frame and frame.get_name() in ("Files", "New folder", "Mainline Shell"):
                             return frame
 
         def node(name):
@@ -91,10 +91,14 @@ def exercise(stage, output):
                 page.clear_cache()
                 return page.get_description()
 
-        def rect():
+        def window_state():
             state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=3))
-            return next((item["rect"] for item in state["windows"]
+            return next((item for item in state["windows"]
                          if item["app"] == "org.dodaskot.MainlineShell.Files" and item["rect"]["width"]), None)
+
+        def rect():
+            window = window_state()
+            return window["rect"] if window else None
 
         def at(name):
             item = wait_for(lambda: node(name), name, compositor)
@@ -249,6 +253,30 @@ def exercise(stage, output):
             click("Cancel")
             wait_for(lambda: page_description("Files") == "~/Documents", "cancel returns to Documents", client)
 
+            click("Restore size")
+            wait_for(lambda: rect() == window, "original floating Files bounds", client)
+            click("Home folder")
+            wait_for(lambda: node(NAMES[0]), "picture in the home folder", client)
+            click(NAMES[0])
+            key(28)
+            wait_for(lambda: node("Full screen"), "native photo viewer", client)
+            click("Full screen")
+            wait_for(lambda: window_state()["fullscreen"] and rect()["width"] == 1280 and node("Exit full screen"),
+                     "fullscreen photo viewport", client)
+            assert not node("Close window")
+
+            def picture_fills_output():
+                image = capture("photo-fullscreen")
+                delta = ImageChops.difference(image, Image.new("RGB", image.size, COLORS[0]))
+                bounds = delta.convert("L").point(lambda value: 255 if value == 0 else 0).getbbox()
+                return bounds if bounds and bounds[2]-bounds[0] >= 1276 and bounds[3]-bounds[1] >= 716 else None
+
+            picture = wait_for(picture_fills_output, "decoded picture fits the fullscreen output", client)
+            assert (at("Exit full screen").width, at("Exit full screen").height) == (40, 40)
+            key(1)
+            wait_for(lambda: rect() == window and node("Close window"), "floating photo and caption restored", client)
+            capture("photo-restored")
+
         with process(command, dict(env, MAINLINE_SHELL_SIZE="580x650"), output / "narrow.log") as client:
             wait_for(lambda: rect() and rect()["width"] == 580 and node(NAMES[0]), "narrow Files", client)
             assert node("Grid") and not node("Details")
@@ -259,7 +287,8 @@ def exercise(stage, output):
                   "keyboard_select_and_open": True, "narrow_workspace": True,
                   "desktop_dialog_and_context_keep_caption": True,
                   "folder_collision_keeps_name_and_can_retry": True,
-                  "folder_created_after_listing_keeps_existing_content": True}
+                  "folder_created_after_listing_keeps_existing_content": True,
+                  "fullscreen_photo_bounds": picture}
         (output / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
 
