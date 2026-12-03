@@ -302,6 +302,7 @@ def style(settings):
         .ml-detail switch {{ margin: 0 2px; min-width: 44px; }}
         .ml-detail-stream {{ background-color: alpha({shade}, .28); border-radius: 12px; padding: 2px 6px; }}
         .ml-overview-card {{ border-radius: 18px; padding: 8px; }}
+        .ml-overview-well {{ border-radius: 10px; background: alpha({text}, .07); }}
         .ml-overview-card.ml-current-window {{ border-color: {accent}; }}
         .ml-overview-activate {{ font-weight: 600; }}
         .ml-window-menu {{ border-radius: 16px; }}

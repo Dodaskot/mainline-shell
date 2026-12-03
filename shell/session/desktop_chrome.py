@@ -33,6 +33,7 @@ from controls import Controls, UNAVAILABLE
 from desktop import applications, search_text
 from desktop_bindings import Importer, apply_config, profile_path
 from desktop_native_bindings import NativeImporter, SKIPPED, apply_native, native_profile_path, shortcut_labels
+from desktop_overview import OverviewPreview
 from desktop_quick_details import DETAILS, STATUS_DETAILS, QuickDetails
 from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, ZONES, DockGesture, Profiles,
                            Sway, WaylandDesktop, panel_profile, read_settings)
@@ -110,6 +111,7 @@ class Desktop:
         self.profiles = Profiles()
         self.settings_path = self.profiles.path.with_name("settings.json")
         self.display = Gdk.Display.get_default()
+        self.overview_preview = OverviewPreview.open() if self.direct else None
         self.monitor_geometry_handlers = {}
         self.bars = {}
         self.outputs = []
@@ -408,6 +410,8 @@ class Desktop:
                 if change := self.profiles.display_command(outputs[name], identity):
                     self.action(change)
         elif self.direct.display_changes_deferred:
+            if self.active_popup and self.active_popup.popup_kind == "overview":
+                self.active_popup.dismiss(immediate=True)
             if self.mode_retry:
                 GLib.source_remove(self.mode_retry)
                 self.mode_retry = 0
@@ -549,6 +553,8 @@ class Desktop:
         self.monitor_geometry_handlers.clear()
         for screen in list(self.bars.values()):
             screen.destroy()
+        if self.overview_preview:
+            self.overview_preview.close()
         self.subscriber.force_exit()
         self.subscriber.wait(None)
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -573,6 +579,8 @@ class Output:
         self.popup_preview = False
         self.popup_closing = False
         self.popup_motion = 0
+        self.preview_wells = {}
+        self.preview_idle = 0
         self.popup_key = ()
         self.notice_peer = None
         self.notice_watch = 0
@@ -1226,6 +1234,13 @@ class Output:
 
     def dismiss(self, *, immediate=False):
         self.release_keyboard_dock()
+        if self.popup_kind == "overview":
+            if self.preview_idle:
+                GLib.source_remove(self.preview_idle)
+                self.preview_idle = 0
+            if self.desktop.overview_preview:
+                self.desktop.overview_preview.clear()
+            self.preview_wells.clear()
         if self.popup_kind == "dock" and self.dock_progress and not immediate and not self.fullscreen and self.desktop.duration(self):
             if not self.dock_closing:
                 self.dock_closing = True
@@ -1584,6 +1599,9 @@ class Output:
         all_screens.connect("toggled", lambda _: self.fill_overview())
         self.overview_scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
         self.overview_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.overview_scroller.get_vadjustment().connect("value-changed", self.queue_overview_preview)
+        self.popup.connect("map", self.queue_overview_preview)
+        self.popup.connect("size-allocate", self.queue_overview_preview)
         self.cards = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                  column_spacing=12, row_spacing=12, margin_start=2, margin_end=2, margin_bottom=4,
                                  min_children_per_line=1, max_children_per_line=3)
@@ -1606,6 +1624,33 @@ class Output:
         if self.popup.get_mapped():
             natural = self.popup_body.get_preferred_size()[1]
             self.popup.resize(max(1, natural.width), max(1, natural.height))
+
+    def queue_overview_preview(self, *_):
+        if self.desktop.overview_preview and not self.preview_idle and not self.popup_closing:
+            self.preview_idle = GLib.idle_add(self.update_overview_preview)
+
+    def update_overview_preview(self):
+        self.preview_idle = 0
+        if self.popup_kind != "overview" or self.popup_closing or not self.popup.get_mapped():
+            return GLib.SOURCE_REMOVE
+        viewport = self.overview_scroller.get_child()
+        origin = viewport.translate_coordinates(self.popup, 0, 0)
+        if origin is None:
+            return GLib.SOURCE_REMOVE
+        left, top = origin
+        right = left + viewport.get_allocated_width()
+        bottom = top + viewport.get_allocated_height()
+        slots = []
+        for window, well in self.preview_wells.items():
+            point = well.translate_coordinates(self.popup, 0, 0)
+            if point is None:
+                continue
+            x, y = point
+            width, height = well.get_allocated_width(), well.get_allocated_height()
+            if x >= left and y >= top and x + width <= right and y + height <= bottom:
+                slots.append((window, x, y, width, height))
+        self.desktop.overview_preview.update(self.popup.get_window(), slots)
+        return GLib.SOURCE_REMOVE
 
     def build_window_menu(self):
         window, _, _ = self.popup_menu_target
@@ -1658,6 +1703,7 @@ class Output:
         focused = self.popup.get_focus()
         previous = next((key for key, widget in self.overview_actions.items() if widget == focused), None)
         self.overview_actions.clear()
+        self.preview_wells.clear()
         replace_contents(self.cards)
         self.popup_key = self.window_key()
         windows = [window for window in self.desktop.windows
@@ -1681,7 +1727,13 @@ class Output:
             activate.set_hexpand(True)
             actions.add(activate)
             card.add(actions)
-            if app is not None:
+            if self.desktop.overview_preview and self.desktop.overview_preview.ready():
+                well = mark(Gtk.DrawingArea(), "ml-overview-well")
+                well.set_size_request(-1, 120)
+                well.connect("size-allocate", self.queue_overview_preview)
+                self.preview_wells[window.id] = well
+                card.add(well)
+            elif app is not None:
                 card.add(app_icon(app, symbol, 28))
             details = [window.output] if self.overview_all.get_active() else []
             if self.desktop.direct and window.workspace:
@@ -1738,6 +1790,7 @@ class Output:
             self.cards.add(label(self.tr("No open windows", "Немає відкритих вікон")))
         self.cards.show_all()
         self.size_overview()
+        self.queue_overview_preview()
         if previous:
             target = self.overview_actions.get(previous) or self.overview_actions.get((previous[0], "focus"))
             (target or self.overview_all).grab_focus()

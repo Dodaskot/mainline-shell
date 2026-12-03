@@ -14,6 +14,9 @@ install-compositor: compositor
 	install -Dm755 compositor/mainline-desktop-control $(DESTDIR)$(PREFIX)/lib/mainline-shell/mainline-desktop-control
 	install -Dm755 shell/session/mainline-xwayland-launch $(DESTDIR)$(PREFIX)/lib/mainline-shell/mainline-xwayland-launch
 	install -Dm755 shell/session/native-session-start $(DESTDIR)$(PREFIX)/lib/mainline-shell/native-session-start
+	@if [ -f compositor/mainline-overview-bridge.so ]; then \
+		install -Dm755 compositor/mainline-overview-bridge.so $(DESTDIR)$(PREFIX)/lib/mainline-shell/mainline-overview-bridge.so; \
+	fi
 	install -Dm644 compositor/LICENSE.tinywl $(DESTDIR)$(PREFIX)/share/licenses/mainline-shell/LICENSE.tinywl
 
 install-desktop: all compositor

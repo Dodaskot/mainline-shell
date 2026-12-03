@@ -4,6 +4,7 @@ __pycache__/
 /compositor/.protocols/
 /compositor/mainline-compositor
 /compositor/mainline-desktop-control
+/compositor/mainline-overview-bridge.so
 /ui/mainline-shell
 /ui/mainline-shell-glass-gpu
 /ui/mainline-shell-player

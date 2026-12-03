@@ -48,8 +48,10 @@ def exercise(artifacts, stage):
     Atspi.init()
     root = Atspi.get_desktop(0)
     with ExitStack() as stack:
-        server = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
-                                              env, artifacts / "compositor.log"))
+        args = [lib / "mainline-compositor", "--headless-test"]
+        if stage:
+            args.extend(["--", lib / "native-session-start"])
+        server = stack.enter_context(process(args, env, artifacts / "compositor.log"))
         env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*")
                                                         if path.is_socket()), None), "private Wayland socket", server)
         os.environ["WAYLAND_DISPLAY"] = env["WAYLAND_DISPLAY"]
@@ -62,7 +64,8 @@ def exercise(artifacts, stage):
         command("wlr-randr", "--output", primary, "--custom-mode", "1281x800@60Hz", "--scale", "1", "--pos", "0,0",
                 "--output", secondary, "--custom-mode", "2560x1600@60Hz", "--scale", "2", "--pos", "1281,0")
         command(control, "focus-output", primary)
-        desktop = stack.enter_context(process([sys.executable, "-B", chrome], env, artifacts / "desktop.log"))
+        desktop = server if stage else stack.enter_context(
+            process([sys.executable, "-B", chrome], env, artifacts / "desktop.log"))
         foot_trace = artifacts / "foot.log"
 
         def foot(app, title, log, preferred="server"):

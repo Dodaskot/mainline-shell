@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -221,6 +222,11 @@ struct mainline_server {
 	struct wl_event_source *layout_update;
 	struct wl_event_source *desktop_update;
 	struct wl_list desktop_clients;
+	struct wl_global *overview_global;
+	struct wl_client *overview_client;
+	struct wl_listener overview_disconnect;
+	struct wl_event_source *overview_timer;
+	struct overview_view *overview;
 	struct mainline_output *active_output;
 	uint32_t next_window_id;
 	struct wl_list outputs;
@@ -398,6 +404,7 @@ static enum caption_target caption_accessibility_focused(const struct mainline_t
 #include "window-decoration.h"
 #include "caption-accessibility.h"
 #include "scene-glass.h"
+#include "overview-preview.h"
 
 static bool window_is_placed(const struct mainline_toplevel *window) {
 	return window->maximized || window->fullscreen || window->snap != WINDOW_FLOATING;
@@ -828,6 +835,9 @@ static bool allow_global(const struct wl_client *client, const struct wl_global 
 #endif
 	if (global == server->window_light_global) {
 		return client_is_shell_program(client, "mainline-shell");
+	}
+	if (global == server->overview_global) {
+		return client == server->overview_client;
 	}
 	if (server->restrict_capture && server->screencopy && global == server->screencopy->global) {
 		pid_t pid;
@@ -1748,6 +1758,7 @@ static void layer_map(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, map);
 	scene_glass_layer(layer);
+	overview_layer_map_changed(layer, true);
 	arrange_all(layer->server);
 	if (layer->surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
 		focus_layer(layer);
@@ -1757,6 +1768,7 @@ static void layer_map(struct wl_listener *listener, void *data) {
 static void layer_unmap(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, unmap);
+	overview_layer_map_changed(layer, false);
 	scene_glass_remove(&layer->glass);
 	struct mainline_server *server = layer->server;
 	arrange_all(server);
@@ -1842,6 +1854,9 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(scene_output, &now);
+	if (committed) {
+		overview_frame_done(output, &now);
+	}
 	window_geometry_restore(&geometry, 0);
 	if (committed && window_geometry_frame_committed(output)) {
 		process_cursor_motion(output->server, (uint32_t)window_motion_clock());
@@ -1999,6 +2014,7 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 						wlr_scene_output_layout_add_output(server->scene_layout, entry, scene);
 					}
 				} else {
+					overview_output_removed(server, output);
 					wlr_output_layout_remove(server->output_layout, output);
 				}
 			}
@@ -2048,6 +2064,9 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, request_state);
 	const struct wlr_output_event_request_state *event = data;
 	if (wlr_output_commit_state(output->wlr_output, event->state)) {
+		if (!output->wlr_output->enabled) {
+			overview_output_removed(output->server, output->wlr_output);
+		}
 		queue_layout(output->server);
 	}
 }
@@ -2055,6 +2074,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
 	struct mainline_server *server = output->server;
+	overview_output_removed(server, output->wlr_output);
 	/* wlroots releases output add-ons after this signal. Stop scene updates
 	 * from entering the dying output as windows and layers are relocated. */
 	wlr_scene_output_destroy(wlr_scene_get_scene_output(server->scene, output->wlr_output));
@@ -2447,6 +2467,7 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 }
 
 static void unmap_toplevel(struct mainline_toplevel *toplevel) {
+	overview_drop_window(toplevel);
 	scene_glass_remove(&toplevel->glass);
 	window_transition_unmap(toplevel);
 	window_geometry_stop(toplevel);
@@ -3043,12 +3064,30 @@ int main(int argc, char *argv[]) {
 	unsetenv("DISPLAY");
 	start_xwayland(&server, compositor);
 	if (optind < argc) {
+		if (!server.mobile) {
+			server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);
+			if (server.overview_timer) {
+				server.overview_global = wl_global_create(server.wl_display,
+					&mainline_overview_v1_interface, 1, &server, overview_bind);
+			}
+		}
+		int overview_fd = overview_socket(&server, argv[optind]);
 		server.shell_pid = fork();
 		if (server.shell_pid == 0) {
 			reset_child_signals();
+			unsetenv("MAINLINE_SHELL_OVERVIEW_SOCKET");
+			if (overview_fd >= 0 && dup2(overview_fd, 9) == 9 && fcntl(9, F_SETFD, 0) == 0) {
+				setenv("MAINLINE_SHELL_OVERVIEW_SOCKET", "9", true);
+			}
+			if (overview_fd >= 0 && overview_fd != 9) {
+				close(overview_fd);
+			}
 			execvp(argv[optind], &argv[optind]);
 			perror(argv[optind]);
 			_exit(127);
+		}
+		if (overview_fd >= 0) {
+			close(overview_fd);
 		}
 		if (server.shell_pid < 0) {
 			perror("fork");
@@ -3067,6 +3106,9 @@ int main(int argc, char *argv[]) {
 	}
 	finish_xwayland(&server);
 	wl_display_destroy_clients(server.wl_display);
+	if (server.overview_timer) {
+		wl_event_source_remove(server.overview_timer);
+	}
 	window_transitions_reset(&server);
 	if (server.transition_timer) {
 		wl_event_source_remove(server.transition_timer);

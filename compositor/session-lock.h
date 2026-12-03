@@ -172,6 +172,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
 	bool already_locked = server->locked;
 	cancel_screenshot(server);
 	server->locked = true;
+	overview_reset(server);
 	xwayland_update_seat(server);
 	window_transitions_reset(server);
 	binding_cancel(server);

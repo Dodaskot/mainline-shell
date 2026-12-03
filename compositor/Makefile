@@ -22,25 +22,33 @@ endif
 endif
 COMPOSITOR_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(COMPOSITOR_PKGS))
 COMPOSITOR_LIBS = $(shell $(PKG_CONFIG) --libs $(COMPOSITOR_PKGS))
-COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-window-light-v1.c
+COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-window-light-v1.c .protocols/mainline-overview-v1.c
+OVERVIEW_PKGS = gdk-wayland-3.0 wayland-client
+ifneq ($(shell $(PKG_CONFIG) --exists $(OVERVIEW_PKGS) && printf 1),)
+OVERVIEW_BRIDGE = mainline-overview-bridge.so
+endif
 
 .PHONY: all clean
-all: mainline-compositor mainline-desktop-control
+all: mainline-compositor mainline-desktop-control $(OVERVIEW_BRIDGE)
 
 mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
-		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h $(COMPOSITOR_PROTOCOLS) \
+		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h overview-preview.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
+		.protocols/mainline-overview-v1.server.h \
 		.protocols/wlr-layer-shell-unstable-v1-protocol.h ../ui/theme_file_format.h ../ui/desktop_geometry.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c $(COMPOSITOR_PROTOCOLS) $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)
 
 mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.client.h .protocols/mainline-desktop-v1.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(shell $(PKG_CONFIG) --cflags wayland-client json-c) desktop-control.c .protocols/mainline-desktop-v1.c $(LDFLAGS) -o $@ $(shell $(PKG_CONFIG) --libs wayland-client json-c)
 
+mainline-overview-bridge.so: ../shell/session/overview-bridge.c .protocols/mainline-overview-v1.client.h .protocols/mainline-overview-v1.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -Wall -Wextra $(shell $(PKG_CONFIG) --cflags $(OVERVIEW_PKGS)) ../shell/session/overview-bridge.c .protocols/mainline-overview-v1.c $(LDFLAGS) -o $@ $(shell $(PKG_CONFIG) --libs $(OVERVIEW_PKGS))
+
 .protocols/%.server.h: %.xml
 	mkdir -p .protocols
 	$(WAYLAND_SCANNER) server-header $< $@
 
-.protocols/mainline-desktop-v1.client.h: mainline-desktop-v1.xml
+.protocols/%.client.h: %.xml
 	mkdir -p .protocols
 	$(WAYLAND_SCANNER) client-header $< $@
 
@@ -53,4 +61,4 @@ mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.clien
 	$(WAYLAND_SCANNER) server-header $< $@
 
 clean:
-	rm -f mainline-compositor mainline-desktop-control
+	rm -f mainline-compositor mainline-desktop-control mainline-overview-bridge.so
