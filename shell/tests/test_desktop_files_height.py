@@ -42,7 +42,7 @@ def painted_rows(reference, frame):
     return (ys[0], ys[-1] + 1) if ys else (0, 0)
 
 
-def exercise(stage, artifacts, selected):
+def exercise(stage, artifacts, selected, gpu=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -56,10 +56,12 @@ def exercise(stage, artifacts, selected):
         (documents / f"file-{index:02}.txt").write_text(f"Independent Files fixture {index}\n")
     config = runtime / "config/mainline-shell"
     config.mkdir(parents=True)
-    (config / "settings.json").write_text('{"theme":"graphite","language":0,"animation":5,"effects":1}')
+    (config / "settings.json").write_text(json.dumps(
+        {"theme": "graphite", "language": 0, "animation": 5, "effects": 2 if gpu else 1}))
     (config / "desktop.json").write_text(json.dumps({"panel_defaults":{"height":TOP, "dock_mode":"always"}}))
     (config.parent / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
-    env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_GPU="0", MAINLINE_SHELL_DIRECT="1",
+    env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib),
+               MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_DESKTOP="1", GDK_BACKEND="wayland", WLR_HEADLESS_OUTPUTS="1",
                LC_ALL="C.UTF-8", LANGUAGE="en", GTK_USE_PORTAL="0",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system",
@@ -209,7 +211,8 @@ def exercise(stage, artifacts, selected):
                 maximized = wait_for(committed_work_area, f"{label} committed maximized geometry", files)
                 wait_for(lambda: box("Restore size") and len(rows()) >= len(original_rows),
                          f"{label} maximized content", files)
-                bounds = painted_rows(reference, grab(label + "-maximized", size))
+                frame = grab(label + "-maximized", size)
+                bounds = painted_rows(reference, frame)
                 max_rows = rows()
                 caption_y = box("Restore size").y
                 row_height = median(item[2] for item in max_rows)
@@ -228,10 +231,18 @@ def exercise(stage, artifacts, selected):
                 content_bottom = record["list_bottom_surface_y"]
                 if not (TOP <= bounds[0] <= TOP + 44 and bounds[1] >= height - BOTTOM - 100 and
                         0 <= caption_y < 60 and content_bottom >= maximized["height"] - 128 and
-                        len(max_rows) >= len(original_rows) + 5 and 20 <= row_height <= 100 and
+                        len(max_rows) >= len(original_rows) + 5 and 20 <= row_height <= 72 and
                         box("Home folder")):
                     failures.append(f"{label}: Files does not fill the work area")
                     continue
+                if gpu:
+                    storage = box("Storage")
+                    x = maximized["x"] + storage.x + storage.width - 16
+                    y = maximized["y"] + storage.y + storage.height // 2
+                    # Check the panel behind the last shortcut, below the old atlas boundary.
+                    assert frame.getpixel((x, y)) != reference.getpixel((x, y)), (label, x, y)
+                    log = (artifacts / (label + "-files.log")).read_text()
+                    assert "glass on the GPU:" in log and "CPU material fallback" not in log
 
                 # Select a painted row near the lower viewport and advance past it via the real seat.
                 last = max(idx for idx, y, h, _ in max_rows if y + h <= maximized["height"] - 15)
@@ -277,6 +288,7 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--case", choices=[mode[0] for mode in CASE_MODES])
+    parser.add_argument("--gpu", action="store_true", help="use the packaged GPU helper and check sidebar glass")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.case)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.case, args.gpu)
