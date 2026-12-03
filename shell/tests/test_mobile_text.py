@@ -196,11 +196,26 @@ def run_editor(stage, result, cpu, link_properties=False):
             return accessible(None, label, optional=True, role=Atspi.Role.ENTRY)
 
         def wait_entry(label):
-            return wait_for(lambda: entry_named(label), f'editable {label}', session)
+            def mapped_entry():
+                entry = entry_named(label)
+                if entry and entry.get_state_set().contains(Atspi.StateType.EDITABLE):
+                    rect = entry.get_extents(Atspi.CoordType.WINDOW)
+                    if rect.width > 0 and rect.height > 0:
+                        return entry
+                return None
+
+            return wait_for(mapped_entry, f'mapped editable {label}', session)
 
         def contents(label):
             entry = entry_named(label)
             return Atspi.Text.get_text(entry, 0, -1) if entry else None
+
+        def assert_entry(label, expected):
+            entry = wait_entry(label)
+            actual = Atspi.Text.get_text(entry, 0, -1)
+            assert actual == expected, f'{label} has {actual!r}, expected {expected!r}'
+            offset = Atspi.Text.get_caret_offset(entry)
+            assert offset == len(expected), f'{label} caret at {offset}, expected {len(expected)}'
 
         def touch_rect(name, label=None, width=None):
             def ready():
@@ -276,18 +291,24 @@ def run_editor(stage, result, cpu, link_properties=False):
         press(38, 4)  # Ctrl+L enters the independent Files path editor
         entry = wait_entry('Folder path')
         assert Atspi.EditableText.set_text_contents(entry, '/PathChec')
+        try:
+            assert_entry('Folder path', '/PathChec')
+        except (AssertionError, RuntimeError):
+            frame('25-edit-path-before-rotation-failure')
+            raise
         rotate('90')
         touch_rect('Open folder', '26-edit-path-landscape')
-        assert contents('Folder path') == '/PathChec'
+        assert_entry('Folder path', '/PathChec')
         press_control(None, 'k')
         wait_for(lambda: contents('Folder path') == '/PathCheck', 'edited rotated Files path', session)
         resize(820, 650)
         touch_rect('Open folder', '26b-edit-path-tablet')
-        assert contents('Folder path') == '/PathCheck'
+        assert_entry('Folder path', '/PathCheck')
         press_control(None, 'Enter')
         accessible('27-opened-real-path', marker.name)
         press(38, 4)
         assert Atspi.EditableText.set_text_contents(wait_entry('Folder path'), '/')
+        assert_entry('Folder path', '/')
         press_control(None, 'Open folder')
         resize(390, 630)
         press_control('02-files', 'Notebook.txt')
