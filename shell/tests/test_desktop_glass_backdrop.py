@@ -63,7 +63,7 @@ def contrast(frame, x, y, width):
     return statistics.mean(abs(right - left) for left, right in zip(pixels, pixels[1:]))
 
 
-def exercise(stage, output, transform, scale, method, drm_device, compare, lock):
+def exercise(stage, output, transform, scale, method, drm_device, compare, lock, mode):
     output.mkdir(parents=True, exist_ok=True)
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
@@ -99,9 +99,13 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock)
         def control(*args):
             return run(lib / "mainline-desktop-control", *args)
 
-        def geometry(app_id):
-            return next((entry["rect"] for entry in json.loads(control("state"))["windows"]
+        def window_state(app_id):
+            return next((entry for entry in json.loads(control("state"))["windows"]
                          if entry["app"] == app_id and entry["rect"]["width"] > 0), None)
+
+        def geometry(app_id):
+            window = window_state(app_id)
+            return window["rect"] if window else None
 
         def capture(name):
             path = output / f"{name}.png"
@@ -109,7 +113,7 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock)
             with Image.open(path) as frame:
                 return frame.convert("RGB")
 
-        run("wlr-randr", "--output", OUTPUT, "--custom-mode", "1600x1200@60Hz", "--transform", transform,
+        run("wlr-randr", "--output", OUTPUT, "--custom-mode", mode, "--transform", transform,
             "--scale", scale, "--pos", "0,0")
         pattern = stack.enter_context(process([sys.executable, __file__, "--fixture"], env, output / "fixture.log"))
         wait_for(lambda: geometry(PATTERN_APP), "GTK lower client", pattern)
@@ -148,6 +152,38 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock)
                 if baseline and method == "gles2":
                     plain = baseline["results"][page]["fx_contrast"]
                     assert results[page]["fx_contrast"] < plain * 0.7, (page, results[page], plain)
+                pattern.send_signal(signal.SIGUSR1)
+                time.sleep(.45)
+                if page != "files" or method not in {"gles2", "pixman", "no-blur"}:
+                    continue
+
+                state = window_state(app_id)
+                window_id = str(state["id"])
+                output_rect = next(item["rect"] for item in json.loads(control("state"))["outputs"]
+                                   if item["name"] == OUTPUT)
+                control("window", window_id, "maximize")
+                wait_for(lambda: (current := window_state(app_id)) and current["maximized"]
+                         and current["rect"] == output_rect, "Files maximized on the test output", client)
+                time.sleep(.45)
+                first = capture("files-maximized-a")
+                x, y = output_rect["x"] + 50, output_rect["y"] + output_rect["height"] - 31
+                raw_contrast = contrast(pattern_frame, x, y, 160)
+                assert raw_contrast > 10, ("maximized fixture pattern", raw_contrast)
+                pattern.send_signal(signal.SIGUSR1)
+                time.sleep(.45)
+                second = capture("files-maximized-b")
+                delta = max(abs(a - b) for a, b in zip(first.getpixel((x + 25, y)), second.getpixel((x + 25, y))))
+                assert delta >= 12, ("maximized Files sees lower scene updates", delta)
+                sample = {"geometry": output_rect, "probe": [x, y, 160], "raw_contrast": raw_contrast,
+                          "fx_contrast": contrast(first, x, y, 160), "background_color_delta": delta}
+                if baseline and method == "gles2" and (plain_sample := baseline["results"].get("files_maximized")):
+                    plain = plain_sample["fx_contrast"]
+                    assert sample["fx_contrast"] < plain * 0.7, ("maximized Files live blur", sample, plain)
+                control("window", window_id, "maximize")
+                wait_for(lambda: (current := window_state(app_id)) and not current["maximized"]
+                         and current["rect"] == rect, "Files restored to the original floating rectangle", client)
+                sample["restored_geometry"] = rect
+                results["files_maximized"] = sample
                 pattern.send_signal(signal.SIGUSR1)
                 time.sleep(.45)
         locked = {}
@@ -196,6 +232,7 @@ if __name__ == "__main__":
         parser.add_argument("--drm-device", type=Path)
         parser.add_argument("--compare", type=Path, help="Result from an equal-scale plain-alpha run")
         parser.add_argument("--lock", action="store_true", help="Test failed locker coverage with installed gtklock")
+        parser.add_argument("--mode", default="1600x1200@60Hz", help="Physical headless output mode for the test")
         args = parser.parse_args()
         exercise(args.stage.resolve(), args.output.resolve(), args.transform, args.scale, args.method,
-                 args.drm_device, args.compare, args.lock)
+                 args.drm_device, args.compare, args.lock, args.mode)
