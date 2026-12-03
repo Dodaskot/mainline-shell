@@ -1,0 +1,221 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MAINLINE_DESKTOP_FILE_DIALOG_H
+#define MAINLINE_DESKTOP_FILE_DIALOG_H
+
+/* Forms keep a small independent raster. Their logical input coordinates are
+ * outside the tall Files atlas, so the list can use its ordinary full height. */
+enum {
+    DESKTOP_FILE_DIALOG_Y=CANVAS_MAX_HEIGHT*2/3,
+    DESKTOP_FILE_DIALOG_WIDTH=438,
+    DESKTOP_FILE_DIALOG_SEARCH_HEIGHT=320,
+    DESKTOP_FILE_DIALOG_PATH_HEIGHT=208,
+    DESKTOP_FILE_DIALOG_FOLDER_HEIGHT=228,
+    DESKTOP_FILE_DIALOG_PIXELS=DESKTOP_FILE_DIALOG_SEARCH_HEIGHT*3/2,
+};
+static uint32_t desktop_file_dialog_pixels[NW*DESKTOP_FILE_DIALOG_PIXELS];
+
+static Rect desktop_file_dialog_form(const App *a){
+    int height=a->fs_prompt_kind==J_FS_QUERY?DESKTOP_FILE_DIALOG_SEARCH_HEIGHT:
+               a->fs_prompt_kind==J_FS_MKDIR?DESKTOP_FILE_DIALOG_FOLDER_HEIGHT:DESKTOP_FILE_DIALOG_PATH_HEIGHT;
+    int width=CLAMP(desktop_file_output_width-24,1,DESKTOP_FILE_DIALOG_WIDTH);
+    return (Rect){0,0,width,height};
+}
+
+static Rect desktop_file_dialog_field(const App *a){
+    Rect form=desktop_file_dialog_form(a);
+    return (Rect){16,74,MAX(1,form.w-32),DESKTOP_CONTROL_LP};
+}
+
+static void desktop_file_dialog_pane(App *a,Rect box,int radius,uint32_t top,uint32_t bottom){
+    canvas_rounded(a->pixels,canvas_bounds(a),nx(box.x),nx(box.y),nx(box.x+box.w),nx(box.y+box.h),
+                   (float)radius*1.5f,top,bottom,255);
+    if(ui_effects!=FX_OFF){
+        glass_edge(a,box,radius,2,0,0xffffffu,fx_light()?170u:60u,fx_light()?78u:20u);
+        glass_edge(a,box,radius,1,2,ui_theme->shadow,25,fx_light()?50u:70u);
+    }
+}
+
+static void desktop_file_dialog_action(App *a,Rect box,int id,const char *label,bool enabled,bool primary){
+    uint32_t body=primary?(fx_light()?ui_theme->tile_fill[1]:ORANGE_DARK):PANEL;
+    if(pressed(a,id))body=mix_rgb(body,ORANGE,70);
+    uint32_t top=ui_effects==FX_OFF?body:mix_rgb(body,0xffffffu,fx_light()?49:20);
+    desktop_file_dialog_pane(a,box,12,top,body);
+    DesktopText *layout=desktop_layout(tr(label),DESKTOP_FONT_BODY,MAX(1,box.w-8),1,nx(18),true);
+    desktop_paint_layout(a,nx(box.x+4),nx(box.y+11),enabled?TEXT:MUTED,layout);
+    register_labeled_button(a,box,id,enabled,0,tr(label));
+}
+
+static DesktopText *desktop_file_dialog_text(const App *a,Rect field,int *origin,int *caret){
+    DesktopText *layout=desktop_single_line(a->fs_prompt,DESKTOP_FONT_BODY,-1);
+    PangoRectangle position;
+    pango_layout_get_cursor_pos(layout->layout,(int)MIN(strlen(a->fs_prompt),a->prompt_cursor),&position,NULL);
+    *caret=PANGO_PIXELS(position.x);
+    int room=nx(MAX(1,field.w-24));
+    *origin=nx(field.x+12)-MAX(0,*caret-room+2);
+    return layout;
+}
+
+static void desktop_file_dialog_entry(App *a,Rect field,const char *label){
+    desktop_settings_label(a,(Rect){field.x,field.y-25,field.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr(label));
+    desktop_file_dialog_pane(a,field,12,mix_rgb(PANEL2,0xffffffu,fx_light()?88:17),PANEL2);
+    tile_outline(a,field,12,2,ORANGE,190);
+    int origin,caret,height;
+    DesktopText *layout=desktop_file_dialog_text(a,field,&origin,&caret);
+    pango_layout_get_pixel_size(layout->layout,NULL,&height);
+    unsigned num=(TEXT>>16)&255u,green=(TEXT>>8)&255u,blue=TEXT&255u;
+    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)a->pixels,CAIRO_FORMAT_RGB24,
+                                                               NW,NH,NW*4);
+    cairo_t *cr=cairo_create(surface);
+    cairo_rectangle(cr,nx(field.x+10),nx(field.y+4),nx(MAX(1,field.w-20)),nx(field.h-8));
+    cairo_clip(cr);
+    cairo_set_source_rgb(cr,num/255.,green/255.,blue/255.);
+    cairo_move_to(cr,origin,nx(field.y)+(nx(field.h)-height)/2.);
+    pango_cairo_show_layout(cr,layout->layout);
+    if(a->focus<=0){
+        cairo_set_line_width(cr,1.5);
+        cairo_move_to(cr,origin+caret+.5,nx(field.y+10));
+        cairo_line_to(cr,origin+caret+.5,nx(field.y+30));
+        cairo_stroke(cr);
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+    register_labeled_button(a,field,A_FS_CARET,ui_free(a),0,tr(label));
+}
+
+static void desktop_file_dialog_caret_at(App *a){
+    Rect field=desktop_file_dialog_field(a);
+    if(a->pointer_y<DESKTOP_FILE_DIALOG_Y+field.y||a->pointer_y>=DESKTOP_FILE_DIALOG_Y+field.y+field.h)return;
+    a->focus=0;
+    int origin,caret,index=0,trailing=0;
+    DesktopText *layout=desktop_file_dialog_text(a,field,&origin,&caret);
+    int x=(nx(a->pointer_x)-origin)*PANGO_SCALE;
+    pango_layout_xy_to_index(layout->layout,x,0,&index,&trailing);
+    if(index>=0&&(size_t)index<=strlen(a->fs_prompt))
+        a->prompt_cursor=(size_t)(g_utf8_offset_to_pointer(a->fs_prompt+index,trailing)-a->fs_prompt);
+    a->dirty=true;
+}
+
+static void desktop_file_dialog_filter(App *a,Rect box,int id,int glyph,const char *label,const char *value){
+    desktop_file_dialog_pane(a,box,12,mix_rgb(PANEL,ui_theme->tile_fill[0],72),PANEL);
+    icon(a,glyph,box.x+10,box.y+9,22,ORANGE);
+    icon(a,ICON_CHEVRON,box.x+box.w-28,box.y+10,20,MUTED);
+    int split=box.w*43/100;
+    desktop_settings_label(a,(Rect){box.x+42,box.y,MAX(1,split-44),box.h},DESKTOP_FONT_BODY,1,TEXT,tr(label));
+    desktop_settings_label(a,(Rect){box.x+split,box.y,MAX(1,box.w-split-34),box.h},DESKTOP_FONT_SECONDARY,1,MUTED,tr(value));
+    char name[256];snprintf(name,sizeof(name),"%s · %s",tr(label),tr(value));
+    register_labeled_button(a,box,id,ui_free(a),0,name);
+}
+
+static void desktop_file_dialog_step_focus(App *a,int step){
+    int start=a->focus>=0?a->focus:step>0?a->button_count-1:0;
+    for(int count=1;count<=a->button_count;count++){
+        int index=(start+a->button_count+step*count)%a->button_count;
+        if(a->buttons[index].r.y>=DESKTOP_FILE_DIALOG_Y&&a->buttons[index].enabled){
+            a->focus=index;a->dirty=true;return;
+        }
+    }
+}
+
+static bool desktop_file_dialog_key(App *a,uint32_t key,bool pressed){
+    if(key==KEY_TAB){
+        if(pressed)desktop_file_dialog_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
+        return true;
+    }
+    bool enter=key==KEY_ENTER||key==KEY_KPENTER;
+    int action=A_FS_CARET;
+    if(a->focus>=0&&a->focus<a->button_count)action=a->buttons[a->focus].action;
+    if(enter||(key==KEY_SPACE&&action!=A_FS_CARET)){
+        if(!pressed)return true;
+        if(action==A_FS_CARET)action=A_FS_PROMPT_NEXT;
+        for(int i=0;i<a->button_count;i++){
+            const Button *control=&a->buttons[i];
+            if(control->r.y>=DESKTOP_FILE_DIALOG_Y&&control->action==action&&control->enabled){
+                tap_action(a,action);
+                break;
+            }
+        }
+        return true;
+    }
+    if(action!=A_FS_CARET&&(key==KEY_BACKSPACE||key==KEY_LEFT||key==KEY_RIGHT||
+                          key==KEY_HOME||key==KEY_END||key==KEY_DELETE))return true;
+    if(key!=KEY_LEFT&&key!=KEY_RIGHT&&key!=KEY_HOME&&key!=KEY_END&&key!=KEY_DELETE)return false;
+    if(!pressed)return true;
+    size_t length=strlen(a->fs_prompt);
+    a->prompt_cursor=MIN(a->prompt_cursor,length);
+    if(key==KEY_HOME||key==KEY_END)
+        a->prompt_cursor=key==KEY_HOME?0:length;
+    else{
+        DesktopText *layout=desktop_single_line(a->fs_prompt,DESKTOP_FONT_BODY,-1);
+        int index=(int)a->prompt_cursor,trailing=0;
+        if(key==KEY_DELETE&&a->prompt_cursor<length){
+            const char *start=a->fs_prompt+index;
+            const PangoLogAttr *attrs=pango_layout_get_log_attrs_readonly(layout->layout,NULL);
+            glong offset=g_utf8_pointer_to_offset(a->fs_prompt,start);
+            const char *end=start;
+            do{end=g_utf8_next_char(end);offset++;}while(*end&&!attrs[offset].is_cursor_position);
+            memmove(a->fs_prompt+index,end,length-(size_t)(end-a->fs_prompt)+1);
+        }else if(key==KEY_LEFT||key==KEY_RIGHT){
+            pango_layout_move_cursor_visually(layout->layout,TRUE,index,0,key==KEY_LEFT?-1:1,&index,&trailing);
+            if(index>=0&&(size_t)index<=length)
+                a->prompt_cursor=(size_t)(g_utf8_offset_to_pointer(a->fs_prompt+index,trailing)-a->fs_prompt);
+        }
+    }
+    a->dirty=true;
+    return true;
+}
+
+static void desktop_file_dialog_render(App *a){
+    int modal_focus=a->focus;
+    desktop_file_browser(a);
+    fx_flush(a);
+    a->button_count=0;
+    a->focus=modal_focus;
+    uint32_t *background=a->pixels;
+    int background_height=canvas_height;
+    Rect form=desktop_file_dialog_form(a);
+    bool search=a->fs_prompt_kind==J_FS_QUERY,folder=a->fs_prompt_kind==J_FS_MKDIR;
+    a->pixels=desktop_file_dialog_pixels;
+    canvas_height=nx(form.h);
+    uint32_t top=mix_rgb(PANEL2,ui_theme->tile_fill[3],fx_light()?95:40);
+    uint32_t bottom=mix_rgb(PANEL,ui_theme->tile_fill[4],fx_light()?110:46);
+    if(ui_effects==FX_OFF)top=bottom=PANEL;
+    canvas_rect(a->pixels,canvas_bounds(a),0,0,nx(form.w),NH,top,255);
+    desktop_file_dialog_pane(a,form,DESKTOP_FRAME_RADIUS_LP,top,bottom);
+    icon(a,search?ICON_SEARCH:A_FILES,16,16,24,ORANGE);
+    desktop_settings_label(a,(Rect){50,11,form.w-66,34},DESKTOP_FONT_TITLE,1,TEXT,
+                           tr(search?"Search and filters":folder?"New folder":"Folder path"));
+    desktop_file_dialog_entry(a,desktop_file_dialog_field(a),search?"Search in folder":folder?"Folder name":"Folder path");
+    if(search){
+        desktop_file_dialog_filter(a,(Rect){16,124,form.w-32,DESKTOP_CONTROL_LP},A_FS_FILTER_TYPE,ICON_TUNE,
+                                   "File type",browser_filter_types[a->fs_filter_draft.type]);
+        desktop_file_dialog_filter(a,(Rect){16,170,form.w-32,DESKTOP_CONTROL_LP},A_FS_FILTER_DATE,ICON_CLOCK,
+                                   "Modified",browser_filter_dates[a->fs_filter_draft.date]);
+        desktop_file_dialog_filter(a,(Rect){16,216,form.w-32,DESKTOP_CONTROL_LP},A_FS_FILTER_SORT,ICON_TUNE,
+                                   "Sort by",browser_filter_orders[a->fs_filter_draft.sort]);
+        desktop_file_dialog_action(a,(Rect){16,form.h-56,MIN(108,(form.w-48)/3),DESKTOP_CONTROL_LP},
+                                   A_FS_FILTER_RESET,"Clear filters",ui_free(a),false);
+    }else{
+        FileVolume *volume=current_volume(a);
+        const char *root=volume&&!strcmp(volume->id,"home")?tr("Home folder"):
+                         volume&&volume->label[0]?volume->label:tr("Volume");
+        char path[PATH_LEN];snprintf(path,sizeof(path),"%s%s",root,!strcmp(a->fs_path,"/")?"":a->fs_path);
+        icon(a,A_FILES,16,127,20,ORANGE);
+        desktop_settings_label(a,(Rect){44,120,form.w-60,34},DESKTOP_FONT_SECONDARY,1,MUTED,path);
+        const char *error=desktop_file_mkdir_error(a);
+        if(error)desktop_settings_label(a,(Rect){16,153,form.w-32,20},DESKTOP_FONT_SECONDARY,1,RED,error);
+    }
+    int primary=MIN(folder?142:120,(form.w-48)/3);
+    int cancel=MIN(96,(form.w-48)/3);
+    int y=form.h-56,x=form.w-16-primary;
+    desktop_file_dialog_action(a,(Rect){x-cancel-8,y,cancel,DESKTOP_CONTROL_LP},A_BACK,"Cancel",ui_free(a),false);
+    bool apply=search?strlen(a->fs_prompt)<sizeof(a->fs_query):a->fs_prompt[0]!=0;
+    desktop_file_dialog_action(a,(Rect){x,y,primary,DESKTOP_CONTROL_LP},A_FS_PROMPT_NEXT,
+                               search?"Apply":folder?"Create folder":"Open folder",ui_free(a)&&apply,true);
+    if(a->focus>0&&a->focus<a->button_count)desktop_focus_ring(a);
+    if(a->focus<0||a->focus>=a->button_count)a->focus=0;
+    for(int i=0;i<a->button_count;i++)a->buttons[i].r.y+=DESKTOP_FILE_DIALOG_Y;
+    canvas_height=background_height;
+    a->pixels=background;
+}
+#endif

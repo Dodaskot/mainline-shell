@@ -830,6 +830,10 @@ static void render_mobile_files_toast(App *a);
 static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
 static bool desktop_file_prompt_window(const App *a);
+static bool desktop_file_fixed_dialog(const App *a);
+static void desktop_file_dialog_render(App *a);
+static void desktop_file_dialog_caret_at(App *a);
+static void desktop_focus_ring(App *a);
 static bool desktop_file_mkdir_prompt(const App *a);
 static bool desktop_file_has_sidebar(const App *a);
 static int desktop_file_body_bottom(const App *a);
@@ -6572,6 +6576,9 @@ static bool files_picking(const App*a){return a->flash_pick||a->install.pick_sou
 static bool browser_filtered(const App*a){return a->fs_query[0]||a->fs_filters.type||a->fs_filters.date;}
 static const char*const browser_type_codes[]={"all","file","directory","symlink","other"};
 static const char*const browser_date_codes[]={"0","7","30"};
+static const char*const browser_filter_types[]={"All types","Files only","Folders only","Links only","Other entries"};
+static const char*const browser_filter_dates[]={"Any date","Last 7 days","Last 30 days"};
+static const char*const browser_filter_orders[]={"Name","Date modified, newest first","Date modified, oldest first","Size, largest first"};
 static const char*const browser_sort_codes[]={"name","newest","oldest","largest"};
 /* What the list is sorted by, in the page's subtitle when it is not by name (2026-11-21: a tester
    asked for sorting by date modified, which waited unseen under Search and filters). */
@@ -7265,23 +7272,21 @@ static void render_theme_name_prompt(App*a){
 }
 static void render_file_prompt(App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
     if(desktop_mode&&(a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR)){
         desktop_file_path_prompt(a);return;
     }
 #endif
     if(a->fs_prompt_kind==J_FS_QUERY){
-        static const char*const types[]={"All types","Files only","Folders only","Links only","Other entries"};
-        static const char*const dates[]={"Any date","Last 7 days","Last 30 days"};
-        static const char*const orders[]={"Name","Date modified, newest first","Date modified, oldest first","Size, largest first"};
         heading(a,"Search and filters","Results in the current folder.",true);
         int field=0;
 #ifdef MAINLINE_SHELL
         if(desktop_mode)field=A_FS_CARET;
 #endif
         account_field(a,236,"NAME CONTAINS",a->fs_prompt,false,true,field);
-        settings_row(a,390,ICON_TUNE,"File type",types[a->fs_filter_draft.type],A_FS_FILTER_TYPE,true);
-        settings_row(a,506,ICON_CLOCK,"Modified",dates[a->fs_filter_draft.date],A_FS_FILTER_DATE,true);
-        settings_row(a,622,ICON_TUNE,"Sort by",orders[a->fs_filter_draft.sort],A_FS_FILTER_SORT,true);
+        settings_row(a,390,ICON_TUNE,"File type",browser_filter_types[a->fs_filter_draft.type],A_FS_FILTER_TYPE,true);
+        settings_row(a,506,ICON_CLOCK,"Modified",browser_filter_dates[a->fs_filter_draft.date],A_FS_FILTER_DATE,true);
+        settings_row(a,622,ICON_TUNE,"Sort by",browser_filter_orders[a->fs_filter_draft.sort],A_FS_FILTER_SORT,true);
         button(a,(Rect){28,764,664,76},"Clear filters",A_FS_FILTER_RESET,true,false,0);
         render_keyboard(a);
         button(a,(Rect){28,1370,256,84},"Cancel",A_BACK,ui_free(a),false,0);
@@ -7741,7 +7746,7 @@ static void render(App*a){
     if(a->shot_flash&&a->now>=a->shot_flash&&a->now-a->shot_flash<SHOT_FLASH_MS)veil(a,(Rect){0,0,CW,CH},0,0xffffffu,(int)(96-96*(a->now-a->shot_flash)/SHOT_FLASH_MS));
 #ifdef MAINLINE_SHELL
     if(desktop_window_page&&!media_window)desktop_caption(a);
-    desktop_focus_ring(a);
+    if(!desktop_file_fixed_dialog(a))desktop_focus_ring(a);
 #else
     if(a->focus>=0&&a->focus<a->button_count){Rect r=a->buttons[a->focus].r;line(a,r.x+10,r.y+5,r.x+r.w-10,r.y+5,2,ORANGE);line(a,r.x+10,r.y+r.h-5,r.x+r.w-10,r.y+r.h-5,2,ORANGE);}
 #endif
@@ -10291,7 +10296,11 @@ static bool files_action(App*a,int id){
     case A_FS_CONFIRM_NEXT:if(a->fs_confirm_page+1<confirmation_pages(&a->fs_pending))a->fs_confirm_page++;a->dirty=true;return true;
     case A_FS_CANCEL_EDIT:leave_editor(a);return true;
     case A_FS_DISCARD:a->fs_dirty=false;a->fs_new_file=false;a->fs_text[0]=0;a->fs_length=0;screen(a,FILE_BROWSER);start_files_job(a,J_FS_LIST);return true;
-    case A_FS_CARET:tap_text_cursor(a);return true;
+    case A_FS_CARET:
+#ifdef MAINLINE_SHELL
+        if(desktop_file_fixed_dialog(a)){desktop_file_dialog_caret_at(a);return true;}
+#endif
+        tap_text_cursor(a);return true;
     case A_FS_LEFT:case A_FS_RIGHT:case A_FS_UP_LINE:case A_FS_DOWN_LINE:move_text_cursor(a,id);return true;
     case A_FS_PAGE_UP:text_scroll_to(a,false,(int64_t)a->fs_scroll-text_content(text_box(a)).h/2);return true;
     case A_FS_PAGE_DOWN:text_scroll_to(a,false,(int64_t)a->fs_scroll+text_content(text_box(a)).h/2);return true;

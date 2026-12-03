@@ -195,6 +195,8 @@ jobs:
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
             --stage "$stage" --artifacts "$out/files-german"
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_dialogs.py" \
+            --stage "$stage" --artifacts "$out/files-dialogs"
           /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
           # Arch gives Sway CAP_SYS_NICE. A plain copy can run headless in the container's bounding set.
           install -Dm755 /usr/bin/sway "$out/portal-fixture/bin/sway"

@@ -464,6 +464,12 @@ static App *entry_document(AtkText *object)
 
 static gint entry_get_caret(AtkText *object)
 {
+    MainlineAccessible *node=(MainlineAccessible *)object;
+    if(node->action==A_FS_CARET&&accessible_current(node)&&desktop_file_fixed_dialog(accessible_app)){
+        const char *value=entry_contents(object);
+        size_t cursor=MIN(strlen(value),accessible_app->prompt_cursor);
+        return (gint)g_utf8_pointer_to_offset(value,value+cursor);
+    }
     App *a=entry_document(object);
     return a?(gint)g_utf8_pointer_to_offset(a->fs_text,a->fs_text+MIN(a->fs_cursor,a->fs_length)):entry_length(object);
 }

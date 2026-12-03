@@ -146,12 +146,22 @@ def exercise(stage, artifacts):
             reference = capture(f"{tag}-before")
             click("New folder")
             wait_for(lambda: node("Folder name", "New folder"), "modal field", files)
-            modal = capture(f"{tag}-modal")
             modal_close = at("Close window", "New folder")
             mask = (frame["x"] + sidebar.x, frame["y"] + sidebar.y,
                     frame["x"] + sidebar.x + sidebar.width, frame["y"] + sidebar.y + sidebar.height)
-            unchanged = not ImageChops.difference(reference.crop(mask), modal.crop(mask)).getbbox()
-            assert rect() == frame and abs(modal_close.x - close.x) <= 2 and unchanged
+            def sidebar_dimmed():
+                modal = capture(f"{tag}-modal")
+                before = reference.crop(mask).convert("L")
+                after = modal.crop(mask).convert("L")
+                pixels = ImageChops.subtract(before, after).histogram()
+                return sum(pixels[3:]) >= sidebar.width * sidebar.height // 2
+
+            sidebar_scrim = wait_for(sidebar_dimmed, "workspace scrim reaches sidebar", files)
+            assert not node("Home folder", "New folder")
+            assert at("Folder name", "New folder").height == 40
+            assert at("Cancel", "New folder").height == 40
+            assert at("Create folder", "New folder").height == 40
+            assert rect() == frame and abs(modal_close.x - close.x) <= 2 and modal_close.height == close.height == 40
             assert not any(node(name, "New folder") for name in ("Backspace", "Space", "Enter"))
             for code in (50, 30, 49, 34, 24):  # mango
                 key(code)
@@ -170,7 +180,7 @@ def exercise(stage, artifacts):
             capture(f"{tag}-after-arrows")
             key(28)  # Enter
             entered = probe(lambda: path_is(f"~/{folder.name}/mango"))
-            cases[tag] = {"modal_kept_geometry_and_sidebar": unchanged, "no_software_keyboard": True,
+            cases[tag] = {"modal_kept_geometry_and_dimmed_sidebar": bool(sidebar_scrim), "no_software_keyboard": True,
                           "focused_new_row": revealed, "up_to_predecessor": moved_up,
                           "down_to_new_row": moved_down, "enter_opens_new_folder": entered}
             observed[tag] = {"after_create_focus": after_create, "after_arrows_focus": after_arrows,

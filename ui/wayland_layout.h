@@ -5,7 +5,7 @@
 #ifndef MAINLINE_WAYLAND_LAYOUT_H
 #define MAINLINE_WAYLAND_LAYOUT_H
 typedef struct { Rect source, destination; int paint_before, paint_after; } ShellGroup;
-typedef struct { ShellGroup groups[20]; unsigned count, background_scrim; bool topmost_first; } ShellLayout;
+typedef struct { ShellGroup groups[20]; unsigned count, background_scrim; bool topmost_first, file_dialog; } ShellLayout;
 typedef struct { int surface_width, surface_height, width, height; } ShellRasterGrid;
 
 static int layout_raster_coordinate(int coordinate,int surface_extent,int buffer_extent){
@@ -96,6 +96,12 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
         layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,places_top,
                                   DESKTOP_FILE_PREVIEW_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    main_width+14,DESKTOP_FILE_BODY,scale,ox+extra,oy);
+    if(desktop_file_fixed_dialog(a)){
+        Rect form=desktop_file_dialog_form(a);
+        form.y=DESKTOP_FILE_DIALOG_Y;
+        layout_box(&layout,form,(width-form.w)/2,MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2),1.0,0,0);
+        layout.topmost_first=layout.file_dialog=true;
+    }
     return layout;
 }
 
@@ -648,7 +654,7 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
             target[x]=layout->background_scrim?mix_rgb(color,0x000000u,layout->background_scrim):color;
         }
     }
-    for(unsigned i=0;i<layout->count;i++){
+    for(unsigned i=0;i<layout->count-(unsigned)layout->file_dialog;i++){
         ShellGroup g=layout->groups[i];Rect d=layout_raster_box(grid,g.destination),s=g.source;
         if(d.w<=0||d.h<=0)continue;
         int left=MAX(0,d.x),right=MIN(width,d.x+d.w);

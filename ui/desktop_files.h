@@ -195,7 +195,8 @@ static char *desktop_file_place_path(unsigned place){
 
 static bool desktop_file_prompt_window(const App *a){
     return desktop_files_window()&&a->screen==FILE_PROMPT&&
-        (a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR);
+        (a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR||
+         (desktop_files_own_frame&&a->fs_prompt_kind==J_FS_QUERY));
 }
 
 static bool desktop_file_mkdir_prompt(const App *a){
@@ -218,8 +219,12 @@ static bool desktop_file_has_sidebar(const App *a){
     return desktop_files_wide&&desktop_file_workspace(a);
 }
 
+static bool desktop_file_fixed_dialog(const App *a){
+    return desktop_files_own_frame&&!desktop_mobile_session&&desktop_file_prompt_window(a)&&desktop_file_workspace(a);
+}
+
 static bool desktop_file_reflow_list(const App *a){
-    return desktop_files_own_frame&&desktop_file_workspace(a)&&a->screen==FILE_BROWSER&&
+    return desktop_files_own_frame&&desktop_file_workspace(a)&&(a->screen==FILE_BROWSER||desktop_file_fixed_dialog(a))&&
         !desktop_files_grid&&desktop_files.menu==FILE_MENU_NONE;
 }
 
@@ -956,6 +961,7 @@ static void desktop_file_menu(App *a){
 }
 
 #include "mobile_files.h"
+#include "desktop_file_dialog.h"
 
 static void desktop_file_path_prompt(App *a){
     bool creating=a->fs_prompt_kind==J_FS_MKDIR;

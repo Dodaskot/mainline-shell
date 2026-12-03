@@ -1100,6 +1100,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
     }
     if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
+    if(desktop_file_fixed_dialog(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_dialog_key(a,key,pressed))return;
     if(!a->web_mode&&desktop_browser_start_scrolls(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
             if(pressed)desktop_browser_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
@@ -1825,7 +1826,7 @@ static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     /* Match layout_compose's physical source coordinates, including the
        pixels a reflowed group can paint below its nominal bounds. */
     int rows=0;
-    for(unsigned i=0;i<layout->count;i++){
+    for(unsigned i=0;i<layout->count-(unsigned)layout->file_dialog;i++){
         ShellGroup group=layout->groups[i];
         rows=MAX(rows,nx(group.source.y)+nx(group.source.h)+nx(group.paint_after));
     }
@@ -1967,6 +1968,45 @@ static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layou
     }
 }
 
+static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid){
+    if(!layout->file_dialog)return;
+    int width=buffer->width,height=buffer->height;
+    uint32_t scrim=fx_light()?0x15152cu:0;
+    unsigned opacity=fx_light()?54:82;
+    for(int y=0;y<height;y++)canvas_span(buffer->pixels+(size_t)y*width,0,width,scrim,opacity);
+
+    ShellGroup group=layout->groups[layout->count-1];
+    Rect box=layout_raster_box(grid,group.destination);
+    if(box.w<1||box.h<1)return;
+    int sample_width=nx(group.source.w),sample_height=nx(group.source.h);
+    int radius=MIN(layout_raster_coordinate(DESKTOP_FRAME_RADIUS_LP,grid->surface_width,width),MIN(box.w,box.h)/2);
+    const CanvasCorner *corner=canvas_corner((float)radius,radius);
+    int left=MAX(0,-box.x),right=MIN(box.w,width-box.x);
+    ShellRasterSample columns[8192];
+    for(int x=left;x<right;x++)columns[x]=layout_sample(x,0,sample_width,box.w,0,sample_width-1);
+    for(int y=MAX(0,-box.y);y<MIN(box.h,height-box.y);y++){
+        ShellRasterSample row=layout_sample(y,0,sample_height,box.h,0,sample_height-1);
+        const uint32_t *top=desktop_file_dialog_pixels+(size_t)row.low*NW;
+        const uint32_t *bottom=desktop_file_dialog_pixels+(size_t)row.high*NW;
+        uint32_t *out=buffer->pixels+(size_t)(box.y+y)*width;
+        int edge_y=MIN(y,box.h-1-y);
+        for(int x=left;x<right;x++){
+            int edge_x=MIN(x,box.w-1-x);
+            float coverage=1.f;
+            if(edge_x<radius&&edge_y<radius)
+                coverage=corner?corner->cover[(size_t)edge_y*radius+edge_x]:
+                         canvas_corner_coverage((float)radius,edge_y,edge_x);
+            if(coverage<=0.f)continue;
+            ShellRasterSample col=columns[x];
+            uint32_t upper=layout_lerp(top[col.low],top[col.high],col.weight);
+            uint32_t lower=layout_lerp(bottom[col.low],bottom[col.high],col.weight);
+            uint32_t color=layout_lerp(upper,lower,row.weight);
+            uint32_t *target=&out[box.x+x];
+            *target=canvas_blend(*target,color,(unsigned)(coverage*255.f+.5f));
+        }
+    }
+}
+
 static void shell_wl_browser_footer(const App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
     if(!desktop_browser_start_scrolls(a)||ui_effects==FX_OFF||fx_aero())return;
     int inset=DESKTOP_CONTENT_MARGIN_LP-6;
@@ -2044,6 +2084,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
             layout_file_foreground(a,&w->layout,b->pixels,&grid);
+        shell_wl_file_dialog_frame(b,&w->layout,&grid);
     }else{
         Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});
         if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,box.x,box.y,box.w,box.h))return false;
