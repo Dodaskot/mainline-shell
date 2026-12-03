@@ -98,6 +98,8 @@ jobs:
           done
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_visible_back.py" \
             --stage "$stage" --artifacts "$out/files-visible-back"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_frame.py" \
+            --stage "$stage" --theme daylight --rapid-caption --artifacts "$out/files-frame"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_player_video_seek.py" \
             --player "$lib/mainline-shell-player"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_density.py" \
