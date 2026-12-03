@@ -807,6 +807,7 @@ static bool mobile_system_fixed(const App *a);
 static Rect mobile_system_viewport(const App *a);
 static void render_mobile_system(App *a);
 static bool mobile_text_fixed(const App *a);
+static int mobile_text_status_height(const App *a);
 static bool mobile_link_info_fixed(const App *a);
 static Rect mobile_link_info_viewport(const App *a);
 static void render_mobile_link_info(App *a);
@@ -7770,6 +7771,7 @@ static int status_touch_height(const App *a){
 #ifdef MAINLINE_SHELL
     if(mobile_link_info_fixed(a)||mobile_file_volumes_fixed(a))return mobile_file_volumes_status_height();
     if(mobile_browser_reflow(a))return mobile_browser_status_height(a);
+    if(mobile_text_fixed(a))return mobile_text_status_height(a);
     if(mobile_text_dialog_fixed(a))return mobile_text_dialog_status_height(a);
 #else
     (void)a;

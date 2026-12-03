@@ -18,7 +18,7 @@ import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from test_motion_wayland import process
 from test_native_bindings import build_input
@@ -231,6 +231,26 @@ def run_editor(stage, result, cpu, link_properties=False):
                 frame(label)
             return rect
 
+        def find_query_suffix(label, expected):
+            def painted_suffix():
+                rect = wait_entry('Find in document').get_extents(Atspi.CoordType.WINDOW)
+                path = frame(label)
+                bounds = state()['outputs'][0]['rect']
+                with Image.open(path) as image:
+                    sx, sy = image.width / bounds['width'], image.height / bounds['height']
+                    # Crop out the lens, caret and neighboring touch controls.
+                    query = image.crop((round((rect.x + 42) * sx), round((rect.y + 10) * sy),
+                                        round((rect.x + rect.width - 12) * sx),
+                                        round((rect.y + rect.height - 10) * sy))).convert('L')
+                    query = ImageOps.autocontrast(query).resize((2 * query.width, 2 * query.height))
+                crop = result / (label + '-entry.png')
+                query.save(crop)
+                text = subprocess.check_output(['tesseract', crop, 'stdout', '--psm', '7'], text=True,
+                                               env=dict(env, OMP_THREAD_LIMIT='1'), stderr=subprocess.DEVNULL,
+                                               timeout=10)
+                return expected.casefold() in text.casefold()
+            wait_for(painted_suffix, f'visible Find query suffix {expected}', session)
+
         accessible(None, 'Folder actions')
         if link_properties:
             def open_link_properties():
@@ -316,8 +336,55 @@ def run_editor(stage, result, cpu, link_properties=False):
         doc = accessible('04-editor', 'Text')
         assert Atspi.Text.get_text(doc, 0, -1) == BASE
         assert doc.get_state_set().contains(Atspi.StateType.MULTI_LINE)
+        # With the normal status row present, its swipe still opens the shade.
+        pointer.send('move 195 16 390 630')
+        pointer.send('press')
+        for y in (70, 165, 250):
+            pointer.send(f'move 195 {y} 390 630')
+        pointer.send('release')
+        press_control('04-editor-status-panel', 'Close')
+        assert Atspi.Text.get_text(accessible(None, 'Text'), 0, -1) == BASE
         press(33, 4)  # Ctrl+F
         accessible('05-find', 'Find in document')
+        query = 'Find in a long document with many words ' * 3 + 'Findtail'
+        assert Atspi.EditableText.set_text_contents(wait_entry('Find in document'), query)
+        wait_for(lambda: contents('Find in document') == query, 'long Find query', session)
+        resize(360, 320)
+        field = touch_rect('Find in document', '05-compact-find-ime')
+        actions = [touch_rect(action, width=lambda width: width == 48)
+                   for action in ('Find next', 'Keyboard', 'Close search')]
+        assert_entry('Find in document', query)
+        body = accessible(None, 'Text').get_extents(Atspi.CoordType.WINDOW)
+        first_key = accessible(None, '1').get_extents(Atspi.CoordType.WINDOW)
+        assert field.y + field.height <= body.y and body.height >= 56, (field, body)
+        assert body.y + body.height <= first_key.y, (body, first_key)
+        assert all(action.y == field.y for action in actions), (field, actions)
+        assert all(left.x + left.width <= right.x for left, right in zip([field] + actions, actions))
+        find_query_suffix('05-compact-find-query-tail', 'Findtail')
+        press_control(None, 'Keyboard')
+        wait_for(lambda: not accessible(None, 'Space', optional=True), 'hidden Find keyboard', session)
+        assert_entry('Find in document', query)
+        # Hiding this keyboard replaces the compact search row with the
+        # title bar. Wait for the newly positioned Keyboard target.
+        def find_keyboard_restored():
+            target = accessible(None, 'Keyboard', optional=True)
+            if target:
+                rect = target.get_extents(Atspi.CoordType.WINDOW)
+                if rect.y > actions[1].y:
+                    return rect
+            return None
+
+        restored_key = wait_for(find_keyboard_restored, 'Keyboard restored to the title bar', session)
+        click((restored_key.x + restored_key.width // 2, restored_key.y + restored_key.height // 2))
+        accessible(None, 'Space')
+        resize(360, 800)
+        rotate('90')
+        accessible('05-landscape-find-ime', 'Space')
+        assert_entry('Find in document', query)
+        find_query_suffix('05-landscape-find-query-tail', 'Findtail')
+        resize(390, 630)
+        assert Atspi.EditableText.set_text_contents(wait_entry('Find in document'), '')
+        wait_for(lambda: contents('Find in document') == '', 'cleared Find query', session)
         for code in (40, 21, 36, 49):  # Єнот using the Ukrainian XKB layout
             press(code, 1 if code == 40 else 0, group=1)
         press(28)
@@ -459,7 +526,10 @@ def run_editor(stage, result, cpu, link_properties=False):
         wait_for(lambda: document_equals(draft), 'editor still open after copy collision', session)
         print(json.dumps({'file': fixture.name, 'original_bytes': len(BASE.encode()), 'saved_bytes': len(REPLACEMENT.encode()),
                           'rotations': ['90', '270', '0'], 'clipboard_match': MATCH, 'discard_checked': True, 'create_only': True, 'stale_write_rejected': True,
-                          'rotated_path_edit': True, 'paginated_review': True, 'cpu_requested': cpu}, indent=2))
+                          'rotated_path_edit': True, 'paginated_review': True, 'cpu_requested': cpu,
+                          'compact_find': {'viewport_lp': [360, 320], 'field_lp': [field.x, field.y, field.width, field.height],
+                                           'document_lp': [body.x, body.y, body.width, body.height],
+                                           'visible_query_tail_after_rotation': True}}, indent=2))
 
 
 def main():

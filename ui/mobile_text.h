@@ -52,7 +52,7 @@ static bool mobile_text_delete_selection(App *a){
 typedef struct {
     Rect header, find, box, meta, buttons, keyboard;
     int key_height;
-    bool compact_keyboard;
+    bool compact_keyboard, compact_find;
 } MobileTextLayout;
 
 static MobileTextLayout mobile_text_layout(const App *a){
@@ -63,17 +63,28 @@ static MobileTextLayout mobile_text_layout(const App *a){
     bool side=keyboard&&width>=560&&width>height;
     MobileTextLayout out={0};
     out.compact_keyboard=keyboard&&!side&&height<430;
+    out.compact_find=out.compact_keyboard&&mobile_text.finding;
     out.header=(Rect){pad,out.compact_keyboard?4:MOBILE_HOME_STATUS_HEIGHT,inner,key};
     int top=out.header.y+key+gap;
-    if(mobile_text.finding){out.find=(Rect){pad,top,inner,key};top+=key+gap;}
+    if(out.compact_find){
+        /* Reflow the search into the title row while the keyboard is open. */
+        out.find=out.header;
+        top-=4;
+    }else if(mobile_text.finding){
+        out.find=(Rect){pad,top,inner,key};
+        top+=key+gap;
+    }
     if(keyboard){
-        int row=side?MOBILE_KEY_ROW:CLAMP((bottom-top-104-key-8)/4-MOBILE_KEY_GAP,24,MOBILE_KEY_ROW);
+        int keyboard_gap=out.compact_find?4:gap;
+        int min_content=out.compact_find?56+keyboard_gap:104;
+        int min_row=out.compact_find?18:24;
+        int row=side?MOBILE_KEY_ROW:CLAMP((bottom-top-min_content-key-8)/4-MOBILE_KEY_GAP,min_row,MOBILE_KEY_ROW);
         int height=4*(row+MOBILE_KEY_GAP)+key+8;
         int keyboard_width=side?MIN(360,inner/2):inner;
         out.key_height=row;
         out.keyboard=(Rect){pad+inner-keyboard_width,bottom-height,keyboard_width,height};
         if(side)inner-=keyboard_width+MOBILE_GRID_GAP_LP;
-        else bottom=out.keyboard.y-gap;
+        else bottom=out.keyboard.y-keyboard_gap;
     }
     if(!out.compact_keyboard||bottom-top>=124){
         out.buttons=(Rect){pad,bottom-key,inner,key};
@@ -85,6 +96,10 @@ static MobileTextLayout mobile_text_layout(const App *a){
 }
 
 static Rect mobile_text_box(const App *a){return mobile_text_layout(a).box;}
+
+static int mobile_text_status_height(const App *a){
+    return mobile_text_layout(a).compact_keyboard?0:MOBILE_HOME_STATUS_HEIGHT;
+}
 
 static void mobile_text_find(App *a){
     if(!mobile_text.query[0])return;
@@ -211,6 +226,40 @@ static void mobile_text_more(App *a,Rect r,bool editing){
     }
 }
 
+static void mobile_text_find_entry(App *a,Rect field){
+    desktop_settings_tile(a,field,D_TEXT_FIND,14,-1);
+    icon(a,ICON_SEARCH,field.x+10,field.y+12,MOBILE_ICON_LP,ORANGE);
+    Rect text_box={field.x+42,field.y,field.w-52,field.h};
+    if(!mobile_text.query[0]){
+        mobile_home_label(a,text_box,MOBILE_FONT_BODY,1,MUTED,tr("Find in document"),false);
+        if(mobile_text.find_focus)
+            flat_fill(a,(Rect){text_box.x-2,field.y+12,1,field.h-24},0,ORANGE);
+    }else{
+        DesktopText *query=desktop_single_line(mobile_text.query,MOBILE_FONT_BODY,-1);
+        int caret=desktop_browser_address_cursor(query,strlen(mobile_text.query));
+        int start=nx(text_box.x),available=nx(text_box.w),height;
+        int origin=start-MAX(0,caret-available+2);
+        pango_layout_get_pixel_size(query->layout,NULL,&height);
+        fx_flush(a);
+        cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)a->pixels,CAIRO_FORMAT_RGB24,NW,NH,NW*4);
+        cairo_t *cr=cairo_create(surface);
+        cairo_rectangle(cr,start,nx(field.y),available,nx(field.h));
+        cairo_clip(cr);
+        cairo_set_source_rgb(cr,((TEXT>>16)&255u)/255.,((TEXT>>8)&255u)/255.,(TEXT&255u)/255.);
+        cairo_move_to(cr,origin,nx(field.y)+(nx(field.h)-height)/2.);
+        pango_cairo_show_layout(cr,query->layout);
+        if(mobile_text.find_focus){
+            cairo_set_source_rgb(cr,((ORANGE>>16)&255u)/255.,((ORANGE>>8)&255u)/255.,(ORANGE&255u)/255.);
+            cairo_rectangle(cr,origin+caret,nx(field.y+12),2,nx(field.h-24));
+            cairo_fill(cr);
+        }
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        cairo_surface_destroy(surface);
+    }
+    register_labeled_button(a,field,D_TEXT_FIND,true,0,tr("Find in document"));
+}
+
 static void render_mobile_text(App *a,bool editing){
     MobileTextLayout layout=mobile_text_layout(a);
     Rect head=layout.header;
@@ -219,35 +268,41 @@ static void render_mobile_text(App *a,bool editing){
     clock_text(a,clock,sizeof(clock),date,sizeof(date));
     if(!layout.compact_keyboard)mobile_home_status(a,clock);
     mobile_text_surface(a,head,17);
-    mobile_home_button(a,(Rect){head.x,head.y,key,key},A_BACK,ICON_BACK,tr("Back"),true);
-    Rect more={head.x+head.w-key,head.y,key,key};
-    desktop_settings_tile(a,more,D_TEXT_MENU,14,-1);
-    mobile_files_more(a,more,D_TEXT_MENU,tr("Document actions"),true);
-    int title_end=more.x;
-    if(editing||mobile_text.finding){
-        title_end-=key+4;
-        mobile_home_button(a,(Rect){title_end,head.y,key,key},D_TEXT_KEYBOARD,ICON_KEYBOARD,tr("Keyboard"),true);
+    if(!layout.compact_find){
+        mobile_home_button(a,(Rect){head.x,head.y,key,key},A_BACK,ICON_BACK,tr("Back"),true);
+        Rect more={head.x+head.w-key,head.y,key,key};
+        desktop_settings_tile(a,more,D_TEXT_MENU,14,-1);
+        mobile_files_more(a,more,D_TEXT_MENU,tr("Document actions"),true);
+        int title_end=more.x;
+        if(editing||mobile_text.finding){
+            title_end-=key+4;
+            mobile_home_button(a,(Rect){title_end,head.y,key,key},D_TEXT_KEYBOARD,ICON_KEYBOARD,tr("Keyboard"),true);
+        }
+        const char *name=strrchr(a->fs_file,'/');
+        mobile_home_label(a,(Rect){head.x+key+8,head.y,title_end-head.x-key-14,key},MOBILE_FONT_BODY,1,TEXT,
+                          name?name+1:a->fs_file,false);
     }
-    const char *name=strrchr(a->fs_file,'/');
-    mobile_home_label(a,(Rect){head.x+key+8,head.y,title_end-head.x-key-14,key},MOBILE_FONT_BODY,1,TEXT,
-                      name?name+1:a->fs_file,false);
     if(!mobile_text.menu&&layout.find.w){
         Rect field=layout.find;
-        field.w-=2*key+8;
-        desktop_settings_tile(a,field,D_TEXT_FIND,14,-1);
-        icon(a,ICON_SEARCH,field.x+10,field.y+12,MOBILE_ICON_LP,ORANGE);
-        mobile_home_label(a,(Rect){field.x+42,field.y,field.w-52,field.h},MOBILE_FONT_BODY,1,
-                          mobile_text.query[0]?TEXT:MUTED,mobile_text.query[0]?mobile_text.query:tr("Find in document"),false);
-        register_labeled_button(a,field,D_TEXT_FIND,true,0,tr("Find in document"));
-        mobile_home_button(a,(Rect){field.x+field.w+4,field.y,key,key},D_TEXT_FIND_NEXT,ICON_CHEVRON,tr("Find next"),mobile_text.query[0]);
-        mobile_home_button(a,(Rect){field.x+field.w+key+8,field.y,key,key},A_BACK,ICON_CLOSE,tr("Close search"),true);
+        field.w-=(layout.compact_find?3:2)*(key+4);
+        mobile_text_find_entry(a,field);
+        Rect action={field.x+field.w+4,field.y,key,key};
+        mobile_home_button(a,action,D_TEXT_FIND_NEXT,ICON_CHEVRON,tr("Find next"),mobile_text.query[0]);
+        action.x+=key+4;
+        if(layout.compact_find){
+            mobile_home_button(a,action,D_TEXT_KEYBOARD,ICON_KEYBOARD,tr("Keyboard"),true);
+            action.x+=key+4;
+        }
+        mobile_home_button(a,action,A_BACK,ICON_CLOSE,tr("Close search"),true);
     }
     if(mobile_text.menu){
         mobile_text_more(a,(Rect){head.x,head.y+key+8,head.w,0},editing);
     }else{
         if(layout.box.h>=56){
             desktop_settings_tile(a,layout.box,0,19,-1);
-            text_viewport(a,layout.box,false,editing);
+            text_viewport(a,layout.box,false,editing&&!mobile_text.find_focus);
+            if(editing&&mobile_text.find_focus)
+                register_button(a,layout.box,A_FS_CARET,!a->job.pid,0);
         }
         if(layout.meta.h){
             char detail[160];
