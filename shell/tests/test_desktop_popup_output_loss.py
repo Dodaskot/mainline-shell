@@ -133,6 +133,19 @@ def run_test(stage, directory):
             peaks = ImageChops.lighter(ImageChops.lighter(red, green), blue)
             return sum(peaks.histogram()[12:])
 
+        def popup_changes(before, after):
+            changes = {}
+            for display, frame in after.items():
+                # The dock may settle overflow arrows and the clock may tick
+                # between captures. Measure popup ownership in the work area.
+                head = output(display)
+                scale = frame.height / head["rect"]["height"]
+                top = 64 if display == CENTER else 38
+                bottom = 42 if display == CENTER else 72
+                area = (0, round(top * scale), frame.width, frame.height - round(bottom * scale))
+                changes[display] = pixel_change(before[display].crop(area), frame.crop(area))
+            return changes
+
         def key_trace(code):
             return re.compile(rb"wl_keyboard[@#]\d+\.key\(\d+, \d+, " + str(code).encode() + rb", 1\)")
 
@@ -172,7 +185,7 @@ def run_test(stage, directory):
             wait_for(lambda: find(label, role), popup + " on invoking output", shell)
             time.sleep(.2)
             opened = cutouts(f"{index}-{popup}-before-loss", (LEFT, CENTER, RIGHT))
-            changes = {display: pixel_change(idle[display], opened[display]) for display in opened}
+            changes = popup_changes(idle, opened)
             assert changes[CENTER] > 3000 and changes[LEFT] < 1000 and changes[RIGHT] < 1000, changes
             trace_offsets = {app: path.stat().st_size for app, path in traces.items()}
             chrome_offset = chrome_log.stat().st_size
@@ -206,7 +219,7 @@ def run_test(stage, directory):
             wait_for(lambda: find("Window overview", Atspi.Role.FRAME), "new overview on surviving keyboard output", shell)
             time.sleep(.2)
             overview = cutouts(f"{index}-surviving-overview", (LEFT, RIGHT))
-            survivor_changes = {display: pixel_change(absent[display], overview[display]) for display in overview}
+            survivor_changes = popup_changes(absent, overview)
             assert survivor_changes[owner["output"]] > 3000, (owner, survivor_changes)
             key(1)
             wait_for(lambda: not find("Window overview", Atspi.Role.FRAME), "Escape releases surviving overview", shell)
