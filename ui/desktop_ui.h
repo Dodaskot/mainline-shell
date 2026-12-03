@@ -834,8 +834,7 @@ static void desktop_home_continue_fixed(App *a,Rect box,int id,int glyph,const c
 }
 
 static void desktop_home_card_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
-    if(glyph==ICON_PLAY){ICON_PATH(12,7,40,24,12,41,12,7);}
-    else icon(a,glyph,x,y,size,c);
+    icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,x,y,size,c);
 }
 
 static void desktop_home_draw_fixed(App *a){

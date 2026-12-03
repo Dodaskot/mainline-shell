@@ -559,26 +559,30 @@ static void desktop_optical_ink_test(App *a){
     const char *saved_theme=ui_theme->code;
     assert(theme_select(a,"daylight"));
     const uint32_t backdrop=0x97485470u;
-    const int x=nx(24),y=nx(24);
+    const int y=nx(24);
+    const struct {int glyph,x;} symbols[]={{ICON_CLOSE,24},{ICON_PLAY,12}};
     uint32_t room[NW],under[NW];
     uint32_t *frame=a->pixels+(size_t)y*NW;
-    frame[x]=backdrop;
-    optical_begin(a->pixels);
-    icon(a,ICON_CLOSE,0,0,48,0x2545d5u);
-    uint32_t symbol=frame[x];
-    assert((symbol&0xffffffu)==0x2545d5u);
+    for(size_t i=0;i<sizeof(symbols)/sizeof(*symbols);i++){
+        int x=nx(symbols[i].x);
+        frame[x]=backdrop;
+        optical_begin(a->pixels);
+        desktop_home_card_icon(a,symbols[i].glyph,0,0,48,0x2545d5u);
+        uint32_t symbol=frame[x];
+        assert((symbol&0xffffffu)==0x2545d5u);
 
-    const uint8_t alpha=255;
-    canvas_text_mask(a->pixels,canvas_bounds(a),x,y,1,1,&alpha,0xc41560u);
-    assert(frame[x]==0xc41560u);
-    optical_room_row(room,frame,y,x,x+1);
-    optical_row(under,frame,y,x,x+1);
-    assert(room[x]==backdrop&&under[x]==symbol);
+        const uint8_t alpha=255;
+        canvas_text_mask(a->pixels,canvas_bounds(a),x,y,1,1,&alpha,0xc41560u);
+        assert(frame[x]==0xc41560u);
+        optical_room_row(room,frame,y,x,x+1);
+        optical_row(under,frame,y,x,x+1);
+        assert(room[x]==backdrop&&under[x]==symbol);
 
-    canvas_rect(a->pixels,canvas_bounds(a),x,y,x+1,y+1,0x007494aeu,255);
-    optical_room_row(room,frame,y,x,x+1);
-    optical_row(under,frame,y,x,x+1);
-    assert(room[x]==frame[x]&&under[x]==frame[x]);
+        canvas_rect(a->pixels,canvas_bounds(a),x,y,x+1,y+1,0x007494aeu,255);
+        optical_room_row(room,frame,y,x,x+1);
+        optical_row(under,frame,y,x,x+1);
+        assert(room[x]==frame[x]&&under[x]==frame[x]);
+    }
     optical_begin(NULL);
     assert(theme_select(a,saved_theme));
 }

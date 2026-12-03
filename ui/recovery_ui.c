@@ -188,7 +188,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     /* Explorer's drives (Windows 7's look, 2026-11-29): a disk, the system's, a memory card, a removable one, a locked one,
        one that cannot be read */
     ICON_DRIVE,ICON_DRIVE_SYSTEM,ICON_DRIVE_SD,ICON_DRIVE_USB,ICON_DRIVE_LOCKED,ICON_DRIVE_ERROR,
-    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,ICON_MONITOR,
+    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,ICON_MONITOR,ICON_PLAY_OUTLINE,
     A_WIFI=5700,A_WIFI_SCAN,A_WIFI_DISCONNECT,A_WIFI_HIDDEN,A_WIFI_FIELD_SSID,A_WIFI_FIELD_PASS,A_WIFI_PAGE_PREV,A_WIFI_PAGE_NEXT,A_WIFI_FORGET,A_WIFI_NET=5720,
     A_WEB_CATALOG=8400,A_WEB_ADDRESS,A_WEB_TYPE,A_WEB_HISTORY,A_WEB_RELOAD,A_WEB_CLEAR,A_WEB_FORWARD,
     A_HOME_THEME=5760,A_BROWSER,
@@ -4438,6 +4438,7 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case ICON_PLAY:{float scale=(float)size*1.5f/48.f,ox=(float)x*1.5f,oy=(float)y*1.5f;
         const float g[6]={17,12,17,36,37,24};float pts[6];for(int k=0;k<6;k+=2){pts[k]=ox+g[k]*scale;pts[k+1]=oy+g[k+1]*scale;}
         canvas_triangle(a->pixels,canvas_bounds(a),pts,3.5f*scale,c);break;}
+    case ICON_PLAY_OUTLINE:ICON_PATH(12,7,40,24,12,41,12,7);break;
     case ICON_PAUSE:ICON_PATH(16,9,16,39);ICON_PATH(32,9,32,39);break;
     case ICON_PREV:ICON_PATH(11,9,11,39);ICON_PATH(38,9,16,24,38,39,38,9);break;
     case ICON_NEXT:ICON_PATH(37,9,37,39);ICON_PATH(10,9,32,24,10,39,10,9);break;
