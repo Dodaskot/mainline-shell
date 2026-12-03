@@ -73,6 +73,7 @@
 #include <wlr/xwayland.h>
 #endif
 #include "mainline-desktop-v1.server.h"
+#include "mobile-panel-scale.h"
 
 enum { MAINLINE_WORKSPACE_COUNT = 10 };
 
@@ -2204,6 +2205,34 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	queue_layout(server);
 }
 
+static int initial_output_scale(struct mainline_server *server, struct wlr_output *output,
+		const struct wlr_output_mode *mode) {
+	if (server->mobile_scale) {
+		return server->mobile_scale;
+	}
+	if (!server->mobile || !mode || !wlr_output_is_drm(output)) {
+		return 0;
+	}
+	int fd = wlr_backend_get_drm_fd(output->backend);
+	drmModeConnector *connector = drmModeGetConnectorCurrent(fd, wlr_drm_connector_get_id(output));
+	if (!connector) {
+		return 0;
+	}
+	uint32_t mm_width = connector->mmWidth;
+	uint32_t mm_height = connector->mmHeight;
+	if (output->phys_width > 0 && output->phys_height > 0) {
+		mm_width = output->phys_width;
+		mm_height = output->phys_height;
+	}
+	int scale = mobile_panel_scale(connector->connector_type, mode->width, mode->height, mm_width, mm_height);
+	drmModeFreeConnector(connector);
+	if (scale) {
+		wlr_log(WLR_INFO, "Mobile panel %s %dx%d px, %ux%u mm: initial scale %d",
+			output->name, mode->width, mode->height, mm_width, mm_height, scale);
+	}
+	return scale;
+}
+
 static void server_new_output(struct wl_listener *listener, void *data) {
 
 	struct mainline_server *server =
@@ -2217,11 +2246,11 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wlr_output_state_set_enabled(&state, true);
 	/* A connector can be recreated while the session is locked. The first
 	 * configuration of the replacement must already use the mobile scale. */
-	if (server->mobile_scale) {
-		wlr_output_state_set_scale(&state, server->mobile_scale);
-	}
-
 	struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+	int scale = initial_output_scale(server, wlr_output, mode);
+	if (scale) {
+		wlr_output_state_set_scale(&state, scale);
+	}
 	if (mode != NULL) {
 		wlr_output_state_set_mode(&state, mode);
 	}

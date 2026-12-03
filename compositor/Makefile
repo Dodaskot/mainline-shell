@@ -28,15 +28,22 @@ ifneq ($(shell $(PKG_CONFIG) --exists $(OVERVIEW_PKGS) && printf 1),)
 OVERVIEW_BRIDGE = mainline-overview-bridge.so
 endif
 
-.PHONY: all clean
+.PHONY: all clean check-mobile-panel-scale
 all: mainline-compositor mainline-desktop-control $(OVERVIEW_BRIDGE)
 
 mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
-		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h overview-preview.h mobile-rotation.h $(COMPOSITOR_PROTOCOLS) \
+		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h overview-preview.h mobile-rotation.h mobile-panel-scale.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
 		.protocols/mainline-overview-v1.server.h \
 		.protocols/wlr-layer-shell-unstable-v1-protocol.h ../ui/theme_file_format.h ../ui/desktop_geometry.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c $(COMPOSITOR_PROTOCOLS) $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)
+
+check-mobile-panel-scale: .protocols/test-mobile-panel-scale
+	./.protocols/test-mobile-panel-scale
+
+.protocols/test-mobile-panel-scale: test-mobile-panel-scale.c mobile-panel-scale.h
+	mkdir -p .protocols
+	$(CC) $(CFLAGS) -Wall -Wextra $(shell $(PKG_CONFIG) --cflags libdrm) $< $(LDFLAGS) -o $@
 
 mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.client.h .protocols/mainline-desktop-v1.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(shell $(PKG_CONFIG) --cflags wayland-client json-c) desktop-control.c .protocols/mainline-desktop-v1.c $(LDFLAGS) -o $@ $(shell $(PKG_CONFIG) --libs wayland-client json-c)
@@ -61,4 +68,4 @@ mainline-overview-bridge.so: ../shell/session/overview-bridge.c .protocols/mainl
 	$(WAYLAND_SCANNER) server-header $< $@
 
 clean:
-	rm -f mainline-compositor mainline-desktop-control mainline-overview-bridge.so
+	rm -f mainline-compositor mainline-desktop-control mainline-overview-bridge.so .protocols/test-mobile-panel-scale
