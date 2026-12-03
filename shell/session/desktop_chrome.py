@@ -482,6 +482,8 @@ class Output:
         self.details = None
         self.popup_kind = ""
         self.popup_preview = False
+        self.popup_closing = False
+        self.popup_motion = 0
         self.popup_key = ()
         self.active_workspace = None
         self.dock_cue_update = 0
@@ -594,9 +596,10 @@ class Output:
                 self.fill_dock()
             self.resize_bottom()
         key = self.window_key()
-        if self.popup_kind in ("dock", "overview") and not self.popup_preview and key != self.popup_key:
+        if (self.popup_kind in ("dock", "overview") and not self.popup_preview
+                and not self.popup_closing and key != self.popup_key):
             self.update_popup_windows()
-        if self.popup_menu_target:
+        if self.popup_menu_target and not self.popup_closing:
             target = self.popup_menu_target[0]
             if not any(w.id == target.id and w.output == self.name and w.workspace_active and not w.hidden
                        and w.maximized == target.maximized and w.fullscreen == target.fullscreen for w in key):
@@ -862,6 +865,12 @@ class Output:
                     self.stop_dock_motion()
                 else:
                     self.commit_popup()
+            elif self.popup_closing:
+                self.popup_closing = False
+                self.popup_preview = preview
+                self.fade_popup(1.0)
+                if not preview:
+                    self.commit_popup()
             elif toggle:
                 self.dismiss()
             elif self.popup_preview and not preview:
@@ -914,7 +923,8 @@ class Output:
                 self.position_popup()
         self.popup.show_all()
         if kind != "dock":
-            self.fade(self.popup_body, 0.18, 1.0, self.desktop.duration(self))
+            self.popup_body.set_opacity(0.18)
+            self.fade_popup(1.0)
         check_input(self.popup, False)
         if not preview:
             self.commit_popup()
@@ -1058,20 +1068,38 @@ class Output:
             return True
         return False
 
-    @staticmethod
-    def fade(widget, start, end, duration):
+    def stop_popup_motion(self):
+        if self.popup_motion:
+            self.popup_body.remove_tick_callback(self.popup_motion)
+            self.popup_motion = 0
+
+    def fade_popup(self, target):
+        self.stop_popup_motion()
+        start = self.popup_body.get_opacity()
+        duration = self.desktop.duration(self) * abs(target - start) / 1000
+
+        def finish():
+            if self.popup_closing:
+                self.dismiss(immediate=True)
+            else:
+                self.popup_body.set_opacity(target)
+
         if not duration:
-            widget.set_opacity(end)
+            finish()
             return
         began = time.monotonic()
-        widget.set_opacity(start)
 
         def animate(surface, _clock):
-            progress = min(1.0, (time.monotonic() - began) * 1000 / duration)
-            surface.set_opacity(start + (end - start) * (1 - (1 - progress) ** 3))
-            return progress < 1
+            progress = (time.monotonic() - began) / duration
+            if progress >= 1 or not self.desktop.duration(self):
+                self.popup_motion = 0
+                finish()
+                return GLib.SOURCE_REMOVE
+            eased = progress * progress * (3 - 2 * progress)
+            surface.set_opacity(start + (target - start) * eased)
+            return GLib.SOURCE_CONTINUE
 
-        widget.add_tick_callback(animate)
+        self.popup_motion = self.popup_body.add_tick_callback(animate)
 
     def dismiss(self, *, immediate=False):
         if self.popup_kind == "dock" and self.dock_progress and not immediate and not self.fullscreen and self.desktop.duration(self):
@@ -1081,6 +1109,15 @@ class Output:
                 check_input(self.popup, False)
                 self.animate_dock(0.0)
             return
+        if (self.popup and self.popup_kind != "dock" and not immediate and
+                not self.popup_preview and self.desktop.duration(self)):
+            if not self.popup_closing:
+                self.popup_closing = True
+                Layer.set_keyboard_mode(self.popup, Layer.KeyboardMode.NONE)
+                check_input(self.popup, False)
+                self.fade_popup(0.0)
+            return
+        self.stop_popup_motion()
         self.stop_dock_motion()
         if self.dock_cue_update:
             GLib.source_remove(self.dock_cue_update)
@@ -1096,6 +1133,7 @@ class Output:
             self.popup_menu_target = None
             self.popup_kind = ""
             self.popup_preview = False
+            self.popup_closing = False
             self.dock_canvas = None
             self.dock_closing = False
             self.dock_progress = 0.0
