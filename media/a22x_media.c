@@ -422,16 +422,20 @@ static void decode_audio(struct play *p)
 	}
 }
 
-static void decode_video(struct play *p)
+static bool decode_video(struct play *p, const AVPacket *packet, bool preview)
 {
-	if (avcodec_send_packet(p->video, p->packet) < 0)
-		return;
+	if (avcodec_send_packet(p->video, packet) < 0)
+		return false;
 	while (avcodec_receive_frame(p->video, p->frame) == 0) {
 		int64_t at = stream_us(p, p->video_index, p->frame->best_effort_timestamp);
 		if (p->skip_video_until >= 0) {
 			if (at >= 0 && at < p->skip_video_until)
 				continue;       /* decoded for the next ones, not shown */
 			p->skip_video_until = -1;
+		}
+		if (preview) {
+			show_picture(p);
+			return true;
 		}
 		if (!p->audio && at >= 0 && p->playing) {
 			/* No sound: the wall clock paces the pictures. */
@@ -448,6 +452,7 @@ static void decode_video(struct play *p)
 		}
 		show_picture(p);
 	}
+	return false;
 }
 
 static void *player(void *unused)
@@ -458,13 +463,15 @@ static void *player(void *unused)
 	p.audio_index = p.video_index = -1;
 	p.skip_audio_until = p.skip_video_until = -1;
 	uint64_t last_report = 0;
+	bool preview = false;
+	int64_t preview_seek = -1;
 	for (;;) {
 		pthread_mutex_lock(&lock);
 		/* a pause asked is done before waiting (2026-11-30, a tester, #19, beta54's log: the interface paused the player
 		   for the browser and the player never said it paused; the thread went to wait at once, so the output was not
 		   let go and the pause never told, and the headphones stayed the player's) */
 		while (!want_quit && !want_open && !want_stop && want_seek < 0 && !atomic_load(&output_changed) &&
-		       !(p.fmt && want_playing) && !(p.playing && !want_playing))
+		       !(p.fmt && (want_playing || preview)) && !(p.playing && !want_playing))
 			pthread_cond_wait(&wake, &lock);
 		if (want_quit) {
 			pthread_mutex_unlock(&lock);
@@ -485,6 +492,10 @@ static void *player(void *unused)
 		bool playing = want_playing;
 		pthread_mutex_unlock(&lock);
 
+		if (stop || open) {
+			preview = false;
+			preview_seek = -1;
+		}
 		if (stop) {
 			if (opening_fd >= 0) close(opening_fd);
 			play_close(&p);
@@ -513,7 +524,13 @@ static void *player(void *unused)
 			pthread_mutex_unlock(&lock);
 			playing = false;
 		}
+		/* Preview consumes packets without playing audio. Rewind to the target on resume
+		   so both streams start at the requested position. */
+		if (playing && seek < 0)
+			seek = preview_seek;
 		if (seek >= 0) {
+			preview = false;
+			preview_seek = -1;
 			if (av_seek_frame(p.fmt, -1, seek * 1000 + (p.fmt->start_time != AV_NOPTS_VALUE ? p.fmt->start_time : 0),
 					  AVSEEK_FLAG_BACKWARD) >= 0) {
 				if (p.audio)
@@ -526,6 +543,10 @@ static void *player(void *unused)
 				p.wall_base = now_us() - (uint64_t)seek * 1000u;
 				p.skip_audio_until = p.audio ? seek * 1000 : -1;
 				p.skip_video_until = p.video ? seek * 1000 : -1;
+				if (!playing && p.video) {
+					preview = true;
+					preview_seek = seek;
+				}
 			}
 		}
 		if (playing != p.playing || (!playing && (seek >= 0 || open))) {
@@ -537,11 +558,16 @@ static void *player(void *unused)
 			if (!playing)
 				pcm_close();
 		}
-		if (!p.playing)
+		if (!p.playing && !preview)
 			continue;
 		/* One packet a turn, so a command waits no longer than one packet's decoding. */
 		int got = av_read_frame(p.fmt, p.packet);
 		if (got < 0) {
+			if (preview) {
+				decode_video(&p, NULL, true);
+				preview = false;
+				continue;
+			}
 			if (pcm)
 				snd_pcm_drain(pcm);
 			report(&p);
@@ -553,12 +579,12 @@ static void *player(void *unused)
 			pthread_mutex_unlock(&lock);
 			continue;
 		}
-		if (p.packet->stream_index == p.audio_index)
+		if (p.packet->stream_index == p.audio_index && p.playing)
 			decode_audio(&p);
-		else if (p.packet->stream_index == p.video_index)
-			decode_video(&p);
+		else if (p.packet->stream_index == p.video_index && decode_video(&p, p.packet, preview))
+			preview = false;
 		av_packet_unref(p.packet);
-		if (now_us() - last_report > 500000) {
+		if (p.playing && now_us() - last_report > 500000) {
 			last_report = now_us();
 			report(&p);
 		}
