@@ -133,17 +133,15 @@ class Controls:
 
     def power(self):
         if direct_desktop():
-            # Desktop Settings is a regular window. Its control is scoped to
-            # the Wayland compositor and does not require the layer-shell role.
             display = os.environ.get("WAYLAND_DISPLAY")
             runtime = os.environ.get("XDG_RUNTIME_DIR")
-            if display and runtime and (Path(runtime) / display).is_socket():
-                return {"logout": True}
-            return None
-        compositor = os.environ.get("SWAYSOCK")
-        socket_path = control_endpoint() if direct_mobile() else Path(compositor) if compositor else None
-        if os.environ.get("MAINLINE_SHELL_SESSION") != "1" or not socket_path or not socket_path.is_socket():
-            return None
+            if not display or not runtime or not (Path(runtime) / display).is_socket():
+                return None
+        else:
+            compositor = os.environ.get("SWAYSOCK")
+            socket_path = control_endpoint() if direct_mobile() else Path(compositor) if compositor else None
+            if os.environ.get("MAINLINE_SHELL_SESSION") != "1" or not socket_path or not socket_path.is_socket():
+                return None
         available = {"logout": True}
         if os.environ.get("MAINLINE_SHELL_NESTED") != "0":
             return available

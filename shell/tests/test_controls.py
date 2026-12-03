@@ -192,6 +192,39 @@ class DeviceControls(unittest.TestCase):
                         self.backend.change(["power", "switch"])
                 self.assertEqual(actions, ["lock", "SwitchToGreeter"])
 
+    def test_direct_desktop_power_uses_the_logged_in_local_seat(self):
+        session = {"Seat": ("seat0", "/seat"), "Active": True, "Remote": False}
+        writes = []
+
+        def call(service, path, interface, method, params=None, *, write=False):
+            self.assertEqual((service, path, interface),
+                             (controls.LOGIN, "/org/freedesktop/login1", controls.LOGIN + ".Manager"))
+            if method == "CanReboot":
+                return ("challenge",)
+            if method == "CanPowerOff":
+                return ("no",)
+            writes.append((method, params.unpack(), write))
+
+        with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as compositor:
+            compositor.bind(str(Path(work) / "wayland-test"))
+            env = {"MAINLINE_SHELL_DIRECT": "1", "MAINLINE_SHELL_DESKTOP": "1", "MAINLINE_SHELL_NESTED": "0",
+                   "MAINLINE_SHELL_SESSION_PROFILE": "desktop", "WAYLAND_DISPLAY": "wayland-test",
+                   "XDG_RUNTIME_DIR": work, "XDG_SEAT_PATH": ""}
+            with patch.dict(os.environ, env), patch.object(self.backend, "properties", return_value=session), \
+                 patch.object(self.backend, "call", side_effect=call):
+                self.assertEqual(self.backend.power(), {"logout": True, "restart": True, "off": False})
+                self.backend.change(["power", "restart"])
+                with self.assertRaises(ValueError):
+                    self.backend.change(["power", "off"])
+                with patch.dict(os.environ, {"MAINLINE_SHELL_NESTED": "1"}):
+                    self.assertEqual(self.backend.power(), {"logout": True})
+                session["Active"] = False
+                with self.assertRaises(ValueError):
+                    self.backend.change(["power", "restart"])
+                with patch.dict(os.environ, {"WAYLAND_DISPLAY": "not-the-session"}):
+                    self.assertIsNone(self.backend.power())
+        self.assertEqual(writes, [("Reboot", (True,), True)])
+
     def test_worker_session_read_and_bad_request(self):
         parent, child = socket.socketpair(type=socket.SOCK_SEQPACKET)
         with parent, child:
