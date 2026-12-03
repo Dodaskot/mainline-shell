@@ -534,14 +534,17 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                                      if (child := parent.get_child_at_index(i)) and child.get_name() == name), None)
 
                     app = named(Atspi.get_desktop(0), "Mainline Shell")
-                    return named(named(app, "Windows"), "Focus: Mobile fixture")
+                    button = named(named(app, "Windows"), "Focus: Mobile fixture")
+                    if button is None:
+                        return None
+                    area = button.get_extents(Atspi.CoordType.WINDOW)
+                    if area.height == 48 and 0 <= area.x < area.x + area.width <= width:
+                        return area
                 except GLib.Error:
                     return None
 
             os.kill(renderer(), signal.SIGRTMIN + 1)
-            focus = wait_for(focus_control, "real running-window focus control", session)
-            area = focus.get_extents(Atspi.CoordType.WINDOW)
-            assert area.height == 48, area
+            area = wait_for(focus_control, "real running-window focus control", session)
             screenshot("windows-resume")
             click(area.x + area.width // 2, area.y + area.height // 2)
             wait_for(lambda: screenshot("external-resumed", "External client running"),
