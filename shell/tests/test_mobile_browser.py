@@ -415,6 +415,15 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
                 return next((row for row in reversed(server.views[since:])
                              if row.get('page') == ['/article'] and row.get(name, ['']) == [value]), None)
 
+            def painted_text(label, y):
+                # The input event can arrive before WebKit's new pixels are
+                # submitted. Require ink within the field beyond a lone caret.
+                with Image.open(frame(label)) as capture:
+                    scale = capture.width / 390
+                    region = capture.convert('RGB').crop(tuple(round(v * scale) for v in (40, y - 16, 185, y + 16)))
+                    return sum(count for count, rgb in region.getcolors(region.width * region.height)
+                               if max(rgb) < 100) > 40 * scale * scale
+
             def offer(text, name):
                 trace = result / (name + '.log')
                 owner = stack.enter_context(process(['wl-copy', '--foreground', '--type', 'text/plain', text],
@@ -456,13 +465,13 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
             focus_at(124, 'Note')
             press(47, 4)
             wait_for(lambda: field('value', unicode), 'external UTF-8 clipboard in focused form', session)
-            frame('clipboard-unicode-inserted')
+            wait_for(lambda: painted_text('clipboard-unicode-inserted', 124), 'painted Unicode input', session)
 
             offer('masked-test-clipboard', 'clipboard-password-owner')
             focus_at(220, 'Synthetic password')
             press(47, 4)
             wait_for(lambda: field('passwordMatch', 'true'), 'explicit paste into synthetic masked web field', session)
-            frame('clipboard-masked-input')
+            wait_for(lambda: painted_text('clipboard-masked-input', 220), 'painted password field', session)
 
             def slow_offer(name):
                 owner, _ = offer(delayed_text, name)
@@ -496,7 +505,8 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
             focus_at(172, 'Second field')
             press(47, 4)
             wait_for(lambda: field('other', 'h' + replacement), 'explicit paste of the new offer', session)
-            frame('clipboard-replacement-inserted')
+            wait_for(lambda: painted_text('clipboard-replacement-inserted', 172),
+                     'painted text from replacement offer', session)
 
             press(38, 4)  # Ctrl+L enters Shell's address field.
             time.sleep(.2)
