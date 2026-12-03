@@ -554,11 +554,40 @@ static uint8_t*photo_backdrop(const App*a,uint32_t veil){
     }
     return out;
 }
+#ifdef MAINLINE_SHELL
+static bool photo_desktop_wallpaper(App *a){
+    int source_width,source_height;
+    photo_turned(a,&source_width,&source_height);
+    if(source_width<1||source_height<1)return false;
+    int divisor=MAX(2560,MAX(source_width,source_height));
+    int width=MAX(1,(int)((int64_t)source_width*2560/divisor));
+    int height=MAX(1,(int)((int64_t)source_height*2560/divisor));
+    uint32_t *frame=malloc((size_t)width*height*sizeof(*frame));
+    if(!frame)return false;
+    for(int y=0;y<height;y++){
+        int source_y=(int)((int64_t)y*source_height/height);
+        for(int x=0;x<width;x++){
+            int source_x=(int)((int64_t)x*source_width/width);
+            frame[(size_t)y*width+x]=photo_at(a,source_x,source_y);
+        }
+    }
+    bool saved=desktop_save_wallpaper(frame,width,height);
+    free(frame);
+    if(!saved)return false;
+    photo_close(a);
+    toast(a,"Background set");
+    screen(a,HOME);
+    return true;
+}
+#endif
 /* The picture shown becomes the background: of the current theme when it is one's own (made or imported), else of a
    copy of it named after it. Saved as the theme editor saves (themes.py save-editor); the theme is chosen when it is. */
 static bool photo_set_background(App*a){
     const PhotoItem*it=photo_item(a);
     if(!it||!a->ph.pixels||!a->ph.shown[0]||a->ph.loading[0]||a->job.pid||a->preview)return false;
+#ifdef MAINLINE_SHELL
+    if(a->bg_pick&&a->desktop_wallpaper_pick)return photo_desktop_wallpaper(a);
+#endif
     if(!editor_begin(a))return false;
     ThemeFileHeader*d=&a->editor;
     uint8_t*picture=photo_backdrop(a,ui_theme->bg);

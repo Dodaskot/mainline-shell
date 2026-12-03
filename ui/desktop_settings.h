@@ -31,6 +31,7 @@ static const DesktopSetting desktop_setting_items[]={
     {SETTINGS_SOUND,D_SOUND,ICON_SPEAKER,"Sound settings","Volume and audio output"},
     {SETTINGS_APPEARANCE,A_THEME,ICON_THEME,"Theme",NULL},
     {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER,ICON_IMAGE,"Wallpaper",NULL},
+    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER_RESET,ICON_IMAGE,"Use theme wallpaper",NULL},
     {SETTINGS_APPEARANCE,A_GLASS,ICON_SUN,"Glass",NULL},
     {SETTINGS_APPEARANCE,A_ANIMATIONS,ICON_ANIMATION,"Animations",NULL},
     {SETTINGS_APPEARANCE,D_DESKTOP_PANELS,ICON_TUNE,"Configure panel",NULL},
@@ -147,6 +148,7 @@ static void desktop_tools(App *a){
         for(unsigned n=0;n<sizeof(desktop_setting_items)/sizeof(*desktop_setting_items);n++){
             const DesktopSetting *item=&desktop_setting_items[n];
             if(item->id==D_DESKTOP_PANELS&&!desktop_window_page)continue;
+            if(item->id==D_SETTINGS_WALLPAPER_RESET&&(!desktop_independent_wallpaper()||!desktop_has_wallpaper()))continue;
             if(searching?desktop_setting_matches(item,words):item->group==desktop_settings.group)shown[count++]=item;
         }
         g_strfreev(words);g_free(folded);
@@ -211,6 +213,12 @@ static bool desktop_settings_action(App *a,int id){
     if(id==D_SETTINGS_WALLPAPER){
         desktop_settings.keyboard=false;
         screen(a,THEME);tap_action(a,A_THEME_PHOTO);
+        a->desktop_wallpaper_pick=desktop_independent_wallpaper();
+        return true;
+    }
+    if(id==D_SETTINGS_WALLPAPER_RESET&&desktop_independent_wallpaper()){
+        if(!desktop_reset_wallpaper())toast(a,"The background could not be set");
+        desktop_settings_changed(a);
         return true;
     }
     if(id==A_KB_BACKSPACE&&desktop_settings_input(a)){

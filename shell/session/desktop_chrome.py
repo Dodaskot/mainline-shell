@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -111,6 +112,8 @@ class Desktop:
         self.active_popup = None
         self.settings = {}
         self.wallpaper = None
+        self.custom_wallpaper = None
+        self.wallpaper_stamp = None
         self.css = None
         self.pending_refresh = 0
         self.controls = Controls()
@@ -148,7 +151,37 @@ class Desktop:
     def reload_apps(self, *_):
         self.apps = applications()
 
+    def refresh_wallpaper(self):
+        path = self.settings_path.with_name("wallpaper.png")
+        try:
+            state = path.lstat()
+            stamp = (state.st_dev, state.st_ino, state.st_mtime_ns, state.st_size)
+        except OSError:
+            stamp = None
+        if stamp == self.wallpaper_stamp:
+            return
+        self.wallpaper_stamp = stamp
+        self.custom_wallpaper = None
+        if stamp is not None and stat.S_ISREG(state.st_mode) and state.st_uid == os.getuid():
+            try:
+                flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+                with os.fdopen(os.open(path, flags), "rb") as source:
+                    opened = os.fstat(source.fileno())
+                    if not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.getuid() or opened.st_size > 20 * 1024**2:
+                        raise ValueError("Invalid wallpaper file")
+                    header = source.read(24)
+                    if (len(header) != 24 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" or
+                            any(not 0 < int.from_bytes(header[i:i+4], "big") <= 2560 for i in (16, 20))):
+                        raise ValueError("Invalid wallpaper dimensions")
+                    source.seek(0)
+                    self.custom_wallpaper = cairo.ImageSurface.create_from_png(source)
+            except (OSError, ValueError, cairo.Error):
+                pass
+        for bar in self.bars.values():
+            bar.wall.queue_draw()
+
     def tick(self):
+        self.refresh_wallpaper()
         new = read_settings(self.settings_path)
         if self.css is None or self.settings != new:
             if self.css is not None:
@@ -558,13 +591,19 @@ class Output:
         self.resize()
 
     def draw_wallpaper(self, widget, cr):
-        image = self.desktop.wallpaper
+        image = self.desktop.custom_wallpaper or self.desktop.wallpaper
         if image is None:
             color = Gdk.RGBA()
             color.parse(palette(self.desktop.settings)[-1])
             cr.set_source_rgb(color.red, color.green, color.blue)
         else:
-            cr.scale(widget.get_allocated_width() / image.get_width(), widget.get_allocated_height() / image.get_height())
+            width, height = widget.get_allocated_width(), widget.get_allocated_height()
+            scale_x, scale_y = width / image.get_width(), height / image.get_height()
+            if self.desktop.custom_wallpaper is not None:
+                scale = max(scale_x, scale_y)
+                cr.translate((width - scale * image.get_width()) / 2, (height - scale * image.get_height()) / 2)
+                scale_x = scale_y = scale
+            cr.scale(scale_x, scale_y)
             cr.set_source_surface(image)
         cr.paint()
         return False

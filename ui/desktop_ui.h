@@ -110,6 +110,35 @@ static void desktop_prefs_load(App*a){
         a->glass_motion=json_bool(&j,json_get(&j,0,"glass_motion"),true);
     }free(data);
 }
+static bool desktop_independent_wallpaper(void){
+    const char *profile=getenv("MAINLINE_SHELL_SESSION_PROFILE");
+    return !desktop_mobile_session&&(!profile||strcmp(profile,"mobile"));
+}
+static bool desktop_wallpaper_path(char *path,size_t size){
+    const char *settings=desktop_state.config_path,*separator=strrchr(settings,'/');
+    if(!separator)return false;
+    int length=snprintf(path,size,"%.*s/wallpaper.png",(int)(separator-settings),settings);
+    return length>=0&&(size_t)length<size;
+}
+static bool desktop_has_wallpaper(void){
+    char path[PATH_LEN];
+    struct stat status;
+    return desktop_wallpaper_path(path,sizeof(path))&&lstat(path,&status)==0;
+}
+static bool desktop_reset_wallpaper(void){
+    char path[PATH_LEN];
+    return desktop_wallpaper_path(path,sizeof(path))&&(unlink(path)==0||errno==ENOENT);
+}
+static bool desktop_save_wallpaper(const uint32_t *frame,int width,int height){
+    char path[PATH_LEN],temporary[PATH_LEN];
+    if(!desktop_wallpaper_path(path,sizeof(path))||
+       snprintf(temporary,sizeof(temporary),"%s.%ld.%llu.tmp",path,(long)getpid(),
+                (unsigned long long)milliseconds())>=(int)sizeof(temporary))return false;
+    if(!write_png(temporary,frame,width,height))return false;
+    bool saved=chmod(temporary,0600)==0&&rename(temporary,path)==0;
+    if(!saved)unlink(temporary);
+    return saved;
+}
 /* Keep only the selected wallpaper for the system locker. A compositor
  * screenshot could contain documents, notifications or other private windows. */
 static void desktop_lock_wallpaper(App *a){

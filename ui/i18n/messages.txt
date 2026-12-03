@@ -3064,6 +3064,7 @@ The selected entry changed
 Transferred %u of %u entries
 Volume and audio output
 Volume-relative path
+Use theme wallpaper
 Wallpaper
 Wireless networks
 Create folder

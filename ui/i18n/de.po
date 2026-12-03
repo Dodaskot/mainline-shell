@@ -9100,6 +9100,9 @@ msgstr "Eingabe und Navigation"
 msgid "System and session"
 msgstr "System und Sitzung"
 
+msgid "Use theme wallpaper"
+msgstr "Themenhintergrund verwenden"
+
 msgid "Wallpaper"
 msgstr "Hintergrundbild"
 

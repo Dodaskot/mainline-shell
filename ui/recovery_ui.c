@@ -383,6 +383,9 @@ typedef struct {
     enum Screen recents_return;int64_t recents_scroll,recents_scroll0,recents_snap_from,recents_snap_to;uint64_t recents_at,recents_snap_at;bool recents_dragging,recents_sideways,recents_capturing,catalog_busy;char heading_title[96];
     uint64_t anim_demo_at;  /* the chosen animation's picture plays it once (render_animations) */
     bool bg_pick;       /* a picture is being chosen as the theme's background: the viewer offers it (photo_ui.h) */
+#ifdef MAINLINE_SHELL
+    bool desktop_wallpaper_pick;
+#endif
     bool theme_photo;   /* the theme being saved has a picture chosen as its background */
     W7State w7;         /* Windows 7's desktop, with the aero look (aero_ui.h) */
     bool glass_motion;  /* the glass's light follows how the phone is held (motion_ui.h) */
@@ -684,6 +687,7 @@ typedef struct {
 /* Display/session adapters live outside the recovery startup path. */
 static bool desktop_mode;
 static bool desktop_mobile_session;
+static bool desktop_save_wallpaper(const uint32_t *frame,int width,int height);
 static const char *desktop_window_page;
 static bool desktop_caption_maximized, desktop_files_wide, desktop_files_preview_room, desktop_files_grid;
 static bool desktop_native_cursor;
@@ -705,7 +709,7 @@ enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SOR
        D_FILE_COPY, D_FILE_MOVE, D_FILE_PASTE, D_FILE_VOLUMES, D_OPEN_FILES, D_RESUME_FILES,
        D_FILE_PREVIEW=53516,D_FILE_PREVIEW_OPEN,D_FILE_VIEW,D_FILE_HISTORY_BACK,D_FILE_SORT_ITEM=53520,D_FILE_CONTEXT=53600,
        D_FILE_PREVIEW_ROW=54000 };
-enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_GROUP=53710 };
+enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_WALLPAPER_RESET, D_SETTINGS_GROUP=53710 };
 static bool desktop_can_rotate(void);
 static bool desktop_rotation_enabled(void);
 static void desktop_rotation_switch(App*a);
@@ -7585,7 +7589,13 @@ static void screen(App*a,enum Screen s){
     if(a->screen==WINDOW_COLOR&&s!=WINDOW_COLOR){a->w7.pal_open=false;a->w7.pal_drag=false;}  /* what was not saved is gone */
     if(shell_hold_result(a,s))return;
     if(a->w7.desktop&&s!=HOME)a->w7.desktop=false;  /* a page asked for shows over Windows 7's desktop */
-    if(s==HOME||s==TOOLS||s==OS_MENU||s==PLAYER)a->bg_pick=false;  /* the choice of a background ends where Files and the viewer end */
+    if(s==HOME||s==TOOLS||s==OS_MENU||s==PLAYER){
+        /* Leaving Files and the viewer ends this choice. */
+        a->bg_pick=false;
+#ifdef MAINLINE_SHELL
+        a->desktop_wallpaper_pick=false;
+#endif
+    }
     if(a->screen==WEB_BROWSER&&s!=WEB_BROWSER)web_signins_leave(a);  /* the sign-ins of a browser left kept now */
     if(s!=a->screen)a->mu.output_sheet=false;  /* the sheet of where the sound goes belongs to the page it opened on */
     android_format_on_screen(a,s);
@@ -10785,6 +10795,9 @@ static void action_run(App*a,int id){
         }
     }
     if(a->screen==THEME&&id==A_THEME_PHOTO){
+#ifdef MAINLINE_SHELL
+        a->desktop_wallpaper_pick=false;
+#endif
         a->bg_pick=true;toast(a,"Open a photo and choose Set as background");
         a->volume_scroll=0;a->fs_inventory_destination=FILE_VOLUMES;a->fs_beside_busy=false;a->fs_status[0]=0;screen(a,FILE_VOLUMES);start_files_job(a,J_FS_INVENTORY);return;
     }
