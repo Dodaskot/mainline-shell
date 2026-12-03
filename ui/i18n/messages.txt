@@ -3085,6 +3085,7 @@ The selected entry changed
 Transferred %u of %u entries
 Volume and audio output
 Volume-relative path
+Volumes
 Use theme wallpaper
 Wallpaper
 Wireless networks

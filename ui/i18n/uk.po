@@ -9217,6 +9217,9 @@ msgstr "Гучність і аудіовихід"
 msgid "Volume-relative path"
 msgstr "Шлях у межах тому"
 
+msgid "Volumes"
+msgstr "Томи"
+
 msgid "Use theme wallpaper"
 msgstr "Використати шпалери теми"
 

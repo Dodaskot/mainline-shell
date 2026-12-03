@@ -9315,3 +9315,15 @@ msgstr "Der Ordnerpfad ist zu lang"
 
 msgid "Volume-relative path"
 msgstr "Pfad relativ zum Volume-Stamm"
+
+msgid "Folder actions"
+msgstr "Ordneraktionen"
+
+msgid "Volumes"
+msgstr "Datenträger"
+
+msgid "Copy"
+msgstr "Kopieren"
+
+msgid "Move"
+msgstr "Verschieben"

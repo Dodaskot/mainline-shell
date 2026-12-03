@@ -43,6 +43,11 @@ class FilesLocale:
     open_folder: str
     cancel: str
     space: str
+    folder_actions: str
+    volumes: str
+    copy: str
+    move: str
+    close: str
 
 
 LOCALES = {
@@ -50,12 +55,12 @@ LOCALES = {
                       "Sortieren nach", ("Nach Name", "Neueste zuerst", "Älteste zuerst", "Größte zuerst"),
                       "Suche und Filter", "Geändert", ("Beliebiges Datum", "Letzte 7 Tage", "Letzte 30 Tage"),
                       "Filter leeren", "Anwenden", "Ordnerpfad bearbeiten", "Ändern", "Ordnerpfad", "Ordner öffnen",
-                      "Abbrechen", "Leertaste"),
+                      "Abbrechen", "Leertaste", "Ordneraktionen", "Datenträger", "Kopieren", "Verschieben", "Schließen"),
     "uk": FilesLocale(1, "ukr", "Домівка", "Файли", "Домівка", "Пошук у папці",
                       "Сортувати за", ("За назвою", "Спочатку новіші", "Спочатку старіші", "Спочатку більші"),
                       "Пошук і фільтри", "Дата зміни", ("Будь-яка дата", "За 7 днів", "За 30 днів"),
                       "Очистити фільтри", "Застосувати", "Змінити шлях до папки", "Змінити", "Шлях до папки", "Відкрити теку",
-                      "Скасувати", "Пробіл"),
+                      "Скасувати", "Пробіл", "Дії з папкою", "Томи", "Копіювати", "Перемістити", "Закрити"),
 }
 
 
@@ -412,46 +417,58 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             if choice != by_name:
                 assert rows[locale.sort_title].do_action(0)
                 menu = wait_for(sort_menu, "reopened sort menu", client)
+        def activate_menu_control(node):
+            if mobile:
+                tap(pointer, node, 540, 1204)
+            else:
+                assert node.do_action(0)
+
+        assert locale.folder_actions in rows
+        activate_menu_control(rows[locale.folder_actions])
+        folder = wait_for(lambda: matching(locale.volumes, locale.edit_path, locale.close),
+                          "localized folder actions", client)
+        if mobile:
+            assert box(folder[locale.volumes])[3] == 48
         if mobile and language == "de":
-            folder_label = next(name for name in rows if name in ("Folder actions", "Ordneraktionen"))
-            tap(pointer, rows[folder_label], 540, 1204)
-            folder = wait_for(lambda: matching("Neue Textdatei", "Alle auswählen", "Aktualisieren", "Schließen"),
-                              "folder actions", client)
-            assert {box(folder[name])[3] for name in ("Neue Textdatei", "Alle auswählen", "Aktualisieren")} == {48}
-            capture("folder-actions.png")
-            tap(pointer, folder["Schließen"], 540, 1204)
+            folder_sizes = ("Neue Textdatei", "Alle auswählen", "Aktualisieren")
+            assert {box(folder[name])[3] for name in folder_sizes} == {48}
+        visible_folder_labels = (locale.folder_actions, locale.volumes) if language == "de" else (locale.volumes,)
+        capture_text("folder-actions.png", *visible_folder_labels)
+        activate_menu_control(folder[locale.close])
 
-            def file_context_action():
-                # The pointer release and the return to Files are separate
-                # events. Locate the row action in the restored Files view.
-                found = matching(*NAMES, locale.sort_title)
-                if found:
-                    return next(((name, node) for name, node in found.items()
-                                 if name.endswith(NAMES[0]) and name != NAMES[0]
-                                 and node.get_role() == Atspi.Role.PUSH_BUTTON), None)
-                return None
+        def file_context_action():
+            # The pointer release and the return to Files are separate
+            # events. Locate the row action in the restored Files view.
+            found = matching(*NAMES, locale.sort_title)
+            if found:
+                return next(((name, node) for name, node in found.items()
+                             if name.endswith(NAMES[0]) and name != NAMES[0]
+                             and node.get_role() == Atspi.Role.PUSH_BUTTON), None)
+            return None
 
-            context_name, context_button = wait_for(file_context_action, "file actions after closing folder actions", client)
+        context_name, context_button = wait_for(file_context_action, "file actions after closing folder actions", client)
+        if mobile:
             assert box(context_button)[2:] == (48, 48)
-            tap(pointer, context_button, 540, 1204)
-            context = wait_for(lambda: matching("Auswählen", "Schließen"), "file context actions", client)
-            copy_name = next(name for name in context if name in ("Copy", "Kopieren"))
-            assert {box(context[name])[3] for name in ("Auswählen", copy_name)} == {48}
-            capture("file-context.png")
+        activate_menu_control(context_button)
+        context = wait_for(lambda: matching(locale.copy, locale.move, locale.close), "localized file context actions", client)
+        capture_text("file-context.png", locale.copy, locale.move)
+        if mobile and language == "de":
+            assert {box(context[name])[3] for name in ("Auswählen", locale.copy, locale.move)} == {48}
             tap(pointer, context["Auswählen"], 540, 1204)
-            selected = wait_for(lambda: matching("Abbrechen", copy_name, folder_label), "file selection controls", client)
+            selected = wait_for(lambda: matching("Abbrechen", locale.copy, locale.folder_actions),
+                                "file selection controls", client)
             capture("selection.png")
-            tap(pointer, selected[folder_label], 540, 1204)
+            tap(pointer, selected[locale.folder_actions], 540, 1204)
             selection_actions = wait_for(lambda: matching("Archivieren", "Abbrechen", "Schließen"), "selection actions", client)
             assert box(selection_actions["Archivieren"])[3] == 48
             capture("selection-actions.png")
             tap(pointer, selection_actions["Abbrechen"], 540, 1204)
-            normal = wait_for(lambda: matching(*NAMES, "Sortieren nach", context_name), "cleared file selection", client)
+            normal = wait_for(lambda: matching(*NAMES, locale.sort_title, context_name), "cleared file selection", client)
             capture("files-before-copy.png")
             tap(pointer, normal[context_name], 540, 1204)
-            to_copy = wait_for(lambda: matching(copy_name), "copy action", client)
-            tap(pointer, to_copy[copy_name], 540, 1204)
-            wait_for(lambda: matching(*NAMES, "Sortieren nach"), "returned to file list after Copy", client)
+            to_copy = wait_for(lambda: matching(locale.copy), "copy action", client)
+            tap(pointer, to_copy[locale.copy], 540, 1204)
+            wait_for(lambda: matching(*NAMES, locale.sort_title), "returned to file list after Copy", client)
             with Image.open(output / "files-before-copy.png") as base:
                 before = base.getpixel((310, 2050))
 
@@ -462,13 +479,17 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                 return sum(abs(a - b) for a, b in zip(pixel[:3], before[:3])) > 55
 
             wait_for(toast_visible, "a visible file copy toast in the reflowed list", client)
+        else:
+            activate_menu_control(context[locale.close])
+        wait_for(lambda: matching(*NAMES, locale.sort_title), "literal filenames after menu actions", client)
         for name in NAMES:
             assert (home / name).read_text() == f"Literal filename fixture: {name}\n"
         result = {"profile": profile, "language": language, "gpu": gpu, "toolbar": toolbar,
                   "sort_title": locale.sort_title, "sort_options": locale.sort_options, "applied_orders": expected_orders,
                   "modified": locale.modified, "date_options": locale.dates, "seven_days_matches": [NAMES[1]],
                   "thirty_days_matches": list(NAMES[1:]),
-                  "literal_filenames": list(NAMES), "responsive": responsive, "path_dialog": path_dialog()}
+                  "literal_filenames": list(NAMES), "responsive": responsive, "path_dialog": path_dialog(),
+                  "menu_labels": [locale.folder_actions, locale.volumes, locale.copy, locale.move]}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         print(json.dumps(result, ensure_ascii=False), flush=True)
 
