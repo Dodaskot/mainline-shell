@@ -3498,6 +3498,14 @@ static void gg_copy_dense(uint32_t*dest,const uint32_t*out){
     for(int y=0;y<NH;y++)memcpy(dest+(size_t)y*NW,out+(size_t)y*GG_STRIDE,(size_t)NW*sizeof(*out));
 }
 static const uint32_t*transition_source(App*a){
+#ifdef MAINLINE_SHELL
+    /* Wayland copies its completed helper output to an SHM buffer, so it
+       doesn't publish that slot through the recovery scanout presenter. */
+    if(desktop_mode&&!a->tr.active&&gg_mode&&gg.ready&&gg_synced){
+        if(!gg.dense)gg.dense=malloc((size_t)NW*NH*sizeof(*gg.dense));
+        if(gg.dense){gg_copy_dense(gg.dense,gg.out);return gg.dense;}
+    }
+#endif
     if(a->frame_uses_home_gutter||!gg.ready||!gg_modern())return frame_shown(a);
     if(a->tr.active||!gg.published)return a->pixels;
     if(!gg.dense)gg.dense=malloc((size_t)NW*NH*sizeof(*gg.dense));
