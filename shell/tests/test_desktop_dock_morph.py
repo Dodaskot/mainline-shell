@@ -56,6 +56,8 @@ def probe(path):
                         bar.dismiss(immediate=True)
                     elif action == "scroll-back":
                         bar.before.clicked()
+                    elif action == "scroll-forward":
+                        bar.after.clicked()
                     elif action == "pin-fixtures":
                         desktop.profiles.write(pins=args)
                         bar.fill_dock()
@@ -77,10 +79,12 @@ def probe(path):
                               "input": getattr(popup, "accept_input", False),
                               "keyboard": popup.has_toplevel_focus() if popup else False,
                               "fullscreen": bar.fullscreen, "duration": desktop.duration(bar),
+                              "output_size": [bar.output["rect"][key] for key in ("width", "height")],
+                              "handle_size": [bar.handle.get_allocated_width(), bar.handle.get_allocated_height()],
                               "mapped": [bar.top.get_mapped(), bar.handle.get_mapped()],
                               "window_cards": len(bar.cards.get_children()) if bar.popup_kind == "overview" else None,
                               "windows": len(desktop.windows)}
-                    if bar.fixed_dock:
+                    if bar.fixed_dock or bar.popup_kind == "dock":
                         offset, span = bar.adjust.get_value(), bar.adjust.get_page_size()
                         items = []
                         for item in bar.dock_flow.get_children():
@@ -91,7 +95,10 @@ def probe(path):
                             active = item.get_child().get_children()[-1].get_style_context().has_class("ml-active")
                             items.append({"key": item.dock_key, "active": active,
                                           "visible": x >= offset - 1 and x + item.get_allocated_width() <= offset + span + 1})
-                        result.update(dock_items=items, dock_offset=offset)
+                        result.update(dock_items=items, dock_offset=offset,
+                                      dock_width=bar.dock_body.get_allocated_width(),
+                                      dock_overflow=bar.adjust.get_upper() - span,
+                                      dock_arrows=[bar.before.get_visible(), bar.after.get_visible()])
                 except Exception as error:
                     result = {"error": repr(error)}
                 peer.sendall(json.dumps(result).encode())
@@ -154,10 +161,17 @@ def exercise(artifacts, compositor, control):
             return reply
 
         def until(predicate, description):
+            snapshot = None
+
             def poll():
+                nonlocal snapshot
                 snapshot = query()
                 return snapshot if predicate(snapshot) else None
-            return wait_for(poll, description, ui)
+
+            try:
+                return wait_for(poll, description, ui)
+            except RuntimeError as error:
+                raise RuntimeError(f"{error}; last dock state: {snapshot}") from error
 
         def capture(name, depth=122):
             path = artifacts / (name + ".png")
@@ -174,7 +188,8 @@ def exercise(artifacts, compositor, control):
             return right - left
 
         def click(x, y):
-            pointer.send(f"move {x} {y} 1280 720")
+            output_width, output_height = query()["output_size"]
+            pointer.send(f"move {x} {y} {output_width} {output_height}")
             pointer.send("press")
             pointer.send("release")
 
@@ -198,7 +213,7 @@ def exercise(artifacts, compositor, control):
             snapshot = query()
             assert snapshot["preview"] and not snapshot["input"] and not snapshot["moving"], snapshot
             expanding.append(width(f"02-lift-{lift}"))
-        assert idle < expanding[0] < expanding[1] < expanding[2] < 1060, (idle, expanding)
+        assert idle < expanding[0] < expanding[1] < expanding[2], (idle, expanding)
         query("touch", "update", 24)
         time.sleep(.07)
         reverse = width("03-reverse")
@@ -217,7 +232,9 @@ def exercise(artifacts, compositor, control):
         query("touch", "end", 49)
         settled = until(lambda item: item["input"], "interactive dock after touch release")
         full = width("05-dock")
-        assert full == 1060 and settled["exclusive_strip"] == strip and not settled["moving"]
+        assert expanding[-1] < full and abs(full - settled["dock_width"]) <= 2
+        assert settled["exclusive_strip"] == strip and not settled["moving"]
+        assert settled["dock_arrows"] == [False, False] and all(item["visible"] for item in settled["dock_items"])
         click(*settled["button"])
         until(lambda item: item["kind"] == "launcher", "revealed dock button accepts the pointer")
         escape()
@@ -273,7 +290,12 @@ def exercise(artifacts, compositor, control):
         def state():
             return json.loads(subprocess.check_output([control, "state"], env=env, timeout=3))
 
-        terminal = stack.enter_context(process(["foot", "-a", "org.mainline.DockFixture", "sh", "-c", "sleep 20"],
+        def resize_output(width, height):
+            subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", f"{width}x{height}@60Hz"],
+                           env=env, check=True, timeout=4)
+            until(lambda item: item["output_size"] == [width, height], f"{width}×{height} output")
+
+        terminal = stack.enter_context(process(["foot", "-a", "org.mainline.DockFixture", "sh", "-c", "sleep 90"],
                                                env, artifacts / "terminal.log"))
         window = wait_for(lambda: next((item for item in state()["windows"]
                                        if item["app"] == "org.mainline.DockFixture"), None),
@@ -299,6 +321,9 @@ def exercise(artifacts, compositor, control):
         subprocess.run(action, env=env, check=True, timeout=3)
         until(lambda item: not item["fullscreen"], "return from fullscreen")
         wait_for(lambda: capture("10-restored", strip) == idle_shape, "restored native strip pixels", ui)
+        subprocess.run([control, "window", str(window["id"]), "close"], env=env, check=True, timeout=3)
+        until(lambda item: item["windows"] == 0, "no running apps before measuring QHD dock growth")
+        resize_output(2560, 1440)
         fixed = query("save-dock-mode", "always")
         assert fixed["fixed_dock"] and fixed["fixed_buttons"] >= 4
         assert fixed["exclusive_strip"] >= 68 and not fixed["kind"]
@@ -306,7 +331,11 @@ def exercise(artifacts, compositor, control):
         assert next(iter(saved["panels"].values()))["dock_mode"] == "always"
         wait_for(lambda: (shape := capture("11-persistent-dock", fixed["exclusive_strip"]))
                  and shape[2] - shape[0] > 300, "presented permanent dock pixels", ui)
-        until(lambda item: item["fixed_overflow"] <= 1, "all permanent dock buttons fit without scrolling")
+        def every_item_fits(item):
+            return (item.get("dock_arrows") == [False, False] and item["dock_overflow"] <= 1
+                    and item["dock_items"] and all(button["visible"] for button in item["dock_items"]))
+
+        empty = until(every_item_fits, "all pinned buttons fit without arrows in the empty QHD dock")
         query("rotate", "180")
         until(lambda _: state()["outputs"][0]["transform"] == "180", "display rotation in native settings")
         saved = json.loads((settings / "desktop.json").read_text())
@@ -314,14 +343,34 @@ def exercise(artifacts, compositor, control):
         query("rotate", "normal")
         until(lambda _: state()["outputs"][0]["transform"] == "normal", "restore native rotation")
 
-        fixture_keys = [app + ".desktop" for app in fixtures]
-        query("pin-fixtures", *fixture_keys)
-        for app in fixtures:
+        def open_app(app):
             stack.enter_context(process(["foot", "-a", app, "sh", "-c", "sleep 80"], env,
                                         artifacts / (app + ".log")))
-        overflow = until(lambda item: item["windows"] == 17 and item["fixed_overflow"] > 50 and
+
+        for app in fixtures[:2]:
+            open_app(app)
+        few = until(lambda item: item["windows"] == 2 and item.get("dock_width", 0) > empty["dock_width"]
+                    and every_item_fits(item), "QHD dock grows for two running apps")
+        capture("12-qhd-few", fixed["exclusive_strip"])
+        fixture_keys = [app + ".desktop" for app in fixtures]
+        query("pin-fixtures", *fixture_keys)
+        for app in fixtures[2:]:
+            open_app(app)
+        many = until(lambda item: item["windows"] == 16 and item.get("dock_width", 0) > 1060
+                     and every_item_fits(item), "all sixteen real clients fit on QHD")
+        capture("13-qhd-many-all-fit", fixed["exclusive_strip"])
+        exact_width = many["dock_width"] + 24
+        resize_output(exact_width, 1080)
+        until(every_item_fits, "exact fit does not need arrows")
+        resize_output(exact_width - 8, 1080)
+        until(lambda item: item.get("dock_arrows") == [True, True], "real overflow gets arrows")
+        resize_output(exact_width, 1080)
+        until(every_item_fits, "arrows disappear after returning to an exact fit")
+        resize_output(704, 1024)
+        overflow = until(lambda item: item["windows"] == 16 and item["fixed_overflow"] > 50 and
+                         item["dock_arrows"] == [True, True] and
                          sum(dock_item["key"] in fixture_keys for dock_item in item["dock_items"]) == 16,
-                         "16 distinct real clients overfill the fixed dock")
+                         "16 distinct real clients overfill the narrow fixed dock")
         ordered = [item["key"] for item in overflow["dock_items"] if item["key"] in fixture_keys]
         real_windows = {item["app"] + ".desktop": item["id"]
                         for item in state()["windows"] if item["app"] in fixtures}
@@ -333,9 +382,7 @@ def exercise(artifacts, compositor, control):
             return any(item["key"] == app and item["visible"] and item["active"] for item in snapshot["dock_items"])
 
         def reset_scroll():
-            for _ in range(3):
-                query("scroll-back")
-            until(lambda item: item["dock_offset"] < 2, "manual scroll to start")
+            wait_for(lambda: query("scroll-back")["dock_offset"] < 2, "manual scroll to start", ui)
 
         window_action(ordered[0], "focus")
         until(lambda item: active_visible(item, ordered[0]), "first client active and visible")
@@ -344,22 +391,51 @@ def exercise(artifacts, compositor, control):
         window_action(ordered[-1], "focus")
         revealed = until(lambda item: active_visible(item, ordered[-1]), "external activation reveals the last item")
         assert revealed["dock_offset"] > 0
-        capture("12-active-dock-overflow", fixed["exclusive_strip"])
+        capture("14-active-dock-overflow", fixed["exclusive_strip"])
 
         reset_scroll()
+        manual = query("scroll-forward")["dock_offset"]
+        assert manual > 0
         window_action(ordered[1], "close")
-        refreshed = until(lambda item: item["windows"] == 16 and
+        refreshed = until(lambda item: item["windows"] == 15 and
+                          abs(item["dock_offset"] - manual) < 1 and
                           any(entry["key"] == ordered[-1] and entry["active"] for entry in item["dock_items"]),
-                          "unrelated dock refresh preserves active client")
-        assert refreshed["dock_offset"] < 2 and not active_visible(refreshed, ordered[-1]), refreshed
+                          "unrelated dock refresh preserves the manual offset and active client")
+        assert not active_visible(refreshed, ordered[-1]), refreshed
         assert not query("save-dock-mode", "gesture")["fixed_dock"]
+        until(lambda item: item["handle_size"] == [idle, strip], "narrow gesture strip allocated")
+        click(352, 1012)
+        narrow_gesture = until(lambda item: item["kind"] == "dock" and item["input"] and
+                               item.get("dock_arrows") == [True, True], "narrow gesture dock shows real overflow")
+        assert narrow_gesture["exclusive_strip"] == strip
+        capture("15-narrow-gesture-overflow")
+        resize_output(2560, 1440)
+        wide_gesture = until(lambda item: item["kind"] == "dock" and every_item_fits(item),
+                             "open gesture dock expands and frees the arrows on QHD")
+        capture("16-qhd-gesture-all-fit")
+        query("pin-fixtures")
+        for app in ordered[2:-1]:
+            window_action(app, "close")
+        few_gesture = until(lambda item: item["windows"] == 2 and every_item_fits(item)
+                            and item["dock_width"] < wide_gesture["dock_width"], "open gesture dock shrinks as apps close")
+        capture("17-qhd-gesture-few")
+        for app in (ordered[0], ordered[-1]):
+            window_action(app, "close")
+        empty_gesture = until(lambda item: item["windows"] == 0 and every_item_fits(item)
+                              and item["dock_width"] < few_gesture["dock_width"], "empty gesture dock fits its controls")
+        capture("18-qhd-gesture-empty")
         result = {"strip_width": idle, "expanding_widths": expanding, "reversed_width": reverse,
                   "dock_width": full, "retracting_width": retracting, "exclusive_strip": strip,
                   "mouse_motion_frames": len(frames), "motion_duration_ms": 380, "fast_overview_real_windows": 1,
                   "fixture": "real native GTK/Wayland and virtual pointer/keyboard; synthetic GDK touch",
                   "reduced_motion": True, "fullscreen_mapped_visual_and_input_suppressed": True,
                   "persistent_mode": True, "rotation_applied_and_saved": True,
-                  "overflow_windows": 16, "active_dock_scroll": revealed["dock_offset"], "manual_scroll_preserved": True}
+                  "overflow_windows": 16, "active_dock_scroll": revealed["dock_offset"], "manual_scroll_preserved": True,
+                  "qhd_fixed_widths_zero_few_many": [item["dock_width"] for item in (empty, few, many)],
+                  "exact_fit_output_width": exact_width, "exact_fit_arrows_hidden": True,
+                  "gesture_widths_narrow_qhd": [item["dock_width"] for item in (narrow_gesture, wide_gesture)],
+                  "gesture_qhd_widths_zero_few_many": [item["dock_width"]
+                                                       for item in (empty_gesture, few_gesture, wide_gesture)]}
         (artifacts / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result))
 

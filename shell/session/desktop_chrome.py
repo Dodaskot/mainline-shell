@@ -720,11 +720,7 @@ class Output:
 
     def resize_bottom(self):
         if self.fixed_dock:
-            self.adapt_dock_controls()
-            controls = sum(widget.get_preferred_width()[1] for widget in self.dock_controls)
-            contents = self.dock_flow.get_preferred_width()[1]
-            padding = 18 + len(self.dock_controls) * self.dock_row.get_spacing()
-            width = min(1060, self.output["rect"]["width"] - 24, controls + contents + padding)
+            width = self.dock_width()
             height = max(68, self.handle.get_child().get_preferred_height()[1])
         else:
             width, height = 144, self.profile["handle"]
@@ -1138,10 +1134,8 @@ class Output:
         return (0 if self.fullscreen else reserved) + 8
 
     def size_dock(self):
-        self.adapt_dock_controls()
-        self.popup_body.set_size_request(min(1060, self.output["rect"]["width"] - 24), 64)
-        natural = self.popup_body.get_preferred_size()[1]
-        width, height = natural.width, natural.height + self.dock_inset()
+        width = self.dock_width()
+        height = max(64, self.popup_body.get_preferred_height()[1]) + self.dock_inset()
         self.dock_canvas.set_size_request(width, height)
         self.popup.set_default_size(width, height)
         if self.popup.get_mapped():
@@ -1435,6 +1429,9 @@ class Output:
         return False
 
     def build_dock(self, body):
+        self.dock_body = body
+        self.dock_target_width = 0
+        self.dock_restore_offset = None
         self.dock_active_id = None
         self.dock_reveal_key = None
         self.dock_row = Gtk.Box(spacing=8)
@@ -1482,6 +1479,7 @@ class Output:
             self.dock_row.pack_end(updates, False, False, 0)
             self.dock_controls += (updates,)
         body.pack_start(self.dock_row, False, False, 0)
+        body.connect("size-allocate", self.scroll_cues)
         self.adjust.connect("changed", self.scroll_cues)
         self.adjust.connect("value-changed", self.scroll_cues)
         self.scroller.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
@@ -1498,9 +1496,24 @@ class Output:
             self.dock_update_label.set_text(title)
             self.dock_update.get_accessible().set_name(title)
 
+    def dock_width(self):
+        self.adapt_dock_controls()
+        cues = self.before, self.after
+        spacing = self.dock_row.get_spacing()
+        # Measure the complete row with its CSS and controls. Substitute the
+        # unscrolled item width and leave out the arrows when testing for fit.
+        cue_width = sum(cue.get_preferred_width()[1] + spacing for cue in cues if cue.get_visible())
+        natural = (self.dock_body.get_preferred_width()[1] - self.scroller.get_preferred_width()[1]
+                   - cue_width + self.dock_flow.get_preferred_width()[1])
+        available = max(1, self.output["rect"]["width"] - 24)
+        self.dock_target_width = min(natural, available)
+        for cue in cues:
+            cue.set_visible(natural > available)
+        return self.dock_target_width
+
     def scroll_cues(self, *_):
-        # Visibility changes invalidate the GtkBox layout. Wait for the
-        # allocation that updates the scroller's adjustment to finish.
+        # Width and arrow changes can leave the scroller's adjustment at its
+        # previous allocation until GTK lays out the new row.
         if (self.fixed_dock or self.popup_kind == "dock") and not self.dock_cue_update:
             self.dock_cue_update = GLib.idle_add(self.apply_scroll_cues)
 
@@ -1508,7 +1521,17 @@ class Output:
         self.dock_cue_update = 0
         if not self.fixed_dock and self.popup_kind != "dock":
             return GLib.SOURCE_REMOVE
-        if self.dock_reveal_key is not None and self.adjust.get_page_size() > 1:
+        if self.dock_body.get_allocated_width() != self.dock_target_width:
+            return GLib.SOURCE_REMOVE
+        page = self.adjust.get_page_size()
+        # GtkViewport allocates the item strip or the full page, whichever is
+        # wider. Its old bounds cannot safely restore scroll or reveal focus.
+        if page <= 1 or self.adjust.get_upper() != max(page, self.dock_flow.get_preferred_width()[1]):
+            return GLib.SOURCE_REMOVE
+        if self.dock_restore_offset is not None:
+            offset, self.dock_restore_offset = self.dock_restore_offset, None
+            self.adjust.set_value(offset)
+        if self.dock_reveal_key is not None:
             key, self.dock_reveal_key = self.dock_reveal_key, None
             window = self.handle if self.fixed_dock else self.popup
             focus = window.get_focus() if window.has_toplevel_focus() else None
@@ -1518,13 +1541,6 @@ class Output:
                 self.reveal_item(target)
         value = self.adjust.get_value()
         maximum = self.adjust.get_upper() - self.adjust.get_page_size()
-        # Compare with the space available without the navigation arrows.
-        # Their own width should never keep a dock in overflow.
-        spacing = self.dock_row.get_spacing()
-        cue_space = sum(cue.get_allocated_width() + spacing for cue in (self.before, self.after) if cue.get_visible())
-        overflow = maximum > cue_space + 1
-        self.before.set_visible(overflow)
-        self.after.set_visible(overflow)
         self.before.set_sensitive(value > 1)
         self.after.set_sensitive(value < maximum - 1)
         return GLib.SOURCE_REMOVE
@@ -1568,7 +1584,8 @@ class Output:
         window = self.handle if self.fixed_dock else self.popup
         previous = window.get_focus() if window else None
         keep_key = getattr(previous, "dock_key", None)
-        current_offset = self.adjust.get_value()
+        if self.dock_restore_offset is None:
+            self.dock_restore_offset = self.adjust.get_value()
         # A background window update must preserve the user's scroll position.
         active = next((w for w in self.desktop.windows if w.output == self.name and w.focused), None)
         active_id = active.id if active else None
@@ -1622,10 +1639,11 @@ class Output:
             if key == keep_key:
                 item.grab_focus()
         self.dock_flow.show_all()
-        self.adjust.set_value(current_offset)
-        if self.fixed_dock:
-            self.resize_bottom()
-        if self.dock_reveal_key is not None:
+        if self.dock_body.get_visible():
+            if self.fixed_dock:
+                self.resize_bottom()
+            else:
+                self.size_dock()
             self.scroll_cues()
 
     def resize_dock_items(self):
