@@ -1650,7 +1650,24 @@ static void focus_layer(struct mainline_layer *layer) {
 	if (!layer || layer->server->locked) {
 		return;
 	}
+	if (!layer->server->mobile && !wlr_output_layout_get(layer->server->output_layout, layer->surface->output)) {
+		return;
+	}
 	focus_keyboard(layer->server, layer->surface->surface);
+}
+
+static bool clear_lost_layer_keyboard(struct mainline_server *server, struct wlr_output *removed) {
+	if (server->mobile || server->locked) {
+		return false;
+	}
+	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+	struct wlr_layer_surface_v1 *layer = focused ?
+		wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(focused)) : NULL;
+	if (!layer || (layer->output != removed && wlr_output_layout_get(server->output_layout, layer->output))) {
+		return false;
+	}
+	wlr_seat_keyboard_notify_clear_focus(server->seat);
+	return true;
 }
 
 static void layer_commit(struct wl_listener *listener, void *data) {
@@ -1932,6 +1949,11 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 				}
 			}
 			server->active_output = fallback;
+			/* A client can take another keyboard event before layer-shell
+			 * clients have processed the removed output and unmapped. */
+			if (clear_lost_layer_keyboard(server, NULL) && fallback) {
+				focus_next(server);
+			}
 			queue_layout(server);
 		}
 	}
@@ -1971,8 +1993,11 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
-	window_geometry_output_removed(output);
 	struct mainline_server *server = output->server;
+	/* wlroots releases output add-ons after this signal. Stop scene updates
+	 * from entering the dying output as windows and layers are relocated. */
+	wlr_scene_output_destroy(wlr_scene_get_scene_output(server->scene, output->wlr_output));
+	window_geometry_output_removed(output);
 	struct mainline_output *fallback = NULL, *candidate;
 	wl_list_for_each(candidate, &server->outputs, link) {
 		if (candidate != output && candidate->wlr_output->enabled &&
@@ -1989,6 +2014,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 			evacuate_window(window, fallback);
 		}
 	}
+	bool refocus = clear_lost_layer_keyboard(server, output->wlr_output);
 	struct mainline_layer *layer, *next;
 	wl_list_for_each_safe(layer, next, &output->server->layers, link) {
 		if (layer->surface->output == output->wlr_output) {
@@ -2007,6 +2033,9 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	}
 	workspace_finish_output(output);
 	free(output);
+	if (refocus && fallback) {
+		focus_next(server);
+	}
 	finish_lock_if_presented(server);
 	queue_layout(server);
 }
