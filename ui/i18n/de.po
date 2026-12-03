@@ -1332,6 +1332,9 @@ msgstr "Standardmäßig die Sprache dieses Recovery."
 msgid "bytes"
 msgstr "Bytes"
 
+msgid "By name"
+msgstr "Nach Name"
+
 msgid "Cable"
 msgstr "Kabel"
 
@@ -3116,6 +3119,9 @@ msgstr "Halten: Karte zum Schreiben einhängen"
 
 msgid "Hold: read-write"
 msgstr "Halten: schreiben"
+
+msgid "Home folder"
+msgstr "Persönlicher Ordner"
 
 msgid "Home folders"
 msgstr "Home-Ordner"
@@ -5858,6 +5864,9 @@ msgstr "Suchen"
 
 msgid "Search and filters"
 msgstr ""
+
+msgid "Search in folder"
+msgstr "Im Ordner suchen"
 
 msgid "Search or type an address"
 msgstr "Suchen oder Adresse eingeben"
