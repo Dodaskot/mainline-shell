@@ -188,7 +188,14 @@ def exercise(stage, out):
         finally:
             capture("02-compact-preview", (PRIMARY, PORTRAIT))
         expect_width(PORTRAIT, 64)
-        assert report["02-compact-preview"][PRIMARY]["fully_visible"] > report["01-regular"][PRIMARY]["fully_visible"]
+        regular = report["01-regular"][PRIMARY]
+        compact = report["02-compact-preview"][PRIMARY]
+        # A clipped item at either edge can make the whole visible counts
+        # equal. Measure the viewport available per item as well.
+        assert compact["fully_visible"] >= regular["fully_visible"]
+        compact_capacity = compact["viewport"][2] / compact["item_widths"][0]
+        regular_capacity = regular["viewport"][2] / regular["item_widths"][0]
+        assert compact_capacity > regular_capacity
         assert window(main_window["id"])["rect"] == main_window["rect"]
         assert not json.loads(profile.read_text()).get("panels")
         editor_close()

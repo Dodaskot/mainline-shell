@@ -164,6 +164,23 @@ package can be installed alongside the generic `mainline-shell` package. The
 Arch desktop package conflicts with the generic package because both install
 files into the same session directory.
 
+The native Arch x86_64 dock checks the `archlinux-desktop-amd64` directory on
+the project's `mainline-shell-packages` branch. It ships the channel's public
+key, fingerprint `AF8FA89C6EF24A2CC551E6BEB527FBF797719246`. To advance the
+preview, publish the tested package and its signed repository snapshot together
+in that directory, using a higher Arch package version.
+
+Dock updates install in `~/.local/share/mainline-shell-installs/`. The direct
+login launcher follows the `current` link once per login. Existing processes
+retain their original version. Removing this link between sessions restores
+the system-installed version. Administrators can still update the system
+package through pacman.
+
+For private testing, set `source` to an absolute repository directory or an
+HTTPS repository URL and `keyring` to the absolute path of its trusted binary
+OpenPGP public keyring in `$XDG_CONFIG_HOME/mainline-shell/desktop-update.json`
+(`~/.config` by default).
+
 The generator verifies the original package hashes. For APT it produces a
 flat repository with Packages, Packages.gz, Release, Release.gpg and InRelease.
 For DNF it signs the RPMs and repomd.xml. For pacman it creates signed

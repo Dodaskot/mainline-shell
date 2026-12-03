@@ -7,6 +7,24 @@ if [ "$(id -u)" -eq 0 ]; then
     exit 1
 fi
 if [ "${1:-}" = --direct ]; then
+    # Pin this entire login to one installation. A panel update may move
+    # "current" while the compositor and its existing clients are running.
+    if [ -z "${MAINLINE_SHELL_LIBDIR:-}" ]; then
+        store="$HOME/.local/share/mainline-shell-installs"
+        selected=$(readlink "$store/current" 2>/dev/null || :)
+        case "$selected" in
+            ''|.|..|*/*) ;;
+            *)
+                prefix="$store/$selected/usr"
+                if [ -x "$prefix/bin/mainline-shell-session" ] && [ -x "$prefix/lib/mainline-shell/mainline-compositor" ]; then
+                    export MAINLINE_SHELL_LIBDIR="$prefix/lib/mainline-shell"
+                    export PATH="$prefix/bin:$PATH"
+                    export XDG_DATA_DIRS="$prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+                    exec "$prefix/bin/mainline-shell-session" "$@"
+                fi
+                ;;
+        esac
+    fi
     shift
     lib=${MAINLINE_SHELL_LIBDIR:-/usr/lib/mainline-shell}
     [ -x "$lib/mainline-compositor" ] || { echo "Install the Mainline compositor to use this session." >&2; exit 1; }

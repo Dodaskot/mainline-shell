@@ -38,6 +38,7 @@ from desktop_quick_details import DETAILS, STATUS_DETAILS, QuickDetails
 from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, ZONES, DockGesture, Profiles,
                            Sway, WaylandDesktop, panel_profile, read_settings)
 from desktop_state import mode_tuple, placement, windows_in
+from desktop_update_view import UpdateView
 from desktop_widgets import app_icon, button, icon, label, layer, mark, palette, replace_contents, style
 
 
@@ -80,6 +81,12 @@ UI_ERRORS = (ValueError, OSError, ShellError, GLib.Error, subprocess.SubprocessE
 
 def quoted(value):
     return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+
+
+def update_operation(operation, version):
+    import desktop_update
+
+    return desktop_update.install(expected_version=version) if operation == "install" else desktop_update.check()
 
 
 def check_input(window, enabled, area=None):
@@ -131,6 +138,10 @@ class Desktop:
         self.pending_refresh = 0
         self.controls = Controls()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mainline-controls")
+        self.update_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mainline-update")
+        self.update_state = {}
+        self.update_busy = None
+        self.update_error = ""
         self.control_future = None
         self.control_refresh_pending = False
         self.device = {}
@@ -155,11 +166,13 @@ class Desktop:
         GLib.timeout_add_seconds(1, self.tick)
         GLib.timeout_add_seconds(4, self.refresh_controls)
 
-    def tr(self, english, ukrainian):
+    def tr(self, english, ukrainian, german=None):
         chosen = self.settings.get("language")
         if chosen is None:
             code = (os.environ.get("LANGUAGE") or locale.getlocale()[0] or "").split(":")[0]
-            chosen = 1 if code.startswith("uk") else 0
+            chosen = {"uk": 1, "de": 2}.get(code[:2], 0)
+        if chosen == 2 and german is not None:
+            return german
         return ukrainian if chosen == 1 else english
 
     def reload_apps(self, *_):
@@ -277,6 +290,33 @@ class Desktop:
             return GLib.SOURCE_REMOVE
 
         future.add_done_callback(lambda _: GLib.idle_add(finish))
+
+    def refresh_update_view(self):
+        if self.active_popup and self.active_popup.update_view:
+            self.active_popup.update_view.refresh(self.update_state, self.update_busy, self.update_error)
+
+    def start_update(self, operation="check"):
+        if self.update_busy or (operation == "install" and self.update_state.get("state") != "available"):
+            self.refresh_update_view()
+            return
+        self.update_busy = operation
+        self.update_error = ""
+        self.refresh_update_view()
+
+        def finish(future):
+            if not self.live:
+                return GLib.SOURCE_REMOVE
+            self.update_busy = None
+            try:
+                self.update_state = future.result()
+            except Exception as error:
+                self.update_state = {}
+                self.update_error = str(error) or type(error).__name__
+            self.refresh_update_view()
+            return GLib.SOURCE_REMOVE
+
+        future = self.update_pool.submit(update_operation, operation, self.update_state.get("latest", ""))
+        future.add_done_callback(lambda completed: GLib.idle_add(finish, completed))
 
     def event(self, stream, result):
         try:
@@ -558,6 +598,7 @@ class Desktop:
         self.subscriber.force_exit()
         self.subscriber.wait(None)
         self.pool.shutdown(wait=False, cancel_futures=True)
+        self.update_pool.shutdown(wait=False, cancel_futures=True)
 
 
 class Output:
@@ -573,6 +614,7 @@ class Output:
         self.popup = None
         self.popup_menu_target = None
         self.details = None
+        self.update_view = None
         self.popup_kind = ""
         self.launcher_grid = None
         self.refresh_launcher = None
@@ -691,7 +733,7 @@ class Output:
     def refresh(self, output, fullscreen):
         resized = output["rect"] != self.output["rect"]
         self.output = output
-        if resized and (self.details or self.popup_menu_target or self.launcher_grid):
+        if resized and (self.details or self.update_view or self.popup_menu_target or self.launcher_grid):
             self.position_popup()
         if resized and self.popup_kind == "overview":
             self.size_overview()
@@ -1024,7 +1066,7 @@ class Output:
             self.popup.add(self.popup_body)
         builds = {"dock": self.dock, "overview": self.overview, "launcher": self.launcher,
                   "quick": self.quick_settings, "notifications": self.notifications, "editor": self.editor,
-                  "bindings": self.bindings, "window-menu": self.build_window_menu}
+                  "bindings": self.bindings, "window-menu": self.build_window_menu, "updates": self.updates}
         if kind in DETAILS:
             self.details = QuickDetails(self, kind)
             self.desktop.change_control(["radio-page", kind], self.details.error_text)
@@ -1078,6 +1120,8 @@ class Output:
         Layer.set_margin(self.popup, self.popup_edge, thickness + 8)
         if self.details:
             self.details.resize()
+        elif self.update_view:
+            self.update_view.resize()
         elif self.popup_kind == "quick" and self.quick_scroller:
             self.size_quick()
         elif self.launcher_grid:
@@ -1267,6 +1311,7 @@ class Output:
                 if self.desktop.live:
                     self.desktop.change_control(["radio-page", "home"], lambda _: None)
             self.popup = None
+            self.update_view = None
             self.quick_scroller = None
             self.launcher_grid = None
             self.refresh_launcher = None
@@ -1298,7 +1343,7 @@ class Output:
         self.edge.set_tooltip_text(f"{title} ({shortcut})" if shortcut else title)
 
     def close_button(self):
-        return mark(button(self.tr("Close", "Закрити"), self.dismiss, "close"), "ml-close")
+        return mark(button(self.tr("Close", "Закрити", "Schließen"), self.dismiss, "close"), "ml-close")
 
     def heading(self, text, action=None):
         row = Gtk.Box(spacing=8)
@@ -1343,6 +1388,11 @@ class Output:
 
     def dock(self):
         self.popup_focus = self.build_dock(self.popup_body)
+
+    def updates(self):
+        self.update_view = UpdateView(self)
+        self.popup_focus = self.update_view.close
+        self.desktop.start_update()
 
     def toggle_keyboard_dock(self):
         if self.dock_keyboard:
@@ -1410,6 +1460,11 @@ class Output:
         self.dock_all.connect("toggled", lambda _: self.fill_dock())
         self.dock_row.pack_end(self.dock_all, False, False, 0)
         self.dock_controls = launch, overview, self.dock_all
+        if self.desktop.direct:
+            updates = mark(button(self.tr("Updates", "Оновлення", "Updates"),
+                                  lambda: self.open("updates"), "refresh"), "ml-detail-control", "ml-chrome-tile", "ml-aqua")
+            self.dock_row.pack_end(updates, False, False, 0)
+            self.dock_controls += (updates,)
         body.pack_start(self.dock_row, False, False, 0)
         self.adjust.connect("changed", self.scroll_cues)
         self.adjust.connect("value-changed", self.scroll_cues)
