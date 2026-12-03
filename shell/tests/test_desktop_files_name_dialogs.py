@@ -274,14 +274,15 @@ def exercise(stage, out, portrait):
             key(28)
             review()
             capture('rename-existing-review',OUTPUT)
-            pointer_review_hold(.56)
+            hold_review()
             assert source.read_text()=='Source fixture\n' and existing.read_text()=='Unrelated existing fixture\n'
-            pointer_review_hold(1.10)
+            key(28,hold=1.10)
             until_file('Back to files')
             assert source.read_text()=='Source fixture\n' and existing.read_text()=='Unrelated existing fixture\n'
             capture('rename-existing-refused',OUTPUT)
             open_control('Back to files')
             page('Rename')
+            receipt['checks']['first_pointer_click_after_keyboard_collision_hold']=True
             receipt['checks']['rename_existing_no_overwrite']=True
             assert field_text('NEW PATH')=='/Documents/occupied.txt'
             put('/Documents/renamed.txt')

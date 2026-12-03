@@ -119,6 +119,8 @@ typedef struct {
     int repeat_rate,repeat_delay;
     uint32_t repeat_key;
     uint64_t repeat_at;
+    uint32_t file_confirm_key;
+    bool file_confirm_contact;
     double pointer_x,pointer_y,axis;
     bool configured,ready,closed,pointer_inside,pointer_pressed,overlay;
     bool browser_mouse,browser_touch;
@@ -871,12 +873,23 @@ static void shell_wl_pointer_enter(void*data,struct wl_pointer*p,uint32_t serial
     else{desktop_native_cursor=false;wl_pointer_set_cursor(p,serial,NULL,0,0);}
     shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y));
 }
+/* A Files hold can start its job before Enter is released. Only the key or
+   an input handoff may release that synthetic contact, even on a new page. */
+static void shell_wl_cancel_file_confirm_contact(ShellWayland *w){
+    if(!w->file_confirm_contact)return;
+    App *a=w->app;
+    if(a->pointer_down)cancel_pointer(a);
+    a->pointer_requires_release=false;
+    w->file_confirm_contact=false;
+}
 static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface){
     (void)data;(void)p;(void)serial;(void)surface;ShellWayland*w=&shell_wl;
     w->pointer_inside=w->pointer_pressed=false;w->cursor_serial=0;
     w->browser_mouse=false;
     w->resize_press=XDG_TOPLEVEL_RESIZE_EDGE_NONE;
-    w->app->mouse_down=false;w->app->mouse_shown=false;cancel_pointer(w->app);w->app->pointer_requires_release=false;
+    App *a=w->app;
+    a->mouse_down=false;a->mouse_shown=false;a->dirty=true;
+    if(!w->file_confirm_contact){cancel_pointer(a);a->pointer_requires_release=false;}
 }
 static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,wl_fixed_t x,wl_fixed_t y){
     profile_input();
@@ -887,6 +900,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
     (void)data;(void)p;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
     if(button==BTN_LEFT){
         if(state==WL_POINTER_BUTTON_STATE_PRESSED){
+            shell_wl_cancel_file_confirm_contact(w);
             enum xdg_toplevel_resize_edge edge=shell_wl_resize_at(w);
             if(edge){
                 w->resize_press=edge;
@@ -994,6 +1008,7 @@ static const struct wl_pointer_listener shell_wl_pointer_listener={
 static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,struct wl_surface*surface,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
     (void)data;(void)t;(void)serial;(void)time;(void)surface;ShellWayland*w=&shell_wl;App*a=w->app;
+    shell_wl_cancel_file_confirm_contact(w);
     w->touch_count++;
     if(w->touch_count>1||a->mouse_down){
         w->touch_blocked=true;w->touch_id=-1;w->browser_touch=false;cancel_pointer(a);return;
@@ -1099,10 +1114,42 @@ static void shell_wl_key_press(App *a, uint32_t key) {
     if (key == KEY_UP || key == KEY_DOWN) desktop_apps_remember_focus(a, a->focus);
 }
 
+static bool shell_wl_file_confirm_key(ShellWayland *w,uint32_t raw_key,uint32_t key,bool pressed){
+    App *a=w->app;
+    if(w->file_confirm_key&&raw_key==w->file_confirm_key){
+        if(!pressed){
+            if(w->file_confirm_contact&&a->screen==FILE_CONFIRM&&a->pressed_action==A_FS_CONFIRM){
+                Rect r=a->pressed_rect;
+                pointer(a,false,r.x+r.w/2,r.y+r.h/2,a->now);
+            }
+            shell_wl_cancel_file_confirm_contact(w);
+            w->file_confirm_key=0;
+        }
+        return true;
+    }
+    if(!desktop_files_own_frame||desktop_mobile_session||a->screen!=FILE_CONFIRM||
+       a->qs.visible||(key!=KEY_ENTER&&key!=KEY_KPENTER)||a->focus<0||a->focus>=a->button_count)
+        return false;
+    const Button *control=&a->buttons[a->focus];
+    if(control->action!=A_FS_CONFIRM||!control->hold_ms)return false;
+    if(!pressed||w->file_confirm_key)return true;
+    w->file_confirm_key=raw_key;
+    if(control->enabled&&!a->locked&&!a->job.pid&&
+       !a->display_input_blocked&&!a->soft_blanked&&!a->display_power_down&&
+       !(a->display_blank_known&&a->display_blanked)&&!w->pointer_pressed&&!w->touch_count&&
+       !a->pointer_down&&!a->pointer_requires_release){
+        Rect r=control->r;
+        pointer(a,true,r.x+r.w/2,r.y+r.h/2,a->now);
+        w->file_confirm_contact=a->pointer_down;
+    }
+    return true;
+}
+
 static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();a->last_activity=a->now;
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
+    if(shell_wl_file_confirm_key(w,raw_key,key,pressed))return;
     if((desktop_media_fixed(a)||mobile_photo_fixed(a)||(mobile_player_fixed(a)&&a->mu.full))&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         int command=0;
         if(a->screen==PHOTO_VIEW){
@@ -1429,6 +1476,8 @@ static void shell_wl_keyboard_enter(void*data,struct wl_keyboard*k,uint32_t seri
 }
 static void shell_wl_keyboard_leave(void*data,struct wl_keyboard*k,uint32_t serial,struct wl_surface*s){
     (void)data;(void)k;(void)serial;(void)s;shell_wl.repeat_at=0;shell_wl.app->hw_mods=0;if(shell_wl.compose)xkb_compose_state_reset(shell_wl.compose);
+    shell_wl_cancel_file_confirm_contact(&shell_wl);
+    shell_wl.file_confirm_key=0;
     shell_wl.keyboard_focused=false;
     if(shell_wl.data_device)shell_wl_clear_selection(&shell_wl);
 }
