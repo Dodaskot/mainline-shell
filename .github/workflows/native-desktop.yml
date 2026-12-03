@@ -43,7 +43,7 @@ jobs:
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
             adwaita-icon-theme foot gnupg grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
-            xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo
+            tesseract tesseract-data-eng xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo
       - name: Build and verify the desktop package as an ordinary user
         id: verify
         run: |
@@ -103,6 +103,15 @@ jobs:
             --stage "$stage" --artifacts "$out/caption-theme"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_wayland_gpu_startup.py" \
             --stage "$stage" --artifacts "$out/gpu-startup"
+          mobile_stage="$out/mobile-regression/usr"
+          session_src="$archive_tests/mainline-shell-$version/shell/session"
+          mkdir -p "$mobile_stage"
+          cp -a --reflink=auto "$stage/." "$mobile_stage/"
+          install -m755 "$session_src/mainline-shell-mobile" "$mobile_stage/bin/"
+          install -m755 "$session_src/mobile-session-start" "$mobile_stage/lib/mainline-shell/"
+          install -m644 "$session_src/navigation.py" "$mobile_stage/lib/mainline-shell/"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_direct.py" \
+            --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-direct"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_drag_drop.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/drag-drop"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_client_window_close.py" \
@@ -180,6 +189,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/caption-theme/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/gpu-startup/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/mobile-direct/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/drag-drop/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/client-close-*/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/shell-glass-accessibility/**/*
