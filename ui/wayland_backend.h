@@ -38,7 +38,7 @@ typedef struct {
     uint32_t name;
     int scale,transform;
     char connector[64];
-    bool entered;
+    bool entered,layer_rejected;
 } ShellWlOutput;
 typedef struct {
     struct wl_data_offer *proxy;
@@ -100,7 +100,7 @@ typedef struct {
     ShellWlWindow windows[MS_WL_WINDOWS];
     ShellWlOutput outputs[MS_WL_OUTPUTS];int scale;
     unsigned compositor_version,layer_version;
-    uint32_t compositor_name,shm_name,wm_name,seat_name,next_window_id;
+    uint32_t compositor_name,shm_name,wm_name,seat_name,next_window_id,mobile_output;
     uint64_t activation_order;
     int width,height,vx,vy,vw,vh,touch_id,touch_x,touch_y;
     int bounds_width,bounds_height;
@@ -388,8 +388,9 @@ static void shell_wl_layer_keyboard(bool overlay){
 }
 static void shell_wl_set_overlay(bool overlay){
     ShellWayland*w=&shell_wl;
-    if(!w->layer_surface||w->overlay==overlay||w->layer_version<2)return;
+    if((!w->layer_surface&&!w->mobile)||w->overlay==overlay||w->layer_version<2)return;
     w->overlay=overlay;
+    if(!w->layer_surface)return;
     zwlr_layer_surface_v1_set_layer(w->layer_surface,overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
                                    ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
     if(w->mobile){
@@ -489,7 +490,11 @@ static const struct zwlr_foreign_toplevel_manager_v1_listener shell_wl_toplevel_
  * integer scale, preserving the existing native canvas on HiDPI phones. */
 static void shell_wl_scale_update(void){
     ShellWayland*w=&shell_wl;int scale=1;
-    if(w->compositor_version>=3)for(int n=0;n<MS_WL_OUTPUTS;n++)if(w->outputs[n].entered&&w->outputs[n].scale>scale)scale=w->outputs[n].scale;
+    if(w->compositor_version>=3)for(int n=0;n<MS_WL_OUTPUTS;n++){
+        const ShellWlOutput *output=&w->outputs[n];
+        if((output->entered||(w->mobile_output&&output->name==w->mobile_output))&&output->scale>scale)
+            scale=output->scale;
+    }
     while(scale>1&&((int64_t)w->width*scale>8192||(int64_t)w->height*scale>8192||
           (uint64_t)w->width*w->height*(unsigned)scale*(unsigned)scale>16u*1024u*1024u))scale--;
     if(scale!=w->scale){
@@ -1189,8 +1194,66 @@ static void shell_wl_layer_configure(void*data,struct zwlr_layer_surface_v1*surf
     if(width>8192||height>8192||!shell_wl_size((int)width,(int)height)){shell_wl.closed=true;return;}
     shell_wl.configured=true;shell_wl.ready=true;shell_wl.app->dirty=true;
 }
-static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface){(void)data;(void)surface;shell_wl.closed=true;}
+static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface){
+    ShellWayland *w=data;
+    if(!w->mobile){w->closed=true;return;}
+    /* A lost connector closes its role before the replacement is advertised.
+     * Keep the model and application state, and create a fresh surface for a
+     * live output. Ignore the rejected global until the registry removes it. */
+    for(int n=0;n<MS_WL_OUTPUTS;n++){
+        ShellWlOutput *output=&w->outputs[n];
+        if(output->name==w->mobile_output)output->layer_rejected=true;
+        output->entered=false;
+    }
+    if(w->frame){wl_callback_destroy(w->frame);w->frame=NULL;}
+    if(w->motion_probe){wl_callback_destroy(w->motion_probe);w->motion_probe=NULL;}
+    zwlr_layer_surface_v1_destroy(surface);
+    wl_surface_destroy(w->surface);
+    w->layer_surface=NULL;
+    w->surface=NULL;
+    w->mobile_output=0;
+    w->configured=false;
+    w->ready=false;
+    w->last_visible=0;
+    w->repeat_at=0;
+    w->pointer_inside=false;
+    w->pointer_pressed=false;
+    w->app->mouse_down=false;
+    w->app->mouse_shown=false;
+    w->app->hw_mods=0;
+    shell_wl_touch_cancel(NULL,NULL);
+    if(w->compose)xkb_compose_state_reset(w->compose);
+    shell_wl_scale_update();
+}
 static const struct zwlr_layer_surface_v1_listener shell_wl_layer_listener={.configure=shell_wl_layer_configure,.closed=shell_wl_layer_closed};
+
+static bool shell_wl_create_layer(ShellWayland *w){
+    struct wl_output *target=NULL;
+    if(w->mobile){
+        for(int n=0;n<MS_WL_OUTPUTS;n++){
+            ShellWlOutput *output=&w->outputs[n];
+            if(!output->handle||output->layer_rejected)continue;
+            target=output->handle;
+            w->mobile_output=output->name;
+            break;
+        }
+        if(!target)return true;
+        shell_wl_scale_update();
+    }
+    w->surface=wl_compositor_create_surface(w->compositor);
+    if(!w->surface)return false;
+    wl_surface_add_listener(w->surface,&shell_wl_surface_listener,w);
+    w->layer_surface=zwlr_layer_shell_v1_get_layer_surface(w->layer_shell,w->surface,target,
+        w->overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,"mainline-shell");
+    if(!w->layer_surface)return false;
+    zwlr_layer_surface_v1_add_listener(w->layer_surface,&shell_wl_layer_listener,w);
+    zwlr_layer_surface_v1_set_anchor(w->layer_surface,ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP|ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT|ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_size(w->layer_surface,0,0);
+    zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,w->overlay?-1:0);
+    shell_wl_layer_keyboard(w->overlay);
+    wl_surface_commit(w->surface);
+    return true;
+}
 
 static const struct { const char *name,*title,*id; int action,width,height; } desktop_windows[] = {
     {NULL,"Mainline Shell","org.dodaskot.MainlineShell",0,540,1200},
@@ -1226,28 +1289,24 @@ static bool shell_wl_open(App*a,bool layer){
     w->display=wl_display_connect(NULL);if(!w->display){fprintf(stderr,"mainline-shell: no Wayland display: %s\n",strerror(errno));return false;}
     w->registry=wl_display_get_registry(w->display);wl_registry_add_listener(w->registry,&shell_wl_registry_listener,w);
     if(wl_display_roundtrip(w->display)<0||wl_display_roundtrip(w->display)<0||!w->compositor||!w->shm)return false;
-    w->surface=wl_compositor_create_surface(w->compositor);if(!w->surface)return false;
-    wl_surface_add_listener(w->surface,&shell_wl_surface_listener,w);
     if(layer&&w->layer_shell){
         w->mobile_apps=w->mobile&&shell_wl_visible_apps();
         w->overlay=w->mobile&&!w->mobile_apps;
-        w->layer_surface=zwlr_layer_shell_v1_get_layer_surface(w->layer_shell,w->surface,NULL,
-            w->overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,"mainline-shell");
-        zwlr_layer_surface_v1_add_listener(w->layer_surface,&shell_wl_layer_listener,w);
-        zwlr_layer_surface_v1_set_anchor(w->layer_surface,ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP|ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT|ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-        zwlr_layer_surface_v1_set_size(w->layer_surface,0,0);
-        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,w->overlay?-1:0);shell_wl_layer_keyboard(w->overlay);
+        if(!shell_wl_create_layer(w))return false;
     }else{
         if(layer)fprintf(stderr,"mainline-shell: layer-shell unavailable; using an xdg-shell preview window\n");
         if(!w->wm)return false;
+        w->surface=wl_compositor_create_surface(w->compositor);if(!w->surface)return false;
+        wl_surface_add_listener(w->surface,&shell_wl_surface_listener,w);
         w->xdg_surface=xdg_wm_base_get_xdg_surface(w->wm,w->surface);xdg_surface_add_listener(w->xdg_surface,&shell_wl_xdg_listener,w);
         w->xdg_toplevel=xdg_surface_get_toplevel(w->xdg_surface);xdg_toplevel_add_listener(w->xdg_toplevel,&shell_wl_xdg_toplevel_listener,w);
         xdg_toplevel_set_title(w->xdg_toplevel,tr(desktop_windows[page].title));
         xdg_toplevel_set_app_id(w->xdg_toplevel,desktop_windows[page].id);
         xdg_toplevel_set_min_size(w->xdg_toplevel,240,400);
+        wl_surface_commit(w->surface);
     }
-    wl_surface_commit(w->surface);wl_display_flush(w->display);
-    fprintf(stderr,"mainline-shell: backend=%s window_management=%s uid=%ld\n",w->layer_surface?"layer-shell":"xdg-shell",w->toplevel_manager?"available":"unavailable",(long)geteuid());
+    wl_display_flush(w->display);
+    fprintf(stderr,"mainline-shell: backend=%s window_management=%s uid=%ld\n",layer&&w->layer_shell?"layer-shell":"xdg-shell",w->toplevel_manager?"available":"unavailable",(long)geteuid());
     return true;
 }
 static bool shell_wl_wait(int timeout){
@@ -1582,6 +1641,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             shell_wl_set_overlay((w->mobile&&!w->mobile_apps)||!w->overlay);
             tap_action(a,A_NAV_HOME);a->dirty=true;
         }
+        if(w->mobile&&w->layer_shell&&!w->surface&&!shell_wl_create_layer(w)){rc=1;break;}
         web_poll(a);web_tick(a);
         if(web_frame_wanted(a)||web_animating(a))a->dirty=true;
         clipboard_tick(a);notices_tick(a);controls_tick(a);desktop_tick(a);poll_job(a);desktop_player_tick(a);photo_pump(a);desktop_file_preview_tick(a);terminal_pump(a);tick_inertia(a,a->now);
