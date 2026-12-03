@@ -258,7 +258,7 @@ def style(settings):
         .ml-glass trough highlight, .ml-glass switch:checked {{ background-color: {accent}; }}
         .ml-scroll, .ml-scroll viewport {{ background-color: transparent; }}
         window.ml-window, .ml-window decoration {{ background: {background}; color: {text}; }}
-        .ml-dock {{ border-radius: 26px; padding: 8px; }}
+        .ml-dock {{ border-radius: 26px; padding: 7px 8px; }}
         .ml-quick {{ border-radius: 26px; padding: 12px; }}
         .ml-chrome-glyph, .ml-chrome-tile .ml-vector-icon, .ml-dock-search .ml-vector-icon {{ color: {accent}; }}
         .ml-dock-item.ml-button {{ padding: 2px; }}
