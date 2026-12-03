@@ -80,7 +80,7 @@ static GtkWidget *add_row(GtkWidget *rows) {
     return row;
 }
 
-static void add_key(GtkWidget *row, const char *key, LockKeyboard *keyboard) {
+static GtkWidget *add_key(GtkWidget *row, const char *key, LockKeyboard *keyboard) {
     GtkWidget *button = gtk_button_new_with_label(key);
     if (!strcmp(key, "⇧") || !strcmp(key, "⇪"))
         atk_object_set_name(gtk_widget_get_accessible(button), keyboard->labels->shift);
@@ -93,6 +93,7 @@ static void add_key(GtkWidget *row, const char *key, LockKeyboard *keyboard) {
     gtk_widget_set_can_focus(button, FALSE);
     gtk_box_pack_start(GTK_BOX(row), button, TRUE, TRUE, 0);
     g_signal_connect(button, "clicked", G_CALLBACK(press_key), keyboard);
+    return button;
 }
 
 static void build_rows(LockKeyboard *keyboard) {
@@ -113,12 +114,18 @@ static void build_rows(LockKeyboard *keyboard) {
     }
     GtkWidget *actions = add_row(keyboard->rows);
     gtk_widget_set_name(actions, "lock-key-actions");
+    gboolean mobile = direct_mobile_lock();
+    if (mobile) gtk_box_set_homogeneous(GTK_BOX(actions), FALSE);
     add_key(actions, keyboard->shift ? "⇪" : "⇧", keyboard);
     add_key(actions, keyboard->ukrainian ? "УКР" : "EN", keyboard);
     add_key(actions, keyboard->symbols ? "abc" : "#+=", keyboard);
-    add_key(actions, keyboard->labels->space, keyboard);
+    GtkWidget *space = add_key(actions, keyboard->labels->space, keyboard);
     add_key(actions, "⌫", keyboard);
-    if (direct_mobile_lock()) add_key(actions, "↵", keyboard);
+    if (mobile) {
+        GtkWidget *enter = add_key(actions, "↵", keyboard);
+        gtk_widget_set_size_request(space, 48, -1);
+        gtk_widget_set_size_request(enter, 48, -1);
+    }
     gtk_widget_show_all(keyboard->rows);
 }
 

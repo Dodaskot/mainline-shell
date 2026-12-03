@@ -16,7 +16,7 @@ from gi.repository import Gdk, GLib, Gtk
 from test_greeter_status import register_providers
 
 
-def wait_for(predicate, seconds=4):
+def wait_for(predicate, seconds=4, *, details=None):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         while GLib.MainContext.default().pending():
@@ -24,7 +24,8 @@ def wait_for(predicate, seconds=4):
         if predicate():
             return
         time.sleep(.01)
-    raise AssertionError("GTK lock fixture did not reach the expected state")
+    suffix = f" ({details()})" if details else ""
+    raise AssertionError(f"GTK lock fixture did not reach the expected state{suffix}")
 
 
 def find(widget, name):
@@ -179,10 +180,20 @@ def exercise_mobile_keyboard_rotation(module, ukrainian):
         height = widget.get_allocated_height()
         return position and height == 48 and 0 <= position[1] <= scroll.get_allocated_height() - height
 
+    def geometry_details():
+        controls = "; ".join(f"{widget.get_name()}={widget.translate_coordinates(scroll, 0, 0)} "
+                             f"{widget.get_allocated_width()}×{widget.get_allocated_height()}"
+                             for widget in (entry, unlock, toggle))
+        scroll_height = scroll.get_allocated_height()
+        scroll_offset = scroll.get_vadjustment().get_value()
+        return (f"requested={width}×{height}, allocated={window.get_size()}, scale={window.get_scale_factor()}, "
+                f"language={'uk' if ukrainian else 'en'}, module={module.name}, "
+                f"viewport={scroll_height}, scroll={scroll_offset}, keypad={panel.get_allocated_height()}, {controls}")
+
     for width, height in ((320, 640), (640, 320), (320, 640)):
         window.resize(width, height)
         wait_for(lambda: window.get_size() == (width, height) and all(fully_visible(widget)
-                  for widget in (entry, unlock, toggle)))
+                  for widget in (entry, unlock, toggle)), details=geometry_details)
         assert entry.get_text() == "fixtureЖ" and entry.get_selection_bounds() == (2, 5)
         assert toggle.get_active() and entry.is_focus() and not entry.get_visibility()
 

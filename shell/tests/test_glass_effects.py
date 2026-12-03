@@ -99,6 +99,9 @@ def exercise(out, stage):
                         pointer.send("press")
                         pointer.send("release")
                     def capture(name):
+                        # The native capture includes the pointer. Park it clear
+                        # of the heading and effect controls before sampling ink.
+                        pointer.send(f"move {width - 1} {height - 1} {width} {height}")
                         time.sleep(.28)
                         subprocess.run(["grim","-o","HEADLESS-1",out/f"{label}-{name}.png"],env=env,check=True)
                     app = get(desktop,"Mainline Shell",Atspi.Role.APPLICATION)
@@ -172,7 +175,9 @@ def exercise(out, stage):
                             tap(options()[index])
                         wait_for(lambda: selection(index) and json.loads(prefs.read_text())["effects"]==index,"selected + saved "+modes[index],shell)
                         capture(("off","balanced","maximum")[index])
-                    gpu=bounds(get(glass,"Скло на GPU",Atspi.Role.PUSH_BUTTON))
+                    gpu_toggle=get(glass,"Скло на GPU",Atspi.Role.TOGGLE_BUTTON)
+                    assert gpu_toggle.get_state_set().contains(Atspi.StateType.CHECKABLE)
+                    gpu=bounds(gpu_toggle)
                     if width>height:
                         assert targets[-1][0]+targets[-1][2]<=gpu[0], (targets,gpu)
                     receipt[label]={"size":[width,height],"screen":screen_box,"appearance":appearance_box,
