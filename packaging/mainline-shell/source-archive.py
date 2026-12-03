@@ -32,7 +32,8 @@ def selected(name: str) -> bool:
             'mobile-native/fetch-sources.sh', 'mobile-native/build-private.sh', 'mobile-native/build-deb.sh',
             'mobile-native/build-shell.sh', 'mobile-native/build-receipt.py',
         }
-    if name in ('shell/preview/android_gravity.c', 'shell/tests/desktop-decoration-client.c'):
+    if name in ('shell/preview/android_gravity.c', 'shell/tests/desktop-decoration-client.c',
+                'shell/tests/xwayland-geometry-client.c'):
         return True
     if p.parts[:2] == ('shell', 'greeter'):
         return name.removeprefix('shell/greeter/') in {
@@ -82,7 +83,8 @@ def archive(output: Path) -> Path:
         entries[name] = (mode, oid)
     for needed in ('Makefile', 'ui/recovery_ui.c', 'ui/wayland_backend.h',
                    'shell/desktop.py', 'terminal.py', 'operation_lock.py',
-                   'shell/tests/test_desktop_decoration.py', 'shell/tests/desktop-decoration-client.c'):
+                   'shell/tests/test_desktop_decoration.py', 'shell/tests/desktop-decoration-client.c',
+                   'shell/tests/test_xwayland_geometry_motion.py', 'shell/tests/xwayland-geometry-client.c'):
         if needed not in entries:
             raise SystemExit('Missing required desktop source: ' + needed)
 
