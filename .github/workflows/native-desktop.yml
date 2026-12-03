@@ -43,7 +43,7 @@ jobs:
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
             adwaita-icon-theme foot gnupg grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
-            tesseract tesseract-data-eng xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo
+            tesseract tesseract-data-eng xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo xorg-server-xvfb xorg-xauth
       - name: Build and verify the desktop package as an ordinary user
         id: verify
         run: |
@@ -83,6 +83,9 @@ jobs:
           archive_tests="$out/archive-tests"
           mkdir -p "$archive_tests"
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
+          GDK_BACKEND=x11 xvfb-run -a /usr/bin/python -B \
+            "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_lock_cover.py" \
+            "$lib/lock-keyboard.so" "$lib/lock-keyboard-4.so"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_monitor_geometry_recovery.py" \
             --stage "$stage" --artifacts "$out/monitor-geometry-recovery"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_popup_output_loss.py" \
