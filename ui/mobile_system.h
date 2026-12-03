@@ -79,10 +79,10 @@ static void mobile_system_surface(App *a){
 
 static void mobile_system_information(App *a,Rect view){
     static const struct {const char *label;int glyph,tone;} facts[]={
-        {"Operating system",ICON_DISPLAY,0}, {"Kernel",ICON_TERMINAL,1},
+        {"Operating system",ICON_MONITOR,0}, {"Kernel",ICON_TERMINAL,1},
         {"Architecture",ICON_LAYERS,2}, {"Processor",ICON_CPU,3},
         {"Logical CPUs online",ICON_CPU,4}, {"Memory",ICON_RAM,5},
-        {"Available memory",ICON_RAM,0}, {"Wayland surface",ICON_DISPLAY,1},
+        {"Available memory",ICON_RAM,0}, {"Wayland surface",ICON_MONITOR,1},
     };
     mobile_system_surface(a);
     const int gap=MOBILE_GRID_GAP_LP,inset=6;
