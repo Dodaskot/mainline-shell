@@ -18,6 +18,64 @@ from test_motion_wayland import process, sensor_reads
 from test_sway_session import VirtualPointer, wait_for
 
 
+def exercise_landscape_panel(renderer, session, width, click, screenshot):
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    # The Mobile launcher creates its own bus for the renderer and AT-SPI.
+    prefix = b"DBUS_SESSION_BUS_ADDRESS="
+    address, = (value[len(prefix):] for value in Path(f"/proc/{renderer}/environ").read_bytes().split(b"\0")
+                if value.startswith(prefix))
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = os.fsdecode(address)
+    os.environ.pop("AT_SPI_BUS_ADDRESS", None)
+    Atspi.init()
+
+    def named(parent, name, role=None):
+        try:
+            parent.clear_cache()
+            for index in range(parent.get_child_count()):
+                child = parent.get_child_at_index(index)
+                if child and child.get_name() == name and (role is None or child.get_role() == role):
+                    return child
+        except GLib.Error:
+            return None
+
+    app = wait_for(lambda: named(Atspi.get_desktop(0), "Mainline Shell", Atspi.Role.APPLICATION),
+                   "Mobile accessibility tree", session)
+
+    def page(name):
+        return wait_for(lambda: named(app, name, Atspi.Role.FRAME), f"visible {name}", session)
+
+    def element(parent, name, role=None):
+        return wait_for(lambda: named(parent, name, role), f"visible {name}", session)
+
+    def center(parent, name):
+        rect = element(parent, name).get_extents(Atspi.CoordType.WINDOW)
+        assert rect.width > 0 and rect.height > 0, (name, rect)
+        return rect.x + rect.width // 2, rect.y + rect.height // 2
+
+    home = page("Home")
+    click(*center(home, "Panel"))
+    panel = page("Panel")
+    controls = {name: center(panel, name) for name in ("Controls", "Notifications", "Windows", "Home")}
+    screenshot("landscape-panel-controls")
+    assert controls["Windows"][0] < width * .45, ("navigation must stay left", controls)
+    assert controls["Controls"][0] > width * .55 and controls["Notifications"][0] > width * .62, (
+        "Panel tabs must be on the right", controls)
+
+    click(*controls["Notifications"])
+    element(panel, "History")
+    screenshot("landscape-panel-notifications")
+    notices_controls = center(panel, "Controls")
+    click(*notices_controls)
+    element(panel, "Brightness", Atspi.Role.SLIDER)
+    screenshot("landscape-panel-controls-returned")
+    click(*center(panel, "Home"))
+    page("Home")
+    return {"controls": controls, "notifications_controls": notices_controls}
+
+
 def exercise(stage, control, result):
     with tempfile.TemporaryDirectory(prefix="ml-mobile-test.", dir="/tmp") as directory, ExitStack() as stack:
         work = Path(directory)
@@ -34,7 +92,7 @@ def exercise(stage, control, result):
         settings = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
         settings.mkdir(mode=0o700)
         (settings / "settings.json").write_text(json.dumps({
-            "theme": "daylight", "effects": 2, "glass_motion": True, "glass_light": 0, "glass_height": 45,
+            "theme": "daylight", "language": 0, "effects": 2, "glass_motion": True, "glass_light": 0, "glass_height": 45,
         }))
         sensor = work / "iio/iio:device0"
         sensor.mkdir(parents=True)
@@ -88,6 +146,22 @@ def exercise(stage, control, result):
         modes = stage / "lib/mainline-shell/mainline-shell-output-modes"
         head = output()
         assert head["scale"] == 2, head
+        width, height = (head["rect"][size] for size in ("width", "height"))
+        assert (width, height) == (640, 360), head
+        pointer = VirtualPointer(work, env)
+        stack.callback(pointer.close)
+
+        def move(x, y):
+            pointer.send(f"move {x} {y} {width} {height}")
+
+        def click(x, y):
+            move(x, y)
+            pointer.send("press")
+            pointer.send("release")
+
+        landscape_panel = exercise_landscape_panel(first_renderer, session, width, click, screenshot)
+        landscape_panel["geometry"] = [width, height]
+
         subprocess.run([modes, "--transform", head["name"], "90"], env=env, check=True, timeout=3)
         head = wait_for(lambda: output() if output()["transform"] == "90" else None,
                         "output rotation", session)
@@ -111,17 +185,6 @@ def exercise(stage, control, result):
                  "mobile edge above fullscreen", session)
         time.sleep(1.7)
         assert sensor_reads(axis, .8) == 0, "covered shell still sampled IIO"
-
-        pointer = VirtualPointer(work, env)
-        stack.callback(pointer.close)
-
-        def move(x, y):
-            pointer.send(f"move {x} {y} {width} {height}")
-
-        def click(x, y):
-            move(x, y)
-            pointer.send("press")
-            pointer.send("release")
 
         def resume():
             # Select Windows through the same bounded renderer signal as the
@@ -211,6 +274,7 @@ def exercise(stage, control, result):
         assert not display.parent.exists(), "nested mobile runtime remained after logout"
         return {"geometry": [width, height], "scale": head["scale"], "output": head["name"],
                 "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
+                "landscape_panel": landscape_panel,
                 "pages": [name for _, name, _ in pages], "external_swipe": True, "external_osk": data.decode(),
                 "fullscreen_and_window_id_preserved": True, "keyboard_layout_persisted": True, "alternate_visible_and_typed": alternate_key.decode(),
                 "iio": {"visible": "reads", "covered": "paused", "returned": "reads"}}
