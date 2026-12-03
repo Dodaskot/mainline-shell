@@ -23,6 +23,28 @@ static void xwayland_position_popup(struct mainline_toplevel *window) {
 	wlr_scene_node_set_position(&window->scene_tree->node, window->x11->x - parent_x, window->x11->y - parent_y);
 }
 
+static void xwayland_reposition_popup(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+	struct wlr_scene_surface *scene = wlr_scene_surface_try_from_buffer(buffer);
+	struct wlr_xwayland_surface *popup = scene ? wlr_xwayland_surface_try_from_wlr_surface(scene->surface) : NULL;
+	if (!popup || !popup->override_redirect || !popup->data) {
+		return;
+	}
+	struct mainline_xwayland_window *entry = popup->data;
+	if (!entry->window.scene_tree) {
+		return;
+	}
+	wlr_scene_node_coords(&entry->window.scene_tree->node, &x, &y);
+	if (popup->x != xwayland_coordinate(x) || popup->y != xwayland_coordinate(y)) {
+		xwayland_configure(&entry->window, popup->width, popup->height);
+	}
+}
+
+static void xwayland_reposition_popups(struct mainline_toplevel *window) {
+	/* Attached popups move with their scene parent. Keep their X coordinates
+	 * at the same origin for button events and client-positioned submenus. */
+	wlr_scene_node_for_each_buffer(&window->scene_tree->node, xwayland_reposition_popup, NULL);
+}
+
 static void xwayland_mapped(struct wl_listener *listener, void *data) {
 	struct mainline_toplevel *window = wl_container_of(listener, window, map);
 	struct wlr_xwayland_surface *x11 = window->x11;

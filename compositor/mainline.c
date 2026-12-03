@@ -326,6 +326,9 @@ static void update_window_layout(struct mainline_toplevel *window);
 static bool apply_window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen,
 		enum window_snap snap, struct mainline_output *output);
 static void window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen, struct mainline_output *output);
+#ifdef MAINLINE_HAS_XWAYLAND
+static void xwayland_reposition_popups(struct mainline_toplevel *window);
+#endif
 static bool snap_window(struct mainline_toplevel *window, enum window_snap snap);
 static void begin_interactive(struct mainline_toplevel *window, enum mainline_cursor_mode mode, uint32_t edges);
 static bool window_decoration_owns_buffer(const struct wlr_buffer *buffer);
