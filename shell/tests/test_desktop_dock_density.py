@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Exercise the editor and actual dock layout on two private Wayland outputs."""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+
+from private_bus import start_private_test
+from test_motion_wayland import process
+from test_native_bindings import build_input
+from test_sway_session import wait_for
+
+
+PRIMARY, PORTRAIT = "HEADLESS-2", "HEADLESS-1"
+APP = {PRIMARY: "qa.dock-density.primary", PORTRAIT: "qa.dock-density.portrait"}
+ITEMS = 7
+
+
+def exercise(stage, out):
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
+    settings.mkdir(parents=True, mode=0o700)
+    (settings / "settings.json").write_text('{"theme":"graphite","language":0,"animation":"off"}')
+    profile = settings / "desktop.json"
+    profile.write_text('{"pins":[]}')
+    lib = stage / "lib/mainline-shell"
+    env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
+               WLR_HEADLESS_OUTPUTS="2", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+    env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                    "--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"],
+                   stdout=subprocess.DEVNULL, check=True, timeout=4)
+    Atspi.init()
+    root = Atspi.get_desktop(0)
+
+    def nodes(parent):
+        if parent is None:
+            return
+        try:
+            parent.clear_cache()
+            yield parent
+            for index in range(parent.get_child_count()):
+                yield from nodes(parent.get_child_at_index(index))
+        except GLib.Error:
+            return
+
+    def find(name, role, parent=root, visible=True):
+        while GLib.MainContext.default().iteration(False):
+            pass
+        for node in nodes(parent):
+            try:
+                if node.get_name() == name and node.get_role() == role and (not visible or
+                        node.get_state_set().contains(Atspi.StateType.SHOWING)):
+                    return node
+            except GLib.Error:
+                continue
+        return None
+
+    def dimensions(node):
+        rect = node.get_extents(Atspi.CoordType.WINDOW)
+        return [rect.x, rect.y, rect.width, rect.height]
+
+    def dock(name):
+        try:
+            item = find(APP[name] + ".0", Atspi.Role.PUSH_BUTTON, visible=False)
+            if item is None:
+                return None
+            scroll = item.get_parent()
+            while scroll and scroll.get_role() != Atspi.Role.SCROLL_PANE:
+                scroll = scroll.get_parent()
+            if not scroll:
+                return None
+            viewport = dimensions(scroll)
+            items = [dimensions(node) for node in nodes(scroll)
+                     if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name().startswith(APP[name] + ".")]
+        except GLib.Error:
+            return None
+        if len(items) != ITEMS or not all(item[2] > 4 and item[3] > 4 for item in items):
+            return None
+        full = sum(item[0] >= viewport[0] and item[0] + item[2] <= viewport[0] + viewport[2] for item in items)
+        return {"item_widths": sorted({item[2] for item in items}), "item_heights": sorted({item[3] for item in items}),
+                "viewport": viewport, "fully_visible": full, "buttons": items}
+
+    with ExitStack() as stack:
+        compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
+                                                  env, out / "compositor.log"))
+        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*")
+                                                        if path.is_socket()), None), "private Wayland socket", compositor)
+        os.environ["WAYLAND_DISPLAY"] = env["WAYLAND_DISPLAY"]
+
+        def run(*args):
+            return subprocess.check_output(args, env=env, timeout=4)
+
+        def control(*args):
+            return run(lib / "mainline-desktop-control", *args)
+
+        def state():
+            return json.loads(control("state"))
+
+        run("wlr-randr", "--output", PRIMARY, "--custom-mode", "752x1280@60Hz", "--pos", "0,0",
+            "--output", PORTRAIT, "--custom-mode", "2560x1504@60Hz", "--scale", "2", "--transform", "90",
+            "--pos", "752,0")
+        chrome = stack.enter_context(process([sys.executable, "-B", lib / "desktop_chrome.py"], env, out / "desktop.log"))
+        keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
+                                                        stdout=subprocess.PIPE, text=True, bufsize=1))
+        stack.callback(keyboard.terminate)
+        assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
+        for display in (PRIMARY, PORTRAIT):
+            control("focus-output", display)
+            for index in range(ITEMS):
+                app = f"{APP[display]}.{index}"
+                stack.enter_context(process(["foot", "-o", "main.initial-window-size-pixels=420x220",
+                                              "--title", app, "-a", app, "sleep", "180"], env, out / (app + ".log")))
+            wait_for(lambda: sum(window["output"] == display for window in state()["windows"]) == ITEMS,
+                     f"{ITEMS} real Foot clients on {display}", compositor)
+
+        def key(code, mods=0):
+            for token in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
+                keyboard.stdin.write(token + "\n")
+                keyboard.stdin.flush()
+                assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ok"
+
+        def combo(name):
+            return wait_for(lambda: find(name, Atspi.Role.COMBO_BOX), name, chrome)
+
+        def choose(name, selection):
+            box = combo(name)
+            assert box.get_action_iface().do_action(0), name
+            item = wait_for(lambda: find(selection, Atspi.Role.MENU_ITEM, box), selection, chrome)
+            assert item.get_action_iface().do_action(0), selection
+            wait_for(lambda: box.get_selection_iface().get_selected_child(0).get_name() == selection,
+                     f"{selection} selected in {name}", chrome)
+
+        def click(name):
+            item = wait_for(lambda: find(name, Atspi.Role.PUSH_BUTTON), name, chrome)
+            assert item.get_action_iface().do_action(0), name
+
+        def edit(output):
+            control("focus-output", output)
+            key(51, 64)  # Super+Comma opens the native editor on the focused output.
+            combo("Density")
+
+        def editor_close():
+            key(1)
+            wait_for(lambda: not find("Density", Atspi.Role.COMBO_BOX), "panel editor closes", chrome)
+
+        def expect_width(output, width):
+            return wait_for(lambda: value if (value := dock(output)) and value["item_widths"] == [width] else None,
+                            f"{output} actual dock buttons are {width} logical pixels wide", chrome,
+                            timeout=4)
+
+        def window(identity):
+            return next((entry for entry in state()["windows"] if entry["id"] == identity), {})
+
+        def maximize(output):
+            client = next(entry for entry in state()["windows"] if entry["output"] == output)
+            control("window", str(client["id"]), "focus")
+            control("window", str(client["id"]), "maximize")
+            return wait_for(lambda: current if (current := window(client["id"])).get("maximized")
+                            and current["rect"]["width"] >= 750 else None, "client fills work area", compositor)
+
+        report = {}
+
+        def capture(label, displays):
+            report[label] = {display: dock(display) for display in displays}
+            (out / "layout.json").write_text(json.dumps(report, indent=2) + "\n")
+            for display in displays:
+                run("grim", "-o", display, out / f"{label}-{display}.png")
+
+        for display in (PRIMARY, PORTRAIT):
+            expect_width(display, 56)
+        main_window = maximize(PRIMARY)
+        capture("01-regular", (PRIMARY, PORTRAIT))
+        edit(PRIMARY)
+        choose("Density", "Compact")
+        try:
+            expect_width(PRIMARY, 48)
+        finally:
+            capture("02-compact-preview", (PRIMARY, PORTRAIT))
+        expect_width(PORTRAIT, 56)
+        assert report["02-compact-preview"][PRIMARY]["fully_visible"] > report["01-regular"][PRIMARY]["fully_visible"]
+        assert window(main_window["id"])["rect"] == main_window["rect"]
+        assert not json.loads(profile.read_text()).get("panels")
+        editor_close()
+        expect_width(PRIMARY, 56)
+
+        edit(PRIMARY)
+        choose("Density", "Large")
+        expect_width(PRIMARY, 72)
+        click("Apply")
+        wait_for(lambda: bool(json.loads(profile.read_text()).get("panels")), "local density saved", chrome)
+        expect_width(PORTRAIT, 56)
+        capture("03-large-applied", (PRIMARY, PORTRAIT))
+        assert report["03-large-applied"][PRIMARY]["fully_visible"] < report["01-regular"][PRIMARY]["fully_visible"]
+        assert window(main_window["id"])["rect"] == main_window["rect"]
+        click("Undo")
+        expect_width(PRIMARY, 56)
+        choose("Density", "Compact")
+        click("Apply")
+        expect_width(PRIMARY, 48)
+        editor_close()
+        expect_width(PRIMARY, 48)
+
+        edit(PORTRAIT)
+        choose("Density", "Large")
+        expect_width(PORTRAIT, 72)
+        choose("Bottom dock", "Show on gesture or click")
+        click("Apply")
+        editor_close()
+        wait_for(lambda: not dock(PORTRAIT), "portrait dock collapsed", chrome)
+        maximized = maximize(PORTRAIT)
+        key(32, 64)  # Super+D reveals the gesture dock.
+        large = expect_width(PORTRAIT, 72)
+        small = expect_width(PRIMARY, 48)
+        assert small["item_heights"] == large["item_heights"] == [46]
+        assert max(large["item_widths"]) < large["viewport"][2], large
+        capture("04-independent-fixed-and-gesture", (PRIMARY, PORTRAIT))
+        assert window(maximized["id"])["rect"] == maximized["rect"]
+
+        def focused_app():
+            for node in nodes(root):
+                try:
+                    if node.get_name().startswith(APP[PORTRAIT] + ".") and node.get_state_set().contains(Atspi.StateType.FOCUSED):
+                        return node
+                except GLib.Error:
+                    continue
+            return None
+
+        for _ in range(10):
+            if focused_app():
+                break
+            key(15)
+        visited = set()
+        for _ in range(ITEMS):
+            active = wait_for(focused_app, "keyboard focus reaches a portrait dock app", chrome)
+            previous = active.get_name()
+            visited.add(previous)
+            key(106)
+            wait_for(lambda: (node := focused_app()) and node.get_name() != previous, "Right changes dock focus", chrome)
+        assert len(visited) == ITEMS, visited
+        active = wait_for(focused_app, "keyboard focus remains in portrait dock overflow", chrome)
+        active_bounds = dimensions(active)
+        viewport = dock(PORTRAIT)["viewport"]
+        assert viewport[0] <= active_bounds[0] and active_bounds[0] + active_bounds[2] <= viewport[0] + viewport[2]
+        capture("05-portrait-overflow-focus", (PORTRAIT,))
+        key(1)
+        wait_for(lambda: not dock(PORTRAIT) and window(maximized["id"])["focused"],
+                 "Escape restores the portrait client", chrome)
+        settings_saved = json.loads(profile.read_text())
+        assert {(item["density"], item["dock_mode"]) for item in settings_saved["panels"].values()} == {
+            ("compact", "always"), ("large", "gesture")}
+        (out / "saved-profile.json").write_text(json.dumps(settings_saved, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    start_private_test()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    args = parser.parse_args()
+    evidence = args.artifacts.resolve()
+    evidence.mkdir(parents=True, exist_ok=True)
+    exercise(args.stage.resolve(), evidence)

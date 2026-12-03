@@ -45,6 +45,8 @@ BUILTINS = {
     "settings": ("Settings", "Налаштування", "preferences-system-symbolic", "org.dodaskot.MainlineShell.Settings"),
 }
 NATIVE_APP_IDS = {details[3].casefold(): key for key, details in BUILTINS.items()}
+DOCK_ITEM_WIDTHS = {"compact": 48, "regular": 56, "large": 72}
+DOCK_ITEM_HEIGHT = 46
 MOD_NAMES = {
     "clock": ("Clock", "Годинник"), "workspaces": ("Workspaces", "Робочі столи"),
     "wifi": ("Wi-Fi", "Wi-Fi"), "bluetooth": ("Bluetooth", "Bluetooth"),
@@ -630,7 +632,10 @@ class Output:
             self.refresh_rotation_displays()
 
     def set_profile(self, profile):
+        density = self.profile["density"]
         self.profile = panel_profile(profile)
+        if self.profile["density"] != density and (self.fixed_dock or self.popup_kind == "dock"):
+            self.resize_dock_items()
         self.resize()
         self.rebuild_top()
 
@@ -1366,12 +1371,13 @@ class Output:
             self.fixed_dock_key = self.fixed_dock_snapshot()
         else:
             self.popup_key = self.window_key()
+        width = DOCK_ITEM_WIDTHS[self.profile["density"]]
         for key in dict.fromkeys(pinned + list(groups)):
             group = groups.get(key, [])
             name, symbol, app = self.desktop.app_details(key, group[0] if group else None)
             item = mark(Gtk.Button(), "ml-button")
             item.dock_key = key
-            item.set_size_request(56, 46)
+            item.set_size_request(width, DOCK_ITEM_HEIGHT)
             item.set_tooltip_text(name)
             item.get_accessible().set_name(name)
             contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, halign=Gtk.Align.CENTER)
@@ -1399,6 +1405,17 @@ class Output:
             self.resize_bottom()
         if self.dock_reveal_key is not None:
             self.scroll_cues()
+
+    def resize_dock_items(self):
+        # Keep the existing buttons, focus and scroll adjustment. Only the
+        # horizontal density changes, leaving panel reservations stable.
+        width = DOCK_ITEM_WIDTHS[self.profile["density"]]
+        window = self.handle if self.fixed_dock else self.popup
+        focus = window.get_focus() if window.has_toplevel_focus() else None
+        for item in self.dock_flow.get_children():
+            item.set_size_request(width, DOCK_ITEM_HEIGHT)
+            if item is focus:
+                self.dock_reveal_key = item.dock_key
 
     def activate_window(self, window):
         self.dismiss()
