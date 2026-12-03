@@ -1532,18 +1532,36 @@ class Output:
         results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True)
         scrolled.add(results)
         self.popup_body.pack_start(scrolled, True, True, 0)
+        shell_actions = ("panel-editor", "bindings", "window-actions")
+
+        def focused_window(windows):
+            return next((window for window in windows if window.focused and window.output == self.name
+                         and window.workspace_active and not window.hidden), None)
 
         def launch(item):
             if item is not None:
                 if item.app_key in ("panel-editor", "bindings"):
                     self.open("editor" if item.app_key == "panel-editor" else "bindings")
+                elif item.app_key == "window-actions":
+                    try:
+                        _, _, windows, _ = self.desktop.direct.snapshot()
+                    except UI_ERRORS as error:
+                        print(f"mainline-shell: desktop window actions: {error}", file=sys.stderr)
+                        return
+                    window = focused_window(windows)
+                    if not window or window.id != item.window_id:
+                        search_apps(search, windows)
+                        return
+                    x, y, _, _ = window.rect
+                    self.open("window-menu", menu=(window, x + 8, y + 4))
                 else:
                     self.desktop.launch(self, item.app_key)
 
-        def search_apps(_widget):
+        def search_apps(_widget, windows=None):
             replace_contents(results)
             terms = search_text(search.get_text()).split()
-            extras = list(BUILTINS) + ["panel-editor", "bindings"]
+            window = focused_window(self.desktop.windows if windows is None else windows) if self.desktop.direct else None
+            extras = [*BUILTINS, *shell_actions]
             matches = []
             for key in extras + list(self.desktop.apps):
                 if key == "panel-editor":
@@ -1552,6 +1570,12 @@ class Output:
                 elif key == "bindings":
                     name, symbol, app = self.tr("Keyboard shortcuts", "Клавіатурні скорочення"), "preferences-desktop-keyboard-shortcuts-symbolic", None
                     aliases = "bindings sway i3 клавіші комбінації"
+                elif key == "window-actions":
+                    if not window:
+                        continue
+                    name = self.tr(f"Window actions for {window.title}", f"Дії з вікном «{window.title}»")
+                    symbol, app = "preferences-system-windows-symbolic", None
+                    aliases = "window actions window menu minimize maximize restore close дії з вікном згорнути розгорнути відновити закрити"
                 else:
                     name, symbol, app = self.desktop.app_details(key)
                     aliases = " ".join(BUILTINS[key][:2]) if key in BUILTINS else (app.get_description() or "")
@@ -1561,12 +1585,16 @@ class Output:
             for _, _, key, name, symbol, app in sorted(matches):
                 item = Gtk.ListBoxRow()
                 item.app_key = key
+                if key == "window-actions":
+                    item.window_id = window.id
+                    item.get_accessible().set_name(name)
+                    item.set_tooltip_text(name)
                 row = Gtk.Box(spacing=12, margin_start=6, margin_end=6, margin_top=5, margin_bottom=5)
                 row.pack_start(app_icon(app, symbol), False, False, 0)
                 row.pack_start(label(name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
                 item.add(row)
                 results.add(item)
-                if key not in ("panel-editor", "bindings"):
+                if key not in shell_actions:
                     self.context(item, lambda target=key: [(self.tr("Pin to dock", "Закріпити в доці"),
                                                            lambda: self.pin_entry(target, True))])
             results.show_all()

@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Find the focused window's accessible actions through native launcher search."""
+import argparse
+from contextlib import ExitStack, closing
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import tempfile
+import time
+
+from PIL import Image, ImageChops
+
+from private_bus import start_private_test
+from test_motion_wayland import process
+from test_native_bindings import build_input
+from test_sway_session import VirtualPointer, wait_for
+
+
+OUTPUTS = ("HEADLESS-2", "HEADLESS-1")
+TITLES = ("Audit Local Terminal", "Audit Other Terminal")
+
+
+def exercise(stage, out, ukrainian):
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    out.mkdir(parents=True, exist_ok=True)
+    if ukrainian:
+        invoking, adjacent = reversed(OUTPUTS)
+        query = "Дії з вікном"
+        result_name = f"Дії з вікном «{TITLES[0]}»"
+        minimize = f"Згорнути «{TITLES[0]}»"
+    else:
+        invoking, adjacent = OUTPUTS
+        query = "Window actions"
+        result_name = f"Window actions for {TITLES[0]}"
+        minimize = f"Minimize {TITLES[0]}"
+    lib = stage / "lib/mainline-shell"
+    root = Atspi.get_desktop(0)
+
+    def find(node, condition):
+        if node is None:
+            return None
+        try:
+            node.clear_cache()
+            if node.get_state_set().contains(Atspi.StateType.SHOWING) and condition(node):
+                return node
+            for i in range(node.get_child_count()):
+                if match := find(node.get_child_at_index(i), condition):
+                    return match
+        except GLib.Error:
+            pass
+        return None
+
+    def chrome_item(condition):
+        while GLib.MainContext.default().iteration(False):
+            pass
+        application = next((child for i in range(root.get_child_count())
+                            if (child := root.get_child_at_index(i))
+                            and "desktop_chrome" in child.get_name()), None)
+        return find(application, condition)
+
+    def named(name, focused=False):
+        return chrome_item(lambda node: node.get_name() == name and
+                           (not focused or node.get_state_set().contains(Atspi.StateType.FOCUSED)))
+
+    with tempfile.TemporaryDirectory(prefix="launcher-window-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
+        runtime = Path(private)
+        config = runtime / "config/mainline-shell"
+        config.mkdir(parents=True, mode=0o700)
+        (config / "settings.json").write_text(json.dumps({"language": int(ukrainian), "theme": "graphite", "animation": 5}))
+        env = dict(os.environ, XDG_RUNTIME_DIR=private, XDG_CONFIG_HOME=str(config.parent), GDK_BACKEND="wayland",
+                   MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
+                   MAINLINE_SHELL_SESSION="1", WLR_HEADLESS_OUTPUTS="2", GTK_USE_PORTAL="0", LC_ALL="C.UTF-8",
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+        env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
+        compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
+                                                 env, out / "compositor.log"))
+        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*")
+                                                       if path.is_socket()), None), "private Wayland", compositor)
+
+        def run(*request):
+            return subprocess.check_output(request, env=env, timeout=4)
+
+        def windows():
+            return json.loads(run(lib / "mainline-desktop-control", "state"))["windows"]
+
+        def window(title):
+            return next((row for row in windows() if row["title"] == title), None)
+
+        run("wlr-randr", "--output", OUTPUTS[0], "--custom-mode", "1280x720@60Hz", "--pos", "0,0",
+            "--output", OUTPUTS[1], "--custom-mode", "1280x720@60Hz", "--pos", "1280,0")
+        chrome = stack.enter_context(process([lib / "native-session-start"], env, out / "chrome.log"))
+        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+        keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
+                                                        stdout=subprocess.PIPE, text=True, bufsize=1))
+        stack.callback(keyboard.terminate)
+        assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
+        markers = [runtime / "input-local", runtime / "input-other"]
+        decoration = "client" if ukrainian else "server"
+        local_trace = out / "input-local.log"
+        for title, output, marker in zip(TITLES, (invoking, adjacent), markers):
+            preferred = decoration if title == TITLES[0] else "server"
+            foot = stack.enter_context(process([
+                "foot", "-a", "qa.launcher.actions", "-T", title, "-o", f"csd.preferred={preferred}", "sh", "-c",
+                'stty -icanon -echo min 1; exec cat > "$1"', "qa", marker],
+                dict(env, WAYLAND_DEBUG="client"), out / (marker.name + ".log")))
+            opened = wait_for(lambda: window(title), title, foot)
+            run(lib / "mainline-desktop-control", "window", str(opened["id"]), "move", output)
+            wait_for(marker.exists, title + " PTY", foot)
+        local, other = (window(title) for title in TITLES)
+        assert local["output"] == invoking and other["output"] == adjacent
+        run(lib / "mainline-desktop-control", "window", str(local["id"]), "focus")
+        pointer.send(f"move {1280 * OUTPUTS.index(adjacent) + 60} 240 2560 720")
+
+        def key(code, mods=0):
+            for command in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
+                keyboard.stdin.write(command + "\n")
+                keyboard.stdin.flush()
+                assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ok"
+
+        def capture(output, name):
+            png = out / (name + ".png")
+            run("grim", "-o", output, png)
+            with Image.open(png) as source:
+                return source.convert("RGB").crop((0, 40, 1280, 640))
+
+        time.sleep(.45)
+        mode = 1 if ukrainian else 2
+        assert any(line.rstrip().endswith(f".configure({mode})") and "zxdg_toplevel_decoration_v1#" in line
+                   for line in local_trace.read_text().splitlines())
+        adjacent_before = capture(adjacent, "adjacent-before")
+        key(57, 64)  # Super+Space
+        search = wait_for(lambda: chrome_item(lambda node: node.get_state_set().contains(Atspi.StateType.FOCUSED)
+                                              and node.get_editable_text_iface() is not None), "launcher search", chrome)
+        assert search.get_editable_text_iface().set_text_contents(query)
+        result = wait_for(lambda: named(result_name), "named focused-window search result", chrome).get_name()
+        assert not named(result_name.replace(TITLES[0], TITLES[1]))
+        capture(invoking, "search-result")
+        key(28)  # Enter activates the selected command.
+        wait_for(lambda: named(minimize, focused=True), "focused window actions", chrome)
+        capture(invoking, "window-actions")
+        adjacent_after = capture(adjacent, "adjacent-after")
+        assert ImageChops.difference(adjacent_before, adjacent_after).getbbox() is None
+        key(1)
+        wait_for(lambda: not named(minimize), "menu dismissed", chrome)
+        key(30)  # 'a' must reach the original focused terminal.
+        wait_for(lambda: markers[0].read_bytes() == b"a", "original Foot PTY receives input", compositor)
+        assert markers[1].read_bytes() == b""
+        final = window(TITLES[0])
+        assert final["id"] == local["id"] and final["focused"] and final["output"] == invoking
+        report = {"query": query, "result": result, "client_decoration": decoration,
+                  "invoking_output": invoking, "adjacent_output": adjacent, "window_id": final["id"],
+                  "focused_action": minimize, "original_terminal_input": "a", "adjacent_pixels_equal": True}
+        (out / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        print(json.dumps(report, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    start_private_test()
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                    "--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"],
+                   stdout=subprocess.DEVNULL, check=True, timeout=4)
+    Atspi.init()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    args = parser.parse_args()
+    for language, ukrainian in (("en", False), ("uk", True)):
+        exercise(args.stage.resolve(), args.artifacts.resolve() / language, ukrainian)
