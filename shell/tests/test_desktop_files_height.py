@@ -160,8 +160,9 @@ def exercise(stage, artifacts, selected):
             def background():
                 frame = grab(label + "-background", size)
                 # Wait until the isolated shell wallpaper and top panel have both painted.
-                if (frame.getpixel((width // 3, 100)) == WALLPAPER and
-                        frame.getpixel((width // 3, height - BOTTOM - 1)) == WALLPAPER and
+                if (all(frame.getpixel((x, y)) == WALLPAPER
+                        for x in (width // 8, width // 2, width * 7 // 8)
+                        for y in (TOP + 6, height // 2, height - BOTTOM - 6)) and
                         frame.getpixel((width // 3, 10)) != WALLPAPER):
                     return frame
 
@@ -194,10 +195,18 @@ def exercise(stage, artifacts, selected):
                           [name for name, _, _ in boxes()][:18], flush=True)
                     raise
                 original_rows = rows()
+                original_caption = box("Maximize").y
                 original_bounds = painted_rows(reference, grab(label + "-windowed", size))
                 click("Maximize")
-                maximized = wait_for(lambda: (entry := window()) and entry["maximized"] and entry["rect"],
-                                     f"{label} maximized", files)
+
+                def committed_work_area():
+                    entry = window()
+                    if entry and entry["maximized"]:
+                        rect = entry["rect"]
+                        if (rect["width"], rect["height"]) == (width, height - TOP - BOTTOM):
+                            return rect
+
+                maximized = wait_for(committed_work_area, f"{label} committed maximized geometry", files)
                 wait_for(lambda: box("Restore size") and len(rows()) >= len(original_rows),
                          f"{label} maximized content", files)
                 bounds = painted_rows(reference, grab(label + "-maximized", size))
@@ -251,8 +260,11 @@ def exercise(stage, artifacts, selected):
                 record["restored_rect"] = restored
                 record["last_focus_after_scrolling"] = last + 3
                 restored_bounds = painted_rows(reference, grab(label + "-restored", size))
-                assert all(abs((b - restored["y"]) - (a - original["y"])) <= 12
-                           for a, b in zip(original_bounds, restored_bounds)), (original_bounds, restored_bounds)
+                assert abs(box("Maximize").y - original_caption) <= 3
+                # The scrolled list can show a different partial row at the bottom.
+                assert restored["y"] <= restored_bounds[0] <= restored["y"] + 44, restored_bounds
+                assert restored["y"] + restored["height"] - 90 <= restored_bounds[1] <= (
+                    restored["y"] + restored["height"]), restored_bounds
                 record["restored_painted_y"] = restored_bounds
             (artifacts / "observations.json").write_text(json.dumps(observations, indent=2))
 
