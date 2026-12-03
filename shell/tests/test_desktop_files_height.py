@@ -234,6 +234,14 @@ def exercise(stage, artifacts, selected):
                     wait_for(lambda: focused_row() == index, f"{label} keyboard focuses file {index}", files)
                 assert rows()[0][0] > max_rows[0][0] and box(f"file-{last:02}.txt").y < point
                 grab(label + "-scrolled", size)
+                first = rows()[0][0]
+                x = maximized["x"] + maximized["width"] // 2
+                y = maximized["y"] + maximized["height"] - 50
+                pointer.send(f"move {x} {y} {width} {height}")
+                pointer.send("scroll 50")
+                wait_for(lambda: (visible := rows()) and visible[0][0] > first,
+                         f"{label} wheel over lower list", files)
+                record["first_row_after_wheel"] = rows()[0][0]
                 click("Restore size")
                 restored = wait_for(lambda: (entry := window()) and not entry["maximized"] and
                                     entry["rect"]["width"] == original["width"] and entry["rect"],

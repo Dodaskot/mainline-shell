@@ -47,9 +47,13 @@ int main(void) {
         clock_gettime(CLOCK_MONOTONIC, &time);
         uint32_t ms = (uint32_t)(time.tv_sec * 1000ULL + time.tv_nsec / 1000000);
         unsigned x, y, width, height;
+        int scroll;
         if (sscanf(line, "move %u %u %u %u", &x, &y, &width, &height) == 4 &&
             x < width && y < height) {
             zwlr_virtual_pointer_v1_motion_absolute(pointer, ms, x, y, width, height);
+        } else if (sscanf(line, "scroll %d", &scroll) == 1) {
+            zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
+            zwlr_virtual_pointer_v1_axis(pointer, ms, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(scroll));
         } else if (strcmp(line, "press\n") == 0 || strcmp(line, "release\n") == 0 ||
                    strcmp(line, "right-press\n") == 0 || strcmp(line, "right-release\n") == 0) {
             bool right = strncmp(line, "right-", 6) == 0;

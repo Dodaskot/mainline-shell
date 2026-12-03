@@ -122,6 +122,7 @@ jobs:
             ${{ runner.temp }}/native-arch/quick-details/
             ${{ runner.temp }}/native-arch/xwayland/
             ${{ runner.temp }}/native-arch/files/
+            ${{ runner.temp }}/native-arch/files-height/
             ${{ runner.temp }}/native-arch/files-mkdir/
             ${{ runner.temp }}/native-arch/files-shortcuts/
             ${{ runner.temp }}/native-arch/session-portals/
