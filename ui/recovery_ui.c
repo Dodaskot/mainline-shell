@@ -2661,8 +2661,15 @@ static uint32_t fx_glow;
 static FxPane fx_pane;static bool fx_pane_set;
 /* Raised tiles close this layer after their printed artwork and before their labels. */
 static bool glass_inlay;
+#ifdef MAINLINE_SHELL
+enum{GLASS_PROFILE_GRAPHITE=MATERIAL_AMOLED+1};
+#endif
 static int glass_theme_profile(void){
     if(ui_effects==FX_OFF||fx_aero()||(ui_effects==FX_BALANCED&&glass_light.style!=GLASS_REAL))return 0;
+#ifdef MAINLINE_SHELL
+    /* Graphite's built-in profile uses the neutral dark material without changing the theme-file format. */
+    if(desktop_mode&&ui_theme==&themes[0])return GLASS_PROFILE_GRAPHITE;
+#endif
     return ui_theme->material;
 }
 static bool desktop_raised_glass(void){
@@ -3516,6 +3523,9 @@ static void gg_pane(App*a,Rect r,int radius,bool nested,uint32_t tone,unsigned i
     uint32_t lit=glow?glow:(tone_alpha?tint:0xffffffu);
     p->glow[0]=(float)(lit>>16&255u)/255.f;p->glow[1]=(float)(lit>>8&255u)/255.f;p->glow[2]=(float)(lit&255u)/255.f;
     p->glow[3]=nested&&r.h>=70?fminf((float)h*.13f,24.f):0.f;
+#ifdef MAINLINE_SHELL
+    if(gg_readable()&&glass_theme_profile()==GLASS_PROFILE_GRAPHITE)p->rim=1.65f;
+#endif
     if(gg_matte_page()){
         /* The matte base is usable immediately by transitions and overlays.
            The GPU only adds lighting to pixels left exposed by later draws. */

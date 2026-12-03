@@ -394,7 +394,7 @@ typedef struct{int card_x,card2_x,card_w,tile_x,tile_step,tile_w,list_x,list_w;
 /* The concepts use larger card captions and tool labels than their status and
    navigation text. These are canonical public-font styles, limited to glass. */
 enum{HOME_FONT_INSTALL,HOME_FONT_PAIR,HOME_FONT_TOOL,HOME_FONT_MODEL};
-static int home_glass_theme(void){return glass_theme_profile();}
+static int home_glass_theme(void){return glass_theme_profile()?ui_theme->material:0;}
 static TextFonts home_text_fonts(int role){
     TextFonts f={-1,-1,0,0,0,0};int t=home_glass_theme();if(!t)return f;
     if(role==HOME_FONT_MODEL){f.small=t==1?GLASS_FONT_SMALL_32:(t==2?GLASS_FONT_SMALL_31_MEDIUM:GLASS_FONT_SMALL_32_STRONG);f.small_dy=t==2?-2:0;return f;}

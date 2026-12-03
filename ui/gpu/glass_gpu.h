@@ -523,7 +523,7 @@ static const char*GG_READABLE_FS=
     "vec2 normal=sign(p)*(length(arc)>.001?normalize(arc):(q.x>q.y?vec2(1.,0.):vec2(0.,1.)));\n"
     "float sun=dot(normal,light.xy),face=1.-smoothstep(-.6,.6,d);\n"
     "float edge=exp2(-abs(d+1.)*.95),shoulder=exp2(-abs(d+3.)/max(2.,shape.y*.15));\n"
-    "float spec=light.z*(.06+.20*max(sun,0.))*shoulder+.32*edge;\n"
+    "float spec=(light.z*(.06+.20*max(sun,0.))*shoulder+.32*edge)*max(1.,material.z);\n"
     "float shade=(1.-face)*(1.-smoothstep(0.,16.,d))*min(lamp.a*.015,.24)*(.8-.4*sun);\n"
     "float film=face*(.09+.13*material.x);vec3 color=mix(pigment.rgb,vec3(1.),clamp(spec,0.,.75));\n"
     "float a=mask*face*clamp(film+spec,0.,.85);shade*=mask;\n"

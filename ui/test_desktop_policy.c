@@ -555,9 +555,40 @@ static void desktop_optical_ink_test(App *a){
     assert(theme_select(a,saved_theme));
 }
 
+static void desktop_graphite_glass_test(App *a){
+    const char *saved_theme=ui_theme->code;
+    unsigned int saved_effects=ui_effects;
+    assert(theme_select(a,"graphite"));
+    const Theme *graphite=ui_theme;
+    assert(graphite->material==MATERIAL_GENERIC&&graphite->accent==0xff9a4bu);
+    ui_effects=FX_BALANCED;
+    assert(gg_readable()&&!home_glass_theme());
+
+    desktop_mode=false;
+    assert(!gg_modern());
+    desktop_mode=true;
+    assert(editor_begin(a));
+    assert(theme_file_material(&a->editor)==MATERIAL_GENERIC);
+
+    ThemeFile imported={.header=a->editor};
+    theme_file_fill(&imported);
+    ui_theme=&imported.theme;
+    assert(!gg_modern());
+    imported.header.flags|=THEME_FLAG_AERO;
+    theme_file_fill(&imported);
+    assert(fx_aero()&&!gg_modern());
+
+    ui_theme=graphite;
+    ui_effects=FX_OFF;
+    assert(!gg_modern());
+    ui_effects=saved_effects;
+    assert(theme_select(a,saved_theme));
+}
+
 static void desktop_glass_test(App *a,const char *helper){
     desktop_optical_ink_test(a);
-    const char *profiles[]={"daylight","aurora","amoled"};
+    desktop_graphite_glass_test(a);
+    const char *profiles[]={"daylight","aurora","graphite","amoled"};
     const int home[]={D_PIN,D_PIN+1,D_PIN+2,D_PIN+3,D_HOME_FIND};
     desktop_state.total=1;desktop_state.matched=1;
     DesktopAppBatch *batch=desktop_batch(0);batch->loaded=true;batch->number=0;batch->count=1;
