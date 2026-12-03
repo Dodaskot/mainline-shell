@@ -35,7 +35,9 @@ cp "$build/ui/mainline-shell" "$build/ui/mainline-shell-keyboard" "$build/ui/mai
     "$build/ui/mainline-shell-player" "$build/ui/mainline-shell-glass-gpu" \
     "$build/ui/mainline-lock-keyboard.so" "$build/ui/mainline-lock-keyboard-4.so" \
     "$build/compositor/mainline-compositor" "$protocols/stable/xdg-shell/xdg-shell.xml" \
-    "$protocols/stable/presentation-time/presentation-time.xml" "$artifacts/"
+    "$protocols/stable/presentation-time/presentation-time.xml" \
+    "$protocols/staging/fractional-scale/fractional-scale-v1.xml" \
+    "$protocols/stable/viewporter/viewporter.xml" "$artifacts/"
 python3 "$here/build-receipt.py" record "$build" "$artifacts" >&2
 python3 "$here/build-receipt.py" verify "$root" "$artifacts" >&2
 printf '%s\n' "$artifacts"

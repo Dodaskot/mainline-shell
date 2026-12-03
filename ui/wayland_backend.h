@@ -14,6 +14,8 @@
 #include "wayland_layout.h"
 #include "desktop_window_light.h"
 #include "desktop_window_resize.h"
+#include "fractional-scale-client-protocol.h"
+#include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "wlr-layer-shell-client-protocol.h"
 #include "wlr-foreign-toplevel-client-protocol.h"
@@ -87,6 +89,11 @@ typedef struct {
     struct wl_surface *surface;
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *xdg_toplevel;
+    struct wp_fractional_scale_manager_v1 *fractional_manager;
+    struct wp_fractional_scale_v1 *fractional_scale;
+    struct wp_viewporter *viewporter;
+    struct wp_viewport *viewport;
+    uint32_t preferred_scale;
     bool media_fullscreen;
     struct zwlr_layer_surface_v1 *layer_surface;
     struct wl_callback *frame;
@@ -490,8 +497,8 @@ static const struct zwlr_foreign_toplevel_manager_v1_listener shell_wl_toplevel_
     .toplevel=shell_wl_toplevel,.finished=shell_wl_toplevel_finished
 };
 
-/* Surface sizes/input are logical; the SHM buffers follow the output's
- * integer scale, preserving the existing native canvas on HiDPI phones. */
+/* Keep integer scale for cursor themes, mobile surfaces and compositors
+ * without both fractional-scale and viewporter support. */
 static void shell_wl_scale_update(void){
     ShellWayland*w=&shell_wl;int scale=1;
     if(w->compositor_version>=3)for(int n=0;n<MS_WL_OUTPUTS;n++){
@@ -506,6 +513,48 @@ static void shell_wl_scale_update(void){
         if(w->app)w->app->dirty=true;
         shell_wl_update_cursor(w,true);
     }
+}
+enum { SHELL_SCALE_DENOMINATOR=120 };
+
+static uint64_t shell_wl_scaled_extent(int size,uint32_t scale){
+    return ((uint64_t)size*scale+SHELL_SCALE_DENOMINATOR/2)/SHELL_SCALE_DENOMINATOR;
+}
+
+static uint32_t shell_wl_raster_size(const ShellWayland *w,int *width,int *height){
+    if(w->viewport&&w->preferred_scale){
+        uint64_t fw=shell_wl_scaled_extent(w->width,w->preferred_scale);
+        uint64_t fh=shell_wl_scaled_extent(w->height,w->preferred_scale);
+        if(fw>0&&fh>0&&fw<=8192&&fh<=8192&&fw*fh<=16u*1024u*1024u){
+            *width=(int)fw;*height=(int)fh;
+            return w->preferred_scale;
+        }
+    }
+    *width=w->width*w->scale;*height=w->height*w->scale;
+    return (uint32_t)w->scale*SHELL_SCALE_DENOMINATOR;
+}
+
+static void shell_wl_preferred_scale(void *data,struct wp_fractional_scale_v1 *fractional,uint32_t scale){
+    (void)fractional;
+    ShellWayland *w=data;
+    if(scale&&w->preferred_scale!=scale){
+        w->preferred_scale=scale;
+        w->app->dirty=true;
+    }
+}
+static const struct wp_fractional_scale_v1_listener shell_wl_scale_listener={
+    .preferred_scale=shell_wl_preferred_scale
+};
+
+static void shell_wl_enable_fractional(ShellWayland *w){
+    if(!w->fractional_manager||!w->viewporter)return;
+    w->viewport=wp_viewporter_get_viewport(w->viewporter,w->surface);
+    if(!w->viewport)return;
+    w->fractional_scale=wp_fractional_scale_manager_v1_get_fractional_scale(w->fractional_manager,w->surface);
+    if(!w->fractional_scale){
+        wp_viewport_destroy(w->viewport);w->viewport=NULL;
+        return;
+    }
+    wp_fractional_scale_v1_add_listener(w->fractional_scale,&shell_wl_scale_listener,w);
 }
 static void shell_wl_output_geometry(void*data,struct wl_output*output,int32_t x,int32_t y,int32_t pw,int32_t ph,int32_t subpixel,const char*make,const char*model,int32_t transform){
     (void)output;(void)x;(void)y;(void)pw;(void)ph;(void)subpixel;(void)make;(void)model;
@@ -553,9 +602,8 @@ static void shell_wl_buffer_free(ShellWlBuffer*b){
     if(b->pixels)munmap(b->pixels,b->bytes);
     memset(b,0,sizeof(*b));
 }
-static ShellWlBuffer*shell_wl_buffer(void){
+static ShellWlBuffer*shell_wl_buffer(int width,int height){
     ShellWayland*w=&shell_wl;errno=ENOMEM;
-    int width=w->width*w->scale,height=w->height*w->scale;
     for(int n=0;n<MS_WL_BUFFERS;n++){
         ShellWlBuffer*b=&w->buffers[n];if(b->busy)continue;
         if(b->buffer&&(b->width!=width||b->height!=height))shell_wl_buffer_free(b);
@@ -1231,6 +1279,11 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
         }
     }
     else if(!strcmp(interface,xdg_wm_base_interface.name)&&!w->wm){w->wm_name=name;w->wm=wl_registry_bind(r,name,&xdg_wm_base_interface,MIN(version,4));xdg_wm_base_add_listener(w->wm,&shell_wl_wm_listener,w);}
+    else if(desktop_own_glass_frame&&!w->fractional_manager&&!strcmp(interface,wp_fractional_scale_manager_v1_interface.name)){
+        w->fractional_manager=wl_registry_bind(r,name,&wp_fractional_scale_manager_v1_interface,1);
+    }else if(desktop_own_glass_frame&&!w->viewporter&&!strcmp(interface,wp_viewporter_interface.name)){
+        w->viewporter=wl_registry_bind(r,name,&wp_viewporter_interface,1);
+    }
     else if(!strcmp(interface,wl_seat_interface.name)&&!w->seat){
         /* Version 4 avoids pointer frame events; keyboard repeat_info starts at v4. */
         w->seat_name=name;w->seat=wl_registry_bind(r,name,&wl_seat_interface,version<4?version:4);wl_seat_add_listener(w->seat,&shell_wl_seat_listener,w);
@@ -1438,6 +1491,7 @@ static bool shell_wl_open(App*a,bool layer){
         if(!w->wm)return false;
         w->surface=wl_compositor_create_surface(w->compositor);if(!w->surface)return false;
         wl_surface_add_listener(w->surface,&shell_wl_surface_listener,w);
+        shell_wl_enable_fractional(w);
         w->xdg_surface=xdg_wm_base_get_xdg_surface(w->wm,w->surface);xdg_surface_add_listener(w->xdg_surface,&shell_wl_xdg_listener,w);
         w->xdg_toplevel=xdg_surface_get_toplevel(w->xdg_surface);xdg_toplevel_add_listener(w->xdg_toplevel,&shell_wl_xdg_toplevel_listener,w);
         xdg_toplevel_set_title(w->xdg_toplevel,tr(desktop_windows[page].title));
@@ -1580,11 +1634,11 @@ static uint32_t shell_wl_premultiply(uint32_t color,unsigned alpha){
     return alpha<<24|red<<16|green<<8|blue;
 }
 
-static void shell_wl_desktop_frame(ShellWlBuffer *buffer,int scale,bool square,bool glass_body){
+static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body){
     int width=buffer->width,height=buffer->height;
     uint32_t *pixels=buffer->pixels;
     bool daylight=ui_theme->material==MATERIAL_DAYLIGHT&&ui_effects!=FX_OFF&&!fx_aero();
-    int radius=square?0:MIN(aero_corner(DESKTOP_FRAME_RADIUS_LP)*scale,MIN(width,height)/2);
+    int radius=square?0:MIN((int)shell_wl_scaled_extent(aero_corner(DESKTOP_FRAME_RADIUS_LP),scale),MIN(width,height)/2);
     unsigned body_alpha=radius&&daylight&&glass_body?226u:255u;
     if(body_alpha<255){
         uint32_t upper=canvas_mix(BG,ui_theme->tile_fill[3],.43f);
@@ -1599,18 +1653,18 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,int scale,bool square,b
         Bounds bounds={0,0,width,height};
         Rect outer={0,0,width,height};
         if(daylight){
-            int inset=scale;
+            int inset=MAX(1,(int)shell_wl_scaled_extent(1,scale));
             Rect bevel={inset,inset,width-2*inset,height-2*inset};
             glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
-                              (DESKTOP_FRAME_RIM_LP-1)*scale,ui_theme->shadow,77,105);
+                              (int)shell_wl_scaled_extent(DESKTOP_FRAME_RIM_LP-1,scale),ui_theme->shadow,77,105);
             glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
-                              3*scale,ui_theme->tile_fill[4],82,154);
-            int sheen=2*scale;
+                              (int)shell_wl_scaled_extent(3,scale),ui_theme->tile_fill[4],82,154);
+            int sheen=(int)shell_wl_scaled_extent(2,scale);
             Rect inner={sheen,sheen,width-2*sheen,height-2*sheen};
             glass_edge_pixels(pixels,width,bounds,inner,(float)(radius-sheen),
-                              scale,0xffffffu,134,196);
+                              inset,0xffffffu,134,196);
         }
-        glass_root_rim(pixels,width,bounds,outer,(float)radius,2*scale);
+        glass_root_rim(pixels,width,bounds,outer,(float)radius,(int)shell_wl_scaled_extent(2,scale));
     }
 
     /* The canvas's top byte represents optical coverage. XDG needs premultiplied surface alpha. */
@@ -1638,11 +1692,12 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,int scale,bool square,b
 
 /* Keep the decoded picture opaque inside its own viewport. The window and
  * the inlaid controls still use the common rounded ARGB frame. */
-static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layout,int scale){
+static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid){
     Rect box;
     if(desktop_media_pixels.w<=0||desktop_media_pixels.h<=0||!layout_control(layout,desktop_media_pixels,&box))return;
-    int x0=CLAMP(box.x*scale,0,buffer->width),x1=CLAMP((box.x+box.w)*scale,0,buffer->width);
-    int y0=CLAMP(box.y*scale,0,buffer->height),y1=CLAMP((box.y+box.h)*scale,0,buffer->height);
+    box=layout_raster_box(grid,box);
+    int x0=CLAMP(box.x,0,buffer->width),x1=CLAMP(box.x+box.w,0,buffer->width);
+    int y0=CLAMP(box.y,0,buffer->height),y1=CLAMP(box.y+box.h,0,buffer->height);
     for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++){
         uint32_t *target=&buffer->pixels[(size_t)y*buffer->width+x];
         uint32_t color=*target;
@@ -1658,7 +1713,9 @@ static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layou
 static bool shell_wl_present(App*a,bool light_only){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
-    ShellWlBuffer*b=shell_wl_buffer();if(!b){a->dirty=true;return errno==EAGAIN;}
+    ShellRasterGrid grid={.surface_width=w->width,.surface_height=w->height};
+    uint32_t raster_scale=shell_wl_raster_size(w,&grid.width,&grid.height);
+    ShellWlBuffer*b=shell_wl_buffer(grid.width,grid.height);if(!b){a->dirty=true;return errno==EAGAIN;}
     uint64_t start_ns=shell_profile.enabled?profile_now(CLOCK_MONOTONIC):0,read_ns=start_ns,copy_ns=start_ns;
     const uint32_t*pixels=a->pixels;size_t stride=NW;
     w->layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
@@ -1678,18 +1735,20 @@ static bool shell_wl_present(App*a,bool light_only){
     if(w->layout.count){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||mobile_home_fixed(a);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
-        layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,b->width,b->height,w->scale);
+        layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
-            layout_file_foreground(a,&w->layout,b->pixels,b->width,b->height,w->scale);
+            layout_file_foreground(a,&w->layout,b->pixels,&grid);
+    }else{
+        Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});
+        if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,box.x,box.y,box.w,box.h))return false;
     }
-    else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;
     if(desktop_own_glass_frame){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
         glass_body=glass_body||desktop_browser_start_scrolls(a);
-        shell_wl_desktop_frame(b,w->scale,w->square_frame,glass_body);
-        if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,w->scale);
+        shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body);
+        if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,&grid);
     }
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
@@ -1702,7 +1761,8 @@ static bool shell_wl_present(App*a,bool light_only){
     }
     w->frame=wl_surface_frame(w->surface);wl_callback_add_listener(w->frame,&shell_wl_frame_listener,w);
     w->frame_requested=milliseconds();
-    if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->surface,w->scale);
+    if(w->viewport)wp_viewport_set_destination(w->viewport,w->width,w->height);
+    if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->surface,w->viewport?1:w->scale);
     wl_surface_attach(w->surface,b->buffer,0,0);
     if(w->compositor_version>=4)wl_surface_damage_buffer(w->surface,0,0,b->width,b->height);
     else wl_surface_damage(w->surface,0,0,w->width,w->height);
@@ -1747,6 +1807,10 @@ static void shell_wl_close(void){
     if(w->layer_surface)zwlr_layer_surface_v1_destroy(w->layer_surface);
     if(w->xdg_toplevel)xdg_toplevel_destroy(w->xdg_toplevel);
     if(w->xdg_surface)xdg_surface_destroy(w->xdg_surface);
+    if(w->fractional_scale)wp_fractional_scale_v1_destroy(w->fractional_scale);
+    if(w->viewport)wp_viewport_destroy(w->viewport);
+    if(w->fractional_manager)wp_fractional_scale_manager_v1_destroy(w->fractional_manager);
+    if(w->viewporter)wp_viewporter_destroy(w->viewporter);
     if(w->cursor_surface)wl_surface_destroy(w->cursor_surface);
     if(w->cursor_theme)wl_cursor_theme_destroy(w->cursor_theme);
     if(w->surface)wl_surface_destroy(w->surface);

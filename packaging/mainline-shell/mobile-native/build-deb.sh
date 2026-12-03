@@ -22,7 +22,7 @@ for asset in font_w7.h app_icons_data.h; do
 done
 "$here/fetch-sources.sh" "$inputs" >&2
 package=mainline-shell-mobile-native
-version="$(cat "$here/../VERSION")-26"
+version="$(cat "$here/../VERSION")-27"
 stage=$(mktemp -d)
 work=$(mktemp -d)
 trap 'rm -rf -- "$stage" "$work"' EXIT
@@ -102,7 +102,8 @@ install -m644 "$here/sources.sha256" "$licenses/"
 sed '/^System libraries, Mesa and Sway /,$d' "$here/../THIRD_PARTY.md" > "$licenses/THIRD_PARTY.md"
 sed -n '/^This software is available under 2 licenses/,$p' "$root/ui/stb_image.h" > "$licenses/LICENSE.stb_image"
 install -m644 "$root/ui/wayland-protocols/"*.xml "$artifacts/xdg-shell.xml" \
-    "$artifacts/presentation-time.xml" "$licenses/wayland-protocols/"
+    "$artifacts/presentation-time.xml" "$artifacts/fractional-scale-v1.xml" \
+    "$artifacts/viewporter.xml" "$licenses/wayland-protocols/"
 tar -xOf "$inputs/libdrm_2.4.134-3.debian.tar.xz" debian/copyright > "$licenses/libdrm.copyright"
 tar --wildcards -xOf "$inputs/pixman_0.46.4.orig.tar.gz" '*/COPYING' > "$licenses/pixman.copyright"
 tar -xOf "$inputs/wlroots_0.20.2.orig.tar.bz2" wlroots-0.20.2/LICENSE > "$licenses/wlroots.copyright"

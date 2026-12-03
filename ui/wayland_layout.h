@@ -6,6 +6,22 @@
 #define MAINLINE_WAYLAND_LAYOUT_H
 typedef struct { Rect source, destination; int paint_before, paint_after; } ShellGroup;
 typedef struct { ShellGroup groups[20]; unsigned count; bool topmost_first; } ShellLayout;
+typedef struct { int surface_width, surface_height, width, height; } ShellRasterGrid;
+
+static int layout_raster_coordinate(int coordinate,int surface_extent,int buffer_extent){
+    int64_t numerator=(int64_t)coordinate*buffer_extent;
+    return (int)((numerator+(numerator<0?-surface_extent/2:surface_extent/2))/surface_extent);
+}
+
+/* Quantize both sides of each group against the same buffer grid. Adjacent
+ * groups share a boundary even when their logical widths scale to half pixels. */
+static Rect layout_raster_box(const ShellRasterGrid *grid,Rect box){
+    int x0=layout_raster_coordinate(box.x,grid->surface_width,grid->width);
+    int y0=layout_raster_coordinate(box.y,grid->surface_height,grid->height);
+    int x1=layout_raster_coordinate(box.x+box.w,grid->surface_width,grid->width);
+    int y1=layout_raster_coordinate(box.y+box.h,grid->surface_height,grid->height);
+    return (Rect){x0,y0,x1-x0,y1-y0};
+}
 
 static void layout_box(ShellLayout *layout,Rect source,int x,int top,
                        double scale,int ox,int oy){
@@ -440,13 +456,13 @@ static void layout_file_text(cairo_t *cr,PangoLayout *layout,Rect box,const char
 }
 
 static void layout_file_foreground(const App *a,const ShellLayout *layout,uint32_t *pixels,
-                                   int width,int height,int scale){
+                                   const ShellRasterGrid *grid){
     Rect view=browser_viewport(a),names;
     const Rect field=desktop_file_search_box(a);
     cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
-                                                               width,height,width*4);
+                                                               grid->width,grid->height,grid->width*4);
     cairo_t *cr=cairo_create(surface);
-    cairo_scale(cr,scale,scale);
+    cairo_scale(cr,(double)grid->width/grid->surface_width,(double)grid->height/grid->surface_height);
     PangoLayout *text=pango_cairo_create_layout(cr);
     pango_layout_set_single_paragraph_mode(text,TRUE);
     pango_layout_set_ellipsize(text,PANGO_ELLIPSIZE_END);
@@ -524,7 +540,8 @@ static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wal
 }
 
 static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t *source,const uint32_t *source_wall,
-                           size_t stride,uint32_t *frame,int width,int height,int scale){
+                           size_t stride,uint32_t *frame,const ShellRasterGrid *grid){
+    const int width=grid->width,height=grid->height;
     const uint32_t *wall=theme_frame_backdrop(a);
     bool cinema=desktop_media_fixed(a)&&a->screen==PLAYER&&a->mu.full;
     if(!source_wall)source_wall=wall;
@@ -536,19 +553,20 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
         for(int x=0;x<width;x++)target[x]=cinema?0x000000u:line?line[xmap[x]]:BG;
     }
     for(unsigned i=0;i<layout->count;i++){
-        ShellGroup g=layout->groups[i];Rect d=g.destination,s=g.source;
-        d.x*=scale;d.y*=scale;d.w*=scale;d.h*=scale;
+        ShellGroup g=layout->groups[i];Rect d=layout_raster_box(grid,g.destination),s=g.source;
         if(d.w<=0||d.h<=0)continue;
+        int left=MAX(0,d.x),right=MIN(width,d.x+d.w);
+        if(left>=right)continue;
         int sh=nx(s.h),sy0=nx(s.y);
         int first=-MIN(d.y,(int)((int64_t)nx(g.paint_before)*d.h/sh));
         int limit=MIN(height-d.y,d.h+(int)(((int64_t)nx(g.paint_after)*d.h+sh-1)/sh));
-        for(int x=0;x<d.w;x++)xmap[x]=nx(s.x)+(int)((int64_t)x*nx(s.w)/d.w);
+        for(int x=left;x<right;x++)xmap[x]=nx(s.x)+(int)((int64_t)(x-d.x)*nx(s.w)/d.w);
         for(int y=first;y<limit;y++){
             int sy=sy0+layout_floor_ratio((int64_t)y*sh,d.h);
             const uint32_t *row=source+(size_t)sy*stride;
             const uint32_t *background=source_wall?source_wall+(size_t)sy*NW:NULL;
-            uint32_t *target=frame+(size_t)(d.y+y)*width+d.x;
-            for(int x=0;x<d.w;x++){
+            uint32_t *target=frame+(size_t)(d.y+y)*width;
+            for(int x=left;x<right;x++){
                 int sx=xmap[x];uint32_t color=row[sx];
                 if(((color^(background?background[sx]:BG))&0xffffffu)!=0)target[x]=color;
             }

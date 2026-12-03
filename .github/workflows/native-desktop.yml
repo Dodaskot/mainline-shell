@@ -141,6 +141,8 @@ jobs:
             --stage "$stage" --artifacts "$out/window-overview"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_pointer_resize.py" \
             --stage "$stage" --artifacts "$out/pointer-resize"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_fractional_scale.py" \
+            --stage "$stage" --artifacts "$out/fractional-scale"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_deferred_restore.py" \
             --stage "$stage" --artifacts "$out/deferred-restore"
           /usr/bin/python -B shell/tests/test_desktop_launcher_window_actions.py \
