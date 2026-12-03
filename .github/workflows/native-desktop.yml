@@ -158,6 +158,8 @@ jobs:
             --stage "$stage" --artifacts "$out/settings-glass"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_terminal_frame.py" \
             --stage "$stage" --artifacts "$out/terminal-frame"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_glass_backdrop.py" \
+            "$stage" "$out/glass-backdrop-pixman" normal 1 pixman
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
             --stage "$stage" --artifacts "$out/files-german"
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"

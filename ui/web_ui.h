@@ -38,6 +38,8 @@ static bool web_float_visible(const App*a);
 #ifdef MAINLINE_SHELL
 #include "desktop_downloads.h"
 static void web_tab_new(App*a);
+static bool desktop_browser_fixed(const App *a);
+static bool desktop_browser_legacy_capture;
 #endif
 static void web_close(App *a){
     if(a->web_fd>=0){close(a->web_fd);a->web_fd=-1;}
@@ -354,7 +356,17 @@ static bool web_ring_due(const App *a){
 }
 
 static int web_frame_rows(const App *a){
+#ifdef MAINLINE_SHELL
+    if(desktop_browser_fixed(a))return WEB_H;
+#endif
     return a->web_mode?nx(WEB_KEYBOARD_TOP)-nx(WEB_TOP):(a->nav_mode==NAV_BUTTONS?nx(WEB_BUTTONS_BOTTOM)-nx(WEB_TOP):WEB_H);
+}
+static int web_page_bottom(const App *a){
+    if(a->web_fullscreen)return CH;
+#ifdef MAINLINE_SHELL
+    if(desktop_browser_fixed(a))return WEB_PAGE_BOTTOM;
+#endif
+    return a->web_mode?WEB_KEYBOARD_TOP:(a->nav_mode==NAV_BUTTONS?WEB_BUTTONS_BOTTOM:WEB_PAGE_BOTTOM);
 }
 static const uint32_t *web_current_frame(const App *a){
     return a->web_frame_slot<0?a->web_frame:a->web_map+(size_t)a->web_frame_slot*WEB_SLOT_PIXELS;
@@ -429,7 +441,14 @@ static void render(App*a);
 /* The screen as it is under the menu (the page does not move behind it), and a blurred copy of it that
  * only the menu's own panel shows, as frosted glass (2026-11-20, the owner: blur the window, not the page). */
 static void web_menu_open(App*a){
-    web_sync_pixels(a);a->web_menu=false;render(a);
+    web_sync_pixels(a);a->web_menu=false;
+#ifdef MAINLINE_SHELL
+    desktop_browser_legacy_capture=true;
+#endif
+    render(a);
+#ifdef MAINLINE_SHELL
+    desktop_browser_legacy_capture=false;
+#endif
     if(!a->menu_backdrop)a->menu_backdrop=malloc((size_t)NW*NH*sizeof(uint32_t));
     if(!a->web_menu_plain)a->web_menu_plain=malloc((size_t)NW*NH*sizeof(uint32_t));
     if(a->menu_backdrop&&a->web_menu_plain){
@@ -1064,13 +1083,20 @@ static void render_web_starting(App*a){
     if(a->web_note[0]&&strcmp(a->web_note,"Starting browser")&&strcmp(a->web_note,"Ready"))centered(a,(Rect){0,cy+radius+110,CW,40},0,MUTED,a->web_note);
 }
 
+#ifdef MAINLINE_SHELL
+#include "desktop_browser.h"
+#endif
+
 static void render_web(App *a){
     if(a->web_fullscreen&&a->web_visible){
         rectangle(a,(Rect){0,0,CW,CH},0xff000000u);web_render_frame(a);a->web_pixels_stale=false;return;
     }
-    heading(a,"",NULL,false);
     if(!a->web_mode)a->web_kb_shown=false;
     web_tabs_init(a);
+#ifdef MAINLINE_SHELL
+    if(desktop_browser_fixed(a)){desktop_browser_render(a);return;}
+#endif
+    heading(a,"",NULL,false);
     if(a->web_menu&&a->menu_backdrop&&a->web_menu_plain){
         /* The page goes on under the menu: a video kept its first picture while the menu was open
            (2026-11-21, #6). New frames go into the picture the menu lies on; its glass stays as it was. */
@@ -1130,6 +1156,9 @@ static void web_resume(App *a){
 static bool web_action(App *a,int id){
     if(a->screen!=WEB_BROWSER)return false;
     web_tabs_init(a);
+#ifdef MAINLINE_SHELL
+    if(id==D_BROWSER_START_ADDRESS)id=A_WEB_ADDRESS;
+#endif
     if(id==A_WEB_MENU_CLOSE){web_menu_close(a);return true;}
     if(a->web_menu&&id!=A_BACK)a->web_menu=false;
     if(id==A_WEB_TYPE&&a->web_mode==1)id=A_KB_ENTER;
@@ -1167,6 +1196,13 @@ static bool web_action(App *a,int id){
     }
     else if(id==A_WEB_KEYBOARD)a->web_mode=2;
     else if(id==A_WEB_CLEAR)a->web_entry[0]=0;
+#ifdef MAINLINE_SHELL
+    else if(id==D_BROWSER_TAB_PREVIOUS||id==D_BROWSER_TAB_NEXT){
+        int last=MAX(0,a->web_tab_count-desktop_browser_visible_tabs(a));
+        int step=id==D_BROWSER_TAB_PREVIOUS?-1:1;
+        desktop_browser_tab_offset=CLAMP(desktop_browser_tab_offset+step,0,last);
+    }
+#endif
     else if(id==A_WEB_ADDRESS){
         copy(a->web_entry,sizeof(a->web_entry),web_blank(a->web_url)?"":a->web_url);a->web_mode=1;a->web_caret_at=a->now;
     }else if(id==A_WEB_TYPE)a->web_mode=a->web_mode?0:2;
@@ -1215,7 +1251,7 @@ static bool web_pointer(App *a,bool down,int x,int y){
         return true;
     }
     int top=a->web_fullscreen?0:WEB_TOP;
-    int bottom=a->web_fullscreen?CH:(a->web_mode?WEB_KEYBOARD_TOP:(a->nav_mode==NAV_BUTTONS?WEB_BUTTONS_BOTTOM:WEB_PAGE_BOTTOM));
+    int bottom=web_page_bottom(a);
     bool start=!a->pointer_down;
     if(start&&(x<0||x>=CW||y<top||y>=bottom))return false;
     /* What the interface shows over the page takes its own touches: an operation's indicator, the

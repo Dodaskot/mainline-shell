@@ -134,6 +134,8 @@ class QuickDetails:
         replace_contents(self.body)
         if details is None:
             self.note(self.tr("Loading…", "Завантаження…"))
+        elif details.get("unavailable"):
+            self.note(self.tr("Could not read the current settings", "Не вдалося прочитати поточні налаштування"))
         else:
             {"wifi": self.wifi, "bluetooth": self.bluetooth, "audio": self.audio}[self.kind](status, details)
         if self.prompt_target in self.network_cards:

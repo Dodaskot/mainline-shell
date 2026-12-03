@@ -460,7 +460,148 @@ static void photo_go(App*a,int delta){
 
 /* --- the viewer ---------------------------------------------------------------------------------------------- */
 #define PHOTO_BAR_H 132
+#ifdef MAINLINE_SHELL
+static bool desktop_photo_expanded;
+
+static Rect desktop_photo_area(const App *a){
+    DesktopMedia media=desktop_media_layout(a);
+    int height=media.primary_bottom;
+    int widths=media.primary_width-24;
+    int columns=MAX(1,MIN(10,(widths+4)/44));
+    int rows=(10+columns-1)/columns;
+    int details=!media.columns&&(a->ph.info||a->bg_pick)?78:0;
+    const int top=desktop_photo_expanded?12:60,bottom=height-12-rows*48-details;
+    return (Rect){12,top,widths,MAX(1,bottom-top)};
+}
+
+static void desktop_photo_image(App *a,Rect area,bool fit,bool cover){
+    const uint32_t matte=0x1b1b2du;
+    Rect inner={area.x+1,area.y+1,area.w-2,area.h-2};
+    if(inner.h<=0||inner.w<=0)return;
+    rounded(a,area,16,PANEL2);
+    const PhotoItem *item=photo_item(a);
+    if(item&&a->ph.pixels&&a->ph.shown[0]){
+        desktop_media_pixels=inner;
+        float zoom=a->ph.zoom;
+        if(fit)a->ph.zoom=1.f;
+        photo_draw(a,nx(inner.x),nx(inner.y),nx(inner.w),nx(inner.h),matte,0,a->ph.dragging);
+        a->ph.zoom=zoom;
+        if(a->ph.loading[0])veil(a,inner,13,matte,74u);
+        if(cover){
+            /* Keep the same rounded, opaque picture clip after the decoder writes its pixels. */
+            int r=MIN(nx(13),MIN(nx(inner.w),nx(inner.h))/2);
+            for(int y=0;y<r;y++)for(int x=0;x<r;x++){
+                float coverage=canvas_corner_coverage((float)r,y,x);
+                if(coverage>=1.f)continue;
+                uint32_t weight=(uint32_t)(coverage*255.f+.5f);
+                for(int corner=0;corner<4;corner++){
+                    int px=nx(inner.x)+(corner&1?nx(inner.w)-1-x:x);
+                    int py=nx(inner.y)+(corner&2?nx(inner.h)-1-y:y);
+                    uint32_t *p=&a->pixels[(size_t)py*NW+(size_t)px];
+                    *p=canvas_mix(PANEL,*p,(float)weight/255.f);
+                }
+            }
+        }
+    }else{
+        rounded(a,inner,13,matte);
+        icon(a,ICON_IMAGE,inner.x+(inner.w-22)/2,inner.y+(inner.h-22)/2,22,0xe2e7fbu);
+    }
+    if(a->ph.loading[0]&&inner.h>=64)
+        desktop_settings_label(a,(Rect){inner.x+8,inner.y+8,inner.w-16,24},DESKTOP_FONT_SECONDARY,1,0xfaf8ffu,tr("Loading photo…"));
+    if(a->ph.error[0])
+        desktop_settings_label(a,(Rect){inner.x+8,inner.y+8,inner.w-16,42},DESKTOP_FONT_BODY,2,0xfaf8ffu,a->ph.error);
+}
+
+static void desktop_photo_details(App *a,DesktopMedia layout,Rect image){
+    const PhotoItem *item=photo_item(a);
+    bool loaded=item&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
+    if(!item||(!layout.columns&&!a->ph.info&&!a->bg_pick))return;
+    Rect box=layout.columns?(Rect){4,MEDIA_PANEL_Y,layout.side_width-8,a->ph.info?194:120}:
+        (Rect){image.x,image.y+image.h+4,image.w,70};
+    rounded(a,box,16,PANEL);
+    char description[100];
+    if(loaded){int width,height;photo_turned(a,&width,&height);
+        snprintf(description,sizeof(description),"%d × %d   ·   %d / %d",width,height,a->ph.at+1,a->ph.count);
+    }else snprintf(description,sizeof(description),"%d / %d",a->ph.at+1,a->ph.count);
+    int action_w=layout.columns?box.w-20:MIN(198,box.w/2);
+    int text_w=layout.columns?box.w-24:box.w-action_w-26;
+    desktop_settings_label(a,(Rect){box.x+12,box.y+6,text_w,40},DESKTOP_FONT_TITLE,1,TEXT,item->name);
+    desktop_settings_label(a,(Rect){box.x+12,box.y+38,text_w,22},DESKTOP_FONT_SECONDARY,1,MUTED,description);
+    if(layout.columns&&a->ph.info){
+        char bytes[32];human_bytes((uint64_t)a->ph.bytes,bytes,sizeof(bytes));
+        desktop_settings_label(a,(Rect){box.x+12,box.y+58,box.w-24,24},DESKTOP_FONT_SECONDARY,1,MUTED,bytes);
+        desktop_settings_label(a,(Rect){box.x+12,box.y+86,box.w-24,35},DESKTOP_FONT_SECONDARY,2,MUTED,item->path);
+    }
+    Rect action=layout.columns?(Rect){box.x+10,box.y+box.h-54,action_w,40}:
+        (Rect){box.x+box.w-action_w-8,box.y+15,action_w,40};
+    desktop_media_button(a,action,A_PH_BACKGROUND,ICON_IMAGE,1,tr("Set as background"),loaded&&!a->job.pid,false,action.w>=160);
+}
+
+static void render_desktop_photo(App *a){
+    photo_load(a);
+    desktop_media_pixels=(Rect){0};
+    DesktopMedia layout=desktop_media_layout(a);
+    const PhotoItem *item=photo_item(a);
+    Rect image=desktop_photo_area(a);
+    if(!desktop_photo_expanded)
+        desktop_fixed_caption(a,item?item->name:tr("Photos"),ICON_IMAGE,desktop_media_caption_controls(layout),false);
+    desktop_photo_image(a,image,false,true);
+    desktop_photo_details(a,layout,image);
+    bool loaded=item&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
+    bool many=a->ph.count>1;
+    static const int actions[]={A_PH_BACK,A_PH_PREV,A_PH_ROTATE,A_PH_SLIDE,A_PH_ZOOM_OUT,A_PH_ZOOM_IN,
+                                A_PH_NEXT,A_PH_EXPAND,A_PH_INFO,A_PH_QUEUE};
+    const int icons[]={ICON_BACK,ICON_PREV,ICON_ROTATE,a->ph.slideshow?ICON_PAUSE:ICON_PLAY,ICON_SEARCH,ICON_SEARCH,
+                       ICON_NEXT,ICON_EXPAND,ICON_INFO,ICON_QUEUE};
+    const int tones[]={3,3,2,0,5,2,3,4,3,0};
+    const bool enabled[]={true,many,loaded,many,loaded&&a->ph.zoom>1.01f,loaded,many,loaded,loaded,item&&!a->ph.from_queue};
+    const char *labels[]={"Back","Previous","Rotate",a->ph.slideshow?"Pause slideshow":"Slideshow","Zoom out","Zoom in",
+                         "Next",desktop_photo_expanded?"Exit full screen":"Full screen","Information","Add to the player"};
+    int columns=MAX(1,MIN(10,(image.w+4)/44));
+    int count=(int)(sizeof(actions)/sizeof(actions[0]));
+    int y=layout.primary_bottom-12-((count+columns-1)/columns)*48;
+    for(int row=0;row*columns<count;row++){
+        int visible=MIN(columns,count-row*columns);
+        int x=image.x+(image.w-visible*44+4)/2;
+        for(int c=0;c<visible;c++){
+            int n=row*columns+c;
+            Rect control={x+c*44,y+row*48,40,40};
+            desktop_media_button(a,control,actions[n],icons[n],tones[n],tr(labels[n]),enabled[n],
+                                 (n==3&&a->ph.slideshow)||(n==8&&a->ph.info),false);
+            if(n==4||n==5){
+                int cx=control.x+18,cy=control.y+18;
+                uint32_t color=enabled[n]?ORANGE:MUTED;
+                line(a,cx-3,cy,cx+3,cy,1,color);
+                if(n==5)line(a,cx,cy-3,cx,cy+3,1,color);
+            }
+        }
+    }
+    register_labeled_button(a,image,A_PH_TAP,true,0,item?item->name:tr("Photo"));
+}
+
+static void render_desktop_player_photos(App *a,DesktopMedia layout){
+    if(a->ph.queue_count){photo_use_queue(a);photo_load(a);}
+    const PhotoItem *item=a->ph.queue_count?photo_item(a):NULL;
+    Rect image={12,MEDIA_CONTENT_Y,layout.primary_width-24,MAX(28,layout.primary_bottom-MEDIA_CONTENT_Y-66)};
+    desktop_photo_image(a,image,true,true);
+    register_labeled_button(a,image,A_PH_FULL,item!=NULL,0,tr("View photo"));
+    int y=image.y+image.h+8;
+    int cx=image.x+image.w/2;
+    bool many=a->ph.queue_count>1;
+    desktop_media_button(a,(Rect){cx-68,y,40,40},A_PH_PREV,ICON_PREV,3,tr("Previous"),many,false,false);
+    desktop_media_button(a,(Rect){cx-20,y,40,40},A_PH_SLIDE,a->ph.slideshow?ICON_PAUSE:ICON_PLAY,2,
+                         tr(a->ph.slideshow?"Pause slideshow":"Slideshow"),many,a->ph.slideshow,false);
+    desktop_media_button(a,(Rect){cx+28,y,40,40},A_PH_NEXT,ICON_NEXT,3,tr("Next"),many,false,false);
+    if(item)
+        desktop_media_button(a,(Rect){image.x+image.w-44,image.y+4,40,40},A_PH_FULL,ICON_EXPAND,4,
+                             tr("View photo"),true,false,false);
+}
+#endif
+
 static void render_photo_view(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_media_fixed(a)){render_desktop_photo(a);return;}
+#endif
     canvas_rect(a->pixels,canvas_bounds(a),0,0,NW,NH,0x000000u,255);
     photo_load(a);
     const PhotoItem*it=photo_item(a);
@@ -612,11 +753,18 @@ static bool photo_set_background(App*a){
 /* Fingers on the viewer: a tap shows or hides the bars, a double tap zooms, a drag moves or turns the page. */
 static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
     if(a->screen!=PHOTO_VIEW)return false;
+    Rect view={0,0,CW,CH};
+    bool fixed=false;
+#ifdef MAINLINE_SHELL
+    fixed=desktop_media_fixed(a);
+    if(fixed)view=desktop_photo_area(a);
+#endif
     if(down&&!a->pointer_down){
         /* the bars' own buttons first */
-        if(a->ph.bars&&(y<150||y>CH-PHOTO_BAR_H-60))return false;
+        if(fixed&&!inside(view,x,y))return false;
+        if(!fixed&&a->ph.bars&&(y<150||y>CH-PHOTO_BAR_H-60))return false;
         /* the offer of a background and the details' card take their own touches */
-        if(a->ph.bars&&(a->bg_pick||a->ph.info)&&y>CH-PHOTO_BAR_H-44-340)return false;
+        if(!fixed&&a->ph.bars&&(a->bg_pick||a->ph.info)&&y>CH-PHOTO_BAR_H-44-340)return false;
         a->pointer_down=true;a->pressed_action=A_PH_TAP;a->pressed_at=now;
         a->ph.drag_x=x;a->ph.drag_y=y;a->ph.drag_cx=a->ph.cx;a->ph.drag_cy=a->ph.cy;a->ph.dragging=a->ph.swiping=false;a->ph.down_at=now;return true;
     }
@@ -624,7 +772,7 @@ static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
     int dx=x-a->ph.drag_x,dy=y-a->ph.drag_y;
     if(down){
         if(!a->ph.dragging&&!a->ph.swiping&&(dx*dx+dy*dy)>18*18){if(a->ph.zoom>1.01f)a->ph.dragging=true;else a->ph.swiping=true;}
-        if(a->ph.dragging){int w,h;photo_turned(a,&w,&h);(void)w;(void)h;float s=photo_fit_scale(a,NW,NATIVE_HEIGHT)*a->ph.zoom;
+        if(a->ph.dragging){float s=photo_fit_scale(a,nx(view.w),nx(view.h))*a->ph.zoom;
             a->ph.cx=a->ph.drag_cx-(float)nx(dx)/s;a->ph.cy=a->ph.drag_cy-(float)nx(dy)/s;a->dirty=true;}
         if(a->ph.swiping){a->ph.swipe_dx=dx;a->dirty=true;}
         return true;
@@ -637,16 +785,35 @@ static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
     if(now-a->ph.last_tap<320){
         a->ph.last_tap=0;
         if(a->ph.zoom>1.01f){a->ph.zoom=1.f;}
-        else if(a->ph.pixels){float s=photo_fit_scale(a,NW,NATIVE_HEIGHT);int w,h;photo_turned(a,&w,&h);
-            a->ph.cx=a->ph.cx+(float)(nx(x)-NW/2)/s;a->ph.cy=a->ph.cy+(float)(nx(y)-NATIVE_HEIGHT/2)/s;a->ph.zoom=2.5f;}
+        else if(a->ph.pixels){float s=photo_fit_scale(a,nx(view.w),nx(view.h));
+            a->ph.cx=a->ph.cx+(float)(nx(x-view.x)-nx(view.w)/2)/s;
+            a->ph.cy=a->ph.cy+(float)(nx(y-view.y)-nx(view.h)/2)/s;a->ph.zoom=2.5f;}
         a->ph.view_key=0;a->dirty=true;return true;
     }
-    a->ph.last_tap=now;a->ph.bars=!a->ph.bars;a->ph.info=false;a->dirty=true;return true;
+    a->ph.last_tap=now;
+    if(!fixed){a->ph.bars=!a->ph.bars;a->ph.info=false;a->dirty=true;}
+    return true;
 }
 static bool photo_action(App*a,int id){
     if(id==A_PH_TAP)return true;
     if(id==A_BACK&&a->screen==PHOTO_VIEW){id=A_PH_BACK;}
-    if(id==A_PH_BACK){photo_close(a);screen(a,(enum Screen)a->ph.back);return true;}
+#ifdef MAINLINE_SHELL
+    if(a->screen==PHOTO_VIEW&&desktop_media_fixed(a)){
+        if(id==A_PH_EXPAND||(id==A_PH_BACK&&desktop_photo_expanded)){
+            desktop_photo_expanded=!desktop_photo_expanded;a->dirty=true;return true;
+        }
+        if(id==A_PH_ZOOM_IN||id==A_PH_ZOOM_OUT){
+            a->ph.zoom=CLAMP(a->ph.zoom*(id==A_PH_ZOOM_IN?1.5f:1.f/1.5f),1.f,8.f);
+            a->ph.view_key=0;a->dirty=true;return true;
+        }
+    }
+#endif
+    if(id==A_PH_BACK){
+#ifdef MAINLINE_SHELL
+        desktop_photo_expanded=false;
+#endif
+        photo_close(a);screen(a,(enum Screen)a->ph.back);return true;
+    }
     if(id==A_PH_BACKGROUND){if(!photo_set_background(a))toast(a,"The background could not be set");a->dirty=true;return true;}
     if(id==A_PH_PREV){photo_go(a,-1);return true;}
     if(id==A_PH_NEXT){photo_go(a,1);return true;}
@@ -664,7 +831,12 @@ static bool photo_action(App*a,int id){
         return true;
     }
     if(id==A_PH_QUEUE){const PhotoItem*it=photo_item(a);if(it)photo_enqueue(a,it->volume,it->path,it->name,it->device_number,it->inode);return true;}
-    if(id==A_PH_TAB){a->mu.tab=2;a->page_scroll=0;photo_use_queue(a);photo_load(a);a->dirty=true;return true;}
+    if(id==A_PH_TAB){
+#ifdef MAINLINE_SHELL
+        if(desktop_media_fixed(a)){desktop_player_queue_open=false;a->focus=-1;}
+#endif
+        a->mu.tab=2;a->page_scroll=0;photo_use_queue(a);photo_load(a);a->dirty=true;return true;
+    }
     if(id==A_PH_FULL){if(a->ph.queue_count){photo_use_queue(a);a->ph.back=PLAYER;a->ph.bars=true;photo_load(a);screen(a,PHOTO_VIEW);}return true;}
     if(id>=A_PH_ITEM&&id<A_PH_ITEM+PHOTO_ITEMS){int n=id-A_PH_ITEM;if(n<a->ph.queue_count){a->ph.queue_at=n;a->ph.from_queue=false;photo_use_queue(a);a->ph.at=n;photo_load(a);a->dirty=true;}return true;}
     if(id>=A_PH_REMOVE&&id<A_PH_REMOVE+PHOTO_ITEMS){

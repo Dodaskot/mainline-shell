@@ -5,7 +5,7 @@
 #ifndef MAINLINE_WAYLAND_LAYOUT_H
 #define MAINLINE_WAYLAND_LAYOUT_H
 typedef struct { Rect source, destination; int paint_before, paint_after; } ShellGroup;
-typedef struct { ShellGroup groups[12]; unsigned count; } ShellLayout;
+typedef struct { ShellGroup groups[20]; unsigned count; bool topmost_first; } ShellLayout;
 
 static void layout_box(ShellLayout *layout,Rect source,int x,int top,
                        double scale,int ox,int oy){
@@ -18,6 +18,23 @@ static void layout_box(ShellLayout *layout,Rect source,int x,int top,
 static void layout_group(ShellLayout *layout,int y,int height,int x,int top,
                          double scale,int ox,int oy){
     layout_box(layout,(Rect){0,y,CW,height},x,top,scale,ox,oy);
+}
+
+static void layout_file_row(ShellLayout *layout,int rail,int y,int height,int start,int end,
+                            int extra,double scale,int ox,int oy){
+    int top=DESKTOP_FILE_BODY+y-DESKTOP_FILE_TOOLBAR;
+    int left=(int)lround(rail*scale);
+    int insert=(int)lround((rail+start)*scale);
+    int tail=(int)lround((rail+end)*scale);
+    int right=(int)lround((rail+CW)*scale);
+    layout_box(layout,(Rect){0,y,start,height},rail,top,scale,ox,oy);
+    layout->groups[layout->count-1].destination.w=insert-left;
+    if(start<end){
+        layout_box(layout,(Rect){start,y,end-start,height},rail+start,top,scale,ox,oy);
+        layout->groups[layout->count-1].destination.w=tail-insert+extra;
+    }
+    layout_box(layout,(Rect){end,y,CW-end,height},rail+end,top,scale,ox+extra,oy);
+    layout->groups[layout->count-1].destination.w=right-tail;
 }
 
 static ShellLayout layout_file_window(const App *a,int width,int height){
@@ -35,7 +52,7 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     if(!desktop_files_own_frame)scale=fmin(scale,(double)(height-DESKTOP_FILE_MARGIN)/canvas_height);
     int natural=(int)lround(canvas_width*scale);
     int extra=desktop_files_own_frame&&!desktop_files_grid
-        ? CLAMP(width-2*DESKTOP_CONTENT_MARGIN_LP-natural,0,320) : 0;
+        ? MAX(0,width-2*DESKTOP_CONTENT_MARGIN_LP-natural) : 0;
     int ox=(width-natural-extra)/2;
     int oy=NH>NATIVE_HEIGHT?DESKTOP_FILE_MARGIN/2:(height-(int)lround(canvas_height*scale))/2;
     /* Expand the caption's empty center. Title and controls stay anchored. */
@@ -48,17 +65,16 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     if(sidebar)
         layout_box(&layout,(Rect){0,places_top,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    0,DESKTOP_FILE_BODY,scale,ox,oy);
-    if(extra&&desktop_files.menu==FILE_MENU_NONE&&a->screen==FILE_BROWSER){
-        /* Grow the gap after the name column. The date/size columns, glyphs and hit targets keep their size. */
-        const int split=FILE_LIST_TOP, start=340, end=346;
-        const int top=DESKTOP_FILE_BODY+split-toolbar,rows=list_end-split;
-        layout_group(&layout,toolbar,split-toolbar,rail,DESKTOP_FILE_BODY,scale,ox,oy);
-        layout_box(&layout,(Rect){0,split,start,rows},rail,top,scale,ox,oy);
-        layout_box(&layout,(Rect){start,split,end-start,rows},rail+start,top,scale,ox,oy);
-        ShellGroup *gap=&layout.groups[layout.count-1];
-        gap->destination.w=(int)lround((rail+end)*scale)-(int)lround((rail+start)*scale)+extra;
-        layout_box(&layout,(Rect){end,split,CW-end,rows},rail+end,top,scale,ox+extra,oy);
-    }else layout_group(&layout,toolbar,list_end-toolbar,rail,DESKTOP_FILE_BODY,scale,ox,oy);
+    if(extra&&desktop_file_reflow_list(a)){
+        Rect search=desktop_file_search_box(a);
+        int search_split=search.x+search.w-54;
+        /* Pin the file actions and metadata to the trailing edge. Only
+           the empty material in the path, search and name column grows. */
+        layout_file_row(&layout,rail,toolbar,196-toolbar,406,406,extra,scale,ox,oy);
+        layout_file_row(&layout,rail,196,81,589,595,extra,scale,ox,oy);
+        layout_file_row(&layout,rail,277,FILE_LIST_TOP-277,search_split,search_split+8,extra,scale,ox,oy);
+        layout_file_row(&layout,rail,FILE_LIST_TOP,list_end-FILE_LIST_TOP,340,346,extra,scale,ox,oy);
+    }else layout_group(&layout,toolbar,list_end-toolbar,rail,DESKTOP_FILE_BODY,scale,ox+extra/2,oy);
     if(controls)layout_group(&layout,actions,controls,rail,DESKTOP_FILE_BODY+list_end-toolbar,scale,ox,oy);
     if(preview)
         layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,places_top,
@@ -126,6 +142,69 @@ static ShellLayout layout_home_window(int width,int height){
     return layout;
 }
 
+static ShellLayout layout_media_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    if(a->screen==PLAYER&&a->mu.full){
+        layout.topmost_first=true;
+        Rect picture=desktop_player_full_picture(a);
+        double scale=fmin((double)width/picture.w,(double)height/picture.h);
+        layout_box(&layout,picture,0,0,scale,(width-(int)lround(picture.w*scale))/2,
+                   (height-(int)lround(picture.h*scale))/2);
+        if(a->mu.controls){
+            int panel_width=MIN(CW,width);
+            layout_box(&layout,(Rect){0,MEDIA_PANEL_Y,panel_width,96},(width-panel_width)/2,MAX(0,height-108),1.,0,0);
+        }
+        return layout;
+    }
+    DesktopMedia media=desktop_media_layout(a);
+    int controls=desktop_media_caption_controls(media);
+    bool framed=!(a->screen==PHOTO_VIEW&&desktop_photo_expanded);
+    if(framed){
+        layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.,0,0);
+        layout_box(&layout,(Rect){controls,0,media.caption_width-controls,DESKTOP_CAPTION_LP},
+                   width-media.caption_width+controls,0,1.,0,0);
+    }
+    const int main_top=framed?DESKTOP_CAPTION_LP:0;
+    int span=media.primary_width+(media.columns?media.side_width+DESKTOP_GRID_GAP_LP:0);
+    int left=(width-span)/2;
+    if(media.primary_bottom>main_top)
+        layout_box(&layout,(Rect){0,main_top,media.primary_width,media.primary_bottom-main_top},left,main_top,1.,0,0);
+    if(media.side_height>0&&(media.columns||media.queue_page)){
+        int x=media.columns?left+media.primary_width+DESKTOP_GRID_GAP_LP:left;
+        layout_box(&layout,(Rect){0,MEDIA_PANEL_Y,media.side_width,media.side_height},x,media.side_top,1.,0,0);
+    }
+    return layout;
+}
+
+static ShellLayout layout_browser_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    int canvas=desktop_browser_width(),left=(width-canvas)/2,controls=desktop_browser_caption_controls();
+    int title=desktop_browser_compact()?controls:DESKTOP_BROWSER_TITLE_END;
+    int top=desktop_browser_body_top();
+    layout_box(&layout,(Rect){0,0,title,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    if(title<controls)
+        layout_box(&layout,(Rect){title,0,controls-title,DESKTOP_CAPTION_LP},left+title,0,1.0,0,0);
+    layout_box(&layout,(Rect){controls,0,canvas-controls,DESKTOP_CAPTION_LP},width-canvas+controls,0,1.0,0,0);
+    layout_box(&layout,(Rect){0,DESKTOP_CAPTION_LP,canvas,top-DESKTOP_CAPTION_LP},left,DESKTOP_CAPTION_LP,1.0,0,0);
+    if(web_ntp(a)){
+        Rect view=desktop_browser_start_viewport();
+        if(view.h>0)layout_box(&layout,view,left,view.y,1.0,0,0);
+        layout_box(&layout,(Rect){0,DESKTOP_BROWSER_FOOTER_Y,canvas,DESKTOP_CONTROL_LP},
+                   left,height-DESKTOP_CONTROL_LP-DESKTOP_CONTENT_MARGIN_LP,1.0,0,0);
+    }else if(a->web_visible){
+        /* The helper still publishes its legacy CSS viewport. Preserve aspect
+           and map input back to the same source while resizing the Shell. */
+        int pad=DESKTOP_CONTENT_MARGIN_LP,room=MAX(0,height-top-pad);
+        double scale=fmin(1.0,(double)(width-2*pad)/CW);
+        int shown=MIN(WEB_PAGE_BOTTOM-WEB_TOP,(int)floor((double)room/scale));
+        if(shown>0)
+            layout_group(&layout,WEB_TOP,shown,0,0,scale,(width-(int)lround(CW*scale))/2,top);
+    }else if(height>top){
+        layout_box(&layout,(Rect){0,top,canvas,MIN(height,CH)-top},left,top,1.0,0,0);
+    }
+    return layout;
+}
+
 /* Fit the shade to the landscape output independently of the portrait page
  * behind it. The status and navigation stay in a neighboring column. */
 static ShellLayout layout_mobile_panel(const App *a,int width,int height){
@@ -151,9 +230,11 @@ static ShellLayout layout_mobile_panel(const App *a,int width,int height){
 
 static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
+    if(desktop_media_fixed(a))return layout_media_window(a,width,height);
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     if(desktop_settings_fixed(a))return layout_settings_window(a,width,height);
     if(desktop_home_fixed(a))return layout_home_window(width,height);
+    if(desktop_browser_fixed(a))return layout_browser_window(a,width,height);
     if(desktop_panel_landscape(a,width,height))
         return layout_mobile_panel(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */
@@ -272,7 +353,8 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
 }
 
 static bool layout_position(const ShellLayout *layout,double x,double y,int *sx,int *sy){
-    for(unsigned i=0;i<layout->count;i++){
+    for(unsigned n=0;n<layout->count;n++){
+        unsigned i=layout->topmost_first?layout->count-1-n:n;
         ShellGroup g=layout->groups[i];Rect d=g.destination;
         if(x<d.x||y<d.y||x>=d.x+d.w||y>=d.y+d.h)continue;
         *sx=g.source.x+(int)((x-d.x)*g.source.w/d.w);
@@ -308,6 +390,66 @@ static bool layout_control(const ShellLayout *layout,Rect control,Rect *out){
         return true;
     }
     return false;
+}
+
+static void layout_file_text(cairo_t *cr,PangoLayout *layout,Rect box,const char *label,
+                             uint32_t ink,PangoAlignment alignment){
+    if(box.w<1||box.h<1)return;
+    char *valid=g_utf8_validate(label,-1,NULL)?NULL:g_utf8_make_valid(label,-1);
+    pango_layout_set_text(layout,valid?valid:label,-1);
+    g_free(valid);
+    pango_layout_set_width(layout,box.w*PANGO_SCALE);
+    pango_layout_set_alignment(layout,alignment);
+    int height=0;
+    pango_layout_get_pixel_size(layout,NULL,&height);
+    cairo_set_source_rgb(cr,((ink>>16)&255u)/255.,((ink>>8)&255u)/255.,(ink&255u)/255.);
+    cairo_move_to(cr,box.x,box.y+(box.h-height)/2.);
+    pango_cairo_show_layout(cr,layout);
+}
+
+static void layout_file_foreground(const App *a,const ShellLayout *layout,uint32_t *pixels,
+                                   int width,int height,int scale){
+    Rect view=browser_viewport(a),names;
+    const Rect field=desktop_file_search_box(a);
+    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
+                                                               width,height,width*4);
+    cairo_t *cr=cairo_create(surface);
+    cairo_scale(cr,scale,scale);
+    PangoLayout *text=pango_cairo_create_layout(cr);
+    pango_layout_set_single_paragraph_mode(text,TRUE);
+    pango_layout_set_ellipsize(text,PANGO_ELLIPSIZE_END);
+    pango_layout_set_height(text,-1);
+    PangoFontDescription *font=pango_font_description_new();
+    pango_font_description_set_family(font,"sans-serif");
+    pango_font_description_set_absolute_size(font,15*PANGO_SCALE);
+    pango_layout_set_font_description(text,font);
+    pango_font_description_free(font);
+    Rect bounds;
+    if(layout_control(layout,(Rect){99,field.y,field.x+field.w-117,field.h},&bounds)){
+        bool query=a->fs_query[0];
+        layout_file_text(cr,text,bounds,query?a->fs_query:tr("Search in folder"),query?TEXT:MUTED,PANGO_ALIGN_LEFT);
+    }
+    if(!a->file_total&&layout_control(layout,(Rect){view.x,view.y+16,view.w,86},&bounds))
+        layout_file_text(cr,text,bounds,desktop_file_empty_label(a),MUTED,PANGO_ALIGN_CENTER);
+    if(view.h>0&&layout_control(layout,(Rect){90,view.y,257,view.h},&names)){
+        names.w=MAX(0,names.w-8);
+        cairo_rectangle(cr,names.x,names.y,names.w,names.h);
+        cairo_clip(cr);
+        int stride=file_list_stride(a);
+        double row_scale=(double)names.h/view.h;
+        int row_height=(int)lround(stride*row_scale);
+        for(int i=0;i<a->file_count;i++){
+            int64_t y=(int64_t)(a->file_offset+(unsigned)i)*stride-a->browser_scroll;
+            if(y>=view.h)break;
+            if(y+stride<=0)continue;
+            Rect row={names.x,names.y+(int)lround(y*row_scale),names.w,row_height};
+            layout_file_text(cr,text,row,a->files[i].name,TEXT,PANGO_ALIGN_LEFT);
+        }
+    }
+    g_object_unref(text);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
 }
 
 /* Extend the same sampling transform through the penumbra above a group. */
@@ -352,13 +494,14 @@ static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wal
 static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t *source,const uint32_t *source_wall,
                            size_t stride,uint32_t *frame,int width,int height,int scale){
     const uint32_t *wall=theme_frame_backdrop(a);
+    bool cinema=desktop_media_fixed(a)&&a->screen==PLAYER&&a->mu.full;
     if(!source_wall)source_wall=wall;
     int xmap[8192];
     for(int x=0;x<width;x++)xmap[x]=x*NW/width;
     for(int y=0;y<height;y++){
         const uint32_t *line=wall?wall+(size_t)(y*NATIVE_HEIGHT/height)*NW:NULL;
         uint32_t *target=frame+(size_t)y*width;
-        for(int x=0;x<width;x++)target[x]=line?line[xmap[x]]:BG;
+        for(int x=0;x<width;x++)target[x]=cinema?0x000000u:line?line[xmap[x]]:BG;
     }
     for(unsigned i=0;i<layout->count;i++){
         ShellGroup g=layout->groups[i];Rect d=g.destination,s=g.source;

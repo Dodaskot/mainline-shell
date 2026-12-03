@@ -924,7 +924,9 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         }else desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
-        else desktop_settings_control(a,key,id,true,labels[n],-1);
+        else if(desktop_settings_fixed(a))desktop_settings_control(a,key,id,true,labels[n],-1);
+        else if(desktop_browser_start_scrolls(a))desktop_browser_register(a,key,id,true,tr(labels[n]),-1);
+        else register_labeled_button(a,key,id,true,0,tr(labels[n]));
     }
 }
 
@@ -936,6 +938,10 @@ static void desktop_caption(App *a)
     }
     if(desktop_home_fixed(a)){
         desktop_fixed_caption(a,"Home",ICON_HOME,desktop_home_caption_controls(),true);
+        return;
+    }
+    if(desktop_browser_fixed(a)){
+        desktop_fixed_caption(a,"Browser",ICON_BROWSER,desktop_browser_caption_controls(),false);
         return;
     }
     const char *title = !strcmp(desktop_window_page, "files") ? "Files" :
@@ -1157,6 +1163,7 @@ static bool desktop_action(App*a,int id){
     case A_THEME_PHOTO:case A_TE_NAME:case A_TE_COLORS_TAB:case A_TE_TILES_TAB:case A_TE_LAYOUT:case A_TE_PAGE:case A_TE_SAVE:
     case A_PH_TAP:case A_PH_BACK:case A_PH_PREV:case A_PH_NEXT:case A_PH_ROTATE:case A_PH_INFO:
     case A_PH_QUEUE:case A_PH_FULL:case A_PH_ZOOM:case A_PH_SLIDE:case A_PH_VIEW:case A_PH_BACKGROUND:
+    case A_PH_ZOOM_IN:case A_PH_ZOOM_OUT:case A_PH_EXPAND:case A_PL_DESKTOP_QUEUE:
     case A_THEME:case A_HOME_THEME:case A_GLASS:case A_GLASS_MIRROR:case A_ANIMATIONS:case A_LANGUAGE:case A_TERMINAL_THEME:
     case A_FS_PREV:case A_FS_NEXT:case A_FS_OPEN:case A_FS_UP:case A_FS_VOLUME:case A_FS_REFRESH:
     case A_FS_READ:case A_FS_EDIT:case A_FS_NEW_FILE:case A_FS_MKDIR:case A_FS_RENAME:case A_FS_COPY:case A_FS_DELETE:case A_FS_PROMPT_NEXT:case A_FS_CONFIRM:

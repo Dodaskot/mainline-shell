@@ -121,7 +121,9 @@ static void scene_glass_window(struct mainline_toplevel *window) {
 		const char *id = window_app_id(window);
 		const bool native = !strcmp(id, "org.dodaskot.MainlineShell") ||
 			!strcmp(id, "org.dodaskot.MainlineShell.Files") ||
-			!strcmp(id, "org.dodaskot.MainlineShell.Settings");
+			!strcmp(id, "org.dodaskot.MainlineShell.Browser") ||
+			!strcmp(id, "org.dodaskot.MainlineShell.Settings") ||
+			!strcmp(id, "org.dodaskot.MainlineShell.Player");
 		/* The VTE client is a Python application. Its ID selects only a
 		 * local cosmetic effect. It grants no buffer access or protocol. */
 		if ((!native || !client_is_shell_program(wl_resource_get_client(window->surface->resource),
@@ -148,6 +150,7 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 		{"mainline-quick", 26, 1}, {"mainline-notifications", 26, 1},
 		{"mainline-wifi", 26, 1}, {"mainline-bluetooth", 26, 1},
 		{"mainline-audio", 26, 1}, {"mainline-launcher", 26, 1},
+		{"mainline-overview", 26, 1}, {"mainline-window-menu", 16, 1},
 		{"mainline-notification-banner", 26, 1},
 	};
 	const char *role = surface->namespace;

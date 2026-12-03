@@ -688,6 +688,8 @@ class Output:
         self.output = output
         if resized and (self.details or self.popup_menu_target or self.launcher_grid):
             self.position_popup()
+        if resized and self.popup_kind == "overview":
+            self.size_overview()
         if self.desktop.direct:
             current = next((ws["num"] for ws in self.desktop.workspaces
                             if ws["output"] == self.name and ws["visible"]), None)
@@ -1567,17 +1569,26 @@ class Output:
 
     def overview(self):
         self.popup.get_accessible().set_name(self.tr("Window overview", "Огляд вікон"))
-        self.popup_body.set_size_request(min(980, self.output["rect"]["width"] - 24), 300)
+        mark(self.popup_body, "ml-overview")
         all_screens = Gtk.ToggleButton(label=self.tr("All displays", "Усі екрани"))
-        self.heading(self.tr("Windows", "Вікна"), mark(all_screens, "ml-button"))
+        heading = self.heading(self.tr("Windows", "Вікна"),
+                               mark(all_screens, "ml-button", "ml-detail-control", "ml-chrome-tile", "ml-sky"))
+        mark(heading, "ml-detail-heading")
+        glyph = mark(icon("home-grid", 22), "ml-chrome-glyph")
+        heading.pack_start(glyph, False, False, 0)
+        heading.reorder_child(glyph, 0)
+        close = mark(heading.get_children()[-1], "ml-detail-control")
+        for control in (all_screens, close):
+            control.set_valign(Gtk.Align.CENTER)
         self.overview_all = all_screens
         all_screens.connect("toggled", lambda _: self.fill_overview())
-        scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
-        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.cards = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, column_spacing=8, row_spacing=8,
-                                 min_children_per_line=1, max_children_per_line=max(1, min(4, self.output["rect"]["width"] // 230)))
-        scrolled.add(self.cards)
-        self.popup_body.pack_start(scrolled, True, True, 0)
+        self.overview_scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        self.overview_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.cards = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                 column_spacing=12, row_spacing=12, margin_start=2, margin_end=2, margin_bottom=4,
+                                 min_children_per_line=1, max_children_per_line=3)
+        self.overview_scroller.add(self.cards)
+        self.popup_body.pack_start(self.overview_scroller, True, True, 0)
         self.overview_feedback = mark(label(wrap=True, xalign=0), "ml-muted")
         self.overview_feedback.set_no_show_all(True)
         self.popup_body.pack_start(self.overview_feedback, False, False, 0)
@@ -1585,10 +1596,22 @@ class Output:
         self.overview_actions = {}
         self.fill_overview()
 
+    def size_overview(self):
+        rect = self.output["rect"]
+        width = max(1, min(980, rect["width"] - 24))
+        self.popup_body.set_size_request(width, -1)
+        height = self.cards.get_preferred_height_for_width(max(1, width - 26))[1]
+        limit = max(48, rect["height"] - self.bottom_size[1] - 116)
+        self.overview_scroller.set_min_content_height(min(height, limit))
+        if self.popup.get_mapped():
+            natural = self.popup_body.get_preferred_size()[1]
+            self.popup.resize(max(1, natural.width), max(1, natural.height))
+
     def build_window_menu(self):
         window, _, _ = self.popup_menu_target
         self.popup.set_focus_visible(True)
         self.popup.get_accessible().set_name(self.tr("Window actions", "Дії з вікном"))
+        mark(self.popup_body, "ml-overview", "ml-window-menu")
         self.popup_body.set_size_request(max(1, min(260, self.output["rect"]["width"] - 16)), -1)
         title = mark(label(window.title, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=24), "ml-heading")
         self.popup_body.add(title)
@@ -1613,8 +1636,8 @@ class Output:
 
     def caption_action(self, window, en, uk, symbol, activate, *, show_label=False):
         tooltip = "Restore size" if en == "Restore size of" else en
-        action = button(self.tr(tooltip, uk), activate, f"caption-{symbol}",
-                        show_label=show_label)
+        action = mark(button(self.tr(tooltip, uk), activate, f"caption-{symbol}", show_label=show_label),
+                      "ml-detail-control")
         action.get_accessible().set_name(self.tr(f"{en} {window.title}", f"{uk} «{window.title}»"))
         return action
 
@@ -1640,19 +1663,26 @@ class Output:
         windows = [window for window in self.desktop.windows
                    if window.output in (self.name, "") or self.overview_all.get_active()]
         for window in windows:
-            _, symbol, app = self.desktop.app_details(self.desktop.app_key(window), window)
-            card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
+            key = self.desktop.app_key(window)
+            _, symbol, app = self.desktop.app_details(key, window)
+            card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "ml-overview-card",
+                        "ml-chrome-tile", "ml-" + DOCK_TINTS.get(key, "lavender"))
+            if window.focused:
+                mark(card, "ml-current-window")
             actions = Gtk.Box(spacing=5)
-            activate = button(window.title, lambda target=window: self.activate_window(target), symbol, show_label=True)
+            activate = mark(button(window.title, lambda target=window: self.activate_window(target), symbol, show_label=True),
+                            "ml-detail-control", "ml-overview-activate")
             title = window.title
+            activate.set_tooltip_text(self.tr("Activate", "Активувати"))
             activate.get_accessible().set_name(
                 self.tr(f"Restore {title}", f"Відновити «{title}»") if window.hidden
                 else self.tr(f"Focus {title}", f"Перейти до «{title}»"))
             self.overview_actions[window.id, "focus"] = activate
             activate.set_hexpand(True)
             actions.add(activate)
-            card.add(app_icon(app, symbol, 32))
             card.add(actions)
+            if app is not None:
+                card.add(app_icon(app, symbol, 28))
             details = [window.output] if self.overview_all.get_active() else []
             if self.desktop.direct and window.workspace:
                 details.append(self.tr(f"Workspace {window.workspace}", f"Робочий стіл {window.workspace}"))
@@ -1663,14 +1693,16 @@ class Output:
             buttons = Gtk.Box(spacing=5)
             destinations = [ws for ws in self.desktop.workspaces
                             if ws["output"] == window.output and ws["name"] != window.workspace]
+            placement = Gtk.Box(spacing=5)
             if self.desktop.direct and destinations:
-                buttons.add(self.workspace_picker(destinations,
-                            self.tr("Move to workspace", "Перенести на робочий стіл"), window))
+                placement.add(mark(self.workspace_picker(destinations,
+                                   self.tr("Move to workspace", "Перенести на робочий стіл"), window),
+                                   "ml-detail-control"))
             if len(self.desktop.bars) > 1:
                 move = Gtk.MenuButton()
                 move.add(icon("video-display-symbolic"))
                 move.get_accessible().set_name(self.tr("Move to display", "Перенести на екран"))
-                mark(move, "ml-button")
+                mark(move, "ml-button", "ml-detail-control")
                 targets = Gtk.Menu()
                 for target in self.desktop.bars:
                     if target != window.output:
@@ -1679,7 +1711,7 @@ class Output:
                         targets.append(menu_item)
                 targets.show_all()
                 move.set_popup(targets)
-                buttons.add(move)
+                placement.add(move)
             if not window.hidden:
                 buttons.add(self.overview_action(window, "minimize", "Minimize", "Згорнути", "minimize"))
                 if self.desktop.direct and not window.fullscreen:
@@ -1691,16 +1723,21 @@ class Output:
             buttons.pack_end(mark(close, "ml-close"), False, False, 0)
             card.add(buttons)
             if self.desktop.direct and self.desktop.direct.supports_snap and window.workspace_active and not window.hidden:
-                placement = Gtk.Box(spacing=5)
                 placement.add(self.overview_action(window, "snap-left", "Snap left", "Прикріпити ліворуч", "snap-left"))
                 placement.add(self.overview_action(window, "snap-right", "Snap right", "Прикріпити праворуч", "snap-right"))
                 if window.snap:
                     placement.add(self.overview_action(window, "unsnap", "Restore floating size of", "Повернути вільний розмір", "unsnap"))
+            if placement.get_children():
                 card.add(placement)
+            self.context(activate, lambda w=window: [
+                (widget.get_tooltip_text(), widget.clicked) for change in ("focus", "minimize", "maximize", "snap-left",
+                 "snap-right", "unsnap", "close") if (widget := self.overview_actions.get((w.id, change))) is not None
+            ])
             self.cards.add(card)
         if not windows:
             self.cards.add(label(self.tr("No open windows", "Немає відкритих вікон")))
         self.cards.show_all()
+        self.size_overview()
         if previous:
             target = self.overview_actions.get(previous) or self.overview_actions.get((previous[0], "focus"))
             (target or self.overview_all).grab_focus()

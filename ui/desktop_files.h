@@ -218,6 +218,24 @@ static bool desktop_file_has_sidebar(const App *a){
     return desktop_files_wide&&desktop_file_workspace(a);
 }
 
+static bool desktop_file_reflow_list(const App *a){
+    return desktop_files_own_frame&&desktop_file_workspace(a)&&a->screen==FILE_BROWSER&&
+        !desktop_files_grid&&desktop_files.menu==FILE_MENU_NONE;
+}
+
+static bool desktop_file_details_button(const App *a){
+    return desktop_file_has_sidebar(a)&&desktop_files_preview_room&&!a->fs_select;
+}
+
+static Rect desktop_file_search_box(const App *a){
+    return (Rect){28,286,desktop_file_details_button(a)?324:428,70};
+}
+
+static const char *desktop_file_empty_label(const App *a){
+    return tr(files_reading(a,J_FS_LIST)?"Reading folder...":
+              (browser_filtered(a)?"No matching entries":"This folder is empty."));
+}
+
 static bool desktop_file_preview_visible(const App *a){
     return desktop_files_preview_room&&desktop_file_preview.enabled&&desktop_file_has_sidebar(a)&&!a->fs_select;
 }
@@ -597,10 +615,11 @@ static void desktop_file_breadcrumb(App *a){
     if(volume&&!strcmp(volume->id,"root"))root=tr("Linux filesystem");
     bool at_root=!strcmp(a->fs_path,"/")||!a->fs_path[0];
     int x=28;
-    int root_width=at_root?564:178;
     surface(a,(Rect){28,204,664,64},20,PANEL,0);
     raw_text(true);
-    ellipsis(a,x+16,224,root_width-26,desktop_files_own_frame?1:0,TEXT,root);
+    int font=desktop_files_own_frame?1:0;
+    int root_width=at_root?564:desktop_files_own_frame?CLAMP(text_width(root,font)+26,178,240):178;
+    ellipsis(a,x+16,224,root_width-26,font,TEXT,root);
     raw_text(false);
     if(!at_root)register_labeled_button(a,(Rect){x,204,root_width,64},D_FILE_HOME,files_browse(a),0,root);
     x+=root_width;
@@ -705,6 +724,7 @@ static void desktop_file_view_button(App *a,Rect r){
 static void desktop_file_browser(App *a){
     bool sidebar=desktop_file_has_sidebar(a);
     bool workspace=desktop_file_workspace(a);
+    bool reflow_list=desktop_file_reflow_list(a);
     if(!workspace)status_row(a);
     bool history=desktop_files_window()&&!a->fs_select;
     bool can_back=!history||desktop_file_history_available(a,-1);
@@ -736,15 +756,15 @@ static void desktop_file_browser(App *a){
     register_labeled_button(a,more,D_FILE_OPTIONS,!a->job.pid,0,tr("Folder actions"));
     desktop_file_breadcrumb(a);
 
-    bool details_toggle=sidebar&&desktop_files_preview_room&&!a->fs_select;
-    Rect search={28,286,details_toggle?324:428,70};
+    bool details_toggle=desktop_file_details_button(a);
+    Rect search=desktop_file_search_box(a);
     Rect sort={search.x+search.w+12,286,details_toggle?168:220,70};
     desktop_tile_surface(a,search,23,A_FS_QUERY);
     icon(a,ICON_SEARCH,48,305,34,ORANGE);
     glass_close_inlay(a,search,(Rect){48,305,34,34});
-    if(a->fs_query[0]){
+    if(!reflow_list&&a->fs_query[0]){
         raw_text(true);ellipsis(a,99,307,search.w-84,0,TEXT,a->fs_query);raw_text(false);
-    }else{
+    }else if(!reflow_list){
         ellipsis(a,99,307,search.w-84,desktop_files_own_frame?1:0,MUTED,"Search in folder");
     }
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid&&!a->fs_select,0,tr("Search in folder"));
@@ -799,7 +819,8 @@ static void desktop_file_browser(App *a){
             file_icon(a,entry,45,y+15);
             char date[64];file_row_date(a,entry,date,sizeof(date));
             raw_text(true);
-            ellipsis(a,90,y+(desktop_files_own_frame?21:23),249,desktop_files_own_frame?1:0,TEXT,entry->name);
+            if(!reflow_list)
+                ellipsis(a,90,y+(desktop_files_own_frame?21:23),249,desktop_files_own_frame?1:0,TEXT,entry->name);
             ellipsis(a,347,y+23,190,0,MUTED,date);
             ellipsis(a,548,y+23,84,0,MUTED,file_is_regular(entry)?detail:"");
             raw_text(false);
@@ -834,9 +855,11 @@ static void desktop_file_browser(App *a){
             register_labeled_button(a,menu,D_FILE_CONTEXT+n,!a->job.pid&&files_browse(a),0,label);
         }
     }
-    if(!a->file_total)
-        centered(a,(Rect){48,view.y+16,624,86},0,MUTED,
-                 files_reading(a,J_FS_LIST)?"Reading folder...":(browser_filtered(a)?"No matching entries":"This folder is empty."));
+    if(!a->file_total&&!reflow_list){
+        raw_text(true);
+        centered(a,(Rect){48,view.y+16,624,86},0,MUTED,desktop_file_empty_label(a));
+        raw_text(false);
+    }
     a->clip_active=false;
     scroll_indicator(a,(Rect){683,view.y,5,view.h},a->browser_scroll,extent,ORANGE);
 

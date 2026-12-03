@@ -27,13 +27,32 @@ static bool player_blit(App*a,int x,int y,int w,int h,Rect clip){
     if(!a->mu.shm||!a->mu.frame_seq)return false;
     const uint32_t*head=(const uint32_t*)a->mu.shm;uint32_t fw=head[1],fh=head[2],stride=head[3];
     if(!fw||!fh||fw>NW||fh>NATIVE_HEIGHT||stride<fw*4u)return false;
-    int ox=nx(x)+(nx(w)-(int)fw)/2,oy=nx(y)+(nx(h)-(int)fh)/2;
+    int dw=(int)fw,dh=(int)fh;
+#ifdef MAINLINE_SHELL
+    /* A paused decoder may still hold the previous viewport-sized frame. */
+    if(desktop_media_fixed(a)){
+        const int room_w=nx(w),room_h=nx(h);
+        if((int64_t)room_w*fh<=(int64_t)room_h*fw){
+            dw=room_w;dh=(int)((int64_t)room_w*fh/fw);
+        }else{
+            dh=room_h;dw=(int)((int64_t)room_h*fw/fh);
+        }
+    }
+#endif
+    if(dw<=0||dh<=0||dw>NW)return false;
+    int ox=nx(x)+(nx(w)-dw)/2,oy=nx(y)+(nx(h)-dh)/2;
     int cx0=nx(clip.x),cy0=nx(clip.y),cx1=nx(clip.x+clip.w),cy1=nx(clip.y+clip.h);if(cx0<0)cx0=0;if(cy0<0)cy0=0;if(cx1>NW)cx1=NW;if(cy1>NH)cy1=NH;
     const uint8_t*pixels=a->mu.shm+16;
-    for(uint32_t row=0;row<fh;row++){
-        int py=oy+(int)row;if(py<cy0||py>=cy1)continue;
-        int x0=ox,x1=ox+(int)fw;if(x0<cx0)x0=cx0;if(x1>cx1)x1=cx1;if(x1<=x0)continue;
-        memcpy(&a->pixels[(size_t)py*NW+(size_t)x0],pixels+(size_t)row*stride+(size_t)(x0-ox)*4u,(size_t)(x1-x0)*4u);
+    int x0=MAX(ox,cx0),x1=MIN(ox+dw,cx1);
+    if(x1<=x0)return false;
+    int mapping[NW];
+    if(dw!=(int)fw)for(int col=x0;col<x1;col++)mapping[col-x0]=(int)((int64_t)(col-ox)*fw/dw);
+    for(int py=MAX(oy,cy0);py<MIN(oy+dh,cy1);py++){
+        size_t row=(size_t)((int64_t)(py-oy)*fh/dh);
+        const uint8_t *source=pixels+row*stride;
+        uint32_t *target=&a->pixels[(size_t)py*NW+(size_t)x0];
+        if(dw==(int)fw)memcpy(target,source+(size_t)(x0-ox)*4u,(size_t)(x1-x0)*4u);
+        else for(int col=0;col<x1-x0;col++)memcpy(&target[col],source+(size_t)mapping[col]*4u,4u);
     }
     return true;
 }
@@ -85,11 +104,294 @@ static void player_list_end(App*a,int rows){
 static int player_art(const App*a,int y,int fixed,int head,int rows,int most,int least){
     int room=shell_bottom(a)-y-fixed-20-head-rows;return room>most?most:(room<least?least:room);
 }
+#ifdef MAINLINE_SHELL
+enum { MEDIA_PANEL_Y = 900, MEDIA_PANEL_HEIGHT = 576, MEDIA_CONTENT_Y = 108 };
+
+typedef struct {
+    int caption_width, primary_width, primary_bottom;
+    int side_width, side_top, side_height;
+    bool columns, queue_page;
+} DesktopMedia;
+
+static bool desktop_player_queue_open;
+static Rect desktop_media_pixels;
+static void render_desktop_player_photos(App *a, DesktopMedia layout);
+
+static bool desktop_media_fixed(const App *a){
+    if(!desktop_own_glass_frame||!desktop_window_page||a->locked||a->qs.visible||fx_aero())return false;
+    bool media_page=desktop_files_own_frame||!strcmp(desktop_window_page,"player");
+    return desktop_file_output_width>=180&&desktop_file_output_height>=160&&
+        media_page&&(a->screen==PLAYER||a->screen==PHOTO_VIEW);
+}
+
+static DesktopMedia desktop_media_layout(const App *a){
+    const int width=desktop_file_output_width,height=desktop_file_output_height;
+    bool viewer=a->screen==PHOTO_VIEW;
+    bool columns=width>=(viewer?680:624);
+    bool queue_page=!viewer&&!columns&&desktop_player_queue_open;
+    int side_width=columns?CLAMP(width/3,viewer?220:216,viewer?280:312):0;
+    int main_width=MIN(CW,width-(columns?side_width+DESKTOP_GRID_GAP_LP:0));
+    int split_top=viewer?64:MEDIA_CONTENT_Y;
+    return (DesktopMedia){
+        .caption_width=MIN(CW,width), .primary_width=main_width,
+        .primary_bottom=queue_page?MEDIA_CONTENT_Y:MIN(height,MEDIA_PANEL_Y-12),
+        .side_width=queue_page?main_width:side_width,
+        .side_top=split_top, .side_height=CLAMP(height-split_top,0,MEDIA_PANEL_HEIGHT),
+        .columns=columns,.queue_page=queue_page,
+    };
+}
+
+static int desktop_media_caption_controls(DesktopMedia layout){
+    return layout.caption_width-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;
+}
+
+static Rect desktop_player_queue_view(const App *a){
+    DesktopMedia layout=desktop_media_layout(a);
+    if(!layout.columns&&!layout.queue_page)
+        return (Rect){12,MEDIA_CONTENT_Y,layout.primary_width-24,MAX(0,layout.primary_bottom-MEDIA_CONTENT_Y-12)};
+    int top=MEDIA_PANEL_Y+56;
+    return (Rect){12,top,MAX(0,layout.side_width-24),MAX(0,layout.side_height-68)};
+}
+
+static void desktop_media_button(App *a, Rect box, int action, int glyph, int tone,
+                                 const char *label, bool enabled, bool selected, bool show_label){
+    desktop_settings_tile(a,box,action,selected?16:12,tone);
+    if(selected)veil(a,box,12,ORANGE,28u);
+    if(glyph){
+        int x=show_label?box.x+10:box.x+(box.w-22)/2;
+        icon(a,glyph,x,box.y+(box.h-22)/2,22,enabled?ORANGE:MUTED);
+    }
+    if(show_label){
+        int inset=glyph?42:10;
+        desktop_settings_label(a,(Rect){box.x+inset,box.y,box.w-inset-6,box.h},
+                               DESKTOP_FONT_BODY,1,enabled?TEXT:MUTED,label);
+    }
+    register_labeled_button(a,box,action,enabled,0,label);
+}
+
+static void desktop_media_track(App *a, Rect row, bool seek, bool enabled){
+    const int action=seek?A_PL_SEEK:A_PL_VOLUME;
+    int x0=row.x+(seek?49:38),x1=row.x+row.w-(seek?49:39),y=row.y+row.h/2;
+    if(x1<=x0)return;
+    int value=CLAMP(a->mu.volume,0,100),maximum=100;
+    char first[24],last[24];
+    if(seek){
+        maximum=(int)MIN(a->mu.local.duration_ms,(uint32_t)INT_MAX);
+        value=(int)MIN(media_position_of(a,&a->mu.local),(uint32_t)maximum);
+        if(a->mu.slider_drag==2)
+            value=(int)((int64_t)CLAMP(a->mu.seek_drag_x-x0,0,x1-x0)*maximum/(x1-x0));
+        player_time(first,sizeof(first),(uint32_t)value);
+        player_time(last,sizeof(last),a->mu.local.duration_ms);
+        desktop_settings_label(a,(Rect){row.x,row.y,49,row.h},DESKTOP_FONT_SECONDARY,1,MUTED,first);
+        a->mu.seek_x0=x0;a->mu.seek_x1=x1;
+    }else{
+        icon(a,value?ICON_SPEAKER:ICON_MUTE,row.x+8,y-11,22,ORANGE);
+        snprintf(last,sizeof(last),"%d%%",value);
+        a->mu.drag_dy=x0;a->mu.drag_dx=x1;
+    }
+    desktop_settings_label(a,(Rect){x1+8,row.y,row.x+row.w-x1-8,row.h},DESKTOP_FONT_SECONDARY,1,MUTED,last);
+    int fill=maximum?(int)((int64_t)CLAMP(value,0,maximum)*(x1-x0)/maximum):0;
+    rounded(a,(Rect){x0,y-3,x1-x0,6},3,LINE);
+    if(fill)rounded(a,(Rect){x0,y-3,fill,6},3,ORANGE);
+    if(enabled&&maximum){
+        vector_circle(a,x0+fill,y,9,9,ORANGE);
+        vector_circle(a,x0+fill,y,7,7,0xfaf8ffu);
+    }
+    Rect target={x0-9,row.y,x1-x0+18,row.h};
+    int *zone=seek?a->mu.seek_zone:a->mu.vol_zone;
+    zone[0]=target.x;zone[1]=target.y;zone[2]=target.w;zone[3]=target.h;
+    register_labeled_button(a,target,action,enabled&&maximum,0,tr(seek?"Playback position":"Player volume"));
+}
+
+static void desktop_player_transport(App *a, Rect row, bool current){
+    static const int actions[]={A_PL_SHUFFLE,A_PL_PREV,A_PL_PLAY,A_PL_NEXT,A_PL_REPEAT};
+    const int icons[]={ICON_SHUFFLE,ICON_PREV,a->mu.local.playing?ICON_PAUSE:ICON_PLAY,ICON_NEXT,ICON_REPEAT};
+    const char *labels[]={"Shuffle","Previous",a->mu.local.playing?"Pause":"Play","Next","Repeat"};
+    const int tones[]={0,3,2,3,4};
+    int pitch=row.w>=232?48:44;
+    int columns=MAX(1,MIN(5,(row.w+pitch-40)/pitch));
+    for(int n=0;n<5;n++){
+        int group=n/columns, count=MIN(columns,5-group*columns);
+        int first=row.x+MAX(0,(row.w-((count-1)*pitch+40))/2);
+        bool enabled=current||n==0||n==4;
+        bool selected=n==0?a->mu.shuffle:n==4?a->mu.repeat:n==2&&a->mu.local.playing;
+        Rect control={first+(n%columns)*pitch,row.y+group*44,40,40};
+        desktop_media_button(a,control,actions[n],icons[n],tones[n],tr(labels[n]),enabled,selected,false);
+    }
+}
+
+static void desktop_player_queue(App *a, DesktopMedia layout){
+    bool photos=a->mu.tab==2;
+    const int shown=photos?a->ph.queue_count:player_shown_count(a);
+    Rect panel={0,MEDIA_PANEL_Y,layout.side_width,layout.side_height};
+    if(panel.h<48||panel.w<80)return;
+    rounded(a,(Rect){4,panel.y+1,panel.w-8,panel.h-4},16,PANEL);
+    char heading[80];
+    snprintf(heading,sizeof(heading),T("Queue (%d)"),shown);
+    desktop_settings_label(a,(Rect){12,panel.y+8,panel.w-140,40},DESKTOP_FONT_TITLE,1,TEXT,heading);
+    Rect add={panel.w-116,panel.y+8,104,40};
+    desktop_media_button(a,add,A_PL_ADD,A_FILES,1,tr("Add files"),true,false,true);
+    Rect list=desktop_player_queue_view(a);
+    a->mu.list_top=list.y;a->mu.list_h=list.h;
+    const int row_height=40,gap=6;
+    a->page_content=shown?shown*(row_height+gap)-gap:0;
+    if(a->page_scroll>page_max_scroll(a))a->page_scroll=page_max_scroll(a);
+    if(!shown){
+        desktop_settings_label(a,(Rect){list.x+8,list.y+6,list.w-16,56},DESKTOP_FONT_SECONDARY,2,MUTED,
+                               tr(photos?"Add pictures from Files":"Add music or videos from Files"));
+        return;
+    }
+    a->clip_active=true;a->clip=list;
+    int top=list.y-(int)a->page_scroll,visible=0;
+    for(int n=0;n<(photos?a->ph.queue_count:a->mu.count);n++){
+        if(!photos&&!player_item_shown(a,n))continue;
+        int y=top+visible++*(row_height+gap);
+        if(y+row_height<=list.y)continue;
+        if(y>=list.y+list.h)break;
+        bool selected=photos?n==a->ph.queue_at:n==a->mu.at;
+        const char *title=photos?a->ph.queue[n].name:a->mu.queue[n].name;
+        int action=(photos?A_PH_ITEM:A_PL_ITEM)+n,remove=(photos?A_PH_REMOVE:A_PL_REMOVE)+n;
+        Rect row={list.x,y,list.w,row_height};
+        desktop_settings_tile(a,row,action,12,selected?2:(n&1?5:0));
+        int glyph=photos?ICON_IMAGE:a->mu.tab?ICON_VIDEO:ICON_MUSIC;
+        icon(a,glyph,row.x+10,row.y+9,22,ORANGE);
+        desktop_settings_label(a,(Rect){row.x+42,y,row.w-88,row.h},DESKTOP_FONT_BODY,1,TEXT,title);
+        register_labeled_button(a,(Rect){row.x,y,row.w-40,row.h},action,true,0,title);
+        Rect end={row.x+row.w-40,y,40,row.h};
+        icon(a,ICON_CLOSE,end.x+9,end.y+9,22,TEXT);
+        register_labeled_button(a,end,remove,true,0,tr("Remove from queue"));
+    }
+    a->clip_active=false;
+    scroll_indicator(a,(Rect){list.x+list.w+3,list.y,3,list.h},a->page_scroll,a->page_content,ORANGE);
+}
+
+static void render_desktop_player(App *a){
+    DesktopMedia layout=desktop_media_layout(a);
+    const int width=layout.primary_width;
+    a->mu.list_h=0;
+    desktop_media_pixels=(Rect){0};
+    if(a->mu.full)return;
+    desktop_fixed_caption(a,"Player",ICON_VIDEO,desktop_media_caption_controls(layout),false);
+    static const char *const tab_labels[]={"Music","Video","Photos"};
+    const int tab_icons[]={ICON_MUSIC,ICON_VIDEO,ICON_IMAGE};
+    const int shades[]={2,0,3};
+    int tab_width=MIN(104,(width-24-(layout.columns?0:48)-16)/3);
+    for(int n=0;n<3;n++){
+        int action=n==2?A_PH_TAB:A_PL_TAB+n;
+        Rect tab={12+n*(tab_width+8),56,tab_width,40};
+        desktop_media_button(a,tab,action,tab_icons[n],shades[n],tr(tab_labels[n]),true,a->mu.tab==n,tab_width>=87);
+    }
+    if(!layout.columns)
+        desktop_media_button(a,(Rect){width-52,56,40,40},A_PL_DESKTOP_QUEUE,ICON_QUEUE,3,
+                             tr("Queue"),true,layout.queue_page,false);
+    if(layout.columns||layout.queue_page)desktop_player_queue(a,layout);
+    if(layout.queue_page)return;
+    if(a->mu.tab==2){render_desktop_player_photos(a,layout);return;}
+
+    const bool video=a->mu.tab==1;
+    const bool current=a->mu.count>0&&a->mu.at<a->mu.count&&a->mu.queue[a->mu.at].video==video;
+    Rect body={12,MEDIA_CONTENT_Y,width-24,MAX(1,layout.primary_bottom-MEDIA_CONTENT_Y-12)};
+    rounded(a,body,16,PANEL);
+    const int left=body.x+12,inner=MAX(0,body.w-24);
+    const int tight=body.h<246;
+    const int transport_rows=inner>=216?1:inner>=128?2:3;
+    const int reserved=44+40+transport_rows*44+64;
+    int art_h=CLAMP(body.h-reserved,24,video?520:160);
+    if(tight&&!video)art_h=0;
+    if(!layout.columns){
+        a->mu.list_top=body.y;a->mu.list_h=body.h;
+        a->page_content=reserved+(video?art_h+4:MAX(0,art_h-44))+16;
+        if(a->page_scroll>page_max_scroll(a))a->page_scroll=page_max_scroll(a);
+        a->clip_active=true;a->clip=body;
+    }
+    int y=body.y+8-(layout.columns?0:(int)a->page_scroll);
+    const char *title=current?(a->mu.local.title[0]?a->mu.local.title:a->mu.queue[a->mu.at].name):tr("Nothing plays");
+    const char *subtitle=current?(a->mu.local.subtitle[0]?a->mu.local.subtitle:tr("Local file")):
+        a->mu.reason[0]?a->mu.reason:tr("Add music or videos from Files");
+    if(video){
+        Rect area={left,y,inner,art_h};
+        rectangle(a,area,0x151825u);
+        if(current&&a->mu.video){
+            int fw,fh;player_fit(a,area.w,area.h,&fw,&fh);media_frame_size(a,fw,fh);
+            Rect clip=area;
+            if(!layout.columns){
+                int top=MAX(clip.y,body.y),bottom=MIN(clip.y+clip.h,body.y+body.h);
+                clip.y=top;clip.h=MAX(0,bottom-top);
+            }
+            if(player_blit(a,area.x,area.y,area.w,area.h,clip))desktop_media_pixels=clip;
+        }else icon(a,ICON_VIDEO,area.x+area.w/2-11,area.y+(area.h-22)/2,22,0xe2e7fbu);
+        if(area.h>=48)
+            desktop_media_button(a,(Rect){area.x+area.w-44,area.y+4,40,40},A_PL_FULL,ICON_EXPAND,3,
+                                 tr("Full screen"),current&&a->mu.video,false,false);
+        y+=art_h+4;
+    }
+    int label_x=left;
+    if(!video&&art_h>=60){
+        int cover=MIN(art_h,MAX(60,inner/3));
+        Rect box={left,y,cover,cover};
+        desktop_settings_tile(a,box,0,16,3);
+        icon(a,ICON_MUSIC,box.x+(cover-40)/2,box.y+(cover-40)/2,40,ORANGE);
+        label_x+=cover+14;
+    }
+    desktop_settings_label(a,(Rect){label_x,y,inner+left-label_x,26},DESKTOP_FONT_TITLE,1,TEXT,title);
+    desktop_settings_label(a,(Rect){label_x,y+26,inner+left-label_x,20},DESKTOP_FONT_SECONDARY,1,MUTED,subtitle);
+    y+=video?44:MAX(44,art_h);
+    desktop_media_track(a,(Rect){left,y,inner,40},true,current);
+    y+=42;
+    desktop_player_transport(a,(Rect){left,y,inner,40},player_shown_count(a)>0);
+    y+=transport_rows*44+2;
+    int output_w=inner>=320?148:40;
+    desktop_settings_label(a,(Rect){left,y-2,inner,16},DESKTOP_FONT_SECONDARY,1,MUTED,tr("Player volume"));
+    Rect volume={left,y+14,inner-output_w-8,40};
+    desktop_settings_tile(a,volume,A_PL_VOLUME,12,3);
+    desktop_media_track(a,volume,false,true);
+    desktop_media_button(a,(Rect){left+inner-output_w,y+14,output_w,40},A_PL_OUTPUT,ICON_SPEAKER,4,
+                         player_output_label(a),true,false,output_w>40);
+    a->clip_active=false;
+}
+
+/* A native fullscreen video is fitted as one surface-sized viewport, with
+ * controls rendered separately at the same logical size as windowed mode. */
+static Rect desktop_player_full_picture(const App *a){
+    int source_width=a->mu.src_w>0?a->mu.src_w:16;
+    int source_height=a->mu.src_h>0?a->mu.src_h:9;
+    int height=MEDIA_PANEL_Y-16;
+    int width=MIN(CW,(int)MAX(1,(int64_t)height*source_width/source_height));
+    height=MIN(height,(int)MAX(1,(int64_t)width*source_height/source_width));
+    return (Rect){0,0,width,height};
+}
+
+static void render_desktop_player_full(App *a){
+    for(int n=0;n<a->button_count;n++)a->buttons[n].enabled=false;
+    Rect picture=desktop_player_full_picture(a);
+    rectangle(a,picture,0x000000u);
+    int fw,fh;
+    player_fit(a,picture.w,picture.h,&fw,&fh);
+    media_frame_size(a,fw,fh);
+    player_blit(a,0,0,picture.w,picture.h,picture);
+    if(!a->mu.controls||a->now>=a->mu.controls_until){
+        a->mu.controls=false;
+        register_labeled_button(a,picture,A_PL_SHOW_CONTROLS,true,0,tr("Show playback controls"));
+        return;
+    }
+    int width=MIN(CW,desktop_file_output_width);
+    Rect panel={0,MEDIA_PANEL_Y,width,96};
+    gradient(a,panel,16,PANEL2,PANEL);
+    desktop_media_track(a,(Rect){12,panel.y+4,width-24,40},true,true);
+    desktop_player_transport(a,(Rect){52,panel.y+48,width-104,40},true);
+    desktop_media_button(a,(Rect){width-48,panel.y+48,40,40},A_PL_EXIT_FULL,ICON_CLOSE,3,
+                         tr("Exit full screen"),true,false,false);
+}
+#endif
+
 static void w7_render_player(App*a);
 static void render_player(App*a){
     memset(a->mu.seek_zone,0,sizeof(a->mu.seek_zone));memset(a->mu.vol_zone,0,sizeof(a->mu.vol_zone));
     /* Windows 7's look: Windows Media Player 12 and Photo Viewer (2026-11-29, the owner's mock-ups) */
     if(w7_on()){w7_render_player(a);return;}
+#ifdef MAINLINE_SHELL
+    if(desktop_media_fixed(a)){render_desktop_player(a);return;}
+#endif
     heading(a,"Player",NULL,true);
     /* Music and video, as two tabs of one queue; photos, a third (2026-11-28, the owner). */
     rounded(a,(Rect){28,184,664,72},36,PANEL);
@@ -222,6 +524,9 @@ static Rect pip_rect(App*a){
 }
 static void render_pip(App*a){
     if(a->mu.full){
+#ifdef MAINLINE_SHELL
+        if(desktop_media_fixed(a)){render_desktop_player_full(a);return;}
+#endif
         /* The whole panel: the picture fitted, its controls for a while after a touch. */
         for(int n=0;n<a->button_count;n++)a->buttons[n].enabled=false;  /* the page under it takes no touch */
         rectangle(a,(Rect){0,0,CW,CH},0x000000u);int fw,fh;player_fit(a,CW,CH,&fw,&fh);media_frame_size(a,fw,fh);
@@ -259,7 +564,8 @@ static bool pip_pointer(App*a,bool down,int x,int y){
         if(down&&!a->pointer_down){a->pointer_down=true;a->mu.pip_moved=false;a->mu.drag_dx=x;a->mu.drag_dy=y;a->pressed_action=0;
             for(int n=a->button_count-1;n>=0;n--)if(a->buttons[n].enabled&&inside(a->buttons[n].r,x,y)){a->pressed_action=a->buttons[n].action;break;}}
         else if(!down&&a->pointer_down){a->pointer_down=false;int id=a->pressed_action;a->pressed_action=0;
-            if(id==A_PL_SEEK){if(a->mu.local.duration_ms){uint32_t ms=(uint32_t)((uint64_t)a->mu.local.duration_ms*(uint64_t)(x<52?0:x>668?616:x-52)/616u);a->media_seek_ms=ms;player_local_control(a,A_QS_MEDIA_SEEK);}}
+            if(id==A_PL_SEEK){int lo=a->mu.seek_x0,hi=a->mu.seek_x1;
+                if(a->mu.local.duration_ms&&hi>lo){uint32_t ms=(uint32_t)((uint64_t)a->mu.local.duration_ms*(uint64_t)CLAMP(x-lo,0,hi-lo)/(uint64_t)(hi-lo));a->media_seek_ms=ms;player_local_control(a,A_QS_MEDIA_SEEK);}}
             else if(id)tap_action(a,id);
             a->mu.controls=true;a->mu.controls_until=a->now+4000;}
         a->dirty=true;return true;
@@ -311,7 +617,17 @@ static void player_volume(App*a,int x){
 static bool player_action(App*a,int id){
     if(id==A_PLAYER){a->page_scroll=0;media_link(a,true);screen(a,PLAYER);return true;}
     if(id==A_BACK&&a->screen==PLAYER){if(a->mu.output_sheet){a->mu.output_sheet=false;a->dirty=true;return true;}if(a->mu.video&&a->mu.local.playing)a->mu.pip=true;screen(a,came_from(a,HOME));return true;}
-    if(id==A_PL_TAB||id==A_PL_TAB+1){a->mu.tab=id-A_PL_TAB;a->page_scroll=0;a->dirty=true;return true;}
+#ifdef MAINLINE_SHELL
+    if(id==A_PL_DESKTOP_QUEUE&&desktop_media_fixed(a)){
+        desktop_player_queue_open=!desktop_player_queue_open;a->page_scroll=0;a->focus=-1;a->dirty=true;return true;
+    }
+#endif
+    if(id==A_PL_TAB||id==A_PL_TAB+1){
+#ifdef MAINLINE_SHELL
+        if(desktop_media_fixed(a)){desktop_player_queue_open=false;a->focus=-1;}
+#endif
+        a->mu.tab=id-A_PL_TAB;a->page_scroll=0;a->dirty=true;return true;
+    }
     if(id==A_PL_PLAY){player_local_control(a,A_QS_MEDIA_PLAY);return true;}
     if(id==A_PL_PREV){player_local_control(a,A_QS_MEDIA_PREV);return true;}
     if(id==A_PL_NEXT){player_local_control(a,A_QS_MEDIA_NEXT);return true;}

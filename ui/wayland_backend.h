@@ -84,6 +84,7 @@ typedef struct {
     struct wl_surface *surface;
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *xdg_toplevel;
+    bool media_fullscreen;
     struct zwlr_layer_surface_v1 *layer_surface;
     struct wl_callback *frame;
     struct wl_callback *motion_probe;
@@ -755,6 +756,17 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             int controls=w->width-desktop_home_width()+desktop_home_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
+        if(desktop_media_fixed(a)){
+            DesktopMedia media=desktop_media_layout(a);
+            int controls=w->width-media.caption_width+desktop_media_caption_controls(media);
+            caption=!a->mu.full&&!desktop_photo_expanded&&w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&
+                w->pointer_x>=0&&w->pointer_x<controls;
+        }
+        if(desktop_browser_fixed(a)){
+            int controls=desktop_browser_compact()?w->width-desktop_browser_width()+desktop_browser_caption_controls():
+                DESKTOP_BROWSER_TITLE_END;
+            caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
+        }
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&caption&&desktop_window_page&&w->xdg_toplevel&&w->seat){
             xdg_toplevel_move(w->xdg_toplevel,w->seat,serial);return;
         }
@@ -861,6 +873,16 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();a->last_activity=a->now;
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
+    if(desktop_media_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+        int command=0;
+        if(a->screen==PHOTO_VIEW){
+            if(key==KEY_LEFT)command=A_PH_PREV;
+            else if(key==KEY_RIGHT)command=A_PH_NEXT;
+            else if(key==KEY_ESC)command=A_PH_BACK;
+            else if(symbol==XKB_KEY_F11)command=A_PH_EXPAND;
+        }else if(a->mu.full&&key==KEY_ESC)command=A_PL_EXIT_FULL;
+        if(command){if(pressed)tap_action(a,command);return;}
+    }
     bool editing=a->screen==TERMINAL||a->screen==FILE_EDIT||a->screen==FILE_PROMPT||
                  (a->screen==WEB_BROWSER&&a->web_mode)||(a->kb_drawn&&!desktop_apps_visible(a));
     if(desktop_files_window()&&a->screen==FILE_BROWSER&&!editing&&!a->qs.visible&&
@@ -875,6 +897,21 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
     }
     if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
+    if(!a->web_mode&&desktop_browser_start_scrolls(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+        if(key==KEY_TAB){
+            if(pressed)desktop_browser_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
+            return;
+        }
+        if(key==KEY_PAGEUP||key==KEY_PAGEDOWN){
+            if(pressed){
+                cancel_pointer(a);
+                int page=MAX(DESKTOP_BROWSER_SHORTCUT_HEIGHT,
+                             desktop_browser_start_viewport().h-DESKTOP_CONTROL_LP);
+                page_scroll_to(a,a->page_scroll+(key==KEY_PAGEUP?-page:page));
+            }
+            return;
+        }
+    }
     if(desktop_home_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
             if(pressed)desktop_home_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
@@ -1067,6 +1104,7 @@ static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
         if(sym==XKB_KEY_t)id=A_WEB_NEW_TAB;
         if(sym==XKB_KEY_w)id=A_WEB_TAB_CLOSE+a->web_tab;
         if(sym==XKB_KEY_r)id=A_WEB_RELOAD;
+        if(sym==XKB_KEY_l&&desktop_browser_native())id=A_WEB_ADDRESS;
     }else if(a->hw_mods==HW_ALT){
         if(sym==XKB_KEY_Left&&a->web_can_back)id=A_WEB_HISTORY;
         if(sym==XKB_KEY_Right&&a->web_can_forward)id=A_WEB_FORWARD;
@@ -1546,6 +1584,25 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,int scale,bool square,b
     }
 }
 
+/* Keep the decoded picture opaque inside its own viewport. The window and
+ * the inlaid controls still use the common rounded ARGB frame. */
+static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layout,int scale){
+    Rect box;
+    if(desktop_media_pixels.w<=0||desktop_media_pixels.h<=0||!layout_control(layout,desktop_media_pixels,&box))return;
+    int x0=CLAMP(box.x*scale,0,buffer->width),x1=CLAMP((box.x+box.w)*scale,0,buffer->width);
+    int y0=CLAMP(box.y*scale,0,buffer->height),y1=CLAMP((box.y+box.h)*scale,0,buffer->height);
+    for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++){
+        uint32_t *target=&buffer->pixels[(size_t)y*buffer->width+x];
+        uint32_t color=*target;
+        unsigned alpha=color>>24;
+        if(!alpha||alpha==255)continue;
+        unsigned r=MIN(255u,(((color>>16)&255u)*255u+alpha/2u)/alpha);
+        unsigned g=MIN(255u,(((color>>8)&255u)*255u+alpha/2u)/alpha);
+        unsigned b=MIN(255u,((color&255u)*255u+alpha/2u)/alpha);
+        *target=0xff000000u|(r<<16)|(g<<8)|b;
+    }
+}
+
 static bool shell_wl_present(App*a,bool light_only){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
@@ -1570,12 +1627,17 @@ static bool shell_wl_present(App*a,bool light_only){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,b->width,b->height,w->scale);
+        if(desktop_file_reflow_list(a))
+            layout_file_foreground(a,&w->layout,b->pixels,b->width,b->height,w->scale);
     }
     else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;
     if(desktop_own_glass_frame){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a);
+        glass_body=glass_body||desktop_media_fixed(a);
+        glass_body=glass_body||desktop_browser_start_scrolls(a);
         shell_wl_desktop_frame(b,w->scale,w->square_frame,glass_body);
+        if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,w->scale);
     }
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
@@ -1751,6 +1813,16 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         web_poll(a);web_tick(a);
         if(web_frame_wanted(a)||web_animating(a))a->dirty=true;
         clipboard_tick(a);notices_tick(a);controls_tick(a);desktop_tick(a);poll_job(a);desktop_player_tick(a);photo_pump(a);desktop_file_preview_tick(a);terminal_pump(a);tick_inertia(a,a->now);
+        if(w->xdg_toplevel){
+            bool full=desktop_media_fixed(a)&&((a->screen==PLAYER&&a->mu.full)||
+                (a->screen==PHOTO_VIEW&&desktop_photo_expanded));
+            if(full!=w->media_fullscreen){
+                if(full)xdg_toplevel_set_fullscreen(w->xdg_toplevel,NULL);
+                else xdg_toplevel_unset_fullscreen(w->xdg_toplevel);
+                w->media_fullscreen=full;
+            }
+        }
+        if(a->mu.full&&a->mu.controls&&a->now>=a->mu.controls_until)a->dirty=true;
         if(w->repeat_at&&a->now>=w->repeat_at){shell_wl_key_text(w->repeat_key,true);w->repeat_at=a->now+(unsigned)(1000/(w->repeat_rate?w->repeat_rate:25));}
         if(a->nav_settle_end){if(a->now>=a->nav_settle_end)a->nav_settle_end=0;a->dirty=true;}
         if(a->kb_bubble_until){if(a->now>=a->kb_bubble_until){a->kb_bubble_until=0;a->kb_bubble_cp=0;}a->dirty=true;}

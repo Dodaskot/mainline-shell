@@ -177,6 +177,9 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     A_INSTALL=800,A_INSTALL_REFRESH,A_INSTALL_BOOT,A_INSTALL_STOCK,A_INSTALL_SOURCE,A_INSTALL_BACKUP,A_INSTALL_REVIEW,A_INSTALL_USE_SOURCE,A_INSTALL_CANCEL_PICK,A_INSTALL_PATH_PREV,A_INSTALL_PATH_NEXT,A_INSTALL_CONFIRM,A_INSTALL_FILES,A_INSTALL_RESULT_DONE,A_INSTALL_POWER,A_INSTALL_PENDING=900,
     A_FS_VOLUME_ITEM=1000,A_FS_ENTRY=2000,A_FS_ENTRY_MENU=2100,A_KB_KEY=3000,A_OS=5000,A_TIMEOUT=5010,A_SYS_DESKTOP=5020,A_SYS_ACCOUNT_KEEP=5030,A_SYS_ACCOUNT_NEW,A_SYS_SETUP_NEXT,A_SYS_FIELD_USER,A_SYS_FIELD_PASS,A_FLASH=5070,A_FS_FORMAT_EXT4=5040,A_FS_FORMAT_VFAT,A_FS_FORMAT_F2FS,A_FS_CHECK,A_FS_RESIZE,A_FS_FORMAT_EXFAT,A_JOB_CANCEL=5050,A_JOB_KEEP,A_JOB_CANCEL_YES,A_LOCK_SET=5060,A_LOCK_CLEAR,A_FLASH_TARGET=5200,A_FLASH_CONFIRM=5220,A_FLASH_CANCEL_PICK,A_RESTORE_IMAGE,A_LANGUAGE,A_LANGUAGE_ITEM=5240,A_VIBRATION=5260,A_TZ_DOWN=5270,A_TZ_UP,A_THEME=5280,A_TERMINAL_THEME=5300,A_USB_EJECT=5330,A_ANIMATIONS=5340,A_ANIMATION_ITEM=5350,A_LOCK_MODE=5360,A_ACCESS_TOGGLE=5370,A_ACCESS_ALLOW,A_ACCESS_DENY,A_THEME_ITEM=5400,A_TERMINAL_THEME_ITEM=5440,A_THEME_ADD=5480,A_TERMINAL_ADD,A_THEME_USE,A_THEME_RESTORE,A_THEME_CANCEL_PICK,A_LOCK_KEYBOARD,A_THEME_PHOTO,A_THEME_REMOVE=5500,A_NAV_MODE=5520,A_NAV_BACK=5530,A_NAV_HOME,A_NAV_TERMINAL,A_MENU_CLOSE,A_EFFECTS=5540/*..5542*/,A_WEB_KEEP=5545,A_GLASS=5546,A_GLASS_RESET,A_GLASS_MOTION,A_GLASS_MIRROR,A_GLASS_DOWN=5550/*..5553*/,A_GLASS_UP=5554/*..5557*/,A_GLASS_STYLE=5558/*..5559*/,A_GLASS_GPU=5564,A_W7_MIN=5560,A_W7_MAX,A_W7_CLOSE,A_W7_START,A_W7_TASK=5570/*..5573*/,A_W7_DESK=5575/*..5578*/,A_W7_MENU=5580/*..5596*/,A_W7_TRAY=5597,A_W7_SHOW_DESKTOP=5598,A_W7_COLOR=5660,A_W7_SWATCH=5661/*..5676*/,A_W7_INTENSITY=5677,A_W7_COLOR_SAVE,A_W7_COLOR_CANCEL,A_SYS_WIFI=5600,A_SYS_WIFI_CLEAR,A_SYS_SCRIPT,A_SYS_SCRIPT_CLEAR,A_SYS_USE_SCRIPT,A_SYS_FIELD_SSID,A_SYS_FIELD_WIFI_PASS,A_SYS_APP=5880,A_SYS_MOUNT=5640,A_SYS_MOUNT_RO,A_SYS_MOUNT_RW,A_SYS_MOUNT_CANCEL,A_SYS_DONE_RESTART=5650,A_SYS_DONE_SYSTEMS,A_SYS_DONE_HOME,ICON_LINUX=5100,A_QS_WIFI=9500,A_QS_BT,A_QS_TORCH,A_QS_SOUND,A_QS_TERMINAL,A_QS_GEAR,A_QS_BRIGHTNESS,A_QS_TORCH_BAR,A_QS_VOLUME,A_QS_MEDIA_PREV,A_QS_MEDIA_PLAY,A_QS_MEDIA_NEXT,A_QS_MEDIA_OPEN,A_QS_MEDIA_SEEK,A_QS_JOB,A_QS_BROWSER,A_QS_OUTPUT,A_PLAYER=9540,A_PL_TAB=9541/*..9542*/,A_PL_PLAY=9543,A_PL_PREV,A_PL_NEXT,A_PL_SHUFFLE,A_PL_REPEAT,A_PL_SEEK,A_PL_VOLUME,A_PL_OUTPUT,A_PL_ADD,A_PL_FULL,A_PL_EXIT_FULL,A_PL_SHOW_CONTROLS,A_PL_CLOSE_PIP,A_PL_OUT_CLOSE,A_PL_OUT_ITEM=9560/*..9584*/,A_FS_PLAY=9590,A_FS_ENQUEUE=9591,A_TAB=9610/*..9613*/,A_JOB_OPEN=9620,A_JOB_COLLAPSE,A_JOB_DETAILS,A_HOME_SYSTEM=9630/*..9635*/,A_HOME_TOOL=9640/*..9659*/,A_BLUETOOTH=9700,A_BT_TOGGLE,A_BT_SCAN,A_BT_CONNECT,A_BT_FORGET,A_BT_SHEET_CLOSE,A_BT_PAIR_YES,A_BT_PAIR_NO,A_BT_DEVICE=9710/*..9733*/,A_BT_DISCONNECT=9740/*..9763*/,A_PL_ITEM=10000/*..10095*/,A_PL_REMOVE=10100/*..10195*/,A_PH_ITEM=10200/*..10295*/,A_PH_REMOVE=10300/*..10395*/,
     A_PH_BACK=10400,A_PH_PREV,A_PH_NEXT,A_PH_ROTATE,A_PH_ZOOM,A_PH_INFO,A_PH_SLIDE,A_PH_QUEUE,A_PH_FULL,A_PH_TAB,A_PH_VIEW,A_PH_TAP,A_PH_BACKGROUND,
+#ifdef MAINLINE_SHELL
+    A_PH_ZOOM_IN,A_PH_ZOOM_OUT,A_PH_EXPAND,A_PL_DESKTOP_QUEUE,
+#endif
     ICON_BLUETOOTH=9800,ICON_GEAR,ICON_SUN,ICON_SPEAKER,ICON_MUTE,ICON_PLAY,ICON_PAUSE,ICON_PREV,ICON_NEXT,ICON_MUSIC,ICON_VIDEO,ICON_HEADPHONES,ICON_KEYBOARD_BT,ICON_MOUSE,ICON_EARBUDS,ICON_SPEAKER_BOX,ICON_SHUFFLE,ICON_REPEAT,ICON_EXPAND,ICON_CLOSE,ICON_QUEUE,ICON_PHONE_BT,ICON_PHONE,ICON_FLASH,ICON_CHEVRON,ICON_BACK,ICON_TUNE,ICON_LANGUAGE,ICON_VIBRATE,ICON_DISPLAY,ICON_CLOCK,ICON_LOCK,ICON_THEME,ICON_USB,ICON_KEYBOARD,ICON_ERASE,ICON_TRASH,ICON_NAV,ICON_WIFI,ICON_BROWSER,ICON_TORCH,ICON_OVERVIEW,ICON_CHECK,ICON_CPU,ICON_RAM,ICON_THERMO,ICON_LEAF,ICON_SHIELD,ICON_INFO,ICON_ANDROID,ICON_IMAGE,ICON_ROTATE,ICON_ZOOM,
     /* a theme may draw these as icons of their own (aero_ui.h); drawn otherwise as the icon each stands in for */
     ICON_INSTALL_LINUX,ICON_INSTALL_ANDROID,ICON_LINUX_SYSTEM,ICON_DIAGNOSTICS,ICON_EFFECTS,ICON_TERM_COLORS,ICON_ANIMATION,ICON_INSTALL,
@@ -746,7 +749,15 @@ static bool desktop_settings_keyboard(const App *a);
 static bool desktop_settings_fixed(const App *a);
 static Rect desktop_settings_viewport(const App *a);
 static bool desktop_home_fixed(const App *a);
+static bool desktop_media_fixed(const App *a);
+static Rect desktop_player_queue_view(const App *a);
+static void desktop_fixed_caption(App *,const char *,int,int,bool);
+static void desktop_settings_label(App *,Rect,int,int,uint32_t,const char *);
+static void desktop_settings_tile(App *,Rect,int,int,int);
 static Rect desktop_home_viewport(const App *a);
+static bool desktop_browser_native(void);
+static bool desktop_browser_start_scrolls(const App *a);
+static Rect desktop_browser_start_viewport(void);
 static void desktop_file_browser(App *a);
 static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
@@ -951,9 +962,24 @@ static int page_height_base(const App*a){
    just above the gesture handle, as Files' row (2026-11-30, a tester, #8: Backup, Restore and Verify backup kept
    their buttons where the tabs would be, an empty band under them). */
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
-static int page_height(const App*a){int h=page_height_base(a),room=shell_bottom(a)-page_top(a);return a->screen!=WEB_BROWSER&&room<h?room:h;}
-static Rect page_viewport(const App*a){return(Rect){28,page_top(a),664,page_height(a)};}
-static bool page_scrolls(const App*a){return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
+static int page_height(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
+#endif
+    int h=page_height_base(a),room=shell_bottom(a)-page_top(a);return a->screen!=WEB_BROWSER&&room<h?room:h;
+}
+static Rect page_viewport(const App*a){
+#ifdef MAINLINE_SHELL
+    if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
+    if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport();
+#endif
+    return(Rect){28,page_top(a),664,page_height(a)};
+}
+static bool page_scrolls(const App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_browser_start_scrolls(a))return true;
+#endif
+    return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
     ||(a->screen==PLAYER&&!a->mu.output_sheet)||(a->screen==BT_PAGE&&!a->mu.device_sheet&&!a->bt.pairing_kind);}
 static int64_t page_max_scroll(const App*a){return a->page_content>page_height(a)?a->page_content-page_height(a):0;}
@@ -7359,7 +7385,7 @@ static void render_farewell(App*a,int intent){
    commands keep their page. */
 static bool nav_open(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_files_window())return false;
+    if(desktop_files_window()||desktop_browser_native())return false;
 #endif
     bool job=a->job.pid&&!terminal_job(a->job.kind);
     return !a->locked&&(ui_free(a)||(terminal_screen(a)&&terminal_background_job(a->job.kind))||job)&&a->screen!=SPLASH&&(a->screen!=PROGRESS||a->job.pid)&&a->screen!=POWER_MENU&&a->screen!=LOCKSCREEN&&a->screen!=ACCESS_REQUEST;
@@ -7478,6 +7504,10 @@ static void render(App*a){
         aero_bar_theme=NULL;
         a->frame_uses_home_gutter=a->painting_home_gutter;
     }
+    bool media_window=false;
+#ifdef MAINLINE_SHELL
+    media_window=desktop_media_fixed(a);
+#endif
     a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
     gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
     home_stats_frame_begin(a);home_status_frame_begin(a);
@@ -7540,7 +7570,7 @@ static void render(App*a){
     fx_flush(a);  /* the page's last glass */
     w7_compose(a);  /* Windows 7's window lifted where a finger moved it, opening, closing */
     /* Locked pages show the time and the password, not what the phone is doing. */
-    if(!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);w7_start_menu(a);fx_flush(a);}
+    if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);w7_start_menu(a);fx_flush(a);}
     fx_flush(a);
     key_bubble(a);
     if(!a->recents_capturing){render_web_float(a);fx_flush(a);render_pip(a);fx_flush(a);
@@ -7552,7 +7582,7 @@ static void render(App*a){
     /* The moment a screenshot is taken: the page lights up and settles (the picture itself was composed before). */
     if(a->shot_flash&&a->now>=a->shot_flash&&a->now-a->shot_flash<SHOT_FLASH_MS)veil(a,(Rect){0,0,CW,CH},0,0xffffffu,(int)(96-96*(a->now-a->shot_flash)/SHOT_FLASH_MS));
 #ifdef MAINLINE_SHELL
-    if(desktop_window_page)desktop_caption(a);
+    if(desktop_window_page&&!media_window)desktop_caption(a);
     desktop_focus_ring(a);
 #else
     if(a->focus>=0&&a->focus<a->button_count){Rect r=a->buttons[a->focus].r;line(a,r.x+10,r.y+5,r.x+r.w-10,r.y+5,2,ORANGE);line(a,r.x+10,r.y+r.h-5,r.x+r.w-10,r.y+r.h-5,2,ORANGE);}
@@ -12520,7 +12550,7 @@ static void mouse_wheel(App*a,int notches){
     if(a->mouse_down||a->pointer_down||!notches)return;
     int x=a->mouse_x,y=a->mouse_y;
     if(a->screen==WEB_BROWSER&&a->web_visible&&web_page_shown(a)&&!a->web_menu&&!a->web_fullscreen&&button_at(a,x,y)<0){
-        int bottom=a->web_mode?WEB_KEYBOARD_TOP:(a->nav_mode==NAV_BUTTONS?WEB_BUTTONS_BOTTOM:WEB_PAGE_BOTTOM);
+        int bottom=web_page_bottom(a);
         if(y>=WEB_TOP&&y<bottom){char message[48];snprintf(message,sizeof(message),"W%d %d %d",x/2,(y-WEB_TOP)/2,-notches*MOUSE_WHEEL_PX/2);web_send(a,message);return;}
     }
     enum ScrollSurface kind=scroll_candidate(a,x,y);

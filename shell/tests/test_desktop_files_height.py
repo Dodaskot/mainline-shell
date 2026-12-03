@@ -29,6 +29,7 @@ CASE_MODES = (
 TOP, BOTTOM = 38, 72
 WALLPAPER = (14, 16, 19)
 ROW = re.compile(r"file-(\d{2})\.txt")
+LONG_NAME = "00-Recording notes and measurements for the annual desktop projection and archive review.txt"
 
 
 def painted_rows(reference, frame):
@@ -124,8 +125,12 @@ def exercise(stage, artifacts, selected, gpu=False):
 
         def rows():
             try:
-                return sorted((int(match[1]), rect.y, rect.height, rect.width) for
-                              name, rect in boxes() if (match := ROW.fullmatch(name)) and rect.width > 0)
+                visible = []
+                for name, rect in boxes():
+                    match = ROW.fullmatch(name)
+                    if rect.width > 0 and (match or name == LONG_NAME):
+                        visible.append((int(match[1]) if match else -1, rect.y, rect.height, rect.width))
+                return sorted(visible)
             except GLib.Error:
                 return []
 
@@ -156,6 +161,9 @@ def exercise(stage, artifacts, selected, gpu=False):
         for label, mode, transform, scale, size in CASE_MODES:
             if selected and label != selected:
                 continue
+            long_file = documents / LONG_NAME
+            if label == "qhd":
+                long_file.write_text("Long filename fixture.\n")
             width, height = size
             run("wlr-randr", "--output", OUTPUT, "--custom-mode", mode + "@60Hz", "--transform", transform,
                 "--scale", scale, "--pos", "0,0")
@@ -194,7 +202,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                     # filename pixels in each accessibility rectangle, even on a wide output.
                     painted = []
                     for name, row in boxes():
-                        if not ROW.fullmatch(name) or row.height < 24:
+                        if (not ROW.fullmatch(name) and name != LONG_NAME) or row.height < 24:
                             continue
                         x, y = window_rect["x"] + row.x, window_rect["y"] + row.y
                         probe = (x, y, x + min(row.width, 120), y + row.height)
@@ -202,6 +210,18 @@ def exercise(stage, artifacts, selected, gpu=False):
                         if sum(difference.histogram()[88:]) >= 36:
                             painted.append(row.y + row.height)
                     return painted
+
+                def name_ink_width(frame, rect):
+                    row = box(LONG_NAME)
+                    assert row and row.height == 40
+                    # Measure the filename's visible glyphs between its fixed
+                    # icon and metadata columns. The theme's canvas is dark.
+                    start = rect["x"] + row.x + 30
+                    end = rect["x"] + row.x + row.width - 156
+                    y = rect["y"] + row.y
+                    mask = frame.crop((start, y + 6, end, y + row.height - 6)).convert("L")
+                    return max((i % mask.width for i, pixel in enumerate(mask.tobytes())
+                                if pixel >= 160), default=0) + 1
 
                 original = wait_for(window, f"{label} Files toplevel", files)["rect"]
                 wait_for(lambda: path_is("~") and box("Actions for Documents"), f"{label} Home folder", files)
@@ -224,6 +244,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                 floating_controls = control_sizes("Maximize")
                 original_frame = grab(label + "-windowed", size)
                 original_bounds = painted_rows(reference, original_frame)
+                normal_ink = name_ink_width(original_frame, original) if label == "qhd" else 0
                 assert len(painted_file_rows(original_frame, original)) >= len(original_rows) - 2
                 click("Maximize")
 
@@ -255,6 +276,11 @@ def exercise(stage, artifacts, selected, gpu=False):
                                        "painted_filename_rows":len(painted_list),
                                        "last_painted_filename_surface_y":max(painted_list, default=0)}
                 record = observations[label]
+                if label == "qhd":
+                    wide_ink = name_ink_width(frame, maximized)
+                    record["filename_ink_width"] = [normal_ink, wide_ink]
+                    assert wide_ink >= normal_ink + 320, record
+                    assert maximized_controls["Search in folder"][0] >= floating_controls["Search in folder"][0] + 1200, record
                 (artifacts / "observations.json").write_text(json.dumps(observations, indent=2))
                 print(label, json.dumps(record), flush=True)
 
@@ -316,6 +342,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                 painted_restored = painted_file_rows(restored_frame, restored)
                 assert len(painted_restored) >= len(rows()) - 2 and max(painted_restored, default=0) >= restored["height"]-100
                 record["restored_painted_y"] = restored_bounds
+            long_file.unlink(missing_ok=True)
             (artifacts / "observations.json").write_text(json.dumps(observations, indent=2))
 
     assert not failures, "; ".join(failures)

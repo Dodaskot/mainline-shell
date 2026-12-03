@@ -287,11 +287,11 @@ def style(settings):
         window.ml-window, .ml-window decoration {{ background: {background}; color: {text}; }}
         .ml-dock {{ border-radius: 26px; padding: 7px 8px; }}
         .ml-quick {{ border-radius: 26px; padding: 12px; }}
-        .ml-detail, .ml-notices {{ border-radius: 26px; padding: 12px; font-size: 15px; }}
+        .ml-detail, .ml-notices, .ml-overview {{ border-radius: 26px; padding: 12px; font-size: 15px; }}
         .ml-detail-heading {{ min-height: 48px; }}
         .ml-detail-heading .ml-heading, .ml-notices .ml-heading {{ font-size: 17px; }}
-        .ml-detail .ml-muted, .ml-notices .ml-muted {{ font-size: 13px; }}
-        .ml-detail-tile, .ml-notice-card {{
+        .ml-detail .ml-muted, .ml-notices .ml-muted, .ml-overview .ml-muted {{ font-size: 13px; }}
+        .ml-detail-tile, .ml-notice-card, .ml-overview-card {{
           padding: 6px 9px; border-radius: 14px; border: 1px solid alpha({rim}, .78);
           background-color: alpha({glass}, .56); background-image: {button_light}; box-shadow: {button_rim};
         }}
@@ -301,6 +301,10 @@ def style(settings):
         }}
         .ml-detail switch {{ margin: 0 2px; min-width: 44px; }}
         .ml-detail-stream {{ background-color: alpha({shade}, .28); border-radius: 12px; padding: 2px 6px; }}
+        .ml-overview-card {{ border-radius: 18px; padding: 8px; }}
+        .ml-overview-card.ml-current-window {{ border-color: {accent}; }}
+        .ml-overview-activate {{ font-weight: 600; }}
+        .ml-window-menu {{ border-radius: 16px; }}
         .ml-chrome-glyph, .ml-chrome-tile .ml-vector-icon, .ml-dock-search .ml-vector-icon {{ color: {accent}; }}
         .ml-dock-item.ml-button {{ padding: 2px; }}
         .ml-dock-item label, .ml-dock-search label {{ font-size: 13px; }}

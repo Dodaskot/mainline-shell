@@ -132,7 +132,7 @@ def exercise(artifacts, stage):
             command("grim", "-o", output, artifacts / f"{name}.png")
 
         wait_for(window, TITLE, server)
-        wait_for(lambda: root.get_child_count(), "desktop accessibility registration", desktop)
+        wait_for(lambda: item("Open dock"), "desktop chrome accessibility registration", desktop)
         assert ".configure(2)" in "".join(line for line in foot_trace.read_text().splitlines()
                                          if "zxdg_toplevel_decoration_v1" in line)
 
@@ -142,6 +142,13 @@ def exercise(artifacts, stage):
             wait_for(lambda: has_focus("All displays"), "overview initial keyboard focus", desktop)
 
         overview()
+        tab_to(f"Focus {TITLE}")
+        key(68, 1)  # Shift+F10 opens the card's action menu.
+        wait_for(lambda: (entry := item("Activate")) and entry.get_role() == Atspi.Role.MENU_ITEM,
+                 "keyboard opens overview card actions", desktop)
+        capture("overview-context-menu")
+        key(1)
+        wait_for(lambda: has_focus(f"Focus {TITLE}"), "closing card actions restores focus", desktop)
         maximize = f"Maximize {TITLE}"
         resize = f"Restore size of {TITLE}"
         restore = f"Restore {TITLE}"

@@ -206,7 +206,8 @@ def exercise(stage, out):
         time.sleep(.2)
         full = shot("04-fullscreen")
         key(32, 64)
-        wait_for(lambda: ("Search", "text") in focus_nodes(), "launcher fallback above local fullscreen", desktop)
+        wait_for(lambda: ("Search apps and actions", "text") in focus_nodes(),
+                 "launcher fallback above local fullscreen", desktop)
         fullscreen_launcher = shot("05-fullscreen-with-launcher")
         assert ImageChops.difference(full, fullscreen_launcher).getbbox()
         key(1)
