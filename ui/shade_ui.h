@@ -32,6 +32,7 @@ static int desktop_panel_height(const App *a);
 static bool desktop_panel_notices;
 
 static bool shade_contains(const App *a, int y) {
+    if(mobile_panel_fixed(a))return y>=mobile_panel_top(a);
     if (desktop_mode) return y >= tab_top(a) - 12 - (int)a->qs.height && y < CH;
     return y < a->qs.height;
 }
@@ -97,7 +98,13 @@ static bool qs_capture(App*a){
 static void qs_settle(App*a,float target){a->qs.target=target;a->qs.settle_from=a->qs.height;a->qs.settle_at=a->now?a->now:1;a->qs.dragging=false;a->dirty=true;}
 static void qs_close(App*a){if(a->qs.visible)qs_settle(a,0);}
 static void __attribute__((unused)) qs_open(App*a,bool expanded){
-    if(!a->qs.visible){if(!qs_can_open(a)||!qs_capture(a))return;cancel_pointer(a);a->pointer_requires_release=false;a->qs.visible=true;a->qs.height=0;}
+    if(!a->qs.visible){
+        if(!qs_can_open(a)||!qs_capture(a))return;
+        cancel_pointer(a);a->pointer_requires_release=false;a->qs.visible=true;a->qs.height=0;
+#ifdef MAINLINE_SHELL
+        if(mobile_panel_fixed(a))mobile_panel_scroll_reset();
+#endif
+    }
     a->qs.expanded=expanded;qs_settle(a,(float)(expanded?qs_height_max(a):qs_compact_height(a)));
 }
 /* One frame of settling: an ease-out over QS_SETTLE_MS. Returns whether it still moves. */
@@ -314,7 +321,8 @@ static void qs_slide(App*a,int x,bool done){
     unsigned int p=qs_slider_percent(x);
 #ifdef MAINLINE_SHELL
     if(desktop_mode){
-        if(a->qs.slider==QS_SLIDER_SEEK){
+        if(mobile_panel_fixed(a))p=mobile_panel_slider_value(a,x);
+        else if(a->qs.slider==QS_SLIDER_SEEK){
             char duration[24];qs_time(duration,sizeof(duration),a->media.duration_ms);
             int end=672-text_width(duration,0);
             if(end>600)end=600;
@@ -385,12 +393,18 @@ static bool shade_pointer(App*a,bool down,int x,int y){
            touch swallowed until it lifts, and the shade stayed a few pixels open: 2026-11-22, on the phone). */
         cancel_pointer(a);a->pointer_requires_release=false;a->pointer_down=true;
         s->visible=true;s->dragging=true;s->expanded=false;s->height=(float)y;s->down_height=0;s->down_y=s->arm_y;s->settle_at=0;
+#ifdef MAINLINE_SHELL
+        if(mobile_panel_fixed(a))mobile_panel_scroll_reset();
+#endif
         s->last_y=y;s->last_at=a->now;s->velocity=0;s->slider=QS_SLIDER_NONE;s->moved=true;a->dirty=true;return true;
     }
     if(down&&!a->pointer_down){
         a->pointer_down=true;s->down_x=x;s->down_y=y;s->down_at=a->now;s->down_height=s->height;s->moved=false;s->held=false;
         s->last_y=y;s->last_at=a->now;s->velocity=0;s->slider=QS_SLIDER_NONE;s->settle_at=0;s->target=s->height;
         s->press=shade_contains(a,y)?qs_button_at(a,x,y):0;a->pressed_action=s->press;
+#ifdef MAINLINE_SHELL
+        if(mobile_panel_fixed(a))mobile_panel_begin_touch(a,x,y);
+#endif
         if(s->press==A_QS_BRIGHTNESS&&display_slider_ready(a)){
 #ifdef MAINLINE_SHELL
             if(desktop_mode)desktop_light_grab();
@@ -410,6 +424,9 @@ static bool shade_pointer(App*a,bool down,int x,int y){
 #endif
         if(a->now>s->last_at){float v=direction*(float)(y-s->last_y)/(float)(a->now-s->last_at);s->velocity=s->velocity*0.4f+v*0.6f;s->last_y=y;s->last_at=a->now;}
         if(s->slider){qs_slide(a,x,false);return true;}
+#ifdef MAINLINE_SHELL
+        if(mobile_panel_fixed(a)&&mobile_panel_scroll_drag(a,x,y))return true;
+#endif
         if(!s->moved&&(abs(x-s->down_x)>QS_TAP_SLOP||abs(y-s->down_y)>QS_TAP_SLOP)){s->moved=true;a->pressed_action=0;s->press=0;
             if(abs(y-s->down_y)>=abs(x-s->down_x)){s->dragging=true;s->down_y=y;}}
         if(s->dragging){

@@ -118,26 +118,38 @@ def service():
             del bt[MOUSE]
         invocation.return_value(None)
 
-    def register(path, interface, methods=None):
+    def register(path, interface, methods=None, writable=()):
         keys = props.get((path, interface), {})
-        members = [f'<property name="{k}" type="{v.get_type_string()}" access="read"/>' for k,v in keys.items()]
+        members = [f'<property name="{k}" type="{v.get_type_string()}" '
+                   f'access="{"readwrite" if k in writable else "read"}"/>' for k, v in keys.items()]
         for name, (inputs, outputs) in (methods or {}).items():
             args = ''.join(f'<arg type="{t}" direction="{direction}"/>' for direction, types in
                            (("in", inputs), ("out", outputs)) for t in types)
             members.append(f'<method name="{name}">{args}</method>')
         xml = '<node><interface name="' + interface + '">' + ''.join(members) + '</interface></node>'
         info = Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0]
-        bus.register_object(path, info, method, lambda con,sender,path,iface,k: props[path,iface][k], None)
+        def set_property(_bus, _sender, _path, _interface, key, value):
+            if key not in writable:
+                return False
+            keys[key] = value
+            if key == "WirelessEnabled" and not value.unpack():
+                joined(False)
+            return True
+
+        bus.register_object(path, info, method, lambda con,sender,path,iface,k: props[path,iface][k], set_property)
 
     register(MANAGER, NM, {"AddAndActivateConnection": (["a{sa{sv}}","o","o"], ["o","o"]),
-                           "ActivateConnection": (["o","o","o"], ["o"]), "DeactivateConnection": (["o"], [])})
+                           "ActivateConnection": (["o","o","o"], ["o"]), "DeactivateConnection": (["o"], [])},
+             writable=("WirelessEnabled",))
     register(WLAN, WIRELESS, {"RequestScan": (["a{sv}"], [])})
     for path, iface in ((WLAN,DEVICE), (ACTIVE,NM+".Connection.Active"), (BSS,AP)):
         register(path, iface)
     register(SAVED, PROFILE, {"GetSettings": ([], ["a{sa{sv}}"]), "Delete": ([], [])})
     register("/", "org.freedesktop.DBus.ObjectManager", {"GetManagedObjects": ([], ["a{oa{sa{sv}}}"])})
     register("/org/bluez", BLUEZ+".AgentManager1", {"RegisterAgent": (["o","s"], [])})
-    register(HCI, ADAPTER, {"StartDiscovery": ([], []), "StopDiscovery": ([], []), "RemoveDevice": (["o"], [])})
+    props[HCI, ADAPTER] = bt[HCI][ADAPTER]
+    register(HCI, ADAPTER, {"StartDiscovery": ([], []), "StopDiscovery": ([], []), "RemoveDevice": (["o"], [])},
+             writable=("Powered",))
     register(MOUSE, BT_DEVICE, {m: ([], []) for m in ("Pair","Connect","Disconnect","CancelPairing")})
     names = []
     def acquired(_, name):

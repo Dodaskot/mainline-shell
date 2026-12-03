@@ -51,7 +51,10 @@ static void panel_slider(App *a, int y, const char *name, int glyph, unsigned in
     qs_slider(a, box, percent, available, action);
 }
 
+#include "mobile_panel.h"
+
 static int desktop_panel_height(const App *a) {
+    if(mobile_panel_fixed(a))return mobile_panel_height(a);
     if (desktop_panel_notices) return 1030;
     bool quick=notices.ready||controls.rotation_available||desktop_system_keyboard_available();
     return 690+(quick?90:0)+(a->media.playing?116:0);
@@ -145,6 +148,7 @@ static bool desktop_panel_landscape(const App *a,int width,int height){
 }
 
 static void render_desktop_shade(App *a) {
+    if(mobile_panel_fixed(a)){render_mobile_panel(a);return;}
     int bottom=tab_top(a)-12, height=(int)a->qs.height, top=bottom-height;
     bool landscape=desktop_panel_landscape(a,desktop_file_output_width,desktop_file_output_height);
     if(landscape)

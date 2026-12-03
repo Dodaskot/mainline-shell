@@ -9,6 +9,7 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -18,7 +19,7 @@ from test_motion_wayland import process, sensor_reads
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise_landscape_panel(renderer, session, width, click, screenshot):
+def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll, drag, rotate, env, fixture):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -50,15 +51,27 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot):
     def element(parent, name, role=None):
         return wait_for(lambda: named(parent, name, role), f"visible {name}", session)
 
-    def center(parent, name):
-        rect = element(parent, name).get_extents(Atspi.CoordType.WINDOW)
+    def box(parent, name, role=None):
+        rect = element(parent, name, role).get_extents(Atspi.CoordType.WINDOW)
         assert rect.width > 0 and rect.height > 0, (name, rect)
-        return rect.x + rect.width // 2, rect.y + rect.height // 2
+        return rect.x, rect.y, rect.width, rect.height
+
+    def center(parent, name):
+        x, y, w, h = box(parent, name)
+        return x + w // 2, y + h // 2
+
+    def fixed_controls(panel):
+        switches = ("Wi-Fi, On", "Bluetooth, On") if fixture else ("Wi-Fi, Unavailable", "Bluetooth, Unavailable")
+        metrics = {name: box(panel, name) for name in ("Controls", "Notifications", "Settings", "Close", *switches)}
+        assert all(row[2] >= 48 and row[3] == 48 for row in metrics.values()), metrics
+        return metrics
 
     home = page("Home")
     click(*center(home, "Panel"))
     panel = page("Panel")
+    time.sleep(.4)  # The shade position changes during its 240 ms open animation.
     controls = {name: center(panel, name) for name in ("Controls", "Notifications", "Windows", "Home")}
+    landscape = fixed_controls(panel)
     screenshot("landscape-panel-controls")
     assert controls["Windows"][0] < width * .45, ("navigation must stay left", controls)
     assert controls["Controls"][0] > width * .55 and controls["Notifications"][0] > width * .62, (
@@ -67,13 +80,62 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot):
     click(*controls["Notifications"])
     element(panel, "History")
     screenshot("landscape-panel-notifications")
+    time.sleep(.4)
     notices_controls = center(panel, "Controls")
     click(*notices_controls)
     element(panel, "Brightness", Atspi.Role.SLIDER)
+    time.sleep(.4)
     screenshot("landscape-panel-controls-returned")
-    click(*center(panel, "Home"))
+    scroll(width - 28, 240, 40)
+    wait_for(lambda: named(panel, "Outputs"), "scroll reveals Outputs", session)
+    screenshot("landscape-panel-scrolled")
+    scroll(width - 28, 240, -40)
+    fixed_controls(panel)
+
+    width, height = rotate()
+    time.sleep(.4)  # Output resize must settle before comparing the actual touch bounds.
+    portrait = fixed_controls(panel)
+    screenshot("portrait-panel-controls")
+    if fixture:
+        for name in ("Wi-Fi", "Bluetooth"):
+            click(*center(panel, f"{name}, On"))
+            element(panel, f"{name}, Off")
+            click(*center(panel, f"{name}, Off"))
+            element(panel, f"{name}, On")
+        x, y, w, h = box(panel, "Volume", Atspi.Role.SLIDER)
+        assert h == 48, (x, y, w, h)
+        click(x + 14 + (w - 28) // 4, y + h // 2)
+        def volume():
+            return subprocess.check_output(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+                                           env=env, text=True, timeout=2).startswith("Volume: 0.25")
+        wait_for(volume, "25% volume on private PipeWire sink", session)
+        screenshot("portrait-panel-volume")
+        click(*center(panel, "Wi-Fi"))
+        wifi = page("Wi-Fi")
+        element(wifi, "Private")
+        screenshot("portrait-panel-wifi-details")
+        click(*center(wifi, "Back"))
+        click(*center(page("Home"), "Panel"))
+        time.sleep(.4)
+        click(*center(page("Panel"), "Bluetooth"))
+        bluetooth = page("Bluetooth")
+        screenshot("portrait-panel-bluetooth-details")
+        click(*center(bluetooth, "Back"))
+        click(*center(page("Home"), "Panel"))
+        time.sleep(.4)
+
+    click(*center(page("Panel"), "Close"))
     page("Home")
-    return {"controls": controls, "notifications_controls": notices_controls}
+    drag(width // 2, 6, height // 2)
+    panel = page("Panel")
+    time.sleep(.4)
+    _, y, _, _ = box(panel, "Close")
+    drag(width // 2, y - 4, height - 33)
+    page("Home")
+    return {"controls": controls, "notifications_controls": notices_controls, "landscape_lp": landscape,
+            "portrait_lp": portrait, "wheel_reveals_outputs": True, "top_swipe_and_handle_dismiss": True,
+            "private_radios_and_audio": fixture}
+
 
 
 def initial_mobile_output(compositor, control, env, result):
@@ -205,7 +267,38 @@ def exercise_home_apps(session, click, screenshot, rotate, resize=None):
             "continued_input_after_rotate": True, "viewport_matrix": matrix}
 
 
-def exercise(stage, control, result, home_apps_matrix=False):
+def panel_fixture(work, env, result, stack):
+    runtime = Path(env["XDG_RUNTIME_DIR"])
+    config = Path(env["XDG_CONFIG_HOME"])
+    for key in ("PIPEWIRE_REMOTE", "PIPEWIRE_CONFIG_DIR", "PIPEWIRE_CONFIG_NAME", "PULSE_SERVER"):
+        env.pop(key, None)
+    env.update(PIPEWIRE_RUNTIME_DIR=str(runtime), PULSE_RUNTIME_PATH=str(runtime / "pulse"))
+    address = f"unix:path={work}/controls-bus"
+    env["DBUS_SYSTEM_BUS_ADDRESS"] = address
+    bus = stack.enter_context(process(["dbus-daemon", "--session", "--nofork", f"--address={address}"],
+                                      env, result / "controls-bus.log"))
+    wait_for((work / "controls-bus").is_socket, "isolated system service bus", bus)
+    radio = stack.enter_context(process([sys.executable, "-B", Path(__file__).with_name("test_radios.py"), "service"],
+                                        dict(env, DBUS_SESSION_BUS_ADDRESS=address), result / "radios.log"))
+    wait_for(lambda: "ready" in (result / "radios.log").read_text(), "private radio service", radio)
+    pipeconf = config / "pipewire/pipewire.conf.d"
+    pipeconf.mkdir(parents=True)
+    (pipeconf / "90-fixture.conf").write_text("""context.objects = [ { factory = adapter args = {
+        factory.name = support.null-audio-sink node.name = "fixture-primary" node.description = "Fixture Speakers"
+        media.class = Audio/Sink audio.position = [ FL FR ] } } ]
+    """)
+    pipe = stack.enter_context(process(["pipewire"], env, result / "pipewire.log"))
+    wait_for((runtime / "pipewire-0").is_socket, "private PipeWire socket", pipe)
+    stack.enter_context(process(["wireplumber", "--profile", "policy"], dict(env, DBUS_SESSION_BUS_ADDRESS=address),
+                                result / "wireplumber.log"))
+    def sink_ready():
+        sink = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], env=env,
+                              capture_output=True, timeout=2)
+        return sink.returncode == 0
+    wait_for(sink_ready, "private null audio sink", pipe)
+
+
+def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=False):
     with tempfile.TemporaryDirectory(prefix="ml-mobile-test.", dir="/tmp") as directory, ExitStack() as stack:
         work = Path(directory)
         env = os.environ.copy()
@@ -230,6 +323,8 @@ def exercise(stage, control, result, home_apps_matrix=False):
             (sensor / key).write_text(value + "\n")
         axis = sensor / "in_accel_x_raw"
         env["MAINLINE_SHELL_IIO_ROOT"] = str(sensor.parent)
+        if controls_fixture:
+            panel_fixture(work, env, result, stack)
         initial = initial_mobile_output(stage / "lib/mainline-shell/mainline-compositor", control, env, result)
 
         log = result / "session.log"
@@ -289,14 +384,31 @@ def exercise(stage, control, result, home_apps_matrix=False):
             pointer.send("press")
             pointer.send("release")
 
-        landscape_panel = exercise_landscape_panel(first_renderer, session, width, click, screenshot)
-        landscape_panel["geometry"] = [width, height]
+        def swipe(x, start, end):
+            move(x, start)
+            pointer.send("press")
+            for i in range(1, 7):
+                move(x, start + (end - start) * i // 6)
+                time.sleep(.023)
+            pointer.send("release")
 
-        subprocess.run([modes, "--transform", head["name"], "90"], env=env, check=True, timeout=3)
-        head = wait_for(lambda: output() if output()["transform"] == "90" else None,
-                        "output rotation", session)
-        width, height = (head["rect"][size] for size in ("width", "height"))
-        assert (width, height) == (360, 640), head
+        def scroll(x, y, steps):
+            move(x, y)
+            pointer.send(f"scroll {steps}")
+
+        def rotate_panel():
+            nonlocal head, width, height
+            subprocess.run([modes, "--transform", head["name"], "90"], env=env, check=True, timeout=3)
+            head = wait_for(lambda: output() if output()["transform"] == "90" else None,
+                            "output rotation", session)
+            width, height = (head["rect"][size] for size in ("width", "height"))
+            assert (width, height) == (360, 640), head
+            return width, height
+
+        landscape_panel = exercise_landscape_panel(first_renderer, session, width, click, screenshot,
+                                                   scroll, swipe, rotate_panel, env, controls_fixture)
+        landscape_panel["geometry"] = [640, 360]
+
         wait_for(lambda: screenshot("home", "Favorites"), "Home frame", session)
         wait_for(lambda: sensor_reads(axis, .3), "read-only IIO acquisition", session)
 
@@ -435,9 +547,11 @@ def main():
     parser.add_argument("--desktop-control", type=Path, required=True, help="companion compositor query client")
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--home-apps-matrix", action="store_true", help="include five native Home and Apps viewport changes")
+    parser.add_argument("--controls-fixture", action="store_true", help="exercise Wi-Fi, Bluetooth and a private audio sink")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
-    receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(), args.home_apps_matrix)
+    receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(),
+                       args.home_apps_matrix, args.controls_fixture)
     (args.results / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
 

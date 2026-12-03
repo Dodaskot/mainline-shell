@@ -712,6 +712,10 @@ static bool shell_wl_size(int width,int height){
         browser_clamp(a);
         browser_maybe_load(a);
     }
+    if(resized&&mobile_panel_fixed(a)&&(a->qs.target>0||a->qs.dragging)){
+        a->qs.slider=QS_SLIDER_NONE;
+        qs_settle(a,(float)mobile_panel_height(a));
+    }
     if((int64_t)width*CH<=(int64_t)height*CW){w->vw=width;w->vh=width*CH/CW;}
     else{w->vh=height;w->vw=height*CW/CH;}
     w->vx=(width-w->vw)/2;w->vy=(height-w->vh)/2;shell_wl_scale_update();
@@ -885,7 +889,11 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
     profile_input();
     (void)data;(void)p;(void)time;if(axis!=WL_POINTER_AXIS_VERTICAL_SCROLL)return;
     shell_wl.axis+=wl_fixed_to_double(value)/10.;
-    int notches=(int)shell_wl.axis;if(notches){shell_wl.axis-=notches;mouse_wheel(shell_wl.app,-notches);}
+    int notches=(int)shell_wl.axis;
+    if(notches){
+        shell_wl.axis-=notches;
+        if(!mobile_panel_wheel(shell_wl.app,notches))mouse_wheel(shell_wl.app,-notches);
+    }
 }
 static const struct wl_pointer_listener shell_wl_pointer_listener={
     .enter=shell_wl_pointer_enter,.leave=shell_wl_pointer_leave,.motion=shell_wl_pointer_motion,
@@ -1000,6 +1008,15 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             }
             return;
         }
+    }
+    if(mobile_panel_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&
+       (key==KEY_PAGEUP||key==KEY_PAGEDOWN)){
+        if(pressed){
+            cancel_pointer(a);
+            a->focus=-1;
+            mobile_panel_page(a,key==KEY_PAGEUP?-1:1);
+        }
+        return;
     }
     if(desktop_home_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
@@ -1558,8 +1575,9 @@ static void shell_wl_render(App *a){
     ShellReflowBackdrop *backdrop=&w->reflow_backdrop;
     uint32_t *wall=a->backdrop;
     bool gutter=false,mapped=false,rebuilt=false;
-    bool panel=desktop_panel_landscape(a,w->width,w->height);
-    bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a);
+    bool fixed_panel=mobile_panel_fixed(a);
+    bool panel=!fixed_panel&&desktop_panel_landscape(a,w->width,w->height);
+    bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||fixed_panel;
     bool landscape_home=!fixed_surface&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
                         !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
     if(panel||landscape_home||fixed_surface){
@@ -1597,7 +1615,7 @@ static void shell_wl_render(App *a){
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&
-       !mobile_settings_fixed(a))return 0;
+       !mobile_settings_fixed(a)&&!mobile_panel_fixed(a))return 0;
     /* Match layout_compose's physical source coordinates, including the
        pixels a reflowed group can paint below its nominal bounds. */
     int rows=0;
@@ -1740,7 +1758,7 @@ static bool shell_wl_present(App*a,bool light_only){
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
     if(w->layout.count){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||
-            mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a);
+            mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_panel_fixed(a);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
