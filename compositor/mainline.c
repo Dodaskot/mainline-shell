@@ -1530,6 +1530,14 @@ static struct mainline_output *preferred_output(struct mainline_server *server) 
 
 #include "screenshot.h"
 
+static void translate_box_origin(struct wlr_box *window, const struct wlr_box *previous,
+		const struct wlr_box *area) {
+	if (previous->width > 0 && previous->height > 0 && area->width > 0 && area->height > 0) {
+		window->x += area->x - previous->x;
+		window->y += area->y - previous->y;
+	}
+}
+
 static void relocate_box(struct wlr_box *window, const struct wlr_box *previous,
 		const struct wlr_box *area) {
 	if (previous->width <= 0 || previous->height <= 0 || area->width <= 0 || area->height <= 0) {
@@ -1564,7 +1572,12 @@ static void attach_output(struct mainline_toplevel *toplevel, struct mainline_ou
 	}
 	window_decoration_cancel(toplevel);
 	if (toplevel->output && output && toplevel->restored.width > 0) {
-		relocate_window_box(toplevel, &toplevel->restored, &toplevel->output->usable, &output->usable);
+		if (toplevel->server->mobile) {
+			relocate_window_box(toplevel, &toplevel->restored, &toplevel->output->usable, &output->usable);
+		} else {
+			/* Keep the saved anchor relative to the workarea until the window returns to floating. */
+			translate_box_origin(&toplevel->restored, &toplevel->output->usable, &output->usable);
+		}
 	}
 	toplevel->output = output;
 	toplevel->workspace = output ? output->active_workspace : 0;
@@ -1732,12 +1745,7 @@ static bool arrange_layers(struct mainline_output *output) {
 				window_geometry_stop(window);
 				bool placed = window_is_placed(window);
 				if (placed && !server->mobile) {
-					/* The saved floating box follows this workarea's origin. Fit it
-					 * only on restore, since the current size may be temporary. */
-					if (previous.width > 0 && previous.height > 0 && usable.width > 0 && usable.height > 0) {
-						window->restored.x += usable.x - previous.x;
-						window->restored.y += usable.y - previous.y;
-					}
+					translate_box_origin(&window->restored, &previous, &usable);
 				} else if (placed || window->restore_pending) {
 					relocate_window_box(window, &window->restored, &previous, &usable);
 					if (!placed) {

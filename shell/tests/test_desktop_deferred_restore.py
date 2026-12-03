@@ -23,6 +23,8 @@ FILES = "org.dodaskot.MainlineShell.Files"
 FULL = {"x": 0, "y": 0, "width": 2560, "height": 1440}
 MAXIMIZED = dict(FULL, y=38, height=1330)
 SNAPPED_RIGHT = dict(MAXIMIZED, x=1280, width=1280)
+PORTRAIT = {"x": 2560, "y": 0, "width": 864, "height": 1536}
+PORTRAIT_MAXIMIZED = dict(PORTRAIT, y=38, height=1426)
 
 
 def exercise(stage, artifacts):
@@ -55,8 +57,8 @@ def exercise(stage, artifacts):
             state = json.loads(run(control, "state"))
             return next((entry for entry in state["windows"] if entry["app"] == FILES), None)
 
-        def manage(action):
-            run(control, "window", str(window()["id"]), action)
+        def manage(*action):
+            run(control, "window", str(window()["id"]), *action)
 
         def capture(output, name):
             payload = run("grim", "-s", "1", "-l", "1", "-o", output, "-")
@@ -142,7 +144,46 @@ def exercise(stage, artifacts):
         paused_restore("fullscreen-to-right-snap", "fullscreen", SNAPPED_RIGHT, snap="right", fullscreen=False)
         manage("unsnap")
         expect(floating, snap="", fullscreen=False)
-    print("PASS four CSD restore loops, no old buffer on mixed-DPI neighbor before configure commit")
+
+        def transfer_roundtrip(name, center, portrait, **flags):
+            before = expect(center, output=CENTER, focused=True, **flags)
+            manage("move", RIGHT)
+            across = expect(portrait, output=RIGHT, focused=True, **flags)
+            capture(RIGHT, f"{name}-portrait")
+            manage("move", CENTER)
+            returned = expect(center, output=CENTER, focused=True, **flags)
+            assert before["id"] == across["id"] == returned["id"] and returned["pid"] == files.pid
+            result[name] = {"before": before, "portrait": across, "returned": returned}
+
+        manage("snap-right")
+        expect(SNAPPED_RIGHT, snap="right")
+        manage("fullscreen")
+        transfer_roundtrip("snap-fullscreen-transfer", FULL, PORTRAIT, snap="right", fullscreen=True)
+        manage("fullscreen")
+        expect(SNAPPED_RIGHT, snap="right", fullscreen=False)
+        manage("unsnap")
+        result["snap-fullscreen-transfer"]["floating"] = expect(floating, snap="", fullscreen=False)
+        capture(CENTER, "snap-fullscreen-transfer-floating")
+
+        manage("maximize")
+        transfer_roundtrip("maximize-transfer", MAXIMIZED, PORTRAIT_MAXIMIZED, maximized=True)
+        manage("maximize")
+        result["maximize-transfer"]["floating"] = expect(floating, maximized=False)
+        capture(CENTER, "maximize-transfer-floating")
+
+        # A restore completed on the narrower display still fits its workarea.
+        max_offset = PORTRAIT["width"] - floating["width"]
+        assert 0 < max_offset < floating["x"]
+        manage("fullscreen")
+        expect(FULL, fullscreen=True)
+        manage("move", RIGHT)
+        expect(PORTRAIT, output=RIGHT, fullscreen=True)
+        manage("fullscreen")
+        result["restore-on-portrait"] = expect(dict(floating, x=PORTRAIT["x"] + max_offset),
+                                                output=RIGHT, fullscreen=False, focused=True)
+        capture(RIGHT, "restore-on-portrait")
+        (artifacts / "results.json").write_text(json.dumps(result, indent=2) + "\n")
+    print("PASS CSD restore loops and mixed-DPI transfers preserve the floating anchor and adjacent output")
 
 
 if __name__ == "__main__":
