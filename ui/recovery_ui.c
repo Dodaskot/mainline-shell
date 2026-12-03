@@ -1392,7 +1392,9 @@ static int aero_corner(int radius){return fx_aero()&&radius>AERO_CORNER?AERO_COR
    colour and softer on a light theme (2026-11-28, the owner: on the light theme the bottom bar's ends looked crooked;
    its shadow was made for corners of 24 points under corners of 44, so the ends stood unshaded with a hard line
    around them. Other floating shapes had the same mismatch). */
+static bool desktop_pc_glass(void);
 static void float_shadow(App*a,Rect r,int radius,unsigned int strength){
+    if(desktop_pc_glass())return;  /* PC panes cast their own short shadow (desktop_pane_glass) */
     radius=aero_corner(radius);
     fx_over(a,(Rect){r.x-radius,r.y-radius,r.w+2*radius,r.h+2*radius});  /* it falls over what lies under the shape */
     bool light=fx_light();int m=r.w<r.h?r.w:r.h;if(radius>m/2)radius=m/2;
@@ -3836,9 +3838,59 @@ static void glass_close_inlay(App*a,Rect tile,Rect art){
     glass_inlay=false;
     if(!gg_mode)fx_flush(a);
 }
+/* --- PC tiles and buttons (2026-12-03, the owner: «tiles as Settings in the render, without crooked or cut shaders;
+   hovered they glow; no thin outline») -------------------------------------------------------------------------
+   A desktop window's raised pane is a pastel body, lighter at its top, with a clean light rim and a soft shadow
+   short enough never to reach a scroll clip. No lens, no dispersion and no dark outline line. A pane under the
+   pointer glows in its own tone; held down it glows deeper. Mobile keeps the liquid glass. */
+static bool desktop_pc_glass(void){return desktop_window_page&&!desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
+static bool desktop_pointer_over(const App*a,Rect r){return a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y);}
+static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed_down){
+    bool light=fx_light();Bounds b=canvas_bounds(a);
+    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    /* light, not shade: the tone lifted toward white, a little stronger held down */
+    uint32_t halo=light?mix_rgb(glow,0xffffffu,pressed_down?70u:110u):mix_rgb(glow,0xffffffu,120u);
+    canvas_drop_shadow(a->pixels,b,x0,y0,x1,y1,native,0,0,nx(pressed_down?11:9),halo,light?(pressed_down?235u:210u):(pressed_down?150u:120u));
+}
+/* Close: an even red tint that glows, not a gradient (2026-12-03, the owner). Returns the cross's ink. */
+static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
+    bool light=fx_light();Bounds b=canvas_bounds(a);
+    int x0=nx(key.x),y0=nx(key.y),x1=nx(key.x+key.w),y1=nx(key.y+key.h);float native=(float)radius*1.5f;
+    uint32_t body=light?(down?0xffbfc6u:0xffd7dcu):(down?0x8a2a38u:0x6e2431u);
+    fx_over(a,key);
+    if(ui_effects!=FX_OFF)canvas_drop_shadow(a->pixels,b,x0,y0,x1,y1,native,0,0,nx(down?10:8),0xff4b5eu,light?(down?190u:150u):(down?150u:120u));
+    canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,body,body,light?250u:235u);
+    if(ui_effects!=FX_OFF)glass_edge(a,key,radius,2,0,0xffffffu,light?200u:80u,light?110u:30u);
+    return light?(down?0xa00f25u:0xc4192fu):0xffdfe3u;
+}
+static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,uint32_t glow){
+    bool light=fx_light();Bounds b=canvas_bounds(a);uint32_t white=0xffffffu;
+    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    bool over=desktop_pointer_over(a,r),down=over&&a->pointer_down;
+    fx_over(a,r);
+    /* the shadow: soft, a little below, in the pane's tone on a light ground; it fades out within 8 lp */
+    uint32_t shade=light?mix_rgb(ui_theme->shadow,glow?glow:bottom,120u):0u;
+    if(over)desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
+    else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+3,y0+3,x1-3,y1-3,native,0,nx(3),nx(7),shade,light?72u:140u);
+    canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,top,bottom,alpha);
+    if(over)canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,white,white,down?(light?20u:14u):(light?46u:22u));
+    glass_sheen(a,r,radius,white,light?44u:18u);
+    /* the rim: light all round, brightest at the top, never a dark line */
+    glass_edge(a,r,radius,2,0,white,light?(over?255u:225u):(over?150u:100u),light?(over?170u:120u):(over?70u:34u));
+}
 static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint32_t tint_bottom,unsigned int tint_alpha){
     if(fx_aero()){aero_pane(a,r,radius,nested,tint_top,tint_bottom,tint_alpha);return;}
     fx_begin(a,r);
+    if(nested&&desktop_pc_glass()){
+        uint32_t white=0xffffffu;bool light=fx_light();
+        if(fx_tone>=0&&fx_tone<6){
+            uint32_t tone=ui_theme->tile_fill[fx_tone];
+            desktop_pane_glass(a,r,radius,mix_rgb(tone,white,light?96u:34u),tone,light?236u:214u,
+                               mix_rgb(tone,ui_theme->tile_ink[fx_tone],light?90u:60u));
+        }else if(fx_glow&&tint_alpha>=200u)desktop_pane_glass(a,r,radius,tint_top,tint_bottom,255u,tint_bottom);
+        else desktop_pane_glass(a,r,radius,light?mix_rgb(PANEL2,white,70u):mix_rgb(PANEL2,white,24u),PANEL2,light?214u:200u,0u);
+        return;
+    }
     Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
     bool light=fx_light();
     const uint32_t*glass=gg_mode?NULL:fx_frost(a);
@@ -3984,6 +4036,8 @@ static uint32_t on_chosen_sub(bool chosen,uint32_t ink){
 /* A plain button (the theme's second surface) as glass: translucent, lit along its top. */
 static void glass_button(App*a,Rect r,int radius){
     if(fx_aero()){fx_over(a,r);aero_button(a,r,radius,false);return;}
+    if(desktop_pc_glass()){bool light=fx_light();
+        desktop_pane_glass(a,r,radius,light?mix_rgb(PANEL2,0xffffffu,70u):mix_rgb(PANEL2,0xffffffu,24u),PANEL2,light?214u:200u,0u);return;}
     bool light=fx_light(),max=ui_effects==FX_MAX;Bounds b=canvas_bounds(a);
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
     uint32_t base=PANEL2;

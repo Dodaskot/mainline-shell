@@ -2156,10 +2156,25 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
     if(body_alpha<255){
         uint32_t upper=canvas_mix(BG,ui_theme->tile_fill[3],.43f);
         uint32_t lower=canvas_mix(BG,ui_theme->tile_fill[4],.41f);
+        /* Shadows and glows around controls are drawn over BG. Keying only exact BG left
+           them untinted, as square islands round every pane. Move every pixel by the
+           tint's offset from BG, weighted by how close it is to BG: the ground and soft
+           effects follow the body, content keeps its colour, and no threshold shows. */
+        int br=(int)(BG>>16&255u),bgc=(int)(BG>>8&255u),bb=(int)(BG&255u);
         for(int y=0;y<height;y++){
             uint32_t tint=canvas_mix(upper,lower,(float)y/height);
+            int dr=(int)(tint>>16&255u)-br,dg=(int)(tint>>8&255u)-bgc,db=(int)(tint&255u)-bb;
             uint32_t *row=pixels+(size_t)y*width;
-            for(int x=0;x<width;x++)if((row[x]&0xffffffu)==BG)row[x]=tint;
+            for(int x=0;x<width;x++){
+                uint32_t c=row[x]&0xffffffu;
+                if(c==BG){row[x]=tint;continue;}
+                int r=(int)(c>>16&255u),g=(int)(c>>8&255u),b=(int)(c&255u);
+                int d=MAX(abs(r-br),MAX(abs(g-bgc),abs(b-bb)));
+                if(d>=56)continue;
+                int w=56-d;  /* of 56 */
+                r=CLAMP(r+dr*w/56,0,255);g=CLAMP(g+dg*w/56,0,255);b=CLAMP(b+db*w/56,0,255);
+                row[x]=(uint32_t)r<<16|(uint32_t)g<<8|(uint32_t)b;
+            }
         }
     }
     if(radius&&!daylight&&ui_effects!=FX_OFF&&!fx_aero()){

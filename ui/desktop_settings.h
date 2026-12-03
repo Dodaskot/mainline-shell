@@ -235,7 +235,8 @@ static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
         desktop_tile_surface(a,row,radius,id);
         glass_close_inlay(a,row,(Rect){0});
     }
-    if(pressed(a,id)|| (a->mouse_shown&&inside(row,a->mouse_x,a->mouse_y)))
+    /* PC panes glow under the pointer in their own material (desktop_pane_glass). */
+    if(!desktop_pc_glass()&&(pressed(a,id)|| (a->mouse_shown&&inside(row,a->mouse_x,a->mouse_y))))
         veil(a,row,radius,ORANGE,pressed(a,id)?58u:24u);
 }
 
