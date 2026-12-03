@@ -1959,6 +1959,7 @@ class Output:
         direct = self.desktop.direct
         importer = NativeImporter if direct else Importer
         imported_preview = None
+        blocked_draft = None
         source_checks = {}
         for dialect in ("i3", "sway"):
             source = path / dialect / "config"
@@ -2003,18 +2004,33 @@ class Output:
             report.get_buffer().set_text("\n".join(lines))
             message.set_text(self.tr(f"{len(imported.final)} shortcuts in preview", f"Скорочень у перегляді: {len(imported.final)}"))
 
+        def block_import():
+            nonlocal blocked_draft
+            editor = preview.get_buffer()
+            blocked_draft = editor.get_text(*editor.get_bounds(), False)
+            notebook.set_current_page(1)
+            message.set_text(self.tr("Import incomplete. Fix the source and preview again.",
+                                     "Імпорт неповний. Виправте джерело та повторіть перегляд."))
+
         def import_profiles():
-            nonlocal imported_preview
+            nonlocal imported_preview, blocked_draft
             sources = [(dialect, source) for dialect, (check, source) in source_checks.items() if check.get_active()]
             if not sources:
                 message.set_text(self.tr("Choose an i3 or Sway configuration", "Виберіть конфігурацію i3 або Sway"))
                 return
             try:
-                imported_preview = importer().import_files(sources)
-                preview.get_buffer().set_text(imported_preview.render())
-                display_report(imported_preview)
+                candidate = importer().import_files(sources)
+                display_report(candidate)
+                if any(item.code == "source_unreadable" for item in candidate.diagnostics):
+                    block_import()
+                    return
+                imported_preview = candidate
+                blocked_draft = None
+                preview.get_buffer().set_text(candidate.render())
+                notebook.set_current_page(0)
             except UI_ERRORS as error:
-                message.set_text(str(error))
+                report.get_buffer().set_text(str(error))
+                block_import()
 
         confirm = button(self.tr("Apply profile", "Застосувати профіль"), lambda: apply_profile())
 
@@ -2028,6 +2044,9 @@ class Output:
                 return
             editor = preview.get_buffer()
             text = editor.get_text(*editor.get_bounds(), False)
+            if text == blocked_draft:
+                block_import()
+                return
             try:
                 if direct and imported_preview is not None and text == imported_preview.render():
                     # Preserve original source locations for an unchanged generated preview.
