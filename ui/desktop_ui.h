@@ -584,6 +584,11 @@ typedef struct {
     int recent[2], recent_count, favorites_y;
 } DesktopHomeRows;
 
+/* Leave a private gutter between the two landscape Home columns for their
+ * penumbras. 48 layout points cover the 72-pixel CPU and shorter GPU support.
+ * The full gutter also preserves the phase of the native 8-pixel dither. */
+enum { HOME_COLUMN_PAINT_PAD = 48, HOME_COLUMN_GUTTER = 2 * HOME_COLUMN_PAINT_PAD };
+
 static DesktopHomeRows desktop_home_rows(const App *a){
     DesktopHomeRows rows={
         .files=desktop_file_resume_name(),
@@ -636,7 +641,7 @@ static void desktop_home(App*a){
         }
     }
 
-    y=rows.favorites_y;
+    y=rows.favorites_y+(a->painting_home_gutter?HOME_COLUMN_GUTTER:0);
     text(a, 30, y+17, 1, TEXT, "Favorites");
     button(a, (Rect){486,y,206,74}, desktop_state.edit_pins ? "Done" : "Edit favorites",
            D_EDIT_PINS, true, false, 0);

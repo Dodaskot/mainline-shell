@@ -1286,38 +1286,38 @@ static void shell_wl_render(App *a){
     ShellWayland *w=&shell_wl;
     ShellHomeBackdrop *home=&w->home_backdrop;
     uint32_t *wall=a->backdrop;
-    bool applied=false,rebuilt=false;
+    bool gutter=false,mapped=false,rebuilt=false;
     if(w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
-       !a->soft_blanked&&!a->display_blanked&&ui_theme->backdrop&&wall){
-        ShellLayout layout=layout_home(a,w->width,w->height);
-        if(layout.count){
+       !a->soft_blanked&&!a->display_blanked){
+        ShellLayout layout=layout_home(a,w->width,w->height,true);
+        gutter=layout.count!=0;
+        if(gutter&&ui_theme->backdrop&&wall){
             if(!home->pixels)home->pixels=malloc((size_t)NW*NH*sizeof(*home->pixels));
             if(home->pixels){
                 rebuilt=home->width!=w->width||home->height!=w->height||home->scale!=w->scale||
                         home->revision!=a->backdrop_revision||home->layout.count!=layout.count||
                         memcmp(home->layout.groups,layout.groups,layout.count*sizeof(*layout.groups))!=0;
-                applied=!rebuilt||layout_rebase_home_backdrop(&layout,wall,home->pixels,
+                mapped=!rebuilt||layout_rebase_home_backdrop(&layout,wall,home->pixels,
                                                                w->width*w->scale,w->height*w->scale,w->scale);
-                if(applied&&rebuilt){
+                if(mapped&&rebuilt){
                     home->width=w->width;home->height=w->height;home->scale=w->scale;
                     home->revision=a->backdrop_revision;home->layout=layout;
                 }
             }
+            gutter=mapped;
         }
     }
-    if(applied){
+    if(mapped){
         a->backdrop=home->pixels;
-        a->projecting_backdrop=true;
         if(rebuilt){
             a->shell.glass_theme=NULL;
             aero_bar_theme=NULL;
         }
     }
+    a->painting_home_gutter=gutter;
     render(a);
-    if(applied){
-        a->backdrop=wall;
-        a->projecting_backdrop=false;
-    }
+    a->painting_home_gutter=false;
+    if(mapped)a->backdrop=wall;
 }
 
 static bool shell_wl_present(App*a,bool light_only){
@@ -1334,9 +1334,10 @@ static bool shell_wl_present(App*a,bool light_only){
         }else{fprintf(stderr,"mainline-shell: GPU helper failed; CPU material fallback\n");shell_wl_render(a);pixels=a->pixels;}
     }
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
-    w->layout=layout_home(a,w->width,w->height);
+    w->layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
     if(w->layout.count){
-        const uint32_t *source_wall=a->frame_uses_projected_backdrop?w->home_backdrop.pixels:NULL;
+        const uint32_t *source_wall=a->frame_uses_home_gutter&&ui_theme->backdrop&&a->backdrop?
+                                    w->home_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,b->width,b->height,w->scale);
     }
     else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;

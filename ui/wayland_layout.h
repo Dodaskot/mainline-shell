@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MIT
- * Reflow groups of existing desktop widgets. Each group uses the same sampling
- * rectangle for display and inverse hit testing, including scaled outputs.
+ * Reflow groups of existing desktop widgets. Paint can extend past a group's
+ * nominal rectangles, which continue to define its interactive area.
  */
 #ifndef MAINLINE_WAYLAND_LAYOUT_H
 #define MAINLINE_WAYLAND_LAYOUT_H
-typedef struct { Rect source, destination; } ShellGroup;
+typedef struct { Rect source, destination; int paint_before, paint_after; } ShellGroup;
 typedef struct { ShellGroup groups[12]; unsigned count; } ShellLayout;
 
 static void layout_box(ShellLayout *layout,Rect source,int x,int top,
@@ -77,7 +77,7 @@ static bool mobile_file_toast_row(const App *a){
            shell_reflow_available(a,desktop_file_output_width,desktop_file_output_height);
 }
 
-static ShellLayout layout_home(const App *a,int width,int height){
+static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */
@@ -183,7 +183,11 @@ static ShellLayout layout_home(const App *a,int width,int height){
             layout_group(&layout,view.y+view.h-84,84,744,list_y+MAX(split,content-split)-84,scale,ox,oy);
     }else{
         layout_group(&layout,0,favorites,0,0,scale,ox,oy);
-        layout_group(&layout,favorites,458,744,106,scale,ox,oy);
+        layout_group(&layout,favorites+(home_gutter?HOME_COLUMN_GUTTER:0),458,744,106,scale,ox,oy);
+        if(home_gutter){
+            layout.groups[0].paint_after=HOME_COLUMN_PAINT_PAD;
+            layout.groups[1].paint_before=HOME_COLUMN_PAINT_PAD;
+        }
         int bottom=shell_bottom(a),controls=96+(a->media.playing?112:0);
         layout_group(&layout,bottom-controls,controls,0,favorites+44,scale,ox,oy);
     }
@@ -218,6 +222,12 @@ static bool layout_control(const ShellLayout *layout,Rect control,Rect *out){
     return false;
 }
 
+/* Extend the same sampling transform through the penumbra above a group. */
+static int layout_floor_ratio(int64_t numerator,int denominator){
+    if(numerator<0)return (int)((numerator+1)/denominator)-1;
+    return (int)(numerator/denominator);
+}
+
 /* Paint each movable Home group over the wallpaper it will actually cover.
  * The native canvas and its glass helpers flatten shadow and refraction into
  * RGB, so composing them over a different wallpaper would paste old color. */
@@ -225,8 +235,9 @@ static bool layout_rebase_home_backdrop(const ShellLayout *layout,const uint32_t
                                        uint32_t *mapped,int width,int height,int scale){
     if(width<=0||height<=0||scale<=0||layout->count>G_N_ELEMENTS(layout->groups))return false;
     for(unsigned i=0;i<layout->count;i++){
-        Rect s=layout->groups[i].source,d=layout->groups[i].destination;
-        if(s.x<0||s.y<0||s.w<=0||s.h<=0||s.x>CW-s.w||s.y>CH-s.h||
+        ShellGroup g=layout->groups[i];
+        Rect s=g.source,d=g.destination;
+        if(s.x<0||s.y<g.paint_before||s.w<=0||s.h<=0||s.x>CW-s.w||s.y>CH-s.h-g.paint_after||
            d.x<0||d.y<0||d.w<=0||d.h<=0||d.x>width/scale-d.w||d.y>height/scale-d.h)return false;
     }
     memcpy(mapped,wall,(size_t)NW*NH*sizeof(*mapped));
@@ -239,8 +250,9 @@ static bool layout_rebase_home_backdrop(const ShellLayout *layout,const uint32_t
             int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
             xmap[x]=dx*NW/width;
         }
-        for(int y=0;y<sh;y++){
-            int dy=d.y+(int)((int64_t)(2*y+1)*d.h/(2*sh));
+        for(int y=-nx(group.paint_before);y<sh+nx(group.paint_after);y++){
+            int dy=d.y+layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh);
+            dy=CLAMP(dy,0,height-1);
             const uint32_t *row=wall+(size_t)(dy*NATIVE_HEIGHT/height)*NW;
             uint32_t *target=mapped+(size_t)(sy+y)*NW+sx;
             for(int x=0;x<sw;x++)target[x]=row[xmap[x]];
@@ -263,9 +275,13 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
     for(unsigned i=0;i<layout->count;i++){
         ShellGroup g=layout->groups[i];Rect d=g.destination,s=g.source;
         d.x*=scale;d.y*=scale;d.w*=scale;d.h*=scale;
+        if(d.w<=0||d.h<=0)continue;
+        int sh=nx(s.h),sy0=nx(s.y);
+        int first=-MIN(d.y,(int)((int64_t)nx(g.paint_before)*d.h/sh));
+        int limit=MIN(height-d.y,d.h+(int)(((int64_t)nx(g.paint_after)*d.h+sh-1)/sh));
         for(int x=0;x<d.w;x++)xmap[x]=nx(s.x)+(int)((int64_t)x*nx(s.w)/d.w);
-        for(int y=0;y<d.h;y++){
-            int sy=nx(s.y)+(int)((int64_t)y*nx(s.h)/d.h);
+        for(int y=first;y<limit;y++){
+            int sy=sy0+layout_floor_ratio((int64_t)y*sh,d.h);
             const uint32_t *row=source+(size_t)sy*stride;
             const uint32_t *background=source_wall?source_wall+(size_t)sy*NW:NULL;
             uint32_t *target=frame+(size_t)(d.y+y)*width+d.x;
