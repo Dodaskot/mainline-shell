@@ -103,7 +103,9 @@ def exercise(out, stage):
                     def tap(node):
                         x,y,w,h=bounds(node)
                         pointer.send(f"move {x+w//2} {y+h//2} {width} {height}")
+                        time.sleep(.045)
                         pointer.send("press")
+                        time.sleep(.045)
                         pointer.send("release")
                     def capture(name):
                         # The native capture includes the pointer. Park it clear
@@ -225,11 +227,26 @@ def exercise(out, stage):
                     assert not tilt.get_state_set().contains(Atspi.StateType.SENSITIVE)
                     def has_reflection():
                         current = get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON)
+                        current.clear_cache()
                         return current.get_state_set().contains(Atspi.StateType.CHECKED)
-                    assert has_reflection() and reflection.do_action(0)
-                    wait_for(lambda: not has_reflection(), "reflection disabled", shell)
+                    def reflection_saved(enabled):
+                        return json.loads(prefs.read_text()).get("glass_mirror",True)==enabled and has_reflection()==enabled
+                    assert has_reflection()
+                    if stage:
+                        name=reflection.get_name()
+                        def reflected_row():
+                            row=child(glass,name,Atspi.Role.TOGGLE_BUTTON)
+                            return row if row and row.get_extents(Atspi.CoordType.WINDOW).height==60 else None
+                        tap(wait_for(reflected_row,"full reflection touch target after scrolling",shell))
+                    else:
+                        assert reflection.do_action(0)
+                    try:
+                        wait_for(lambda: reflection_saved(False), "reflection disabled", shell)
+                    except RuntimeError as error:
+                        capture("failed-reflection")
+                        raise RuntimeError(f"{error}; settings={prefs.read_text()}") from error
                     assert get(glass,"Відбиття на склі",Atspi.Role.TOGGLE_BUTTON).do_action(0)
-                    wait_for(has_reflection, "reflection restored", shell)
+                    wait_for(lambda: reflection_saved(True), "reflection restored", shell)
                     gpu_toggle=get(glass,"Скло на GPU",Atspi.Role.TOGGLE_BUTTON)
                     assert gpu_toggle.get_state_set().contains(Atspi.StateType.CHECKABLE)
                     gpu=bounds(gpu_toggle)
