@@ -114,6 +114,54 @@ SCALE = 3
 MAX_TABS = 12
 MAX_VIEWPORT_EDGE = 4096
 MAX_VIEWPORT_PIXELS = 3840 * 2160
+CLIPBOARD_LIMIT = 65536
+CLIPBOARD_WORLD = 'mainline-shell-clipboard'
+CLIPBOARD_SCRIPT = '''globalThis.mainlinePaste = (() => {
+    function activeEditable() {
+        let root = document;
+        while (root) {
+            const node = root.activeElement;
+            if (!node || !node.getClientRects().length ||
+                node.ownerDocument.defaultView.getComputedStyle(node).visibility !== 'visible')
+                return null;
+            if (node.shadowRoot?.activeElement)
+                root = node.shadowRoot;
+            else if (node.localName === 'iframe' || node.localName === 'frame')
+                root = node.contentDocument;
+            else if (node.isContentEditable || (node.matches('input, textarea') && !node.disabled && !node.readOnly))
+                return node;
+            else
+                return null;
+        }
+        return null;
+    }
+    let request = null;
+    return (ticket, commit, value) => {
+        if (!commit) {
+            request?.cancel();
+            const target = activeEditable();
+            if (!target)
+                return false;
+            const controller = new AbortController();
+            const stop = () => {
+                controller.abort();
+                clearTimeout(timer);
+                request = null;
+            };
+            const timer = setTimeout(stop, 5000);
+            target.addEventListener('blur', stop, {once: true, signal: controller.signal});
+            request = {ticket, target, cancel: stop};
+            return true;
+        }
+        const requested = request;
+        if (!requested || requested.ticket !== ticket)
+            return false;
+        requested.cancel();
+        const target = activeEditable();
+        return target === requested.target && target.ownerDocument.execCommand('insertText', false, value);
+    };
+})();
+'''
 
 
 class Browser:
@@ -141,6 +189,14 @@ class Browser:
         self.mouse_pressed = False
         self.page_focused = False
         self.focused_view = None
+        self.paste_request = None
+        self.clipboard_script = None
+        if mobile:
+            # Keep one named world alive between target capture and insertion.
+            self.clipboard_script = Web.UserScript.new_for_world(
+                CLIPBOARD_SCRIPT, Web.UserContentInjectedFrames.TOP_FRAME,
+                Web.UserScriptInjectionTime.START, CLIPBOARD_WORLD, None, None,
+            )
         self.desktop = False
         self.keep = True
         self.cache = private_directory(Path(GLib.get_user_cache_dir())/'mainline-shell/browser')
@@ -264,6 +320,7 @@ class Browser:
         view.connect('load-changed', self.state)
         view.connect('notify::uri', self.state)
         if self.mobile:
+            view.get_user_content_manager().add_script(self.clipboard_script)
             view.get_back_forward_list().connect('changed', lambda *_: self.state(view))
             view.connect('enter-fullscreen', self.enter_fullscreen)
             view.connect('leave-fullscreen', self.leave_fullscreen)
@@ -396,6 +453,7 @@ class Browser:
         desired = self.current if self.viewport and self.visible and self.page_focused else None
         if desired == self.focused_view:
             return
+        self.paste_request = None
         # Offscreen windows never receive seat focus from the compositor.
         # Project the real Shell window's keyboard focus onto its WebView.
         for view, focused in ((self.focused_view, False), (desired, True)):
@@ -434,6 +492,31 @@ class Browser:
         v.event(event)
         if not motion:
             self.damage()
+
+    def paste_text(self, view, text, commit):
+        ticket, _, value = text.partition(' ')
+        if not (ticket.isascii() and ticket.isdecimal() and len(ticket) <= 10):
+            return
+        if not self.mobile or not self.visible or view is not self.focused_view:
+            self.paste_request = None
+            return
+        request = (view, self.revision, ticket)
+        if commit:
+            if self.paste_request != request or not value or len(value.encode()) > CLIPBOARD_LIMIT:
+                return
+            self.paste_request = None
+        else:
+            self.paste_request = request
+        # Run the target check and plaintext edit together in the web process.
+        # Passing the text as an argument keeps it out of JavaScript source.
+        arguments = GLib.Variant('a{sv}', {
+            'ticket': GLib.Variant('s', ticket), 'commit': GLib.Variant('s', '1' if commit else ''),
+            'value': GLib.Variant('s', value),
+        })
+        view.call_async_javascript_function(
+            'return globalThis.mainlinePaste?.(ticket, commit, value)',
+            -1, arguments, CLIPBOARD_WORLD, None, None, None, None,
+        )
 
     def command(self, packet):
         op, text = packet[:1], packet[1:]
@@ -489,6 +572,8 @@ class Browser:
             for ident in closed:
                 if ident in self.tabs and self.tabs[ident] != v:
                     self.tabs.pop(ident).destroy()
+        elif op in ('p', 'P'):
+            self.paste_text(v, text, op == 'P')
         elif op == 'T':
             v.execute_editing_command_with_argument('InsertText', text)
         elif op == 'K' and text in ('Enter','Backspace'):
@@ -541,7 +626,7 @@ class Browser:
 
     def read(self, _fd, _flags):
         try:
-            packet = self.socket.recv(4096)
+            packet = self.socket.recv(CLIPBOARD_LIMIT + 32)
             if not packet:
                 Gtk.main_quit()
                 return False

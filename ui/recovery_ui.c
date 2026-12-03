@@ -742,6 +742,7 @@ static bool desktop_system_action(App *a,int id);
 static bool desktop_system_fixed(const App *a);
 static Rect desktop_system_viewport(const App *a);
 static void clipboard_start(App *a,bool paste);
+static bool shell_wl_browser_can_paste(const App *a);
 static bool shell_wl_copy_selection(App *a);
 static bool shell_wl_receive_text(int *fd);
 static void clipboard_leave_editor(void);

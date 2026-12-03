@@ -216,6 +216,7 @@ static void shell_wl_offer(void *data,struct wl_data_device *device,struct wl_da
 static void shell_wl_selection(void *data,struct wl_data_device *device,struct wl_data_offer *offer){
     (void)device;
     ShellWayland *w=data;
+    clipboard_cancel_browser();
     shell_wl_clear_offer(&w->selection_offer);
     /* The core protocol introduces the selection offer and its MIME types
      * immediately before this event. Read it only on an explicit Paste. */
@@ -1601,15 +1602,27 @@ static void shell_wl_keyboard_leave(void*data,struct wl_keyboard*k,uint32_t seri
     shell_wl.keyboard_focused=false;
     if(shell_wl.data_device)shell_wl_clear_selection(&shell_wl);
 }
-/* Browser chrome handles these once per physical key press, before text input or repeat. */
+static bool shell_wl_browser_can_paste(const App *a){
+    const ShellWayland *w=&shell_wl;
+    return w->mobile&&w->keyboard_focused&&w->browser_focus_sent&&w->browser_focus_pid==a->web_pid&&
+        a->web_fd>=0&&a->web_visible&&a->web_viewport_generation&&a->web_tab_request==a->web_tab_ack&&
+        (mobile_browser_fixed(a)||mobile_browser_fullscreen(a))&&web_page_shown(a)&&!a->web_menu&&
+        a->web_mode!=1&&!a->locked&&!a->soft_blanked&&!a->display_input_blocked&&!a->qs.visible;
+}
+
+/* Browser shortcuts run once per physical key press, before text input or repeat. */
 static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
     App*a=w->app;
     if(!w->keys||a->screen!=WEB_BROWSER||a->web_page||a->web_menu||a->web_grid||
        a->qs.visible||a->locked||a->display_input_blocked||a->soft_blanked)return false;
     if(xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_LOGO,XKB_STATE_MODS_EFFECTIVE)>0)return false;
 
-    if(mobile_browser_fullscreen(a))return false;
     xkb_keysym_t sym=xkb_keysym_to_lower(xkb_state_key_get_one_sym(w->keys,raw_key+8));
+    if(a->hw_mods==HW_CTRL&&shell_wl_edit_shortcut(shell_wl_command_key(sym),raw_key)==KEY_V&&shell_wl_browser_can_paste(a)){
+        clipboard_start_browser(a);
+        return true;
+    }
+    if(mobile_browser_fullscreen(a))return false;
     int id=0;
     if((desktop_browser_native()||mobile_browser_fixed(a))&&(a->hw_mods==HW_CTRL||a->hw_mods==(HW_CTRL|HW_SHIFT))&&
        (sym==XKB_KEY_Tab||sym==XKB_KEY_ISO_Left_Tab)){
@@ -2392,6 +2405,7 @@ static void shell_wl_browser_focus(ShellWayland *w){
     App *a=w->app;
     if(a->web_fd<0||!a->web_viewport_generation){w->browser_focus_pid=0;return;}
     bool focused=w->keyboard_focused&&web_page_shown(a)&&!a->web_menu&&a->web_mode!=1&&!a->qs.visible&&!a->locked;
+    if(!focused)clipboard_cancel_browser();
     if((a->web_pid!=w->browser_focus_pid||focused!=w->browser_focus_sent)&&web_send(a,focused?"k1":"k0")){
         w->browser_focus_pid=a->web_pid;w->browser_focus_sent=focused;
     }

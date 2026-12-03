@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * Text transfers between the editor and other Wayland clients. The mobile
- * editor reads its focused Wayland selection without blocking the renderer.
+ * Text transfers with other Wayland clients. Native paste reads the
+ * focused Wayland selection without blocking the renderer.
  */
 #ifndef MAINLINE_DESKTOP_CLIPBOARD_H
 #define MAINLINE_DESKTOP_CLIPBOARD_H
@@ -10,10 +10,14 @@ static struct {
     bool paste, receiving, abandoned;
     uint64_t deadline;
     size_t cursor, start, end;
+    unsigned browser_token, browser_revision;
+    pid_t browser_process;
     char original[TEXT_LIMIT+1];
     char received[TEXT_LIMIT+1];
     size_t received_length;
 } clipboard = {.fd=-1};
+
+static unsigned clipboard_browser_sequence;
 
 static bool clipboard_utf8(const char *text, size_t length) {
     if (memchr(text, 0, length)) return false;
@@ -32,6 +36,7 @@ static void clipboard_reset(void) {
     clipboard.pid = 0;
     clipboard.receiving = false;
     clipboard.received_length = 0;
+    clipboard.browser_token = 0;
     clipboard.original[0] = 0;
     clipboard.abandoned = false;
 }
@@ -76,7 +81,32 @@ static void clipboard_start(App *a, bool paste) {
     if (paste) copy(clipboard.original,sizeof(clipboard.original),a->fs_text);
 }
 
+static void clipboard_cancel_browser(void) {
+    if (clipboard.browser_token) clipboard_reset();
+}
+
+static void clipboard_start_browser(App *a) {
+    if (clipboard.fd>=0||!shell_wl_browser_can_paste(a)) return;
+    int fd;
+    if (!shell_wl_receive_text(&fd)||fd<0) return;
+    if (!++clipboard_browser_sequence) ++clipboard_browser_sequence;
+    /* Bind the request to the current Web field before the source answers. */
+    char command[24];
+    snprintf(command,sizeof(command),"p%u",clipboard_browser_sequence);
+    if (!web_send(a,command)) {close(fd); return;}
+    clipboard.fd=fd;
+    clipboard.receiving=clipboard.paste=true;
+    clipboard.deadline=milliseconds()+5000;
+    clipboard.browser_token=clipboard_browser_sequence;
+    clipboard.browser_revision=a->web_tab_request;
+    clipboard.browser_process=a->web_pid;
+}
+
 static bool clipboard_paste_target(const App *a) {
+    if (clipboard.browser_token) {
+        return shell_wl_browser_can_paste(a)&&clipboard.browser_process==a->web_pid&&
+            clipboard.browser_revision==a->web_tab_request;
+    }
     size_t start,end;
     mobile_text_range(a,&start,&end);
     return start==clipboard.start&&end==clipboard.end&& !clipboard.abandoned && a->screen==FILE_EDIT && !a->fs_truncated &&
@@ -85,6 +115,17 @@ static bool clipboard_paste_target(const App *a) {
 
 static void clipboard_insert(App *a, const char *text, size_t length) {
     if (!clipboard_paste_target(a)) return;
+    if (clipboard.browser_token) {
+        if (length&&!clipboard_utf8(text,length)) toast(a,"Clipboard text is not UTF-8");
+        else if (length) {
+            char packet[TEXT_LIMIT+24];
+            int prefix=snprintf(packet,sizeof(packet),"P%u ",clipboard.browser_token);
+            memcpy(packet+prefix,text,length);
+            packet[prefix+length]=0;
+            web_send(a,packet);
+        }
+        return;
+    }
     if (length>TEXT_LIMIT-a->fs_length+clipboard.end-clipboard.start) toast(a,"Clipboard text exceeds editor limit");
     else if (!clipboard_utf8(text,length)) toast(a,"Clipboard text is not UTF-8");
     else if (length) {
@@ -108,8 +149,9 @@ static void clipboard_read(App *a) {
         ssize_t used=read(clipboard.fd,clipboard.received+length,sizeof(clipboard.received)-length);
         if (used>0) {
             clipboard.received_length+=(size_t)used;
-            if (clipboard.received_length<=TEXT_LIMIT-a->fs_length+clipboard.end-clipboard.start) return;
-            toast(a,"Clipboard text exceeds editor limit");
+            size_t limit=clipboard.browser_token?TEXT_LIMIT:TEXT_LIMIT-a->fs_length+clipboard.end-clipboard.start;
+            if (clipboard.received_length<=limit) return;
+            toast(a,clipboard.browser_token?"Clipboard text unavailable":"Clipboard text exceeds editor limit");
         } else if (used==0) {
             clipboard.received[length]=0;
             clipboard_insert(a,clipboard.received,length);
