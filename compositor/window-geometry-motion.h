@@ -484,17 +484,36 @@ static bool window_geometry_frame_committed(struct mainline_output *output) {
     return changed;
 }
 
+static struct wlr_scene_node *scene_input_node_at(struct mainline_server *server,
+        double x, double y, double *sx, double *sy) {
+    if (!server->drag_icon) {
+        return wlr_scene_node_at(&server->scene->tree.node, x, y, sx, sy);
+    }
+    /* A drag icon's subsurfaces can have input regions. Keep its entire tree
+       outside hit testing without disabling and damaging it on every motion. */
+    struct wlr_scene_node *layer;
+    wl_list_for_each_reverse(layer, &server->scene->tree.children, link) {
+        if (layer != &server->drag_icons->node) {
+            struct wlr_scene_node *node = wlr_scene_node_at(layer, x, y, sx, sy);
+            if (node) {
+                return node;
+            }
+        }
+    }
+    return NULL;
+}
+
 static struct wlr_scene_node *window_geometry_node_at(struct mainline_server *server,
         double x, double y, double *sx, double *sy, struct window_geometry_mapping *scale) {
     if (scale) {
         *scale = (struct window_geometry_mapping){1, 1};
     }
     if (wl_list_empty(&server->geometry_motions)) {
-        return wlr_scene_node_at(&server->scene->tree.node, x, y, sx, sy);
+        return scene_input_node_at(server, x, y, sx, sy);
     }
     struct window_geometry_frame frame = {.count = 0};
     window_geometry_prepare(server, window_geometry_output_at(server, x, y), &frame, false);
-    struct wlr_scene_node *node = wlr_scene_node_at(&server->scene->tree.node, x, y, sx, sy);
+    struct wlr_scene_node *node = scene_input_node_at(server, x, y, sx, sy);
     if (scale && node && node->type == WLR_SCENE_NODE_BUFFER &&
             wlr_scene_buffer_from_node(node)->point_accepts_input == geometry_buffer_accepts_input) {
         const struct window_geometry_buffer *saved = node->data;

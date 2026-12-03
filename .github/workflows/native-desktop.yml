@@ -83,6 +83,8 @@ jobs:
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_decoration.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_drag_drop.py" \
+            --compositor "$lib/mainline-compositor" --artifacts "$out/drag-drop"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_glass_effects.py" \
             --stage "$stage" --artifacts "$out/shell-glass-accessibility"
           /usr/bin/python -B shell/tests/test_desktop_caption_accessibility.py \
@@ -145,6 +147,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/light/
             ${{ steps.verify.outputs.artifacts_dir }}/cross-output-*/
             ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/drag-drop/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/shell-glass-accessibility/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/caption-accessibility/
             ${{ steps.verify.outputs.artifacts_dir }}/window-overview/

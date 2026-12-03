@@ -106,6 +106,7 @@ struct mainline_contact {
 	int32_t device_id;
 	double x, y;
 	double scale_x, scale_y;
+	double layout_x, layout_y;
 };
 
 struct mainline_server {
@@ -118,6 +119,7 @@ struct mainline_server {
 	struct wlr_scene_output_layout *scene_layout;
 	struct wlr_scene_tree *app_tree;
 	struct wlr_scene_tree *fullscreen_tree;
+	struct wlr_scene_tree *drag_icons, *drag_icon;
 	struct wlr_scene_tree *lock_backgrounds, *lock_surfaces;
 	struct mainline_lock *lock;
 	struct wl_listener new_lock;
@@ -175,6 +177,7 @@ struct mainline_server {
 	struct wl_listener request_set_selection;
 	struct wl_listener request_primary_selection;
 	struct wl_listener request_start_drag;
+	struct wl_listener start_drag, drag_icon_destroy;
 	struct wl_list keyboards;
 	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *inhibitors;
 	struct wl_listener new_inhibitor, keyboard_focus_change;
@@ -824,7 +827,7 @@ static void seat_primary_selection(struct wl_listener *listener, void *data) {
 	}
 }
 
-static void seat_start_drag(struct wl_listener *listener, void *data) {
+static void seat_request_start_drag(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, request_start_drag);
 	struct wlr_seat_request_start_drag_event *event = data;
 	struct wlr_touch_point *point;
@@ -836,6 +839,43 @@ static void seat_start_drag(struct wl_listener *listener, void *data) {
 	} else if (event->drag->source) {
 		wlr_data_source_destroy(event->drag->source);
 	}
+}
+
+static void drag_icon_destroyed(struct wl_listener *listener, void *data) {
+	struct mainline_server *server = wl_container_of(listener, server, drag_icon_destroy);
+	wl_list_remove(&server->drag_icon_destroy.link);
+	server->drag_icon = NULL;
+}
+
+static void position_drag_icon(struct mainline_server *server, double x, double y) {
+	if (server->drag_icon) {
+		wlr_scene_node_set_position(&server->drag_icon->node, (int)x, (int)y);
+	}
+}
+
+static void seat_start_drag(struct wl_listener *listener, void *data) {
+	struct mainline_server *server = wl_container_of(listener, server, start_drag);
+	struct wlr_drag *drag = data;
+	if (!server->drag_icons || !drag->icon || drag->grab_type == WLR_DRAG_GRAB_KEYBOARD) {
+		return;
+	}
+	double x = server->cursor->x, y = server->cursor->y;
+	if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH) {
+		int slot = drag->grab_touch_id;
+		if (slot < 0 || slot >= (int)(sizeof(server->contacts) / sizeof(server->contacts[0])) ||
+				!server->contacts[slot].device) {
+			return;
+		}
+		x = server->contacts[slot].layout_x;
+		y = server->contacts[slot].layout_y;
+	}
+	server->drag_icon = wlr_scene_drag_icon_create(server->drag_icons, drag->icon);
+	if (!server->drag_icon) {
+		return;
+	}
+	server->drag_icon_destroy.notify = drag_icon_destroyed;
+	wl_signal_add(&server->drag_icon->node.events.destroy, &server->drag_icon_destroy);
+	position_drag_icon(server, x, y);
 }
 
 static struct mainline_toplevel *desktop_toplevel_at(
@@ -912,7 +952,9 @@ static void touch_down(struct wl_listener *listener, void *data) {
 		return;
 	}
 	server->contacts[slot] = (struct mainline_contact){
-		event->touch, event->touch_id, x - sx / scale.x, y - sy / scale.y, scale.x, scale.y,
+		.device = event->touch, .device_id = event->touch_id,
+		.x = x - sx / scale.x, .y = y - sy / scale.y, .scale_x = scale.x, .scale_y = scale.y,
+		.layout_x = x, .layout_y = y,
 	};
 	if (window) {
 		focus_toplevel(window);
@@ -929,9 +971,13 @@ static void touch_motion(struct wl_listener *listener, void *data) {
 	if (slot >= 0) {
 		double x, y;
 		touch_absolute_to_layout_coords(server, &event->touch->base, event->x, event->y, &x, &y);
-		const struct mainline_contact *contact = &server->contacts[slot];
+		struct mainline_contact *contact = &server->contacts[slot];
+		contact->layout_x = x;
+		contact->layout_y = y;
 		double sx = (x - contact->x) * contact->scale_x, sy = (y - contact->y) * contact->scale_y;
-		if (server->seat->drag && server->seat->drag->grab_touch_id == slot) {
+		if (server->seat->drag && server->seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH &&
+				server->seat->drag->grab_touch_id == slot) {
+			position_drag_icon(server, x, y);
 			struct wlr_surface *target = NULL;
 			desktop_toplevel_at(server, x, y, &target, &sx, &sy, NULL);
 			if (target) {
@@ -1049,6 +1095,10 @@ static void process_cursor_resize(struct mainline_server *server) {
 }
 
 static void process_cursor_motion(struct mainline_server *server, uint32_t time) {
+
+	if (server->seat->drag && server->seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
+		position_drag_icon(server, server->cursor->x, server->cursor->y);
+	}
 
 	if (server->cursor_mode == MAINLINE_CURSOR_MOVE) {
 		process_cursor_move(server);
@@ -2752,6 +2802,7 @@ int main(int argc, char *argv[]) {
 		server.layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP] = wlr_scene_tree_create(&server.scene->tree);
 	}
 	server.layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] = wlr_scene_tree_create(&server.scene->tree);
+	server.drag_icons = wlr_scene_tree_create(&server.scene->tree);
 	server.lock_backgrounds = wlr_scene_tree_create(&server.scene->tree);
 	server.lock_surfaces = wlr_scene_tree_create(&server.scene->tree);
 	struct wlr_session_lock_manager_v1 *lock_manager = wlr_session_lock_manager_v1_create(server.wl_display);
@@ -2830,8 +2881,10 @@ int main(int argc, char *argv[]) {
 			&server.request_set_selection);
 	server.request_primary_selection.notify = seat_primary_selection;
 	wl_signal_add(&server.seat->events.request_set_primary_selection, &server.request_primary_selection);
-	server.request_start_drag.notify = seat_start_drag;
+	server.request_start_drag.notify = seat_request_start_drag;
 	wl_signal_add(&server.seat->events.request_start_drag, &server.request_start_drag);
+	server.start_drag.notify = seat_start_drag;
+	wl_signal_add(&server.seat->events.start_drag, &server.start_drag);
 	if (testing) {
 		struct wlr_virtual_pointer_manager_v1 *pointers = wlr_virtual_pointer_manager_v1_create(server.wl_display);
 		server.virtual_pointer.notify = add_virtual_pointer;
@@ -2928,6 +2981,7 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.request_set_selection.link);
 	wl_list_remove(&server.request_primary_selection.link);
 	wl_list_remove(&server.request_start_drag.link);
+	wl_list_remove(&server.start_drag.link);
 	wl_list_remove(&server.new_inhibitor.link);
 	wl_list_remove(&server.keyboard_focus_change.link);
 	if (testing) {
