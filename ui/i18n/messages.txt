@@ -3104,3 +3104,6 @@ Document actions
 Select text
 Close search
 Tap to select text
+Return to Player
+Close video
+Resize video

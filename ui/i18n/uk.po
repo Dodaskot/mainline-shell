@@ -9303,3 +9303,12 @@ msgstr "Закрити пошук"
 
 msgid "Tap to select text"
 msgstr "Торкніться, щоб виділити текст"
+
+msgid "Return to Player"
+msgstr "Повернутися до плеєра"
+
+msgid "Close video"
+msgstr "Закрити відео"
+
+msgid "Resize video"
+msgstr "Змінити розмір відео"

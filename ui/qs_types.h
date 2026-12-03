@@ -67,6 +67,12 @@ typedef struct {
 #define MEDIA_QUEUE_MAX 96
 typedef struct { char name[192], volume[64], path[1024]; uint64_t device_number, inode; bool video; } MediaItem;
 typedef struct {
+    int x,y,width,screen_width;
+    int grab_x,grab_y,start_x,start_y,start_width;
+    int first_control,last_control,action;
+    bool active,moved,right;
+} MobilePipState;
+typedef struct {
     int svc_fd, player_fd;          /* -1 when not connected (initialize sets them) */
     uint8_t *shm;                   /* the player's pictures (shared memory it sent) */
     bool spawned; int spawns; uint64_t spawned_at, retry_at;
@@ -81,6 +87,7 @@ typedef struct {
     int tab;                        /* the player's page: 0 music, 1 video */
     int list_top, list_h;           /* where the page's list scrolls: the player above it stands still (2026-11-28) */
     bool pip, full, pip_drag, pip_moved, controls; int pip_x, pip_y, pip_w, drag_dx, drag_dy; uint64_t controls_until;
+    MobilePipState mobile_pip;
     int seek_x0, seek_x1;  /* where the page's seek bar runs (2026-11-29: Windows 7's player has its own) */
     char error[200]; uint64_t error_until;
     bool output_sheet, device_sheet; int device_index;

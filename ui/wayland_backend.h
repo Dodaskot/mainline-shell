@@ -954,6 +954,8 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
         }
         return;
     }
+    int x,y;
+    if(shell_wl_position(w->pointer_x,w->pointer_y,&x,&y)&&mobile_pip_at(a,x,y))return;
     shell_wl.axis+=wl_fixed_to_double(value)/10.;
     int notches=(int)shell_wl.axis;
     if(notches){

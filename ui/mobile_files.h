@@ -7,7 +7,7 @@ enum { MOBILE_FILES_ROW_LP=64, MOBILE_FILES_ROW_GAP_LP=8, MOBILE_FILES_SCRIM_ALP
 static bool mobile_files_fixed(const App *a){
     return desktop_mobile_session&&desktop_mode&&!desktop_window_page&&a->screen==FILE_BROWSER&&
         !files_picking(a)&&!w7_on()&&!a->locked&&!a->qs.visible&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
-        !a->mu.device_sheet&&!pip_shown(a)&&!task_shown(a)&&desktop_file_output_width>=320&&
+        !a->mu.device_sheet&&!task_shown(a)&&desktop_file_output_width>=320&&
         desktop_file_output_height>=360;
 }
 

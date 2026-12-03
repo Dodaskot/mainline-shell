@@ -886,6 +886,7 @@ static void desktop_show(App*a,int view){
 }
 #include "desktop_files.h"
 #include "mobile_text.h"
+#include "mobile_pip.h"
 static void desktop_caption_icon(App *a, Rect button, int action, int size, uint32_t c)
 {
     int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
@@ -1215,6 +1216,7 @@ static bool desktop_action(App*a,int id){
     case A_PH_TAP:case A_PH_BACK:case A_PH_PREV:case A_PH_NEXT:case A_PH_ROTATE:case A_PH_INFO:
     case A_PH_QUEUE:case A_PH_FULL:case A_PH_ZOOM:case A_PH_SLIDE:case A_PH_VIEW:case A_PH_BACKGROUND:
     case A_PH_ZOOM_IN:case A_PH_ZOOM_OUT:case A_PH_EXPAND:case A_PL_DESKTOP_QUEUE:
+    case A_PL_PIP_RETURN:case A_PL_PIP_RESIZE:
     case A_THEME:case A_HOME_THEME:case A_GLASS:case A_GLASS_MIRROR:case A_ANIMATIONS:case A_LANGUAGE:case A_TERMINAL_THEME:
     case A_FS_PREV:case A_FS_NEXT:case A_FS_OPEN:case A_FS_UP:case A_FS_VOLUME:case A_FS_REFRESH:
     case A_FS_READ:case A_FS_EDIT:case A_FS_NEW_FILE:case A_FS_MKDIR:case A_FS_RENAME:case A_FS_COPY:case A_FS_DELETE:case A_FS_PROMPT_NEXT:case A_FS_CONFIRM:

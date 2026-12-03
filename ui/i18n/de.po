@@ -9213,3 +9213,12 @@ msgstr "Suche schließen"
 
 msgid "Tap to select text"
 msgstr "Zum Auswählen auf den Text tippen"
+
+msgid "Return to Player"
+msgstr "Zurück zum Player"
+
+msgid "Close video"
+msgstr "Video schließen"
+
+msgid "Resize video"
+msgstr "Videogröße ändern"

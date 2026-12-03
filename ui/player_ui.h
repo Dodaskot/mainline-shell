@@ -30,7 +30,7 @@ static bool player_blit(App*a,int x,int y,int w,int h,Rect clip){
     int dw=(int)fw,dh=(int)fh;
 #ifdef MAINLINE_SHELL
     /* A paused decoder may still hold the previous viewport-sized frame. */
-    if(desktop_media_fixed(a)||mobile_player_fixed(a)){
+    if(desktop_media_fixed(a)||mobile_player_fixed(a)||mobile_pip_fixed(a)){
         const int room_w=nx(w),room_h=nx(h);
         if((int64_t)room_w*fh<=(int64_t)room_h*fw){
             dw=room_w;dh=(int)((int64_t)room_w*fh/fw);
@@ -509,6 +509,9 @@ static void render_player_outputs(App*a){
 /* --- the window over the interface, and the full screen ----------------------------------------------- */
 /* Under the shade and under a sheet of the page it gives way (2026-11-22, the owner: they always win). */
 static bool pip_shown(const App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_pip_suppressed(a))return false;
+#endif
     return a->mu.video&&a->mu.pip&&!a->mu.full&&a->screen!=PLAYER&&!a->locked&&a->screen!=SPLASH&&a->screen!=LOCKSCREEN&&
            !(a->screen==WEB_BROWSER&&a->web_fullscreen)&&!a->qs.visible&&!page_sheet_open(a);
 }
@@ -542,6 +545,9 @@ static void render_pip(App*a){
         return;
     }
     if(!pip_shown(a))return;
+#ifdef MAINLINE_SHELL
+    if(mobile_pip_fixed(a)){render_mobile_pip(a);return;}
+#endif
     Rect r=pip_rect(a);int vh=r.h-PIP_HEAD-PIP_FOOT;
     float_shadow(a,r,28,120);
     rounded(a,r,28,BG);rounded(a,r,28,PANEL);  /* opaque: a panel of a glass theme lets the page show through */
@@ -573,6 +579,9 @@ static bool pip_pointer(App*a,bool down,int x,int y){
         a->dirty=true;return true;
     }
     if(!pip_shown(a))return false;
+#ifdef MAINLINE_SHELL
+    if(mobile_pip_fixed(a))return mobile_pip_pointer(a,down,x,y);
+#endif
     Rect r=pip_rect(a);
     if(down&&!a->pointer_down){
         if(!inside(r,x,y))return false;
@@ -617,6 +626,9 @@ static void player_volume(App*a,int x){
     char line[24];snprintf(line,sizeof(line),"volume %d\n",v);media_player_send(a,line);a->dirty=true;
 }
 static bool player_action(App*a,int id){
+#ifdef MAINLINE_SHELL
+    if((id==A_PL_PIP_RETURN||id==A_PL_PIP_RESIZE)&&mobile_pip_fixed(a))return mobile_pip_action(a,id);
+#endif
     if(id==A_PLAYER){a->page_scroll=0;media_link(a,true);screen(a,PLAYER);return true;}
     if(id==A_BACK&&a->screen==PLAYER){if(a->mu.output_sheet){a->mu.output_sheet=false;a->dirty=true;return true;}if(a->mu.video&&a->mu.local.playing)a->mu.pip=true;screen(a,came_from(a,HOME));return true;}
 #ifdef MAINLINE_SHELL

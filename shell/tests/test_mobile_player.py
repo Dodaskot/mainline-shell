@@ -41,7 +41,7 @@ def make_media(home, work):
     return alsa
 
 
-def exercise(stage, control, result):
+def exercise(stage, control, result, pip_only=False, startup_timeout=12):
     with tempfile.TemporaryDirectory(prefix="ml-mob-player.", dir="/tmp") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
@@ -62,11 +62,11 @@ def exercise(stage, control, result):
                                               result / "session.log"))
         runtime = Path(env["XDG_RUNTIME_DIR"])
         display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*") if path.is_socket()), None),
-                           "private mobile Wayland display", session)
+                           "private mobile Wayland display", session, timeout=startup_timeout)
         env.update(XDG_RUNTIME_DIR=str(display.parent), WAYLAND_DISPLAY=display.name)
         state_dir = display.parent / "mainline-shell"
         renderer = wait_for(lambda: int((state_dir / "shell.pid").read_text()) if (state_dir / "shell.pid").exists() else None,
-                            "mobile renderer", session)
+                            "mobile renderer", session, timeout=startup_timeout)
         prefix = b"DBUS_SESSION_BUS_ADDRESS="
         address = next(value[len(prefix):] for value in Path(f"/proc/{renderer}/environ").read_bytes().split(b"\0")
                        if value.startswith(prefix))
@@ -194,6 +194,7 @@ def exercise(stage, control, result):
             click("Files", "Home")
             folder(name)
 
+        wait_for(lambda: node("Player", "Home"), "Player on the first Home frame", session, timeout=startup_timeout)
         click("Player", "Home")
         portrait = controls()
         assert not target("Play")[-1], "empty Music has a working playback control"
@@ -225,6 +226,69 @@ def exercise(stage, control, result):
         home_folder("Clips")
         click("Clip.mp4")
         wait_for(lambda: fit("video-first-frame", "red"), "decoded red video", session)
+        if pip_only:
+            click("Back", "Media player")
+            pip_controls = ("Return to Player", "Close video", "Pause", "Resize video")
+            files = {name: target(name, "Files")[:4] for name in (*pip_controls, "Folder actions", "New folder")}
+            assert all(files[name][2:4] == [48, 48] for name in (*pip_controls, "Folder actions")), files
+            assert files["New folder"][2] >= 48 and files["New folder"][3] == 48, files
+            card_bottom = files["Resize video"][1]+files["Resize video"][3]
+            assert card_bottom < files["New folder"][1], files
+            screen("pip-files")
+            click("Pause", "Files")
+            target("Play", "Files")
+            seek = target("Playback position", "Files")
+            tap(seek[0]+seek[2]*4//5, seek[1]+seek[3]//2)
+            wait_for(lambda: fit("pip-files-paused-seek", "blue", False), "paused PiP seek into blue video", session)
+            resize = target("Resize video", "Files")
+            x, y = resize[0]+24, resize[1]+24
+            move(x, y)
+            pointer.send("press")
+            move(x-32, y+1)
+            time.sleep(.15)
+            pointer.send("release")
+            wait_for(lambda: (current := node("Playback position", "Files")) and current[2] > seek[2]+12,
+                     "PiP resize expanded its slider", session)
+            screen("pip-resized")
+            move_target = target("Return to Player", "Files")
+            x, y = move_target[0]-22, move_target[1]+24
+            move(x, y)
+            pointer.send("press")
+            move(max(20,x-115), max(78,y-46))
+            time.sleep(.15)
+            pointer.send("release")
+            moved = wait_for(lambda: (current := node("Close video", "Files")) and
+                             current[0]+35 < files["Close video"][0] and current,
+                             "PiP snapped left after drag", session)
+            screen("pip-moved")
+            click("Home", "Files")
+            target("Close video", "Home")
+            screen("pip-home")
+            click("Apps", "Home")
+            target("Close video", "Applications")
+            screen("pip-apps")
+            pose("0", (640, 360))
+            wide = {name: target(name, "Applications")[:4] for name in ("Close video", "Return to Player",
+                                                                       "Play", "Resize video", "Home")}
+            assert all(wide[name][2:4] == [48,48] for name in wide if name != "Home"), wide
+            assert wide["Resize video"][1]+48 < wide["Home"][1], wide
+            screen("pip-apps-landscape")
+            click("Return to Player", "Applications")
+            controls()
+            assert not node("Exit full screen", "Media player")
+            wait_for(lambda: fit("pip-returned-player", "blue", False), "same paused movie returned to Player", session)
+            move(126, 276)
+            pointer.send("scroll 50")
+            time.sleep(.55)
+            assert target("Play", "Media player")[-1]
+            click("Play", "Media player")
+            target("Pause", "Media player")
+            click("Back", "Media player")
+            click("Close video")
+            wait_for(lambda: not node("Return to Player"), "PiP closed", session)
+            screen("pip-closed")
+            return {"files": files, "left_after_drag": moved[:4], "landscape": wide,
+                    "paused_seek_and_return": True, "resized": True, "closed": True}
         click("Pause")
         seek = target("Playback position")
         tap(seek[0]+seek[2]*4//5, seek[1]+seek[3]//2)
@@ -344,8 +408,11 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--desktop-control", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--pip-only", action="store_true", help="Exercise playback and picture-in-picture placement")
+    parser.add_argument("--startup-timeout", type=float, default=12, help="Seconds to allow for the first UI frame")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
-    report = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve())
+    report = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(), args.pip_only,
+                      args.startup_timeout)
     (args.results / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("PASS native mobile Player, touch metrics, paused seek and rotation")
+    print("PASS native mobile PiP" if args.pip_only else "PASS native mobile Player, touch metrics, paused seek and rotation")

@@ -9192,3 +9192,12 @@ msgstr "Cerrar búsqueda"
 
 msgid "Tap to select text"
 msgstr "Toca para seleccionar texto"
+
+msgid "Return to Player"
+msgstr "Volver al reproductor"
+
+msgid "Close video"
+msgstr "Cerrar vídeo"
+
+msgid "Resize video"
+msgstr "Cambiar el tamaño del vídeo"

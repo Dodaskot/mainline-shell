@@ -179,6 +179,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     A_PH_BACK=10400,A_PH_PREV,A_PH_NEXT,A_PH_ROTATE,A_PH_ZOOM,A_PH_INFO,A_PH_SLIDE,A_PH_QUEUE,A_PH_FULL,A_PH_TAB,A_PH_VIEW,A_PH_TAP,A_PH_BACKGROUND,
 #ifdef MAINLINE_SHELL
     A_PH_ZOOM_IN,A_PH_ZOOM_OUT,A_PH_EXPAND,A_PL_DESKTOP_QUEUE,
+    A_PL_PIP_RETURN,A_PL_PIP_RESIZE,
 #endif
     ICON_BLUETOOTH=9800,ICON_GEAR,ICON_SUN,ICON_SPEAKER,ICON_MUTE,ICON_PLAY,ICON_PAUSE,ICON_PREV,ICON_NEXT,ICON_MUSIC,ICON_VIDEO,ICON_HEADPHONES,ICON_KEYBOARD_BT,ICON_MOUSE,ICON_EARBUDS,ICON_SPEAKER_BOX,ICON_SHUFFLE,ICON_REPEAT,ICON_EXPAND,ICON_CLOSE,ICON_QUEUE,ICON_PHONE_BT,ICON_PHONE,ICON_FLASH,ICON_CHEVRON,ICON_BACK,ICON_TUNE,ICON_LANGUAGE,ICON_VIBRATE,ICON_DISPLAY,ICON_CLOCK,ICON_LOCK,ICON_THEME,ICON_USB,ICON_KEYBOARD,ICON_ERASE,ICON_TRASH,ICON_NAV,ICON_WIFI,ICON_BROWSER,ICON_TORCH,ICON_OVERVIEW,ICON_CHECK,ICON_CPU,ICON_RAM,ICON_THERMO,ICON_LEAF,ICON_SHIELD,ICON_INFO,ICON_ANDROID,ICON_IMAGE,ICON_ROTATE,ICON_ZOOM,
     /* a theme may draw these as icons of their own (aero_ui.h); drawn otherwise as the icon each stands in for */
@@ -806,6 +807,12 @@ static bool mobile_player_fixed(const App *a);
 static Rect mobile_player_viewport(void);
 static void render_mobile_player(App *a);
 static void render_mobile_player_full(App *a);
+static bool mobile_pip_suppressed(const App *a);
+static bool mobile_pip_fixed(const App *a);
+static bool mobile_pip_at(App *a,int x,int y);
+static void render_mobile_pip(App *a);
+static bool mobile_pip_pointer(App *a,bool down,int x,int y);
+static bool mobile_pip_action(App *a,int id);
 static bool mobile_photo_fixed(const App *a);
 static Rect mobile_photo_area(const App *a);
 static Rect mobile_photo_info_viewport(const App *a);
@@ -7754,7 +7761,7 @@ static void render(App*a){
     home_stats_frame_end(a);home_status_frame_end(a);
     a->dirty=false;
 }
-static void cancel_pointer(App*a){a->sound_swallow=a->sound_bar_drag=a->torch_bar_drag=false;a->mu.slider_drag=0;if(a->android_pattern_drag)pattern_wipe(a);web_cancel_touch(a);a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->nav_settle_end=0;stop_inertia(a,"cancel");if(a->pointer_down)a->pointer_requires_release=true;a->pressed_action=0;a->pointer_down=false;a->display_brightness_drag=false;a->editor_drag=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;}
+static void cancel_pointer(App*a){a->sound_swallow=a->sound_bar_drag=a->torch_bar_drag=false;a->mu.slider_drag=0;a->mu.mobile_pip.active=false;if(a->android_pattern_drag)pattern_wipe(a);web_cancel_touch(a);a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->nav_settle_end=0;stop_inertia(a,"cancel");if(a->pointer_down)a->pointer_requires_release=true;a->pressed_action=0;a->pointer_down=false;a->display_brightness_drag=false;a->editor_drag=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;}
 /* The page under a finger changed or was read again: what the finger pressed is gone. A navigation
  * gesture belongs to no page and goes on (2026-11-11, on the phone: Home swiped while the volumes
  * were still read was dropped when that read ended). */
