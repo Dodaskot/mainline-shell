@@ -156,13 +156,20 @@ def exercise(stage, output, mode, gpu, system_only):
 
         def verify_light_and_glass(compact=False):
             prefs = config / "settings.json"
+            previous_back = None
+            if not compact:
+                geometry(("Glass", "Back"))
+                previous_back = nodes()["Back"]
             click("Glass")
-            if compact:
-                # The renderer may keep the underlying search frame until the new page is presented.
-                wait_for(lambda: checked("Realistic glass"), "compact material page", client)
+            # A client may still hold the previous page's Back during the transition.
+            if previous_back:
+                previous = previous_back.get_extents(Atspi.CoordType.WINDOW)
+                previous_size = (previous.width, previous.height)
+                assert previous_size == (40, 40) or max(previous_size) <= 0, (previous.x, previous.y, *previous_size)
+            wait_for(lambda: checked("Realistic glass"), "Light and glass page", client)
             options = ("Back", "Off", "Balanced", "Maximum", "Realistic glass", "Rainbow")
             option_layout = geometry(options)
-            assert {box[3] for box in option_layout.values()} == {40}, option_layout
+            assert option_layout["Back"][2] == 40 and {box[3] for box in option_layout.values()} == {40}, option_layout
             assert checked("Maximum") and checked("Realistic glass")
             capture("light-and-glass-compact" if compact else "light-and-glass-qhd")
             if compact:

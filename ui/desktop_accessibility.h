@@ -286,13 +286,17 @@ static gboolean accessible_focus(AtkComponent *component)
 static void accessible_extents(AtkComponent *component, gint *x, gint *y, gint *width, gint *height, AtkCoordType coord)
 {
     MainlineAccessible *node = (MainlineAccessible *)component;
-    Rect r = {0, 0, CW, CH};
-    if (node->index >= 0 && accessible_current(node)) r = accessible_app->buttons[node->index].r;
-    int w = shell_wl.vw, h = shell_wl.vh;
-    Rect box = {shell_wl.vx + r.x * w / CW, shell_wl.vy + r.y * h / CH, r.w * w / CW, r.h * h / CH};
-    if (shell_wl.layout.count) {
-        box = (Rect){0, 0, shell_wl.width, shell_wl.height};
-        if (node->index >= 0 && !layout_control(&shell_wl.layout, r, &box)) box = (Rect){0};
+    bool control = node->index >= 0;
+    Rect box = {0};
+    if (!control || accessible_current(node)) {
+        Rect r = control ? accessible_app->buttons[node->index].r : (Rect){0, 0, CW, CH};
+        if (shell_wl.layout.count) {
+            if (!control) box = (Rect){0, 0, shell_wl.width, shell_wl.height};
+            else if (!layout_control(&shell_wl.layout, r, &box)) box = (Rect){0};
+        } else {
+            int w = shell_wl.vw, h = shell_wl.vh;
+            box = (Rect){shell_wl.vx + r.x * w / CW, shell_wl.vy + r.y * h / CH, r.w * w / CW, r.h * h / CH};
+        }
     }
     if (x) *x = box.x;
     if (y) *y = box.y;
