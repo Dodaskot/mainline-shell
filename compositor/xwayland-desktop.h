@@ -76,6 +76,7 @@ static void xwayland_committed(struct wl_listener *listener, void *data) {
 
 static void xwayland_scene_destroyed(struct wl_listener *listener, void *data) {
 	struct mainline_xwayland_window *entry = wl_container_of(listener, entry, scene_destroy);
+	entry->window.caption = NULL;
 	window_geometry_stop(&entry->window);
 	wl_list_remove(&entry->scene_destroy.link);
 	entry->window.scene_tree = NULL;
