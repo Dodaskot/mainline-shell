@@ -1228,6 +1228,10 @@ static bool web_action(App *a,int id){
     if(a->screen!=WEB_BROWSER)return false;
     web_tabs_init(a);
 #ifdef MAINLINE_SHELL
+    if((id==D_BROWSER_START_ADDRESS||id==A_WEB_ADDRESS)&&desktop_browser_native()){
+        desktop_browser_begin_address(a,id);
+        return true;
+    }
     if(id==D_BROWSER_START_ADDRESS)id=A_WEB_ADDRESS;
 #endif
     if(id==A_WEB_MENU_CLOSE){web_menu_close(a);return true;}
@@ -1266,7 +1270,12 @@ static bool web_action(App *a,int id){
         web_navigate(a,url);
     }
     else if(id==A_WEB_KEYBOARD)a->web_mode=2;
-    else if(id==A_WEB_CLEAR)a->web_entry[0]=0;
+    else if(id==A_WEB_CLEAR){
+        a->web_entry[0]=0;
+#ifdef MAINLINE_SHELL
+        if(desktop_browser_native())desktop_browser_caret=desktop_browser_anchor=0;
+#endif
+    }
 #ifdef MAINLINE_SHELL
     else if(id==D_BROWSER_TAB_PREVIOUS||id==D_BROWSER_TAB_NEXT){
         int last=MAX(0,a->web_tab_count-desktop_browser_visible_tabs(a));

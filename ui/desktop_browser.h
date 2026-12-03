@@ -10,6 +10,7 @@ enum {
     DESKTOP_BROWSER_TAB_WIDTH = 142,
     DESKTOP_BROWSER_SHORTCUT_WIDTH = 132,
     DESKTOP_BROWSER_SHORTCUT_HEIGHT = 96,
+    DESKTOP_BROWSER_PAGE_RADIUS = 12,
     DESKTOP_BROWSER_WIDE = 660,
     DESKTOP_BROWSER_FOOTER_Y = CH - DESKTOP_CONTROL_LP - 8,
 };
@@ -19,6 +20,8 @@ static int desktop_browser_last_visible_tabs;
 static struct { int action, top, height; } desktop_browser_focus_order[2*WEB_TABS+32];
 static unsigned desktop_browser_focus_count;
 static int desktop_browser_pending_focus;
+static int desktop_browser_address_target;
+static size_t desktop_browser_caret,desktop_browser_anchor;
 
 static void cancel_pointer(App *a);
 static bool web_page_covered(const App *a);
@@ -143,36 +146,115 @@ static void desktop_browser_step_focus(App *a,int step){
     desktop_browser_pending_focus=desktop_browser_focus_order[index].action;
 }
 
-static void desktop_browser_address(App *a,Rect field,bool editing,int top){
+static bool desktop_browser_editing(const App *a){
+    return desktop_browser_fixed(a)&&a->web_mode==1;
+}
+
+static void desktop_browser_begin_address(App *a,int target){
+    if(a->web_mode!=1)copy(a->web_entry,sizeof(a->web_entry),web_blank(a->web_url)?"":a->web_url);
+    desktop_browser_address_target=target;
+    a->web_mode=1;a->web_caret_at=a->now;
+    desktop_browser_caret=strlen(a->web_entry);
+    desktop_browser_anchor=0;
+    a->dirty=true;
+}
+
+static void desktop_browser_select_address(App *a){
+    desktop_browser_anchor=0;
+    desktop_browser_caret=strlen(a->web_entry);
+    a->web_caret_at=a->now;a->dirty=true;
+}
+
+static void desktop_browser_replace_address(App *a,const char *text,size_t length){
+    size_t entry_length=strlen(a->web_entry);
+    size_t start=MIN(entry_length,MIN(desktop_browser_caret,desktop_browser_anchor));
+    size_t end=MIN(entry_length,MAX(desktop_browser_caret,desktop_browser_anchor));
+    if(length>=sizeof(a->web_entry)-(entry_length-(end-start)))return;
+    memmove(a->web_entry+start+length,a->web_entry+end,entry_length-end+1);
+    if(length)memcpy(a->web_entry+start,text,length);
+    desktop_browser_anchor=desktop_browser_caret=start+length;
+    a->web_caret_at=a->now;a->dirty=true;
+}
+
+static bool desktop_browser_address_key(App *a,unsigned key,bool extend){
+    size_t length=strlen(a->web_entry),caret=MIN(desktop_browser_caret,length);
+    size_t anchor=MIN(desktop_browser_anchor,length);
+    size_t next=caret;
+    if(key==KEY_HOME)next=0;
+    else if(key==KEY_END)next=length;
+    else if(key==KEY_LEFT){
+        next=!extend&&caret!=anchor?MIN(caret,anchor):utf8_previous(a->web_entry,caret);
+    }else if(key==KEY_RIGHT){
+        const char *p=a->web_entry+caret;
+        if(*p)(void)utf8_next(&p);
+        next=!extend&&caret!=anchor?MAX(caret,anchor):(size_t)(p-a->web_entry);
+    }else if(key==KEY_BACKSPACE||key==KEY_DELETE){
+        if(caret==anchor){
+            const char *p=a->web_entry+caret;
+            if(*p)(void)utf8_next(&p);
+            desktop_browser_anchor=key==KEY_BACKSPACE?utf8_previous(a->web_entry,caret):(size_t)(p-a->web_entry);
+        }
+        desktop_browser_replace_address(a,"",0);
+        return true;
+    }else return false;
+    desktop_browser_caret=next;
+    if(!extend)desktop_browser_anchor=next;
+    a->web_caret_at=a->now;a->dirty=true;
+    return true;
+}
+
+static int desktop_browser_address_cursor(const DesktopText *layout,size_t byte){
+    PangoRectangle position;
+    pango_layout_get_cursor_pos(layout->layout,(int)byte,&position,NULL);
+    return PANGO_PIXELS(position.x);
+}
+
+static void desktop_browser_draw_entry(App *a,Rect box){
+    DesktopText *layout=desktop_layout(a->web_entry,DESKTOP_FONT_BODY,-1,1,nx(18),false);
+    size_t length=strlen(a->web_entry);
+    int caret=desktop_browser_address_cursor(layout,MIN(length,desktop_browser_caret));
+    int anchor=desktop_browser_address_cursor(layout,MIN(length,desktop_browser_anchor));
+    int shift=MAX(0,caret-nx(box.w)+2);
+    int x=nx(box.x)-shift,y=box.y+10;
+    Rect previous=a->clip;
+    bool clipped=a->clip_active;
+    a->clip=box;a->clip_active=true;
+    if(clipped){
+        int left=MAX(previous.x,box.x),top=MAX(previous.y,box.y);
+        int right=MIN(previous.x+previous.w,box.x+box.w),bottom=MIN(previous.y+previous.h,box.y+box.h);
+        a->clip=(Rect){left,top,MAX(0,right-left),MAX(0,bottom-top)};
+    }
+    if(caret!=anchor){
+        int left=(int)floor((x+MIN(caret,anchor))/1.5);
+        int right=(int)ceil((x+MAX(caret,anchor))/1.5);
+        veil(a,(Rect){left,y,right-left,20},5,ORANGE,70);
+    }
+    desktop_paint_layout(a,x,nx(box.y+11),TEXT,layout);
+    if(caret==anchor&&web_caret_on(a))rectangle(a,(Rect){(int)floor((x+caret)/1.5),y,1,20},ORANGE);
+    a->clip=previous;a->clip_active=clipped;
+}
+
+static void desktop_browser_address(App *a,Rect field,int top){
     const char *placeholder=tr("Search or type an address");
     int action=top<0?A_WEB_ADDRESS:D_BROWSER_START_ADDRESS;
-    desktop_settings_tile(a,field,action,16,-1);
-    icon(a,ICON_SEARCH,field.x+9,field.y+(field.h-20)/2,20,ORANGE);
+    bool typing=desktop_browser_editing(a)&&desktop_browser_address_target==action;
+    desktop_settings_tile(a,field,action,18,-1);
+    if(typing)tile_outline(a,field,18,1,ORANGE,174);
+    icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-20)/2,20,ORANGE);
     Rect text_box={field.x+36,field.y,MAX(1,field.w-44),field.h};
-    char host[160]="";
-    bool typing=editing&&a->web_mode==1;
-    const char *value=placeholder;
-    bool empty=true;
-    if(typing&&a->web_entry[0]){
-        value=a->web_entry;empty=false;
-        if(field.w>=112){
-            Rect clear={field.x+field.w-DESKTOP_CONTROL_LP,field.y,DESKTOP_CONTROL_LP,field.h};
-            icon(a,ICON_CLOSE,clear.x+10,clear.y+(clear.h-20)/2,20,MUTED);
-            desktop_browser_register(a,clear,A_WEB_CLEAR,true,tr("Clear"),top);
-            text_box.w-=DESKTOP_CONTROL_LP-4;
-        }
-    }else if(!web_ntp(a)){
-        web_host(a->web_url,host,sizeof(host));
-        if(host[0]){value=host;empty=false;}
+    if(typing&&a->web_entry[0]&&field.w>=112){
+        Rect clear={field.x+field.w-DESKTOP_CONTROL_LP,field.y,DESKTOP_CONTROL_LP,field.h};
+        icon(a,ICON_CLOSE,clear.x+10,clear.y+(clear.h-20)/2,20,MUTED);
+        desktop_browser_register(a,clear,A_WEB_CLEAR,true,tr("Clear"),top);
+        text_box.w-=DESKTOP_CONTROL_LP-4;
     }
-    if(typing&&!empty){
-        DesktopText *layout=desktop_layout(value,DESKTOP_FONT_BODY,text_box.w,1,nx(18),false);
-        desktop_paint_layout(a,nx(text_box.x),nx(text_box.y+(text_box.h-18)/2),TEXT,layout);
-        if(web_caret_on(a))
-            rectangle(a,(Rect){text_box.x+(int)ceil(layout->measured/1.5),text_box.y+10,1,20},ORANGE);
+    if(typing){
+        if(!a->web_entry[0])desktop_settings_label(a,text_box,DESKTOP_FONT_BODY,1,MUTED,placeholder);
+        desktop_browser_draw_entry(a,text_box);
     }else{
-        desktop_settings_label(a,text_box,DESKTOP_FONT_BODY,1,empty?MUTED:TEXT,value);
-        if(typing&&web_caret_on(a))rectangle(a,(Rect){text_box.x,text_box.y+10,1,20},ORANGE);
+        char host[160]="";
+        if(!web_ntp(a))web_host(a->web_url,host,sizeof(host));
+        desktop_settings_label(a,text_box,DESKTOP_FONT_BODY,1,host[0]?TEXT:MUTED,host[0]?host:placeholder);
     }
     desktop_browser_register(a,field,action,true,placeholder,top);
 }
@@ -191,9 +273,24 @@ static void desktop_browser_control(App *a,Rect box,int action,const char *name,
         vector_arc(a,cx+3,cy-3,7,2,1.1f,2.4f,ink);
         if(a->web_dark)veil(a,box,12,ORANGE,42);
     }
-    else if(glyph)icon(a,glyph,x,y,22,ink);
+    else if(action==A_WEB_DOWNLOADS){
+        icon(a,ICON_DOWNLOAD,box.x+9,y,22,ink);
+        desktop_settings_label(a,(Rect){box.x+37,box.y,box.w-43,box.h},DESKTOP_FONT_SECONDARY,1,TEXT,name);
+    }else if(glyph)icon(a,glyph,x,y,22,ink);
     else desktop_settings_label(a,(Rect){box.x+14,box.y,box.w-18,box.h},DESKTOP_FONT_SECONDARY,1,ink,name);
     desktop_browser_register(a,box,action,enabled,name,-1);
+}
+
+static int desktop_browser_counter_x(void){
+    int end=desktop_browser_compact()?desktop_browser_width()-DESKTOP_CONTENT_MARGIN_LP:
+            desktop_browser_caption_controls()-8;
+    return end-2*DESKTOP_CONTROL_LP-8;
+}
+
+static int desktop_browser_footer_right(void){
+    int width=desktop_browser_width();
+    int actions=width>=460?4:2;
+    return width-DESKTOP_CONTENT_MARGIN_LP-actions*(DESKTOP_CONTROL_LP+8)+8;
 }
 
 static void desktop_browser_toolbar(App *a){
@@ -204,7 +301,7 @@ static void desktop_browser_toolbar(App *a){
     int end=compact?width-DESKTOP_CONTENT_MARGIN_LP:desktop_browser_caption_controls()-gap;
     desktop_browser_control(a,(Rect){x,y,control,control},A_WEB_HOME,tr("Home"),ICON_HOME,true);
     x+=control+gap;
-    if(page&&!compact){
+    if(page&&width>=508){
         desktop_browser_control(a,(Rect){x,y,control,control},A_WEB_HISTORY,tr("Back"),ICON_BACK,a->web_can_back);
         x+=control+gap;
         desktop_browser_control(a,(Rect){x,y,control,control},A_WEB_FORWARD,tr("Forward"),ICON_CHEVRON,a->web_can_forward);
@@ -212,8 +309,8 @@ static void desktop_browser_toolbar(App *a){
         desktop_browser_control(a,(Rect){x,y,control,control},A_WEB_RELOAD,tr("Reload"),0,true);
         x+=control+gap;
     }
-    int counter=end-2*control-gap;
-    desktop_browser_address(a,(Rect){x,y,counter-x-gap,control},page,-1);
+    int counter=desktop_browser_counter_x();
+    desktop_browser_address(a,(Rect){x,y,counter-x-gap,control},-1);
     Rect count={counter,y,control,control};
     char text[8];snprintf(text,sizeof(text),"%d",a->web_tab_count);
     desktop_settings_tile(a,count,A_WEB_TABS,12,-1);
@@ -253,7 +350,9 @@ static void desktop_browser_tabs(App *a){
         const char *name=a->web_tabs[n].title[0]?a->web_tabs[n].title:
             web_blank(a->web_tabs[n].url)?tr("New tab"):a->web_tabs[n].url;
         desktop_settings_tile(a,tab,A_WEB_TAB+n,12,n==a->web_tab?0:3);
-        desktop_settings_label(a,(Rect){x+10,y,tab_width-48,control},DESKTOP_FONT_SECONDARY,1,TEXT,name);
+        if(tab_width>=116)icon(a,ICON_BROWSER,x+8,y+11,18,ORANGE);
+        int text_left=tab_width>=116?33:10;
+        desktop_settings_label(a,(Rect){x+text_left,y,tab_width-text_left-40,control},DESKTOP_FONT_SECONDARY,1,TEXT,name);
         icon(a,ICON_CLOSE,close.x+11,close.y+11,18,TEXT);
         desktop_browser_register(a,close,A_WEB_TAB_CLOSE+n,true,tr("Close tab"),-1);
         desktop_browser_register(a,tab,A_WEB_TAB+n,true,name,-1);
@@ -286,19 +385,22 @@ static void desktop_browser_start(App *a){
     const int gap=DESKTOP_GRID_GAP_LP,pad=DESKTOP_CONTENT_MARGIN_LP;
     Rect view=desktop_browser_start_viewport();
     const int tile_width=DESKTOP_BROWSER_SHORTCUT_WIDTH,tile_height=DESKTOP_BROWSER_SHORTCUT_HEIGHT;
-    int cols=CLAMP((view.w-2*pad+gap)/(tile_width+gap),1,4);
+    int fit=(view.w-2*pad+gap)/(tile_width+gap);
+    int cols=fit>=4?4:fit>=2?2:1;
     int field_width=MIN(488,view.w-2*pad);
     int grid_width=cols*tile_width+(cols-1)*gap,grid_x=(view.w-grid_width)/2;
     int rows=(4+cols-1)/cols;
-    a->page_content=176+rows*(tile_height+gap);
+    int content=170+rows*(tile_height+gap);
+    int lead=MAX(16,(view.h-content)/2);
+    a->page_content=lead+content;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
-    int y=view.y+16-(int)a->page_scroll;
+    int y=view.y+lead-(int)a->page_scroll;
     a->clip_active=true;a->clip=view;
-    icon(a,ICON_BROWSER,(view.w-42)/2,y,42,ORANGE);
+    icon(a,ICON_BROWSER,(view.w-48)/2,y,48,ORANGE);
     DesktopText *title=desktop_layout(tr("Browser"),DESKTOP_FONT_TITLE,view.w,1,nx(21),true);
     desktop_paint_layout(a,0,nx(y+49),TEXT,title);
     Rect field={(view.w-field_width)/2,y+84,field_width,DESKTOP_CONTROL_LP};
-    desktop_browser_address(a,field,true,field.y-view.y+(int)a->page_scroll);
+    desktop_browser_address(a,field,field.y-view.y+(int)a->page_scroll);
     static const int tones[]={0,1,2,5};
     for(int n=0;n<4;n++){
         Rect tile={grid_x+(n%cols)*(tile_width+gap),y+146+(n/cols)*(tile_height+gap),tile_width,tile_height};
@@ -314,9 +416,9 @@ static void desktop_browser_start(App *a){
     int footer=DESKTOP_BROWSER_FOOTER_Y,room=view.w-2*pad;
     bool wide=view.w>=460;
     int right_count=wide?4:2;
-    desktop_browser_control(a,(Rect){pad,footer,MIN(116,room-right_count*(DESKTOP_CONTROL_LP+8)),DESKTOP_CONTROL_LP},
+    desktop_browser_control(a,(Rect){pad,footer,MIN(144,room-right_count*(DESKTOP_CONTROL_LP+8)),DESKTOP_CONTROL_LP},
                             A_WEB_DOWNLOADS,tr("Downloads"),0,true);
-    int x=view.w-pad-right_count*(DESKTOP_CONTROL_LP+8)+8;
+    int x=desktop_browser_footer_right();
     if(wide){
         desktop_browser_control(a,(Rect){x,footer,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP},
                                 A_WEB_DESKTOP,tr("Desktop site"),ICON_DISPLAY,true);

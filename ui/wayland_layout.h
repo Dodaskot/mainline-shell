@@ -198,17 +198,23 @@ static ShellLayout layout_browser_window(const App *a,int width,int height){
     ShellLayout layout={0};
     int canvas=desktop_browser_width(),left=(width-canvas)/2,controls=desktop_browser_caption_controls();
     int title=desktop_browser_compact()?controls:DESKTOP_BROWSER_TITLE_END;
-    int top=desktop_browser_body_top();
+    int tabs=desktop_browser_tabs_top(),top=desktop_browser_body_top();
     layout_box(&layout,(Rect){0,0,title,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
-    if(title<controls)
-        layout_box(&layout,(Rect){title,0,controls-title,DESKTOP_CAPTION_LP},left+title,0,1.0,0,0);
+    if(title<controls){
+        int counter=desktop_browser_counter_x();
+        layout_box(&layout,(Rect){title,0,counter-title,DESKTOP_CAPTION_LP},title,0,1.0,0,0);
+        layout_box(&layout,(Rect){counter,0,controls-counter,DESKTOP_CAPTION_LP},width-canvas+counter,0,1.0,0,0);
+    }
     layout_box(&layout,(Rect){controls,0,canvas-controls,DESKTOP_CAPTION_LP},width-canvas+controls,0,1.0,0,0);
-    layout_box(&layout,(Rect){0,DESKTOP_CAPTION_LP,canvas,top-DESKTOP_CAPTION_LP},left,DESKTOP_CAPTION_LP,1.0,0,0);
+    layout_box(&layout,(Rect){0,DESKTOP_CAPTION_LP,canvas,tabs-DESKTOP_CAPTION_LP},0,DESKTOP_CAPTION_LP,1.0,0,0);
+    layout_box(&layout,(Rect){0,tabs,canvas,top-tabs},0,tabs,1.0,0,0);
     if(web_ntp(a)){
         Rect view=desktop_browser_start_viewport();
         if(view.h>0)layout_box(&layout,view,left,view.y,1.0,0,0);
-        layout_box(&layout,(Rect){0,DESKTOP_BROWSER_FOOTER_Y,canvas,DESKTOP_CONTROL_LP},
-                   left,height-DESKTOP_CONTROL_LP-DESKTOP_CONTENT_MARGIN_LP,1.0,0,0);
+        int right=desktop_browser_footer_right()-4;
+        int footer=height-DESKTOP_CONTROL_LP-DESKTOP_CONTENT_MARGIN_LP;
+        layout_box(&layout,(Rect){0,DESKTOP_BROWSER_FOOTER_Y,right,DESKTOP_CONTROL_LP},0,footer,1.0,0,0);
+        layout_box(&layout,(Rect){right,DESKTOP_BROWSER_FOOTER_Y,canvas-right,DESKTOP_CONTROL_LP},width-canvas+right,footer,1.0,0,0);
     }else if(desktop_browser_live_frame(a)){
         /* Wayland composites the live WebKit page directly in logical units. */
     }else if(a->web_visible){

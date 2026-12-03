@@ -756,8 +756,11 @@ static bool shell_wl_press_position(double x,double y,int*px,int*py){
            *py>=170&&*py<NAV_BOTTOM;
 }
 static bool shell_wl_browser_hit(const ShellWayland *w,Rect box,double x,double y){
-    return desktop_browser_live_frame(w->app)&&
-           x>=box.x&&x<box.x+box.w&&y>=box.y&&y<box.y+box.h;
+    if(!desktop_browser_live_frame(w->app)||x<box.x||x>=box.x+box.w||y<box.y||y>=box.y+box.h)return false;
+    int radius=MIN(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),MIN(box.w,box.h)/2);
+    double edge_x=MIN(x-box.x,box.x+box.w-x),edge_y=MIN(y-box.y,box.y+box.h-y);
+    double dx=MAX(0.,radius-edge_x),dy=MAX(0.,radius-edge_y);
+    return dx*dx+dy*dy<=(double)radius*radius;
 }
 
 static void shell_wl_browser_release(App *a,Rect box,double x,double y,bool mouse){
@@ -1238,6 +1241,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
     }
     uint32_t cp=xkb_state_key_get_utf32(w->keys,raw_key+8);
+    if(!ctrl&&!alt&&desktop_browser_editing(a)&&desktop_browser_address_key(a,key,(a->hw_mods&HW_SHIFT)!=0))return;
     bool special=key==KEY_ENTER||key==KEY_KPENTER||key==KEY_BACKSPACE||key==KEY_TAB||key==KEY_ESC||
         key==KEY_LEFT||key==KEY_RIGHT||key==KEY_UP||key==KEY_DOWN||key==KEY_HOME||key==KEY_END||
         key==KEY_PAGEUP||key==KEY_PAGEDOWN||key==KEY_DELETE||key==KEY_INSERT;
@@ -1264,6 +1268,9 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         const char *part=bytes;
         while(*part)desktop_settings_append(a,utf8_next(&part));
         return;
+    }
+    if(!ctrl&&!alt&&cp>=32&&n>0&&n<(int)sizeof(bytes)&&desktop_browser_editing(a)){
+        desktop_browser_replace_address(a,bytes,(size_t)n);return;
     }
     if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(a->screen==WEB_BROWSER&&a->web_mode))){
         hw_type_character(a,cp);a->dirty=true;return;
@@ -1302,7 +1309,17 @@ static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
 
     xkb_keysym_t sym=xkb_keysym_to_lower(xkb_state_key_get_one_sym(w->keys,raw_key+8));
     int id=0;
-    if(a->hw_mods==HW_CTRL){
+    if(desktop_browser_native()&&(a->hw_mods==HW_CTRL||a->hw_mods==(HW_CTRL|HW_SHIFT))&&
+       (sym==XKB_KEY_Tab||sym==XKB_KEY_ISO_Left_Tab)){
+        web_tabs_init(a);
+        int direction=a->hw_mods&HW_SHIFT?-1:1;
+        id=A_WEB_TAB+(a->web_tab+a->web_tab_count+direction)%a->web_tab_count;
+    }else if(a->hw_mods==HW_CTRL){
+        if(sym==XKB_KEY_a&&desktop_browser_editing(a)){
+            a->last_activity=a->now=milliseconds();
+            desktop_browser_select_address(a);
+            return true;
+        }
         if(sym==XKB_KEY_t)id=A_WEB_NEW_TAB;
         if(sym==XKB_KEY_w)id=A_WEB_TAB_CLOSE+a->web_tab;
         if(sym==XKB_KEY_r)id=A_WEB_RELOAD;
@@ -1851,6 +1868,19 @@ static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layou
     }
 }
 
+static void shell_wl_browser_footer(const App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
+    if(!desktop_browser_start_scrolls(a)||ui_effects==FX_OFF||fx_aero())return;
+    int inset=DESKTOP_CONTENT_MARGIN_LP-6;
+    int height=DESKTOP_CONTROL_LP+12;
+    Rect rail=layout_raster_box(grid,(Rect){inset,grid->surface_height-height-inset,
+                    grid->surface_width-2*inset,height});
+    Bounds bounds={0,0,buffer->width,buffer->height};
+    int width=MAX(1,layout_raster_coordinate(1,grid->surface_width,grid->width));
+    int radius=layout_raster_coordinate(18,grid->surface_width,grid->width);
+    glass_edge_pixels(buffer->pixels,buffer->width,bounds,rail,(float)radius,width,
+                      0xffffffu,fx_light()?170u:62u,fx_light()?90u:24u);
+}
+
 static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
     if(!desktop_browser_live_frame(a))return;
     const uint32_t *source=web_current_frame(a);
@@ -1860,12 +1890,26 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     Rect box=layout_raster_box(grid,view);
     if(box.w<1||box.h<1)return;
     int xmap[8192];
-    if(box.w!=view.w)for(int x=0;x<box.w;x++)xmap[x]=x*view.w/box.w;
+    for(int x=0;x<box.w;x++)xmap[x]=x*view.w/box.w;
+    int radius=MIN(layout_raster_coordinate(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),grid->surface_width,grid->width),MIN(box.w,box.h)/2);
+    const CanvasCorner *corner=canvas_corner((float)radius,radius);
     for(int y=0;y<box.h;y++){
         const uint32_t *row=source+(size_t)(y*view.h/box.h)*a->web_fw;
         uint32_t *out=buffer->pixels+(size_t)(box.y+y)*buffer->width+box.x;
-        if(box.w==view.w)memcpy(out,row,(size_t)box.w*sizeof(*out));
-        else for(int x=0;x<box.w;x++)out[x]=row[xmap[x]];
+        int edge=MIN(y,box.h-y-1);
+        int inset=edge<radius?(corner?corner->full[edge]:radius):0;
+        if(box.w==view.w)memcpy(out+inset,row+inset,(size_t)(box.w-2*inset)*sizeof(*out));
+        else for(int x=inset;x<box.w-inset;x++)out[x]=row[xmap[x]];
+        for(int x=0;x<inset;x++){
+            float coverage=corner?corner->cover[(size_t)edge*radius+x]:canvas_corner_coverage((float)radius,edge,x);
+            unsigned opacity=(unsigned)(coverage*255.f+.5f);
+            for(int side=0;side<2;side++){
+                int column=side?box.w-1-x:x;
+                uint32_t front=row[xmap[column]],back=out[column];
+                unsigned alpha=((front>>24)*opacity+(back>>24)*(255u-opacity)+127u)/255u;
+                out[column]=(canvas_blend(back,front,opacity)&0xffffffu)|(alpha<<24);
+            }
+        }
     }
 }
 
@@ -1909,7 +1953,8 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
-        glass_body=glass_body||desktop_browser_start_scrolls(a);
+        glass_body=glass_body||desktop_browser_fixed(a);
+        shell_wl_browser_footer(a,b,&grid);
         shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,&grid);
     }

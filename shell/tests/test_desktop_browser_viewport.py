@@ -84,13 +84,16 @@ class LocalPage(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # Switching tabs can cancel an in-flight fixture event.
 
     def log_message(self, *_):
         pass
 
 
-def exercise(stage, artifacts, check_4k):
+def exercise(stage, artifacts, check_4k, helper=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -99,10 +102,12 @@ def exercise(stage, artifacts, check_4k):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     settings.mkdir(parents=True, mode=0o700)
-    (settings / "settings.json").write_text('{"theme":"daylight","language":0,"animation":5}')
+    (settings / "settings.json").write_text(json.dumps({"theme":"daylight","language":0,"animation":5,
+                                                       "effects":2,"glass_gpu":helper}))
     (settings.parent / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
-               MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_GPU="0", MAINLINE_SHELL_PROFILE="1",
+               MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if helper else "0",
+               MAINLINE_SHELL_PROFILE="1",
                WLR_HEADLESS_OUTPUTS="1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0")
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus",
                     "--object-path", "/org/a11y/bus", "--method", "org.freedesktop.DBus.Properties.Set",
@@ -151,19 +156,23 @@ def exercise(stage, artifacts, check_4k):
         def controls(name):
             while GLib.MainContext.default().iteration(False):
                 pass
-            root.clear_cache()
-            for index in range(root.get_child_count()):
-                instance = root.get_child_at_index(index)
-                for frame in range(instance.get_child_count()):
-                    page = instance.get_child_at_index(frame)
-                    if page and page.get_name() == "Web browser":
-                        page.clear_cache()
-                        for n in range(page.get_child_count()):
-                            child = page.get_child_at_index(n)
-                            if child and child.get_name() == name:
-                                area = child.get_extents(Atspi.CoordType.WINDOW)
-                                if area.width > 0 and area.height > 0:
-                                    yield area
+            try:
+                root.clear_cache()
+                for index in range(root.get_child_count()):
+                    instance = root.get_child_at_index(index)
+                    for frame in range(instance.get_child_count()):
+                        page = instance.get_child_at_index(frame)
+                        if page and page.get_name() == "Web browser":
+                            page.clear_cache()
+                            for n in range(page.get_child_count()):
+                                child = page.get_child_at_index(n)
+                                if child and child.get_name() == name:
+                                    area = child.get_extents(Atspi.CoordType.WINDOW)
+                                    if area.width > 0 and area.height > 0:
+                                        yield area
+            except GLib.Error:
+                # The renderer can replace accessible children during a configure.
+                return
 
         def move(x, y):
             pointer.send(f"move {x} {y} {view_size[0]} {view_size[1]}")
@@ -191,12 +200,15 @@ def exercise(stage, artifacts, check_4k):
         def shortcut(modifier, code):
             replay((f"m {modifier} 0", f"k {code} 1", f"k {code} 0", "m 0 0"))
 
-        def click_control(name):
-            _, area = wait_for(lambda: min(((box.y, box) for box in controls(name)),
-                                           key=lambda item: item[0], default=None), name, app)
+        def control_box(name, *, lower=False):
+            choose = max if lower else min
+            return wait_for(lambda: choose(controls(name), key=lambda box: box.y, default=None), name, app)
+
+        def click_control(name, *, lower=False):
+            area = control_box(name, lower=lower)
             w = rect(name)
             click(w["x"] + area.x + area.width // 2, w["y"] + area.y + area.height // 2)
-            return area.height
+            return area
 
         def page_box(window_box):
             top = 152 if window_box["width"] < 660 else 104
@@ -234,19 +246,64 @@ def exercise(stage, artifacts, check_4k):
                              "first_visible_ms": round((time.monotonic() - began) * 1000)}
             return box
 
-        address_height = click_control("Search or type an address")
-        assert address_height == 40
-        type_text(f"http://127.0.0.1:{http.server_port}/")
-        capture("address")
+        address_name = "Search or type an address"
+        control_box("YouTube")
+        close = control_box("Close window")
+        assert close.height == 40
+        start = capture("start-compact")
+        top = click_control(address_name)
+        center = control_box(address_name, lower=True)
+        assert top.height == center.height == 40 and top.y < center.y
+        type_text("fixture")
+        def field_pixels(frame, box):
+            w = rect(address_name)
+            return frame.crop((w["x"] + box.x + 37, w["y"] + box.y + 8,
+                               w["x"] + box.x + box.width - 44, w["y"] + box.y + 32)).tobytes()
+        def typed_address():
+            frame = capture("address")
+            return frame if field_pixels(frame, top) != field_pixels(start, top) else None
+        edited = wait_for(typed_address, "typed address visible in the toolbar field", app)
+        assert field_pixels(edited, center) == field_pixels(start, center)
+        replay(("k 1 1", "k 1 0"))  # Escape dismisses the toolbar edit.
+        click_control(address_name, lower=True)
+        type_text("middle")
+        def center_address():
+            frame = capture("address-center")
+            return frame if (field_pixels(frame, center) != field_pixels(start, center) and
+                             field_pixels(frame, top) == field_pixels(start, top)) else None
+        wait_for(center_address, "typed address visible only in the Start page field", app)
+        shortcut(4, KEYS["l"])
+        shortcut(4, KEYS["a"])
+        type_text(f"zhttp://127.0.0.1:{http.server_port}/")
+        replay(("k 102 1", "k 102 0", "k 111 1", "k 111 0"))  # Home, Delete
         type_text("\n")
+        address_height = top.height
+        result["chrome"] = {"address_height_lp": address_height, "toolbar_correct": True}
         page_ready("compact", 540, 520, time.monotonic())
         identifier = str(window()["id"])
         began = time.monotonic()
         run(control, "window", identifier, "maximize")
         qhd = page_ready("qhd", 2560, 1440, began)
         assert qhd["width"] > 2300
-        assert wait_for(lambda: next(controls("Search or type an address"), None),
-                        "QHD address control", app).height == address_height
+        wide_address = control_box(address_name)
+        assert wide_address.height == address_height and wide_address.x < 520
+        page = capture("qhd-rounded")
+        assert page.getpixel((qhd["x"], qhd["y"])) != WIDE
+        assert page.getpixel((qhd["x"] + 12, qhd["y"] + 12)) == WIDE
+        result["chrome"]["wide_toolbar_x_lp"] = wide_address.x
+        shortcut(4, KEYS["t"])
+        for name in ("YouTube", "Wikipedia", "GitHub", "Google"):
+            assert control_box(name).width > 0
+        assert control_box("Downloads").height == address_height
+        assert control_box("Browser settings").x > 2100
+        capture("start-qhd")
+        shortcut(5, 15)  # Ctrl+Shift+Tab returns to the real page.
+        page_ready("previous-tab", 2560, 1440, time.monotonic())
+        shortcut(4, 15)  # Ctrl+Tab goes forward to Start.
+        assert control_box("YouTube").height == 96
+        shortcut(4, KEYS["w"])
+        page_ready("qhd-tab-restored", 2560, 1440, time.monotonic())
+        result["chrome"]["tab_navigation"] = True
 
         right_x = qhd["x"] + qhd["width"] - 96
         move(right_x, qhd["y"] + qhd["height"] // 2)
@@ -291,8 +348,11 @@ def exercise(stage, artifacts, check_4k):
         capture("download-complete")
         result["restored"]["history_tab_and_download"] = True
 
+    if helper:
+        assert "glass on the GPU" in (artifacts / "browser.log").read_text()
+    result["chrome"]["gpu_material"] = helper
     (artifacts / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("PASS native WebKit CSS viewport, media queries, lower-right pointer and text input")
+    print("PASS native Browser chrome, tab navigation, rounded page and responsive WebKit CSS viewport")
 
 
 if __name__ == "__main__":
@@ -301,6 +361,7 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--4k", dest="check_4k", action="store_true")
+    parser.add_argument("--gpu", action="store_true", help="Use and verify the Shell glass GPU helper")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.check_4k)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.check_4k, args.gpu)
