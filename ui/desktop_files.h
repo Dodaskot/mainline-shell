@@ -654,6 +654,13 @@ static int desktop_file_entry_index(const App *a){
 
 static void desktop_file_menu(App *a);
 
+static void desktop_file_restore_focus(App *a){
+    if(!desktop_files.refocus_action)return;
+    for(int i=0;i<a->button_count;i++)
+        if(a->buttons[i].enabled&&a->buttons[i].action==desktop_files.refocus_action){a->focus=i;break;}
+    desktop_files.refocus_action=0;
+}
+
 /* These labels belong to the desktop Files presentation. */
 static const char *desktop_file_word(const char *const labels[LANGUAGE_COUNT]){
     return labels[ui_language<LANGUAGE_COUNT?ui_language:0];
@@ -882,16 +889,14 @@ static void desktop_file_browser(App *a){
     if(sidebar)desktop_file_sidebar(a);
     if(desktop_file_preview_visible(a))desktop_file_preview_draw(a);
     if(desktop_files.menu!=FILE_MENU_NONE)desktop_file_menu(a);
-    else if(desktop_files.refocus_action){
-        for(int i=0;i<a->button_count;i++)
-            if(a->buttons[i].enabled&&a->buttons[i].action==desktop_files.refocus_action){a->focus=i;break;}
-        desktop_files.refocus_action=0;
-    }
+    else desktop_file_restore_focus(a);
 }
 
 static const char *const desktop_file_orders[]={"By name","Newest first","Oldest first","Largest first"};
 
-static void desktop_file_menu(App *a){
+typedef struct {const char *label;int id;bool enabled,selected;} FileMenuAction;
+
+static int desktop_file_menu_actions(App *a,FileMenuAction items[5],const char **title){
     static const char *const folder_labels[]={"Volumes","Edit folder path","New text file","Select all","Refresh"};
     static const int folder_actions[]={D_FILE_VOLUMES,D_FILE_PATH,A_FS_NEW_FILE,D_FILE_ALL,A_FS_REFRESH};
     static const char *const selection_labels[]={"Select all","Archive","Cancel"};
@@ -902,6 +907,33 @@ static void desktop_file_menu(App *a){
     const char *const *labels=sorting?desktop_file_orders:entry?entry_labels:a->fs_select?selection_labels:folder_labels;
     const int *actions=entry?entry_actions:a->fs_select?selection_actions:folder_actions;
     int count=sorting?4:entry||!a->fs_select?5:3;
+    *title=entry?desktop_files.entry.name:tr(sorting?"Sort by":"Folder actions");
+    bool entry_valid=!entry||desktop_file_entry_index(a)>=0;
+    for(int i=0;i<count;i++){
+        int action=sorting?D_FILE_SORT_ITEM+i:actions[i];
+        const char *label=labels[i];
+        bool enabled=!a->job.pid&&entry_valid;
+        if(action==D_FILE_ALL&&a->fs_select_all&&!a->fs_sel_count)label="Select none";
+        if(action==A_FS_NEW_FILE||action==D_FILE_MOVE)enabled=enabled&&files_writable(a);
+        if(action==A_FS_SEL_ARCHIVE)enabled=sel_total(a)>0&&next_writable_volume(a,-1)>=0;
+        if(action==D_FILE_ALL)enabled=enabled&&a->file_total>0&&!browser_filtered(a);
+        items[i]=(FileMenuAction){label,action,enabled,sorting&&a->fs_filters.sort==(unsigned)i};
+    }
+    return count;
+}
+
+static void desktop_file_menu_initial_focus(App *a){
+    if(desktop_files.menu_focus_pending){
+        a->focus=0;
+        for(int i=1;i<a->button_count;i++)if(a->buttons[i].enabled){a->focus=i;break;}
+        desktop_files.menu_focus_pending=false;
+    }
+}
+
+static void desktop_file_menu(App *a){
+    FileMenuAction actions[5];
+    const char *title;
+    int count=desktop_file_menu_actions(a,actions,&title);
     bool desktop=desktop_file_workspace(a);
     int step=desktop?62:90;
     int header=desktop?75:98;
@@ -912,29 +944,18 @@ static void desktop_file_menu(App *a){
     veil(a,(Rect){0,top,CW,desktop?file_list_bottom(a)-top:CH},0,0x000000u,115);
     shell_glass(a,(Rect){28,y,664,height},30);
     int title_y=y+(desktop?25:33);
-    if(entry){raw_text(true);ellipsis(a,54,title_y,504,1,TEXT,desktop_files.entry.name);raw_text(false);}
-    else text(a,54,title_y,1,TEXT,sorting?"Sort by":"Folder actions");
+    raw_text(true);ellipsis(a,54,title_y,504,1,TEXT,title);raw_text(false);
     Rect close={594,y+12,78,desktop?52:72};
     surface(a,close,21,PANEL,D_FILE_MENU_CLOSE);
     centered(a,close,0,TEXT,"×");
     register_labeled_button(a,close,D_FILE_MENU_CLOSE,true,0,tr("Close"));
-    for(int i=0;i<count;i++){
-        int action=sorting?D_FILE_SORT_ITEM+i:actions[i];
-        const char *label=labels[i];
-        bool enabled=!a->job.pid&&(!entry||desktop_file_entry_index(a)>=0);
-        if(action==D_FILE_ALL&&a->fs_select_all&&!a->fs_sel_count)label="Select none";
-        if(action==A_FS_NEW_FILE||action==D_FILE_MOVE)enabled=enabled&&files_writable(a);
-        if(action==A_FS_SEL_ARCHIVE)enabled=sel_total(a)>0&&next_writable_volume(a,-1)>=0;
-        if(action==D_FILE_ALL)enabled=enabled&&a->file_total>0&&!browser_filtered(a);
-        button(a,(Rect){48,y+header+i*step,624,desktop?52:76},label,action,enabled,
-               sorting&&a->fs_filters.sort==(unsigned)i,0);
-    }
-    if(desktop_files.menu_focus_pending){
-        a->focus=0;
-        for(int i=1;i<a->button_count;i++)if(a->buttons[i].enabled){a->focus=i;break;}
-        desktop_files.menu_focus_pending=false;
-    }
+    for(int i=0;i<count;i++)
+        button(a,(Rect){48,y+header+i*step,624,desktop?52:76},actions[i].label,actions[i].id,
+               actions[i].enabled,actions[i].selected,0);
+    desktop_file_menu_initial_focus(a);
 }
+
+#include "mobile_files.h"
 
 static void desktop_file_path_prompt(App *a){
     bool creating=a->fs_prompt_kind==J_FS_MKDIR;
@@ -1033,7 +1054,7 @@ static bool desktop_file_action(App *a,int id){
            (desktop_file_row_index(restore,D_FILE_PREVIEW_ROW,FILE_BATCH)>=0||
             desktop_file_row_index(restore,D_FILE_CONTEXT,FILE_BATCH)>=0)){
             int entry=desktop_file_entry_index(a);
-            restore=entry>=0?D_FILE_PREVIEW_ROW+entry:0;
+            restore=entry>=0?(mobile_files_fixed(a)?D_FILE_CONTEXT:D_FILE_PREVIEW_ROW)+entry:0;
         }
         desktop_files.refocus_action=restore;
         desktop_files.menu_return_action=0;
@@ -1043,6 +1064,7 @@ static bool desktop_file_action(App *a,int id){
     if(id==D_FILE_OPTIONS||id==D_FILE_SORT||(id>=D_FILE_CONTEXT&&id<D_FILE_CONTEXT+FILE_BATCH)){
         if(a->job.pid)return true;
         stop_inertia(a,"file-menu");
+        if(mobile_files_fixed(a))desktop_files.menu_return_action=id;
         a->focus=-1;
         desktop_files.menu=id==D_FILE_OPTIONS?FILE_MENU_FOLDER:FILE_MENU_SORT;
         if(id>=D_FILE_CONTEXT){

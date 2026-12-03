@@ -770,6 +770,12 @@ static bool desktop_browser_native(void);
 static bool desktop_browser_start_scrolls(const App *a);
 static Rect desktop_browser_start_viewport(void);
 static void desktop_file_browser(App *a);
+static bool mobile_files_fixed(const App *a);
+static int mobile_files_stride(void);
+static int64_t mobile_files_extent(const App *a);
+static Rect mobile_files_viewport(const App *a);
+static void render_mobile_files(App *a);
+static void render_mobile_files_toast(App *a);
 static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
 static bool desktop_file_prompt_window(const App *a);
@@ -6214,6 +6220,7 @@ static int file_list_columns(const App*a){
 }
 static int file_list_stride(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_files_fixed(a))return mobile_files_stride();
     if(desktop_file_workspace(a))return desktop_files_grid?134:desktop_files_own_frame?70:72;
 #else
     (void)a;
@@ -6223,11 +6230,15 @@ static int file_list_stride(const App*a){
 static Rect browser_viewport(const App*a){
     int top=FILE_LIST_TOP;
 #ifdef MAINLINE_SHELL
+    if(mobile_files_fixed(a))return mobile_files_viewport(a);
     if(desktop_file_workspace(a)&&!desktop_files_grid)top+=46;
 #endif
     return(Rect){28,top,664,FILE_LIST_BOTTOM-top};
 }
 static int64_t browser_extent(const App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_files_fixed(a))return mobile_files_extent(a);
+#endif
     int columns=file_list_columns(a);
     return ((int64_t)a->file_total+columns-1)/columns*file_list_stride(a)-14;
 }
@@ -6546,6 +6557,7 @@ static bool editor_writable(App*a){
 static void w7_path_field(App*a,Rect r);static void w7_folder_commands(App*a,int y,bool up,bool volume,bool query,bool filtered,bool refresh);
 static void render_file_browser(App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_files_fixed(a)){render_mobile_files(a);return;}
     if(desktop_mode&&!files_picking(a)){desktop_file_browser(a);return;}
 #endif
     FileVolume*v=current_volume(a);char sub[256];snprintf(sub,sizeof(sub),"%.150s  /  %s",v?(v->label[0]?v->label:v->id):tr("Volume"),tr(files_writable(a)?"Writable":"Read-only"));
@@ -7370,6 +7382,9 @@ static void toast(App*a,const char*message){copy(a->toast,sizeof(a->toast),messa
 static void display_restore_failed(App*a){a->display_restoring=false;toast(a,"The saved refresh rate was not applied");a->toast_icon=ICON_DISPLAY;}
 static void render_toast(App*a){
     if(!a->toast_until)return;
+#ifdef MAINLINE_SHELL
+    if(mobile_files_fixed(a)){render_mobile_files_toast(a);return;}
+#endif
     int width=text_width(a->toast,0)+96;if(width>CW-40)width=CW-40;int x=(CW-width)/2;
     /* above the tabs and an operation's indicator, where they show (shell_ui.h) */
     int top=shell_bottom(a)<1484?shell_bottom(a)-76:1420;
@@ -7605,7 +7620,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);

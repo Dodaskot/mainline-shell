@@ -5,7 +5,7 @@
 #ifndef MAINLINE_WAYLAND_LAYOUT_H
 #define MAINLINE_WAYLAND_LAYOUT_H
 typedef struct { Rect source, destination; int paint_before, paint_after; } ShellGroup;
-typedef struct { ShellGroup groups[20]; unsigned count; bool topmost_first; } ShellLayout;
+typedef struct { ShellGroup groups[20]; unsigned count, background_scrim; bool topmost_first; } ShellLayout;
 typedef struct { int surface_width, surface_height, width, height; } ShellRasterGrid;
 
 static int layout_raster_coordinate(int coordinate,int surface_extent,int buffer_extent){
@@ -271,9 +271,10 @@ static ShellLayout layout_mobile_display(const App *a,int width,int height){
 
 static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
-    if(mobile_home_fixed(a)){
+    if(mobile_home_fixed(a)||mobile_files_fixed(a)){
         int canvas=mobile_home_width(),content_height=mobile_home_height();
         layout_box(&layout,(Rect){0,0,canvas,content_height},(width-canvas)/2,0,1.0,0,0);
+        if(mobile_files_fixed(a)&&desktop_files.menu!=FILE_MENU_NONE)layout.background_scrim=MOBILE_FILES_SCRIM_ALPHA;
         return layout;
     }
     if(desktop_media_fixed(a))return layout_media_window(a,width,height);
@@ -550,7 +551,10 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
     for(int y=0;y<height;y++){
         const uint32_t *line=wall?wall+(size_t)(y*NATIVE_HEIGHT/height)*NW:NULL;
         uint32_t *target=frame+(size_t)y*width;
-        for(int x=0;x<width;x++)target[x]=cinema?0x000000u:line?line[xmap[x]]:BG;
+        for(int x=0;x<width;x++){
+            uint32_t color=cinema?0x000000u:line?line[xmap[x]]:BG;
+            target[x]=layout->background_scrim?mix_rgb(color,0x000000u,layout->background_scrim):color;
+        }
     }
     for(unsigned i=0;i<layout->count;i++){
         ShellGroup g=layout->groups[i];Rect d=layout_raster_box(grid,g.destination),s=g.source;

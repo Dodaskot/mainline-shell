@@ -708,6 +708,10 @@ static bool shell_wl_size(int width,int height){
         browser_clamp(a);
         browser_maybe_load(a);
     }
+    if(resized&&mobile_files_fixed(a)){
+        browser_clamp(a);
+        browser_maybe_load(a);
+    }
     if((int64_t)width*CH<=(int64_t)height*CW){w->vw=width;w->vh=width*CH/CW;}
     else{w->vh=height;w->vw=height*CW/CH;}
     w->vx=(width-w->vw)/2;w->vy=(height-w->vh)/2;shell_wl_scale_update();
@@ -1554,10 +1558,10 @@ static void shell_wl_render(App *a){
     uint32_t *wall=a->backdrop;
     bool gutter=false,mapped=false,rebuilt=false;
     bool panel=desktop_panel_landscape(a,w->width,w->height);
-    bool fixed_home=mobile_home_fixed(a);
-    bool landscape_home=!fixed_home&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
+    bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a);
+    bool landscape_home=!fixed_surface&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
                         !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
-    if(panel||landscape_home||fixed_home){
+    if(panel||landscape_home||fixed_surface){
         ShellLayout layout=layout_home(a,w->width,w->height,true);
         gutter=landscape_home&&layout.count!=0;
         if(layout.count&&ui_theme->backdrop&&wall){
@@ -1591,7 +1595,7 @@ static void shell_wl_render(App *a){
 }
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
-    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a))return 0;
+    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a))return 0;
     /* Match layout_compose's physical source coordinates, including the
        pixels a reflowed group can paint below its nominal bounds. */
     int rows=0;
@@ -1733,7 +1737,8 @@ static bool shell_wl_present(App*a,bool light_only){
     }
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
     if(w->layout.count){
-        bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||mobile_home_fixed(a);
+        bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||
+            mobile_home_fixed(a)||mobile_files_fixed(a);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
