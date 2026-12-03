@@ -635,7 +635,7 @@ static void accessible_sync(App *a)
     const char *prompt = accessible_file_prompt(a);
     const char *mkdir_error = !protected && !a->qs.visible ? desktop_file_mkdir_error(a) : NULL;
     const char *page = protected ? "Protected input" : a->qs.visible ? desktop_tab_label(TAB_TOOLS) :
-        prompt ? prompt :
+        prompt ? prompt : desktop_file_fixed_dialog(a)&&desktop_file_rename_review(a) ? "Rename" :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ? "Running applications" :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
         a->screen == DISPLAY_SETTINGS ? "Display settings" : a->screen == SYSTEM ? "System information" : a->screen == POWER_CONFIRM ? "Power action" :
@@ -687,6 +687,15 @@ static void accessible_sync(App *a)
         snprintf(current,sizeof(current),tr("Current theme: %s"),ui_theme->name);
         if (g_strcmp0(atk_object_get_description(accessible_page), current))
             atk_object_set_description(accessible_page, current);
+    } else if (!protected && desktop_file_fixed_dialog(a) && desktop_file_rename_review(a)) {
+        const FileRequest *q=&a->fs_pending;
+        char status[64],details[2*PATH_LEN+512];
+        snprintf(status,sizeof(status),tr("Path %u / %u"),a->fs_confirm_page+1,desktop_file_review_pages(q));
+        snprintf(details,sizeof(details),"%s\n%s: %s\n%s: %s\n%s: %s\n%s",status,tr("VOLUME"),q->volume,
+                 tr("PATH"),q->path,tr("DESTINATION"),q->destination,
+                 tr("The destination must be a new name. Existing files will not be replaced."));
+        if (g_strcmp0(atk_object_get_description(accessible_page),details))
+            atk_object_set_description(accessible_page,details);
     } else if (!protected && desktop_file_fixed_dialog(a) && desktop_file_target_prompt(a)) {
         char details[PATH_LEN+384];
         snprintf(details,sizeof(details),"%s\n%s\n%s\n%s",desktop_file_dialog_target_context_title(a),

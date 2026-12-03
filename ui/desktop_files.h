@@ -198,6 +198,19 @@ static bool desktop_file_target_prompt(const App *a){
            (a->fs_prompt_kind==J_FS_WRITE||a->fs_prompt_kind==J_FS_RENAME);
 }
 
+enum {
+    DESKTOP_FILE_DIALOG_MARGIN=24,
+    DESKTOP_FILE_REVIEW_HEIGHT=348,
+    DESKTOP_FILE_REVIEW_PATH_WIDTH=340,
+    DESKTOP_FILE_REVIEW_MIN_WIDTH=DESKTOP_FILE_REVIEW_PATH_WIDTH+2*(16+8)+DESKTOP_FILE_DIALOG_MARGIN,
+};
+static bool desktop_file_rename_review(const App *a){
+    return desktop_files_own_frame&&!desktop_mobile_session&&a->screen==FILE_CONFIRM&&
+           a->fs_pending.kind==J_FS_RENAME&&a->fs_confirm_from==FILE_PROMPT&&
+           desktop_file_output_width>=DESKTOP_FILE_REVIEW_MIN_WIDTH&&
+           desktop_file_output_height>=DESKTOP_FILE_REVIEW_HEIGHT+DESKTOP_CAPTION_LP;
+}
+
 static bool desktop_file_prompt_window(const App *a){
     return desktop_files_window()&&a->screen==FILE_PROMPT&&
         (a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR||
@@ -215,7 +228,7 @@ static const char *desktop_file_mkdir_error(const App *a){
 }
 
 static bool desktop_file_workspace(const App *a){
-    return desktop_files_window()&&(a->screen==FILE_BROWSER||desktop_file_prompt_window(a))&&
+    return desktop_files_window()&&(a->screen==FILE_BROWSER||desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&
         !files_picking(a)&&!w7_on()&&!a->locked&&!a->qs.visible&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
         !a->mu.device_sheet&&!task_shown(a);
 }
@@ -225,7 +238,8 @@ static bool desktop_file_has_sidebar(const App *a){
 }
 
 static bool desktop_file_fixed_dialog(const App *a){
-    return desktop_files_own_frame&&!desktop_mobile_session&&desktop_file_prompt_window(a)&&desktop_file_workspace(a);
+    return desktop_files_own_frame&&!desktop_mobile_session&&
+           (desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&desktop_file_workspace(a);
 }
 
 static bool desktop_file_reflow_list(const App *a){

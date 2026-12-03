@@ -701,16 +701,18 @@ static void shell_wl_motion(App *a){
 }
 static bool shell_wl_size(int width,int height){
     ShellWayland*w=&shell_wl;
+    App *a=w->app;
     if(width<=0)width=w->width;
     if(height<=0)height=w->height;
     if(width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u)return false;
     bool resized=width!=w->width||height!=w->height;
-    if(resized){w->layout.count=0;cancel_pointer(w->app);w->app->dirty=true;}
+    bool was_rename_review=desktop_file_rename_review(a);
+    if(resized){w->layout.count=0;cancel_pointer(a);a->dirty=true;}
     w->width=width;w->height=height;
     desktop_files_wide=desktop_files_window()&&width>=(desktop_files_own_frame?640:800);
     desktop_files_preview_room=desktop_files_wide&&width>=940;
     desktop_file_output_width=width;desktop_file_output_height=height;
-    App *a=w->app;
+    if(was_rename_review!=desktop_file_rename_review(a))a->fs_confirm_page=0;
     if(resized&&NH>NATIVE_HEIGHT&&a->screen==FILE_BROWSER&&desktop_file_workspace(a)){
         if(desktop_files.menu==FILE_MENU_NONE&&a->focus>=0&&a->focus<a->button_count){
             int action=a->buttons[a->focus].action;

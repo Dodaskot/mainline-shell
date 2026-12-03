@@ -851,6 +851,8 @@ static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
 static bool desktop_file_prompt_window(const App *a);
 static bool desktop_file_fixed_dialog(const App *a);
+static bool desktop_file_rename_review(const App *a);
+static unsigned desktop_file_review_pages(const FileRequest *q);
 static void desktop_file_dialog_render(App *a);
 static void desktop_file_dialog_caret_at(App *a);
 static void desktop_focus_ring(App *a);
@@ -7396,6 +7398,12 @@ static unsigned int confirmation_pages(const FileRequest*q){
     unsigned int pages=q->kind==J_FS_MOUNT||q->kind==J_FS_FORMAT?1:path_pages(q->path,606,7);
     if(q->kind==J_FS_RENAME||q->kind==J_FS_COPY||q->kind==J_FS_COPY_TREE){unsigned int other=path_pages(q->destination,640,6);if(other>pages)pages=other;}return pages;
 }
+static unsigned file_review_pages(const App *a){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_rename_review(a))return desktop_file_review_pages(&a->fs_pending);
+#endif
+    return confirmation_pages(&a->fs_pending);
+}
 static void confirmation_path(App*a,int x,int y,int width,const char*s,unsigned int page,unsigned int lines){
     size_t row=0;for(unsigned int n=0;n<page*lines&&s[row];n++){TextRow r=text_row(s,row,width);if(r.next<=row)break;row=r.next;}
     /* A path is shown as it is, never through the translations (2026-11-14 review: a folder named
@@ -7408,6 +7416,9 @@ static void confirmation_path(App*a,int x,int y,int width,const char*s,unsigned 
    says and for the arguments (2026-11-14 review). */
 static bool backup_password_sent(const App*a){return a->backup_password[0]&&a->backup_password_file[0];}
 static void render_file_confirmation(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
+#endif
     FileRequest*q=&a->fs_pending;if(q->kind==J_FS_FORMAT&&!strcmp(q->volume,"userdata")){render_android_format_confirmation(a);return;}heading(a,q->save_as?"Save as":files_operation_title(q->kind),"Review the exact target before continuing.",true);
     rounded(a,(Rect){28,240,664,420},24,PANEL);text(a,52,264,0,ORANGE,"VOLUME");raw_text(true);wrapped(a,52,306,606,1,TEXT,q->volume,2);raw_text(false);
     text(a,52,394,0,ORANGE,q->kind==J_FS_MOUNT?"ACCESS":"PATH");confirmation_path(a,52,436,606,q->kind==J_FS_MOUNT?tr("Read and write"):q->path,a->fs_confirm_page,7);
@@ -10324,10 +10335,10 @@ static bool files_action(App*a,int id){
     case A_FS_SAVE_AS:if(desktop_mode&&a->screen==FILE_EDIT&&ui_free(a)&&!a->fs_truncated&&editor_writable(a))begin_file_prompt(a,A_FS_SAVE_AS);return true;
 #endif
     case A_FS_SAVE:if(!a->fs_truncated&&files_writable(a)&&(a->fs_new_file||valid_sha256(a->fs_sha256))){FileRequest q=file_request(a,J_FS_WRITE);copy(q.path,sizeof(q.path),a->fs_file);copy(q.sha256,sizeof(q.sha256),a->fs_sha256);q.create=a->fs_new_file;confirm_file_request(a,q,FILE_EDIT);}return true;
-    case A_FS_CONFIRM:if(a->fs_confirm_page+1>=confirmation_pages(&a->fs_pending)&&(a->fs_pending.kind!=J_FS_DELETE_MANY||a->fs_delete_known)){if(a->fs_pending.kind==J_FS_MOUNT&&current_volume(a)&&!strcmp(current_volume(a)->id,"userdata")&&!current_volume(a)->mounted&&current_volume(a)->decrypt_supported)android_mount_begin(a,&a->fs_pending);else start_files_request(a,&a->fs_pending);}return true;
+    case A_FS_CONFIRM:if(a->fs_confirm_page+1>=file_review_pages(a)&&(a->fs_pending.kind!=J_FS_DELETE_MANY||a->fs_delete_known)){if(a->fs_pending.kind==J_FS_MOUNT&&current_volume(a)&&!strcmp(current_volume(a)->id,"userdata")&&!current_volume(a)->mounted&&current_volume(a)->decrypt_supported)android_mount_begin(a,&a->fs_pending);else start_files_request(a,&a->fs_pending);}return true;
     case A_FS_CONFIRM_PREV:if(a->fs_confirm_page)a->fs_confirm_page--;a->dirty=true;return true;
     case A_FS_ARCHIVE_KINDS:a->fs_archive_kinds=(a->fs_archive_kinds+1)%ARCHIVE_KIND_PRESETS;a->dirty=true;return true;
-    case A_FS_CONFIRM_NEXT:if(a->fs_confirm_page+1<confirmation_pages(&a->fs_pending))a->fs_confirm_page++;a->dirty=true;return true;
+    case A_FS_CONFIRM_NEXT:if(a->fs_confirm_page+1<file_review_pages(a))a->fs_confirm_page++;a->dirty=true;return true;
     case A_FS_CANCEL_EDIT:leave_editor(a);return true;
     case A_FS_DISCARD:a->fs_dirty=false;a->fs_new_file=false;a->fs_text[0]=0;a->fs_length=0;screen(a,FILE_BROWSER);start_files_job(a,J_FS_LIST);return true;
     case A_FS_CARET:

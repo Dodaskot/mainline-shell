@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise real desktop Files New text file and Rename prompts."""
+"""Exercise real desktop Files New text file, Rename and its paginated review."""
 import argparse
 from contextlib import ExitStack, closing
 import json
@@ -38,8 +38,11 @@ def exercise(stage, out, portrait):
     existing = documents/'occupied.txt'
     draft = documents/'draft.txt'
     renamed = documents/'renamed.txt'
+    long_source = documents/('w'*185+'-Файл-source-END.txt')
+    long_destination = documents/('m'*184+'-Тека-destination-END.txt')
     source.write_text('Source fixture\n')
     existing.write_text('Unrelated existing fixture\n')
+    long_source.write_text('Long UTF-8 path fixture\n')
     lib = stage/'lib/mainline-shell'
     control = lib/'mainline-desktop-control'
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT='1', MAINLINE_SHELL_DESKTOP='1',
@@ -174,8 +177,8 @@ def exercise(stage, out, portrait):
         def save_receipt():
             (out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
 
-        def choose_rename():
-            open_control('Actions for source.txt')
+        def choose_rename(name='source.txt'):
+            open_control(f'Actions for {name}')
             open_control('Properties')
             open_control('Rename')
             return page('Rename')
@@ -183,6 +186,28 @@ def exercise(stage, out, portrait):
         def review():
             item=wait_for(lambda:find('Hold 1 second to confirm'),'existing review hold',files)
             assert item.get_action_iface().get_n_actions()==0
+
+        def review_page(number):
+            dialog=page('Rename')
+            prefix=f'Path {number} / '
+            description=wait_for(lambda:dialog.get_description() if dialog.get_description().startswith(prefix) else None,
+                                 f'current review page {number}',files)
+            assert f'PATH: /Documents/{long_source.name}' in description
+            assert f'DESTINATION: /Documents/{long_destination.name}' in description
+            return int(description.splitlines()[0].removeprefix(prefix))
+
+        def measure_review(name):
+            rect=window()['rect']
+            controls={}
+            for label in ('Cancel','Previous','Next','Hold 1 second to confirm'):
+                box=control_box(label)
+                assert box.height==40 and box.width>0 and box.y>=52,(name,label,box)
+                assert 0<=box.x<box.x+box.width<=rect['width'] and box.y+box.height<=rect['height'],(name,label,box,rect)
+                controls[label]=dict(x=box.x,y=box.y,width=box.width,height=box.height)
+            assert not any(find(label) for label in ('NEW PATH','Downloads','Backspace'))
+            receipt['geometry'][name]={'window':rect,'controls':controls}
+            capture(name,OUTPUT)
+            return controls
 
         def hold_review():
             name='Hold 1 second to confirm'
@@ -298,6 +323,47 @@ def exercise(stage, out, portrait):
             wait_for(lambda:window()['rect']==floating,'restore Files floating size',files)
             receipt['checks']['rename_requires_review_and_existing_hold']=True
             receipt['observed_hold_seconds']={'rejected':.56,'accepted':1.10}
+
+            until_file(f'Actions for {long_source.name}')
+            choose_rename(long_source.name)
+            assert field_text('NEW PATH')==f'/Documents/{long_source.name}'
+            put(f'/Documents/{long_destination.name}')
+            wait_enabled('Review',True)
+            key(28)
+            review()
+            pages=review_page(1)
+            assert pages>=2,pages
+            floating_controls=measure_review('long-review-page-1-floating')
+            wait_enabled('Previous',False)
+            wait_enabled('Hold 1 second to confirm',False)
+            pointer_review_hold(1.10)
+            assert review_page(1)==pages and long_source.is_file() and not long_destination.exists()
+            open_control('Next')
+            assert review_page(2)==pages
+            manage('maximize')
+            wait_for(lambda:window()['maximized'],'maximized long-path review',files)
+            def reflowed_review():
+                box=control_box('Cancel')
+                return box.x>floating_controls['Cancel']['x']+8
+            wait_for(reflowed_review,'committed centering of modal after maximize',files)
+            assert review_page(2)==pages
+            maximized_controls=measure_review('long-review-page-2-maximized')
+            assert {k:v['width'] for k,v in floating_controls.items()}=={k:v['width'] for k,v in maximized_controls.items()}
+            open_control('Previous')
+            assert review_page(1)==pages
+            wait_enabled('Hold 1 second to confirm',False)
+            for number in range(2,pages+1):
+                open_control('Next')
+                assert review_page(number)==pages
+                wait_enabled('Hold 1 second to confirm',number==pages)
+            wait_enabled('Next',False)
+            measure_review('long-review-last-page-maximized')
+            hold_review()
+            assert not long_destination.exists()
+            key(28,hold=1.10)
+            wait_for(lambda:long_destination.is_file() and not long_source.exists(),'atomic rename after all path pages',files)
+            assert long_destination.read_text()=='Long UTF-8 path fixture\n'
+            receipt['checks']['long_literal_paths_paginated_and_gated']=pages
         finally:
             save_receipt()
 

@@ -11,15 +11,17 @@ enum {
     DESKTOP_FILE_DIALOG_PATH_HEIGHT=208,
     DESKTOP_FILE_DIALOG_FOLDER_HEIGHT=228,
     DESKTOP_FILE_DIALOG_TARGET_HEIGHT=282,
-    DESKTOP_FILE_DIALOG_PIXELS=DESKTOP_FILE_DIALOG_SEARCH_HEIGHT*3/2,
+    DESKTOP_FILE_REVIEW_PATH_LINES=3,
+    DESKTOP_FILE_DIALOG_PIXELS=DESKTOP_FILE_REVIEW_HEIGHT*3/2,
 };
 static uint32_t desktop_file_dialog_pixels[NW*DESKTOP_FILE_DIALOG_PIXELS];
 
 static Rect desktop_file_dialog_form(const App *a){
-    int height=a->fs_prompt_kind==J_FS_QUERY?DESKTOP_FILE_DIALOG_SEARCH_HEIGHT:
+    int height=desktop_file_rename_review(a)?DESKTOP_FILE_REVIEW_HEIGHT:
+               a->fs_prompt_kind==J_FS_QUERY?DESKTOP_FILE_DIALOG_SEARCH_HEIGHT:
                a->fs_prompt_kind==J_FS_MKDIR?DESKTOP_FILE_DIALOG_FOLDER_HEIGHT:
                desktop_file_target_prompt(a)?DESKTOP_FILE_DIALOG_TARGET_HEIGHT:DESKTOP_FILE_DIALOG_PATH_HEIGHT;
-    int width=CLAMP(desktop_file_output_width-24,1,DESKTOP_FILE_DIALOG_WIDTH);
+    int width=CLAMP(desktop_file_output_width-DESKTOP_FILE_DIALOG_MARGIN,1,DESKTOP_FILE_DIALOG_WIDTH);
     return (Rect){0,0,width,height};
 }
 
@@ -42,9 +44,97 @@ static void desktop_file_dialog_action(App *a,Rect box,int id,const char *label,
     if(pressed(a,id))body=mix_rgb(body,ORANGE,70);
     uint32_t top=ui_effects==FX_OFF?body:mix_rgb(body,0xffffffu,fx_light()?49:20);
     desktop_file_dialog_pane(a,box,12,top,body);
-    DesktopText *layout=desktop_layout(tr(label),DESKTOP_FONT_BODY,MAX(1,box.w-8),1,nx(18),true);
-    desktop_paint_layout(a,nx(box.x+4),nx(box.y+11),enabled?TEXT:MUTED,layout);
-    register_labeled_button(a,box,id,enabled,0,tr(label));
+    int hold=id==A_FS_CONFIRM?hold_time(2000):0;
+    if(id==A_FS_CONFIRM_PREV||id==A_FS_CONFIRM_NEXT){
+        int x=box.x+box.w/2,y=box.y+box.h/2,d=id==A_FS_CONFIRM_PREV?-5:5;
+        uint32_t color=enabled?TEXT:MUTED;
+        line(a,x-d,y-6,x+d,y,2,color);line(a,x+d,y,x-d,y+6,2,color);
+    }else{
+        DesktopText *layout=desktop_layout(tr(label),DESKTOP_FONT_BODY,MAX(1,box.w-8),1,nx(18),true);
+        desktop_paint_layout(a,nx(box.x+4),nx(box.y+11),enabled?TEXT:MUTED,layout);
+    }
+    if(hold&&pressed(a,id)&&a->now>=a->pressed_at){
+        int filled=(int)((box.w-22)*MIN(a->now-a->pressed_at,(uint64_t)hold)/(uint64_t)hold);
+        if(filled>0)rounded(a,(Rect){box.x+11,box.y+box.h-6,filled,2},1,ORANGE);
+    }
+    register_labeled_button(a,box,id,enabled,hold,tr(label));
+}
+
+static PangoLayout *desktop_file_review_layout(const char *path){
+    PangoLayout *layout=pango_layout_copy(desktop_single_line(path,DESKTOP_FONT_SECONDARY,-1)->layout);
+    PangoAttrList *attributes=pango_attr_list_new();
+    pango_attr_list_insert(attributes,pango_attr_insert_hyphens_new(FALSE));
+    pango_layout_set_attributes(layout,attributes);
+    pango_attr_list_unref(attributes);
+    pango_layout_set_single_paragraph_mode(layout,FALSE);
+    pango_layout_set_auto_dir(layout,FALSE);
+    pango_layout_set_width(layout,nx(DESKTOP_FILE_REVIEW_PATH_WIDTH)*PANGO_SCALE);
+    pango_layout_set_wrap(layout,PANGO_WRAP_CHAR);
+    return layout;
+}
+
+static unsigned desktop_file_review_pages(const FileRequest *q){
+    PangoLayout *source=desktop_file_review_layout(q->path), *destination=desktop_file_review_layout(q->destination);
+    int lines=MAX(pango_layout_get_line_count(source),pango_layout_get_line_count(destination));
+    g_object_unref(source);g_object_unref(destination);
+    return (unsigned)(lines+DESKTOP_FILE_REVIEW_PATH_LINES-1)/DESKTOP_FILE_REVIEW_PATH_LINES;
+}
+
+static void desktop_file_review_path(App *a,Rect box,const char *path){
+    desktop_file_dialog_pane(a,box,10,mix_rgb(PANEL2,0xffffffu,fx_light()?58:19),PANEL2);
+    PangoLayout *layout=desktop_file_review_layout(path);
+    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)a->pixels,CAIRO_FORMAT_RGB24,
+                                                               NW,NH,NW*4);
+    cairo_t *cr=cairo_create(surface);
+    cairo_rectangle(cr,nx(box.x+7),nx(box.y+4),nx(box.w-14),nx(box.h-8));
+    cairo_clip(cr);
+    uint32_t ink=TEXT;
+    cairo_set_source_rgb(cr,((ink>>16)&255u)/255.,((ink>>8)&255u)/255.,(ink&255u)/255.);
+    unsigned first=a->fs_confirm_page*DESKTOP_FILE_REVIEW_PATH_LINES;
+    for(unsigned i=0;i<DESKTOP_FILE_REVIEW_PATH_LINES;i++){
+        PangoLayoutLine *line=pango_layout_get_line_readonly(layout,(int)(first+i));
+        if(!line)break;
+        cairo_move_to(cr,nx(box.x+8),nx(box.y+17+(int)i*17));
+        pango_cairo_show_layout_line(cr,line);
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+    g_object_unref(layout);
+}
+
+static void desktop_file_review_draw(App *a,Rect form){
+    const FileRequest *q=&a->fs_pending;
+    unsigned pages=desktop_file_review_pages(q);
+    bool last=a->fs_confirm_page+1>=pages;
+    icon(a,ICON_DOCUMENT,16,16,24,ORANGE);
+    desktop_settings_label(a,(Rect){50,11,form.w-182,34},DESKTOP_FONT_TITLE,1,TEXT,tr("Rename"));
+    if(pages>1){
+        char status[64];
+        snprintf(status,sizeof(status),tr("Path %u / %u"),a->fs_confirm_page+1,pages);
+        desktop_settings_label(a,(Rect){form.w-124,11,108,34},DESKTOP_FONT_SECONDARY,1,MUTED,status);
+    }
+    desktop_settings_label(a,(Rect){16,43,form.w-32,23},DESKTOP_FONT_SECONDARY,1,MUTED,
+                           tr("Review the exact target before continuing."));
+    desktop_settings_label(a,(Rect){16,69,76,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("VOLUME"));
+    desktop_settings_label(a,(Rect){96,69,form.w-112,19},DESKTOP_FONT_SECONDARY,1,TEXT,q->volume);
+    desktop_settings_label(a,(Rect){16,92,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("PATH"));
+    desktop_file_review_path(a,(Rect){16,111,form.w-32,64},q->path);
+    desktop_settings_label(a,(Rect){16,179,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("DESTINATION"));
+    desktop_file_review_path(a,(Rect){16,198,form.w-32,64},q->destination);
+    desktop_settings_label(a,(Rect){16,267,form.w-32,28},DESKTOP_FONT_SECONDARY,2,MUTED,
+                           tr("The destination must be a new name. Existing files will not be replaced."));
+    int y=form.h-52,x=92;
+    desktop_file_dialog_action(a,(Rect){16,y,70,DESKTOP_CONTROL_LP},A_BACK,"Cancel",ui_free(a),false);
+    if(pages>1){
+        desktop_file_dialog_action(a,(Rect){x,y,40,DESKTOP_CONTROL_LP},A_FS_CONFIRM_PREV,"Previous",
+                                   ui_free(a)&&a->fs_confirm_page>0,false);
+        desktop_file_dialog_action(a,(Rect){x+46,y,40,DESKTOP_CONTROL_LP},A_FS_CONFIRM_NEXT,"Next",
+                                   ui_free(a)&&!last,false);
+        x+=92;
+    }
+    desktop_file_dialog_action(a,(Rect){x,y,form.w-x-16,DESKTOP_CONTROL_LP},A_FS_CONFIRM,
+                               "Hold 1 second to confirm",ui_free(a)&&last,true);
 }
 
 static DesktopText *desktop_file_dialog_text(const App *a,Rect field,int *origin,int *caret){
@@ -132,7 +222,7 @@ static bool desktop_file_dialog_key(App *a,uint32_t key,bool pressed){
         if(action==A_FS_CARET)action=A_FS_PROMPT_NEXT;
         for(int i=0;i<a->button_count;i++){
             const Button *control=&a->buttons[i];
-            if(control->r.y>=DESKTOP_FILE_DIALOG_Y&&control->action==action&&control->enabled){
+            if(control->r.y>=DESKTOP_FILE_DIALOG_Y&&control->action==action&&control->enabled&&!control->hold_ms){
                 tap_action(a,action);
                 break;
             }
@@ -195,6 +285,7 @@ static void desktop_file_dialog_render(App *a){
     uint32_t *background=a->pixels;
     int background_height=canvas_height;
     Rect form=desktop_file_dialog_form(a);
+    bool review=desktop_file_rename_review(a);
     bool search=a->fs_prompt_kind==J_FS_QUERY,folder=a->fs_prompt_kind==J_FS_MKDIR;
     bool target=desktop_file_target_prompt(a),rename=a->fs_prompt_kind==J_FS_RENAME;
     bool valid_target=!target||desktop_file_dialog_target_valid(a);
@@ -205,6 +296,10 @@ static void desktop_file_dialog_render(App *a){
     if(ui_effects==FX_OFF)top=bottom=PANEL;
     canvas_rect(a->pixels,canvas_bounds(a),0,0,nx(form.w),NH,top,255);
     desktop_file_dialog_pane(a,form,DESKTOP_FRAME_RADIUS_LP,top,bottom);
+    if(review){
+        desktop_file_review_draw(a,form);
+        goto finish;
+    }
     const char *title=search?"Search and filters":folder?"New folder":"Folder path";
     const char *field=search?"Search in folder":folder?"Folder name":"Folder path";
     const char *action=search?"Apply":folder?"Create folder":"Open folder";
@@ -252,8 +347,9 @@ static void desktop_file_dialog_render(App *a){
     if(target)apply=valid_target&&files_writable(a);
     desktop_file_dialog_action(a,(Rect){x,y,primary,DESKTOP_CONTROL_LP},A_FS_PROMPT_NEXT,
                                action,ui_free(a)&&apply,true);
-    if(a->focus>0&&a->focus<a->button_count)desktop_focus_ring(a);
-    if(a->focus<0||a->focus>=a->button_count)a->focus=0;
+finish:
+    if(a->focus>=0&&(review||a->focus>0)&&a->focus<a->button_count)desktop_focus_ring(a);
+    if(!review&&(a->focus<0||a->focus>=a->button_count))a->focus=0;
     for(int i=0;i<a->button_count;i++)a->buttons[i].r.y+=DESKTOP_FILE_DIALOG_Y;
     canvas_height=background_height;
     a->pixels=background;
