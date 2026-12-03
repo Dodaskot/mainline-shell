@@ -12,6 +12,8 @@ enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_PREVIOUS,D_NEXT,D_BROWSER,
 
 #define WINDOW_ROW_STEP 124
 #define WINDOW_VISIBLE (CH/WINDOW_ROW_STEP+2)
+#define WINDOW_SCROLL_RAIL_X 694
+#define WINDOW_SCROLL_RAIL_WIDTH 14
 #define DESKTOP_ICON_PX 72
 #define APP_BATCH 24
 #define APP_GRID_COLS 3
@@ -572,7 +574,8 @@ static void desktop_window_list(App *a) {
         register_labeled_button(a, close_button, close, true, 0, label);
     }
     a->clip_active = false;
-    scroll_indicator(a, (Rect){698, view.y, 5, view.h}, a->home_scroll, a->home_content, ORANGE);
+    scroll_indicator(a, (Rect){WINDOW_SCROLL_RAIL_X+4, view.y, 5, view.h},
+                     a->home_scroll, a->home_content, ORANGE);
 }
 
 static void desktop_home(App*a){

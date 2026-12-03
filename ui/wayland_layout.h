@@ -141,9 +141,19 @@ static ShellLayout layout_home(const App *a,int width,int height){
     if(tasks){
         layout_group(&layout,0,view.y,0,0,scale,ox,oy);
         if (a->home_content > 0) {
-            layout_group(&layout,view.y,split,0,list_y,scale,ox,oy);
+            layout_box(&layout, (Rect){0, view.y, WINDOW_SCROLL_RAIL_X, split},
+                       0, list_y, scale, ox, oy);
             if (content > split)
-                layout_group(&layout,view.y+split,content-split,744,list_y,scale,ox,oy);
+                layout_box(&layout, (Rect){0, view.y+split, WINDOW_SCROLL_RAIL_X, content-split},
+                           744, list_y, scale, ox, oy);
+            if (a->home_content > view.h) {
+                /* The columns share one scroll offset and one scroll indicator. */
+                int last_column = content > split ? 744 : 0;
+                layout_box(&layout, (Rect){WINDOW_SCROLL_RAIL_X, view.y, WINDOW_SCROLL_RAIL_WIDTH, view.h},
+                           last_column + WINDOW_SCROLL_RAIL_X, list_y, scale, ox, oy);
+                layout.groups[layout.count-1].destination.h =
+                    (int)lround(MAX(split, content-split)*scale);
+            }
         } else {
             layout_group(&layout,view.y,140,744,82,scale,ox,oy);
         }
