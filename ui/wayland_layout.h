@@ -77,9 +77,34 @@ static bool mobile_file_toast_row(const App *a){
            shell_reflow_available(a,desktop_file_output_width,desktop_file_output_height);
 }
 
+/* Fit the shade to the landscape output independently of the portrait page
+ * behind it. The status and navigation stay in a neighboring column. */
+static ShellLayout layout_mobile_panel(const App *a,int width,int height){
+    ShellLayout layout={0};
+    const int margin=10,gap=18,status_height=84,min_nav_width=288;
+    int bottom=tab_top(a)-12,nav_y=tab_top(a)-6;
+    int visible_height=MIN(bottom,(int)a->qs.height);
+    int sheet_height=MAX(qs_compact_height(a),visible_height),nav_height=CH-nav_y;
+    int available_width=width-2*margin-gap;
+    double scale=fmin((double)(available_width-min_nav_width)/CW,(double)(height-2*margin)/sheet_height);
+    int panel_width=(int)lround(CW*scale);
+    double nav_scale=fmin(scale,(double)(available_width-panel_width)/CW);
+    int nav_width=(int)lround(CW*nav_scale);
+    int left=(width-panel_width-nav_width-gap)/2;
+    int top=(height-(int)lround(sheet_height*scale))/2;
+    if(visible_height>0)
+        layout_group(&layout,bottom-visible_height,visible_height,0,sheet_height-visible_height,
+                     scale,left+nav_width+gap,top);
+    layout_group(&layout,0,status_height,0,0,nav_scale,left,top);
+    layout_group(&layout,nav_y,nav_height,0,0,nav_scale,left,height-top-(int)lround(nav_height*nav_scale));
+    return layout;
+}
+
 static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
+    if(desktop_panel_landscape(a,width,height))
+        return layout_mobile_panel(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */
     bool keep_files_layout=desktop_mobile_session&&a->screen==FILE_BROWSER;
     if(!shell_reflow_available(a,width,height)||(!keep_files_layout&&a->toast_until>a->now))return layout;
@@ -228,10 +253,10 @@ static int layout_floor_ratio(int64_t numerator,int denominator){
     return (int)(numerator/denominator);
 }
 
-/* Paint each movable Home group over the wallpaper it will actually cover.
+/* Paint each movable group over the wallpaper it will actually cover.
  * The native canvas and its glass helpers flatten shadow and refraction into
  * RGB, so composing them over a different wallpaper would paste old color. */
-static bool layout_rebase_home_backdrop(const ShellLayout *layout,const uint32_t *wall,
+static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wall,
                                        uint32_t *mapped,int width,int height,int scale){
     if(width<=0||height<=0||scale<=0||layout->count>G_N_ELEMENTS(layout->groups))return false;
     for(unsigned i=0;i<layout->count;i++){

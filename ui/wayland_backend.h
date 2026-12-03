@@ -50,11 +50,12 @@ typedef struct {
     ShellLayout layout;
     int width,height,scale;
     unsigned int revision;
-} ShellHomeBackdrop;
+    bool mapped;
+} ShellReflowBackdrop;
 typedef struct {
     App *app;
     ShellLayout layout;
-    ShellHomeBackdrop home_backdrop;
+    ShellReflowBackdrop reflow_backdrop;
     struct wl_display *display;
     struct wl_registry *registry;
     struct wl_compositor *compositor;
@@ -1284,31 +1285,34 @@ static bool shell_wl_wait(int timeout){
 }
 static void shell_wl_render(App *a){
     ShellWayland *w=&shell_wl;
-    ShellHomeBackdrop *home=&w->home_backdrop;
+    ShellReflowBackdrop *backdrop=&w->reflow_backdrop;
     uint32_t *wall=a->backdrop;
     bool gutter=false,mapped=false,rebuilt=false;
-    if(w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
-       !a->soft_blanked&&!a->display_blanked){
+    bool panel=desktop_panel_landscape(a,w->width,w->height);
+    bool landscape_home=w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
+                        !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
+    if(panel||landscape_home){
         ShellLayout layout=layout_home(a,w->width,w->height,true);
-        gutter=layout.count!=0;
-        if(gutter&&ui_theme->backdrop&&wall){
-            if(!home->pixels)home->pixels=malloc((size_t)NW*NH*sizeof(*home->pixels));
-            if(home->pixels){
-                rebuilt=home->width!=w->width||home->height!=w->height||home->scale!=w->scale||
-                        home->revision!=a->backdrop_revision||home->layout.count!=layout.count||
-                        memcmp(home->layout.groups,layout.groups,layout.count*sizeof(*layout.groups))!=0;
-                mapped=!rebuilt||layout_rebase_home_backdrop(&layout,wall,home->pixels,
-                                                               w->width*w->scale,w->height*w->scale,w->scale);
+        gutter=landscape_home&&layout.count!=0;
+        if(layout.count&&ui_theme->backdrop&&wall){
+            if(!backdrop->pixels)backdrop->pixels=malloc((size_t)NW*NH*sizeof(*backdrop->pixels));
+            if(backdrop->pixels){
+                rebuilt=backdrop->width!=w->width||backdrop->height!=w->height||backdrop->scale!=w->scale||
+                        backdrop->revision!=a->backdrop_revision||backdrop->layout.count!=layout.count||
+                        memcmp(backdrop->layout.groups,layout.groups,layout.count*sizeof(*layout.groups))!=0;
+                mapped=!rebuilt||layout_rebase_backdrop(&layout,wall,backdrop->pixels,
+                                                       w->width*w->scale,w->height*w->scale,w->scale);
                 if(mapped&&rebuilt){
-                    home->width=w->width;home->height=w->height;home->scale=w->scale;
-                    home->revision=a->backdrop_revision;home->layout=layout;
+                    backdrop->width=w->width;backdrop->height=w->height;backdrop->scale=w->scale;
+                    backdrop->revision=a->backdrop_revision;backdrop->layout=layout;
                 }
             }
-            gutter=mapped;
+            gutter=gutter&&mapped;
         }
     }
+    backdrop->mapped=mapped;
     if(mapped){
-        a->backdrop=home->pixels;
+        a->backdrop=backdrop->pixels;
         if(rebuilt){
             a->shell.glass_theme=NULL;
             aero_bar_theme=NULL;
@@ -1358,8 +1362,8 @@ static bool shell_wl_present(App*a,bool light_only){
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
     w->layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
     if(w->layout.count){
-        const uint32_t *source_wall=a->frame_uses_home_gutter&&ui_theme->backdrop&&a->backdrop?
-                                    w->home_backdrop.pixels:NULL;
+        bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height);
+        const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,b->width,b->height,w->scale);
     }
     else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;
@@ -1438,8 +1442,8 @@ static void shell_wl_close(void){
     if(w->keymap)xkb_keymap_unref(w->keymap);
     if(w->xkb)xkb_context_unref(w->xkb);
     if(w->pid_fd>=0){unlink(w->pid_path);close(w->pid_fd);}
-    free(w->home_backdrop.pixels);
-    w->home_backdrop.pixels=NULL;
+    free(w->reflow_backdrop.pixels);
+    w->reflow_backdrop.pixels=NULL;
 }
 static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_helper,const char*gpu_libs){
     if(geteuid()==0){fprintf(stderr,"mainline-shell: run the Wayland session as an ordinary user\n");return 2;}

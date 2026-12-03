@@ -128,10 +128,21 @@ static void panel_notifications(App *a, int y) {
     }
 }
 
+static bool desktop_panel_landscape(const App *a,int width,int height){
+    return desktop_mobile_session&&a->qs.visible&&width>=600&&height>=240&&width>height&&
+           !a->tr.active&&!a->tr.armed&&!a->locked&&!a->soft_blanked&&!a->display_blanked&&
+           !a->bt.pairing_kind&&!sound_overlay_active(a);
+}
+
 static void render_desktop_shade(App *a) {
     int bottom=tab_top(a)-12, height=(int)a->qs.height, top=bottom-height;
-    memcpy(a->pixels,a->qs.backdrop,(size_t)NW*NH*sizeof(uint32_t));
-    veil(a,(Rect){0,0,CW,CH},0,BG,130);
+    bool landscape=desktop_panel_landscape(a,desktop_file_output_width,desktop_file_output_height);
+    if(landscape)
+        backdrop_again(a,(Rect){0,0,CW,CH});
+    else{
+        memcpy(a->pixels,a->qs.backdrop,(size_t)NW*NH*sizeof(uint32_t));
+        veil(a,(Rect){0,0,CW,CH},0,BG,130);
+    }
     status_row(a);
     if (height<1) return;
     a->clip_active=true;
@@ -148,6 +159,7 @@ static void render_desktop_shade(App *a) {
     else panel_controls(a,top+202);
     a->clip_active=false;
     render_tab_bar(a);
+    if(landscape&&a->nav_mode==NAV_GESTURES)render_nav(a);
 }
 
 #endif
