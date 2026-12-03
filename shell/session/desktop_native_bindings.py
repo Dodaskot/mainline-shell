@@ -3,7 +3,9 @@
 """Translate imported shortcuts to typed Mainline compositor actions."""
 
 import argparse
+import ctypes
 from dataclasses import replace
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -69,6 +71,22 @@ def clean_text(value, limit):
     if not value or len(value.encode("utf-8")) >= limit or any(ord(char) < 32 for char in value):
         raise ValueError("a profile field is empty, too long or contains a control character")
     return value
+
+
+@cache
+def xkbcommon():
+    library = ctypes.CDLL("libxkbcommon.so.0")
+    library.xkb_keysym_from_name.argtypes = (ctypes.c_char_p, ctypes.c_int)
+    library.xkb_keysym_from_name.restype = ctypes.c_uint32
+    library.xkb_keysym_to_lower.argtypes = (ctypes.c_uint32,)
+    library.xkb_keysym_to_lower.restype = ctypes.c_uint32
+    return library
+
+
+def keysym_identity(name):
+    library = xkbcommon()
+    symbol = library.xkb_keysym_from_name(name.encode("ascii"), 1)  # XKB_KEYSYM_CASE_INSENSITIVE
+    return library.xkb_keysym_to_lower(symbol) if symbol else name.casefold()
 
 
 def chord(binding):
@@ -271,7 +289,8 @@ class NativeImporter(Importer):
             raise ValueError("at most 16 actions per binding")
         if any(command["op"] == "reload" for command in commands):
             raise ValueError("use Apply profile to reload native bindings")
-        identity = (binding.mode, entered["kind"], str(entered["key"]).casefold(), entered["mods"],
+        key = entered["key"] if entered["kind"] == "code" else keysym_identity(entered["key"])
+        identity = (binding.mode, entered["kind"], key, entered["mods"],
                     entered["group"], entered["device"], entered["release"], entered["inhibited"])
         # An overwritten definition is no longer needed for publication.
         self.parsed.pop(self.final.get(identity), None)

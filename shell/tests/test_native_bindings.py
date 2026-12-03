@@ -152,6 +152,28 @@ mode "test resize" {{
     return imported
 
 
+def check_keysym_aliases(directory):
+    included = directory / "aliases.conf"
+    included.write_text("bindsym Mod4+Page_Up workspace 2\n"
+                        "bindsym --to-code Mod4+Page_Down workspace 2\n")
+    source = directory / "aliases.sway"
+    source.write_text('include "aliases.conf"\n'
+                      'bindsym Mod4+Prior workspace 3\n'
+                      'bindsym --to-code Mod4+Next workspace 3\n'
+                      'bindsym Mod4+Group2+Page_Up workspace 4\n'
+                      'bindcode Mod4+112 workspace 4\n')
+    imported = NativeImporter().import_files((("sway", source),))
+    assert [(item.path, item.line, item.code, item.detail) for item in imported.diagnostics] == [
+        (source, 2, "conflict", f"{included}:1"),
+        (source, 3, "conflict", f"{included}:2"),
+    ]
+    assert [(row["kind"], row["key"], row["group"], row["actions"][0]["amount"])
+            for row in imported.document()["bindings"]] == [
+        ("symbol", "Prior", 0, 3), ("physical-symbol", "Next", 0, 3),
+        ("symbol", "Page_Up", 2, 4), ("code", 112, 0, 4),
+    ]
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix="mainline-native-binding-test.") as work:
         directory = Path(work)
@@ -164,6 +186,7 @@ def run():
         for variable in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK", "I3SOCK", "MAINLINE_SHELL_SESSION_PROFILE"):
             os.environ.pop(variable, None)
 
+        check_keysym_aliases(directory)
         input_client = build_input(directory)
         imported = fixture(directory)
         log_path = directory / "compositor.log"
