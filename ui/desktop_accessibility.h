@@ -134,8 +134,8 @@ static const char *accessible_identity(const App *a, int id, char *key, size_t s
              id == D_FILE_MOVE || id == D_FILE_PROPERTIES))
             return desktop_files.entry.token;
     }
-    if ((id >= D_ACTIVATE && id < D_ACTIVATE + DESKTOP_PAGE) ||
-        (id >= D_CLOSE && id < D_CLOSE + DESKTOP_PAGE)) {
+    if ((id >= D_ACTIVATE && id < D_ACTIVATE + WINDOW_VISIBLE) ||
+        (id >= D_CLOSE && id < D_CLOSE + WINDOW_VISIBLE)) {
         g_snprintf(key, size, "%u", desktop_state.task_ids[id >= D_CLOSE ? id - D_CLOSE : id - D_ACTIVATE]);
         return key;
     }
