@@ -74,6 +74,9 @@ def run(player, work):
                 wait_message(control, lambda data: data.startswith(b"state playing=0 position=0 duration=6000 video=1"))
                 check_seek(control, frames, 4500, 2)
                 check_seek(control, frames, 1500, 0)
+                check_seek(control, frames, 5999, 2)
+                check_seek(control, frames, 1500, 0)
+                check_seek(control, frames, 6000, 2)
                 check_seek(control, frames, 4500, 2)
                 assert not pcm.exists(), "Paused preview opened the ALSA output"
                 control.sendall(b"play\n")
@@ -85,7 +88,7 @@ def run(player, work):
             assert process.wait(timeout=4) == 0
             # The rest of the 48 kHz stereo track plays after resuming from 4.5 s.
             assert 4 * 48000 < pcm.stat().st_size < 8 * 48000
-            print("Paused seek previews reached blue, red, blue without opening ALSA. Playback resumed at the target.")
+            print("Paused seeks refreshed frames including the clip tail without opening ALSA. Playback resumed at the target.")
         except Exception:
             log.seek(0)
             print(log.read()[-2000:])

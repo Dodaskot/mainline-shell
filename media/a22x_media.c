@@ -204,7 +204,7 @@ struct play {
 	SwrContext *swr;
 	struct SwsContext *sws;
 	int sws_w, sws_h, sws_src_w, sws_src_h, sws_src_fmt;
-	AVFrame *frame;
+	AVFrame *frame, *preview_tail;
 	AVPacket *packet;
 	int64_t duration_ms;
 	int64_t clock_us;          /* the position of the sound written last, in the file's time */
@@ -224,6 +224,7 @@ static void play_close(struct play *p)
 	swr_free(&p->swr);
 	sws_freeContext(p->sws);
 	av_frame_free(&p->frame);
+	av_frame_free(&p->preview_tail);
 	av_packet_free(&p->packet);
 	avformat_close_input(&p->fmt);
 	memset(p, 0, sizeof(*p));
@@ -321,6 +322,8 @@ static bool play_open(struct play *p, const char *path)
 		}
 	}
 	p->frame = av_frame_alloc();
+	if (p->video)
+		p->preview_tail = av_frame_alloc();
 	p->packet = av_packet_alloc();
 	p->duration_ms = p->fmt->duration > 0 ? p->fmt->duration / 1000 : 0;
 	tag(p->fmt, "title", "title");
@@ -353,14 +356,13 @@ static void report(const struct play *p)
 	    p->video ? p->video->width : 0, p->video ? p->video->height : 0, pcm_name[0] ? pcm_name : want_output);
 }
 
-static void show_picture(struct play *p)
+static void show_picture(struct play *p, const AVFrame *f)
 {
 	int w = atomic_load(&video_w), h = atomic_load(&video_h);
 	if (w <= 0 || h <= 0 || !shm)
 		return;
 	if ((uint64_t)w * (uint64_t)h * 4u + sizeof(struct shm_head) > SHM_BYTES)
 		return;
-	AVFrame *f = p->frame;
 	if (!p->sws || p->sws_w != w || p->sws_h != h || p->sws_src_w != f->width || p->sws_src_h != f->height ||
 	    p->sws_src_fmt != f->format) {
 		sws_freeContext(p->sws);
@@ -429,12 +431,19 @@ static bool decode_video(struct play *p, const AVPacket *packet, bool preview)
 	while (avcodec_receive_frame(p->video, p->frame) == 0) {
 		int64_t at = stream_us(p, p->video_index, p->frame->best_effort_timestamp);
 		if (p->skip_video_until >= 0) {
-			if (at >= 0 && at < p->skip_video_until)
-				continue;       /* decoded for the next ones, not shown */
+			if (at >= 0 && at < p->skip_video_until) {
+				if (preview && p->preview_tail) {
+					av_frame_unref(p->preview_tail);
+					av_frame_move_ref(p->preview_tail, p->frame);
+				}
+				continue;
+			}
 			p->skip_video_until = -1;
 		}
 		if (preview) {
-			show_picture(p);
+			show_picture(p, p->frame);
+			if (p->preview_tail)
+				av_frame_unref(p->preview_tail);
 			return true;
 		}
 		if (!p->audio && at >= 0 && p->playing) {
@@ -450,7 +459,7 @@ static bool decode_video(struct play *p, const AVPacket *packet, bool preview)
 			if (ahead > 0 && ahead < 500000)
 				usleep((useconds_t)ahead);
 		}
-		show_picture(p);
+		show_picture(p, p->frame);
 	}
 	return false;
 }
@@ -531,7 +540,13 @@ static void *player(void *unused)
 		if (seek >= 0) {
 			preview = false;
 			preview_seek = -1;
-			if (av_seek_frame(p.fmt, -1, seek * 1000 + (p.fmt->start_time != AV_NOPTS_VALUE ? p.fmt->start_time : 0),
+			if (p.preview_tail)
+				av_frame_unref(p.preview_tail);
+			int64_t demux_seek = seek;
+			/* At the end of a paused video, start within the file so its final frame can be read. */
+			if (!playing && p.video && p.duration_ms > 0 && seek >= p.duration_ms)
+				demux_seek = p.duration_ms - 1;
+			if (av_seek_frame(p.fmt, -1, demux_seek * 1000 + (p.fmt->start_time != AV_NOPTS_VALUE ? p.fmt->start_time : 0),
 					  AVSEEK_FLAG_BACKWARD) >= 0) {
 				if (p.audio)
 					avcodec_flush_buffers(p.audio);
@@ -564,7 +579,10 @@ static void *player(void *unused)
 		int got = av_read_frame(p.fmt, p.packet);
 		if (got < 0) {
 			if (preview) {
-				decode_video(&p, NULL, true);
+				if (!decode_video(&p, NULL, true) && p.preview_tail && p.preview_tail->data[0]) {
+					show_picture(&p, p.preview_tail);
+					av_frame_unref(p.preview_tail);
+				}
 				preview = false;
 				continue;
 			}
