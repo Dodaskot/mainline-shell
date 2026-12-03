@@ -55,11 +55,19 @@ int main(void) {
             zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
             zwlr_virtual_pointer_v1_axis(pointer, ms, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(scroll));
         } else if (strcmp(line, "press\n") == 0 || strcmp(line, "release\n") == 0 ||
-                   strcmp(line, "right-press\n") == 0 || strcmp(line, "right-release\n") == 0) {
-            bool right = strncmp(line, "right-", 6) == 0;
-            const char *action = right ? line + 6 : line;
+                   strcmp(line, "right-press\n") == 0 || strcmp(line, "right-release\n") == 0 ||
+                   strcmp(line, "back-press\n") == 0 || strcmp(line, "back-release\n") == 0) {
+            uint32_t button = BTN_LEFT;
+            const char *action = line;
+            if (strncmp(line, "right-", 6) == 0) {
+                button = BTN_RIGHT;
+                action = line + 6;
+            } else if (strncmp(line, "back-", 5) == 0) {
+                button = BTN_SIDE;
+                action = line + 5;
+            }
             uint32_t state = action[0] == 'p' ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED;
-            zwlr_virtual_pointer_v1_button(pointer, ms, right ? BTN_RIGHT : BTN_LEFT, state);
+            zwlr_virtual_pointer_v1_button(pointer, ms, button, state);
         } else {
             return 2;
         }

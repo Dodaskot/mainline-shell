@@ -703,7 +703,7 @@ enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUS
 enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SORT,
        D_FILE_MENU_CLOSE, D_FILE_PROPERTIES, D_FILE_OPEN, D_FILE_SELECT, D_FILE_ALL,
        D_FILE_COPY, D_FILE_MOVE, D_FILE_PASTE, D_FILE_VOLUMES, D_OPEN_FILES, D_RESUME_FILES,
-       D_FILE_PREVIEW=53516,D_FILE_PREVIEW_OPEN,D_FILE_VIEW,D_FILE_SORT_ITEM=53520,D_FILE_CONTEXT=53600,
+       D_FILE_PREVIEW=53516,D_FILE_PREVIEW_OPEN,D_FILE_VIEW,D_FILE_HISTORY_BACK,D_FILE_SORT_ITEM=53520,D_FILE_CONTEXT=53600,
        D_FILE_PREVIEW_ROW=54000 };
 enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_GROUP=53710 };
 static bool desktop_can_rotate(void);
@@ -7305,6 +7305,9 @@ static int nav_back_action(const App*a){
     /* Windows 7's look: a program's window has no Back of its own; the taskbar's goes back from it (2026-11-29) */
     if(w7_on()&&w7_program_window(a))return A_BACK;
     for(int n=0;n<a->button_count;n++)if(a->buttons[n].enabled&&a->buttons[n].action==A_BACK)return A_BACK;
+#ifdef MAINLINE_SHELL
+    for(int n=0;n<a->button_count;n++)if(a->buttons[n].enabled&&a->buttons[n].action==D_FILE_HISTORY_BACK)return D_FILE_HISTORY_BACK;
+#endif
     for(int n=0;n<a->button_count;n++)if(a->buttons[n].enabled&&a->buttons[n].action==A_DONE)return A_DONE;
     return 0;
 }

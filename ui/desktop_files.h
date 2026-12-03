@@ -158,10 +158,15 @@ static bool desktop_file_folder(App *a,const char *path){
     return start_files_request(a,&q);
 }
 
-static void desktop_file_history_go(App *a,int direction){
-    if(!ui_free(a)||a->fs_select||desktop_files.menu!=FILE_MENU_NONE)return;
+static bool desktop_file_history_available(const App *a,int direction){
     int target=(int)desktop_files.history_current+direction;
-    if(target<0||(unsigned)target>=desktop_files.history_count)return;
+    return ui_free(a)&&!a->fs_select&&desktop_files.menu==FILE_MENU_NONE&&
+        target>=0&&(unsigned)target<desktop_files.history_count;
+}
+
+static void desktop_file_history_go(App *a,int direction){
+    if(!desktop_file_history_available(a,direction))return;
+    int target=(int)desktop_files.history_current+direction;
     desktop_file_remember(a);
     FileRequest q=desktop_file_request(a,desktop_files.history[target]);
     q.history_target=(unsigned)target+1;
@@ -698,9 +703,12 @@ static void desktop_file_browser(App *a){
     bool sidebar=desktop_file_has_sidebar(a);
     bool workspace=desktop_file_workspace(a);
     if(!workspace)status_row(a);
-    surface(a,(Rect){28,108,76,76},25,PANEL,A_BACK);
-    icon(a,ICON_BACK,49,129,34,TEXT);
-    register_labeled_button(a,(Rect){28,108,76,76},A_BACK,true,0,tr("Back"));
+    bool history=desktop_files_window()&&!a->fs_select;
+    bool can_back=!history||desktop_file_history_available(a,-1);
+    int back=history?D_FILE_HISTORY_BACK:A_BACK;
+    surface(a,(Rect){28,108,76,76},25,PANEL,back);
+    icon(a,ICON_BACK,49,129,34,can_back?TEXT:MUTED);
+    register_labeled_button(a,(Rect){28,108,76,76},back,can_back,0,tr("Back"));
     if(!workspace)text(a,124,111,3,TEXT,"Files");
     else{
         button(a,(Rect){120,108,190,76},"Terminal",D_FILE_TERMINAL,ui_free(a)&&!a->fs_select&&files_browse(a),false,0);
@@ -937,6 +945,7 @@ static bool desktop_file_action(App *a,int id){
         }
     }
     if(a->screen!=FILE_BROWSER||files_picking(a))return false;
+    if(id==D_FILE_HISTORY_BACK){desktop_file_history_go(a,-1);return true;}
     if(id==D_FILE_PREVIEW){
         desktop_file_preview.enabled=!desktop_file_preview.enabled;
         if(!desktop_file_preview.enabled){desktop_file_preview_discard();desktop_file_preview.attempted=false;}
