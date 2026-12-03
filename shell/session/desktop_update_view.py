@@ -2,7 +2,7 @@
 """Monitor-local desktop update dialog."""
 
 from desktop_quick_details import detail_action, detail_tile
-from desktop_widgets import Gtk, Pango, icon, label, mark
+from desktop_widgets import Gtk, Pango, label, mark
 
 
 STATUSES = {
@@ -33,11 +33,8 @@ class UpdateView:
         title = self.tr("Mainline Shell updates", "Оновлення Mainline Shell", "Mainline-Shell-Updates")
         bar.popup.get_accessible().set_name(title)
         body = mark(bar.popup_body, "ml-detail")
-        heading = mark(bar.heading(title), "ml-detail-heading")
-        glyph = mark(icon("refresh", 22), "ml-chrome-glyph")
-        heading.pack_start(glyph, False, False, 0)
-        heading.reorder_child(glyph, 0)
-        self.close = mark(heading.get_children()[-1], "ml-detail-control")
+        heading = bar.sheet_heading(title, "refresh")
+        self.close = heading.get_children()[-1]
 
         status_row = detail_tile(Gtk.Box(spacing=8), "sky")
         self.spinner = Gtk.Spinner(valign=Gtk.Align.CENTER, no_show_all=True)
@@ -64,8 +61,8 @@ class UpdateView:
         actions = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         self.check = detail_action(self.tr("Check again", "Перевірити ще раз", "Erneut prüfen"),
                                    bar.desktop.start_update, "refresh")
-        self.install = detail_tile(detail_action(self.tr("Install update", "Встановити оновлення", "Update installieren"),
-                                                 lambda: bar.desktop.start_update("install")), "mint")
+        self.install = mark(detail_action(self.tr("Install update", "Встановити оновлення", "Update installieren"),
+                                          lambda: bar.desktop.start_update("install")), "ml-primary")
         self.install.set_no_show_all(True)
         actions.add(self.check)
         actions.add(self.install)
