@@ -43,6 +43,18 @@ static unsigned int theme_files_generation;  /* counted at each scan: what was r
 static const char *theme_folders[2]={"/opt/a22x-recovery/themes","/run/a22x-recovery/themes"};
 
 static inline bool theme_file_ui(const ThemeFile*f){return (f->header.flags&THEME_FLAG_UI)!=0;}
+/* Imported gallery entries own their thumbnails for the lifetime of the
+   catalog. Only the active theme owns a decoded full-size background. */
+static inline const uint8_t *theme_preview_image(const Theme *theme,const ThemeFile *file,unsigned *w,unsigned *h){
+    if(file){
+        *w=file->header.thumb_w;
+        *h=file->header.thumb_h;
+        return file->thumb;
+    }
+    *w=theme->backdrop_w?theme->backdrop_w:BACKDROP_W;
+    *h=theme->backdrop_h?theme->backdrop_h:BACKDROP_H;
+    return theme->backdrop;
+}
 static inline bool theme_file_terminal(const ThemeFile*f){return (f->header.flags&THEME_FLAG_TERMINAL)!=0;}
 static bool theme_text_ends(const char*s,size_t size){return memchr(s,0,size)!=NULL;}
 

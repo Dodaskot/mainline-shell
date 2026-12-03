@@ -65,14 +65,14 @@ static void mobile_theme_heading(App *a,bool edit){
                       MOBILE_HOME_TITLE_FONT,1,TEXT,edit?te_label("Theme editor","Редактор теми","Themeneditor"):tr("Theme"),false);
 }
 
-static void mobile_theme_sample(App *a,Rect box,const Theme *theme){
+static void mobile_theme_sample(App *a,Rect box,const Theme *theme,const ThemeFile *file){
     uint32_t high=theme->panel2,low=theme->bg;
     if(theme->material==MATERIAL_AMOLED)high=low;
-    if(theme->backdrop){
-        unsigned width=theme->backdrop_w?theme->backdrop_w:BACKDROP_W;
-        unsigned height=theme->backdrop_h?theme->backdrop_h:BACKDROP_H;
-        const uint8_t *top=theme->backdrop+((size_t)(height/4)*width+width/3)*3;
-        const uint8_t *bottom=theme->backdrop+((size_t)(height*3/4)*width+width/2)*3;
+    unsigned width,height;
+    const uint8_t *image=theme_preview_image(theme,file,&width,&height);
+    if(image){
+        const uint8_t *top=image+((size_t)(height/4)*width+width/3)*3;
+        const uint8_t *bottom=image+((size_t)(height*3/4)*width+width/2)*3;
         high=(uint32_t)top[0]<<16|(uint32_t)top[1]<<8|top[2];
         low=(uint32_t)bottom[0]<<16|(uint32_t)bottom[1]<<8|bottom[2];
     }
@@ -95,7 +95,7 @@ static void mobile_theme_card(App *a,Rect card,const Theme *theme,int id,const T
     desktop_settings_tile(a,card,id,16,tone);
     bool selected=theme==ui_theme;
     int foot=card.y+card.h-MOBILE_CONTROL_LP;
-    mobile_theme_sample(a,(Rect){card.x+8,card.y+8,card.w-16,card.h-MOBILE_CONTROL_LP-10},theme);
+    mobile_theme_sample(a,(Rect){card.x+8,card.y+8,card.w-16,card.h-MOBILE_CONTROL_LP-10},theme,file);
     if(selected)tile_outline(a,card,16,2,ORANGE,225);
     uint32_t marker=selected?ORANGE:MUTED;
     vector_circle(a,card.x+18,foot+MOBILE_CONTROL_LP/2,8,2,marker);
@@ -194,7 +194,9 @@ static MobileThemeEditor mobile_theme_editor_geometry(const App *a){
     g.color=(Rect){x,color_y,w-MOBILE_CONTROL_LP-gap,color_h};
     g.hue=(Rect){x+w-MOBILE_CONTROL_LP,color_y,MOBILE_CONTROL_LP,color_h};
     int first_color=color_y+color_h+gap;
-    g.shape_preview=(Rect){x,y,w,106};
+    int preview_height=2*MOBILE_CONTROL_LP+gap;
+    if(a->editor.flags&THEME_FLAG_BENTO)preview_height+=gap;
+    g.shape_preview=(Rect){x,y,w,preview_height};
     int first_shape=y+g.shape_preview.h+gap;
     for(int i=0;i<7;i++){
         int top=i<4?first_color+i*(MOBILE_THEME_SLIDER_ROW+gap):first_shape+(i-4)*(MOBILE_THEME_SLIDER_ROW+gap);
@@ -266,6 +268,24 @@ static void mobile_theme_editor_slider(App *a,const MobileThemeEditor *g,int ind
     register_labeled_button(a,bar,id,ui_free(a),0,label);
 }
 
+/* The editor previews the draft pigment while the surrounding page keeps its
+   active theme. Submit the same inlaid surface as Home before drawing its ink. */
+static void mobile_theme_draft_glass(App *a,Rect box,int radius,uint32_t fill,uint32_t ink,unsigned opacity){
+    if(ui_effects==FX_OFF){
+        veil(a,box,radius,fill,opacity);
+        return;
+    }
+    int saved_tone=fx_tone;
+    uint32_t saved_glow=fx_glow;
+    fx_tone=-1;
+    fx_glow=ink?ink:0xffffff;
+    glass_inlay=true;
+    liquid_glass(a,box,radius,true,mix_rgb(fill,0xffffff,24),fill,opacity);
+    glass_close_inlay(a,box,(Rect){0});
+    fx_glow=saved_glow;
+    fx_tone=saved_tone;
+}
+
 static void mobile_theme_editor_colors(App *a,const MobileThemeEditor *g){
     char role[80],hex[24];editor_name(a->editor_role,role,sizeof(role));
     uint32_t color=*editor_color(&a->editor,a->editor_role);
@@ -291,7 +311,9 @@ static void mobile_theme_editor_colors(App *a,const MobileThemeEditor *g){
         Rect key={g->swatches.x+n%g->columns*(g->swatch_width+8),g->swatches.y+n/g->columns*(MOBILE_CONTROL_LP+8),
                   g->swatch_width,MOBILE_CONTROL_LP};
         uint32_t ink=*editor_color(&a->editor,slot);
-        flat_fill(a,key,12,ink);
+        mobile_theme_draft_glass(a,key,12,ink,ink,220);
+        /* A clear swatch of the exact selected RGB stays inside the lit rim. */
+        flat_fill(a,(Rect){key.x+7,key.y+7,key.w-14,key.h-14},6,ink);
         tile_outline(a,key,12,slot==a->editor_role?3:1,slot==a->editor_role?ORANGE:EDGE,230);
         editor_name(slot,name,sizeof(name));
         register_labeled_button(a,key,A_TE_COLOR+slot,ui_free(a),0,name);
@@ -323,20 +345,26 @@ static void mobile_theme_editor_shapes(App *a,const MobileThemeEditor *g){
     int half=(group.w-MOBILE_GRID_GAP_LP)/2;
     const ThemeFileHeader *draft=&a->editor;
     int radius=editor_style(draft,0),badge=editor_style(draft,1),rim=editor_style(draft,2);
+    bool tiles=(draft->flags&THEME_FLAG_BENTO)!=0;
     const int glyph[]={A_FILES,ICON_TERMINAL},tone[]={0,3};
     const char *labels[]={tr("Files"),tr("Terminal")};
+    const char *details[]={tr("Home and mounted storage"),tr("Current user session")};
     for(int i=0;i<2;i++){
-        Rect card={group.x+i*(half+MOBILE_GRID_GAP_LP),group.y,half,group.h};
-        uint32_t fill=draft->tile_fill[tone[i]];
-        glass_panel(a,card,radius,fill,draft->colors[4],draft->surface_alpha,draft->edge_alpha);
-        if(rim)tile_outline(a,card,radius,nx(rim),draft->colors[4],255);
-        veil(a,(Rect){card.x+12,card.y+12,42,42},badge,draft->colors[1],draft->surface_alpha);
-        icon(a,glyph[i],card.x+21,card.y+21,MOBILE_ICON_LP,draft->tile_ink[tone[i]]);
-        mobile_home_label(a,(Rect){card.x+12,card.y+58,card.w-24,36},MOBILE_FONT_BODY,
-                          1,draft->colors[5],labels[i],false);
+        Rect card=tiles?(Rect){group.x+i*(half+MOBILE_GRID_GAP_LP),group.y,half,group.h}:
+                        (Rect){group.x,group.y+i*(MOBILE_CONTROL_LP+MOBILE_GRID_GAP_LP),group.w,MOBILE_CONTROL_LP};
+        uint32_t fill=draft->tile_fill[tone[i]],ink=draft->tile_ink[tone[i]];
+        if(ui_effects!=FX_OFF&&draft->shadow_strength)float_shadow(a,card,radius,draft->shadow_strength/3);
+        mobile_theme_draft_glass(a,card,radius,fill,ink,draft->surface_alpha);
+        tile_outline(a,card,radius,nx(rim),draft->colors[4],draft->edge_alpha);
+        Rect mark={card.x+10,card.y+(tiles?8:(card.h-40)/2),40,40};
+        veil(a,mark,badge,draft->colors[1],draft->surface_alpha);
+        icon(a,glyph[i],mark.x+(mark.w-MOBILE_ICON_LP)/2,mark.y+(mark.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ink);
+        int x=tiles?card.x+12:mark.x+mark.w+10;
+        int y=tiles?mark.y+mark.h+4:card.y+3,width=card.x+card.w-10-x;
+        mobile_home_label(a,(Rect){x,y,width,22},MOBILE_FONT_BODY,1,draft->colors[5],labels[i],false);
+        mobile_home_label(a,(Rect){x,y+22,width,tiles?34:19},MOBILE_FONT_SECONDARY,tiles?2:1,draft->colors[6],details[i],false);
     }
     for(int i=4;i<7;i++)mobile_theme_editor_slider(a,g,i);
-    bool tiles=(draft->flags&THEME_FLAG_BENTO)!=0;
     Rect key=g->format;key.w=half;
     mobile_theme_key(a,key,A_TE_LAYOUT,te_label("Tiles","Плитки","Kacheln"),ICON_OVERVIEW,0,tiles,ui_free(a)&&!tiles);
     key.x+=half+MOBILE_GRID_GAP_LP;

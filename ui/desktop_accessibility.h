@@ -745,6 +745,9 @@ static void accessible_sync(App *a)
     } else if (!protected && !a->qs.visible && a->screen == DISPLAY_SETTINGS) {
         if (g_strcmp0(atk_object_get_description(accessible_page), desktop_display.description))
             atk_object_set_description(accessible_page, desktop_display.description);
+    } else if (!protected && !a->qs.visible && a->screen==THEME_EDITOR) {
+        if (g_strcmp0(atk_object_get_description(accessible_page),a->editor_warning))
+            atk_object_set_description(accessible_page,a->editor_warning);
     } else if (!protected && (desktop_theme_fixed(a)||(mobile_theme_fixed(a)&&a->screen==THEME))) {
         char current[160];
         snprintf(current,sizeof(current),tr("Current theme: %s"),ui_theme->name);

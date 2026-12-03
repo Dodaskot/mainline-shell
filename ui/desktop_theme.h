@@ -17,14 +17,14 @@ static Rect desktop_theme_viewport(const App *a){
 
 /* A palette sample of the same desktop arrangement in each theme. The
  * miniatures use the candidate's actual material and terminal colors. */
-static void desktop_theme_sample(App *a,Rect box,const Theme *theme){
+static void desktop_theme_sample(App *a,Rect box,const Theme *theme,const ThemeFile *file){
     uint32_t high=theme->material==MATERIAL_AMOLED?theme->bg:theme->panel2;
     uint32_t low=theme->bg;
-    if(theme->backdrop){
-        unsigned width=theme->backdrop_w?theme->backdrop_w:BACKDROP_W;
-        unsigned height=theme->backdrop_h?theme->backdrop_h:BACKDROP_H;
-        const uint8_t *top=theme->backdrop+((size_t)(height/5)*width+width/3)*3;
-        const uint8_t *bottom=theme->backdrop+((size_t)(height*4/5)*width+width*2/3)*3;
+    unsigned width,height;
+    const uint8_t *image=theme_preview_image(theme,file,&width,&height);
+    if(image){
+        const uint8_t *top=image+((size_t)(height/5)*width+width/3)*3;
+        const uint8_t *bottom=image+((size_t)(height*4/5)*width+width*2/3)*3;
         high=(uint32_t)top[0]<<16|(uint32_t)top[1]<<8|top[2];
         low=(uint32_t)bottom[0]<<16|(uint32_t)bottom[1]<<8|bottom[2];
     }
@@ -64,7 +64,7 @@ static void desktop_theme_card(App *a,Rect card,const Theme *theme,int id,int to
     int offset=card.y-a->clip.y+(int)a->page_scroll;
     if(card.y+card.h>a->clip.y&&card.y<a->clip.y+a->clip.h){
         desktop_settings_tile(a,card,id,16,tone);
-        desktop_theme_sample(a,(Rect){card.x+10,card.y+10,card.w-20,card.h-51},theme);
+        desktop_theme_sample(a,(Rect){card.x+10,card.y+10,card.w-20,card.h-51},theme,file);
         Rect label={card.x+36,card.y+card.h-38,card.w-(file?86:46),38};
         desktop_settings_label(a,label,DESKTOP_FONT_BODY,1,TEXT,theme->name);
         if(active){

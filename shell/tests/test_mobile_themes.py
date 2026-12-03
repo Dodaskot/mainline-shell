@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from PIL import Image
 
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
@@ -309,8 +310,11 @@ def run(stage, result, volume_picker=False):
         click(18, 401)
         tap(editor, "Save", 48)
         bounds(editor, "Save anyway", 48)
+        warning = "Low contrast. Some text may be hard to read."
+        wait_for(lambda: editor.get_description() == warning, "accessible contrast warning", session)
         snap("portrait-contrast-warning")
         click(18, 510)
+        wait_for(lambda: not editor.get_description(), "contrast warning cleared on edit", session)
         tap(editor, "Name · My theme", 48)
         name_page = page("Theme name")
         name_entry = wait_for(lambda: find(name_page, "Name", Atspi.Role.ENTRY), "theme name entry", session)
@@ -328,6 +332,21 @@ def run(stage, result, volume_picker=False):
         corner = slider(editor,"Border width",3)
         tap(editor, "List", 48)
         snap("landscape-shape-controls")
+        rotate("270")
+        editor = page("Theme editor")
+        scroll(30, 230, -80)
+        snap("portrait-list")
+        # In a tile grid Terminal occupies the right column. In list mode its
+        # label and glyph move to the left of the second full-width row.
+        def terminal_pixels(name):
+            with Image.open(result / (name + ".png")) as frame:
+                w, h = frame.size
+                assert (w, h) == (720, 1280), (w, h)
+                area = frame.crop((2*196, 2*214, 2*276, 2*239)).convert("L")
+                return sum(area.histogram()[:105])
+        grid_ink = terminal_pixels("portrait-tiles")
+        list_ink = terminal_pixels("portrait-list")
+        assert grid_ink > 80 and list_ink < grid_ink // 4, (grid_ink, list_ink)
         tap(editor, "Save", 48)
         active("Mobile editor fixture")
         assert list((config / "themes").glob("custom-*.theme"))
@@ -360,6 +379,8 @@ def run(stage, result, volume_picker=False):
         return {"portrait_lp": portrait, "landscape_border_slider_lp": corner, "scale": head["scale"],
                 "themes": ["Daylight", "Graphite", "Mobile editor fixture", *[n for _, n, _ in imports]],
                 "built_in_undo": True, "contrast_gate_visible": True, "editor_saved": True,
+                "accessible_contrast_warning": warning,
+                "terminal_grid_label_region_dark_pixels": {"tiles": grid_ink, "list": list_ink},
                 "private_aero_format_import_and_remove": True}
 
 

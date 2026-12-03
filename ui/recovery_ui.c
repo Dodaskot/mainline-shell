@@ -5813,13 +5813,25 @@ static void theme_backdrop(App*a){
         free(soft);
     }
 }
+static void theme_release_image(App *a){
+    if(!a->theme_image)return;
+    for(unsigned n=0;n<theme_file_count;n++){
+        if(theme_files[n].theme.backdrop==a->theme_image)
+            theme_files[n].theme.backdrop=NULL;
+    }
+    free(a->theme_image);
+    a->theme_image=NULL;
+}
 static void theme_apply(App*a,unsigned int index){
     if(index>=THEME_COUNT)return;
+    theme_release_image(a);
     ui_theme=&themes[index];theme_backdrop(a);a->dirty=true;
 }
 static void theme_apply_file(App*a,ThemeFile*f){
-    uint8_t*pixels=theme_file_image(f);f->theme.backdrop=pixels;f->theme.backdrop_w=f->header.image_w;f->theme.backdrop_h=f->header.image_h;
-    ui_theme=&f->theme;theme_backdrop(a);free(a->theme_image);a->theme_image=pixels;a->dirty=true;
+    theme_release_image(a);
+    a->theme_image=theme_file_image(f);f->theme.backdrop=a->theme_image;
+    f->theme.backdrop_w=f->header.image_w;f->theme.backdrop_h=f->header.image_h;
+    ui_theme=&f->theme;theme_backdrop(a);a->dirty=true;
 }
 static bool theme_select(App*a,const char*code){
     for(unsigned int n=0;n<THEME_COUNT;n++)if(!strcmp(code,themes[n].code)){theme_apply(a,n);return true;}
