@@ -323,6 +323,8 @@ static void focus_layer(struct mainline_layer *layer);
 static void desktop_changed(struct mainline_server *server);
 static bool send_shortcut(struct mainline_server *server, const char *action);
 static bool send_shortcut_to(struct mainline_server *server, struct mainline_output *output, const char *action);
+static void dismiss_popup_on_press(struct mainline_server *server,
+	struct wlr_surface *keyboard_surface, struct wlr_surface *surface);
 static bool send_window_menu(struct mainline_toplevel *window, int x, int y);
 static bool shortcut_window_menu(struct mainline_toplevel *window);
 static void focus_lock_surface(struct mainline_server *server, struct wlr_surface *surface);
@@ -857,6 +859,10 @@ static void touch_down(struct wl_listener *listener, void *data) {
 	wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base, event->x, event->y, &x, &y);
 	struct wlr_surface *surface = NULL;
 	struct mainline_toplevel *window = desktop_toplevel_at(server, x, y, &surface, &sx, &sy);
+	/* Later contacts belong to the in-progress gesture or touch grab. */
+	if (!wlr_seat_touch_num_points(server->seat) && !wlr_seat_touch_has_grab(server->seat)) {
+		dismiss_popup_on_press(server, server->seat->keyboard_state.focused_surface, surface);
+	}
 	if (!surface || !wlr_seat_touch_notify_down(server->seat, surface, event->time_msec, slot, sx, sy)) {
 		return;
 	}
@@ -1099,7 +1105,7 @@ static void finish_cursor_interaction(struct mainline_server *server, uint32_t t
 	process_cursor_motion(server, time);
 }
 
-static void dismiss_popup_on_click(struct mainline_server *server,
+static void dismiss_popup_on_press(struct mainline_server *server,
 		struct wlr_surface *keyboard_surface, struct wlr_surface *surface) {
 	if (server->mobile || server->locked || !keyboard_surface || wlr_seat_pointer_has_grab(server->seat)) {
 		return;
@@ -1178,7 +1184,7 @@ static bool caption_pointer_button(struct mainline_server *server,
 	if (event->button != BTN_LEFT && event->button != BTN_RIGHT) {
 		return true;
 	}
-	dismiss_popup_on_click(server, server->seat->keyboard_state.focused_surface, NULL);
+	dismiss_popup_on_press(server, server->seat->keyboard_state.focused_surface, NULL);
 	focus_toplevel(window);
 	server->caption_input = &event->pointer->base;
 	server->caption_button = event->button;
@@ -1255,7 +1261,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		struct wlr_surface *surface = NULL;
 		struct mainline_toplevel *toplevel = desktop_toplevel_at(server,
 				server->cursor->x, server->cursor->y, &surface, &sx, &sy);
-		dismiss_popup_on_click(server, keyboard_surface, surface);
+		dismiss_popup_on_press(server, keyboard_surface, surface);
 		if (toplevel) {
 			focus_toplevel(toplevel);
 		} else if (server->locked) {
