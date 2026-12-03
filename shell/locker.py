@@ -4,9 +4,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
+import time
 
 from common import require, runtime_directory
 
@@ -33,6 +36,35 @@ def lock_preferences():
     except (OSError, ValueError, TypeError):
         pass
     return colors, language if type(language) is int else None, reduce_motion
+
+
+def wait_for_gtk_lock(command, ready, env):
+    # Keep one known child until the compositor acknowledges the lock. The
+    # upstream daemon parent can time out while its grandchild is still starting.
+    marker = shutil.which("touch")
+    if marker is None:
+        return False
+    command.extend(["--lock-command", shlex.join([marker, "--", str(ready)])])
+    # A caller capturing diagnostics must still see EOF when this launcher exits.
+    try:
+        stderr = subprocess.DEVNULL if stat.S_ISFIFO(os.fstat(2).st_mode) else None
+    except OSError:
+        stderr = subprocess.DEVNULL
+    process = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=stderr, env=env)
+    deadline = time.monotonic() + 10
+    while True:
+        if ready.is_file():
+            return True
+        if process.poll() is not None:
+            return False
+        if time.monotonic() >= deadline:
+            # gtklock's graceful shutdown sends unlock. A timeout may already
+            # have acquired the session, so leave that decision to Wayland.
+            process.kill()
+            process.wait()
+            return False
+        time.sleep(.025)
 
 
 def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motion=True):
@@ -89,7 +121,7 @@ def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motio
         config = Path(directory) / "config.ini"
         style.write_text(css)
         config.write_text("[main]\n")
-        command = [executable, "--daemonize", "--style", str(style),
+        command = [executable, "--style", str(style),
                    "--config", str(config), "--layout", str(layout),
                    "--time-format", "%H:%M", "--date-format", "%A, %d %B"]
         module = Path(__file__).with_name(module_name)
@@ -103,7 +135,7 @@ def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motio
         env["MAINLINE_SHELL_LOCK_REDUCED_MOTION"] = "1" if reduce_motion else "0"
         if language is not None:
             env["MAINLINE_SHELL_LOCK_LANGUAGE"] = str(language)
-        return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, env=env).returncode == 0
+        return wait_for_gtk_lock(command, Path(directory) / "locked", env)
 
 
 def lock():
