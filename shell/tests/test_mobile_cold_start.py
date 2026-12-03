@@ -21,6 +21,8 @@ from test_sway_session import VirtualPointer
 
 STARTUP_LIMIT = 8
 FRAME_LIMIT = 8
+ROTATION_SAMPLE_INTERVAL = .15
+ROTATION_DARK_LIMIT_PCT = 15
 
 
 @contextmanager
@@ -50,6 +52,23 @@ def normalized(text):
                    if not unicodedata.combining(char))
 
 
+def rotation_dark_tiles(body):
+    # Sample columns and rows across the entire Daylight Files body. Ignore
+    # the outermost 1% at each side and count near-black pixels so gradients,
+    # empty space and the narrower landscape content column are still valid.
+    left = body.width // 100
+    width = body.width - 2 * left
+    tiles = []
+    for row in range(3):
+        bands = []
+        for column in range(8):
+            tile = body.crop((left + width * column // 8, body.height * row // 3,
+                              left + width * (column + 1) // 8, body.height * (row + 1) // 3))
+            bands.append(round(100 * sum(tile.histogram()[:32]) / (tile.width * tile.height), 2))
+        tiles.append(bands)
+    return tiles
+
+
 def run(stage, result, arm_replay, fontconfig):
     result.mkdir(parents=True, exist_ok=True)
     libdir = 'lib/mainline-shell-mobile-native' if arm_replay else 'lib/mainline-shell'
@@ -65,7 +84,11 @@ def run(stage, result, arm_replay, fontconfig):
         with Image.open(source) as image:
             return image.crop((0, 0, image.width, image.height * 3 // 4)).convert('L')
 
-    def check_frame(source, name, phrases):
+    def recognize(path):
+        return subprocess.check_output(['tesseract', path, 'stdout', '-l', ocr_language,
+                                        '--psm', '11'], stderr=subprocess.DEVNULL, text=True, timeout=8)
+
+    def check_frame(source, name, phrases, *, header=None, forbidden=()):
         path = result / f'{name}.png'
         if source != path:
             source.replace(path)
@@ -74,14 +97,22 @@ def run(stage, result, arm_replay, fontconfig):
         body = body_crop(path)
         ocr_input = result / f'{name}-body.png'
         body.save(ocr_input)
-        words = subprocess.check_output(['tesseract', ocr_input, 'stdout', '-l', ocr_language,
-                                         '--psm', '11'], stderr=subprocess.DEVNULL, text=True, timeout=8)
+        words = recognize(ocr_input)
         (result / f'{name}.txt').write_text(words)
         found = normalized(' '.join(words.split()))
         missing = [phrase for phrase in phrases if normalized(phrase) not in found]
-        receipt['frames'][name] = {'body_luma': round(ImageStat.Stat(body).mean[0], 2),
-                                   'ocr': words, 'missing': missing}
-        return not missing
+        unexpected = [phrase for phrase in forbidden if normalized(phrase) in found]
+        state = receipt['frames'].setdefault(name, {})
+        state.update(body_luma=round(ImageStat.Stat(body).mean[0], 2), ocr=words,
+                     missing=missing, unexpected=unexpected)
+        if header and not (missing or unexpected):
+            header_image = result / f'{name}-header.png'
+            body.crop((0, 0, body.width, body.height // 5)).save(header_image)
+            state['header_ocr'] = recognize(header_image)
+            lines = {normalized(line.strip()) for line in state['header_ocr'].splitlines()}
+            if normalized(header) not in lines:
+                missing.append(f'{header} (header)')
+        return not (missing or unexpected)
 
     try:
         with tempfile.TemporaryDirectory(prefix='ml-cold.', dir='/tmp') as tmp, ExitStack() as stack:
@@ -183,37 +214,92 @@ def run(stage, result, arm_replay, fontconfig):
                 time.sleep(.08)
                 pointer.send('release')
 
-            def await_frame(name, size, phrases):
-                deadline = time.monotonic() + FRAME_LIMIT
-                captured_size = None
+            def await_frame(name, size, phrases, *, header=None, forbidden=(), transform=None):
+                requested = time.monotonic()
+                if transform:
+                    command('wlr-randr', '--output', 'HEADLESS-1', '--transform', transform)
+                state = receipt['frames'].setdefault(name, {})
+                state['expected_size'] = size
+                samples = []
+                if transform:
+                    state.update(transform=transform, samples=samples)
+                deadline = requested + FRAME_LIMIT
+                consecutive = 0
+                delay = 0 if transform else .25
                 while child.poll() is None and time.monotonic() < deadline:
-                    time.sleep(.25)
-                    command('grim', sample)
+                    time.sleep(delay)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        command('grim', pending, timeout=remaining)
+                    except subprocess.TimeoutExpired:
+                        pending.unlink(missing_ok=True)
+                        break
+                    pending.replace(sample)
+                    captured = time.monotonic()
+                    delay = ROTATION_SAMPLE_INTERVAL if transform else .25
                     with Image.open(sample) as image:
                         captured_size = image.size
-                    if captured_size == size and check_frame(sample, name, phrases):
-                        receipt['frames'][name]['capture_size'] = captured_size
+                    state['capture_size'] = captured_size
+                    if transform:
+                        observation = {'elapsed_ms': round((captured - requested) * 1000),
+                                       'size': captured_size}
+                        samples.append(observation)
+                    if captured_size != size or captured >= deadline:
+                        consecutive = 0
+                        continue
+                    if transform:
+                        darkness = rotation_dark_tiles(body_crop(sample))
+                        observation['dark_tiles_pct'] = darkness
+                        if max(map(max, darkness)) > ROTATION_DARK_LIMIT_PCT:
+                            rejected = result / f'{name}-first-partial.png'
+                            if not rejected.exists():
+                                sample.replace(rejected)
+                            consecutive = 0
+                            continue
+                    visible = check_frame(sample, name, phrases, header=header, forbidden=forbidden)
+                    if not transform:
+                        if visible:
+                            return
+                        continue
+                    observation['visible_files'] = visible
+                    frame = result / f'{name}.png'
+                    if not visible:
+                        # The compositor can show the full old portrait
+                        # buffer sideways before the landscape repaint.
+                        rejected = result / f'{name}-first-unsettled.png'
+                        if not rejected.exists():
+                            frame.replace(rejected)
+                        consecutive = 0
+                        continue
+                    consecutive += 1
+                    if consecutive == 2:
+                        state['settled_ms'] = observation['elapsed_ms']
                         return
-                state = receipt['frames'].setdefault(name, {})
-                state.update(expected_size=size, capture_size=captured_size)
+                    frame.replace(result / f'{name}-preceding.png')
                 if sample.exists():
                     sample.replace(result / f'{name}-last-capture.png')
+                if transform and consecutive < 2:
+                    raise AssertionError(f'{name} did not present two consecutive complete Daylight '
+                                         f'Files frames at {size} within {FRAME_LIMIT}s; see rotation samples')
                 missing = state.get('missing', phrases)
-                raise AssertionError(f'{name} missing {missing} at {size}. Last capture: {captured_size}. '
+                unexpected = state.get('unexpected', [])
+                raise AssertionError(f'{name} missing {missing}, unexpected {unexpected} at {size}. '
+                                     f'Last capture: {state.get("capture_size")}. '
                                      f'{ocr_language} OCR: {state.get("ocr", "no frame at expected size")!r}')
 
             tap(206, 1150)
-            await_frame('02-apps', (1080, 2408), ('Anwendungen', 'Anwendungen suchen'))
+            await_frame('02-apps', (1080, 2408), ('Anwendungen', 'Anwendungen suchen'),
+                        header='Apps', forbidden=('Startseite', 'Favoriten'))
             tap(80, 1150)
             await_frame('03-home-return', (1080, 2408), ('Startseite', 'Favoriten'))
             tap(95, 315)
             files = ('Dateien', 'Persönlicher Ordner', 'Im Ordner suchen', 'Nach Name',
                      'Documents')
             await_frame('04-files', (1080, 2408), files)
-            command('wlr-randr', '--output', 'HEADLESS-1', '--transform', '90')
-            await_frame('05-files-90', (2408, 1080), files)
-            command('wlr-randr', '--output', 'HEADLESS-1', '--transform', '270')
-            await_frame('06-files-270', (2408, 1080), files)
+            await_frame('05-files-90', (2408, 1080), files, transform='90')
+            await_frame('06-files-270', (2408, 1080), files, transform='270')
             command('wlr-randr', '--output', 'HEADLESS-1', '--transform', 'normal')
             await_frame('07-files-return', (1080, 2408), files)
             receipt['pass'] = True
