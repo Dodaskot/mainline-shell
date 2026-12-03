@@ -101,6 +101,8 @@ jobs:
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_caption_theme.py" \
             --stage "$stage" --artifacts "$out/caption-theme"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_wayland_gpu_startup.py" \
+            --stage "$stage" --artifacts "$out/gpu-startup"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_drag_drop.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/drag-drop"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_client_window_close.py" \
@@ -177,6 +179,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/cross-output-*/
             ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/caption-theme/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/gpu-startup/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/drag-drop/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/client-close-*/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/shell-glass-accessibility/**/*
