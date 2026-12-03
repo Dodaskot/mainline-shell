@@ -7,6 +7,7 @@ from copy import deepcopy
 from datetime import datetime
 import json
 import locale
+from math import pi, tau
 import os
 from pathlib import Path
 import signal
@@ -39,15 +40,18 @@ from desktop_widgets import app_icon, button, icon, label, layer, mark, palette,
 
 
 BUILTINS = {
-    "files": ("Files", "Файли", "folder-symbolic", "org.dodaskot.MainlineShell.Files"),
-    "browser": ("Browser", "Браузер", "web-browser-symbolic", "org.dodaskot.MainlineShell.Browser"),
-    "terminal": ("Terminal", "Термінал", "utilities-terminal-symbolic", "org.dodaskot.MainlineShell.Terminal"),
-    "player": ("Player", "Плеєр", "media-playback-start-symbolic", "org.dodaskot.MainlineShell.Player"),
-    "settings": ("Settings", "Налаштування", "preferences-system-symbolic", "org.dodaskot.MainlineShell.Settings"),
+    "files": ("Files", "Файли", "folder", "org.dodaskot.MainlineShell.Files"),
+    "browser": ("Browser", "Браузер", "compass", "org.dodaskot.MainlineShell.Browser"),
+    "terminal": ("Terminal", "Термінал", "terminal", "org.dodaskot.MainlineShell.Terminal"),
+    "player": ("Player", "Плеєр", "play", "org.dodaskot.MainlineShell.Player"),
+    "settings": ("Settings", "Налаштування", "sliders", "org.dodaskot.MainlineShell.Settings"),
 }
 NATIVE_APP_IDS = {details[3].casefold(): key for key, details in BUILTINS.items()}
-DOCK_ITEM_WIDTHS = {"compact": 48, "regular": 56, "large": 72}
-DOCK_ITEM_HEIGHT = 46
+DOCK_ITEM_WIDTHS = {"compact": 48, "regular": 64, "large": 72}
+DOCK_ITEM_HEIGHT = 56
+DOCK_QUICK_ACTIONS = {"home": ("Home", "Дім", "home-grid"), "apps": ("Apps", "Програми", "stack")}
+DOCK_TINTS = {"home": "sky", "apps": "lavender", "files": "mint", "browser": "aqua",
+              "terminal": "lavender", "player": "rose", "settings": "lavender"}
 MOD_NAMES = {
     "clock": ("Clock", "Годинник"), "workspaces": ("Workspaces", "Робочі столи"),
     "wifi": ("Wi-Fi", "Wi-Fi"), "bluetooth": ("Bluetooth", "Bluetooth"),
@@ -229,6 +233,8 @@ class Desktop:
             bar.update_status()
             if bar.details:
                 bar.details.refresh(self.device)
+            elif bar.popup_kind == "quick":
+                bar.refresh_quick()
         if self.control_refresh_pending:
             self.control_refresh_pending = False
             self.refresh_controls()
@@ -456,8 +462,8 @@ class Desktop:
             else:
                 self.action(f"focus output {bar.name}")
             bar.dismiss()
-        if key in BUILTINS:
-            arguments = ["mainline-shell", "--desktop-page", key]
+        if key in BUILTINS or key == "home":
+            arguments = ["mainline-shell"] if key == "home" else ["mainline-shell", "--desktop-page", key]
             if key == "terminal":
                 arguments = [sys.executable, "-B", str(Path(__file__).with_name("desktop_terminal.py"))]
             subprocess.Popen(arguments, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -552,6 +558,7 @@ class Output:
         self.notice_peer = None
         self.notice_watch = 0
         self.notice_view = ()
+        self.quick_scroller = None
         self.active_workspace = None
         self.dock_cue_update = 0
         self.gesture = None
@@ -573,7 +580,9 @@ class Output:
         self.top = layer("mainline-topbar", monitor, Layer.Layer.TOP, ("TOP", "LEFT", "RIGHT"), self.profile["height"])
         self.top.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.top.connect("button-press-event", self.top_menu)
-        self.row = mark(Gtk.Box(spacing=8), "ml-top")
+        self.row = mark(Gtk.Box(spacing=8), "ml-top", "ml-chrome-glass")
+        for side in (Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_margin(self.top, side, 3)
         self.top.add(self.row)
         self.handle = layer("mainline-handle", monitor, Layer.Layer.TOP, ("BOTTOM",), self.profile["handle"])
         self.edge = mark(Gtk.Button(can_focus=False), "ml-handle")
@@ -631,7 +640,7 @@ class Output:
         self.handle.remove(self.handle.get_child())
         self.fixed_dock = fixed
         if fixed:
-            body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "ml-glass")
+            body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "ml-glass", "ml-chrome-glass", "ml-dock")
             self.handle.add(body)
             self.build_dock(body)
         else:
@@ -643,7 +652,7 @@ class Output:
         if self.fixed_dock:
             controls = sum(widget.get_preferred_width()[1] for widget in self.dock_controls)
             contents = self.dock_flow.get_preferred_width()[1]
-            padding = 28 + 3 * self.dock_row.get_spacing()
+            padding = 18 + 3 * self.dock_row.get_spacing()
             width = min(1060, self.output["rect"]["width"] - 24, controls + contents + padding)
             height = max(68, self.handle.get_child().get_preferred_height()[1])
         else:
@@ -728,7 +737,7 @@ class Output:
                     parts.add(self.clock)
                     items.add(parts)
                 elif name == "workspaces":
-                    self.workspaces = Gtk.Box(spacing=5)
+                    self.workspaces = mark(Gtk.Box(spacing=5), "ml-workspaces")
                     items.add(self.workspaces)
                 else:
                     self.status[name] = Gtk.Box()
@@ -822,7 +831,7 @@ class Output:
         bt = data.get("bluetooth")
         volume = data.get("sound")
         battery = data.get("battery")
-        icons = {"panel": ("sliders", ""), "notifications": ("preferences-system-notifications-symbolic", "")}
+        icons = {"panel": ("sliders", ""), "notifications": ("notifications", "")}
         if wifi:
             strength = wifi.get("strength") or 0
             levels = ("none", "weak", "ok", "good", "excellent")
@@ -973,9 +982,10 @@ class Output:
             self.position_popup()
         if from_top:
             Layer.set_margin(self.popup, Layer.Edge.RIGHT, 8)
-        self.popup_body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass")
+        self.popup_body = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-glass", "ml-chrome-glass")
         self.popup_focus = self.popup_body
         if kind == "dock":
+            mark(self.popup_body, "ml-dock")
             overlay = Gtk.Overlay()
             self.dock_canvas = Gtk.DrawingArea()
             self.dock_canvas.connect("draw", self.draw_dock)
@@ -1042,9 +1052,11 @@ class Output:
         Layer.set_margin(self.popup, self.popup_edge, thickness + 8)
         if self.details:
             self.details.resize()
+        elif self.popup_kind == "quick" and self.quick_scroller:
+            self.size_quick()
 
     def dock_inset(self):
-        reserved = 68 if self.fixed_dock else self.profile["handle"]
+        reserved = self.bottom_size[1]
         return (0 if self.fullscreen else reserved) + 8
 
     def size_dock(self):
@@ -1087,10 +1099,15 @@ class Output:
         # The background belongs to the growing outline. Keep the buttons at
         # their final size and clip their reveal to the outline.
         cr.save()
-        if self.dock_progress < 1:
-            x, y, width, height = self.dock_rect()
-            cr.rectangle(x, y, width, height)
-            cr.clip()
+        x, y, width, height = self.dock_rect()
+        radius = min(width / 2, height / 2, 26)
+        cr.new_sub_path()
+        cr.arc(x + width - radius, y + radius, radius, -pi / 2, 0)
+        cr.arc(x + width - radius, y + height - radius, radius, 0, pi / 2)
+        cr.arc(x + radius, y + height - radius, radius, pi / 2, pi)
+        cr.arc(x + radius, y + radius, radius, pi, tau * .75)
+        cr.close_path()
+        cr.clip()
         widget.propagate_draw(self.dock_row, cr)
         cr.restore()
         return True
@@ -1214,6 +1231,7 @@ class Output:
                 if self.desktop.live:
                     self.desktop.change_control(["radio-page", "home"], lambda _: None)
             self.popup = None
+            self.quick_scroller = None
             self.popup_menu_target = None
             self.popup_kind = ""
             self.popup_preview = False
@@ -1323,7 +1341,8 @@ class Output:
         self.dock_reveal_key = None
         self.dock_row = Gtk.Box(spacing=8)
         launch = button(self.tr("Search apps (Super+Space)", "Пошук програм (Super+Space)"),
-                        lambda: self.open("launcher"), "system-search-symbolic", show_label=True)
+                        lambda: self.open("launcher"), "search", show_label=True)
+        mark(launch, "ml-dock-search")
         self.dock_row.pack_start(launch, False, False, 0)
         self.dock_flow = Gtk.Box(spacing=5)
         self.scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
@@ -1441,20 +1460,28 @@ class Output:
         else:
             self.popup_key = self.window_key()
         width = DOCK_ITEM_WIDTHS[self.profile["density"]]
-        for key in dict.fromkeys(pinned + list(groups)):
+        for key in dict.fromkeys([*DOCK_QUICK_ACTIONS, *pinned, *groups]):
             group = groups.get(key, [])
-            name, symbol, app = self.desktop.app_details(key, group[0] if group else None)
-            item = mark(Gtk.Button(), "ml-button")
+            if key in DOCK_QUICK_ACTIONS:
+                en, uk, symbol = DOCK_QUICK_ACTIONS[key]
+                name, app = self.tr(en, uk), None
+            else:
+                name, symbol, app = self.desktop.app_details(key, group[0] if group else None)
+            item = mark(Gtk.Button(), "ml-button", "ml-dock-item", "ml-chrome-tile", "ml-" + DOCK_TINTS.get(key, "sky"))
             item.dock_key = key
             item.set_size_request(width, DOCK_ITEM_HEIGHT)
             item.set_tooltip_text(name)
             item.get_accessible().set_name(name)
-            contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, halign=Gtk.Align.CENTER)
-            contents.add(app_icon(app, symbol))
+            contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+            glyph = app_icon(app, symbol, size=22)
+            contents.add(mark(glyph, "ml-chrome-glyph") if key in DOCK_TINTS else glyph)
+            contents.add(label(name, ellipsize=Pango.EllipsizeMode.END, max_width_chars=4))
             state = "ml-active" if any(window.focused for window in group) else "ml-running" if group else ""
             dot = mark(Gtk.Box(halign=Gtk.Align.CENTER), "ml-dot")
             if state:
                 mark(dot, state)
+            if state == "ml-active":
+                mark(item, state)
             contents.add(dot)
             item.add(contents)
             item.connect("clicked", self.dock_item, key, group)
@@ -1491,7 +1518,9 @@ class Output:
         self.desktop.change_window(window, "focus")
 
     def dock_item(self, widget, key, group):
-        if not group:
+        if key == "apps":
+            self.open("launcher")
+        elif not group:
             self.desktop.launch(self, key)
         elif len(group) == 1:
             self.activate_window(group[0])
@@ -1883,6 +1912,7 @@ class Output:
             targets.get(focus, self.popup_focus).grab_focus()
 
     def quick_settings(self):
+        mark(self.popup_body, "ml-quick")
         self.popup_body.set_size_request(min(427, self.output["rect"]["width"] - 20), -1)
         actions = Gtk.Box(spacing=5)
 
@@ -1894,28 +1924,43 @@ class Output:
                 return
             self.dismiss()
 
-        actions.add(button(self.tr("Lock screen", "Заблокувати екран"), lock_screen, "system-lock-screen-symbolic"))
-        actions.add(button(self.tr("Settings", "Налаштування"),
-                           lambda: self.desktop.launch(self, "settings"), "preferences-system-symbolic"))
-        self.heading(self.tr("Quick settings", "Швидкі налаштування"), actions)
+        actions.add(mark(button(self.tr("Lock screen", "Заблокувати екран"), lock_screen, "system-lock-screen-symbolic"),
+                         "ml-quick-header"))
+        actions.add(mark(button(self.tr("Settings", "Налаштування"),
+                                lambda: self.desktop.launch(self, "settings"), "sliders"), "ml-quick-header"))
+        header = self.heading(self.tr("Quick settings", "Швидкі налаштування"), actions)
+        mark(header.get_children()[-1], "ml-quick-header")
         self.quick_error = mark(label(wrap=True, xalign=0, max_width_chars=42), "ml-muted")
+        self.quick_error.set_no_show_all(True)
+        self.quick_error.connect("notify::label", lambda error, _: error.set_visible(bool(error.get_text())))
         self.quick_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.popup_body.add(self.quick_body)
+        self.quick_scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        self.quick_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.quick_scroller.add(self.quick_body)
+        self.popup_body.add(self.quick_scroller)
         self.popup_body.add(self.quick_error)
         self.render_controls()
+
+    def size_quick(self):
+        rect = self.output["rect"]
+        remaining = rect["height"] - self.profile["height"] - self.bottom_size[1]
+        width = min(427, rect["width"] - 20)
+        _, content = self.quick_body.get_preferred_height_for_width(max(1, width - 26))
+        self.quick_scroller.set_min_content_height(min(content, max(48, remaining - 76)))
+        if self.popup.get_mapped():
+            natural = self.popup_body.get_preferred_size()[1]
+            self.popup.resize(max(1, natural.width), max(1, natural.height))
 
     def render_controls(self):
         replace_contents(self.quick_body)
         values = self.desktop.device
-        wifi = values.get("wifi")
-        bt = values.get("bluetooth")
-        if wifi:
-            name = wifi.get("ssid") or "Wi-Fi"
-            self.radio_row(name, "network-wireless-symbolic", wifi["enabled"], wifi["hardware"], ["wifi"])
-        if bt:
-            device = next((entry["name"] for entry in bt["devices"]), "Bluetooth")
-            self.radio_row(device, "bluetooth-active-symbolic", bt["powered"], True, ["bluetooth"], [bt["path"]])
-        tools = Gtk.Box(spacing=5, homogeneous=True)
+        self.quick_radios = {}
+        self.quick_sliders = {}
+        if wifi := values.get("wifi"):
+            self.radio_row("Wi-Fi", "wifi", "sky", wifi["enabled"], wifi["hardware"], [])
+        if bt := values.get("bluetooth"):
+            self.radio_row("Bluetooth", "bluetooth", "mint", bt["powered"], True, [bt["path"]])
+        tools = Gtk.Box(spacing=8, homogeneous=True)
         dnd = self.send_notice().get("dnd", False)
 
         def change_dnd():
@@ -1925,42 +1970,55 @@ class Output:
             else:
                 self.quick_error.set_text(self.tr("Notifications are unavailable", "Сповіщення недоступні"))
 
-        dnd_button = button(self.tr("Do not disturb", "Не турбувати"), change_dnd, "weather-clear-night-symbolic", show_label=True)
+        dnd_button = mark(button(self.tr("Do not disturb", "Не турбувати"), change_dnd, "moon", show_label=True),
+                          "ml-chrome-tile", "ml-sky")
         if dnd:
             mark(dnd_button, "ml-active")
         tools.add(dnd_button)
-        tools.add(button(self.tr("Displays", "Дисплеї"), lambda: self.open("editor"), "video-display-symbolic", show_label=True))
+        tools.add(mark(button(self.tr("Displays", "Дисплеї"), lambda: self.open("editor"), "monitor", show_label=True),
+                       "ml-chrome-tile", "ml-apricot"))
         self.quick_body.add(tools)
         if light := values.get("light"):
-            self.control_slider(self.tr("Brightness", "Яскравість"), light["percent"], 1, "brightness", [light["device"]])
+            self.control_slider(self.tr("Brightness", "Яскравість"), light["percent"], 1,
+                                "brightness", "brightness", "aqua", [light["device"]])
         if sound := values.get("sound"):
-            self.control_slider(self.tr("Volume", "Гучність"), sound["percent"], 0, "volume", [])
-        if media := values.get("media"):
-            self.media_row(media)
-        self.quick_body.add(button(self.tr("Notifications", "Сповіщення"),
-                                   lambda: self.open("notifications"), "preferences-system-notifications-symbolic", show_label=True))
+            self.control_slider(self.tr("Volume", "Гучність"), sound["percent"], 0,
+                                "volume", "speaker", "rose", [])
+        self.quick_media = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.quick_media.set_no_show_all(True)
+        self.quick_media_view = ()
+        self.quick_body.add(self.quick_media)
+        self.quick_body.add(mark(button(self.tr("Notifications", "Сповіщення"),
+                                        lambda: self.open("notifications"), "notifications", show_label=True),
+                                 "ml-chrome-tile", "ml-mint"))
         self.quick_body.show_all()
+        self.refresh_quick()
+        self.size_quick()
 
-    def radio_row(self, name, symbol, enabled, sensitive, service, suffix=()):
-        line = Gtk.Box(spacing=8, margin_top=2, margin_bottom=2)
-        line.pack_start(icon(symbol), False, False, 0)
-        line.pack_start(label(name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
-        switch = Gtk.Switch(active=enabled, sensitive=sensitive)
+    def radio_row(self, name, service, tint, enabled, sensitive, target):
+        line = mark(Gtk.Box(spacing=10), "ml-chrome-tile", "ml-radio-tile", "ml-" + tint)
+        line.pack_start(mark(icon(service, 22), "ml-chrome-glyph"), False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        words.add(label(name, xalign=0, ellipsize=Pango.EllipsizeMode.END))
+        status = mark(label(xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted")
+        words.add(status)
+        line.pack_start(words, True, True, 0)
+        switch = Gtk.Switch(active=enabled, sensitive=sensitive, valign=Gtk.Align.CENTER)
         switch.get_accessible().set_name(name)
-        switch.connect("state-set", lambda _, active:
-                       self.send_control(service + ["on" if active else "off"] + list(suffix)))
+        signal = switch.connect("state-set", lambda _, active:
+                                self.send_control([service, "on" if active else "off", *target]))
+        self.quick_radios[service] = status, switch, signal, target
         line.pack_end(switch, False, False, 0)
         self.quick_body.add(line)
 
-    def control_slider(self, title, value, minimum, key, target):
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        row = Gtk.Box(spacing=4)
-        number = label(f"{value}%")
-        row.pack_start(label(title, xalign=0), True, True, 0)
-        row.pack_end(number, False, False, 0)
+    def control_slider(self, title, value, minimum, key, glyph, tint, target):
+        row = mark(Gtk.Box(spacing=10), "ml-chrome-tile", "ml-" + tint)
+        row.pack_start(mark(icon(glyph, 22), "ml-chrome-glyph"), False, False, 0)
+        number = label(f"{value}%", width_chars=4)
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, minimum, 100, 1)
         scale.set_value(value)
         scale.set_draw_value(False)
+        scale.set_tooltip_text(title)
         scale.get_accessible().set_name(title)
 
         def publish(widget):
@@ -1976,24 +2034,80 @@ class Output:
 
             widget.queued = GLib.timeout_add(120, send)
 
-        scale.connect("value-changed", publish)
-        box.add(row)
-        box.add(scale)
-        self.quick_body.add(box)
+        signal = scale.connect("value-changed", publish)
+        self.quick_sliders[key] = number, scale, signal, target
+        row.pack_start(scale, True, True, 0)
+        row.pack_end(number, False, False, 0)
+        self.quick_body.add(row)
 
     def send_control(self, words):
         self.desktop.change_control(words, lambda error: self.quick_error.set_text(error) if self.popup_kind == "quick" else None)
         return False
 
-    def media_row(self, media):
-        title = media.get("title")
-        if not title:
+    def refresh_quick(self):
+        values = self.desktop.device
+        wifi, bt = values.get("wifi"), values.get("bluetooth")
+        light, sound = values.get("light"), values.get("sound")
+        radios = {key for key, state in (("wifi", wifi), ("bluetooth", bt)) if state}
+        sliders = {key for key, state in (("brightness", light), ("volume", sound)) if state}
+        if (radios != self.quick_radios.keys() or sliders != self.quick_sliders.keys()
+                or (bt and self.quick_radios["bluetooth"][-1] != [bt["path"]])
+                or (light and self.quick_sliders["brightness"][-1] != [light["device"]])):
+            self.render_controls()
             return
-        line = Gtk.Box(spacing=6)
-        line.pack_start(label(title, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
-        line.pack_end(button(self.tr("Play / Pause", "Пуск / Пауза"), lambda: self.send_control(["media", "play-pause"]),
-                             "media-playback-start-symbolic"), False, False, 0)
-        self.quick_body.add(line)
+        for key, enabled, sensitive, detail in (
+                ("wifi", wifi and wifi["enabled"], wifi and wifi["hardware"], wifi and wifi.get("ssid")),
+                ("bluetooth", bt and bt["powered"], bool(bt), bt and ", ".join(item["name"] for item in bt["devices"]))):
+            if key not in self.quick_radios:
+                continue
+            status, switch, signal, _ = self.quick_radios[key]
+            status.set_text(detail or (self.tr("Unavailable", "Недоступно") if not sensitive
+                                       else self.tr("On", "Увімкнено") if enabled else self.tr("Off", "Вимкнено")))
+            if switch.get_active() != enabled or switch.get_sensitive() != sensitive:
+                with switch.handler_block(signal):
+                    switch.set_sensitive(sensitive)
+                    switch.set_active(enabled)
+        for key, source in (("brightness", light), ("volume", sound)):
+            if source and key in self.quick_sliders:
+                number, scale, signal, _ = self.quick_sliders[key]
+                if not scale.has_focus() and not getattr(scale, "queued", 0):
+                    with scale.handler_block(signal):
+                        scale.set_value(source["percent"])
+                    number.set_text(f'{source["percent"]}%')
+        if self.refresh_quick_media(values.get("media")):
+            self.size_quick()
+
+    def refresh_quick_media(self, media):
+        fields = ("token", "title", "subtitle", "previous", "next", "playing", "play", "pause")
+        view = tuple(media.get(field) for field in fields) if media and media.get("title") else ()
+        if self.quick_media_view == view:
+            return False
+        self.quick_media_view = view
+        replace_contents(self.quick_media)
+        self.quick_media.set_visible(bool(view))
+        if not view:
+            return True
+        token, title, subtitle, previous, following, playing, can_play, can_pause = view
+        line = mark(Gtk.Box(spacing=8), "ml-chrome-tile", "ml-aqua", "ml-media-tile")
+        line.pack_start(mark(icon("audio-x-generic-symbolic", 24), "ml-chrome-glyph"), False, False, 0)
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        info.add(label(title, xalign=0, ellipsize=Pango.EllipsizeMode.END))
+        if subtitle:
+            info.add(mark(label(subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted"))
+        line.pack_start(info, True, True, 0)
+        transport = Gtk.Box(spacing=3, valign=Gtk.Align.CENTER)
+        for action, en, uk, available in (
+                ("previous", "Previous track", "Попередній трек", previous),
+                ("pause" if playing else "play", "Pause" if playing else "Play", "Пауза" if playing else "Пуск",
+                 can_pause if playing else can_play),
+                ("next", "Next track", "Наступний трек", following)):
+            item = button(self.tr(en, uk), lambda command=action: self.send_control(["media", command, token]), action)
+            item.set_sensitive(bool(available))
+            transport.add(item)
+        line.pack_end(transport, False, False, 0)
+        self.quick_media.add(line)
+        line.show_all()
+        return True
 
     def editor(self):
         self.popup_body.set_size_request(min(560, self.output["rect"]["width"] - 24), -1)

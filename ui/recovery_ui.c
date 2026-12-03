@@ -685,6 +685,7 @@ typedef struct {
 
 #ifdef MAINLINE_SHELL
 /* Display/session adapters live outside the recovery startup path. */
+#include "desktop_geometry.h"
 static bool desktop_mode;
 static bool desktop_mobile_session;
 static bool desktop_save_wallpaper(const uint32_t *frame,int width,int height);
@@ -695,6 +696,7 @@ static bool desktop_file_mouse_release;
 static int desktop_file_output_width,desktop_file_output_height;
 static bool desktop_files_window(void){return desktop_window_page&&!strcmp(desktop_window_page,"files");}
 static bool desktop_files_own_frame;
+static bool desktop_own_glass_frame;
 enum { D_CAPTION_MIN=53900,D_CAPTION_MAX,D_CAPTION_CLOSE,D_DESKTOP_PANELS,
        D_FILE_PLACE=53920,D_FILE_TERMINAL=53925 };
 enum { DESKTOP_FILE_PLACES_TOP=1020, DESKTOP_FILE_PLACES_HEIGHT=360,
@@ -741,6 +743,8 @@ static void desktop_media_control(App *a,int action);
 static void desktop_home(App*a);
 static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
+static bool desktop_settings_fixed(const App *a);
+static Rect desktop_settings_viewport(const App *a);
 static void desktop_file_browser(App *a);
 static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
@@ -892,6 +896,7 @@ static bool start_systems_job(App*a,int kind);
 static int complete_systems_job(App*a,const Json*j,int kind,bool ok);
 static Rect tools_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_settings_fixed(a))return desktop_settings_viewport(a);
     if(desktop_mode){
         int bottom=desktop_settings_keyboard(a)?820:shell_bottom(a);
         return (Rect){28,296,664,bottom-296};
@@ -1127,7 +1132,7 @@ static void fx_discard(void);
 static const uint32_t *theme_frame_backdrop(const App *a){
 #ifdef MAINLINE_SHELL
     /* Daylight Files uses a palette backing. The desktop paints the wallpaper below this XDG surface. */
-    if(desktop_files_own_frame&&ui_theme->backdrop==backdrop_daylight)return NULL;
+    if(desktop_own_glass_frame&&ui_theme->backdrop==backdrop_daylight)return NULL;
 #endif
     return ui_theme->backdrop?a->backdrop:NULL;
 }
@@ -6088,13 +6093,18 @@ static uint32_t file_color(const FileEntry*e){return file_is_directory(e)?ORANGE
 static const char*file_type_label(const FileEntry*e){return file_is_directory(e)?"Folder":(file_is_executable(e)?"Executable":(file_is_regular(e)?"File":(!strcmp(e->type,"symlink")?"Symbolic link":"Special file / blocked")));}
 static void file_icon(App*a,const FileEntry*e,int x,int y){
     uint32_t color=file_color(e);
+    bool violet=false;
+#ifdef MAINLINE_SHELL
+    violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;
+    if(violet)color=ORANGE;
+#endif
     if(file_is_directory(e)){icon(a,A_FILES,x,y,38,color);return;}
     if(!strcmp(e->type,"symlink")){vector_circle(a,x+12,y+13,9,2,color);vector_circle(a,x+25,y+26,9,2,color);vector_line(a,x+12,y+13,x+25,y+26,3,color);return;}
     if(!file_is_regular(e)){vector_circle(a,x+19,y+19,16,2,color);vector_line(a,x+8,y+30,x+30,y+8,3,color);return;}
     /* pictures, music and videos by what they are, in a colour of their own (2026-11-28, the owner: livelier icons) */
     {bool video=false;
-     if(picture_file_name(e->name)){icon(a,ICON_IMAGE,x,y,38,ui_theme->tile_ink[2]);return;}
-     if(media_name(e->name,&video)){icon(a,video?ICON_VIDEO:ICON_MUSIC,x,y,38,ui_theme->tile_ink[video?5:3]);return;}}
+     if(picture_file_name(e->name)){icon(a,ICON_IMAGE,x,y,38,violet?color:ui_theme->tile_ink[2]);return;}
+     if(media_name(e->name,&video)){icon(a,video?ICON_VIDEO:ICON_MUSIC,x,y,38,violet?color:ui_theme->tile_ink[video?5:3]);return;}}
     if(file_is_executable(e)){
         vector_line(a,x+3,y+6,x+35,y+6,2,color);vector_line(a,x+3,y+6,x+3,y+32,2,color);vector_line(a,x+35,y+6,x+35,y+32,2,color);vector_line(a,x+3,y+32,x+35,y+32,2,color);
         vector_line(a,x+9,y+13,x+15,y+19,2,color);vector_line(a,x+15,y+19,x+9,y+25,2,color);vector_line(a,x+21,y+25,x+29,y+25,2,color);return;
@@ -6138,7 +6148,7 @@ static int file_list_columns(const App*a){
 }
 static int file_list_stride(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_file_workspace(a))return desktop_files_grid?134:72;
+    if(desktop_file_workspace(a))return desktop_files_grid?134:desktop_files_own_frame?70:72;
 #else
     (void)a;
 #endif

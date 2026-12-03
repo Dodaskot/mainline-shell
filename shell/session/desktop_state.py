@@ -33,7 +33,7 @@ PANEL_NUMBERS = {
     "height": (32, 80), "handle": (20, 52), "hold_ms": (100, 1000),
     "dock_mm": (5, 30), "overview_mm": (10, 70), "px_per_mm": (0, 20), "motion_ms": (0, 450),
 }
-DEFAULT_PINS = ["files", "browser", "terminal", "settings"]
+DEFAULT_PINS = ["files", "browser", "terminal", "player", "settings"]
 IPC_HEADER = struct.Struct("<6sII")
 IPC_TYPES = {"command": 0, "get_workspaces": 1, "get_outputs": 3, "get_tree": 4, "send_tick": 10}
 

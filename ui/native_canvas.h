@@ -18,7 +18,7 @@
 #ifdef MAINLINE_SHELL
 /* Only the desktop Files window uses the taller atlas. The renderer and GPU
  * helper agree on this height for the lifetime of the window. */
-#define CANVAS_MAX_HEIGHT 4096
+#define CANVAS_MAX_HEIGHT 6144
 static int canvas_height=NATIVE_HEIGHT;
 #define NH canvas_height
 #else

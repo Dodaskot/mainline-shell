@@ -110,7 +110,7 @@ typedef struct {
     uint64_t repeat_at;
     double pointer_x,pointer_y,axis;
     bool configured,ready,closed,pointer_inside,pointer_pressed,overlay;
-    bool files_square_frame;
+    bool square_frame;
     bool mobile,mobile_apps,mobile_activated,mobile_keyboard_target;
     unsigned submitted,released,callbacks;
     char pid_path[PATH_LEN];
@@ -564,7 +564,7 @@ static ShellWlBuffer*shell_wl_buffer(void){
         if(p==MAP_FAILED){close(fd);return NULL;}
         struct wl_shm_pool*pool=wl_shm_create_pool(w->shm,fd,(int)bytes);
         if(!pool){munmap(p,bytes);close(fd);return NULL;}
-        uint32_t format=desktop_files_own_frame?WL_SHM_FORMAT_ARGB8888:WL_SHM_FORMAT_XRGB8888;
+        uint32_t format=desktop_own_glass_frame?WL_SHM_FORMAT_ARGB8888:WL_SHM_FORMAT_XRGB8888;
         b->buffer=wl_shm_pool_create_buffer(pool,0,width,height,width*4,format);
         wl_shm_pool_destroy(pool);close(fd);
         if(!b->buffer){munmap(p,bytes);return NULL;}
@@ -637,7 +637,7 @@ static bool shell_wl_size(int width,int height){
     bool resized=width!=w->width||height!=w->height;
     if(resized){w->layout.count=0;cancel_pointer(w->app);w->app->dirty=true;}
     w->width=width;w->height=height;
-    desktop_files_wide=desktop_files_window()&&width>=800;
+    desktop_files_wide=desktop_files_window()&&width>=(desktop_files_own_frame?640:800);
     desktop_files_preview_room=desktop_files_wide&&width>=940;
     desktop_file_output_width=width;desktop_file_output_height=height;
     App *a=w->app;
@@ -746,7 +746,12 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         ?shell_wl_press_position(w->pointer_x,w->pointer_y,&x,&y)
         :shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
     if(button==BTN_LEFT){
-        if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside&&desktop_window_page&&y<84&&x<CW-240&&w->xdg_toplevel&&w->seat){
+        bool caption=inside&&y<84&&x<CW-240;
+        if(desktop_settings_fixed(a)){
+            int controls=w->width-desktop_settings_width()+desktop_settings_caption_controls();
+            caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
+        }
+        if(state==WL_POINTER_BUTTON_STATE_PRESSED&&caption&&desktop_window_page&&w->xdg_toplevel&&w->seat){
             xdg_toplevel_move(w->xdg_toplevel,w->seat,serial);return;
         }
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside&&!a->pointer_down&&w->touch_count==0){
@@ -798,7 +803,9 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
     if(w->touch_id==id&&!w->touch_blocked){
         w->touch_id=-1;a->now=milliseconds();
         w->touch_action_serial=serial;
+        desktop_settings.touch_action=desktop_settings_fixed(a);
         pointer(a,false,w->touch_x,w->touch_y,a->now);
+        desktop_settings.touch_action=false;
         w->touch_action_serial=0;
     }
     if(!w->touch_count){w->touch_blocked=false;w->touch_id=-1;a->pointer_requires_release=false;}
@@ -864,6 +871,21 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
     }
     if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
+    if(desktop_settings_fixed(a)&&!desktop_settings.keyboard&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+        if(key==KEY_TAB){
+            if(pressed)desktop_settings_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
+            return;
+        }
+        if(key==KEY_PAGEUP||key==KEY_PAGEDOWN){
+            if(pressed){
+                cancel_pointer(a);
+                int page=MAX(DESKTOP_SETTINGS_TILE_HEIGHT_LP,
+                             desktop_settings_viewport(a).h-DESKTOP_SETTINGS_TILE_HEIGHT_LP);
+                tools_scroll_to(a,a->tools_scroll+(key==KEY_PAGEUP?-page:page));
+            }
+            return;
+        }
+    }
     if((!editing||a->qs.visible)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if (!a->qs.visible && desktop_windows_visible(a) &&
             (key == KEY_PAGEUP || key == KEY_PAGEDOWN || key == KEY_HOME || key == KEY_END)) {
@@ -905,7 +927,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
                 return;
             }
         }
-        if(a->focus>=0&&a->focus<a->button_count&&(key==KEY_ENTER||key==KEY_KPENTER||key==KEY_SPACE)){
+        if(a->focus>=0&&a->focus<a->button_count&&(key==KEY_ENTER||key==KEY_KPENTER||
+           (key==KEY_SPACE&&!(desktop_settings_fixed(a)&&desktop_settings_input(a))))){
             Button *button=&a->buttons[a->focus];
             if(button->enabled){
                 if (pressed) desktop_apps_remember_focus(a, a->focus);
@@ -948,8 +971,10 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         if(key==KEY_X){tap_action(a,D_FILE_MOVE);return;}
         if(key==KEY_V){tap_action(a,D_FILE_PASTE);return;}
     }
-    if(ctrl&&!alt&&key==KEY_F&&desktop_settings_visible(a)){
-        desktop_settings.keyboard=true;a->dirty=true;return;
+    if(ctrl&&!alt&&(symbol==XKB_KEY_f||symbol==XKB_KEY_F)&&desktop_settings_visible(a)){
+        if(desktop_settings_fixed(a))desktop_settings_focus_search(a);
+        else{desktop_settings.keyboard=true;a->dirty=true;}
+        return;
     }
     if(!ctrl&&!alt&&desktop_settings_input(a)){
         if(key==KEY_BACKSPACE){tap_action(a,A_KB_BACKSPACE);return;}
@@ -1147,18 +1172,22 @@ static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,i
     if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
         uint32_t *state;
         desktop_caption_maximized=false;
-        w->files_square_frame=false;
+        w->square_frame=false;
         wl_array_for_each(state,states){
             if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED)desktop_caption_maximized=true;
             if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED||*state==XDG_TOPLEVEL_STATE_FULLSCREEN||
                (*state>=XDG_TOPLEVEL_STATE_TILED_LEFT&&*state<=XDG_TOPLEVEL_STATE_TILED_BOTTOM)){
-                w->files_square_frame=true;
+                w->square_frame=true;
             }
         }
     }
 }
 static void shell_wl_toplevel_bounds(void*data,struct xdg_toplevel*toplevel,int32_t width,int32_t height){
-    (void)toplevel;ShellWayland*w=data;w->bounds_width=width;w->bounds_height=height;
+    ShellWayland*w=data;w->bounds_width=width;w->bounds_height=height;
+    if(desktop_files_own_frame){
+        int minimum=(int)ceil(CW*DESKTOP_FILES_CANVAS_SCALE)+18;
+        xdg_toplevel_set_min_size(toplevel,width>0?MIN(width,minimum):minimum,height>0?MIN(height,400):400);
+    }
 }
 static void shell_wl_toplevel_close(void*data,struct xdg_toplevel*toplevel){
     (void)data;(void)toplevel;App*a=shell_wl.app;
@@ -1260,7 +1289,7 @@ static const struct { const char *name,*title,*id; int action,width,height; } de
     {"files","Files","org.dodaskot.MainlineShell.Files",D_OPEN_FILES,1040,712},
     {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
     {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
-    {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,860,670},
+    {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,680,400},
 };
 
 static unsigned desktop_window_index(const char *name){
@@ -1276,7 +1305,8 @@ static bool shell_wl_open(App*a,bool layer){
     w->mobile=desktop_mobile_session=layer&&session&&!strcmp(session,"mobile")&&direct&&!strcmp(direct,"1");
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
     unsigned page=desktop_window_index(desktop_window_page);
-    desktop_files_own_frame=!layer&&desktop_files_window()&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
+    desktop_own_glass_frame=!layer&&page&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
+    desktop_files_own_frame=desktop_own_glass_frame&&desktop_files_window();
     w->window_light.eligible=!layer&&page;
     w->native_cursor=!layer&&page&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
     if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
@@ -1302,7 +1332,8 @@ static bool shell_wl_open(App*a,bool layer){
         w->xdg_toplevel=xdg_surface_get_toplevel(w->xdg_surface);xdg_toplevel_add_listener(w->xdg_toplevel,&shell_wl_xdg_toplevel_listener,w);
         xdg_toplevel_set_title(w->xdg_toplevel,tr(desktop_windows[page].title));
         xdg_toplevel_set_app_id(w->xdg_toplevel,desktop_windows[page].id);
-        xdg_toplevel_set_min_size(w->xdg_toplevel,240,400);
+        int minimum=desktop_files_own_frame?(int)ceil(CW*DESKTOP_FILES_CANVAS_SCALE)+18:240;
+        xdg_toplevel_set_min_size(w->xdg_toplevel,minimum,400);
         wl_surface_commit(w->surface);
     }
     wl_display_flush(w->display);
@@ -1423,17 +1454,39 @@ static uint32_t shell_wl_premultiply(uint32_t color,unsigned alpha){
     return alpha<<24|red<<16|green<<8|blue;
 }
 
-static void shell_wl_files_frame(ShellWlBuffer *buffer,int scale,bool square){
+static void shell_wl_desktop_frame(ShellWlBuffer *buffer,int scale,bool square,bool glass_body){
     int width=buffer->width,height=buffer->height;
     uint32_t *pixels=buffer->pixels;
-    int radius=square?0:MIN(aero_corner(18)*scale,MIN(width,height)/2);
+    bool daylight=ui_theme->material==MATERIAL_DAYLIGHT&&ui_effects!=FX_OFF&&!fx_aero();
+    int radius=square?0:MIN(aero_corner(DESKTOP_FRAME_RADIUS_LP)*scale,MIN(width,height)/2);
+    unsigned body_alpha=radius&&daylight&&glass_body?226u:255u;
+    if(body_alpha<255){
+        uint32_t upper=canvas_mix(BG,ui_theme->tile_fill[3],.43f);
+        uint32_t lower=canvas_mix(BG,ui_theme->tile_fill[4],.41f);
+        for(int y=0;y<height;y++){
+            uint32_t tint=canvas_mix(upper,lower,(float)y/height);
+            uint32_t *row=pixels+(size_t)y*width;
+            for(int x=0;x<width;x++)if((row[x]&0xffffffu)==BG)row[x]=tint;
+        }
+    }
     if(radius&&ui_effects!=FX_OFF&&!fx_aero()){
-        glass_root_rim(pixels,width,(Bounds){0,0,width,height},(Rect){0,0,width,height},(float)radius,2*scale);
+        Bounds bounds={0,0,width,height};
+        Rect outer={0,0,width,height};
+        if(daylight){
+            int inset=scale;
+            Rect bevel={inset,inset,width-2*inset,height-2*inset};
+            glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
+                              (DESKTOP_FRAME_RIM_LP-1)*scale,ui_theme->shadow,42,66);
+            glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
+                              3*scale,ui_theme->tile_fill[4],66,154);
+        }
+        glass_root_rim(pixels,width,bounds,outer,(float)radius,2*scale);
     }
 
     /* The canvas's top byte represents optical coverage. XDG needs premultiplied surface alpha. */
     size_t count=(size_t)width*height;
-    for(size_t i=0;i<count;i++)pixels[i]|=0xff000000u;
+    if(body_alpha==255)for(size_t i=0;i<count;i++)pixels[i]|=0xff000000u;
+    else for(size_t i=0;i<count;i++)pixels[i]=shell_wl_premultiply(pixels[i],body_alpha);
     if(!radius)return;
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     for(int y=0;y<radius;y++){
@@ -1442,12 +1495,13 @@ static void shell_wl_files_frame(ShellWlBuffer *buffer,int scale,bool square){
         int limit=corner?corner->full[y]:radius;
         for(int x=0;x<limit;x++){
             float opacity=coverage?coverage[x]:canvas_corner_coverage((float)radius,y,x);
-            unsigned alpha=(unsigned)(opacity*255.f+.5f);
             int right=width-1-x;
-            top[x]=shell_wl_premultiply(top[x],alpha);
-            top[right]=shell_wl_premultiply(top[right],alpha);
-            bottom[x]=shell_wl_premultiply(bottom[x],alpha);
-            bottom[right]=shell_wl_premultiply(bottom[right],alpha);
+            unsigned coverage_byte=(unsigned)(opacity*255.f+.5f);
+            unsigned alpha=(coverage_byte*body_alpha+127u)/255u;
+            top[x]=(shell_wl_premultiply(top[x],coverage_byte)&0xffffffu)|(alpha<<24);
+            top[right]=(shell_wl_premultiply(top[right],coverage_byte)&0xffffffu)|(alpha<<24);
+            bottom[x]=(shell_wl_premultiply(bottom[x],coverage_byte)&0xffffffu)|(alpha<<24);
+            bottom[right]=(shell_wl_premultiply(bottom[right],coverage_byte)&0xffffffu)|(alpha<<24);
         }
     }
 }
@@ -1473,7 +1527,11 @@ static bool shell_wl_present(App*a,bool light_only){
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,b->width,b->height,w->scale);
     }
     else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;
-    if(desktop_files_own_frame)shell_wl_files_frame(b,w->scale,w->files_square_frame);
+    if(desktop_own_glass_frame){
+        bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
+        glass_body=glass_body||!strcmp(desktop_window_page,"settings");
+        shell_wl_desktop_frame(b,w->scale,w->square_frame,glass_body);
+    }
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
         fprintf(stderr,"shell-profile submit frame=%u draw_us=%" PRIu64 " helper_us=%" PRIu64 " copy_us=%" PRIu64 " compose_us=%" PRIu64 " light_only=%d\n",

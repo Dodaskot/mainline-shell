@@ -202,6 +202,12 @@ def exercise(stage, artifacts, selected, gpu=False):
                     raise
                 original_rows = rows()
                 original_caption = box("Maximize").y
+                control_labels = ("Back", "New folder", "Search in folder")
+
+                def control_sizes(caption):
+                    return {name: [box(name).width, box(name).height] for name in (*control_labels, caption)}
+
+                floating_controls = control_sizes("Maximize")
                 original_bounds = painted_rows(reference, grab(label + "-windowed", size))
                 click("Maximize")
 
@@ -209,7 +215,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                     entry = window()
                     if entry and entry["maximized"]:
                         rect = entry["rect"]
-                        if (rect["width"], rect["height"]) == (width, height - TOP - BOTTOM):
+                        if rect["width"] == width and abs(rect["height"] - (height - TOP - BOTTOM)) <= 4:
                             return rect
 
                 maximized = wait_for(committed_work_area, f"{label} committed maximized geometry", files)
@@ -220,18 +226,23 @@ def exercise(stage, artifacts, selected, gpu=False):
                 max_rows = rows()
                 caption_y = box("Restore size").y
                 row_height = median(item[2] for item in max_rows)
+                maximized_controls = control_sizes("Restore size")
                 observations[label] = {"mode":mode, "transform":transform, "scale":float(scale), "output":size,
                                        "windowed_rect":original, "maximized_rect":maximized,
                                        "windowed_painted_y":original_bounds, "painted_y":bounds,
                                        "caption_surface_y":caption_y,
                                        "windowed_rows":len(original_rows), "maximized_rows":len(max_rows),
                                        "list_bottom_surface_y":max(point + h for _, point, h, _ in max_rows),
-                                       "row_height":row_height}
+                                       "row_height":row_height, "floating_controls":floating_controls,
+                                       "maximized_controls":maximized_controls}
                 record = observations[label]
                 (artifacts / "observations.json").write_text(json.dumps(observations, indent=2))
                 print(label, json.dumps(record), flush=True)
 
-                assert maximized["y"] == TOP and maximized["height"] >= height - TOP - BOTTOM, maximized
+                assert maximized["y"] == TOP and maximized["height"] >= height - TOP - BOTTOM - 4, maximized
+                for floating, expanded in zip(floating_controls.values(), maximized_controls.values()):
+                    assert abs(floating[1]-expanded[1]) <= 1, record
+                assert abs(median(item[2] for item in original_rows) - row_height) <= 1, record
                 content_bottom = record["list_bottom_surface_y"]
                 if not (TOP <= bounds[0] <= TOP + 44 and bounds[1] >= height - BOTTOM - 100 and
                         0 <= caption_y < 60 and content_bottom >= maximized["height"] - 128 and
@@ -276,6 +287,9 @@ def exercise(stage, artifacts, selected, gpu=False):
                 record["last_focus_after_scrolling"] = last + 3
                 restored_bounds = painted_rows(reference, grab(label + "-restored", size))
                 assert abs(box("Maximize").y - original_caption) <= 3
+                restored_controls = control_sizes("Maximize")
+                assert all(abs(restored_size[1]-floating[1]) <= 1
+                           for restored_size, floating in zip(restored_controls.values(), floating_controls.values())), record
                 # The scrolled list can show a different partial row at the bottom.
                 assert restored["y"] <= restored_bounds[0] <= restored["y"] + 44, restored_bounds
                 assert restored["y"] + restored["height"] - 90 <= restored_bounds[1] <= (

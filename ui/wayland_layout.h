@@ -31,25 +31,39 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     const int places_top=desktop_file_places_top(a);
     const int canvas_width=desktop_file_canvas_width(a);
     const int canvas_height=list_end+controls+DESKTOP_FILE_BODY-toolbar;
-    double scale=fmin(desktop_file_width_scale(a,width-18,height-DESKTOP_FILE_MARGIN),
-                      (double)(height-DESKTOP_FILE_MARGIN)/canvas_height);
-    int ox=(width-(int)lround(canvas_width*scale))/2;
+    double scale=desktop_file_width_scale(a,width-18,height-DESKTOP_FILE_MARGIN);
+    if(!desktop_files_own_frame)scale=fmin(scale,(double)(height-DESKTOP_FILE_MARGIN)/canvas_height);
+    int natural=(int)lround(canvas_width*scale);
+    int extra=desktop_files_own_frame&&!desktop_files_grid&&desktop_files.menu==FILE_MENU_NONE&&a->screen==FILE_BROWSER
+        ? CLAMP(width-2*DESKTOP_CONTENT_MARGIN_LP-natural,0,320) : 0;
+    int ox=(width-natural-extra)/2;
     int oy=NH>NATIVE_HEIGHT?DESKTOP_FILE_MARGIN/2:(height-(int)lround(canvas_height*scale))/2;
     /* Expand the caption's empty center. Title and controls stay anchored. */
     const int left=270, right=250;
-    layout_box(&layout,(Rect){0,0,left,88},0,0,scale,ox,oy);
-    layout_box(&layout,(Rect){left,0,CW-left-right,88},left,0,scale,ox,oy);
-    layout.groups[1].destination.w=(int)lround((canvas_width-right)*scale)-(int)lround(left*scale);
-    layout_box(&layout,(Rect){CW-right,0,right,88},canvas_width-right,0,scale,ox,oy);
+    const int caption=desktop_files_own_frame?DESKTOP_FILES_CAPTION_CANVAS:88;
+    layout_box(&layout,(Rect){0,0,left,caption},0,0,scale,ox,oy);
+    layout_box(&layout,(Rect){left,0,CW-left-right,caption},left,0,scale,ox,oy);
+    layout.groups[1].destination.w=(int)lround((canvas_width-right)*scale)-(int)lround(left*scale)+extra;
+    layout_box(&layout,(Rect){CW-right,0,right,caption},canvas_width-right,0,scale,ox+extra,oy);
     if(sidebar)
         layout_box(&layout,(Rect){0,places_top,DESKTOP_FILE_PLACES_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    0,DESKTOP_FILE_BODY,scale,ox,oy);
-    layout_group(&layout,toolbar,list_end-toolbar,rail,DESKTOP_FILE_BODY,scale,ox,oy);
+    if(extra){
+        /* Grow the gap after the name column. The date/size columns, glyphs and hit targets keep their size. */
+        const int split=FILE_LIST_TOP, start=340, end=346;
+        const int top=DESKTOP_FILE_BODY+split-toolbar,rows=list_end-split;
+        layout_group(&layout,toolbar,split-toolbar,rail,DESKTOP_FILE_BODY,scale,ox,oy);
+        layout_box(&layout,(Rect){0,split,start,rows},rail,top,scale,ox,oy);
+        layout_box(&layout,(Rect){start,split,end-start,rows},rail+start,top,scale,ox,oy);
+        ShellGroup *gap=&layout.groups[layout.count-1];
+        gap->destination.w=(int)lround((rail+end)*scale)-(int)lround((rail+start)*scale)+extra;
+        layout_box(&layout,(Rect){end,split,CW-end,rows},rail+end,top,scale,ox+extra,oy);
+    }else layout_group(&layout,toolbar,list_end-toolbar,rail,DESKTOP_FILE_BODY,scale,ox,oy);
     if(controls)layout_group(&layout,actions,controls,rail,DESKTOP_FILE_BODY+list_end-toolbar,scale,ox,oy);
     if(preview)
         layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,places_top,
                                   DESKTOP_FILE_PREVIEW_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
-                   main_width+14,DESKTOP_FILE_BODY,scale,ox,oy);
+                   main_width+14,DESKTOP_FILE_BODY,scale,ox+extra,oy);
     return layout;
 }
 
@@ -75,6 +89,26 @@ static bool mobile_file_toast_row(const App *a){
     return desktop_mobile_session&&a->screen==FILE_BROWSER&&desktop_files.menu==FILE_MENU_NONE&&
            desktop_file_output_width>desktop_file_output_height&&
            shell_reflow_available(a,desktop_file_output_width,desktop_file_output_height);
+}
+
+static ShellLayout layout_settings_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    int content_width=desktop_settings_width(),controls=desktop_settings_caption_controls();
+    Rect view=desktop_settings_viewport(a);
+    layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){controls,0,content_width-controls,DESKTOP_CAPTION_LP},
+               width-content_width+controls,0,1.0,0,0);
+    int y=DESKTOP_CAPTION_LP;
+    int content_height=view.y+view.h-y;
+    if(content_height>0)
+        layout_box(&layout,(Rect){0,y,content_width,content_height},
+                   (width-content_width)/2,y,1.0,0,0);
+    if(desktop_settings.keyboard){
+        double scale=desktop_settings_keyboard_scale();
+        if(scale>0.)layout_group(&layout,SETTINGS_KEYBOARD_Y,SETTINGS_KEYBOARD_HEIGHT,0,0,scale,
+                                 (width-(int)lround(CW*scale))/2,height-(int)lround(SETTINGS_KEYBOARD_HEIGHT*scale));
+    }
+    return layout;
 }
 
 /* Fit the shade to the landscape output independently of the portrait page
@@ -103,6 +137,7 @@ static ShellLayout layout_mobile_panel(const App *a,int width,int height){
 static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
+    if(desktop_settings_fixed(a))return layout_settings_window(a,width,height);
     if(desktop_panel_landscape(a,width,height))
         return layout_mobile_panel(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */
@@ -240,8 +275,20 @@ static bool layout_control(const ShellLayout *layout,Rect control,Rect *out){
         int left=MAX(control.x,s.x),top=MAX(control.y,s.y);
         int right=MIN(control.x+control.w,s.x+s.w),bottom=MIN(control.y+control.h,s.y+s.h);
         if(left>=right||top>=bottom)continue;
-        *out=(Rect){d.x+(left-s.x)*d.w/s.w,d.y+(top-s.y)*d.h/s.h,
-                    MAX(1,(right-left)*d.w/s.w),MAX(1,(bottom-top)*d.h/s.h)};
+        *out=(Rect){d.x+(int)lround((double)(left-s.x)*d.w/s.w),d.y+(int)lround((double)(top-s.y)*d.h/s.h),
+                    MAX(1,(int)lround((double)(right-left)*d.w/s.w)),MAX(1,(int)lround((double)(bottom-top)*d.h/s.h))};
+        /* A Files row can span the name column, gap and metadata in the same viewport. */
+        if(desktop_files_own_frame){
+            for(unsigned j=i+1;j<layout->count;j++){
+                ShellGroup next=layout->groups[j];
+                if(next.source.y!=s.y||next.source.h!=s.h||next.source.x!=s.x+s.w||
+                   next.destination.y!=d.y||next.destination.h!=d.h||next.source.x>=control.x+control.w)break;
+                int last=MIN(next.source.x+next.source.w,control.x+control.w);
+                int right_edge=next.destination.x+(int)lround((double)(last-next.source.x)*next.destination.w/next.source.w);
+                out->w=MAX(out->w,right_edge-out->x);
+                s=next.source;d=next.destination;
+            }
+        }
         return true;
     }
     return false;

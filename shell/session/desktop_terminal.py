@@ -24,6 +24,91 @@ from desktop_state import Sway, placement, read_settings, settings_dir
 from theme_store import codec
 
 
+TERMINAL_FRAME = b"""
+    .ml-terminal-frame .ml-caption {
+      padding: 3px 15px 4px; min-height: 40px;
+      border-width: 0 0 1px;
+      border-radius: 25px 25px 0 0;
+    }
+    .ml-terminal-frame .ml-caption .ml-caption-button {
+      min-width: 38px; min-height: 38px; padding: 0; margin: 0;
+      border-width: 1px; border-radius: 12px;
+    }
+    .ml-terminal-title { font-size: 17px; font-weight: bold; }
+    window.ml-terminal-glass { border: none; background: transparent; box-shadow: none; }
+    window.ml-terminal-glass decoration,
+    window.ml-terminal-glass.maximized, window.ml-terminal-glass.fullscreen {
+      border: 1px solid alpha(white, .86); border-radius: 26px;
+      background-color: alpha(#d6dcff, .56);
+      background-image:
+        linear-gradient(119deg, alpha(#eedbff, .56), alpha(#cde7ff, .27) 48%, alpha(#bdf3da, .53)),
+        linear-gradient(173deg, alpha(white, .22), alpha(#cde7ff, .18));
+    }
+    window.ml-terminal-glass decoration {
+      box-shadow: 0 6px 14px 0 alpha(#3a2f7a, .30), 0 2px 3px 0 alpha(#3a2f7a, .38),
+        inset 0 1px 2px alpha(white, .90),
+        inset 2px 0 3px alpha(#eedbff, .80),
+        inset -2px 0 3px alpha(#bdf3da, .70),
+        inset 0 -2px 3px alpha(#ffe4b3, .64),
+        inset 0 0 0 4px alpha(white, .16);
+    }
+    .ml-terminal-glass .ml-caption {
+      background-color: transparent;
+      background-image: linear-gradient(180deg, alpha(white, .12), alpha(white, .04));
+      border-color: alpha(white, .36);
+      box-shadow: none;
+    }
+    .ml-terminal-glass.maximized .ml-caption, .ml-terminal-glass.fullscreen .ml-caption {
+      background-color: alpha(#d6dcff, .56);
+      background-image: linear-gradient(to right, alpha(#eedbff, .56), alpha(#cde7ff, .27) 48%, alpha(#bdf3da, .53));
+    }
+    .ml-terminal-glass .ml-caption .ml-caption-button {
+      border-color: alpha(white, .62);
+      background-image: linear-gradient(164deg, alpha(white, .43), alpha(#eedbff, .25));
+      box-shadow: inset 0 1px alpha(white, .58), 0 2px 4px alpha(#3a2f7a, .22);
+    }
+    .ml-terminal-glass .ml-caption .ml-caption-button:hover {
+      background-image: linear-gradient(164deg, alpha(#dbe3ff, .80), alpha(#cde7ff, .35));
+      border-color: alpha(#4a41e4, .58);
+    }
+    .ml-terminal-glass .ml-caption .ml-caption-button:active {
+      background-image: linear-gradient(164deg, alpha(#dbe3ff, .90), alpha(#4a41e4, .23));
+    }
+    .ml-terminal-glass .ml-caption .ml-close:hover {
+      color: #1c1c2e;
+      background-image: linear-gradient(164deg, alpha(#ffd6d9, .92), alpha(#ffd6d9, .50));
+      border-color: alpha(#c51d28, .58);
+    }
+    .ml-terminal-glass scrollbar, .ml-terminal-glass scrollbar trough { background: transparent; }
+    .ml-terminal-glass scrollbar slider { background-color: alpha(#58586e, .34); border-color: transparent; }
+    .ml-terminal-glass scrollbar slider:hover { background-color: alpha(#58586e, .72); }
+    window.ml-terminal-glass.maximized, window.ml-terminal-glass.fullscreen,
+    window.ml-terminal-glass.tiled {
+      border-radius: 0; box-shadow: none;
+    }
+    .ml-terminal-glass.maximized decoration, .ml-terminal-glass.fullscreen decoration,
+    .ml-terminal-glass.tiled decoration, .ml-terminal-glass.maximized .ml-caption,
+    .ml-terminal-glass.fullscreen .ml-caption, .ml-terminal-glass.tiled .ml-caption {
+      border-radius: 0; box-shadow: none;
+    }
+"""
+
+
+class GlassTerminal(Vte.Terminal):
+    glass = False
+
+    def do_draw(self, context):
+        if not self.glass:
+            return Vte.Terminal.do_draw(self, context)
+        # VTE clears its default background directly. Isolate that clear so
+        # the grid composites over the surrounding GTK material.
+        context.push_group()
+        result = Vte.Terminal.do_draw(self, context)
+        context.pop_group_to_source()
+        context.paint()
+        return result
+
+
 class Terminal(Gtk.Application):
     def __init__(self, directory):
         super().__init__(application_id="org.dodaskot.MainlineShell.Terminal", flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -38,6 +123,7 @@ class Terminal(Gtk.Application):
         self.sway = None if os.environ.get("MAINLINE_SHELL_DIRECT") == "1" else Sway()
         self.css = None
         self.term = None
+        self.rgba_visual = False
 
     def tr(self, english, ukrainian):
         chosen = read_settings(self.base / "settings.json").get("language")
@@ -45,19 +131,35 @@ class Terminal(Gtk.Application):
 
     def do_activate(self):
         title = self.tr("Terminal", "Термінал")
-        self.window = mark(Gtk.ApplicationWindow(application=self, title=title), "ml-window")
+        self.window = mark(Gtk.ApplicationWindow(application=self, title=title), "ml-window", "ml-terminal-frame")
+        screen = self.window.get_screen()
+        visual = screen.get_rgba_visual()
+        self.rgba_visual = visual is not None and screen.is_composited()
+        if self.rgba_visual:
+            self.window.set_visual(visual)
+        provider = Gtk.CssProvider()
+        provider.load_from_data(TERMINAL_FRAME)
+        Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         self.window.set_default_size(710, 440)
-        caption = mark(Gtk.HeaderBar(title=title, show_close_button=False, spacing=5), "ml-caption")
-        caption.pack_start(mark(icon("utilities-terminal-symbolic"), "ml-accent"))
+        caption = mark(Gtk.HeaderBar(show_close_button=False, has_subtitle=False, spacing=8), "ml-caption")
+        # GtkWindow mirrors its public title into the header bar's own
+        # centered title. The left caption instead identifies the app.
+        caption.set_custom_title(Gtk.Box())
+        caption.pack_start(mark(icon("terminal", 22), "ml-accent"))
+        caption_title = mark(label(title, ellipsize=Pango.EllipsizeMode.END, max_width_chars=24), "ml-terminal-title")
+        caption.pack_start(caption_title)
         close = caption_button(self.tr("Close window", "Закрити вікно"), self.window.close, "close")
         caption.pack_end(mark(close, "ml-close"))
         self.maximize = caption_button(self.tr("Maximize", "Розгорнути"), self.toggle_size, "maximize")
         caption.pack_end(self.maximize)
-        caption.pack_end(caption_button(self.tr("Minimize", "Згорнути"), self.minimize, "minimize"))
+        minimize = caption_button(self.tr("Minimize", "Згорнути"), self.minimize, "minimize")
+        caption.pack_end(minimize)
+        for button in (close, self.maximize, minimize):
+            button.set_valign(Gtk.Align.CENTER)
         self.window.set_titlebar(caption)
         self.window.connect("window-state-event", self.window_state_changed)
 
-        self.term = Vte.Terminal()
+        self.term = GlassTerminal()
         self.term.set_word_char_exceptions("-_./?%&#:@~")
         self.term.set_scroll_on_output(False)
         self.term.set_scroll_on_keystroke(True)
@@ -65,7 +167,7 @@ class Terminal(Gtk.Application):
         self.term.connect("key-press-event", self.keys)
         self.term.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.term.connect("button-press-event", self.menu)
-        self.term.connect("window-title-changed", self.title_changed, caption)
+        self.term.connect("window-title-changed", self.title_changed)
         self.term.connect("child-exited", lambda *_: self.window.close())
         # GTK resolves accelerators across keyboard groups. The keyval in the
         # terminal's key event can be Cyrillic at the same physical position.
@@ -75,7 +177,9 @@ class Terminal(Gtk.Application):
             action.connect("activate", lambda _, _parameter, invoke=run: invoke())
             self.window.add_action(action)
             self.set_accels_for_action(f"win.{name}", [accel])
-        row = Gtk.Box()
+        # Keep the VTE and scrollbar allocations inside the rounded corners.
+        # The padding uses logical pixels and never depends on the window size.
+        row = Gtk.Box(margin_start=16, margin_end=16, margin_top=12, margin_bottom=16)
         row.pack_start(self.term, True, True, 0)
         row.pack_end(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL, adjustment=self.term.get_vadjustment()), False, False, 0)
         self.window.add(row)
@@ -86,10 +190,9 @@ class Terminal(Gtk.Application):
         self.term.spawn_async(Vte.PtyFlags.DEFAULT, self.directory, [self.shell, "-i"], None,
                               GLib.SpawnFlags.DEFAULT, None, None, -1, None, self.spawned, None)
 
-    def title_changed(self, term, caption):
+    def title_changed(self, term):
         name = (term.get_property("window-title") or self.tr("Terminal", "Термінал")).strip()[:256]
         self.window.set_title(name)
-        caption.set_title(name)
 
     def spawned(self, _term, pid, error, _data):
         if error or pid <= 0:
@@ -131,6 +234,12 @@ class Terminal(Gtk.Application):
             Gtk.StyleContext.remove_provider_for_screen(Gdk.Screen.get_default(), self.css)
         self.css = style(shell)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        daylight_glass = self.rgba_visual and shell.get("theme") == "daylight" and shell.get("effects") != 0
+        window_style = self.window.get_style_context()
+        if daylight_glass:
+            window_style.add_class("ml-terminal-glass")
+        else:
+            window_style.remove_class("ml-terminal-glass")
 
         name = terminal.get("font", "Monospace")
         size = terminal.get("size", 11)
@@ -150,7 +259,13 @@ class Terminal(Gtk.Application):
             value.parse(text)
             return value
 
-        self.term.set_colors(rgba(chosen["fg"]), rgba(chosen["bg"]), [rgba(color) for color in chosen["ansi"]])
+        background = rgba(chosen["bg"])
+        self.term.glass = daylight_glass and chosen is self.colours.get("theme", {}).get("daylight")
+        if self.term.glass:
+            # Only the default background reveals the frame. Explicit terminal
+            # schemes and ANSI cell backgrounds keep their configured colours.
+            background.alpha = 0
+        self.term.set_colors(rgba(chosen["fg"]), background, [rgba(color) for color in chosen["ansi"]])
         return GLib.SOURCE_CONTINUE
 
     def failure(self, message):

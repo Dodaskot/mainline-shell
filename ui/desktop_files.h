@@ -233,7 +233,8 @@ static int desktop_file_footer_height(const App *a){
 }
 
 static double desktop_file_width_scale(const App *a,int width,int height){
-    /* A short desktop window needs denser controls so it can show more rows. */
+    if(desktop_files_own_frame)return fmin((double)width/desktop_file_canvas_width(a),DESKTOP_FILES_CANVAS_SCALE);
+    /* Compatibility layout for external preview sessions using the old canvas. */
     double density=CLAMP(height/760.,.70,1.0);
     return fmin((double)width/desktop_file_canvas_width(a),density);
 }
@@ -247,7 +248,8 @@ static int desktop_file_body_bottom(const App *a){
     const int remainder=footer+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
     int width=desktop_file_output_width-18,height=desktop_file_output_height-DESKTOP_FILE_MARGIN;
     if(width<=0||height<=0)return maximum;
-    double scale=fmin(desktop_file_width_scale(a,width,height),(double)height/(minimum+remainder));
+    double scale=desktop_file_width_scale(a,width,height);
+    if(!desktop_files_own_frame)scale=fmin(scale,(double)height/(minimum+remainder));
     return CLAMP((int)floor(height/scale)-remainder,minimum,maximum);
 }
 
@@ -380,10 +382,11 @@ static void desktop_file_sidebar(App *a){
         g_free(path);
         const char *label=devices?"Storage":file_places[n].label;
         int id=devices?D_FILE_VOLUMES:D_FILE_PLACE+(int)n;
-        Rect row={24,top+12+(int)n*68,DESKTOP_FILE_PLACES_WIDTH-46,62};
+        Rect row=desktop_files_own_frame?(Rect){24,top+8+(int)n*70,DESKTOP_FILE_PLACES_WIDTH-46,70}:
+            (Rect){24,top+12+(int)n*68,DESKTOP_FILE_PLACES_WIDTH-46,62};
         if(selected||pressed(a,id))veil(a,row,16,ORANGE,42);
         icon(a,devices?ICON_DRIVE:file_places[n].icon,row.x+12,row.y+14,34,ORANGE);
-        ellipsis(a,row.x+62,row.y+19,row.w-74,0,TEXT,label);
+        ellipsis(a,row.x+62,row.y+19,row.w-74,desktop_files_own_frame?1:0,TEXT,label);
         register_labeled_button(a,row,id,ui_free(a)&&!a->fs_select,0,tr(label));
     }
     g_free(current);
@@ -597,7 +600,7 @@ static void desktop_file_breadcrumb(App *a){
     int root_width=at_root?564:178;
     surface(a,(Rect){28,204,664,64},20,PANEL,0);
     raw_text(true);
-    ellipsis(a,x+16,224,root_width-26,0,TEXT,root);
+    ellipsis(a,x+16,224,root_width-26,desktop_files_own_frame?1:0,TEXT,root);
     raw_text(false);
     if(!at_root)register_labeled_button(a,(Rect){x,204,root_width,64},D_FILE_HOME,files_browse(a),0,root);
     x+=root_width;
@@ -706,16 +709,28 @@ static void desktop_file_browser(App *a){
     bool history=desktop_files_window()&&!a->fs_select;
     bool can_back=!history||desktop_file_history_available(a,-1);
     int back=history?D_FILE_HISTORY_BACK:A_BACK;
-    surface(a,(Rect){28,108,76,76},25,PANEL,back);
+    int toolbar_y=desktop_files_own_frame?111:108;
+    int toolbar_height=desktop_files_own_frame?70:76;
+    Rect back_button={28,toolbar_y,76,toolbar_height};
+    surface(a,back_button,25,PANEL,back);
     icon(a,ICON_BACK,49,129,34,can_back?TEXT:MUTED);
-    register_labeled_button(a,(Rect){28,108,76,76},back,can_back,0,tr("Back"));
+    register_labeled_button(a,back_button,back,can_back,0,tr("Back"));
     if(!workspace)text(a,124,111,3,TEXT,"Files");
     else{
-        button(a,(Rect){120,108,190,76},"Terminal",D_FILE_TERMINAL,ui_free(a)&&!a->fs_select&&files_browse(a),false,0);
-        desktop_file_view_button(a,(Rect){324,108,76,76});
-        button(a,(Rect){412,108,180,76},"New folder",A_FS_MKDIR,!a->job.pid&&files_writable(a)&&!a->fs_select,true,0);
+        button(a,(Rect){120,toolbar_y,190,toolbar_height},"Terminal",D_FILE_TERMINAL,ui_free(a)&&!a->fs_select&&files_browse(a),false,0);
+        desktop_file_view_button(a,(Rect){324,toolbar_y,76,toolbar_height});
+        bool new_folder=!a->job.pid&&files_writable(a)&&!a->fs_select;
+        Rect key={412,toolbar_y,180,toolbar_height};
+        if(desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT&&new_folder){
+            int previous_tone=fx_tone;
+            fx_tone=1;
+            desktop_tile_surface(a,key,22,A_FS_MKDIR);
+            fx_tone=previous_tone;
+            centered(a,key,0,TEXT,"New folder");
+            register_labeled_button(a,key,A_FS_MKDIR,true,0,tr("New folder"));
+        }else button(a,key,"New folder",A_FS_MKDIR,new_folder,true,0);
     }
-    Rect more={608,108,84,76};
+    Rect more={608,toolbar_y,84,toolbar_height};
     surface(a,more,24,PANEL,D_FILE_OPTIONS);
     centered(a,more,1,TEXT,"…");
     register_labeled_button(a,more,D_FILE_OPTIONS,!a->job.pid,0,tr("Folder actions"));
@@ -730,11 +745,11 @@ static void desktop_file_browser(App *a){
     if(a->fs_query[0]){
         raw_text(true);ellipsis(a,99,307,search.w-84,0,TEXT,a->fs_query);raw_text(false);
     }else{
-        ellipsis(a,99,307,search.w-84,0,MUTED,"Search in folder");
+        ellipsis(a,99,307,search.w-84,desktop_files_own_frame?1:0,MUTED,"Search in folder");
     }
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid&&!a->fs_select,0,tr("Search in folder"));
     surface(a,sort,23,PANEL,D_FILE_SORT);
-    ellipsis(a,sort.x+16,sort.y+22,sort.w-52,0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
+    ellipsis(a,sort.x+16,sort.y+22,sort.w-52,desktop_files_own_frame?1:0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
     icon(a,ICON_CHEVRON,sort.x+sort.w-38,sort.y+23,23,MUTED);
     register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid&&!a->fs_select,0,tr("Sort by"));
     if(details_toggle)
@@ -778,12 +793,13 @@ static void desktop_file_browser(App *a){
             file_icon(a,entry,row.x+16,y+17);
             raw_text(true);ellipsis(a,row.x+16,y+71,row.w-32,0,TEXT,entry->name);raw_text(false);
         }else if(workspace){
-            row=(Rect){38,y+3,a->fs_select?644:596,stride-7};
+            row=desktop_files_own_frame?(Rect){38,y,a->fs_select?644:565,stride}:
+                (Rect){38,y+3,a->fs_select?644:596,stride-7};
             if(pressed(a,action)||n==selected||entry_selected(a,entry))veil(a,row,12,ORANGE,n==selected?62:34);
             file_icon(a,entry,45,y+15);
             char date[64];file_row_date(a,entry,date,sizeof(date));
             raw_text(true);
-            ellipsis(a,90,y+23,249,0,TEXT,entry->name);
+            ellipsis(a,90,y+(desktop_files_own_frame?21:23),249,desktop_files_own_frame?1:0,TEXT,entry->name);
             ellipsis(a,347,y+23,190,0,MUTED,date);
             ellipsis(a,548,y+23,84,0,MUTED,file_is_regular(entry)?detail:"");
             raw_text(false);
@@ -807,8 +823,10 @@ static void desktop_file_browser(App *a){
             if(entry_selected(a,entry))icon(a,ICON_CHECK,cx-18,cy-18,36,ORANGE);
             else vector_circle(a,cx,cy,14,3,LINE);
         }else{
-            Rect menu=columns>1?(Rect){row.x+row.w-49,y+12,40,44}:
-                workspace?(Rect){641,y+11,40,48}:(Rect){590,y+17,82,76};
+            Rect menu=columns>1?(desktop_files_own_frame?(Rect){row.x+row.w-79,y+8,70,70}:
+                (Rect){row.x+row.w-49,y+12,40,44}):
+                workspace?(desktop_files_own_frame?(Rect){620,y,70,70}:(Rect){641,y+11,40,48}):
+                (Rect){590,y+17,82,76};
             surface(a,menu,17,PANEL,D_FILE_CONTEXT+n);
             centered(a,menu,0,TEXT,"…");
             char label[320];

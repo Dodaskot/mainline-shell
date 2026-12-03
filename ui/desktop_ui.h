@@ -706,7 +706,8 @@ static void desktop_show(App*a,int view){
 #include "desktop_files.h"
 static void desktop_caption_icon(App *a, Rect button, int action, uint32_t c)
 {
-    int size = 34, x = button.x + (button.w - size) / 2, y = button.y + (button.h - size) / 2;
+    int size=desktop_settings_fixed(a)?22:34;
+    int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
     switch (action) {
     case D_CAPTION_MIN:
         ICON_PATH(24,10,24,28);
@@ -733,22 +734,43 @@ static void desktop_caption_icon(App *a, Rect button, int action, uint32_t c)
     }
 }
 
+static void desktop_settings_caption(App *a){
+    const char *labels[]={"Minimize",desktop_caption_maximized?"Restore size":"Maximize","Close window"};
+    int controls=desktop_settings_caption_controls();
+    icon(a,ICON_TUNE,DESKTOP_CONTENT_MARGIN_LP,(DESKTOP_CAPTION_LP-22)/2,22,ORANGE);
+    desktop_settings_label(a,(Rect){48,0,controls-56,DESKTOP_CAPTION_LP},
+                           DESKTOP_FONT_TITLE,1,TEXT,tr("Settings"));
+    for(int n=0;n<3;n++){
+        int id=D_CAPTION_MIN+n;
+        Rect key={controls+n*(DESKTOP_CONTROL_LP+4),(DESKTOP_CAPTION_LP-DESKTOP_CONTROL_LP)/2,
+                  DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+        uint32_t ink=TEXT;
+        if(id==D_CAPTION_CLOSE&&(pressed(a,id)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y)))){
+            gradient(a,key,12,pressed(a,id)?0x952237u:0xbc2a44u,0x79192bu);
+            ink=0xffffffu;
+        }else desktop_settings_tile(a,key,id,12,-1);
+        desktop_caption_icon(a,key,id,ink);
+        desktop_settings_control(a,key,id,true,labels[n],-1);
+    }
+}
+
 static void desktop_caption(App *a)
 {
+    if(desktop_settings_fixed(a)){desktop_settings_caption(a);return;}
     const char *title = !strcmp(desktop_window_page, "files") ? "Files" :
         !strcmp(desktop_window_page, "browser") ? "Browser" :
         !strcmp(desktop_window_page, "player") ? "Player" : "Settings";
     int title_icon = !strcmp(desktop_window_page, "files") ? A_FILES :
         !strcmp(desktop_window_page, "browser") ? ICON_BROWSER :
-        !strcmp(desktop_window_page, "player") ? ICON_PLAY : ICON_GEAR;
+        !strcmp(desktop_window_page, "player") ? ICON_PLAY : ICON_TUNE;
     const char *labels[] = {"Minimize", desktop_caption_maximized ? "Restore size" : "Maximize", "Close window"};
     const char *hint = NULL;
-    shell_glass(a, (Rect){8,4,CW-16,82}, 24);
+    shell_glass(a, (Rect){8,4,CW-16,desktop_files_own_frame?DESKTOP_FILES_CAPTION_CANVAS-4:82}, 24);
     icon(a, title_icon, 26, 25, 38, ORANGE);
     text(a, 78, 26, 1, TEXT, title);
     for (int n = 0; n < 3; n++) {
         int action = D_CAPTION_MIN + n;
-        Rect key = {CW - 230 + 72*n,13,64,62};
+        Rect key = desktop_files_own_frame ? (Rect){CW-230+72*n,10,70,70} : (Rect){CW-230+72*n,13,64,62};
         bool hover = a->mouse_shown && inside(key, a->mouse_x, a->mouse_y);
         bool down = pressed(a, action);
         bool close = action == D_CAPTION_CLOSE;

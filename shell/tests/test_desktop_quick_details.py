@@ -48,6 +48,14 @@ def probe(endpoint):
             x, y = widget.translate_coordinates(bar.top, 0, 0)
             rect = bar.output["rect"]
             return [x + rect["x"] + widget.get_allocated_width() // 2, y + rect["y"] + widget.get_allocated_height() // 2]
+        if command == "quick-controls":
+            if bar.popup_kind != "quick" or not bar.quick_body.get_mapped():
+                return None
+            scroll = bar.quick_scroller.get_vadjustment()
+            return {"radios": {key: {"detail": text.get_text(), "enabled": switch.get_active()}
+                               for key, (text, switch, _, _) in bar.quick_radios.items()},
+                    "sliders": {key: int(slider.get_value()) for key, (_, slider, _, _) in bar.quick_sliders.items()},
+                    "viewport": scroll.get_page_size(), "content": scroll.get_upper()}
         details = bar.details
         if command == "item":
             details.items[value].clicked()
@@ -93,7 +101,7 @@ def probe(endpoint):
     Gtk.main()
 
 
-def run(artifacts, compositor_dir=COMP):
+def run(artifacts, compositor_dir=COMP, theme="graphite"):
     from controls import Controls
     from test_radios import ADDRESS, ADAPTER, BLUEZ, HCI
 
@@ -107,7 +115,7 @@ def run(artifacts, compositor_dir=COMP):
                 "PULSE_SERVER", "MAINLINE_SHELL_SESSION_PROFILE"):
         os.environ.pop(key, None)
     (config / "mainline-shell").mkdir(parents=True, mode=0o700)
-    (config / "mainline-shell/settings.json").write_text('{"language":0,"theme":"graphite","animation":"off"}')
+    (config / "mainline-shell/settings.json").write_text(json.dumps({"language": 0, "theme": theme, "animation": "off"}))
     pipeconf = config / "pipewire/pipewire.conf.d"
     pipeconf.mkdir(parents=True)
     outputs = [
@@ -261,11 +269,15 @@ def run(artifacts, compositor_dir=COMP):
         objects = Controls().call(BLUEZ, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")[0]
         assert not objects[HCI][ADAPTER]["Discovering"]
         click(left, "panel")
-        wait_for(lambda: ask("state")[left]["kind"] == "quick", "original quick settings remain available", compositor)
+        quick = wait_for(lambda: ask("quick-controls", left), "original quick settings remain available", compositor)
+        assert quick["radios"]["wifi"] == {"detail": "Private", "enabled": True}
+        assert quick["sliders"]["volume"] == Controls().sound()["percent"]
+        assert quick["viewport"] >= quick["content"] >= 220, quick
+        record("quick", left, ask("state")[left])
 
     receipt = {"source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                "tracked_diff": subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip(),
-               "outputs": 2, "wayland_pointer_status_clicks": ["wifi", "bluetooth", "volume", "quick"],
+               "theme": theme, "outputs": 2, "wayland_pointer_status_clicks": ["wifi", "bluetooth", "volume", "quick"],
                "private_dbus": ["Wi-Fi WPA join", "Bluetooth discovery/pair/connect and cleanup"],
                "private_pipewire": ["two audio sinks", "select default", "app volume 37%",
                                     "master and the second app unchanged", "reject a stale audio stream"],
@@ -282,5 +294,6 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--artifacts", type=Path, required=True)
         parser.add_argument("--compositor-dir", type=Path, default=COMP)
+        parser.add_argument("--theme", choices=("daylight", "graphite"), default="graphite")
         args = parser.parse_args()
-        run(args.artifacts, args.compositor_dir.resolve())
+        run(args.artifacts, args.compositor_dir.resolve(), args.theme)

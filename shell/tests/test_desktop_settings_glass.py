@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Exercise the fixed-size Settings grid and its settings actions in Wayland."""
+import argparse
+from contextlib import ExitStack, closing
+import json
+import os
+from pathlib import Path
+import re
+import select
+import subprocess
+
+from PIL import Image, ImageStat
+
+from private_bus import start_private_test
+from test_motion_wayland import process
+from test_native_bindings import build_input
+from test_sway_session import VirtualPointer, wait_for
+
+
+GROUPS = ("Connections", "Appearance", "Screen", "Input and navigation", "Sound", "System and session")
+MODES = {
+    "qhd": ("2560x1440", "normal", "1", (2560, 1440)),
+    "portrait": ("1920x1080", "90", "1.25", (864, 1536)),
+}
+
+
+def exercise(stage, output, mode, gpu):
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    lib = stage / "lib/mainline-shell"
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
+    config.mkdir(parents=True, mode=0o700)
+    (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": 0, "animation": 5,
+                                                      "effects": 2, "glass_gpu": gpu}))
+    env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
+               MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", WLR_HEADLESS_OUTPUTS="1",
+               LC_ALL="C.UTF-8", LANGUAGE="en", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+    env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
+    env.pop("WAYLAND_DEBUG", None)
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                    "--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"],
+                   stdout=subprocess.DEVNULL, check=True, timeout=4)
+    Atspi.init()
+    registry = Atspi.get_desktop(0)
+    physical, transform, scale, size = MODES[mode]
+
+    with ExitStack() as stack:
+        compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
+                                                  env, output / "compositor.log"))
+        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*")
+                                                        if path.is_socket()), None), "private Wayland", compositor)
+
+        def run(*command):
+            return subprocess.check_output(command, env=env, timeout=6)
+
+        def control(*args):
+            return run(lib / "mainline-desktop-control", *args)
+
+        def window():
+            return next((entry for entry in json.loads(control("state"))["windows"]
+                         if entry["app"] == "org.dodaskot.MainlineShell.Settings" and entry["rect"]["width"]), None)
+
+        run("wlr-randr", "--output", "HEADLESS-1", "--custom-mode", physical + "@60Hz", "--transform", transform,
+            "--scale", scale, "--pos", "0,0")
+        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+        keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
+                                                        stdout=subprocess.PIPE, text=True, bufsize=1))
+        stack.callback(keyboard.terminate)
+        assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
+        client = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "settings"],
+                                             dict(env, WAYLAND_DEBUG="client"), output / "settings.log"))
+
+        def children(node):
+            node.clear_cache()
+            return [item for index in range(node.get_child_count()) if (item := node.get_child_at_index(index))]
+
+        def nodes():
+            while GLib.MainContext.default().iteration(False):
+                pass
+            try:
+                for app in children(registry):
+                    if app.get_process_id() == client.pid:
+                        return {node.get_name(): node for frame in children(app) for node in children(frame)}
+            except GLib.Error:
+                pass
+            return {}
+
+        def visible(name):
+            node = nodes().get(name)
+            if not node:
+                return None
+            box = node.get_extents(Atspi.CoordType.WINDOW)
+            return (box.x, box.y, box.width, box.height) if box.width > 0 and box.height > 0 else None
+
+        def geometry(names):
+            return {name: wait_for(lambda: visible(name), name, client) for name in names}
+
+        def click(name):
+            x, y, w, h = geometry((name,))[name]
+            bounds = window()["rect"]
+            pointer.send(f"move {bounds['x'] + x + w // 2} {bounds['y'] + y + h // 2} {size[0]} {size[1]}")
+            pointer.send("press")
+            pointer.send("release")
+
+        def key(code, mods=0):
+            for command in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
+                keyboard.stdin.write(command + "\n")
+                keyboard.stdin.flush()
+                assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ok"
+
+        def focused(name):
+            node = nodes().get(name)
+            return node and node.get_state_set().contains(Atspi.StateType.FOCUSED)
+
+        def capture(name):
+            path = output / (name + ".png")
+            run("grim", "-s", "1", "-l", "1", "-o", "HEADLESS-1", path)
+            return path
+
+        def gpu_presented():
+            started, marker, painted = (output / "settings.log").read_text().partition("glass on the GPU:")
+            surface = re.search(r"\.get_xdg_surface\([^,]+, (wl_surface#\d+)\)", started)
+            # Warm-up can still present two CPU frames after the helper hello.
+            return bool(surface and marker and painted.count(surface[1] + ".commit()") >= 3 and
+                        "CPU material fallback" not in painted)
+
+        def spectrum(image, boxes):
+            bound = window()["rect"]
+            with Image.open(image) as capture_image:
+                samples = {}
+                for name, (x, y, width, height) in boxes.items():
+                    left = bound["x"] + x + width - 58
+                    top = bound["y"] + y + height // 2 - 8
+                    body = capture_image.crop((left, top, left + 14, top + 16)).convert("RGB")
+                    samples[name] = tuple(round(channel) for channel in ImageStat.Stat(body).mean)
+                return samples
+
+        original = wait_for(window, "Settings toplevel", client)
+        wide = geometry(GROUPS)
+        assert {box[2:] for box in wide.values()} == {(288, 60)}, wide
+        assert [wide[group][0] for group in GROUPS] == [wide[GROUPS[0]][0], wide[GROUPS[1]][0]] * 3, wide
+        assert len({wide[group][1] for group in GROUPS}) == 3, wide
+        if gpu:
+            wait_for(gpu_presented, "presented GPU glass", client)
+        palette = spectrum(capture("floating"), wide)
+        assert len(set(palette.values())) == 6, palette
+        assert palette["Screen"][0] > palette["Connections"][0] + 8, palette
+        assert palette["Sound"][1] > palette["Sound"][0] + 8, palette
+        assert palette["System and session"][0] > palette["System and session"][1] + 8, palette
+        assert geometry(("Search settings",))["Search settings"][3] == 40
+
+        click("Maximize")
+        wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
+        expanded = geometry(GROUPS)
+        assert {box[2:] for box in expanded.values()} == {(288, 60)}, expanded
+        assert geometry(("Search settings",))["Search settings"][3] == 40
+        capture("maximized")
+        control("window", str(original["id"]), "maximize")
+        wait_for(lambda: window()["rect"] == original["rect"], "restored Settings", client)
+
+        # Resize this same window via the compositor's snap command. The
+        # portrait output's half-width fits one column at the same size.
+        if mode == "portrait":
+            control("window", str(original["id"]), "snap-left")
+            wait_for(lambda: window()["snap"] == "left", "snapped Settings", client)
+            compact = geometry(GROUPS)
+            assert {box[2:] for box in compact.values()} == {(288, 60)}, compact
+            assert len({box[0] for box in compact.values()}) == 1, compact
+            assert [compact[name][1] for name in GROUPS] == sorted(box[1] for box in compact.values()), compact
+            capture("snapped")
+            control("window", str(original["id"]), "unsnap")
+            wait_for(lambda: window()["rect"] == original["rect"], "unsnapped Settings", client)
+        else:
+            compact = None
+
+        key(33, 4)  # Ctrl+F
+        wait_for(lambda: focused("Search settings"), "keyboard-focused Settings search", client)
+        for code in (31, 24, 22, 49, 32, 57, 31, 18, 20):  # sound set
+            key(code)
+        wait_for(lambda: visible("Sound settings") and not visible("System information"), "real filtered sound result", client)
+        capture("search-result")
+        key(1)
+        wait_for(lambda: visible("Connections") and not visible("Sound settings"), "cleared search", client)
+        click("Screen")
+        geometry(("Display settings", "Back"))
+        click("Back")
+        geometry(GROUPS)
+
+        compact_focus = None
+        if mode == "portrait":
+            click("Close window")
+            wait_for(lambda: window() is None, "closed Settings", compositor)
+            client = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "settings"],
+                dict(env, MAINLINE_SHELL_SIZE="360x400"), output / "compact-settings.log"))
+            compact_window = wait_for(window, "compact Settings", client)
+            assert compact_window["rect"]["width"] == 360 and compact_window["rect"]["height"] == 400
+            geometry(("Search settings", "Connections"))
+            assert not visible("System and session")
+            for name in ("Search settings", *GROUPS):
+                key(15)
+                wait_for(lambda: focused(name), f"Tab focus on {name}", client)
+            compact_focus = geometry(("System and session",))["System and session"]
+            assert compact_focus[2:] == (288, 60), compact_focus
+            capture("compact-keyboard-scroll")
+
+        result = {"mode": mode, "window": original["rect"], "wide": wide, "maximized": expanded,
+                  "snapped": compact, "compact_tab_focus": compact_focus, "palette_rgb": palette,
+                  "search_route": True, "category_back": True}
+        (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+        print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    start_private_test()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--mode", choices=MODES, default="qhd")
+    parser.add_argument("--gpu", action="store_true")
+    args = parser.parse_args()
+    args.artifacts.mkdir(parents=True, exist_ok=True)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu)

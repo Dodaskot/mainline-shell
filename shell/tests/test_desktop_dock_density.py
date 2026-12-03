@@ -178,7 +178,7 @@ def exercise(stage, out):
                 run("grim", "-o", display, out / f"{label}-{display}.png")
 
         for display in (PRIMARY, PORTRAIT):
-            expect_width(display, 56)
+            expect_width(display, 64)
         main_window = maximize(PRIMARY)
         capture("01-regular", (PRIMARY, PORTRAIT))
         edit(PRIMARY)
@@ -187,24 +187,25 @@ def exercise(stage, out):
             expect_width(PRIMARY, 48)
         finally:
             capture("02-compact-preview", (PRIMARY, PORTRAIT))
-        expect_width(PORTRAIT, 56)
+        expect_width(PORTRAIT, 64)
         assert report["02-compact-preview"][PRIMARY]["fully_visible"] > report["01-regular"][PRIMARY]["fully_visible"]
         assert window(main_window["id"])["rect"] == main_window["rect"]
         assert not json.loads(profile.read_text()).get("panels")
         editor_close()
-        expect_width(PRIMARY, 56)
+        expect_width(PRIMARY, 64)
 
         edit(PRIMARY)
         choose("Density", "Large")
         expect_width(PRIMARY, 72)
         click("Apply")
         wait_for(lambda: bool(json.loads(profile.read_text()).get("panels")), "local density saved", chrome)
-        expect_width(PORTRAIT, 56)
+        expect_width(PORTRAIT, 64)
         capture("03-large-applied", (PRIMARY, PORTRAIT))
-        assert report["03-large-applied"][PRIMARY]["fully_visible"] < report["01-regular"][PRIMARY]["fully_visible"]
+        # Rounding to whole visible buttons can yield the same count at two densities.
+        assert report["03-large-applied"][PRIMARY]["fully_visible"] <= report["01-regular"][PRIMARY]["fully_visible"]
         assert window(main_window["id"])["rect"] == main_window["rect"]
         click("Undo")
-        expect_width(PRIMARY, 56)
+        expect_width(PRIMARY, 64)
         choose("Density", "Compact")
         click("Apply")
         expect_width(PRIMARY, 48)
@@ -222,33 +223,35 @@ def exercise(stage, out):
         key(32, 64)  # Super+D reveals the gesture dock.
         large = expect_width(PORTRAIT, 72)
         small = expect_width(PRIMARY, 48)
-        assert small["item_heights"] == large["item_heights"] == [46]
+        assert small["item_heights"] == large["item_heights"] == [56]
         assert max(large["item_widths"]) < large["viewport"][2], large
         capture("04-independent-fixed-and-gesture", (PRIMARY, PORTRAIT))
         assert window(maximized["id"])["rect"] == maximized["rect"]
 
-        def focused_app():
+        def focused_dock_item():
             for node in nodes(root):
                 try:
-                    if node.get_name().startswith(APP[PORTRAIT] + ".") and node.get_state_set().contains(Atspi.StateType.FOCUSED):
+                    name = node.get_name()
+                    if ((name.startswith(APP[PORTRAIT] + ".") or name in ("Home", "Apps"))
+                            and node.get_state_set().contains(Atspi.StateType.FOCUSED)):
                         return node
                 except GLib.Error:
                     continue
             return None
 
         for _ in range(10):
-            if focused_app():
+            if focused_dock_item():
                 break
             key(15)
         visited = set()
-        for _ in range(ITEMS):
-            active = wait_for(focused_app, "keyboard focus reaches a portrait dock app", chrome)
+        for _ in range(ITEMS + 2):
+            active = wait_for(focused_dock_item, "keyboard focus reaches a portrait dock item", chrome)
             previous = active.get_name()
             visited.add(previous)
             key(106)
-            wait_for(lambda: (node := focused_app()) and node.get_name() != previous, "Right changes dock focus", chrome)
-        assert len(visited) == ITEMS, visited
-        active = wait_for(focused_app, "keyboard focus remains in portrait dock overflow", chrome)
+            wait_for(lambda: (node := focused_dock_item()) and node.get_name() != previous, "Right changes dock focus", chrome)
+        assert visited == {"Home", "Apps", *(f"{APP[PORTRAIT]}.{index}" for index in range(ITEMS))}, visited
+        active = wait_for(focused_dock_item, "keyboard focus remains in portrait dock overflow", chrome)
         active_bounds = dimensions(active)
         viewport = dock(PORTRAIT)["viewport"]
         assert viewport[0] <= active_bounds[0] and active_bounds[0] + active_bounds[2] <= viewport[0] + viewport[2]

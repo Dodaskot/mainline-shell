@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Shared GTK surfaces, icons and palette for the desk and its own windows."""
 
+from math import tau
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -21,6 +23,35 @@ PALETTES = {
 PATHS = {
     "stack": (((3, 8), (12, 3), (21, 8), (12, 13), (3, 8)),
               ((3, 12), (12, 17), (21, 12)), ((3, 16), (12, 21), (21, 16))),
+    "home-grid": (((3, 3), (9, 3), (9, 9), (3, 9), (3, 3)), ((15, 3), (21, 3), (21, 9), (15, 9), (15, 3)),
+                  ((3, 15), (9, 15), (9, 21), (3, 21), (3, 15)), ((15, 15), (21, 15), (21, 21), (15, 21), (15, 15))),
+    "folder": (((3, 19), (3, 5), (10, 5), (12, 8), (21, 8), (21, 19), (3, 19)),),
+    "terminal": (((3, 5), (21, 5), (21, 19), (3, 19), (3, 5)),
+                 ((6, 9), (9, 12), (6, 15)), ((12, 15), (17, 15))),
+    "compass": (((15.5, 8.5), (13.5, 13.5), (8.5, 15.5), (10.5, 10.5), (15.5, 8.5)),),
+    "play": (((7, 3), (21, 12), (7, 21), (7, 3)),),
+    "pause": (((9, 5), (9, 19)), ((15, 5), (15, 19))),
+    "previous": (((6, 5), (6, 19)), ((8, 12), (18, 5), (18, 19), (8, 12))),
+    "next": (((18, 5), (18, 19)), ((16, 12), (6, 5), (6, 19), (16, 12))),
+    "search": (((15.5, 15.5), (21, 21)),),
+    "monitor": (((3, 4), (21, 4), (21, 16), (3, 16), (3, 4)),
+                ((12, 16), (12, 21)), ((7, 21), (17, 21))),
+    "brightness": (((12, 1.5), (12, 4)), ((12, 20), (12, 22.5)), ((1.5, 12), (4, 12)), ((20, 12), (22.5, 12)),
+                   ((4.5, 4.5), (6.2, 6.2)), ((17.8, 17.8), (19.5, 19.5)),
+                   ((4.5, 19.5), (6.2, 17.8)), ((17.8, 6.2), (19.5, 4.5))),
+    "speaker": (((3, 9), (7, 9), (12, 5), (12, 19), (7, 15), (3, 15), (3, 9)),
+                ((15.5, 8), (17, 10), (17.4, 12), (17, 14), (15.5, 16)),
+                ((18.5, 5.5), (20.2, 8), (21, 12), (20.2, 16), (18.5, 18.5))),
+    "wifi": (((3, 8), (7, 5.5), (12, 4.5), (17, 5.5), (21, 8)),
+             ((6, 12), (9, 10), (12, 9.5), (15, 10), (18, 12)),
+             ((9, 16), (10.5, 15), (12, 14.5), (13.5, 15), (15, 16))),
+    "bluetooth": (((5, 6), (19, 17), (12, 22), (12, 2), (19, 7), (5, 18)),),
+    "moon": (((12, 3), (9, 4), (6.4, 6.1), (4.8, 9), (4.5, 12), (5.4, 15.3), (8, 18.3),
+              (11.4, 19.5), (15, 19.4), (18, 17.8), (20.4, 14.8), (17, 15.5), (14, 14.7), (11.6, 12.6),
+              (10.3, 9.6), (10.3, 6.5), (12, 3)),),
+    "notifications": (((5, 17.5), (7.5, 14.5), (7.5, 8), (8.2, 5.6), (10, 4), (12, 3.5),
+                       (14, 4), (15.8, 5.6), (16.5, 8), (16.5, 14.5), (19, 17.5), (5, 17.5)),
+                      ((10, 20), (11, 21), (13, 21), (14, 20))),
     "restore": (((5, 8), (16, 8), (16, 19), (5, 19), (5, 8)),
                 ((9, 8), (9, 4), (20, 4), (20, 15), (16, 15))),
     "maximize": (((5, 5), (19, 5), (19, 19), (5, 19), (5, 5)),),
@@ -41,8 +72,13 @@ PATHS = {
                        ((9, 12), (15, 12)), ((11, 10), (9, 12), (11, 14)), ((13, 10), (15, 12), (13, 14))),
     "workspaces": (((8, 6), (4, 9), (4, 20), (20, 20), (20, 9), (16, 6)),
                   ((8, 6), (8, 4), (16, 4), (16, 6), (8, 6))),
-    "sliders": (((3, 6), (21, 6)), ((3, 12), (21, 12)), ((3, 18), (21, 18)),
-                ((8, 4), (8, 8)), ((16, 10), (16, 14)), ((10, 16), (10, 20))),
+    "sliders": (((3, 8), (7, 8)), ((11, 8), (21, 8)), ((3, 16), (13, 16)), ((17, 16), (21, 16))),
+}
+CIRCLES = {"compass": ((12, 12, 8.5),), "search": ((10.5, 10.5, 6.5),), "brightness": ((12, 12, 4),),
+           "wifi": ((12, 20, .5),), "sliders": ((9, 8, 2), (15, 16, 2))}
+DAYLIGHT_TILE_TINTS = {
+    "sky": "#cde7ff", "apricot": "#ffe4b3", "mint": "#bdf3da",
+    "lavender": "#eedbff", "aqua": "#baf0f6", "rose": "#ffd6d9",
 }
 
 
@@ -78,6 +114,56 @@ def style(settings):
     button_light = "none" if flat else "linear-gradient(166deg, alpha(white, .22), alpha(white, 0) 76%)"
     button_rim = "none" if flat else f"inset 0 1px alpha(white, .35), inset 0 -1px alpha({accent}, .22)"
     selection = f"mix({shade}, {accent}, .36)"
+    daylight_chrome = ""
+    if not flat and settings.get("theme") == "daylight":
+        daylight_chrome = f"""
+        .ml-chrome-glass {{
+          border-color: alpha(white, .91);
+          background-color: alpha(#dce8f8, .66);
+          background-image: linear-gradient(131deg, alpha(#e1caed, .21), transparent 49%, alpha(#aee8ed, .25)),
+                            linear-gradient(173deg, alpha(white, .22), transparent 23%);
+          box-shadow: inset 0 1px 2px alpha(white, .97), inset 0 3px 4px alpha(white, .45),
+                      inset 2px 0 5px alpha(#8e76d0, .35), inset -2px 0 4px alpha(#b8f2e7, .64),
+                      inset 0 -2px 3px alpha(#fff6c1, .84), inset 0 -5px 7px alpha(#7c6dbc, .19);
+        }}
+        .ml-top.ml-chrome-glass {{
+          background-color: alpha(#d4e4f8, .57); border-radius: 22px; padding: 1px 14px;
+        }}
+        .ml-workspaces {{ border-radius: 16px; background-color: alpha(#e0e9fa, .38); }}
+        .ml-top .ml-workspaces .ml-button:hover {{ background-color: alpha(#faf8ff, .52); }}
+        .ml-top .ml-workspaces .ml-button.ml-active {{
+          background-color: alpha(#b6baff, .72); border-color: alpha({accent}, .29);
+          box-shadow: inset 0 1px alpha(white, .76);
+        }}
+        .ml-dock-search.ml-button {{
+          border-radius: 22px; background-color: alpha(#eaf0fc, .64);
+          background-image: linear-gradient(175deg, alpha(white, .55), transparent 55%);
+          border-color: alpha(white, .68); box-shadow: inset 0 1px alpha(white, .85), 0 2px 4px alpha(#273962, .19);
+        }}
+        .ml-dock-search.ml-button:hover {{ background-color: alpha(#e4dfff, .91); border-color: alpha({accent}, .51); }}
+        .ml-chrome-tile {{
+          background-image: linear-gradient(166deg, alpha(white, .48), transparent 39%, alpha(white, .18)),
+                            linear-gradient(132deg, alpha(#eeebfd, .38), transparent 49%, alpha(#e0f6f7, .20));
+          border: 1px solid alpha(white, .79); border-radius: 13px;
+          box-shadow: inset 0 1px 2px alpha(white, .94), inset 0 3px 3px alpha(white, .40),
+                      inset 2px 0 3px alpha(#8d79ce, .28), inset -1px 0 3px alpha(#a9e3dd, .44),
+                      inset 0 -2px 3px alpha(#fff4c1, .72), inset 0 -4px 6px alpha(#7867af, .19),
+                      0 2px 4px alpha(#303863, .20);
+        }}
+        .ml-chrome-tile.ml-button:hover {{ border-color: alpha({accent}, .58); }}
+        .ml-chrome-tile.ml-button:active, .ml-chrome-tile.ml-button.ml-active {{
+          border-color: alpha({accent}, .89);
+          box-shadow: inset 0 1px 4px alpha({accent}, .30), inset 0 -1px 2px alpha(white, .82);
+        }}
+        .ml-quick switch {{ background-image: none; background-color: alpha({accent}, .22); border-radius: 14px; }}
+        .ml-quick switch:checked {{ background-color: {accent}; }}
+        .ml-quick scale trough {{ border-radius: 6px; min-height: 6px; background-color: alpha({accent}, .25); }}
+        .ml-quick scale trough highlight {{ border-radius: 6px; }}
+        .ml-quick scale slider {{ background: #f9f8ff; border: 1px solid alpha(white, .84); border-radius: 50%; }}
+        """
+        daylight_chrome += "\n".join(
+            f".ml-chrome-tile.ml-{name} {{ background-color: alpha({color}, .82); }}"
+            for name, color in DAYLIGHT_TILE_TINTS.items())
     provider = Gtk.CssProvider()
     provider.load_from_data(f"""
         window.mainline-layer {{ background: transparent; }}
@@ -172,6 +258,17 @@ def style(settings):
         .ml-glass trough highlight, .ml-glass switch:checked {{ background-color: {accent}; }}
         .ml-scroll, .ml-scroll viewport {{ background-color: transparent; }}
         window.ml-window, .ml-window decoration {{ background: {background}; color: {text}; }}
+        .ml-dock {{ border-radius: 26px; padding: 8px; }}
+        .ml-quick {{ border-radius: 26px; padding: 12px; }}
+        .ml-chrome-glyph, .ml-chrome-tile .ml-vector-icon, .ml-dock-search .ml-vector-icon {{ color: {accent}; }}
+        .ml-dock-item.ml-button {{ padding: 2px; }}
+        .ml-dock-item label, .ml-dock-search label {{ font-size: 13px; }}
+        .ml-quick .ml-heading {{ font-size: 17px; }}
+        .ml-quick .ml-muted {{ font-size: 13px; }}
+        .ml-quick .ml-chrome-tile {{ min-height: 40px; padding: 0 9px; }}
+        .ml-quick .ml-radio-tile, .ml-quick .ml-media-tile {{ min-height: 56px; }}
+        .ml-quick button.ml-quick-header {{ min-width: 32px; min-height: 36px; padding: 1px 3px; }}
+        {daylight_chrome}
         """.encode())
     return provider
 
@@ -188,11 +285,11 @@ def label(text="", **properties):
 
 
 def icon(name, size=20):
-    if name not in PATHS:
+    if name not in PATHS and name not in CIRCLES:
         image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
         image.set_pixel_size(size)
         return image
-    drawing = Gtk.DrawingArea()
+    drawing = mark(Gtk.DrawingArea(), "ml-vector-icon")
     drawing.set_size_request(size, size)
 
     def draw(widget, cr):
@@ -203,10 +300,13 @@ def icon(name, size=20):
         cr.set_line_width(1.7)
         cr.set_line_cap(1)
         cr.set_line_join(1)
-        for (start, *points) in PATHS[name]:
+        for (start, *points) in PATHS.get(name, ()):
             cr.move_to(*start)
             for point in points:
                 cr.line_to(*point)
+            cr.stroke()
+        for x, y, radius in CIRCLES.get(name, ()):
+            cr.arc(x, y, radius, 0, tau)
             cr.stroke()
         return False
 

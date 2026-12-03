@@ -232,7 +232,12 @@ def exercise(stage, output, theme, mode, gpu, rapid_caption):
     (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     assert buffers and all(fmt == "0" for _, _, fmt in buffers), report["surface_buffers"]
     assert not gpu or report["gpu_active"], files_log
-    assert report["file_row"]["max_rgb_delta"] <= 1, report["file_row"]
+    if theme == "daylight":
+        # A visible, bounded share of the lower scene should reach the floating Daylight body.
+        assert 12 <= report["file_row"]["mean_rgb_delta"] <= 34, report["file_row"]
+        assert report["file_row"]["max_rgb_delta"] <= 34, report["file_row"]
+    else:
+        assert report["file_row"]["max_rgb_delta"] <= 1, report["file_row"]
     for state in ("windowed", "restored"):
         assert all(max(errors) <= 1 for errors in results[state]["wallpaper_error"]), (state, results[state])
         assert min(results[state]["antialias_pixels"]) >= 3, (state, results[state])
