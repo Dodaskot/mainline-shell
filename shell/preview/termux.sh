@@ -199,10 +199,17 @@ guest-start|guest-start-direct)
     trap 'rm -f -- "$record"; rm -rf --one-file-system -- "$XDG_RUNTIME_DIR"' EXIT
     # The X server reports 1280x1024 until the Android activity attaches.
     n=0
-    while [ "$n" -lt 24 ] && xdpyinfo | grep -q 'dimensions: *1280x1024 pixels'; do
+    while :; do
+        # An early-exiting pipe reader can leave xdpyinfo blocked under PRoot.
+        if ! timeout -k 1 2 xdpyinfo > "$XDG_RUNTIME_DIR/display-info"; then
+            echo "Could not query Termux:X11 display $DISPLAY." >&2
+            exit 1
+        fi
+        dimensions=$(awk '$1 == "dimensions:" && $2 ~ /^[1-9][0-9]*x[1-9][0-9]*$/ {print $2; exit}' "$XDG_RUNTIME_DIR/display-info")
+        [ -n "$dimensions" ] || { echo "No dimensions reported for display $DISPLAY." >&2; exit 1; }
+        if [ "$dimensions" != 1280x1024 ] || [ "$n" -eq 24 ]; then break; fi
         sleep .25; n=$((n+1))
     done
-    dimensions=$(xdpyinfo | awk '/dimensions:/ {print $2; exit}')
     width=${dimensions%x*}; height=${dimensions#*x}
     scale=$(awk -v w="$width" -v h="$height" 'BEGIN {s=int((w<h?w:h)/480); print (s>1?s:1)}')
     if [ "$1" = guest-start-direct ]; then

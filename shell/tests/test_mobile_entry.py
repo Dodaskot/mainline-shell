@@ -64,6 +64,60 @@ result = [sys.argv[1:], {name: os.environ.get(name) for name in keys}]
         return subprocess.run([ENTRY, *args], env=dict(self.env, **env),
                               check=False, capture_output=True, timeout=5)
 
+    def run_termux_guest(self, xdpyinfo):
+        self.command(self.bin / "xdpyinfo", xdpyinfo)
+        self.command(self.bin / "id", "#!/bin/sh\n[ \"$1\" = -u ] && echo 10516\n")
+        self.command(self.bin / "weston", """#!/usr/bin/env python3
+import os, signal, socket
+server = socket.socket(socket.AF_UNIX)
+server.bind(os.path.join(os.environ["XDG_RUNTIME_DIR"], "mainline-android-parent"))
+signal.pause()
+""")
+        self.command(self.bin / "mainline-shell-mobile",
+                     '#!/bin/sh\nprintf "%s %s\\n" "$MAINLINE_SHELL_MOBILE_PARENT_SIZE" "$MAINLINE_SHELL_MOBILE_SCALE"\n')
+        preview = ENTRY.parents[1] / "preview/termux.sh"
+        return subprocess.run(["sh", preview, "guest-start-direct", self.root],
+                              env=dict(self.env, DISPLAY=":4"), capture_output=True, text=True, timeout=7)
+
+    def test_termux_guest_consumes_full_display_report_while_waiting_for_portrait(self):
+        result = self.run_termux_guest("""#!/usr/bin/env python3
+import os, signal, stat
+from pathlib import Path
+state = Path(os.environ["TEST_STATE"])
+first_probe = state / "query-started"
+dimensions = "1272x2772" if first_probe.exists() else "1280x1024"
+first_probe.touch()
+if stat.S_ISFIFO(os.fstat(1).st_mode):
+    # PRoot can retain a read handle after grep or awk exits.
+    retained_reader = os.open("/proc/self/fd/1", os.O_RDONLY | os.O_NONBLOCK)
+    signal.alarm(2)
+os.write(1, f"  dimensions:    {dimensions} pixels\\n".encode() + b"display details\\n" * 100000)
+with (state / "probes").open("a") as log:
+    print(dimensions, file=log)
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1272x2772 2")
+        self.assertEqual((self.root / "probes").read_text().splitlines(), ["1280x1024", "1272x2772"])
+
+    def test_termux_guest_keeps_the_default_size_if_android_has_not_attached(self):
+        self.command(self.bin / "sleep", '#!/bin/sh\n[ "$1" = .25 ] || exec /bin/sleep "$@"\n')
+        result = self.run_termux_guest("""#!/bin/sh
+echo query >> "$TEST_STATE/probes"
+echo 'dimensions: 1280x1024 pixels'
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1280x1024 2")
+        self.assertEqual(len((self.root / "probes").read_text().splitlines()), 25)
+
+    def test_termux_guest_rejects_stalled_or_invalid_display_before_weston(self):
+        for xdpyinfo, error in (("exec sleep 30", "Could not query Termux:X11"),
+                                ("echo 'dimensions: unknown pixels'", "No dimensions reported")):
+            with self.subTest(xdpyinfo=xdpyinfo):
+                result = self.run_termux_guest("#!/bin/sh\n" + xdpyinfo + "\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse((self.root / ".cache/mainline-android-preview/runtime-direct").exists())
+
     def compositor(self):
         args, env = json.loads((self.root / "compositor").read_text())
         self.assertEqual(args[-2:], ["--", str(self.lib / "mobile-session-start")])
