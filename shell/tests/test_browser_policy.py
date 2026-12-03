@@ -20,6 +20,12 @@ def check_probe():
         (False, 1, b'bwrap: setting up uid map: Permission denied', True),
         (False, 1, b'bwrap: Creating new namespace failed: Operation not permitted', True),
         (False, 1, b'bwrap: No permissions to create new namespace', True),
+        (False, 1, b'bwrap: No permissions to create a new namespace, likely because the kernel does not allow '
+                   b'non-privileged user namespaces.', True),
+        (False, 1, b"bwrap: Can't mount proc on /newroot/proc: Operation not permitted", True),
+        (False, 1, b"bwrap: Can't open source /usr: Permission denied", False),
+        (False, 1, b'bwrap: Creating new namespace failed: No space left on device', False),
+        (False, -6, b'Failed to fully launch dbus-proxy: Child process exited with code 1', False),
         (False, 1, b'bwrap: execvp /usr/bin/true: Permission denied', False),
         (False, 0, b'', False),
         (False, 1, b'bwrap: execvp /usr/bin/true: No such file or directory', False),
@@ -33,8 +39,11 @@ def check_probe():
             if not flatpak:
                 argv = run.call_args.args[0]
                 assert argv[0] == '/usr/bin/bwrap' and argv[-2:] == ['--', '/usr/bin/true']
+                assert {'--unshare-uts', '--unshare-pid', '--unshare-ipc', '--proc', '--dev'} <= set(argv)
+                assert '--unshare-user' not in argv and '--unshare-all' not in argv
             else:
                 run.assert_not_called()
+    return len(scenarios)
 
 
 def check_dispatch(root, binary):
@@ -87,8 +96,8 @@ def check_dispatch(root, binary):
 
 
 if __name__ == '__main__':
-    check_probe()
+    cases = check_probe()
     with tempfile.TemporaryDirectory(prefix='mainline-browser-policy-') as name:
         check_dispatch(Path(name), sys.argv[1] if len(sys.argv)>1 else None)
-    print(json.dumps({'sandbox_probe_cases': 7, 'gio_uri_readback': True, 'invalid_uri_rejected': True,
+    print(json.dumps({'sandbox_probe_cases': cases, 'gio_uri_readback': True, 'invalid_uri_rejected': True,
                       'missing_handler_reported': True, 'c_fallback_button': len(sys.argv)>1}))
