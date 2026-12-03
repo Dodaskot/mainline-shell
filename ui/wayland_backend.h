@@ -56,6 +56,14 @@ typedef struct {
     bool native_cursor;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
+    struct wl_data_device_manager *data_manager;
+    struct wl_data_device *data_device;
+    struct wl_data_source *copy_source;
+    uint32_t data_manager_name, touch_action_serial;
+    size_t copy_length;
+    char copy_text[TEXT_LIMIT];
+    GPid copy_writer;
+    guint copy_writer_watch;
     struct zwlr_layer_shell_v1 *layer_shell;
     struct zwlr_foreign_toplevel_manager_v1 *toplevel_manager;
     struct wl_surface *surface;
@@ -94,6 +102,129 @@ typedef struct {
 static ShellWayland shell_wl={.touch_id=-1,.pid_fd=-1};
 static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps, shell_wl_windows, shell_wl_panel, shell_wl_caption;
 static bool shell_wl_default_cursor(ShellWayland *w,uint32_t serial);
+
+static const char shell_wl_copy_mime[] = "text/plain;charset=utf-8";
+
+static void shell_wl_copy_reap(GPid pid,int status,gpointer data){
+    (void)pid;(void)status;
+    ShellWayland *w=data;
+    w->copy_writer=0;
+    w->copy_writer_watch=0;
+}
+
+static void shell_wl_copy_send(void *data,struct wl_data_source *source,const char *mime,int32_t fd){
+    ShellWayland *w=data;
+    if(source==w->copy_source&&!w->copy_writer&&
+            (!strcmp(mime,shell_wl_copy_mime)||!strcmp(mime,"text/plain"))){
+        /* An unfed pipe must never block the UI or keep the session alive. */
+        pid_t child=fork();
+        if(child==0){
+            signal(SIGALRM,SIG_DFL);
+            signal(SIGPIPE,SIG_DFL);
+            alarm(5);
+            if(dup2(fd,STDOUT_FILENO)<0)_exit(1);
+            (void)close_range(3,~0u,0);
+            size_t offset=0;
+            while(offset<w->copy_length){
+                ssize_t count=write(STDOUT_FILENO,w->copy_text+offset,w->copy_length-offset);
+                if(count<0&&errno==EINTR)continue;
+                if(count<=0)_exit(1);
+                offset+=(size_t)count;
+            }
+            _exit(0);
+        }
+        if(child>0){
+            w->copy_writer=child;
+            w->copy_writer_watch=g_child_watch_add(child,shell_wl_copy_reap,w);
+        }
+    }
+    close(fd);
+}
+
+static void shell_wl_copy_target(void *data,struct wl_data_source *source,const char *mime){
+    (void)data;(void)source;(void)mime;
+}
+
+static void shell_wl_copy_cancel(void *data,struct wl_data_source *source){
+    ShellWayland *w=data;
+    if(w->copy_source==source)w->copy_source=NULL;
+    wl_data_source_destroy(source);
+}
+
+static const struct wl_data_source_listener shell_wl_copy_listener={
+    .target=shell_wl_copy_target,.send=shell_wl_copy_send,.cancelled=shell_wl_copy_cancel
+};
+
+static void shell_wl_ignore_mime(void *data,struct wl_data_offer *offer,const char *mime){
+    (void)data;(void)offer;(void)mime;
+}
+
+static const struct wl_data_offer_listener shell_wl_ignore_offer_listener={.offer=shell_wl_ignore_mime};
+
+static void shell_wl_offer(void *data,struct wl_data_device *device,struct wl_data_offer *offer){
+    (void)data;(void)device;
+    wl_data_offer_add_listener(offer,&shell_wl_ignore_offer_listener,NULL);
+}
+
+static void shell_wl_ignore_selection(void *data,struct wl_data_device *device,struct wl_data_offer *offer){
+    (void)data;(void)device;
+    if(offer)wl_data_offer_destroy(offer);
+}
+
+static void shell_wl_ignore_drag_enter(void *data,struct wl_data_device *device,uint32_t serial,
+        struct wl_surface *surface,wl_fixed_t x,wl_fixed_t y,struct wl_data_offer *offer){
+    (void)serial;(void)surface;(void)x;(void)y;
+    shell_wl_ignore_selection(data,device,offer);
+}
+
+static void shell_wl_ignore_drag(void *data,struct wl_data_device *device){
+    (void)data;(void)device;
+}
+
+static void shell_wl_ignore_motion(void *data,struct wl_data_device *device,uint32_t time,wl_fixed_t x,wl_fixed_t y){
+    (void)data;(void)device;(void)time;(void)x;(void)y;
+}
+
+static const struct wl_data_device_listener shell_wl_copy_device_listener={
+    .data_offer=shell_wl_offer,.enter=shell_wl_ignore_drag_enter,.leave=shell_wl_ignore_drag,
+    .motion=shell_wl_ignore_motion,.drop=shell_wl_ignore_drag,.selection=shell_wl_ignore_selection
+};
+
+static void shell_wl_copy_close(ShellWayland *w){
+    if(w->copy_source)wl_data_source_destroy(w->copy_source);
+    if(w->data_device)wl_data_device_release(w->data_device);
+    if(w->copy_writer_watch)g_source_remove(w->copy_writer_watch);
+    desktop_stop_child(w->copy_writer);
+    w->copy_source=NULL;
+    w->data_device=NULL;
+    w->copy_writer_watch=0;
+    w->copy_writer=0;
+    w->touch_action_serial=0;
+}
+
+static bool shell_wl_copy_touch(App *a){
+    ShellWayland *w=&shell_wl;
+    if(!w->mobile||w->keyboard||!w->touch_action_serial||!w->data_manager||!w->seat)return false;
+    /* Use the actual activation event from this renderer, never a cached focus serial. */
+    if(!w->data_device){
+        w->data_device=wl_data_device_manager_get_data_device(w->data_manager,w->seat);
+        if(!w->data_device){toast(a,"Clipboard unavailable");return true;}
+        wl_data_device_add_listener(w->data_device,&shell_wl_copy_device_listener,w);
+    }
+    struct wl_data_source *source=wl_data_device_manager_create_data_source(w->data_manager);
+    if(!source){toast(a,"Clipboard unavailable");return true;}
+    wl_data_source_add_listener(source,&shell_wl_copy_listener,w);
+    wl_data_source_offer(source,shell_wl_copy_mime);
+    wl_data_source_offer(source,"text/plain");
+    wl_data_device_set_selection(w->data_device,source,w->touch_action_serial);
+    if(w->copy_source)wl_data_source_destroy(w->copy_source);
+    w->copy_source=source;
+    w->copy_length=a->fs_length;
+    memcpy(w->copy_text,a->fs_text,w->copy_length);
+    toast(a,"Text copied");
+    return true;
+}
+
 
 static bool shell_wl_is_ours(const ShellWlWindow *w){
     return !strcmp(w->app_id,"org.dodaskot.MainlineShell");
@@ -537,7 +668,10 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
     (void)data;(void)t;(void)serial;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;
     if(w->touch_count)w->touch_count--;
     if(w->touch_id==id&&!w->touch_blocked){
-        w->touch_id=-1;a->now=milliseconds();pointer(a,false,w->touch_x,w->touch_y,a->now);
+        w->touch_id=-1;a->now=milliseconds();
+        w->touch_action_serial=serial;
+        pointer(a,false,w->touch_x,w->touch_y,a->now);
+        w->touch_action_serial=0;
     }
     if(!w->touch_count){w->touch_blocked=false;w->touch_id=-1;a->pointer_requires_release=false;}
 }
@@ -814,6 +948,9 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
     else if(!strcmp(interface,wl_seat_interface.name)&&!w->seat){
         /* Version 4 avoids pointer frame events; keyboard repeat_info starts at v4. */
         w->seat_name=name;w->seat=wl_registry_bind(r,name,&wl_seat_interface,version<4?version:4);wl_seat_add_listener(w->seat,&shell_wl_seat_listener,w);
+    }else if(w->mobile&&version>=2&&!strcmp(interface,wl_data_device_manager_interface.name)&&!w->data_manager){
+        w->data_manager_name=name;
+        w->data_manager=wl_registry_bind(r,name,&wl_data_device_manager_interface,2);
     }else if(!strcmp(interface,zwlr_layer_shell_v1_interface.name)&&!w->layer_shell){
         w->layer_version=version<4?version:4;w->layer_shell=wl_registry_bind(r,name,&zwlr_layer_shell_v1_interface,w->layer_version);
     }else if(!strcmp(interface,zwlr_foreign_toplevel_manager_v1_interface.name)&&!w->toplevel_manager){
@@ -824,12 +961,18 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
 static void shell_wl_global_remove(void*data,struct wl_registry*r,uint32_t name){
     (void)data;(void)r;ShellWayland*w=&shell_wl;
     if(name==w->seat_name&&w->seat){
+        shell_wl_copy_close(w);
         if(w->pointer){wl_pointer_destroy(w->pointer);w->pointer=NULL;}
         if(w->keyboard){wl_keyboard_destroy(w->keyboard);w->keyboard=NULL;}
         if(w->touch){wl_touch_destroy(w->touch);w->touch=NULL;}
         wl_seat_destroy(w->seat);w->seat=NULL;w->seat_name=0;
         w->repeat_at=0;w->pointer_pressed=false;w->app->mouse_down=false;w->app->mouse_shown=false;w->app->hw_mods=0;
         shell_wl_touch_cancel(NULL,NULL);if(w->compose)xkb_compose_state_reset(w->compose);
+    }
+    if(name==w->data_manager_name&&w->data_manager){
+        shell_wl_copy_close(w);
+        wl_data_device_manager_destroy(w->data_manager);
+        w->data_manager=NULL;w->data_manager_name=0;
     }
     for(int n=0;n<MS_WL_OUTPUTS;n++)if(w->outputs[n].handle&&w->outputs[n].name==name){shell_wl_release_output(w->outputs[n].handle);memset(&w->outputs[n],0,sizeof(w->outputs[n]));shell_wl_scale_update();}
     if(name==w->compositor_name||name==w->shm_name||(name==w->wm_name&&w->xdg_surface))w->closed=true;
@@ -1053,6 +1196,8 @@ static bool shell_wl_paths(App*a){
 }
 static void shell_wl_close(void){
     ShellWayland*w=&shell_wl;
+    shell_wl_copy_close(w);
+    if(w->data_manager)wl_data_device_manager_destroy(w->data_manager);
     if(w->frame)wl_callback_destroy(w->frame);
     if(w->motion_probe)wl_callback_destroy(w->motion_probe);
     desktop_window_light_close(&w->window_light);

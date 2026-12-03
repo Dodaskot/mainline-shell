@@ -709,6 +709,7 @@ static void desktop_display_render(App *a);
 static void desktop_system_render(App *a);
 static bool desktop_system_action(App *a,int id);
 static void clipboard_start(App *a,bool paste);
+static bool shell_wl_copy_touch(App *a);
 static void clipboard_leave_editor(void);
 static void notices_tick(App *a);
 static void notices_render(App *a);

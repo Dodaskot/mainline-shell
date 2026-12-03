@@ -36,6 +36,7 @@ static void clipboard_start(App *a, bool paste) {
     if (clipboard.pid) {toast(a,"Clipboard transfer in progress"); return;}
     if (a->screen != FILE_EDIT && (paste || a->screen != FILE_TEXT)) return;
     if (paste && a->fs_truncated) return;
+    if (!paste && shell_wl_copy_touch(a)) return;
     int fd = memfd_create("mainline-clipboard", MFD_CLOEXEC);
     if (fd < 0) {toast(a,"Clipboard unavailable"); return;}
     if (!paste && (write(fd,a->fs_text,a->fs_length)!=(ssize_t)a->fs_length || lseek(fd,0,SEEK_SET)<0)) {
