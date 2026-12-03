@@ -3,6 +3,7 @@
 #define MAINLINE_MOBILE_FILES_H
 
 enum { MOBILE_FILES_ROW_LP=64, MOBILE_FILES_ROW_GAP_LP=8, MOBILE_FILES_SCRIM_ALPHA=94 };
+enum { MOBILE_VOLUME_ROW_STEP=MOBILE_CONTROL_LP+MOBILE_FILES_ROW_GAP_LP };
 
 static bool mobile_files_fixed(const App *a){
     return desktop_mobile_session&&desktop_mode&&!desktop_window_page&&a->screen==FILE_BROWSER&&
@@ -12,6 +13,63 @@ static bool mobile_files_fixed(const App *a){
 }
 
 static bool mobile_files_wide(void){return mobile_home_width()>=620;}
+
+static bool mobile_file_volumes_fixed(const App *a){
+    return desktop_mobile_session&&desktop_mode&&!desktop_window_page&&a->screen==FILE_VOLUMES&&
+        !w7_on()&&!a->locked&&!a->qs.visible&&!a->source_sheet&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
+        !a->mu.device_sheet&&!task_shown(a)&&desktop_file_output_width>=320&&desktop_file_output_height>=320;
+}
+
+static int mobile_file_volumes_columns(void){
+    return mobile_files_wide()?2:1;
+}
+
+static int mobile_file_volumes_status_height(void){
+    return MOBILE_HOME_STATUS_HEIGHT;
+}
+
+static int64_t mobile_file_volumes_extent(const App *a){
+    int columns=mobile_file_volumes_columns();
+    int rows=(a->volume_count+columns-1)/columns;
+    return rows>0?(int64_t)rows*MOBILE_VOLUME_ROW_STEP-MOBILE_FILES_ROW_GAP_LP:0;
+}
+
+static int mobile_file_volumes_bottom(const App *a){
+    return tab_bar_shown(a)?mobile_home_nav_top(a):
+           mobile_home_height()-(a->nav_mode==NAV_GESTURES?MOBILE_HOME_GESTURE:4);
+}
+
+static Rect mobile_file_volumes_view(const App *a){
+    int pad=MOBILE_PAGE_MARGIN_LP,gap=MOBILE_GRID_GAP_LP;
+    int top=MOBILE_HOME_STATUS_HEIGHT+MOBILE_CONTROL_LP+48;
+    int bottom=mobile_file_volumes_bottom(a)-gap;
+    if(mobile_file_internal_index(a)>=0)bottom-=MOBILE_CONTROL_LP+gap;
+    return (Rect){pad,top,mobile_home_width()-2*pad,MAX(0,bottom-top)};
+}
+
+static const char *mobile_file_volumes_status(const App *a){
+    if(mobile_file_inventory_pending(a))return tr("Reading storage volumes...");
+    if(a->fs_status[0])return a->fs_status;
+    if(!a->mobile_volume_inventory_fresh)return tr("No volume inventory received. Tap Refresh to try again.");
+    if(!a->volume_count)return tr("No volumes");
+    return NULL;
+}
+
+static const char *mobile_file_volume_status(const FileVolume *v){
+    if(v->mounted)return tr(v->read_only||!v->write_supported?"Mounted read-only":"Mounted with write access");
+    if(v->mountable)return tr("Not mounted");
+    return v->reason[0]?v->reason:tr("File browsing unavailable");
+}
+
+static int mobile_file_volume_icon(const FileVolume *v){
+    if(!strncmp(v->id,"usb-",4)||!strncmp(v->id,"udisks-",7))return ICON_DRIVE_USB;
+    switch(volume_kind(v)){
+    case V_SD:return ICON_DRIVE_SD;
+    case V_LOCKED:return ICON_DRIVE_LOCKED;
+    case V_RAW:case V_UNSUPPORTED:return ICON_DRIVE_ERROR;
+    default:return ICON_DRIVE;
+    }
+}
 
 static int mobile_files_stride(void){return MOBILE_FILES_ROW_LP+MOBILE_FILES_ROW_GAP_LP;}
 static int64_t mobile_files_extent(const App *a){
@@ -38,6 +96,59 @@ static void mobile_files_action_button(App *a,Rect r,int action,int glyph,const 
     if(glyph)icon(a,glyph,r.x+10,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
     mobile_home_label(a,(Rect){r.x+indent,r.y,r.w-indent-9,r.h},MOBILE_FONT_BODY,2,color,label,!glyph);
     register_labeled_button(a,r,action,enabled,0,label);
+}
+
+static void render_mobile_file_volumes(App *a,const char *title,const char *subtitle){
+    char clock[24],date[128];
+    clock_text(a,clock,sizeof(clock),date,sizeof(date));
+    mobile_home_status(a,clock);
+    int pad=MOBILE_PAGE_MARGIN_LP,touch=MOBILE_CONTROL_LP,gap=MOBILE_GRID_GAP_LP;
+    int width=mobile_home_width()-2*pad,top=MOBILE_HOME_STATUS_HEIGHT;
+    mobile_home_button(a,(Rect){pad,top,touch,touch},A_BACK,ICON_BACK,tr("Back"),true);
+    mobile_home_label(a,(Rect){pad+touch+gap,top,width-2*(touch+gap),touch},MOBILE_HOME_TITLE_FONT,1,TEXT,tr(title),false);
+    mobile_home_button(a,(Rect){pad+width-touch,top,touch,touch},A_FS_REFRESH,ICON_ROTATE,tr("Refresh volumes"),
+                       files_browse(a)&&!mobile_file_inventory_pending(a));
+    const char *status=mobile_file_volumes_status(a);
+    mobile_home_label(a,(Rect){pad,top+touch+5,width,38},MOBILE_FONT_SECONDARY,2,MUTED,
+                      status?status:tr(shell_picking(a)?subtitle:"Storage"),false);
+
+    a->volume_scroll=(int64_t)scroll_clamp((double)a->volume_scroll,(double)volume_max_scroll(a));
+    Rect view=mobile_file_volumes_view(a);
+    int columns=mobile_file_volumes_columns(),card=(view.w-gap*(columns-1))/columns;
+    int first=(int)(a->volume_scroll/MOBILE_VOLUME_ROW_STEP)*columns;
+    a->clip=view;a->clip_active=true;
+    for(int i=first;i<a->volume_count;i++){
+        int y=view.y+(i/columns)*MOBILE_VOLUME_ROW_STEP-(int)a->volume_scroll;
+        if(y>=view.y+view.h)break;
+        FileVolume *v=&a->volumes[i];
+        Rect row={view.x+(i%columns)*(card+gap),y,card,touch};
+        int id=A_FS_VOLUME_ITEM+i;
+        bool enabled=volume_enabled(a,v);
+        const char *label=v->label[0]?v->label:v->id;
+        const char *access=v->mounted?tr(v->read_only||!v->write_supported?"Read-only":"Read and write"):
+                           mobile_file_volume_status(v);
+        char size[64],detail[256];
+        human_bytes(v->bytes,size,sizeof(size));
+        if(v->bytes)snprintf(detail,sizeof(detail),"%s · %s",access,size);
+        else copy(detail,sizeof(detail),access);
+        desktop_settings_tile(a,row,id,14,enabled?i%6:-1);
+        icon(a,mobile_file_volume_icon(v),row.x+10,row.y+12,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
+        int text_width=row.w-78;
+        mobile_home_label(a,(Rect){row.x+44,row.y+2,text_width,24},MOBILE_FONT_BODY,1,enabled?TEXT:MUTED,label,false);
+        mobile_home_label(a,(Rect){row.x+44,row.y+23,text_width,22},MOBILE_FONT_SECONDARY,1,MUTED,detail,false);
+        if(enabled)icon(a,ICON_CHEVRON,row.x+row.w-28,row.y+14,20,MUTED);
+        register_labeled_button(a,row,id,enabled,0,label);
+    }
+    a->clip_active=false;
+    scroll_indicator(a,(Rect){view.x+view.w+4,view.y,3,view.h},a->volume_scroll,mobile_file_volumes_extent(a),ORANGE);
+
+    int internal=mobile_file_internal_index(a);
+    if(internal>=0)
+        mobile_files_action_button(a,(Rect){pad,mobile_file_volumes_bottom(a)-gap-touch,width,touch},A_FS_INTERNAL,
+                                   ICON_DRIVE_SYSTEM,tr("Internal storage"),mobile_file_internal_enabled(a,internal),0);
+    if(tab_bar_shown(a))mobile_home_nav(a);
+    else if(a->nav_mode==NAV_GESTURES)
+        flat_fill(a,(Rect){(mobile_home_width()-126)/2,mobile_home_height()-9,126,4},2,MUTED);
 }
 
 static void mobile_files_more(App *a,Rect r,int action,const char *label,bool enabled){

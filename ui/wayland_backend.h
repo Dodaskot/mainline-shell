@@ -707,6 +707,7 @@ static bool shell_wl_size(int width,int height){
     if(width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u)return false;
     bool resized=width!=w->width||height!=w->height;
     bool was_rename_review=desktop_file_rename_review(a);
+    int previous_volume_columns=mobile_file_volumes_columns();
     if(resized){w->layout.count=0;cancel_pointer(a);a->dirty=true;}
     w->width=width;w->height=height;
     desktop_files_wide=desktop_files_window()&&width>=(desktop_files_own_frame?640:800);
@@ -731,6 +732,13 @@ static bool shell_wl_size(int width,int height){
     if(resized&&mobile_files_fixed(a)){
         browser_clamp(a);
         browser_maybe_load(a);
+    }
+    if(resized&&mobile_file_volumes_fixed(a)){
+        int columns=mobile_file_volumes_columns();
+        int64_t offset=a->volume_scroll;
+        if(columns!=previous_volume_columns)
+            offset=(offset/MOBILE_VOLUME_ROW_STEP)*previous_volume_columns/columns*MOBILE_VOLUME_ROW_STEP;
+        volume_scroll_to(a,offset);
     }
     if(resized&&mobile_text_input(a))a->fs_caret_follow=true;
     if(resized&&a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a))a->fs_confirm_page=0;
@@ -1153,6 +1161,15 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
     if(shell_wl_file_confirm_key(w,raw_key,key,pressed))return;
+    if(mobile_file_volumes_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&
+       (key==KEY_PAGEUP||key==KEY_PAGEDOWN)){
+        if(pressed){
+            cancel_pointer(a);
+            int page=MAX(MOBILE_VOLUME_ROW_STEP,mobile_file_volumes_view(a).h-MOBILE_VOLUME_ROW_STEP);
+            volume_scroll_to(a,a->volume_scroll+(key==KEY_PAGEUP?-page:page));
+        }
+        return;
+    }
     if((desktop_media_fixed(a)||mobile_photo_fixed(a)||(mobile_player_fixed(a)&&a->mu.full))&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         int command=0;
         if(a->screen==PHOTO_VIEW){
@@ -1871,7 +1888,7 @@ static void shell_wl_render(App *a){
     bool gutter=false,mapped=false,rebuilt=false;
     bool fixed_panel=mobile_panel_fixed(a);
     bool panel=!fixed_panel&&desktop_panel_landscape(a,w->width,w->height);
-    bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
+    bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_file_volumes_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
                        mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||fixed_panel||(mobile_player_fixed(a)&&!a->mu.full)||mobile_text_fixed(a)||mobile_text_dialog_fixed(a)||mobile_browser_reflow(a);
     bool landscape_home=!fixed_surface&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
                         !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
@@ -1909,7 +1926,7 @@ static void shell_wl_render(App *a){
 }
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
-    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&
+    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_file_volumes_fixed(a)&&
        !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&
        !mobile_photo_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a))return 0;
     /* Match layout_compose's physical source coordinates, including the
@@ -2189,7 +2206,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
     if(w->layout.count){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||
-            mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
+            mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_file_volumes_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
             mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a)||mobile_text_dialog_fixed(a)||mobile_browser_reflow(a);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);

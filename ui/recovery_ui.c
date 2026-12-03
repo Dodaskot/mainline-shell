@@ -546,6 +546,9 @@ typedef struct {
     int power_intent,exit_code;
     unsigned int plan_sequence,progress_events;
     enum Screen result_return,fs_inventory_destination,fs_confirm_from;
+#ifdef MAINLINE_SHELL
+    bool mobile_volume_inventory_fresh;
+#endif
     FileVolume volumes[MAX_VOLUMES]; int volume_count,volume_index;
     char volume_id[128],fs_path[PATH_LEN],fs_status[256];
     FileEntry files[FILE_BATCH],fs_selected; int file_count;
@@ -856,6 +859,11 @@ static int64_t mobile_files_extent(const App *a);
 static Rect mobile_files_viewport(const App *a);
 static void render_mobile_files(App *a);
 static void render_mobile_files_toast(App *a);
+static bool mobile_file_volumes_fixed(const App *a);
+static int mobile_file_volumes_status_height(void);
+static Rect mobile_file_volumes_view(const App *a);
+static int64_t mobile_file_volumes_extent(const App *a);
+static void render_mobile_file_volumes(App *a,const char *title,const char *subtitle);
 static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
 static bool desktop_file_prompt_window(const App *a);
@@ -6391,8 +6399,17 @@ static void path_tail(const char*path,int width,char*out,size_t size){
 static void files_note(App*a,int y){if(a->fs_status[0])ellipsis(a,36,y,648,0,MUTED,a->fs_status);}
 static int volume_shift(const App*a){int shift=1414-shell_bottom(a);return shift>0?shift:0;}
 static bool w7_on(void);static Rect w7_volumes_viewport(const App*a);static int64_t w7_volumes_content(const App*a);
-static Rect volume_viewport(const App*a){if(w7_on())return w7_volumes_viewport(a);return(Rect){28,VOLUME_LIST_TOP,664,VOLUME_LIST_BOTTOM-volume_shift(a)-VOLUME_LIST_TOP};}
+static Rect volume_viewport(const App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_file_volumes_fixed(a))return mobile_file_volumes_view(a);
+#endif
+    if(w7_on())return w7_volumes_viewport(a);
+    return (Rect){28,VOLUME_LIST_TOP,664,VOLUME_LIST_BOTTOM-volume_shift(a)-VOLUME_LIST_TOP};
+}
 static int64_t volume_max_scroll(const App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_file_volumes_fixed(a))return MAX(0,mobile_file_volumes_extent(a)-volume_viewport(a).h);
+#endif
     if(w7_on()){int64_t e=w7_volumes_content(a)-w7_volumes_viewport(a).h;return e>0?e:0;}  /* Explorer's groups (aero_ui.h) */
     int64_t extent=(int64_t)a->volume_count*VOLUME_ROW_HEIGHT-16-(volume_viewport(a).h);return extent>0?extent:0;}
 static void volume_scroll_to(App*a,int64_t value){a->volume_scroll=(int64_t)scroll_clamp((double)value,(double)volume_max_scroll(a));a->focus=-1;a->dirty=true;}
@@ -6476,13 +6493,40 @@ static void files_beside_refused(App*a,const char*message){
     a->fs_beside_busy=!message;copy(a->fs_status,sizeof(a->fs_status),message?message:T(BESIDE_BUSY_SHORT));a->dirty=true;
 }
 static void w7_render_file_volumes(App*a,const char*title,const char*sub);
+#ifdef MAINLINE_SHELL
+static bool mobile_file_inventory_pending(const App *a){
+    return (a->job.pid&&a->job.kind==J_FS_INVENTORY)||(a->side.pid&&a->side.kind==J_FS_INVENTORY)||
+           (a->side_pending&&a->side_next.kind==J_FS_INVENTORY);
+}
+static bool mobile_file_inventory_live(const App *a){
+    return a->mobile_volume_inventory_fresh&&!mobile_file_inventory_pending(a)&&(!a->job.pid||files_beside(a));
+}
+static int mobile_file_internal_index(const App *a){
+    if(!files_picking(a)||a->flash_pick)
+        for(int i=0;i<a->volume_count;i++)if(!strcmp(a->volumes[i].id,"userdata"))return i;
+    return -1;
+}
+static bool mobile_file_internal_enabled(const App *a,int index){
+    if(index<0||!mobile_file_inventory_live(a))return false;
+    const FileVolume *v=&a->volumes[index];
+    return valid_sha256(v->token)&&(!a->flash_pick||flash_source_allowed(v))&&
+           (ui_free(a)||(files_beside(a)&&v->mounted));
+}
+#endif
 /* A volume can be opened here: browsing is free, and the file asked for (a theme, an image, a script...) may be on it. */
 static bool volume_enabled(App*a,const FileVolume*v){
+#ifdef MAINLINE_SHELL
+    if(desktop_mobile_session&&a->screen==FILE_VOLUMES&&
+       (!mobile_file_inventory_live(a)||!valid_sha256(v->token)))return false;
+#endif
     return files_browse(a)&&(!a->systems_pick_manifest||systems_source_listed(v)||(a->systems_pick_script&&(script_store_volume(v)||android_script_volume(v))))&&(!a->install.pick_source||install_source_allowed(v))&&(!a->flash_pick||flash_source_allowed(v))&&(!a->theme_pick||flash_source_allowed(v));
 }
 static void render_file_volumes(App*a){
     const char*title=a->theme_pick?"Theme file":a->install.pick_source?"Image source":(a->flash_pick?(a->zip_pick?"ZIP with an installer":(a->samsung_pick?(a->stock_boot_pick?"Stock BOOT":"Samsung firmware"):"Image source")):(a->systems_pick_manifest?(a->systems_pick_script?"Setup script source":"System image source"):"Files"));
     const char*sub=a->theme_pick?"Choose where the theme file is stored.":a->flash_pick?(a->zip_pick?"Choose where the ZIP is stored.":"Choose where the image is stored."):a->install.pick_source?"Select writable ext4 microSD. The source remains unchanged.":(a->systems_pick_manifest?(a->systems_pick_script?"Choose where the script is stored.":"Choose the microSD card or USB stick with the image; one that is not mounted opens read-only."):"Swipe to browse volumes. Open read-only by default.");
+#ifdef MAINLINE_SHELL
+    if(mobile_file_volumes_fixed(a)){render_mobile_file_volumes(a,title,sub);return;}
+#endif
     if(w7_on()){w7_render_file_volumes(a,title,sub);return;}  /* Windows 7's look: Explorer (aero_ui.h) */
     int shift=volume_shift(a),list_bottom=VOLUME_LIST_BOTTOM-shift;
     heading(a,title,sub,true);a->volume_scroll=(int64_t)scroll_clamp((double)a->volume_scroll,(double)volume_max_scroll(a));
@@ -7677,6 +7721,7 @@ static bool files_open_viewer(App*a,int index){
 #endif
 static int status_touch_height(const App *a){
 #ifdef MAINLINE_SHELL
+    if(mobile_file_volumes_fixed(a))return mobile_file_volumes_status_height();
     if(mobile_browser_reflow(a))return mobile_browser_status_height(a);
     if(mobile_text_dialog_fixed(a))return mobile_text_dialog_status_height(a);
 #else
@@ -7790,7 +7835,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);
@@ -8311,6 +8356,12 @@ static bool launch_side(App*a,int kind,char*const*args){
     a->dirty=true;return true;
 }
 static bool start_files_request(App*a,const FileRequest*request){
+#ifdef MAINLINE_SHELL
+    if(desktop_mobile_session&&a->screen==FILE_VOLUMES&&request->kind==J_FS_INVENTORY){
+        a->mobile_volume_inventory_fresh=false;
+        a->dirty=true;
+    }
+#endif
     /* Beside an operation only the volumes and a folder are read (files_beside). */
     bool beside=a->job.pid&&(request->kind==J_FS_INVENTORY||request->kind==J_FS_LIST)&&files_beside(a);
     if((a->job.pid&&!beside)||a->preview)return false;
@@ -8678,7 +8729,11 @@ static void android_read_session_fields(FileVolume*v,const Json*j,int object){
 static void parse_file_volumes(App*a,const Json*j){
     a->volume_count=0;a->volume_index=-1;int array=json_get(j,0,"volumes");
     int capabilities=json_get(j,0,"capabilities");a->fs_copy_directories=json_bool(j,json_get(j,capabilities,"copy_directories"),0);
-    if(array>=0&&j->tokens[array].type==J_ARRAY){
+    bool valid=array>=0&&j->tokens[array].type==J_ARRAY;
+#ifdef MAINLINE_SHELL
+    if(desktop_mobile_session)a->mobile_volume_inventory_fresh=valid;
+#endif
+    if(valid){
         for(int i=array+1;i<j->count&&j->tokens[i].start<j->tokens[array].end&&a->volume_count<MAX_VOLUMES;i=json_next(j,i)){
             if(j->tokens[i].type!=J_OBJECT)continue;
             FileVolume*v=&a->volumes[a->volume_count];memset(v,0,sizeof(*v));
@@ -11362,6 +11417,16 @@ static void action_run(App*a,int id){
  * started by the action belongs to the page the action ends on. */
 static void action(App*a,int id){
 #ifdef MAINLINE_SHELL
+    /* A quiet inventory must not queue a numeric row that may identify a
+       different volume when the reply replaces the list. */
+    if(desktop_mobile_session&&a->screen==FILE_VOLUMES){
+        if(id>=A_FS_VOLUME_ITEM&&id<A_FS_VOLUME_ITEM+MAX_VOLUMES){
+            int index=id-A_FS_VOLUME_ITEM;
+            if(index>=a->volume_count||!volume_enabled(a,&a->volumes[index]))return;
+        }
+        if(id==A_FS_INTERNAL&&!mobile_file_internal_enabled(a,mobile_file_internal_index(a)))return;
+        if(id==A_FS_REFRESH&&mobile_file_inventory_pending(a))return;
+    }
     /* Page animations capture the old frame after the action mutates the
        screen. Keep a canonical source while the Home state is still live. */
     if(a->animate&&a->frame_uses_home_gutter)render_canonical_snapshot(a);

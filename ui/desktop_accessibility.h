@@ -136,6 +136,11 @@ static const char *accessible_identity(const App *a, int id, char *key, size_t s
         g_snprintf(key, size, "%u/%u", notice->id, notice->revision);
         return key;
     }
+    if(desktop_mobile_session&&a->screen==FILE_VOLUMES&&id>=A_FS_VOLUME_ITEM&&id<A_FS_VOLUME_ITEM+a->volume_count){
+        const FileVolume *volume=&a->volumes[id-A_FS_VOLUME_ITEM];
+        g_snprintf(key,size,"%s/%s",volume->id,volume->token);
+        return key;
+    }
     if (a->screen == FILE_BROWSER) {
         if (id >= A_FS_ENTRY && id < A_FS_ENTRY + a->file_count)
             return a->files[id - A_FS_ENTRY].token;
@@ -722,6 +727,11 @@ static void accessible_sync(App *a)
                  desktop_file_dialog_target_note(a));
         if (g_strcmp0(atk_object_get_description(accessible_page),details))
             atk_object_set_description(accessible_page,details);
+    } else if (!protected && mobile_file_volumes_fixed(a)) {
+        const char *status=mobile_file_volumes_status(a);
+        const char *description=status?status:"";
+        if (g_strcmp0(atk_object_get_description(accessible_page),description))
+            atk_object_set_description(accessible_page,description);
     } else if (!protected && !a->qs.visible && a->screen == FILE_BROWSER) {
         const FileVolume *volume = current_volume(a);
         const bool home = volume && !strcmp(volume->id, "home");
@@ -776,6 +786,16 @@ static void accessible_sync(App *a)
         }
         seen++;
         node->index = i;
+        if(mobile_file_volumes_fixed(a)&&button->action>=A_FS_VOLUME_ITEM&&button->action<A_FS_VOLUME_ITEM+a->volume_count){
+            const FileVolume *volume=&a->volumes[button->action-A_FS_VOLUME_ITEM];
+            char size[64],detail[256];
+            human_bytes(volume->bytes,size,sizeof(size));
+            snprintf(detail,sizeof(detail),"%s · %s · %s · %s",tr(volume_type_label(volume)),
+                     volume->fs_type[0]?volume->fs_type:tr("raw"),volume->bytes?size:tr("size unknown"),
+                     mobile_file_volume_status(volume));
+            if(g_strcmp0(atk_object_get_description(ATK_OBJECT(node)),detail))
+                atk_object_set_description(ATK_OBJECT(node),detail);
+        }
         if (slider) {
             int current = glass_slider ? glass_setting(button->action - D_GLASS_SLIDER) :
                           theme_slider ? mobile_theme_slider_value(a, button->action) : desktop_panel_level(a, button->action);
