@@ -155,13 +155,26 @@ def exercise(stage, out, mode, measure_only):
             except RuntimeError as error:
                 raise RuntimeError(f"{error}. Original {original}; latest {window()}; controls {list(controls())}") from error
 
-        def floating_home():
-            mapped = window()
-            if mapped and (measure_only or mapped["rect"]["y"] != (size[1] - mapped["rect"]["height"]) // 2):
-                return mapped
-            return None
+        original = wait_for(window, "native floating Home", client)
+        if not measure_only:
+            # The dock and topbar map independently. A change in the initial
+            # position only proves that one exclusive zone has taken effect.
+            initial_size = original["rect"]["width"], original["rect"]["height"]
+            manage("maximize")
+            wait_for(lambda: window()["maximized"] and window()["rect"] == workarea() and box("Restore size"),
+                     "Home in the fully reserved work area", client)
+            manage("maximize")
 
-        original = wait_for(floating_home, "native Home after top panel reserves its area", client)
+            def floating_home():
+                mapped = window()
+                if not mapped:
+                    return None
+                rect = mapped["rect"]
+                if not mapped["maximized"] and (rect["width"], rect["height"]) == initial_size and box("Maximize"):
+                    return mapped
+                return None
+
+            original = wait_for(floating_home, "native floating Home with both panels mapped", client)
         click("Search applications")
         wait_for(lambda: (card := box("Files")) and card[1] < original["rect"]["height"] // 2,
                  "Applications inside Home", client)
