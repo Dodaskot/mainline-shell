@@ -482,6 +482,8 @@ static App *entry_document(AtkText *object)
 static gint entry_get_caret(AtkText *object)
 {
     MainlineAccessible *node=(MainlineAccessible *)object;
+    if(node->action==D_TEXT_FIND&&accessible_current(node)&&mobile_text.finding)
+        return (gint)g_utf8_pointer_to_offset(mobile_text.query,mobile_text.query+mobile_text_query_caret());
     if(node->action==A_FS_CARET&&accessible_current(node)&&
        (desktop_file_fixed_dialog(accessible_app)||mobile_text_dialog_input(accessible_app))){
         const char *value=entry_contents(object);
@@ -495,16 +497,21 @@ static gint entry_get_caret(AtkText *object)
 static gboolean entry_set_caret(AtkText *object,gint offset)
 {
     MainlineAccessible *node=(MainlineAccessible *)object;
+    if(offset<0||offset>entry_length(object))return FALSE;
+    if(node->action==D_TEXT_FIND&&accessible_current(node)&&mobile_text.finding){
+        const char *query=mobile_text.query;
+        mobile_text_query_set_caret(accessible_app,(size_t)(g_utf8_offset_to_pointer(query,offset)-query));
+        return TRUE;
+    }
     if(node->action==A_FS_CARET&&accessible_current(node)&&
        (mobile_text_dialog_input(accessible_app)||desktop_file_fixed_dialog(accessible_app))){
-        if(offset<0||offset>entry_length(object))return FALSE;
         const char *path=accessible_app->fs_prompt;
         accessible_app->prompt_cursor=(size_t)(g_utf8_offset_to_pointer(path,offset)-path);
         accessible_app->dirty=true;
         return TRUE;
     }
     App *a=entry_document(object);
-    if(!a||offset<0||offset>entry_length(object))return FALSE;
+    if(!a)return FALSE;
     const char *position=g_utf8_offset_to_pointer(a->fs_text,offset);
     a->fs_cursor=(size_t)(position-a->fs_text);
     mobile_text.find_focus=false;
@@ -593,7 +600,7 @@ static void entry_replace(AtkEditableText *object, const gchar *value)
         mobile_text_stop_selection();
     }else if(node->action==D_TEXT_FIND){
         mobile_text.not_found=false;
-        accessible_app->dirty=true;
+        mobile_text_query_set_caret(accessible_app,len);
     }else {
         accessible_app->prompt_cursor = len;
         accessible_app->prompt_caret_follow = true;

@@ -398,6 +398,16 @@ def run_editor(stage, result, cpu, link_properties=False):
         for code in (40, 21, 36, 49):  # Єнот using the Ukrainian XKB layout
             press(code, 1 if code == 40 else 0, group=1)
         wait_for(lambda: contents('Find in document') == MATCH, 'typed Cyrillic query', session)
+        find_entry=wait_entry('Find in document')
+        assert Atspi.Text.set_caret_offset(find_entry,2)
+        assert Atspi.Text.get_caret_offset(find_entry)==2
+        assert not Atspi.Text.set_caret_offset(find_entry,len(MATCH)+1)
+        press(30)
+        wait_for(lambda: contents('Find in document') == MATCH[:2]+'a'+MATCH[2:],
+                 'typing at the accessible Find caret', session)
+        assert Atspi.Text.get_caret_offset(find_entry)==3
+        press(14)
+        wait_for(lambda: contents('Find in document') == MATCH, 'restored accessible Find query', session)
         press(102)  # Home
         press(106)  # Right across Є
         press(14)  # Backspace removes the whole multi-byte character.
