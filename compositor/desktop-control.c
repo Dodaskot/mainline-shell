@@ -205,7 +205,7 @@ static bool positive_uint(const char *text, uint32_t *value) {
 
 int main(int argc, char **argv) {
 	if (argc < 2) {
-		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT] | workspace OUTPUT NUMBER | move-workspace ID NUMBER | check-bindings FILE | apply-bindings FILE\n", argv[0]);
+		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT] | workspace OUTPUT NUMBER | move-workspace ID NUMBER | check-bindings FILE | apply-bindings FILE | reload-decoration-theme\n", argv[0]);
 		return 2;
 	}
 	struct client client = {0};
@@ -243,6 +243,12 @@ int main(int argc, char **argv) {
 		while (wl_display_dispatch(display) >= 0) {
 		}
 		status = 0;
+	} else if (strcmp(argv[1], "reload-decoration-theme") == 0 && argc == 2) {
+		status = 0;
+		if (mainline_desktop_v1_get_version(client.desktop) >= MAINLINE_DESKTOP_V1_RELOAD_DECORATION_THEME_SINCE_VERSION) {
+			mainline_desktop_v1_reload_decoration_theme(client.desktop);
+			status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;
+		}
 	} else if (strcmp(argv[1], "focus-output") == 0 && argc == 3) {
 		mainline_desktop_v1_focus_output(client.desktop, argv[2]);
 		status = wl_display_roundtrip(display) >= 0 && client.success ? 0 : 1;

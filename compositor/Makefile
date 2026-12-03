@@ -24,7 +24,7 @@ all: mainline-compositor mainline-desktop-control
 mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
 		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
-		.protocols/wlr-layer-shell-unstable-v1-protocol.h
+		.protocols/wlr-layer-shell-unstable-v1-protocol.h ../ui/theme_file_format.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c $(COMPOSITOR_PROTOCOLS) $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)
 
 mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.client.h .protocols/mainline-desktop-v1.c

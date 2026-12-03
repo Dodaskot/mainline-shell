@@ -32,17 +32,22 @@ static uint64_t window_motion_clock(void) {
     return (uint64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
 }
 
-static json_object *window_motion_config(const char *file) {
+static bool window_config_path(char path[PATH_MAX], const char *file) {
     const char *base = getenv("XDG_CONFIG_HOME"), *suffix = "";
     if (!base || base[0] != '/') {
         base = getenv("HOME");
         suffix = "/.config";
     }
     if (!base || base[0] != '/') {
-        return NULL;
+        return false;
     }
+    int length = snprintf(path, PATH_MAX, "%s%s/mainline-shell/%s", base, suffix, file);
+    return length >= 0 && length < PATH_MAX;
+}
+
+static json_object *window_motion_config(const char *file) {
     char path[PATH_MAX];
-    if (snprintf(path, sizeof(path), "%s%s/mainline-shell/%s", base, suffix, file) >= (int)sizeof(path)) {
+    if (!window_config_path(path, file)) {
         return NULL;
     }
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);

@@ -14,14 +14,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "theme.h"
+#include "theme_file_format.h"
 
 #define THEME_FILE_MAX 12
-#define THEME_FLAG_UI 1u
-#define THEME_FLAG_TERMINAL 2u
-#define THEME_FLAG_BENTO 4u
-#define THEME_FLAG_LIGHT 8u
-#define THEME_FLAG_AERO 16u   /* "look": "aero": glass as Windows 7's (recovery_ui.c aero_pane) */
-#define THEME_FLAG_PICTURES 32u  /* the theme's own pictures after its backdrop (themes.py pictures_block) */
 #define THEME_PICTURES_MAX 32u  /* the Start button, four windows' icons, the tray's and a slider's (2026-11-29) */
 #define THEME_PICTURE_SIDE 512u
 #define THEME_PICTURES_LIMIT (4u*1024u*1024u)  /* 2026-11-29: the icons, two pictures of them, besides the rest */
@@ -36,15 +31,6 @@ static inline int theme_style_value(uint32_t style, unsigned shift, unsigned mas
     unsigned encoded = (style >> shift) & mask;
     return encoded ? (int)encoded - 1 : fallback;
 }
-
-typedef struct {
-    char magic[8];uint32_t flags;
-    uint32_t colors[25],tile_fill[6],tile_ink[6],terminal_bg,terminal_fg,palette[16];
-    uint32_t surface_alpha,edge_alpha,shadow_strength,preview_top,preview_bottom;
-    uint32_t image_w,image_h,thumb_w,thumb_h;
-    char code[24],name[48],note[80];
-} ThemeFileHeader;
-_Static_assert(sizeof(ThemeFileHeader)==420,"the layout is shared with HEADER in themes.py");
 
 typedef struct {
     ThemeFileHeader header;Theme theme;TerminalScheme scheme;uint8_t *thumb;char path[4096];
@@ -75,7 +61,7 @@ static enum GlassMaterial theme_file_material(const ThemeFileHeader*h){
 }
 static void theme_file_fill(ThemeFile*f){
     const ThemeFileHeader*h=&f->header;const uint32_t*c=h->colors;
-    f->theme=(Theme){.material=theme_file_material(h),.code=h->code,.name=h->name,.bg=c[0],.panel=c[1],.panel2=c[2],.line=c[3],.edge=c[4],.text=c[5],.muted=c[6],.accent=c[7],.container=c[8],.container_edge=c[9],
+    f->theme=(Theme){.material=theme_file_material(h),.code=h->code,.name=h->name,.bg=c[0],.panel=c[THEME_FILE_PANEL],.panel2=c[THEME_FILE_PANEL2],.line=c[3],.edge=c[THEME_FILE_EDGE],.text=c[THEME_FILE_TEXT],.muted=c[6],.accent=c[THEME_FILE_ACCENT],.container=c[8],.container_edge=c[9],
         .on_accent=c[10],.icon_fill=c[11],.knob=c[12],.green=c[13],.red=c[14],.blue=c[15],.purple=c[16],.danger=c[17],.toast_fill=c[18],.toast_text=c[19],.shadow=c[20],
         .hero_top=c[21],.hero_bottom=c[22],.hero_text=c[23],.hero_sub=c[24],.terminal_bg=h->terminal_bg,.terminal_fg=h->terminal_fg,
         .terminal_palette=(h->flags&THEME_FLAG_TERMINAL)?h->palette:((h->flags&THEME_FLAG_LIGHT)?terminal_light_palette:NULL),
@@ -87,7 +73,7 @@ static void theme_file_fill(ThemeFile*f){
 /* Read one header and its thumbnail. A later folder replaces a theme of the same name. */
 static void theme_file_add(const char*path){
     ThemeFileHeader h;struct stat st;int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return;
-    bool good=fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&read(fd,&h,sizeof(h))==(ssize_t)sizeof(h)&&!memcmp(h.magic,"A22XTHM1",8)&&(h.flags&(THEME_FLAG_UI|THEME_FLAG_TERMINAL))
+    bool good=fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&read(fd,&h,sizeof(h))==(ssize_t)sizeof(h)&&!memcmp(h.magic,THEME_FILE_MAGIC,sizeof(h.magic))&&(h.flags&(THEME_FLAG_UI|THEME_FLAG_TERMINAL))
         &&theme_text_ends(h.code,sizeof(h.code))&&theme_text_ends(h.name,sizeof(h.name))&&theme_text_ends(h.note,sizeof(h.note))&&h.code[0]
         &&h.image_w<=THEME_IMAGE_W&&h.image_h<=THEME_IMAGE_H&&(h.image_w==0)==(h.image_h==0)
         &&((h.thumb_w==THEME_THUMB_W&&h.thumb_h==THEME_THUMB_H)||(h.thumb_w==0&&h.thumb_h==0));

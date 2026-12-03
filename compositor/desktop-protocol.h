@@ -235,6 +235,14 @@ static void desktop_move_to_workspace(struct wl_client *client, struct wl_resour
 	mainline_desktop_v1_send_result(resource, 0);
 }
 
+static void desktop_reload_decoration_theme(struct wl_client *client, struct wl_resource *resource) {
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	if (!server->mobile) {
+		window_decoration_reload_theme(server);
+	}
+	mainline_desktop_v1_send_result(resource, !server->mobile);
+}
+
 static const struct mainline_desktop_v1_interface desktop_impl = {
 	.destroy = desktop_destroy,
 	.get_state = desktop_get_state,
@@ -243,6 +251,7 @@ static const struct mainline_desktop_v1_interface desktop_impl = {
 	.configure_bindings = desktop_configure_bindings,
 	.select_workspace = desktop_select_workspace,
 	.move_to_workspace = desktop_move_to_workspace,
+	.reload_decoration_theme = desktop_reload_decoration_theme,
 };
 
 static void desktop_resource_destroy(struct wl_resource *resource) {

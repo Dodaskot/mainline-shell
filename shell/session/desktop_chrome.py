@@ -156,6 +156,11 @@ class Desktop:
                               if code in ("daylight", "aurora") and path.is_file() else None)
             self.css = style(self.settings)
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            if self.direct:
+                try:
+                    self.direct.command("reload-decoration-theme")
+                except UI_ERRORS as error:
+                    print(f"mainline-shell: desktop decoration theme: {error}", file=sys.stderr)
             for bar in self.bars.values():
                 bar.rebuild_top()
                 bar.wall.queue_draw()

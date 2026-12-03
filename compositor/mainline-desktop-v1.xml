@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_desktop_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_desktop_v1" version="5">
+  <interface name="mainline_desktop_v1" version="6">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
       Toplevels are sent in most-recent-focus order, with the newest first.
@@ -117,5 +117,8 @@
       <arg name="x" type="int" summary="logical horizontal position in the output layout"/>
       <arg name="y" type="int" summary="logical vertical position in the output layout"/>
     </event>
+    <request name="reload_decoration_theme" since="6">
+      <description summary="reload the selected theme for server-side window decorations"/>
+    </request>
   </interface>
 </protocol>

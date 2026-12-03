@@ -2,6 +2,8 @@
 #ifndef MAINLINE_WINDOW_DECORATION_H
 #define MAINLINE_WINDOW_DECORATION_H
 
+#include "../ui/theme_file_format.h"
+
 #include <drm_fourcc.h>
 #include <pango/pangocairo.h>
 #include <wlr/interfaces/wlr_buffer.h>
@@ -70,6 +72,42 @@ static struct caption_buffer *caption_buffer_create(int width, int height) {
 	return buffer;
 }
 
+static bool caption_theme_file(const char *code, struct caption_palette *palette) {
+	ThemeFileHeader header;
+	size_t length = strlen(code);
+	if (length < 3 || length >= sizeof(header.code) ||
+			strspn(code, "abcdefghijklmnopqrstuvwxyz0123456789-") != length) {
+		return false;
+	}
+	char relative[sizeof(header.code) + sizeof("themes/.theme")], path[PATH_MAX];
+	snprintf(relative, sizeof(relative), "themes/%s.theme", code);
+	if (!window_config_path(path, relative)) {
+		return false;
+	}
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) {
+		return false;
+	}
+	struct stat stat;
+	bool loaded = fstat(fd, &stat) == 0 && S_ISREG(stat.st_mode) &&
+		read(fd, &header, sizeof(header)) == (ssize_t)sizeof(header);
+	close(fd);
+	if (!loaded || memcmp(header.magic, THEME_FILE_MAGIC, sizeof(header.magic)) || !(header.flags & THEME_FLAG_UI)) {
+		return false;
+	}
+	for (size_t i = 0; i < sizeof(header.colors) / sizeof(*header.colors); ++i) {
+		if (header.colors[i] > 0xffffff) {
+			return false;
+		}
+	}
+	*palette = (struct caption_palette){
+		.text = header.colors[THEME_FILE_TEXT], .accent = header.colors[THEME_FILE_ACCENT],
+		.glass = header.colors[THEME_FILE_PANEL2], .shade = header.colors[THEME_FILE_PANEL],
+		.rim = header.colors[THEME_FILE_EDGE],
+	};
+	return true;
+}
+
 static struct caption_palette caption_palette(void) {
 	static const struct {
 		const char *name;
@@ -84,11 +122,15 @@ static struct caption_palette caption_palette(void) {
 	json_object *settings = window_motion_config("settings.json"), *value;
 	if (json_object_object_get_ex(settings, "theme", &value) && json_object_is_type(value, json_type_string)) {
 		const char *name = json_object_get_string(value);
-		for (size_t i = 0; i < sizeof(themes) / sizeof(themes[0]); ++i) {
+		size_t i = 0;
+		for (; i < sizeof(themes) / sizeof(themes[0]); ++i) {
 			if (!strcmp(name, themes[i].name)) {
 				palette = themes[i].colors;
 				break;
 			}
+		}
+		if (i == sizeof(themes) / sizeof(themes[0])) {
+			caption_theme_file(name, &palette);
 		}
 	}
 	json_object_put(settings);
@@ -489,6 +531,19 @@ static void window_decoration_clear_tooltip(struct mainline_server *server) {
 	if (server->caption_tooltip) {
 		wlr_scene_node_destroy(&server->caption_tooltip->node);
 		server->caption_tooltip = NULL;
+	}
+}
+
+static void window_decoration_reload_theme(struct mainline_server *server) {
+	struct caption_palette palette = caption_palette();
+	struct mainline_toplevel *window;
+	wl_list_for_each(window, &server->toplevels, link) {
+		if (window->caption && memcmp(&window->caption_colors, &palette, sizeof(palette))) {
+			if (window == server->caption_hover) {
+				window_decoration_clear_tooltip(server);
+			}
+			window_decoration_draw(window, true);
+		}
 	}
 }
 
