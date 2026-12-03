@@ -81,6 +81,8 @@ jobs:
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_decoration.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
+          /usr/bin/python -B shell/tests/test_desktop_caption_accessibility.py \
+            --stage "$stage" --artifacts "$out/caption-accessibility"
           /usr/bin/python -B shell/tests/test_desktop_window_overview.py \
             --stage "$stage" --artifacts "$out/window-overview"
           /usr/bin/python -B shell/tests/test_desktop_launcher_window_actions.py \
@@ -139,6 +141,7 @@ jobs:
             ${{ runner.temp }}/native-arch/light/
             ${{ runner.temp }}/native-arch/cross-output-*/
             ${{ runner.temp }}/native-arch/decoration/
+            ${{ runner.temp }}/native-arch/caption-accessibility/
             ${{ runner.temp }}/native-arch/window-overview/
             ${{ runner.temp }}/native-arch/launcher-window-actions/
             ${{ runner.temp }}/native-arch/fullscreen-focus/

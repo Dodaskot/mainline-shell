@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=mainline-shell-desktop
 pkgver=@VERSION@
-pkgrel=24
+pkgrel=25
 pkgdesc='Mainline Shell desktop session with its own Wayland compositor'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
@@ -19,7 +19,7 @@ sha256sums=('@SOURCE_SHA256@')
 
 build() {
     cd "mainline-shell-$pkgver"
-    make all compositor
+    make all compositor COMPOSITOR_ACCESSIBILITY=1
 }
 
 package() {
