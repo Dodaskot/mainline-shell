@@ -10,13 +10,15 @@ enum {
     DESKTOP_FILE_DIALOG_SEARCH_HEIGHT=320,
     DESKTOP_FILE_DIALOG_PATH_HEIGHT=208,
     DESKTOP_FILE_DIALOG_FOLDER_HEIGHT=228,
+    DESKTOP_FILE_DIALOG_TARGET_HEIGHT=282,
     DESKTOP_FILE_DIALOG_PIXELS=DESKTOP_FILE_DIALOG_SEARCH_HEIGHT*3/2,
 };
 static uint32_t desktop_file_dialog_pixels[NW*DESKTOP_FILE_DIALOG_PIXELS];
 
 static Rect desktop_file_dialog_form(const App *a){
     int height=a->fs_prompt_kind==J_FS_QUERY?DESKTOP_FILE_DIALOG_SEARCH_HEIGHT:
-               a->fs_prompt_kind==J_FS_MKDIR?DESKTOP_FILE_DIALOG_FOLDER_HEIGHT:DESKTOP_FILE_DIALOG_PATH_HEIGHT;
+               a->fs_prompt_kind==J_FS_MKDIR?DESKTOP_FILE_DIALOG_FOLDER_HEIGHT:
+               desktop_file_target_prompt(a)?DESKTOP_FILE_DIALOG_TARGET_HEIGHT:DESKTOP_FILE_DIALOG_PATH_HEIGHT;
     int width=CLAMP(desktop_file_output_width-24,1,DESKTOP_FILE_DIALOG_WIDTH);
     return (Rect){0,0,width,height};
 }
@@ -165,6 +167,25 @@ static bool desktop_file_dialog_key(App *a,uint32_t key,bool pressed){
     return true;
 }
 
+static bool desktop_file_dialog_target_valid(const App *a){
+    char path[PATH_LEN];
+    return relative_path(a->fs_prompt,path,sizeof(path))&&strcmp(path,"/");
+}
+
+static const char *desktop_file_dialog_target_context_title(const App *a){
+    return tr(a->fs_prompt_kind==J_FS_RENAME?"SELECTED ENTRY":"CURRENT FOLDER");
+}
+
+static const char *desktop_file_dialog_target_context_path(const App *a){
+    return a->fs_prompt_kind==J_FS_RENAME?a->fs_selected.path:a->fs_path;
+}
+
+static const char *desktop_file_dialog_target_note(const App *a){
+    if(a->fs_prompt[0]&&!desktop_file_dialog_target_valid(a))
+        return tr("Enter a file or folder path without '.' or '..' components.");
+    return tr("Existing names are never overwritten by this action.");
+}
+
 static void desktop_file_dialog_render(App *a){
     int modal_focus=a->focus;
     desktop_file_browser(a);
@@ -175,6 +196,8 @@ static void desktop_file_dialog_render(App *a){
     int background_height=canvas_height;
     Rect form=desktop_file_dialog_form(a);
     bool search=a->fs_prompt_kind==J_FS_QUERY,folder=a->fs_prompt_kind==J_FS_MKDIR;
+    bool target=desktop_file_target_prompt(a),rename=a->fs_prompt_kind==J_FS_RENAME;
+    bool valid_target=!target||desktop_file_dialog_target_valid(a);
     a->pixels=desktop_file_dialog_pixels;
     canvas_height=nx(form.h);
     uint32_t top=mix_rgb(PANEL2,ui_theme->tile_fill[3],fx_light()?95:40);
@@ -182,10 +205,17 @@ static void desktop_file_dialog_render(App *a){
     if(ui_effects==FX_OFF)top=bottom=PANEL;
     canvas_rect(a->pixels,canvas_bounds(a),0,0,nx(form.w),NH,top,255);
     desktop_file_dialog_pane(a,form,DESKTOP_FRAME_RADIUS_LP,top,bottom);
-    icon(a,search?ICON_SEARCH:A_FILES,16,16,24,ORANGE);
-    desktop_settings_label(a,(Rect){50,11,form.w-66,34},DESKTOP_FONT_TITLE,1,TEXT,
-                           tr(search?"Search and filters":folder?"New folder":"Folder path"));
-    desktop_file_dialog_entry(a,desktop_file_dialog_field(a),search?"Search in folder":folder?"Folder name":"Folder path");
+    const char *title=search?"Search and filters":folder?"New folder":"Folder path";
+    const char *field=search?"Search in folder":folder?"Folder name":"Folder path";
+    const char *action=search?"Apply":folder?"Create folder":"Open folder";
+    if(target){
+        title=rename?"Rename":"New text file";
+        field="NEW PATH";
+        action=rename?"Review":"Write text";
+    }
+    icon(a,search?ICON_SEARCH:target?ICON_DOCUMENT:A_FILES,16,16,24,ORANGE);
+    desktop_settings_label(a,(Rect){50,11,form.w-66,34},DESKTOP_FONT_TITLE,1,TEXT,tr(title));
+    desktop_file_dialog_entry(a,desktop_file_dialog_field(a),field);
     if(search){
         desktop_file_dialog_filter(a,(Rect){16,124,form.w-32,DESKTOP_CONTROL_LP},A_FS_FILTER_TYPE,ICON_TUNE,
                                    "File type",browser_filter_types[a->fs_filter_draft.type]);
@@ -195,6 +225,15 @@ static void desktop_file_dialog_render(App *a){
                                    "Sort by",browser_filter_orders[a->fs_filter_draft.sort]);
         desktop_file_dialog_action(a,(Rect){16,form.h-56,MIN(108,(form.w-48)/3),DESKTOP_CONTROL_LP},
                                    A_FS_FILTER_RESET,"Clear filters",ui_free(a),false);
+    }else if(target){
+        desktop_settings_label(a,(Rect){16,122,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,
+                               desktop_file_dialog_target_context_title(a));
+        desktop_settings_label(a,(Rect){16,141,form.w-32,34},DESKTOP_FONT_BODY,2,TEXT,
+                               desktop_file_dialog_target_context_path(a));
+        desktop_settings_label(a,(Rect){16,177,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,
+                               tr("Enter a path relative to the volume root."));
+        desktop_settings_label(a,(Rect){16,197,form.w-32,29},DESKTOP_FONT_SECONDARY,2,
+                               a->fs_prompt[0]&&!valid_target?RED:MUTED,desktop_file_dialog_target_note(a));
     }else{
         FileVolume *volume=current_volume(a);
         const char *root=volume&&!strcmp(volume->id,"home")?tr("Home folder"):
@@ -210,8 +249,9 @@ static void desktop_file_dialog_render(App *a){
     int y=form.h-56,x=form.w-16-primary;
     desktop_file_dialog_action(a,(Rect){x-cancel-8,y,cancel,DESKTOP_CONTROL_LP},A_BACK,"Cancel",ui_free(a),false);
     bool apply=search?strlen(a->fs_prompt)<sizeof(a->fs_query):a->fs_prompt[0]!=0;
+    if(target)apply=valid_target&&files_writable(a);
     desktop_file_dialog_action(a,(Rect){x,y,primary,DESKTOP_CONTROL_LP},A_FS_PROMPT_NEXT,
-                               search?"Apply":folder?"Create folder":"Open folder",ui_free(a)&&apply,true);
+                               action,ui_free(a)&&apply,true);
     if(a->focus>0&&a->focus<a->button_count)desktop_focus_ring(a);
     if(a->focus<0||a->focus>=a->button_count)a->focus=0;
     for(int i=0;i<a->button_count;i++)a->buttons[i].r.y+=DESKTOP_FILE_DIALOG_Y;

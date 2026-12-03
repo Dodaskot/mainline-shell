@@ -193,10 +193,15 @@ static char *desktop_file_place_path(unsigned place){
     return g_build_filename(home,file_places[place].fallback,NULL);
 }
 
+static bool desktop_file_target_prompt(const App *a){
+    return desktop_files_own_frame&&!desktop_mobile_session&&a->screen==FILE_PROMPT&&
+           (a->fs_prompt_kind==J_FS_WRITE||a->fs_prompt_kind==J_FS_RENAME);
+}
+
 static bool desktop_file_prompt_window(const App *a){
     return desktop_files_window()&&a->screen==FILE_PROMPT&&
         (a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR||
-         (desktop_files_own_frame&&a->fs_prompt_kind==J_FS_QUERY));
+         (desktop_files_own_frame&&a->fs_prompt_kind==J_FS_QUERY)||desktop_file_target_prompt(a));
 }
 
 static bool desktop_file_mkdir_prompt(const App *a){

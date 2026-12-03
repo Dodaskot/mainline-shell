@@ -48,6 +48,7 @@ static const char *accessible_file_prompt(const App *a)
     case J_FS_QUERY: return "Search and filters";
     case J_FS_MKDIR: return "New folder";
     case J_FS_WRITE: return "New text file";
+    case J_FS_RENAME: return desktop_file_fixed_dialog(a) ? "Rename" : NULL;
     case J_THEME_NAME: return "Theme name";
     default: return NULL;
     }
@@ -686,6 +687,13 @@ static void accessible_sync(App *a)
         snprintf(current,sizeof(current),tr("Current theme: %s"),ui_theme->name);
         if (g_strcmp0(atk_object_get_description(accessible_page), current))
             atk_object_set_description(accessible_page, current);
+    } else if (!protected && desktop_file_fixed_dialog(a) && desktop_file_target_prompt(a)) {
+        char details[PATH_LEN+384];
+        snprintf(details,sizeof(details),"%s\n%s\n%s\n%s",desktop_file_dialog_target_context_title(a),
+                 desktop_file_dialog_target_context_path(a),tr("Enter a path relative to the volume root."),
+                 desktop_file_dialog_target_note(a));
+        if (g_strcmp0(atk_object_get_description(accessible_page),details))
+            atk_object_set_description(accessible_page,details);
     } else if (!protected && !a->qs.visible && a->screen == FILE_BROWSER) {
         const FileVolume *volume = current_volume(a);
         const bool home = volume && !strcmp(volume->id, "home");
