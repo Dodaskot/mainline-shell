@@ -94,7 +94,9 @@ def exercise(stage, out, ukrainian):
 
         run("wlr-randr", "--output", OUTPUTS[0], "--custom-mode", "1280x720@60Hz", "--pos", "0,0",
             "--output", OUTPUTS[1], "--custom-mode", "1280x720@60Hz", "--pos", "1280,0")
-        chrome = stack.enter_context(process([lib / "native-session-start"], env, out / "chrome.log"))
+        chrome_log = out / "chrome.log"
+        chrome = stack.enter_context(process([lib / "native-session-start"],
+                                             dict(env, WAYLAND_DEBUG="client"), chrome_log))
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
@@ -129,23 +131,55 @@ def exercise(stage, out, ukrainian):
             with Image.open(png) as source:
                 return source.convert("RGB").crop((0, 40, 1280, 640))
 
+        def action_failure_evidence():
+            state = json.dumps(windows(), ensure_ascii=False)
+            print(f"Windows at launcher action failure: {state}", flush=True)
+            trace = [line for line in chrome_log.read_text(errors="replace").splitlines()
+                     if "wl_keyboard#" in line or "mainline-window-menu" in line
+                     or "mainline-launcher" in line or "mainline-shell:" in line]
+            print("\n".join(trace[-45:]), flush=True)
+            capture(invoking, "failed-invoking-output")
+            capture(adjacent, "failed-adjacent-output")
+
+        def open_actions(capture_search=False):
+            key(57, 64)  # Super+Space
+            search = wait_for(lambda: chrome_item(lambda node: node.get_state_set().contains(Atspi.StateType.FOCUSED)
+                                                  and node.get_editable_text_iface() is not None), "launcher search", chrome)
+            assert search.get_editable_text_iface().set_text_contents(query)
+            result = wait_for(lambda: named(result_name), "named focused-window search result", chrome).get_name()
+            assert not named(result_name.replace(TITLES[0], TITLES[1]))
+            if capture_search:
+                capture(invoking, "search-result")
+            key(28)  # Enter activates the selected command.
+            try:
+                wait_for(lambda: named(minimize), "visible named window action", chrome)
+            except RuntimeError:
+                action_failure_evidence()
+                raise
+            return result
+
         time.sleep(.45)
         mode = 1 if ukrainian else 2
         assert any(line.rstrip().endswith(f".configure({mode})") and "zxdg_toplevel_decoration_v1#" in line
                    for line in local_trace.read_text().splitlines())
         adjacent_before = capture(adjacent, "adjacent-before")
-        key(57, 64)  # Super+Space
-        search = wait_for(lambda: chrome_item(lambda node: node.get_state_set().contains(Atspi.StateType.FOCUSED)
-                                              and node.get_editable_text_iface() is not None), "launcher search", chrome)
-        assert search.get_editable_text_iface().set_text_contents(query)
-        result = wait_for(lambda: named(result_name), "named focused-window search result", chrome).get_name()
-        assert not named(result_name.replace(TITLES[0], TITLES[1]))
-        capture(invoking, "search-result")
-        key(28)  # Enter activates the selected command.
-        wait_for(lambda: named(minimize, focused=True), "focused window actions", chrome)
+        result = open_actions(capture_search=True)
+        reported_focus = named(minimize, focused=True) is not None
         capture(invoking, "window-actions")
         adjacent_after = capture(adjacent, "adjacent-after")
         assert ImageChops.difference(adjacent_before, adjacent_after).getbbox() is None
+        key(108)  # Down moves from the initially focused Minimize to Maximize.
+        key(28)
+        try:
+            wait_for(lambda: window(TITLES[0])["maximized"] and not named(minimize),
+                     "Down and Enter maximize the named local client", compositor)
+        except RuntimeError:
+            action_failure_evidence()
+            raise
+        assert not window(TITLES[1])["maximized"]
+        run(lib / "mainline-desktop-control", "window", str(local["id"]), "maximize")
+        wait_for(lambda: not window(TITLES[0])["maximized"], "original client restored", compositor)
+        open_actions()
         key(1)
         wait_for(lambda: not named(minimize), "menu dismissed", chrome)
         key(30)  # 'a' must reach the original focused terminal.
@@ -155,7 +189,9 @@ def exercise(stage, out, ukrainian):
         assert final["id"] == local["id"] and final["focused"] and final["output"] == invoking
         report = {"query": query, "result": result, "client_decoration": decoration,
                   "invoking_output": invoking, "adjacent_output": adjacent, "window_id": final["id"],
-                  "focused_action": minimize, "original_terminal_input": "a", "adjacent_pixels_equal": True}
+                  "initial_action": minimize, "atspi_reported_initial_focus": reported_focus,
+                  "keyboard_maximized_local_window": True, "original_terminal_input": "a",
+                  "adjacent_pixels_equal": True}
         (out / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         print(json.dumps(report, ensure_ascii=False))
 
