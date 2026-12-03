@@ -490,6 +490,9 @@ class Output:
         self.popup_closing = False
         self.popup_motion = 0
         self.popup_key = ()
+        self.notice_peer = None
+        self.notice_watch = 0
+        self.notice_view = ()
         self.active_workspace = None
         self.dock_cue_update = 0
         self.gesture = None
@@ -1139,6 +1142,7 @@ class Output:
             self.dock_cue_update = 0
         if self.popup:
             window = self.popup
+            self.close_notices()
             if self.details:
                 self.details.close()
                 self.details = None
@@ -1696,7 +1700,7 @@ class Output:
                 if command:
                     peer.sendall(command.encode("ascii"))
                     # Read the acknowledgement/state when the operation publishes it.
-                    if command.startswith(("page ", "dnd ")):
+                    if command.startswith("dnd "):
                         state = json.loads(peer.recv(65536))
                 return state
         except UI_ERRORS:
@@ -1704,39 +1708,114 @@ class Output:
 
     def notifications(self):
         self.popup_body.set_size_request(min(430, self.output["rect"]["width"] - 20), -1)
-        self.heading(self.tr("Notifications", "Сповіщення"),
-                     button(self.tr("Controls", "Керування"), lambda: self.open("quick"), "sliders"))
+        self.popup_focus = button(self.tr("Controls", "Керування"), lambda: self.open("quick"), "sliders")
+        self.heading(self.tr("Notifications", "Сповіщення"), self.popup_focus)
         scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_max_content_height(420)
         scrolled.set_propagate_natural_height(True)
+        self.notice_scroller = scrolled
         self.notification_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         scrolled.add(self.notification_list)
         self.popup_body.add(scrolled)
-        self.show_notices()
+        self.notice_view = ()
+        address = os.environ.get("MAINLINE_SHELL_NOTIFICATIONS_SOCKET")
+        if not address:
+            self.show_notices(None)
+            return
+        peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        peer.setblocking(False)
+        try:
+            peer.connect(address)
+        except OSError:
+            peer.close()
+            self.show_notices(None)
+            return
+        self.notice_peer = peer
+        self.notice_watch = GLib.io_add_watch(peer.fileno(), GLib.PRIORITY_DEFAULT,
+                                             GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.read_notices)
 
-    def show_notices(self, command=None):
-        state = self.send_notice(command)
+    def close_notices(self):
+        if self.notice_watch:
+            GLib.source_remove(self.notice_watch)
+            self.notice_watch = 0
+        if self.notice_peer:
+            self.notice_peer.close()
+            self.notice_peer = None
+
+    def read_notices(self, _fd, _condition):
+        try:
+            data = self.notice_peer.recv(65536)
+            if data:
+                self.show_notices(json.loads(data))
+                return GLib.SOURCE_CONTINUE
+        except BlockingIOError:
+            return GLib.SOURCE_CONTINUE
+        except (OSError, ValueError):
+            pass
+        self.notice_watch = 0  # GLib removes the current source on return.
+        self.close_notices()
+        self.show_notices(None)
+        return GLib.SOURCE_REMOVE
+
+    def notice_request(self, command):
+        if self.notice_peer is None:
+            return
+        try:
+            self.notice_peer.send(command.encode("ascii"))
+        except OSError:
+            self.close_notices()
+            self.show_notices(None)
+
+    def show_notices(self, state):
+        rows = state["rows"] if state else []
+        page = state["page"] if state else 0
+        older = state.get("older", False) if state else False
+        view = (rows, page, older) if state else None
+        if view == self.notice_view:
+            return
+        self.notice_view = view
+        focus = getattr(self.popup.get_focus(), "notice_target", None)
+        targets = {}
+
+        def action(container, key, title, command):
+            widget = button(title, lambda: self.notice_request(command))
+            widget.notice_target = key
+            targets[key] = widget
+            container.add(widget)
+
         replace_contents(self.notification_list)
-        if not state.get("rows"):
+        if state is None:
+            self.notification_list.add(label(self.tr("Notifications are unavailable", "Сповіщення недоступні"), xalign=0))
+        elif not rows:
             self.notification_list.add(label(self.tr("No notifications", "Немає сповіщень"), xalign=0))
-        for notice in state.get("rows", []):
+        for notice in rows:
             self.notification_list.add(mark(label(notice["summary"], xalign=0, wrap=True), "ml-heading"))
             if notice.get("body"):
                 self.notification_list.add(label(notice["body"], xalign=0, wrap=True, max_width_chars=42))
             actions = Gtk.Box(spacing=4)
             for index, (_, title) in enumerate(notice.get("actions", [])):
-                payload = f'action {notice["id"]} {index} {notice["revision"]}'
-                actions.add(button(title, lambda request=payload: self.send_notice(request)))
+                key = notice["id"], notice["revision"], index
+                action(actions, key, title, f"action {key[0]} {index} {key[1]}")
             self.notification_list.add(actions)
-        page = state.get("page", 0)
-        if page or state.get("total", 0) > len(state.get("rows", [])):
+        if page or older:
             nav = Gtk.Box(spacing=6)
             if page:
-                nav.add(button(self.tr("Newer", "Новіші"), lambda: self.show_notices(f"page {page - 1}")))
-            nav.add(button(self.tr("Older", "Старіші"), lambda: self.show_notices(f"page {page + 1}")))
+                action(nav, "newer", self.tr("Newer", "Новіші"), f"page {page - 1}")
+            if older:
+                action(nav, "older", self.tr("Older", "Старіші"), f"page {page + 1}")
             self.notification_list.add(nav)
         self.notification_list.show_all()
+        rect = self.output["rect"]
+        width = min(430, rect["width"] - 20)
+        _, height = self.notification_list.get_preferred_height_for_width(max(1, width - 24))
+        limit = min(420, max(1, rect["height"] - self.profile["height"] - self.bottom_size[1] - 64))
+        self.notice_scroller.set_min_content_height(min(height, limit))
+        if self.popup.get_mapped():
+            natural = self.popup_body.get_preferred_size()[1]
+            self.popup.resize(max(1, natural.width), max(1, natural.height))
+        if focus is not None:
+            targets.get(focus, self.popup_focus).grab_focus()
 
     def quick_settings(self):
         self.popup_body.set_size_request(min(427, self.output["rect"]["width"] - 20), -1)

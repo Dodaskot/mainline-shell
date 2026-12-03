@@ -249,7 +249,9 @@ class Notifications:
     def send(self, client):
         page = min(self.clients[client], max(0, (len(self.rows)-1)//PAGE))
         self.clients[client] = page
-        state = dict(dnd=self.dnd, page=page, total=len(self.rows), banner=self.banner.identifier, rows=self.rows[page*PAGE:(page+1)*PAGE])
+        end = (page + 1) * PAGE
+        state = dict(dnd=self.dnd, page=page, total=len(self.rows), banner=self.banner.identifier,
+                     older=end < len(self.rows), rows=self.rows[page * PAGE:end])
         try:
             client.send(json.dumps(state, ensure_ascii=False).encode())
         except OSError:
