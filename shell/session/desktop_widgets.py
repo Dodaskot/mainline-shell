@@ -133,6 +133,23 @@ def style(settings):
     button_light = "none" if flat else "linear-gradient(166deg, alpha(white, .22), alpha(white, 0) 76%)"
     button_rim = "none" if flat else f"inset 0 1px alpha(white, .35), inset 0 -1px alpha({accent}, .22)"
     selection = f"mix({shade}, {accent}, .36)"
+    dock_material = ""
+    if not flat:
+        light = settings.get("theme") == "daylight"
+        dock_material = f"""
+        .ml-dock.ml-chrome-glass {{
+          background-color: alpha({shade}, {'.30' if light else '.50'});
+          background-image: linear-gradient(168deg, alpha(white, .17), transparent 28%, transparent 76%, alpha({glass}, .20)),
+                            linear-gradient(113deg, alpha({rim}, .12), transparent 42%, alpha({accent}, .08));
+          border-color: alpha({rim}, .74);
+          box-shadow: inset 0 1px 2px alpha(white, .91), inset 1px 0 3px alpha(white, .42),
+                      inset -1px 0 3px alpha({accent}, .36), inset 0 -2px 3px alpha({rim}, .72);
+        }}
+        """
+        if light:
+            dock_material += "\n".join(
+                f".ml-dock .ml-chrome-tile.ml-{name} {{ background-color: alpha({color}, .58); }}"
+                for name, color in DAYLIGHT_TILE_TINTS.items())
     daylight_chrome = ""
     if not flat and settings.get("theme") == "daylight":
         daylight_chrome = f"""
@@ -374,6 +391,7 @@ def style(settings):
           border-color: {accent}; outline-color: {accent};
         }}
         {daylight_chrome}
+        {dock_material}
         """.encode())
     return provider
 

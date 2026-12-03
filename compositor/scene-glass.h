@@ -91,6 +91,12 @@ static void scene_glass_remove(struct scene_glass_view *view) {
 	}
 }
 
+static void scene_glass_update_visibility(struct scene_glass_view *view) {
+	bool active = view->dock ? view->server->dock_glass_active : view->server->glass_active;
+	struct wlr_scene_buffer *marker = view->marker;
+	wlr_scene_node_set_enabled(&marker->node, active && marker->dst_width > 0 && marker->dst_height > 0);
+}
+
 static void scene_glass_set(struct scene_glass_view *view, struct mainline_server *server,
 		struct wlr_scene_tree *parent, float radius, int width, int height) {
 	if (!view->marker) {
@@ -109,7 +115,7 @@ static void scene_glass_set(struct scene_glass_view *view, struct mainline_serve
 	}
 	view->radius = radius;
 	wlr_scene_buffer_set_dest_size(view->marker, width, height);
-	wlr_scene_node_set_enabled(&view->marker->node, server->glass_active && width > 0 && height > 0);
+	scene_glass_update_visibility(view);
 }
 
 static void scene_glass_window(struct mainline_toplevel *window) {
@@ -157,6 +163,22 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 	if (!role) {
 		return;
 	}
+	layer->glass.dock = !strcmp(role, "mainline-handle") || !strcmp(role, "mainline-dock");
+	if (!strcmp(role, "mainline-dock")) {
+		/* The gesture surface also contains clear space below the dock. Its
+		 * committed input area identifies the settled body after the morph. */
+		const pixman_box32_t *box = pixman_region32_extents(&root->input_region);
+		int width = box->x2 - box->x1, height = box->y2 - box->y1;
+		if (width > 0 && height >= 40) {
+			scene_glass_set(&layer->glass, layer->server, layer->scene->tree, 26, width, height);
+			if (layer->glass.marker) {
+				wlr_scene_node_set_position(&layer->glass.marker->node, box->x1, box->y1);
+			}
+		} else {
+			scene_glass_remove(&layer->glass);
+		}
+		return;
+	}
 	for (size_t i = 0; i < sizeof(bodies) / sizeof(*bodies); ++i) {
 		if (!strcmp(role, bodies[i].role)) {
 			/* The same name is also used by the thin gesture handle. */
@@ -189,24 +211,24 @@ static void scene_glass_refresh(struct mainline_server *server) {
 		return;
 	}
 	server->glass_have_settings = present;
-	bool active = false;
+	bool active = false, dock_active = true;
 	if (present) {
 		server->glass_settings = settings;
 		json_object *config = window_motion_config("settings.json"), *theme, *effects;
-		active = json_object_object_get_ex(config, "theme", &theme) &&
-			json_object_is_type(theme, json_type_string) && !strcmp(json_object_get_string(theme), "daylight") &&
-			(!json_object_object_get_ex(config, "effects", &effects) ||
-			 !json_object_is_type(effects, json_type_int) || json_object_get_int(effects) != 0);
+		dock_active = !json_object_object_get_ex(config, "effects", &effects) ||
+			!json_object_is_type(effects, json_type_int) || json_object_get_int(effects) != 0;
+		active = dock_active && json_object_object_get_ex(config, "theme", &theme) &&
+			json_object_is_type(theme, json_type_string) && !strcmp(json_object_get_string(theme), "daylight");
 		json_object_put(config);
 	}
-	if (active == server->glass_active) {
+	if (active == server->glass_active && dock_active == server->dock_glass_active) {
 		return;
 	}
 	server->glass_active = active;
+	server->dock_glass_active = dock_active;
 	struct scene_glass_view *view;
 	wl_list_for_each(view, &server->glass_views, link) {
-		struct wlr_scene_buffer *marker = view->marker;
-		wlr_scene_node_set_enabled(&marker->node, active && marker->dst_width > 0 && marker->dst_height > 0);
+		scene_glass_update_visibility(view);
 	}
 }
 
@@ -241,6 +263,7 @@ static struct wlr_scene *scene_glass_create(struct mainline_server *server) {
 	if (set && scene) {
 		/* Keep the transparent backing buffer available to geometry animations. */
 		server->glass_marker_buffer = wlr_buffer_lock(&marker->base);
+		server->dock_glass_active = true;
 		scene_glass_refresh(server);
 	}
 	wlr_buffer_drop(&marker->base);
@@ -257,7 +280,7 @@ static bool scene_glass_commit(struct mainline_output *output, struct wlr_scene_
 		return wlr_scene_output_commit(scene, NULL);
 	}
 	scene_glass_refresh(server);
-	if (!server->glass_active || !wlr_scene_output_needs_frame(scene)) {
+	if ((!server->glass_active && !server->dock_glass_active) || !wlr_scene_output_needs_frame(scene)) {
 		return wlr_scene_output_commit(scene, NULL);
 	}
 	pixman_region32_t repaint;

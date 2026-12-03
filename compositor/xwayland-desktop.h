@@ -339,6 +339,9 @@ static void start_xwayland(struct mainline_server *server, struct wlr_compositor
 	}
 	server->xauthority = create_xauthority(server->xwayland->display_name);
 	server->xwayland_popups = wlr_scene_tree_create(server->layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY]);
+	if (server->xwayland_popups && server->desktop_dock_tree) {
+		wlr_scene_node_place_below(&server->xwayland_popups->node, &server->desktop_dock_tree->node);
+	}
 	if (!server->xauthority || !server->xwayland_popups ||
 			setenv("MAINLINE_SHELL_XAUTHORITY", server->xauthority, true) < 0 ||
 			setenv("XAUTHORITY", server->xauthority, true) < 0 ||

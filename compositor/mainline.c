@@ -125,6 +125,7 @@ struct scene_glass_view {
 	struct wl_listener sample, destroy;
 	struct wl_list link;
 	float radius;
+	bool dock;
 #endif
 };
 
@@ -142,11 +143,12 @@ struct mainline_server {
 	struct wl_list glass_views;
 	struct stat glass_settings;
 	uint64_t glass_check_after;
-	bool glass_have_settings, glass_active;
+	bool glass_have_settings, glass_active, dock_glass_active;
 #endif
 	struct wlr_scene_output_layout *scene_layout;
 	struct wlr_scene_tree *app_tree;
 	struct wlr_scene_tree *fullscreen_tree;
+	struct wlr_scene_tree *desktop_dock_tree;
 	struct wlr_scene_tree *drag_icons, *drag_icon;
 	struct wlr_scene_tree *lock_backgrounds, *lock_surfaces;
 	struct mainline_lock *lock;
@@ -1692,13 +1694,18 @@ static bool arrange_layers(struct mainline_output *output) {
 					layer_pass != pass) {
 				continue;
 			}
-			struct wlr_scene_tree *tree = server->layer_tree[surface->current.layer];
+			bool dock = server->desktop_dock_tree && surface->namespace &&
+				strcmp(surface->namespace, "mainline-handle") == 0 &&
+				surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+			struct wlr_scene_tree *tree = dock ? server->desktop_dock_tree :
+				server->layer_tree[surface->current.layer];
 			if (layer->scene->tree->node.parent != tree) {
 				wlr_scene_node_reparent(&layer->scene->tree->node, tree);
 			}
 			if (surface->surface->mapped) {
 				wlr_scene_layer_surface_v1_configure(layer->scene, &full, &usable);
-				bool hide = fullscreen && !server->mobile && surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+				bool hide = fullscreen && !server->mobile &&
+					(dock || surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP);
 				wlr_scene_node_set_enabled(&layer->scene->tree->node, !hide);
 			} else if (surface->initial_commit) {
 				struct wlr_box provisional = usable;
@@ -3086,6 +3093,14 @@ int main(int argc, char *argv[]) {
 		server.layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP] = wlr_scene_tree_create(&server.scene->tree);
 	}
 	server.layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] = wlr_scene_tree_create(&server.scene->tree);
+	if (!server.mobile) {
+		/* Keep the dock above application surfaces and below shell popovers.
+		 * Its layer-shell role still determines focus and the output workarea. */
+		server.desktop_dock_tree = wlr_scene_tree_create(server.layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY]);
+		if (!server.desktop_dock_tree) {
+			return 1;
+		}
+	}
 	server.drag_icons = wlr_scene_tree_create(&server.scene->tree);
 	server.lock_backgrounds = wlr_scene_tree_create(&server.scene->tree);
 	server.lock_surfaces = wlr_scene_tree_create(&server.scene->tree);

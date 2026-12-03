@@ -24,7 +24,7 @@ PATTERN_APP = "org.example.GlassFixture"
 COLORS = (((.04, .18, .64), (.92, .08, .1)), ((.08, .8, .14), (.85, .7, .07)))
 
 
-def fixture():
+def fixture(maximize=True):
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import GLib, Gtk
@@ -54,7 +54,8 @@ def fixture():
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, switch)
     window.connect("destroy", Gtk.main_quit)
     window.show_all()
-    window.maximize()
+    if maximize:
+        window.maximize()
     Gtk.main()
 
 

@@ -220,6 +220,10 @@ jobs:
             --stage "$stage" --artifacts "$out/terminal-frame-aurora" --theme aurora
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_glass_backdrop.py" \
             "$stage" "$out/glass-backdrop-pixman" normal 1 pixman
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_material.py" \
+            "$stage" "$out/dock-material" daylight pixman
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_stacking.py" \
+            --stage "$stage" --artifacts "$out/dock-stacking"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
             --stage "$stage" --artifacts "$out/files-german"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
@@ -265,6 +269,8 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/popup-output-loss/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/dock/
             ${{ steps.verify.outputs.artifacts_dir }}/dock-keyboard/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/dock-material/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/dock-stacking/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/dock-density/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/terminal-shortcuts/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/terminal-frame*/**/*
