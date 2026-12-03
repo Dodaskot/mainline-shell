@@ -83,6 +83,8 @@ jobs:
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
           /usr/bin/python -B shell/tests/test_desktop_window_overview.py \
             --stage "$stage" --artifacts "$out/window-overview"
+          /usr/bin/python -B shell/tests/test_desktop_launcher_window_actions.py \
+            --stage "$stage" --artifacts "$out/launcher-window-actions"
           /usr/bin/python -B shell/tests/test_desktop_fullscreen_focus.py \
             --compositor "$lib/mainline-compositor" --chrome "$lib/desktop_chrome.py" --artifacts "$out/fullscreen-focus"
           /usr/bin/python -B shell/tests/test_native_directional_focus.py \
@@ -97,6 +99,7 @@ jobs:
           /usr/bin/python -B "$xwayland_motion" --stage "$stage" --reduced --artifacts "$out/xwayland-motion-reduced"
           /usr/bin/python -B "$xwayland_motion" --stage "$stage" --transfer --artifacts "$out/xwayland-transfer"
           /usr/bin/python -B "$xwayland_motion" --stage "$stage" --transfer --reduced --artifacts "$out/xwayland-transfer-reduced"
+          /usr/bin/python -B "$xwayland_motion" --stage "$stage" --transfer --popup --artifacts "$out/xwayland-transfer-popup"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
           /usr/bin/python -B shell/tests/test_desktop_files_height.py --stage "$stage" --artifacts "$out/files-height"
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
@@ -137,6 +140,7 @@ jobs:
             ${{ runner.temp }}/native-arch/cross-output-*/
             ${{ runner.temp }}/native-arch/decoration/
             ${{ runner.temp }}/native-arch/window-overview/
+            ${{ runner.temp }}/native-arch/launcher-window-actions/
             ${{ runner.temp }}/native-arch/fullscreen-focus/
             ${{ runner.temp }}/native-arch/directional-focus/
             ${{ runner.temp }}/native-arch/snap-limits/
