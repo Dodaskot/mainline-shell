@@ -210,18 +210,25 @@ def run_browser(stage, result, cpu):
         resize(390, 630)
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
+        keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
+                                                        stdout=subprocess.PIPE, text=True, bufsize=1))
+        stack.callback(keyboard.terminate)
+        assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ready'
         click_control('Browser')
         find('Wikipedia')
         time.sleep(.36)
         frame('01-start')
         click_control('Search or type an address', last=True, height=48)
         find('Search or type an address', Atspi.Role.ENTRY)
-        keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
-                                                        stdout=subprocess.PIPE, text=True, bufsize=1))
-        stack.callback(keyboard.terminate)
-        assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ready'
+        find('Enter')
         type_address('http://127')
-        wait_for(lambda: text_expected('http://127'), 'first address fragment', session)
+        try:
+            wait_for(lambda: text_expected('http://127'), 'first address fragment', session)
+        except RuntimeError as error:
+            nodes = controls('Search or type an address', Atspi.Role.ENTRY)
+            draft = Atspi.Text.get_text(nodes[0], 0, -1) if nodes else None
+            frame('02-address-timeout')
+            raise RuntimeError(f'{error}; actual address draft: {draft!r}') from error
         frame('02-address-portrait')
         rotate('90')
         wait_for(lambda: text_expected('http://127'), 'address after rotation 90°', session)
@@ -236,7 +243,12 @@ def run_browser(stage, result, cpu):
         wait_for(lambda: text_expected(url), 'address after rotation 270°', session)
         frame('04-address-landscape-270')
         click_control('Enter', height=48)
-        landscape = wait_for(lambda: probe('/', 598), 'real landscape CSS viewport', session, 16)
+        try:
+            landscape = wait_for(lambda: probe('/', 598), 'real landscape CSS viewport', session, 16)
+        except RuntimeError as error:
+            frame('05-viewport-timeout')
+            print((result / 'session.log').read_text()[-12000:], flush=True)
+            raise RuntimeError(f'{error}; loopback requests: {server.requests!r}; page metrics: {server.views!r}') from error
         wait_for(lambda: web_frame('05-page-landscape', (18, 102, 164)), 'visible WebKit page', session, 16)
         rotate('0')
         portrait = wait_for(lambda: probe('/', 358), 'real portrait CSS viewport', session)

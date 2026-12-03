@@ -60,16 +60,17 @@ def run(stage, result):
         os.environ.pop("AT_SPI_BUS_ADDRESS", None)
         Atspi.init()
 
-        def find(parent, name=None, role=None):
+        def find(parent, name=None, role=None, pid=None):
             try:
                 parent.clear_cache()
                 return next((child for index in range(parent.get_child_count())
                              if (child := parent.get_child_at_index(index)) and (name is None or child.get_name() == name)
-                             and (role is None or child.get_role() == role)), None)
+                             and (role is None or child.get_role() == role)
+                             and (pid is None or child.get_process_id() == pid)), None)
             except GLib.Error:
                 return None
 
-        app = wait_for(lambda: find(Atspi.get_desktop(0), "Mainline Shell", Atspi.Role.APPLICATION),
+        app = wait_for(lambda: find(Atspi.get_desktop(0), "Mainline Shell", Atspi.Role.APPLICATION, renderer),
                        "Mobile accessibility tree", session)
 
         def page(name=None):
@@ -110,7 +111,9 @@ def run(stage, result):
 
         def click(x, y):
             move(x, y)
+            time.sleep(.045)
             pointer.send("press")
+            time.sleep(.045)
             pointer.send("release")
 
         def tap(frame, name, height=None):
@@ -129,7 +132,10 @@ def run(stage, result):
             subprocess.run(["grim", result / (name + ".png")], env=env, check=True, timeout=4)
 
         def active(name):
-            return wait_for(lambda: page("Theme").get_description().endswith(name), f"active theme {name}", session)
+            def updated():
+                frame = find(app, "Theme", Atspi.Role.FRAME)
+                return frame is not None and frame.get_description().endswith(name)
+            return wait_for(updated, f"active theme {name}", session)
 
         def slider(frame, name, desired):
             x, y, w, h = bounds(frame,name,48)
@@ -194,7 +200,11 @@ def run(stage, result):
             tap(volumes, "Home")
             files = page()
             tap(files, f"{code}.a22xtheme")
-            active(name)
+            try:
+                active(name)
+            except RuntimeError:
+                snap(f"import-{look}-timeout")
+                raise
             installed = config / "themes" / f"{code}.theme"
             assert installed.is_file(), (code, look)
             flags = int.from_bytes(installed.read_bytes()[8:12], "little")
