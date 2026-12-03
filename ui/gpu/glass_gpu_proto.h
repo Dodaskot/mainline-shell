@@ -21,7 +21,9 @@
 #define A22X_GLASS_GPU_PROTO_H
 #include <stdint.h>
 /* A pane of glass as the interface hands it over: native pixels. */
-enum{GG_ROOT,GG_BUTTON,GG_INLAID_BUTTON};          /* a root pane (a container, a card, a bar) or a button on one */
+/* Daylight's desktop Settings tile is still inlaid. Existing helpers classify
+   both inlaid kinds as buttons using the same numeric threshold. */
+enum{GG_ROOT,GG_BUTTON,GG_INLAID_BUTTON,GG_DESKTOP_DAYLIGHT_TILE};
 #define GG_PANES 96
 typedef struct{
     float box[4];                 /* x0 y0 x1 y1 */

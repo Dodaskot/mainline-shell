@@ -242,7 +242,11 @@ static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
 static void desktop_settings_row_fixed(App *a,Rect row,int id,int glyph,const char *label,
                                        const char *detail,bool enabled,bool chosen,int tone){
     int radius=tone>=0?16:12;
+    int panes_before=gg_count;
     desktop_settings_tile(a,row,id,radius,tone);
+    if(tone>=0&&!desktop_mobile_session&&ui_theme->material==MATERIAL_DAYLIGHT&&
+       gg_mode&&gg_count==panes_before+1&&gg.panes[panes_before].kind==GG_INLAID_BUTTON)
+        gg.panes[panes_before].kind=GG_DESKTOP_DAYLIGHT_TILE;
     desktop_settings_group_icon(a,glyph,row.x+16,row.y+(row.h-22)/2,22,enabled?ORANGE:MUTED);
     Rect title={row.x+48,row.y,row.w-82,row.h};
     if(detail)title.h=34;

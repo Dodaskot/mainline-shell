@@ -848,6 +848,9 @@ static const char*GG_GLASS_FS=
     "#endif\n"
     "#ifndef FLAT_COMPLEMENT\n"
     "  G=N.xy/max(length(N.xy),1e-7);\n"
+    /* The pale desktop tile receives diffuse fill from the studio ceiling.
+       Keep the traced scene, thickness and lower return of the inlaid lens. */
+    "  float overheadFill=prm.w>2.5?max(-G.y,0.):0.;\n"
     "  vec3 ra=eta*cz-sqrt(1.-eta*eta*(1.-cz*cz)),len=hh/max(eta-ra*cz,.05),off=ra*len;vec2 inv=N.xy/res;highp vec3 col;\n"
     "  float path=len.g,ink=0.;vec2 focusShift=vec2(0.);\n"
     "#ifndef ROOT\n"
@@ -949,6 +952,7 @@ static const char*GG_GLASS_FS=
     "      indirect=mix(indirect,surround,.25*weight);\n"
     "      col=mix(col,surround,weight*(.17+.50*(1.-cz)));\n"
     "    }\n"
+    "    indirect=mix(indirect,col,.94*overheadFill);\n"
     "    col=mix(col,indirect,baseF);ink=.80*printSample.a*(1.-baseF.g);\n"
     "  }else\n"
     "#endif\n"
@@ -999,7 +1003,7 @@ static const char*GG_GLASS_FS=
     /* The angular source image follows the curved normal along the shoulder.
        Keep its broad-crown counterpart in faceReflection Fresnel weighted. */
     "    }else area*=.68;\n"
-    "    float wallDepth=(d-4.5)/3.2;wallPath=exp(-wallDepth*wallDepth)*smoothstep(0.,2.,d);\n"
+    "    float wallDepth=(d-4.5)/3.2;wallPath=exp(-wallDepth*wallDepth)*smoothstep(0.,2.,d)*(1.-.92*overheadFill);\n"
     "    caus=0.;\n"
     "  }\n"
     "#endif\n"
@@ -1030,7 +1034,9 @@ static const char*GG_GLASS_FS=
     "#ifndef ROOT\n"
     "  if(HAS_TINT)key=key/(1.+.67*key);if(INLAID){key=0.;sheen=0.;extra*=.36;wide*=.14*smoothstep(.012,.34,lite.z);}\n"
     "#endif\n"
-    "  col=mix(col,mix(env0,env1,sky*sky),F)+key+sheen+extra+wide+mix(glow.rgb,vec3(1.),.85)*area;\n"
+    "  vec3 roomReflection=mix(env0,env1,sky*sky);\n"
+    "  roomReflection=mix(roomReflection,tint.rgb,.26*overheadFill);\n"
+    "  col=mix(col,roomReflection,F)+key+sheen+extra+wide+mix(glow.rgb,vec3(1.),.85)*area;\n"
     "#ifndef ROOT\n"
     "  if(HAS_TINT){\n"
     "    vec3 focusColor=vec3(0.),cornerShare=vec3(0.),cornerLight=vec3(0.);\n"
