@@ -20,6 +20,7 @@ from test_sway_session import VirtualPointer, wait_for
 SOURCE, TARGET = "Drag source", "Drop target"
 LEFT, RIGHT = "HEADLESS-2", "HEADLESS-1"
 TEXT = "Привіт із Mainline Shell"
+DROP_EVENT = "drop-received: "
 
 
 def client(title):
@@ -50,7 +51,7 @@ def client(title):
     else:
         area.drag_dest_set(Gtk.DestDefaults.ALL, targets, Gdk.DragAction.COPY)
         area.connect("drag-data-received", lambda _widget, _context, _x, _y, selection, *_args:
-                     print(json.dumps({"received": selection.get_text()}, ensure_ascii=False), flush=True))
+                     print(DROP_EVENT + json.dumps(selection.get_text(), ensure_ascii=False), flush=True))
     window.show_all()
     Gtk.main()
 
@@ -99,6 +100,10 @@ def exercise(artifacts, compositor, baseline):
 
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
 
+        def drops():
+            return [json.loads(line.removeprefix(DROP_EVENT)) for line in target_log.read_text().splitlines()
+                    if line.startswith(DROP_EVENT)]
+
         def move(point):
             pointer.send(f"move {point[0]} {point[1]} 2000 1280")
             time.sleep(.04)
@@ -135,8 +140,8 @@ def exercise(artifacts, compositor, baseline):
         move(end)
         right_icon = expect_icon("03-drag-target", end)
         pointer.send("release")
-        received = wait_for(lambda: target_log.read_text().splitlines(), "actual drop to target client", server)
-        assert json.loads(received[0]) == {"received": TEXT}, received
+        received = wait_for(drops, "actual drop to target client", server)
+        assert received == [TEXT], received
         wait_for(lambda: "drag-end" in source_log.read_text(), "source ends drag", server)
         wait_for(lambda: capture("04-released") is None, "no icon after drop", server)
         begin_drag(2)
@@ -146,7 +151,7 @@ def exercise(artifacts, compositor, baseline):
         pointer.send("release")
         wait_for(lambda: source_log.read_text().splitlines().count("drag-end") == 2, "cancelled drag ends", server)
         wait_for(lambda: capture("06-cancelled") is None, "no icon after cancelled drag", server)
-        assert target_log.read_text().splitlines() == received
+        assert drops() == received
         result = {"baseline": baseline, "left_icon": left_icon, "right_icon": right_icon,
                   "left_position": left_position, "right_position": end, "received": TEXT,
                   "outside_release_cancelled": True}
