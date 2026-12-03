@@ -701,6 +701,7 @@ static void desktop_home(App*a){
 }
 #include "desktop_settings.h"
 #include "desktop_theme.h"
+#include "desktop_glass_settings.h"
 
 typedef struct { int action, top, height; } HomeControl;
 static HomeControl home_controls[24];
@@ -925,7 +926,8 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         }else desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
-        else if(desktop_settings_fixed(a)||desktop_theme_fixed(a))desktop_settings_control(a,key,id,true,labels[n],-1);
+        else if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a))
+            desktop_settings_control(a,key,id,true,labels[n],-1);
         else if(desktop_browser_start_scrolls(a))desktop_browser_register(a,key,id,true,tr(labels[n]),-1);
         else register_labeled_button(a,key,id,true,0,tr(labels[n]));
     }
@@ -937,7 +939,7 @@ static void desktop_caption(App *a)
         desktop_fixed_caption(a,"Theme",ICON_LAYERS,desktop_settings_caption_controls(),false);
         return;
     }
-    if(desktop_settings_fixed(a)){
+    if(desktop_settings_fixed(a)||desktop_glass_fixed(a)){
         desktop_fixed_caption(a,"Settings",ICON_TUNE,desktop_settings_caption_controls(),false);
         return;
     }
@@ -1006,6 +1008,10 @@ static bool desktop_action(App*a,int id){
     if(id==D_COPY_TEXT||id==D_PASTE_TEXT){clipboard_start(a,id==D_PASTE_TEXT);return true;}
     if(id>=A_NAV_MODE&&id<A_NAV_MODE+3){a->nav_mode=(unsigned)(id-A_NAV_MODE);a->dirty=true;return true;}
     if(!desktop_mode)return false;
+    if(desktop_glass_fixed(a)&&(id==D_SETTINGS_SEARCH||(id>=D_SETTINGS_GROUP&&id<D_SETTINGS_GROUP+SETTINGS_GROUPS))){
+        screen(a,TOOLS);
+        return desktop_settings_action(a,id);
+    }
     if(desktop_file_action(a,id)||desktop_settings_action(a,id)||desktop_display_action(a,id)||notices_action(a,id)||
        desktop_radio_action(a,id)||desktop_power_action(a,id)||desktop_system_action(a,id))return true;
     if(id==A_TAB+TAB_OVERVIEW||id==A_NAV_HOME||id==D_HOME){desktop_show(a,0);return true;}

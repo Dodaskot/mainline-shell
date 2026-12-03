@@ -689,6 +689,7 @@ typedef struct {
 #ifdef MAINLINE_SHELL
 /* Display/session adapters live outside the recovery startup path. */
 #include "desktop_geometry.h"
+#include "mobile_geometry.h"
 static bool desktop_mode;
 static bool desktop_mobile_session;
 static bool desktop_save_wallpaper(const uint32_t *frame,int width,int height);
@@ -749,6 +750,9 @@ static bool desktop_settings_keyboard(const App *a);
 static bool desktop_settings_fixed(const App *a);
 static Rect desktop_settings_viewport(const App *a);
 static bool desktop_theme_fixed(const App *a);
+static bool desktop_glass_fixed(const App *a);
+static Rect desktop_glass_viewport(const App *a);
+static void render_desktop_glass_settings(App *a);
 static Rect desktop_theme_viewport(const App *a);
 static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
@@ -968,6 +972,7 @@ static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
+    if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
 #endif
     int h=page_height_base(a),room=shell_bottom(a)-page_top(a);return a->screen!=WEB_BROWSER&&room<h?room:h;
@@ -975,6 +980,7 @@ static int page_height(const App*a){
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
+    if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
     if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport();
 #endif
@@ -982,7 +988,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_browser_start_scrolls(a))return true;
+    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
@@ -5844,6 +5850,9 @@ static void animation_glyph(App*a,Rect box,int kind,bool chosen){
 /* Light and glass (2026-11-28, the owner: lighting that can be set): where the glass's light comes from, how high and how
    strong it is, and how far the glass splits colours; the page's own panes show each change at once. */
 static void render_glass_settings(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_glass_fixed(a)){render_desktop_glass_settings(a);return;}
+#endif
     int y=232,row_step=136;bool lit=ui_effects==FX_MAX||gg_readable();
 #ifdef MAINLINE_SHELL
     if(desktop_mode){

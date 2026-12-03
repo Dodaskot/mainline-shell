@@ -30,7 +30,8 @@ typedef struct {
     cairo_surface_t *mask;
 } DesktopText;
 
-enum { DESKTOP_FONT_BODY = 6, DESKTOP_FONT_SECONDARY, DESKTOP_FONT_TITLE };
+enum { DESKTOP_FONT_BODY = 6, DESKTOP_FONT_SECONDARY, DESKTOP_FONT_TITLE,
+       MOBILE_FONT_BODY, MOBILE_FONT_SECONDARY };
 
 static DesktopText *desktop_layout(const char *s, int font, int width, int max_lines, int spacing, bool center)
 {
@@ -56,8 +57,8 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     if (!context) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
     item->layout = pango_layout_new(context);
     PangoFontDescription *desc = pango_font_description_new();
-    static const double size[] = {30, 39, 51, 75, 32, 32, 22.5, 19.5, 25.5};
-    static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600};
+    static const double size[] = {30, 39, 51, 75, 32, 32, 22.5, 19.5, 25.5, 24, 21};
+    static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600, 500, 400};
     pango_font_description_set_family(desc, font == 4 || font == 5 ? "monospace" : "sans-serif");
     pango_font_description_set_weight(desc, (PangoWeight)weight[font]);
     pango_font_description_set_absolute_size(desc, size[font] * PANGO_SCALE);
@@ -81,7 +82,7 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
 {
     /* The raster uses the same native-pixel baselines and line spacing as the
        surrounding atlas. Its A8 rows feed the existing glass ink compositor. */
-    static const int baseline[] = {29, 38, 48, 71, 29, 29, 22, 19, 25};
+    static const int baseline[] = {29, 38, 48, 71, 29, 29, 22, 19, 25, 23, 20};
     if (!item->mask) {
         int width = MIN(item->width >= 0 ? nx(item->width) : item->measured + 4, NW);
         int height = MIN(item->lines * item->spacing, NH);

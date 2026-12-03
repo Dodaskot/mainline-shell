@@ -748,7 +748,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         :shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
     if(button==BTN_LEFT){
         bool caption=inside&&y<84&&x<CW-240;
-        if(desktop_settings_fixed(a)){
+        if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)){
             int controls=w->width-desktop_settings_width()+desktop_settings_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
@@ -926,7 +926,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             return;
         }
     }
-    if((desktop_theme_fixed(a)||(desktop_settings_fixed(a)&&!desktop_settings.keyboard))&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+    if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||(desktop_settings_fixed(a)&&!desktop_settings.keyboard))&&
+       !(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
             if(pressed)desktop_settings_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
             return;
@@ -935,8 +936,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             if(pressed){
                 cancel_pointer(a);
                 int step=key==KEY_PAGEUP?-1:1;
-                if(desktop_theme_fixed(a)){
-                    int page=MAX(DESKTOP_CONTROL_LP,desktop_theme_viewport(a).h-DESKTOP_CONTROL_LP);
+                if(desktop_theme_fixed(a)||desktop_glass_fixed(a)){
+                    int page=MAX(DESKTOP_CONTROL_LP,page_viewport(a).h-DESKTOP_CONTROL_LP);
                     page_scroll_to(a,a->page_scroll+step*page);
                 }else{
                     int page=MAX(DESKTOP_SETTINGS_TILE_HEIGHT_LP,

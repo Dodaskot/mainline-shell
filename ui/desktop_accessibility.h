@@ -482,7 +482,8 @@ static int accessible_toggle(const App *a, int action)
 {
     switch (action) {
     case A_GLASS_MIRROR: return glass_mirror_wanted;
-    case A_GLASS_MOTION: return a->glass_motion;
+    case A_GLASS_MOTION: return a->glass_motion&&(!desktop_glass_fixed(a)||desktop_motion_present());
+    case A_GLASS_GPU: return gg.ready;
     case A_QS_WIFI: return a->wifi_on;
     case A_QS_BT: return a->bt.powered;
     case D_ROTATION: return desktop_rotation_enabled();
@@ -560,6 +561,7 @@ static void accessible_sync(App *a)
         if (!label || !*label) continue;
         Button *button = &a->buttons[i];
         bool effect = button->action >= A_EFFECTS && button->action < A_EFFECTS + FX_COUNT;
+        bool glass_style = button->action >= A_GLASS_STYLE && button->action < A_GLASS_STYLE + GLASS_STYLE_COUNT;
         const Theme *theme = accessible_theme(a, button->action);
         bool slider = button->action == A_QS_BRIGHTNESS || button->action == A_QS_VOLUME;
         int toggle = accessible_toggle(a, button->action);
@@ -572,7 +574,8 @@ static void accessible_sync(App *a)
         if (!node || node->action != button->action || g_strcmp0(node->identity, identity) ||
             g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
             accessible_trim(accessible_page, seen);
-            AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER : (effect || theme) ? ATK_ROLE_RADIO_BUTTON :
+            AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER :
+                (effect || theme || glass_style) ? ATK_ROLE_RADIO_BUTTON :
                 toggle >= 0 ? ATK_ROLE_TOGGLE_BUTTON : ATK_ROLE_PUSH_BUTTON;
             GType type = entry ? mainline_entry_get_type() : slider ? mainline_slider_get_type() : mainline_button_get_type();
             node = (MainlineAccessible *)accessible_object(type, role, label);
@@ -594,6 +597,7 @@ static void accessible_sync(App *a)
             }
         }
         bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) || (theme && desktop_theme_selected(a,theme)) ||
+            (glass_style && button->action == A_GLASS_STYLE + (int)glass_light.style) ||
             (toggle > 0 && button->enabled);
         if (node->checked != checked) {
             node->checked = checked;

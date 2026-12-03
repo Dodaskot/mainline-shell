@@ -141,6 +141,67 @@ def exercise(stage, output, mode, gpu):
             return bool(surface and marker and painted.count(surface[1] + ".commit()") >= 3 and
                         "CPU material fallback" not in painted)
 
+        def verify_light_and_glass(compact=False):
+            prefs = config / "settings.json"
+            click("Glass")
+            if compact:
+                # The renderer may keep the underlying search frame until the new page is presented.
+                wait_for(lambda: checked("Realistic glass"), "compact material page", client)
+            options = ("Back", "Off", "Balanced", "Maximum", "Realistic glass", "Rainbow")
+            option_layout = geometry(options)
+            assert {box[3] for box in option_layout.values()} == {40}, option_layout
+            assert checked("Maximum") and checked("Realistic glass")
+            capture("light-and-glass-compact" if compact else "light-and-glass-qhd")
+            if compact:
+                # The last group starts below the initial viewport, and Tab reveals it.
+                assert visible("Reset light and glass") is None
+                click("Rainbow")
+                wait_for(lambda: checked("Rainbow"), "compact material selection", client)
+                for name in options:
+                    key(15)
+                    wait_for(lambda: focused(name), f"compact Light and glass Tab on {name}", client)
+                for name in ("Light direction −", "Light direction +", "Light height −", "Light height +",
+                             "Light strength −", "Light strength +", "Rainbow −", "Rainbow +",
+                             "Reflection on the glass", "Glass on the GPU", "Reset light and glass"):
+                    if name == "Glass on the GPU" and not gpu:
+                        continue
+                    key(15)
+                    wait_for(lambda: focused(name), f"compact Light and glass Tab on {name}", client)
+                assert visible("Reset light and glass")[3] == 40
+                capture("light-and-glass-compact-keyboard-scroll")
+                key(28)
+                wait_for(lambda: not enabled("Reset light and glass"), "compact reset", client)
+            else:
+                click("Balanced")
+                wait_for(lambda: checked("Balanced"), "balanced material quality", client)
+                click("Rainbow")
+                wait_for(lambda: checked("Rainbow"), "rainbow material", client)
+                capture("light-and-glass-rainbow")
+                for label in ("Light direction", "Light height", "Light strength", "Rainbow"):
+                    assert visible(label + " −")[3] == visible(label + " +")[3] == 40
+                    click(label + " +")
+                wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
+                         {"glass_light": 330, "glass_height": 50, "glass_power": 110,
+                          "glass_dispersion": 80, "glass_style": 1, "effects": 1}.items()),
+                         "saved light and glass parameters", client)
+                motion = nodes()["Light follows the phone"]
+                assert motion.get_role() == Atspi.Role.TOGGLE_BUTTON
+                assert not enabled("Light follows the phone")
+                assert checked("Reflection on the glass")
+                click("Reflection on the glass")
+                wait_for(lambda: not checked("Reflection on the glass"), "reflection disabled", client)
+                click("Reset light and glass")
+                wait_for(lambda: checked("Realistic glass") and checked("Reflection on the glass"), "restored material", client)
+                wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
+                         {"glass_light": 315, "glass_height": 45, "glass_power": 100,
+                          "glass_dispersion": 70, "glass_style": 0, "glass_mirror": True}.items()),
+                         "saved reset light and glass parameters", client)
+                click("Maximum")
+                wait_for(lambda: checked("Maximum"), "restored maximum quality", client)
+            click("Back")
+            wait_for(lambda: visible("Glass"), "back to Appearance", client)
+            return option_layout
+
         def spectrum(image, boxes):
             bound = window()["rect"]
             with Image.open(image) as capture_image:
@@ -205,11 +266,12 @@ def exercise(stage, output, mode, gpu):
         click("Back")
         geometry(GROUPS)
 
-        theme_layout = None
+        theme_layout = glass_layout = None
         if mode == "qhd":
             click("Maximize")
             wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
             click("Appearance")
+            glass_layout = verify_light_and_glass()
             click("Theme")
             theme_layout = geometry(THEMES)
             assert {box[3] for box in theme_layout.values()} == {148}, theme_layout
@@ -245,6 +307,13 @@ def exercise(stage, output, mode, gpu):
             compact_focus = geometry(("System and session",))["System and session"]
             assert compact_focus[2:] == (288, 60), compact_focus
             capture("compact-keyboard-scroll")
+            key(33, 4)
+            wait_for(lambda: focused("Search settings"), "compact Appearance search", client)
+            for code in (34, 38, 30, 31, 31):  # glass
+                key(code)
+            capture("light-and-glass-compact-search")
+            glass_layout = verify_light_and_glass(compact=True)
+            key(1)  # Escape clears the Appearance search.
             key(33, 4)  # Ctrl+F
             wait_for(lambda: focused("Search settings"), "compact Settings search", client)
             for code in (20, 35, 18, 50, 18):  # theme
@@ -259,7 +328,7 @@ def exercise(stage, output, mode, gpu):
 
         result = {"mode": mode, "window": original["rect"], "wide": wide, "maximized": expanded,
                   "snapped": compact, "compact_tab_focus": compact_focus, "palette_rgb": palette,
-                  "search_route": True, "category_back": True, "themes": theme_layout}
+                  "search_route": True, "category_back": True, "themes": theme_layout, "glass": glass_layout}
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
 
