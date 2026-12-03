@@ -44,9 +44,59 @@ static void test_motion_outputs(void){
     assert(!shell_wl_motion_output(&w));
 }
 
+static int test_clipboard_source(App *a){
+    int channel[2];
+    assert(pipe2(channel,O_NONBLOCK|O_CLOEXEC)==0);
+    clipboard.receiving=clipboard.paste=true;
+    clipboard.fd=channel[0];
+    clipboard.cursor=a->fs_cursor;
+    clipboard.deadline=milliseconds()+5000;
+    copy(clipboard.original,sizeof(clipboard.original),a->fs_text);
+    return channel[1];
+}
+
+static void test_clipboard_receive(void){
+    App *a=calloc(1,sizeof(*a));assert(a);
+    a->screen=FILE_EDIT;
+    strcpy(a->fs_text,"AB");a->fs_cursor=1;a->fs_length=2;
+    int writer=test_clipboard_source(a);
+    assert(write(writer,"\xd2",1)==1);
+    clipboard_tick(a);
+    clipboard_tick(a); /* The source can pause between UTF-8 bytes. */
+    assert(clipboard.receiving&&!strcmp(a->fs_text,"AB"));
+    assert(write(writer,"\x90\n",2)==2);
+    close(writer);
+    clipboard_tick(a);clipboard_tick(a);
+    assert(!clipboard.receiving&&a->fs_dirty&&!strcmp(a->fs_text,"AҐ\nB")&&a->fs_cursor==4);
+
+    writer=test_clipboard_source(a);
+    assert(write(writer,"\xc0\x80",2)==2);
+    close(writer);
+    clipboard_tick(a);clipboard_tick(a);
+    assert(!clipboard.receiving&&!strcmp(a->fs_text,"AҐ\nB"));
+
+    writer=test_clipboard_source(a);
+    assert(write(writer,"X",1)==1);
+    close(writer);
+    a->fs_cursor=0;
+    clipboard_tick(a);
+    assert(!clipboard.receiving&&!strcmp(a->fs_text,"AҐ\nB"));
+
+    memset(a->fs_text,'a',TEXT_LIMIT-1);
+    a->fs_text[TEXT_LIMIT-1]=0;
+    a->fs_cursor=a->fs_length=TEXT_LIMIT-1;
+    writer=test_clipboard_source(a);
+    assert(write(writer,"BC",2)==2);
+    close(writer);
+    clipboard_tick(a);
+    assert(!clipboard.receiving&&a->fs_length==TEXT_LIMIT-1&&a->fs_text[TEXT_LIMIT-1]==0);
+    free(a);
+}
+
 int main(void){
     test_motion_outputs();
     test_padded_composition();
+    test_clipboard_receive();
     App*a=calloc(1,sizeof(*a));assert(a);initialize(a);desktop_mode=true;
     shell_wl.app=a;shell_wl.width=540;shell_wl.height=1200;
     assert(shell_wl_size(540,1200));int x,y;
@@ -88,6 +138,6 @@ int main(void){
     shell_wl_toplevel_close(NULL,NULL);assert(!shell_wl.closed&&a->screen==FILE_EDIT&&a->fs_new_file);
     a->fs_new_file=false;shell_wl_toplevel_close(NULL,NULL);assert(shell_wl.closed);
     free(a->pixels);free(a);
-    puts("{\"ok\":true,\"checks\":[\"aspect_mapping\",\"resize_limits\",\"touch_tap\",\"multitouch_cancel\",\"touch_cancel\",\"busy_buffers_retain_redraw\",\"repeat_disabled\",\"stable_window_ids\",\"navigation_mode\",\"dirty_window_close\",\"desktop_navigation_tap\"]}");
+    puts("{\"ok\":true,\"checks\":[\"aspect_mapping\",\"resize_limits\",\"touch_tap\",\"multitouch_cancel\",\"touch_cancel\",\"busy_buffers_retain_redraw\",\"repeat_disabled\",\"stable_window_ids\",\"navigation_mode\",\"dirty_window_close\",\"desktop_navigation_tap\",\"clipboard_async_utf8_and_limits\"]}");
     return 0;
 }
