@@ -186,9 +186,30 @@ static void mobile_home_search(App *a,Rect field,int action,const char *query){
     register_labeled_button(a,field,action,true,0,tr("Search applications"));
 }
 
+static void mobile_home_favorite_shadow(App *a,GgPane *pane){
+    pane->kind=GG_MOBILE_DAYLIGHT_FAVORITE;
+    Bounds clip=canvas_bounds(a);
+    int x0=(int)pane->box[0],y0=(int)pane->box[1],x1=(int)pane->box[2],y1=(int)pane->box[3];
+    int left=MAX(clip.x0,x0-GG_READABLE_SHADOW_PAD),right=MIN(clip.x1,x1+GG_READABLE_SHADOW_PAD);
+    int top=MAX(clip.y0,y0-GG_READABLE_SHADOW_PAD),bottom=MIN(clip.y1,y1+GG_READABLE_SHADOW_PAD);
+    /* Let the rounded shadow fade across the pane's bounds. The pane itself
+       keeps the original mask for its hover state and foreground ink. */
+    for(int y=top;y<bottom;y++){
+        uint32_t *row=a->pixels+(size_t)y*NW;
+        int left_end=y<y0||y>=y1?right:MIN(right,x0);
+        for(int x=left;x<left_end;x++)row[x]|=0xff000000u;
+        int right_start=y<y0||y>=y1?right:MAX(left,x1);
+        for(int x=right_start;x<right;x++)row[x]|=0xff000000u;
+    }
+}
+
 static void mobile_home_card(App *a,Rect r,int id,int glyph,int tone,const char *title,const char *detail,
                              const DesktopApp *entry){
+    int panes_before=gg_count;
     desktop_settings_tile(a,r,id,18,tone);
+    if(id>=D_PIN&&id<D_PIN+(int)HOME_PIN_COUNT&&ui_theme->material==MATERIAL_DAYLIGHT&&
+       gg_mode&&gg_readable()&&gg_count==panes_before+1&&gg.panes[panes_before].kind==GG_INLAID_BUTTON)
+        mobile_home_favorite_shadow(a,&gg.panes[panes_before]);
     bool row=r.h==MOBILE_CONTROL_LP;
     int icon_y=r.y+(row?(r.h-MOBILE_ICON_LP)/2:15);
     if(entry&&entry->has_icon)desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);

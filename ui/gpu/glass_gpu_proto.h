@@ -21,9 +21,10 @@
 #define A22X_GLASS_GPU_PROTO_H
 #include <stdint.h>
 /* A pane of glass as the interface hands it over: native pixels. */
-/* Daylight's desktop Settings tile is still inlaid. Existing helpers classify
-   both inlaid kinds as buttons using the same numeric threshold. */
-enum{GG_ROOT,GG_BUTTON,GG_INLAID_BUTTON,GG_DESKTOP_DAYLIGHT_TILE};
+/* Both Daylight variants remain inlaid. The mobile Favorite is tagged only
+   for the readable pass. */
+enum{GG_ROOT,GG_BUTTON,GG_INLAID_BUTTON,GG_DESKTOP_DAYLIGHT_TILE,GG_MOBILE_DAYLIGHT_FAVORITE};
+#define GG_READABLE_SHADOW_PAD 16
 #define GG_PANES 96
 typedef struct{
     float box[4];                 /* x0 y0 x1 y1 */

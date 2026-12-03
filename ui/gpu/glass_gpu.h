@@ -512,14 +512,14 @@ static const char*GG_COPY_VS="#version 300 es\n"
 static const char*GG_READABLE_VS=
     "layout(location=0) in vec4 rect;layout(location=1) in vec4 clip;layout(location=2) in vec4 profile;\n"
     "layout(location=3) in vec4 tint;layout(location=4) in vec4 glow;layout(location=5) in vec4 look;\n"
-    "uniform vec2 res;uniform float flip;out vec2 pos;flat out vec4 box,shape,pigment,lamp,material;\n"
+    "uniform vec2 res;uniform float flip,shadowPad;out vec2 pos;flat out vec4 box,shape,pigment,lamp,material;\n"
     "void main(){int v=gl_VertexID;vec2 c=vec2(float(v==1||v==2||v==4),float(v>=2&&v!=3));\n"
-    "float pad=glow.a>0.?16.:0.;vec2 lo=max(rect.xy-pad,clip.xy),hi=max(lo,min(rect.zw+pad,clip.zw));\n"
+    "float pad=glow.a>0.?shadowPad:0.;vec2 lo=max(rect.xy-pad,clip.xy),hi=max(lo,min(rect.zw+pad,clip.zw));\n"
     "pos=mix(lo,hi,c);box=rect;shape=profile;pigment=tint;lamp=glow;material=look;\n"
     "gl_Position=vec4(pos.x/res.x*2.-1.,(1.-pos.y/res.y*2.)*flip,0.,1.);}\n";
 static const char*GG_READABLE_FS=
     "precision highp float;in vec2 pos;flat in vec4 box,shape,pigment,lamp,material;\n"
-    "uniform sampler2D frame;uniform vec3 light;out vec4 o;\n"
+    "uniform sampler2D frame;uniform vec3 light;uniform float shadowPad,favoriteKind;out vec4 o;\n"
     "void main(){vec2 h=(box.zw-box.xy)*.5,p=pos-box.xy-h,q=abs(p)-h+shape.x;\n"
     "vec2 arc=max(q,0.);float d=length(arc)+min(max(q.x,q.y),0.)-shape.x;\n"
     "float mask=texelFetch(frame,ivec2(pos),0).a;\n"
@@ -527,8 +527,19 @@ static const char*GG_READABLE_FS=
     "float sun=dot(normal,light.xy),face=1.-smoothstep(-.6,.6,d);\n"
     "float edge=exp2(-abs(d+1.)*.95),shoulder=exp2(-abs(d+3.)/max(2.,shape.y*.15));\n"
     "float spec=(light.z*(.06+.20*max(sun,0.))*shoulder+.32*edge)*max(1.,material.z);\n"
-    "float shade=(1.-face)*(1.-smoothstep(0.,16.,d))*min(lamp.a*.015,.24)*(.8-.4*sun);\n"
+    "float shade=(1.-face)*(1.-smoothstep(0.,shadowPad,d))*min(lamp.a*.015,.24)*(.8-.4*sun);\n"
     "float film=face*(.09+.13*material.x);vec3 color=mix(pigment.rgb,vec3(1.),clamp(spec,0.,.75));\n"
+    "if(shape.w==favoriteKind){\n"
+    "  float lip=exp2(-abs(d+1.25)*.90),crest=exp2(-abs(d+3.5)*.49);\n"
+    "  float inner=exp2(-abs(d+7.5)*.32),glint=smoothstep(-.30,.60,sun);\n"
+    "  float across=clamp(.5+.5*dot(normal,vec2(-light.y,light.x)),0.,1.);\n"
+    "  vec3 fringe=mix(vec3(.76,.67,1.),vec3(.59,1.,.88),smoothstep(.10,.57,across));\n"
+    "  fringe=mix(fringe,vec3(1.,.94,.58),smoothstep(.52,.96,across));\n"
+    "  vec3 rim=mix(fringe,vec3(1.),.70+.23*glint);\n"
+    "  color=mix(color,rim,clamp(crest+.22*inner,0.,1.));\n"
+    "  color=mix(color,mix(fringe,vec3(1.),.22),lip*(.70-.26*glint));\n"
+    "  spec+=(.36+.12*glint)*crest+.17*inner+.18*lip;shade*=.60;\n"
+    "}\n"
     "float a=mask*face*clamp(film+spec,0.,.85);shade*=mask;\n"
     "o=vec4(color*a+lamp.rgb*.16*shade, (1.-a)*(1.-shade));}\n";
 /* Only the current pose is sampled. The optical difference belongs to the
@@ -1362,6 +1373,8 @@ static bool gg_start_shared(Gg*g,int w,int h,int stride,int memfd,uint64_t first
     gg_glUseProgram(g->prog_readable);
     gg_glUniform2f(gg_glGetUniformLocation(g->prog_readable,"res"),(float)w,(float)h);
     gg_glUniform1f(gg_glGetUniformLocation(g->prog_readable,"flip"),g->flip);
+    gg_glUniform1f(gg_glGetUniformLocation(g->prog_readable,"shadowPad"),GG_READABLE_SHADOW_PAD);
+    gg_glUniform1f(gg_glGetUniformLocation(g->prog_readable,"favoriteKind"),GG_MOBILE_DAYLIGHT_FAVORITE);
     g->readable_light=gg_glGetUniformLocation(g->prog_readable,"light");
     g->prog_copy=gg_program(g,GG_COPY_VS,GG_COPY_FS);g->variant=GG_PLAIN;g->prog_shadow=gg_program(g,GG_VS,GG_SHADOW_FS);
     /* Compile the inlaid material once. Both button programs retain the
