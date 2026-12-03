@@ -295,7 +295,12 @@ def exercise(stage, control, result):
                                f"PTY={pty()}") from error
 
         press(68, 1)  # Shift+F10 opens the native terminal menu.
-        click(wait_for(lambda: word("09-context-menu", "Select"), "visible Select all", session))
+        wait_for(lambda: word("09-context-menu", "Preferences"), "visible terminal context menu", session)
+        # The keyboard menu initially selects Copy. Select all is the third
+        # row. Keep the Wayland popup's keyboard grab for the whole action.
+        press(108)
+        press(108)
+        press(28)
         screen("09-selection-after-menu")
 
         def clipboard(*options):
