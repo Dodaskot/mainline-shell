@@ -70,7 +70,7 @@ static Window create_menu(Window parent, int x, int y, unsigned width, unsigned 
 		.event_mask = ExposureMask | StructureNotifyMask | ButtonPressMask};
 	Window menu_window = XCreateWindow(display, DefaultRootWindow(display), x, y, width, height,
 		0, CopyFromParent, InputOutput, CopyFromParent, CWOverrideRedirect | CWBackPixel | CWEventMask, &attributes);
-	XSetTransientForHint(display, menu_window, parent);
+	if (parent != None) XSetTransientForHint(display, menu_window, parent);
 	Atom menu = XInternAtom(display, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False);
 	XChangeProperty(display, menu_window, XInternAtom(display, "_NET_WM_WINDOW_TYPE", False), XA_ATOM, 32,
 		PropModeReplace, (const unsigned char *)&menu, 1);
@@ -153,7 +153,29 @@ static void event(XEvent *incoming) {
 	}
 }
 
+static int parentless_popup(int x, int y) {
+	display = XOpenDisplay(NULL);
+	if (!display) return 2;
+	int screen = DefaultScreen(display);
+	Window menu = create_menu(None, x, y, 480, 390, colour(DefaultColormap(display, screen), 0xf25f8e));
+	XStoreName(display, menu, "Dock parentless override QA");
+	XWindowAttributes attributes;
+	Window transient;
+	if (!XGetWindowAttributes(display, menu, &attributes) || !attributes.override_redirect ||
+			attributes.map_state != IsViewable || XGetTransientForHint(display, menu, &transient)) return 2;
+	printf("{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"override_redirect\":true,\"transient\":false}\n",
+		attributes.x, attributes.y, attributes.width, attributes.height);
+	fflush(stdout);
+	(void)getchar();
+	XDestroyWindow(display, menu);
+	XCloseDisplay(display);
+	return 0;
+}
+
 int main(int argc, char **argv) {
+	if (argc == 4 && !strcmp(argv[1], "--parentless-popup")) {
+		return parentless_popup(atoi(argv[2]), atoi(argv[3]));
+	}
 	if (argc != 2 || !(journal = fopen(argv[1], "w"))) return 2;
 	setvbuf(journal, NULL, _IOLBF, 0);
 	setvbuf(stdout, NULL, _IOLBF, 0);
