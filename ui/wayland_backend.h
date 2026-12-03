@@ -890,7 +890,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     bool special=key==KEY_ENTER||key==KEY_KPENTER||key==KEY_BACKSPACE||key==KEY_TAB||key==KEY_ESC||
         key==KEY_LEFT||key==KEY_RIGHT||key==KEY_UP||key==KEY_DOWN||key==KEY_HOME||key==KEY_END||
         key==KEY_PAGEUP||key==KEY_PAGEDOWN||key==KEY_DELETE||key==KEY_INSERT;
-    if(special){key_event(a,key,1);return;}
+    if(special){shell_wl_key_press(a,key);return;}
     char bytes[128]={0};int n=xkb_state_key_get_utf8(w->keys,raw_key+8,bytes,sizeof(bytes));
     if(w->compose&&!ctrl&&!alt){
         xkb_compose_state_feed(w->compose,symbol);
