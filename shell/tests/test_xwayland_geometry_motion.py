@@ -15,6 +15,7 @@ from PIL import Image, ImageChops
 
 from private_bus import start_private_test
 from test_motion_wayland import process
+from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
 
 
@@ -23,9 +24,14 @@ WIDTH, HEIGHT = 1280, 720
 LEFT, RIGHT = "HEADLESS-1", "HEADLESS-2"
 PAINT = (0xe6, 0xde, 0xf0)
 MARKER = (0x34, 0xed, 0xa4)
+POPUP = (0xf0, 0xaf, 0x42)
+POPUP_MARKER = (0xd8, 0x40, 0x5e)
+SUBMENU = (0xc0, 0x7a, 0xfa)
+POPUP_ANCHOR = (64, 40)
+CLIENT_ANCHOR = (81, 50)
 
 
-def exercise(stage, evidence, scale, reduced, transfer):
+def exercise(stage, evidence, scale, reduced, transfer, popup=False):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     config = runtime / "config/mainline-shell"
@@ -111,19 +117,22 @@ def exercise(stage, evidence, scale, reduced, transfer):
                             for index, coord in enumerate(bounds)] if bounds else None
 
                 bounds, marker = colour_bounds(PAINT), colour_bounds(MARKER)
-            return {"start": started, "end": ended, "box": bounds, "marker": marker}
+                extra = ({"popup": colour_bounds(POPUP), "popup_marker": colour_bounds(POPUP_MARKER),
+                          "submenu": colour_bounds(SUBMENU)} if popup else {})
+            return {"start": started, "end": ended, "box": bounds, "marker": marker, **extra}
 
-        def press(marker):
+        def press(marker, target="parent", button=1):
             left, top, right, bottom = marker
             x = round((left + right) / 2)
             y = round((top + bottom) / 2)
             old = len(events("press"))
             pointer.send(f"move {x} {y} {layout_width} {layout_height}")
-            pointer.send("press")
-            pointer.send("release")
+            prefix = "right-" if button == 3 else ""
+            pointer.send(prefix + "press")
+            pointer.send(prefix + "release")
             received = wait_for(lambda: events("press")[-1] if len(events("press")) > old else None,
                                 "X11 ButtonPress delivered from virtual Wayland pointer", server)
-            assert received["marker"], (marker, received)
+            assert received["marker"] and received["target"] == target and received["button"] == button, (marker, target, received)
             return {"layout": [x, y], "x11": received}
 
         def between(frame, endpoints):
@@ -157,6 +166,126 @@ def exercise(stage, evidence, scale, reduced, transfer):
         floating = capture("01-floating")
         assert floating["box"], floating
         initial_click = press(floating["marker"])
+
+        if popup:
+            keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
+                                                           stdout=subprocess.PIPE, text=True, bufsize=1))
+            stack.callback(keyboard.terminate)
+            assert select.select([keyboard.stdout], [], [], 3)[0] and keyboard.stdout.readline().strip() == "ready"
+
+            def parent_key(code):
+                old = len(events("key"))
+                for value in (1, 0):
+                    keyboard.stdin.write(f"k {code} {value}\n")
+                    keyboard.stdin.flush()
+                    assert select.select([keyboard.stdout], [], [], 3)[0] and keyboard.stdout.readline().strip() == "ok"
+                return wait_for(lambda: next((record for record in events("key")[old:]
+                                              if record["target"] == "parent" and record["keycode"] == code + 8), None),
+                                "X11 keyboard after popup dismissal", server, timeout=2)
+
+            def transfer_to(output):
+                cli(control, "window", str(initial["id"]), "move", output)
+                return wait_for(lambda: current if (current := window()) and current["output"] == output else None,
+                                "managed X11 parent on the destination", server, timeout=2)
+
+            def popup_frame(label):
+                return wait_for(lambda: frame if (frame := capture(label))["popup_marker"] else None,
+                                "mapped visible X11 popup", server, timeout=2)
+
+            def verify_popup(frame, target, anchor=POPUP_ANCHOR):
+                parent = window()
+                assert parent["id"] == initial["id"] and parent["pid"] == client.pid and parent["focused"], parent
+                assert [item["id"] for item in json.loads(cli(control, "state"))["windows"]] == [parent["id"]]
+                rect = parent["rect"]
+                px, py = rect["x"] + anchor[0], rect["y"] + anchor[1]
+                assert abs(frame["popup"][0] - px) <= 1 and abs(frame["popup"][1] - py) <= 1, (frame, parent)
+                assert abs(frame["box"][0] - target["rect"]["x"]) <= 1, (frame, target)
+                click = press(frame["popup_marker"], "popup")
+                point, x11 = click["layout"], click["x11"]
+                assert abs(x11["x"] - (point[0] - px)) <= 1 and abs(x11["y"] - (point[1] - py)) <= 1, click
+                return click
+
+            def open_submenu(frame, label):
+                old = len(events("submenu-open"))
+                click = press(frame["popup_marker"], "popup", 3)
+                request = wait_for(lambda: events("submenu-open")[-1] if len(events("submenu-open")) > old else None,
+                                   "client positions its X11 submenu from X root coordinates", server, timeout=2)
+                rendered = wait_for(lambda: candidate if (candidate := capture(label))["submenu"] else None,
+                                    "X11 submenu mapped and visible", server, timeout=2)
+                return {"request": request, "frame": rendered, "click": click}
+
+            def finish_popup(label):
+                ask("popup close")
+                frame = wait_for(lambda: result if (result := capture(label))["popup"] is None
+                                                   and result["submenu"] is None else None,
+                                 "popup disappears after closing", server, timeout=2)
+                click = press(frame["marker"])
+                assert click["layout"] == [click["x11"]["root_x"], click["x11"]["root_y"]], click
+                return {"frame": frame, "click": click, "key": parent_key(48), "parent": window()}
+
+            assert initial["focused"]
+            original = initial["rect"]
+            x = original["x"] + 490
+            y = original["y"] + 125
+            started = time.monotonic()
+            right = transfer_to(RIGHT)
+            probe = evidence / "02-mid-transfer-probe.png"
+            while time.monotonic() < started + .42:
+                cli("grim", "-l", "0", "-s", "1", "-g", f"{x},{y} 2x2", probe)
+                with Image.open(probe) as image:
+                    if image.convert("RGB").getpixel((0, 0)) in (PAINT, MARKER):
+                        break
+            else:
+                raise AssertionError("no intermediate parent pose before mapping the X11 popup")
+            ask("popup grab")
+            request = events("popup-open")[-1]
+            assert request["grab"] == 0, request
+            frame = popup_frame("03-popup-opened-mid-transfer")
+            assert frame["start"] - started < .4, (frame, started)
+            clicked = verify_popup(frame, right)
+            mid = {"request": request, "frame": frame, "click": clicked,
+                   "elapsed_ms": round((frame["start"] - started) * 1000),
+                   "dismissed": finish_popup("04-popup-dismissed-after-transfer")}
+
+            mapped = {}
+            for label, command, output, anchor in (
+                    ("fixed-root", "popup grab", LEFT, POPUP_ANCHOR),
+                    ("client-reanchor", "popup follow", RIGHT, CLIENT_ANCHOR)):
+                ask(command)
+                request = events("popup-open")[-1]
+                assert request["grab"] == 0, request
+                before = popup_frame(f"05-{label}-before")
+                moved = transfer_to(output)
+                if anchor == CLIENT_ANCHOR:
+                    rect = moved["rect"]
+                    wait_for(lambda: next((record for record in reversed(events("popup-configure"))
+                                           if record["x"] == rect["x"] + anchor[0]
+                                           and record["y"] == rect["y"] + anchor[1]), None),
+                             "real X11 configure for explicitly reanchored popup", server, timeout=2)
+                expected_x = moved["rect"]["x"] + anchor[0]
+                expected_y = moved["rect"]["y"] + anchor[1]
+                after = wait_for(lambda: frame if (frame := capture(f"06-{label}-after"))["popup_marker"]
+                                                  and abs(frame["popup"][0] - expected_x) <= 1
+                                                  and abs(frame["popup"][1] - expected_y) <= 1 else None,
+                                 "visible X11 popup at the destination anchor", server, timeout=2)
+                clicked = verify_popup(after, moved, anchor)
+                mapped[label] = {"request": request, "before": before, "after": after, "click": clicked,
+                                 "submenu": open_submenu(after, f"07-{label}-submenu"),
+                                 "dismissed": finish_popup(f"08-{label}-dismissed")}
+
+            report = {"compositor_sha256": hashlib.sha256(compositor.read_bytes()).hexdigest(),
+                      "outputs": json.loads(cli("wlr-randr", "--json")), "before": initial,
+                      "maps_during_transfer": mid, "already_mapped": mapped}
+            (evidence / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
+            for name, case in {"maps-during-transfer": mid, **mapped}.items():
+                point, x11 = case["click"]["layout"], case["click"]["x11"]
+                assert abs(point[0] - x11["root_x"]) <= 1 and abs(point[1] - x11["root_y"]) <= 1, (name, case["click"])
+                if "submenu" in case:
+                    frame = case["submenu"]["frame"]
+                    assert abs(frame["submenu"][0] - frame["popup"][2] - 4) <= 1, frame
+                    assert abs(frame["submenu"][1] - frame["popup"][1] - 6) <= 1, frame
+            print("PASS override-redirect popup routing during mixed-scale Xwayland transfer")
+            return
 
         if transfer:
             def move(output, label):
@@ -293,8 +422,11 @@ if __name__ == "__main__":
     ap.add_argument("--scale", type=float, choices=(1.0, 1.25), default=1.0)
     ap.add_argument("--reduced", action="store_true")
     ap.add_argument("--transfer", action="store_true")
+    ap.add_argument("--popup", action="store_true", help="Exercise grabbed X11 popups during transfer")
     args = ap.parse_args()
     if args.transfer and args.scale != 1.0:
         ap.error("Transfer uses fixed 100% and 125% outputs")
+    if args.popup and (not args.transfer or args.reduced):
+        ap.error("Popup test requires an animated transfer")
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.scale, args.reduced, args.transfer)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.scale, args.reduced, args.transfer, args.popup)
