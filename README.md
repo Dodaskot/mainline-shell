@@ -25,6 +25,8 @@ Isolated native mobile Wayland session at 360 × 640 logical pixels and 2× outp
 | Built-in apps | Files with desktop and mobile layouts, a VTE terminal with a PTY, Browser navigation and downloads, local media playback, and theme settings. Inline and fullscreen Browser video and pasting plain text into focused web form fields passed in an isolated native mobile session. | Browser fullscreen on physical phones and complete visual coverage of the desktop and mobile designs are still being verified. |
 | System integration | Wi‑Fi credentials and Bluetooth pairing dialogs tested with private services, PipeWire sound routing, notifications, and an i3/Sway shortcut importer with conflict diagnostics. | Radio and sound controls depend on the installed services and devices. The shortcut importer supports a subset of i3/Sway commands. |
 
+In the Arch 0.1.8-64 preview, the dock blurs the application beneath it on GLES2. The screenshot shows a live VTE window in an isolated native Wayland session. [View the dock above Terminal](docs/screenshots/desktop-glass-dock.png).
+
 Daylight, Aurora, Graphite and AMOLED are built in. Aero is an external theme import. The desktop and Home overviews were captured on the Arch 0.1.8-60 preview. The theme editor and Updates button were captured in isolated Wayland sessions during development of the subsequent previews.
 
 ## Build and start
