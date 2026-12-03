@@ -361,6 +361,8 @@ typedef struct { char name[64],version[48],summary[128];int available; } PkgResu
 #define PACKAGES_MAX 40u
 typedef struct {
     uint32_t *pixels,*backdrop;
+    unsigned int backdrop_revision;
+    bool projecting_backdrop,frame_uses_projected_backdrop;
 
     int web_fd,web_mode,web_x,web_y,web_frame_slot,web_fw,web_fh,web_fullscreen;pid_t web_pid;bool web_visible,web_drag,web_frame_changed,web_can_back,web_can_forward;
     bool web_engine_shown;  /* the engine of this start has shown a page: a tab that loads is not the browser starting */
@@ -3343,10 +3345,17 @@ static bool gg_client_frame(const App*a,unsigned int flags){
     bool ok=(!gg.pending||gg_take(2000))&&gg_hand(a,flags)&&gg_take(2000);scanout.force_copy=previous;return ok;
 }
 static void render(App*a);
+static void render_canonical_snapshot(App *a){
+    render(a);
+    a->dirty=true;
+}
 /* The frame as it is shown, for what keeps a copy of it (a transition's ends, a blurred backdrop): the CPU's own
    pixels, or with the GPU's glass the frame read back from the helper (a few times a second at most: a read costs
    14 ms on the phone). */
 static const uint32_t*frame_shown(App*a){
+    /* A wide Home frame belongs to the group map. Portrait-space snapshots
+       for the shade and transitions need the canonical wallpaper instead. */
+    if(a->frame_uses_projected_backdrop)render_canonical_snapshot(a);
     if(!gg_mode||!gg.ready)return a->pixels;
     if(!gg.dense)gg.dense=malloc((size_t)NW*NH*sizeof(uint32_t));
     if(!gg.dense||!gg_client_frame(a,GG_OUT|(gg_synced?0u:(unsigned int)(GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES)))){if(gg.ready)gg_client_stop(true);render(a);return a->pixels;}
@@ -3358,7 +3367,7 @@ static void gg_copy_dense(uint32_t*dest,const uint32_t*out){
     for(int y=0;y<NH;y++)memcpy(dest+(size_t)y*NW,out+(size_t)y*GG_STRIDE,(size_t)NW*sizeof(*out));
 }
 static const uint32_t*transition_source(App*a){
-    if(!gg.ready||!gg_modern())return frame_shown(a);
+    if(a->frame_uses_projected_backdrop||!gg.ready||!gg_modern())return frame_shown(a);
     if(a->tr.active||!gg.published)return a->pixels;
     if(!gg.dense)gg.dense=malloc((size_t)NW*NH*sizeof(*gg.dense));
     if(!gg.dense)return a->pixels;
@@ -5537,6 +5546,7 @@ static void theme_backdrop(App*a){
         int w=t->backdrop_w?(int)t->backdrop_w:BACKDROP_W,h=t->backdrop_h?(int)t->backdrop_h:BACKDROP_H;
         uint8_t*soft=editor_blur(t->backdrop,w,h,t->blur);
         canvas_backdrop(a->backdrop,soft?soft:t->backdrop,w,h);
+        a->backdrop_revision++;
         free(soft);
     }
 }
@@ -7394,6 +7404,11 @@ static void desktop_focus_ring(App *a)
 }
 #endif
 static void render(App*a){
+    if(a->frame_uses_projected_backdrop!=a->projecting_backdrop){
+        a->shell.glass_theme=NULL;
+        aero_bar_theme=NULL;
+        a->frame_uses_projected_backdrop=a->projecting_backdrop;
+    }
     a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
     gg_mode=gg.ready&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
     home_stats_frame_begin(a);home_status_frame_begin(a);
@@ -10958,6 +10973,9 @@ static void action_run(App*a,int id){
  * started by the action belongs to the page the action ends on. */
 static void action(App*a,int id){
 #ifdef MAINLINE_SHELL
+    /* Page animations capture the old frame after the action mutates the
+       screen. Keep a canonical source while the Home state is still live. */
+    if(a->animate&&a->frame_uses_projected_backdrop)render_canonical_snapshot(a);
     if(desktop_mode&&desktop_action(a,id))return;
 #endif
     bool was=a->nav_backing;a->nav_backing=id==A_BACK;

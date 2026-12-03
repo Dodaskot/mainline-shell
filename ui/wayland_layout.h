@@ -96,7 +96,7 @@ static ShellLayout layout_home(const App *a,int width,int height){
     int list_top=volumes?VOLUME_LIST_TOP:FILE_LIST_TOP;
     int list_bottom=volumes?VOLUME_LIST_BOTTOM-volume_shift(a):file_list_bottom(a);
     int nav_y=tab_top(a)-6,nav_height=CH-nav_y;
-    int favorites=desktop_state.favorites_y>0?desktop_state.favorites_y:404;
+    int favorites=home&&desktop_state.view==0?desktop_home_rows(a).favorites_y:404;
     Rect view={0};
     int content=0,split=0,list_y=0;
     if(apps||settings||tasks){
@@ -218,9 +218,41 @@ static bool layout_control(const ShellLayout *layout,Rect control,Rect *out){
     return false;
 }
 
-static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t *source,
+/* Paint each movable Home group over the wallpaper it will actually cover.
+ * The native canvas and its glass helpers flatten shadow and refraction into
+ * RGB, so composing them over a different wallpaper would paste old color. */
+static bool layout_rebase_home_backdrop(const ShellLayout *layout,const uint32_t *wall,
+                                       uint32_t *mapped,int width,int height,int scale){
+    if(width<=0||height<=0||scale<=0||layout->count>G_N_ELEMENTS(layout->groups))return false;
+    for(unsigned i=0;i<layout->count;i++){
+        Rect s=layout->groups[i].source,d=layout->groups[i].destination;
+        if(s.x<0||s.y<0||s.w<=0||s.h<=0||s.x>CW-s.w||s.y>CH-s.h||
+           d.x<0||d.y<0||d.w<=0||d.h<=0||d.x>width/scale-d.w||d.y>height/scale-d.h)return false;
+    }
+    memcpy(mapped,wall,(size_t)NW*NH*sizeof(*mapped));
+    for(unsigned i=0;i<layout->count;i++){
+        ShellGroup group=layout->groups[i];
+        Rect d=group.destination,s=group.source;
+        d.x*=scale;d.y*=scale;d.w*=scale;d.h*=scale;
+        int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[NW];
+        for(int x=0;x<sw;x++){
+            int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
+            xmap[x]=dx*NW/width;
+        }
+        for(int y=0;y<sh;y++){
+            int dy=d.y+(int)((int64_t)(2*y+1)*d.h/(2*sh));
+            const uint32_t *row=wall+(size_t)(dy*NATIVE_HEIGHT/height)*NW;
+            uint32_t *target=mapped+(size_t)(sy+y)*NW+sx;
+            for(int x=0;x<sw;x++)target[x]=row[xmap[x]];
+        }
+    }
+    return true;
+}
+
+static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t *source,const uint32_t *source_wall,
                            size_t stride,uint32_t *frame,int width,int height,int scale){
     const uint32_t *wall=ui_theme->backdrop?a->backdrop:NULL;
+    if(!source_wall)source_wall=wall;
     int xmap[8192];
     for(int x=0;x<width;x++)xmap[x]=x*NW/width;
     for(int y=0;y<height;y++){
@@ -235,7 +267,7 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
         for(int y=0;y<d.h;y++){
             int sy=nx(s.y)+(int)((int64_t)y*nx(s.h)/d.h);
             const uint32_t *row=source+(size_t)sy*stride;
-            const uint32_t *background=wall?wall+(size_t)sy*NW:NULL;
+            const uint32_t *background=source_wall?source_wall+(size_t)sy*NW:NULL;
             uint32_t *target=frame+(size_t)(d.y+y)*width+d.x;
             for(int x=0;x<d.w;x++){
                 int sx=xmap[x];uint32_t color=row[sx];

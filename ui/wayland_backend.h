@@ -46,8 +46,15 @@ typedef struct {
     char mime[sizeof("text/plain;charset=utf-8")];
 } ShellWlTextOffer;
 typedef struct {
+    uint32_t *pixels;
+    ShellLayout layout;
+    int width,height,scale;
+    unsigned int revision;
+} ShellHomeBackdrop;
+typedef struct {
     App *app;
     ShellLayout layout;
+    ShellHomeBackdrop home_backdrop;
     struct wl_display *display;
     struct wl_registry *registry;
     struct wl_compositor *compositor;
@@ -1275,6 +1282,44 @@ static bool shell_wl_wait(int timeout){
     if(fds!=local)g_free(fds);
     return ok&&wl_display_dispatch_pending(w->display)>=0;
 }
+static void shell_wl_render(App *a){
+    ShellWayland *w=&shell_wl;
+    ShellHomeBackdrop *home=&w->home_backdrop;
+    uint32_t *wall=a->backdrop;
+    bool applied=false,rebuilt=false;
+    if(w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
+       !a->soft_blanked&&!a->display_blanked&&ui_theme->backdrop&&wall){
+        ShellLayout layout=layout_home(a,w->width,w->height);
+        if(layout.count){
+            if(!home->pixels)home->pixels=malloc((size_t)NW*NH*sizeof(*home->pixels));
+            if(home->pixels){
+                rebuilt=home->width!=w->width||home->height!=w->height||home->scale!=w->scale||
+                        home->revision!=a->backdrop_revision||home->layout.count!=layout.count||
+                        memcmp(home->layout.groups,layout.groups,layout.count*sizeof(*layout.groups))!=0;
+                applied=!rebuilt||layout_rebase_home_backdrop(&layout,wall,home->pixels,
+                                                               w->width*w->scale,w->height*w->scale,w->scale);
+                if(applied&&rebuilt){
+                    home->width=w->width;home->height=w->height;home->scale=w->scale;
+                    home->revision=a->backdrop_revision;home->layout=layout;
+                }
+            }
+        }
+    }
+    if(applied){
+        a->backdrop=home->pixels;
+        a->projecting_backdrop=true;
+        if(rebuilt){
+            a->shell.glass_theme=NULL;
+            aero_bar_theme=NULL;
+        }
+    }
+    render(a);
+    if(applied){
+        a->backdrop=wall;
+        a->projecting_backdrop=false;
+    }
+}
+
 static bool shell_wl_present(App*a,bool light_only){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
@@ -1286,11 +1331,14 @@ static bool shell_wl_present(App*a,bool light_only){
         if(gg_client_frame(a,flags)){
             if(start_ns)read_ns=profile_now(CLOCK_MONOTONIC);
             pixels=gg.out;stride=GG_STRIDE;gg_synced=true;
-        }else{fprintf(stderr,"mainline-shell: GPU helper failed; CPU material fallback\n");render(a);pixels=a->pixels;}
+        }else{fprintf(stderr,"mainline-shell: GPU helper failed; CPU material fallback\n");shell_wl_render(a);pixels=a->pixels;}
     }
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
     w->layout=layout_home(a,w->width,w->height);
-    if(w->layout.count)layout_compose(a,&w->layout,pixels,stride,b->pixels,b->width,b->height,w->scale);
+    if(w->layout.count){
+        const uint32_t *source_wall=a->frame_uses_projected_backdrop?w->home_backdrop.pixels:NULL;
+        layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,b->width,b->height,w->scale);
+    }
     else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
@@ -1367,6 +1415,8 @@ static void shell_wl_close(void){
     if(w->keymap)xkb_keymap_unref(w->keymap);
     if(w->xkb)xkb_context_unref(w->xkb);
     if(w->pid_fd>=0){unlink(w->pid_path);close(w->pid_fd);}
+    free(w->home_backdrop.pixels);
+    w->home_backdrop.pixels=NULL;
 }
 static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_helper,const char*gpu_libs){
     if(geteuid()==0){fprintf(stderr,"mainline-shell: run the Wayland session as an ordinary user\n");return 2;}
@@ -1479,7 +1529,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             if(shell_profile.enabled)shell_profile.draw_ns=profile_now(CLOCK_MONOTONIC);
             if(!light_only){
                 if(a->tr.armed)transition_start(a);
-                if(!a->tr.active||!transition_frame(a,a->now))render(a);
+                if(!a->tr.active||!transition_frame(a,a->now))shell_wl_render(a);
             }
             gg_light_dirty=false;
             if(!shell_wl_present(a,light_only)){rc=1;break;}

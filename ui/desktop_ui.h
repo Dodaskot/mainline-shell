@@ -41,7 +41,7 @@ typedef struct {
 static struct {
     DesktopAppBatch catalog[3];
     DesktopApp *visible_apps[APP_VISIBLE];
-    int total,matched,view,favorites_y;
+    int total,matched,view;
     char query[192];
     char focused_app[APP_ID_LEN];
     int focused_builtin;
@@ -578,6 +578,25 @@ static void desktop_window_list(App *a) {
                      a->home_scroll, a->home_content, ORANGE);
 }
 
+typedef struct {
+    const char *files;
+    bool terminal, visible;
+    int recent[2], recent_count, favorites_y;
+} DesktopHomeRows;
+
+static DesktopHomeRows desktop_home_rows(const App *a){
+    DesktopHomeRows rows={
+        .files=desktop_file_resume_name(),
+        .terminal=terminal_session_open(a),
+    };
+    rows.visible=rows.files||rows.terminal||
+                 (wayland_has_window_management()&&wayland_window_count()>0);
+    if(rows.visible)rows.recent_count=wayland_recent_windows(rows.recent,2-(rows.files!=NULL)-rows.terminal);
+    int count=(rows.files!=NULL)+rows.terminal+rows.recent_count;
+    rows.favorites_y=MAX(404,216+(rows.visible?52:0)+112*count);
+    return rows;
+}
+
 static void desktop_home(App*a){
     if(desktop_state.view==2){desktop_window_list(a);return;}
     a->home_scroll=0;
@@ -595,27 +614,21 @@ static void desktop_home(App*a){
     icon(a, ICON_GEAR, gear.x+22, gear.y+19, 38, ORANGE);
     register_labeled_button(a, gear, D_SETTINGS, true, 0, tr("Settings"));
 
+    DesktopHomeRows rows=desktop_home_rows(a);
     int y = 216;
-    bool has_windows = wayland_has_window_management() && wayland_window_count() > 0;
-    const char *resume_files = desktop_file_resume_name();
-    bool resume_terminal = terminal_session_open(a);
-    if (resume_files || resume_terminal || has_windows) {
+    if (rows.visible) {
         text(a, 30, y, 1, TEXT, "Continue");
         y += 52;
-        int remaining = 2;
-        if (resume_files) {
-            desktop_continue_row(a, y, tr("Files"), resume_files, A_FILES, D_RESUME_FILES);
+        if (rows.files) {
+            desktop_continue_row(a, y, tr("Files"), rows.files, A_FILES, D_RESUME_FILES);
             y += 112;
-            remaining--;
         }
-        if (resume_terminal) {
+        if (rows.terminal) {
             desktop_continue_row(a, y, tr("Terminal"), NULL, ICON_TERMINAL, A_TERMINAL);
             y += 112;
-            remaining--;
         }
-        int recent[2], count = wayland_recent_windows(recent, remaining);
-        for (int n = 0; n < count; ++n) {
-            int index = recent[n];
+        for (int n = 0; n < rows.recent_count; ++n) {
+            int index = rows.recent[n];
             desktop_state.task_ids[n] = wayland_window_id(index);
             desktop_continue_row(a, y, wayland_window_title(index), wayland_window_app_id(index),
                                  ICON_WINDOWS, D_ACTIVATE+n);
@@ -623,8 +636,7 @@ static void desktop_home(App*a){
         }
     }
 
-    if (y < 404) y = 404;
-    desktop_state.favorites_y=y;
+    y=rows.favorites_y;
     text(a, 30, y+17, 1, TEXT, "Favorites");
     button(a, (Rect){486,y,206,74}, desktop_state.edit_pins ? "Done" : "Edit favorites",
            D_EDIT_PINS, true, false, 0);
