@@ -70,17 +70,21 @@ def exercise(stage, out):
         rect = node.get_extents(Atspi.CoordType.WINDOW)
         return [rect.x, rect.y, rect.width, rect.height]
 
-    def update_bounds(item):
+    def overview_bounds(item):
+        # Updates moved into Quick settings and All displays left the dock.
+        # The window overview is a captioned tile with the item height.
         dock_window = item.get_parent()
         while dock_window and dock_window.get_role() not in (Atspi.Role.FRAME, Atspi.Role.WINDOW):
             dock_window = dock_window.get_parent()
         if not dock_window:
             return None
-        update = find("Updates", Atspi.Role.PUSH_BUTTON, dock_window)
-        if not update:
+        if find("Updates", Atspi.Role.PUSH_BUTTON, dock_window) or find("All displays", Atspi.Role.TOGGLE_BUTTON, dock_window):
             return None
-        button = dimensions(update)
-        if button[2] >= 72 and button[3] >= 40:
+        overview = find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, dock_window)
+        if not overview:
+            return None
+        button = dimensions(overview)
+        if button[2] >= 44 and button[3] >= 40:
             return button
         return None
 
@@ -97,14 +101,14 @@ def exercise(stage, out):
             viewport = dimensions(scroll)
             items = [dimensions(node) for node in nodes(scroll)
                      if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name().startswith(APP[name] + ".")]
-            updates = update_bounds(item)
+            overview = overview_bounds(item)
         except GLib.Error:
             return None
         if len(items) != ITEMS or not all(item[2] > 4 and item[3] > 4 for item in items):
             return None
         full = sum(item[0] >= viewport[0] and item[0] + item[2] <= viewport[0] + viewport[2] for item in items)
         return {"item_widths": sorted({item[2] for item in items}), "item_heights": sorted({item[3] for item in items}),
-                "viewport": viewport, "fully_visible": full, "buttons": items, "update": updates}
+                "viewport": viewport, "fully_visible": full, "buttons": items, "overview": overview}
 
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
@@ -174,9 +178,9 @@ def exercise(stage, out):
                             f"{output} actual dock buttons are {width} logical pixels wide", chrome,
                             timeout=4)
 
-        def expect_updates(output):
-            wait_for(lambda: (value := dock(output)) and value["update"],
-                     f"{output} has room for the Updates dock caption", chrome, timeout=4)
+        def expect_overview(output):
+            wait_for(lambda: (value := dock(output)) and value["overview"],
+                     f"{output} dock keeps a captioned overview tile and no Updates or All displays", chrome, timeout=4)
 
         def window(identity):
             return next((entry for entry in state()["windows"] if entry["id"] == identity), {})
@@ -198,7 +202,7 @@ def exercise(stage, out):
 
         for display in (PRIMARY, PORTRAIT):
             expect_width(display, 64)
-            expect_updates(display)
+            expect_overview(display)
         main_window = maximize(PRIMARY)
         capture("01-regular", (PRIMARY, PORTRAIT))
         edit(PRIMARY)
@@ -250,7 +254,7 @@ def exercise(stage, out):
         key(32, 64)  # Super+D reveals the gesture dock.
         large = expect_width(PORTRAIT, 72)
         small = expect_width(PRIMARY, 48)
-        expect_updates(PORTRAIT)
+        expect_overview(PORTRAIT)
         assert small["item_heights"] == large["item_heights"] == [56]
         assert max(large["item_widths"]) < large["viewport"][2], large
         capture("04-independent-fixed-and-gesture", (PRIMARY, PORTRAIT))

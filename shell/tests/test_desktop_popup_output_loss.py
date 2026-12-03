@@ -175,7 +175,7 @@ def run_test(stage, directory):
         (directory / "profile-before.json").write_text(json.dumps(original_profile, indent=2) + "\n")
         report = []
         cases = (
-                ("quick", "Lock screen", Atspi.Role.PUSH_BUTTON, 25, 30),
+                ("quick", "Updates", Atspi.Role.PUSH_BUTTON, 25, 30),
                 ("overview", "Window overview", Atspi.Role.FRAME, 15, 31))
         for index, (popup, label, role, shortcut, plain_key) in enumerate(cases, start=1):
             run(control, "window", str(central["id"]), "focus")
@@ -242,7 +242,7 @@ def run_test(stage, directory):
 
         run(control, "window", str(central["id"]), "focus")
         key(25, 64)
-        wait_for(lambda: find("Lock screen", Atspi.Role.PUSH_BUTTON), "Quick opens again on center", shell)
+        wait_for(lambda: find("Updates", Atspi.Role.PUSH_BUTTON), "Quick opens again on center", shell)
         chrome_offset = chrome_log.stat().st_size
         trace_offsets = {app: path.stat().st_size for app, path in traces.items()}
         run("wlr-randr", "--output", LEFT, "--off")
@@ -251,11 +251,11 @@ def run_test(stage, directory):
         wait_for(lambda: contains_key(chrome_log, chrome_offset, match),
                  "Quick on surviving output still owns keyboard", shell)
         assert all(not contains_key(path, trace_offsets[app], match) for app, path in traces.items())
-        wait_for(lambda: find("Lock screen", Atspi.Role.PUSH_BUTTON),
+        wait_for(lambda: find("Updates", Atspi.Role.PUSH_BUTTON),
                  "Quick remains accessible after the unrelated output is removed", shell)
         cutouts("3-unrelated-output-removed", (CENTER, RIGHT))
         key(1)
-        wait_for(lambda: not find("Lock screen", Atspi.Role.PUSH_BUTTON), "Escape dismisses surviving Quick", shell)
+        wait_for(lambda: not find("Updates", Atspi.Role.PUSH_BUTTON), "Escape dismisses surviving Quick", shell)
         sent_to_current(35)
 
 
