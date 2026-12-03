@@ -31,6 +31,12 @@ POPUP_ANCHOR = (64, 40)
 CLIENT_ANCHOR = (81, 50)
 
 
+def colour_box(channels, colour):
+    masks = [channel.point([255 if index == part else 0 for index in range(256)])
+             for channel, part in zip(channels, colour)]
+    return ImageChops.multiply(ImageChops.multiply(masks[0], masks[1]), masks[2]).getbbox()
+
+
 def exercise(stage, evidence, scale, reduced, transfer, popup=False):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
@@ -108,12 +114,10 @@ def exercise(stage, evidence, scale, reduced, transfer, popup=False):
             capture_scale = 1 if transfer else scale
             with Image.open(path) as frame:
                 assert frame.size == (round(capture_width * capture_scale), round(capture_height * capture_scale)), frame.size
-                red, green, blue = frame.convert("RGB").split()
+                channels = frame.convert("RGB").split()
 
                 def colour_bounds(colour):
-                    channels = [channel.point([255 if index == part else 0 for index in range(256)])
-                                for channel, part in zip((red, green, blue), colour)]
-                    bounds = ImageChops.multiply(ImageChops.multiply(channels[0], channels[1]), channels[2]).getbbox()
+                    bounds = colour_box(channels, colour)
                     return [round(coord / capture_scale, 2) + (capture_top if index % 2 else 0)
                             for index, coord in enumerate(bounds)] if bounds else None
 
@@ -230,26 +234,34 @@ def exercise(stage, evidence, scale, reduced, transfer, popup=False):
 
             assert initial["focused"]
             original = initial["rect"]
-            x = original["x"] + 490
-            y = original["y"] + 125
             started = time.monotonic()
             right = transfer_to(RIGHT)
+            # Scan a short band across the source output. A single point on
+            # the path can fall behind the moving parent between two captures.
+            y = (original["y"] + right["rect"]["y"] + original["height"]) // 2
             probe = evidence / "02-mid-transfer-probe.png"
-            while time.monotonic() < started + .42:
-                cli("grim", "-l", "0", "-s", "1", "-g", f"{x},{y} 2x2", probe)
+            while time.monotonic() < started + .4:
+                before_capture = time.monotonic()
+                cli("grim", "-l", "0", "-s", "1", "-g", f"0,{y} {WIDTH}x8", probe)
+                after_capture = time.monotonic()
                 with Image.open(probe) as image:
-                    if image.convert("RGB").getpixel((0, 0)) in (PAINT, MARKER):
-                        break
+                    assert image.size == (WIDTH, 8), image.size
+                    bounds = colour_box(image.convert("RGB").split(), PAINT)
+                if bounds and bounds[0] > original["x"] + 20 and bounds[2] - bounds[0] >= 20:
+                    intermediate = {"box": [bounds[0], y + bounds[1], bounds[2], y + bounds[3]],
+                                    "start": before_capture, "end": after_capture}
+                    break
             else:
                 raise AssertionError("no intermediate parent pose before mapping the X11 popup")
             ask("popup grab")
             request = events("popup-open")[-1]
             assert request["grab"] == 0, request
+            # The X11 client records this after mapping and acquiring its grab.
+            assert intermediate["end"] <= request["read_ms"] / 1000 < started + .4, (intermediate, request, started)
             frame = popup_frame("03-popup-opened-mid-transfer")
-            assert frame["start"] - started < .4, (frame, started)
             clicked = verify_popup(frame, right)
-            mid = {"request": request, "frame": frame, "click": clicked,
-                   "elapsed_ms": round((frame["start"] - started) * 1000),
+            mid = {"intermediate_parent": intermediate, "request": request, "frame": frame, "click": clicked,
+                   "elapsed_ms": round(request["read_ms"] - started * 1000),
                    "dismissed": finish_popup("04-popup-dismissed-after-transfer")}
 
             mapped = {}
