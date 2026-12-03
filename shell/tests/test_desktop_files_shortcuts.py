@@ -31,6 +31,8 @@ def exercise(stage, output):
     (documents / "archive").mkdir(parents=True)
     (documents / "archive/inside.txt").write_text("In the nested directory\n")
     (documents / NOTE).write_text("The file opened by the context menu\n")
+    moving = documents / "Move this fixture.txt"
+    moving.write_text("Keyboard cut and paste\n")
     (home / "root.txt").touch()
     config = runtime / "config"
     (config / "mainline-shell").mkdir(mode=0o700, parents=True)
@@ -72,13 +74,15 @@ def exercise(stage, output):
             node.clear_cache()
             return [node.get_child_at_index(i) for i in range(node.get_child_count())]
 
-        def node(name, sidebar=False):
+        def node(name, sidebar=False, frame_name=None):
             while GLib.MainContext.default().iteration(False):
                 pass
             try:
                 for app in children(registry):
                     for frame in children(app):
-                        if frame.get_name() not in ("Files", "Folder path", "Mainline Shell"):
+                        if frame.get_name() not in ("Files", "Folder path", "Search and filters", "Mainline Shell"):
+                            continue
+                        if frame_name and frame.get_name() != frame_name:
                             continue
                         matches = [child for child in children(frame) if child and child.get_name() == name]
                         if matches:
@@ -109,9 +113,9 @@ def exercise(stage, output):
             pointer.send(prefix + "press")
             pointer.send(prefix + "release")
 
-        def key(code, mods=0):
+        def key(code, mods=0, group=0):
             # The virtual-keyboard protocol transmits key and modifier state separately.
-            for command in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
+            for command in (f"m {mods} {group}", f"k {code} 1", f"k {code} 0", f"m 0 {group}"):
                 keyboard.stdin.write(command + "\n")
                 keyboard.stdin.flush()
                 assert select.select([keyboard.stdout], [], [], 3)[0] and keyboard.stdout.readline().strip() == "ok"
@@ -124,7 +128,22 @@ def exercise(stage, output):
         click("Documents", sidebar=True)
         named(NOTE)
         capture("01-documents")
-        click("Edit folder path")
+        for group,language in ((0,"us"),(1,"ua")):
+            key(33, 4, group)  # Ctrl+F
+            search = wait_for(lambda: node("Search in folder",frame_name="Search and filters"),
+                              f"search field from {language} keymap",client)
+            assert search.get_role() == Atspi.Role.ENTRY
+            capture(f"search-{language}")
+            key(1)
+            named(NOTE)
+            key(38, 4, group)  # Ctrl+L
+            path = wait_for(lambda: node("Folder path",frame_name="Folder path"),
+                            f"folder path from {language} keymap",client)
+            assert path.get_role() == Atspi.Role.ENTRY
+            capture(f"path-{language}")
+            key(1)
+            named(NOTE)
+        key(38, 4)
         named("Folder path")
         key(105, 8)
         key(106, 8)
@@ -133,6 +152,24 @@ def exercise(stage, output):
         assert not node("Properties")
         capture("02-dialog-retains-input")
         key(1)
+        named(NOTE)
+
+        click(f"Actions for {moving.name}")
+        click("Select")
+        named("Move")
+        key(45, 4, 1)  # Ctrl+X while the Ukrainian group is active.
+        wait_for(lambda: node("Move") is None, "cut stored the selection", client)
+        click("archive")
+        key(28)
+        named("inside.txt")
+        key(47, 4, 1)  # Ctrl+V
+        destination = documents / "archive" / moving.name
+        wait_for(lambda: destination.exists() and not moving.exists(), "original file moved", client)
+        assert destination.read_text() == "Keyboard cut and paste\n"
+        capture("ua-cut-and-paste")
+        click("Home folder", sidebar=True)
+        named("root.txt")
+        click("Documents", sidebar=True)
         named(NOTE)
 
         click("archive")
@@ -186,6 +223,7 @@ def exercise(stage, output):
         "output": LEFT_OUTPUT, "rotation": 90, "active_file": NOTE,
         "verified": ["Alt+Left, Alt+Right and nested history", "same-file mouse and keyboard menu",
                      "Shift+F10 and Menu", "Open focus, Escape restores row, Enter opens file",
+                     "Ctrl+F and Ctrl+L in US and Ukrainian groups, Ctrl+X/V move in Ukrainian",
                      "shortcuts preserve active dialog, file viewer and editor"],
     }, indent=2) + "\n")
     print("PASS Files history and keyboard context actions on a rotated Wayland output", flush=True)

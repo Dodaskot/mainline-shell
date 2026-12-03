@@ -1021,12 +1021,34 @@ static uint32_t shell_wl_command_key(xkb_keysym_t symbol){
         {XKB_KEY_Shift_L,KEY_LEFTSHIFT},{XKB_KEY_Shift_R,KEY_RIGHTSHIFT},{XKB_KEY_Control_L,KEY_LEFTCTRL},
         {XKB_KEY_Control_R,KEY_RIGHTCTRL},{XKB_KEY_Alt_L,KEY_LEFTALT},{XKB_KEY_Alt_R,KEY_RIGHTALT},
         {XKB_KEY_Caps_Lock,KEY_CAPSLOCK},{XKB_KEY_c,KEY_C},{XKB_KEY_C,KEY_C},{XKB_KEY_v,KEY_V},{XKB_KEY_V,KEY_V},
+        {XKB_KEY_f,KEY_F},{XKB_KEY_F,KEY_F},{XKB_KEY_l,KEY_L},{XKB_KEY_L,KEY_L},{XKB_KEY_x,KEY_X},{XKB_KEY_X,KEY_X},
         {XKB_KEY_XF86AudioRaiseVolume,KEY_VOLUMEUP},{XKB_KEY_XF86AudioLowerVolume,KEY_VOLUMEDOWN},
         {XKB_KEY_XF86AudioPlay,KEY_PLAYPAUSE},{XKB_KEY_XF86AudioNext,KEY_NEXTSONG},{XKB_KEY_XF86AudioPrev,KEY_PREVIOUSSONG}
     };
     for(size_t n=0;n<sizeof(commands)/sizeof(commands[0]);n++)
         if(commands[n].symbol==symbol)return commands[n].key;
     return KEY_RESERVED;
+}
+
+static uint32_t shell_wl_edit_shortcut(uint32_t key,uint32_t raw_key){
+    struct xkb_keymap *keymap=shell_wl.keymap;
+    if(!keymap||key!=KEY_RESERVED)return key;
+    /* A Cyrillic group still uses its Latin group for editing shortcuts.
+       Unmodified text always comes from the active group. */
+    xkb_layout_index_t layouts=xkb_keymap_num_layouts_for_key(keymap,raw_key+8);
+    for(xkb_layout_index_t group=0;group<layouts;group++){
+        const xkb_keysym_t *symbols=NULL;
+        if(xkb_keymap_key_get_syms_by_level(keymap,raw_key+8,group,0,&symbols)!=1)continue;
+        switch(xkb_keysym_to_lower(symbols[0])){
+        case XKB_KEY_c:return KEY_C;
+        case XKB_KEY_f:return KEY_F;
+        case XKB_KEY_l:return KEY_L;
+        case XKB_KEY_v:return KEY_V;
+        case XKB_KEY_x:return KEY_X;
+        default:break;
+        }
+    }
+    return key;
 }
 
 static void shell_wl_key_press(App *a, uint32_t key) {
@@ -1239,17 +1261,19 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     if(!w->keys){shell_wl_key_press(a,key);return;}
     bool ctrl=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_CTRL,XKB_STATE_MODS_EFFECTIVE)>0;
     bool alt=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_ALT,XKB_STATE_MODS_EFFECTIVE)>0;
+    bool logo=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_LOGO,XKB_STATE_MODS_EFFECTIVE)>0;
+    if(ctrl&&!alt&&!logo)key=shell_wl_edit_shortcut(key,raw_key);
     if(ctrl&&!alt&&(a->screen==FILE_EDIT||a->screen==FILE_TEXT)&&(key==KEY_C||key==KEY_V)){
         clipboard_start(a,key==KEY_V);return;
     }
-    if(ctrl&&!alt&&a->screen==FILE_BROWSER&&!files_picking(a)){
+    if(ctrl&&!alt&&!logo&&a->screen==FILE_BROWSER&&!files_picking(a)){
         if(key==KEY_L){tap_action(a,D_FILE_PATH);return;}
         if(key==KEY_F){tap_action(a,A_FS_QUERY);return;}
         if(key==KEY_C){tap_action(a,D_FILE_COPY);return;}
         if(key==KEY_X){tap_action(a,D_FILE_MOVE);return;}
         if(key==KEY_V){tap_action(a,D_FILE_PASTE);return;}
     }
-    if(ctrl&&!alt&&(symbol==XKB_KEY_f||symbol==XKB_KEY_F)&&desktop_settings_visible(a)){
+    if(ctrl&&!alt&&!logo&&key==KEY_F&&desktop_settings_visible(a)){
         if(desktop_settings_fixed(a))desktop_settings_focus_search(a);
         else{desktop_settings.keyboard=true;a->dirty=true;}
         return;
