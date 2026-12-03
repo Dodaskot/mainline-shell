@@ -870,9 +870,8 @@ static void desktop_show(App*a,int view){
     desktop_state.view=view;a->qs.visible=false;a->home_scroll=0;cancel_pointer(a);screen(a,HOME);a->shell.tab=desktop_selected_tab(a);a->dirty=true;
 }
 #include "desktop_files.h"
-static void desktop_caption_icon(App *a, Rect button, int action, uint32_t c)
+static void desktop_caption_icon(App *a, Rect button, int action, int size, uint32_t c)
 {
-    int size=desktop_settings_fixed(a)?22:34;
     int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
     switch (action) {
     case D_CAPTION_MIN:
@@ -923,7 +922,7 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
             gradient(a,key,12,pressed(a,id)?0x952237u:0xbc2a44u,0x79192bu);
             ink=0xffffffu;
         }else desktop_settings_tile(a,key,id,12,-1);
-        desktop_caption_icon(a,key,id,ink);
+        desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
         else desktop_settings_control(a,key,id,true,labels[n],-1);
     }
@@ -969,7 +968,7 @@ static void desktop_caption(App *a)
         }
         if (ui_effects != FX_OFF)
             veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
-        desktop_caption_icon(a, key, action, ink);
+        desktop_caption_icon(a, key, action, 34, ink);
         register_labeled_button(a, key, action, true, 0, tr(labels[n]));
         if (hover && !a->mouse_down) hint = labels[n];
     }

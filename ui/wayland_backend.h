@@ -1512,9 +1512,13 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,int scale,bool square,b
             int inset=scale;
             Rect bevel={inset,inset,width-2*inset,height-2*inset};
             glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
-                              (DESKTOP_FRAME_RIM_LP-1)*scale,ui_theme->shadow,42,66);
+                              (DESKTOP_FRAME_RIM_LP-1)*scale,ui_theme->shadow,77,105);
             glass_edge_pixels(pixels,width,bounds,bevel,(float)(radius-inset),
-                              3*scale,ui_theme->tile_fill[4],66,154);
+                              3*scale,ui_theme->tile_fill[4],82,154);
+            int sheen=2*scale;
+            Rect inner={sheen,sheen,width-2*sheen,height-2*sheen};
+            glass_edge_pixels(pixels,width,bounds,inner,(float)(radius-sheen),
+                              scale,0xffffffu,134,196);
         }
         glass_root_rim(pixels,width,bounds,outer,(float)radius,2*scale);
     }

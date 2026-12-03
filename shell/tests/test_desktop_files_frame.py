@@ -220,10 +220,16 @@ def exercise(stage, output, theme, mode, gpu, rapid_caption):
         inset = 2 if state == "fullscreen" else 0
         results[state] = {"wallpaper_error": [], "wallpaper_delta": [], "antialias_pixels": []}
         for box in corner_boxes(rect, 4, inset):
-            results[state]["wallpaper_error"].append([
-                max(hi for _, hi in ImageChops.difference(frame[state].crop(box),
-                                                         Image.new("RGB", (4, 4), color)).getextrema())
-                for frame, color in zip((first, second), COLORS)])
+            if state == "maximized":
+                # The desktop's own output-edge shading is visible through a rounded corner.
+                assert (box[2] <= original["x"] or box[0] >= original["x"] + original["width"] or
+                        box[3] <= original["y"] or box[1] >= original["y"] + original["height"]), box
+            errors = []
+            for frame, color in zip((first, second), COLORS):
+                wallpaper = frame["windowed"].crop(box) if state == "maximized" else Image.new("RGB", (4, 4), color)
+                difference = ImageChops.difference(frame[state].crop(box), wallpaper)
+                errors.append(max(hi for _, hi in difference.getextrema()))
+            results[state]["wallpaper_error"].append(errors)
             results[state]["wallpaper_delta"].append(max_delta(first[state], second[state], box))
         for box in corner_boxes(rect, 24):
             reds = ImageChops.subtract(first[state].crop(box), second[state].crop(box)).getchannel("R")

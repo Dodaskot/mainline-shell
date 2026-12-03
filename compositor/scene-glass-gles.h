@@ -12,7 +12,7 @@
  * matching gl_FragCoord. Scratch textures stay in the renderer's EGL context. */
 struct glass_gles {
 	GLuint program, framebuffer, vertex_array, vertices, source, horizontal;
-	GLint pixel, extent, origin, source_size, step, mask, radius, opacity;
+	GLint pixel, extent, origin, source_size, step, mask, radius, opacity, bevel;
 	int source_width, source_height, horizontal_width, horizontal_height;
 	PFNGLBINDVERTEXARRAYOESPROC bind_vertex_array;
 	bool unavailable, reported;
@@ -46,17 +46,25 @@ static bool glass_gles_init(struct glass_gles *glass) {
 		"uniform sampler2D image;\n"
 		"uniform vec2 pixel, extent, origin, source_size, step;\n"
 		"uniform vec4 mask;\n"
-		"uniform float radius, opacity;\n"
+		"uniform float radius, opacity, bevel;\n"
 		"vec4 fetch(vec2 p) {\n"
 		"  return texture2D(image, clamp(p, vec2(0.5), extent - 0.5) * pixel);\n"
 		"}\n"
 		"void main() {\n"
 		"  vec2 p = (gl_FragCoord.xy - origin) * source_size;\n"
+		"  vec2 local = gl_FragCoord.xy - mask.xy;\n"
+		"  vec2 q = abs(local) - mask.zw + radius;\n"
+		"  vec2 corner = max(q, vec2(0.0));\n"
+		"  float d = length(corner) + min(max(q.x, q.y), 0.0) - radius;\n"
+		"  if (d < 0.0 && d > -bevel) {\n"
+		"    vec2 side = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);\n"
+		"    vec2 normal = sign(local) * (max(q.x, q.y) > 0.0 ? normalize(corner) : side);\n"
+		"    float edge = smoothstep(0.0, bevel * 0.25, -d) * (1.0 - smoothstep(bevel * 0.25, bevel, -d));\n"
+		"    p -= normal * edge * (bevel * 0.29) * source_size;\n"
+		"  }\n"
 		"  vec4 spread = fetch(p) * 0.227027;\n"
 		"  spread += (fetch(p + step * 1.384615) + fetch(p - step * 1.384615)) * 0.316216;\n"
 		"  spread += (fetch(p + step * 3.230769) + fetch(p - step * 3.230769)) * 0.070270;\n"
-		"  vec2 q = abs(gl_FragCoord.xy - mask.xy) - mask.zw + radius;\n"
-		"  float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;\n"
 		"  float coverage = opacity * (1.0 - smoothstep(-1.0, 0.2, d));\n"
 		"  gl_FragColor = spread * coverage;\n"
 		"}\n";
@@ -97,6 +105,7 @@ static bool glass_gles_init(struct glass_gles *glass) {
 	glass->mask = glGetUniformLocation(glass->program, "mask");
 	glass->radius = glGetUniformLocation(glass->program, "radius");
 	glass->opacity = glGetUniformLocation(glass->program, "opacity");
+	glass->bevel = glGetUniformLocation(glass->program, "bevel");
 	/* Samplers initially point at texture unit zero. */
 	GLint old_vertex_array, old_buffer;
 	glGetIntegerv(GL_VERTEX_ARRAY_BINDING_OES, &old_vertex_array);
@@ -147,7 +156,7 @@ static bool glass_allocate_texture(GLuint texture, int *width, int *height, int 
 
 static bool glass_gles_draw(struct glass_gles *glass, struct wlr_renderer *renderer,
 		const struct wlr_box *frame, const struct wlr_box *visible, const struct wlr_box *region,
-		float radius, float blur, float opacity) {
+		float radius, float blur, float bevel, float opacity) {
 	struct wlr_egl *egl = wlr_gles2_renderer_get_egl(renderer);
 	if (eglGetCurrentContext() != wlr_egl_get_context(egl) || !glass_gles_init(glass)) {
 		return false;
@@ -198,6 +207,7 @@ static bool glass_gles_draw(struct glass_gles *glass, struct wlr_renderer *rende
 	glUniform4f(glass->mask, 0, 0, small_width + 1, small_height + 1);
 	glUniform1f(glass->radius, 0);
 	glUniform1f(glass->opacity, 1);
+	glUniform1f(glass->bevel, 0);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, output);
@@ -214,6 +224,7 @@ static bool glass_gles_draw(struct glass_gles *glass, struct wlr_renderer *rende
 		frame->width * .5f, frame->height * .5f);
 	glUniform1f(glass->radius, radius);
 	glUniform1f(glass->opacity, opacity);
+	glUniform1f(glass->bevel, bevel);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	drawn = true;
 

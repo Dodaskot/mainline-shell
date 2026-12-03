@@ -116,18 +116,20 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock)
         time.sleep(.45)
         pattern_frame = capture("fixture")
         results = {}
-        for page in ("files", "settings", "terminal"):
+        for page in ("files", "settings", "terminal", "home"):
             args = [stage / "bin/mainline-shell", "--desktop-page", page]
             if page == "terminal":
                 args = [sys.executable, "-B", lib / "desktop_terminal.py"]
             with process(args, dict(env, MAINLINE_SHELL_SIZE="640x480"), output / f"{page}.log") as client:
-                app_id = f"org.dodaskot.MainlineShell.{page.title()}"
+                app_id = "org.dodaskot.MainlineShell"
+                if page != "home":
+                    app_id += "." + page.title()
                 rect = wait_for(lambda: geometry(app_id), app_id, client)
                 time.sleep(.45)
                 first = capture(f"{page}-a")
                 x, y, width, height = (rect[k] for k in ("x", "y", "width", "height"))
                 x += 50
-                y += height - 31
+                y += height - (8 if page == "home" else 31)
                 measure = min(width - 100, 160)
                 raw_contrast = contrast(pattern_frame, x, y, measure)
                 assert raw_contrast > 10, (page, "fixture pattern", raw_contrast)

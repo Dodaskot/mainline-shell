@@ -10,7 +10,7 @@
 
 struct scene_glass_sample {
 	struct wlr_box frame, visible, prefix;
-	float radius, blur;
+	float radius, blur, bevel;
 };
 
 /* The ARGB marker is the first child of the window tree. wlroots samples it
@@ -46,9 +46,9 @@ static bool scene_glass_geometry(struct scene_glass_view *view,
 	sample->radius = fminf(view->radius * scale,
 		fminf(frame->width, frame->height) * .5f);
 	sample->blur = 6.0f * scale;
-	/* Both passes sample up to 3.24 steps from the pixel being painted.
-	 * Leave two more pixels for the linear texture filter and fractional scale. */
-	int padding = (int)ceilf(3.24f * sample->blur) + 2;
+	sample->bevel = 11.0f * scale;
+	/* Cover both filter taps and the maximum displacement at the rim. */
+	int padding = (int)ceilf(3.24f * sample->blur + .29f * sample->bevel) + 2;
 	const struct wlr_box region = {
 		.x = sample->visible.x - padding, .y = sample->visible.y - padding,
 		.width = sample->visible.width + 2 * padding,
@@ -70,7 +70,7 @@ static void scene_glass_sample(struct wl_listener *listener, void *data) {
 	}
 	bool painted = glass_gles_draw(&server->glass, server->renderer,
 		&sample.frame, &sample.visible, &sample.prefix, sample.radius,
-		sample.blur, view->marker->opacity);
+		sample.blur, sample.bevel, view->marker->opacity);
 	if (!server->glass.reported) {
 		wlr_log(WLR_INFO, "%s", painted ? "Live scene glass via GLES2" : "Live scene glass unavailable in this renderer");
 		server->glass.reported = true;
@@ -119,7 +119,8 @@ static void scene_glass_window(struct mainline_toplevel *window) {
 	}
 	if (!window->glass.marker) {
 		const char *id = window_app_id(window);
-		const bool native = !strcmp(id, "org.dodaskot.MainlineShell.Files") ||
+		const bool native = !strcmp(id, "org.dodaskot.MainlineShell") ||
+			!strcmp(id, "org.dodaskot.MainlineShell.Files") ||
 			!strcmp(id, "org.dodaskot.MainlineShell.Settings");
 		/* The VTE client is a Python application. Its ID selects only a
 		 * local cosmetic effect. It grants no buffer access or protocol. */
