@@ -241,17 +241,25 @@ def exercise_home_apps(session, click, screenshot, rotate, resize=None):
     if resize:
         for width, height, columns, card_width, card_height in (
                 (320, 800, 1, 192, 128), (360, 800, 2, 158, 105),
-                (412, 915, 2, 184, 123), (540, 1204, 3, 161, 107), (800, 1280, 4, 163, 109)):
+                (412, 915, 2, 184, 123), (540, 1204, 2, 192, 128),
+                (540, 500, 3, 161, 107), (800, 1280, 4, 163, 109)):
             resize(width, height)
             home = frame("Home")
+            phone_portrait = (width, height) == (540, 1204)
+            count = 4 if phone_portrait else columns
             def reflowed():
-                cards = [named(home, name) for name in ("Files", "Browser", "Terminal", "Player")[:columns]]
+                cards = [named(home, name) for name in ("Files", "Browser", "Terminal", "Player")[:count]]
                 if not all(cards):
                     return None
                 bounds = [box(card) for card in cards]
                 return bounds if all(item[2:] == (card_width, card_height) for item in bounds) else None
             bounds = wait_for(reflowed, f"{columns} Home columns at {width} lp", session)
-            assert len({item[0] for item in bounds}) == columns and len({item[1] for item in bounds}) == 1
+            first_row = bounds[:columns]
+            assert len({item[0] for item in first_row}) == columns and len({item[1] for item in first_row}) == 1
+            if phone_portrait:
+                second_row = bounds[columns:]
+                assert [item[0] for item in second_row] == [item[0] for item in first_row], bounds
+                assert second_row[0][1] == second_row[1][1] > first_row[0][1], bounds
             assert box(element(home, "Settings"))[2:] == (48, 48)
             screenshot(f"home-logical-{width}x{height}")
             tap(home, "Apps")

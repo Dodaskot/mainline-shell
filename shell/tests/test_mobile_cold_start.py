@@ -20,6 +20,7 @@ from test_sway_session import VirtualPointer
 
 
 STARTUP_LIMIT = 8
+FRAME_LIMIT = 8
 
 
 @contextmanager
@@ -58,6 +59,7 @@ def run(stage, result, arm_replay, fontconfig):
                'startup_limit_ms': STARTUP_LIMIT * 1000, 'pass': False, 'frames': {}}
     ocr_langs = subprocess.check_output(['tesseract', '--list-langs'], text=True).splitlines()
     ocr_language = 'deu' if 'deu' in ocr_langs else 'eng'
+    receipt['ocr_language'] = ocr_language
 
     def body_crop(source):
         with Image.open(source) as image:
@@ -76,8 +78,10 @@ def run(stage, result, arm_replay, fontconfig):
                                          '--psm', '11'], stderr=subprocess.DEVNULL, text=True, timeout=8)
         (result / f'{name}.txt').write_text(words)
         found = normalized(' '.join(words.split()))
-        receipt['frames'][name] = {'body_luma': round(ImageStat.Stat(body).mean[0], 2), 'ocr': words}
-        return all(normalized(phrase) in found for phrase in phrases)
+        missing = [phrase for phrase in phrases if normalized(phrase) not in found]
+        receipt['frames'][name] = {'body_luma': round(ImageStat.Stat(body).mean[0], 2),
+                                   'ocr': words, 'missing': missing}
+        return not missing
 
     try:
         with tempfile.TemporaryDirectory(prefix='ml-cold.', dir='/tmp') as tmp, ExitStack() as stack:
@@ -167,15 +171,23 @@ def run(stage, result, arm_replay, fontconfig):
                 pointer.send('release')
 
             def await_frame(name, size, phrases):
-                for _ in range(5):
+                deadline = time.monotonic() + FRAME_LIMIT
+                captured_size = None
+                while child.poll() is None and time.monotonic() < deadline:
                     time.sleep(.25)
                     command('grim', sample)
                     with Image.open(sample) as image:
-                        if image.size != size:
-                            continue
-                    if check_frame(sample, name, phrases):
+                        captured_size = image.size
+                    if captured_size == size and check_frame(sample, name, phrases):
+                        receipt['frames'][name]['capture_size'] = captured_size
                         return
-                raise AssertionError(f'{name} did not show {phrases} at {size}')
+                state = receipt['frames'].setdefault(name, {})
+                state.update(expected_size=size, capture_size=captured_size)
+                if sample.exists():
+                    sample.replace(result / f'{name}-last-capture.png')
+                missing = state.get('missing', phrases)
+                raise AssertionError(f'{name} missing {missing} at {size}. Last capture: {captured_size}. '
+                                     f'{ocr_language} OCR: {state.get("ocr", "no frame at expected size")!r}')
 
             tap(206, 1150)
             await_frame('02-apps', (1080, 2408), ('Anwendungen', 'Anwendungen suchen'))

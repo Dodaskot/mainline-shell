@@ -260,6 +260,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-themes/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-player/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-text/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/mobile-cold-start/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-display/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/pointer-resize/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/floating-scale-fit/**/*
