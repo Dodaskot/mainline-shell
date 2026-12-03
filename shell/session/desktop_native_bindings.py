@@ -3,6 +3,7 @@
 """Translate imported shortcuts to typed Mainline compositor actions."""
 
 import argparse
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from desktop_bindings import Importer, MODIFIERS, X11_PROGRAMS, profile_path, scan, words
+from desktop_bindings import Importer, MODIFIERS, WORD, X11_PROGRAMS, profile_path, scan, words
 
 
 MOD_BITS = {name: 1 << index for index, name in enumerate(
@@ -18,6 +19,8 @@ MOD_BITS = {name: 1 << index for index, name in enumerate(
 DIRECTIONS = {"left", "right", "up", "down"}
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 DEVICE_ID = re.compile(r"[0-9]+:[0-9]+:[^\s\x00]+\Z")
+QUOTED_COMMAND = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')\Z""")
+EXEC_WORD = re.compile(r"""\s*(&&|(?:[^\s'"\\&]+|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+)""")
 APP_ACTIONS = {"launcher", "dock", "overview", "quick", "settings", "terminal", "bindings", "window-menu"}
 TILING_ACTIONS = {"layout", "split", "floating", "sticky", "scratchpad", "swap", "mark", "unmark",
                   "border", "focus_follows_mouse", "focus_wrapping"}
@@ -120,12 +123,7 @@ def distance(parts, default=10):
     return int(parts[0])
 
 
-def exec_action(raw):
-    # Preserve argv exactly after quote removal. An explicitly invoked shell,
-    # if present in argv, starts only when the compositor runs this action.
-    tokens = list(words(raw))
-    if tokens and tokens[0][0] == "--no-startup-id":
-        tokens.pop(0)
+def literal_exec_argv(tokens):
     if not tokens or not tokens[0][0] or len(tokens) > 32:
         raise ValueError("exec requires a program and at most 31 arguments")
     for _, token in tokens:
@@ -148,7 +146,47 @@ def exec_action(raw):
             clean_text(arg, 4096)
     if Path(argv[0]).name in X11_PROGRAMS | {"sway", "swaymsg", "i3"}:
         raise ValueError("exec requires an application usable in the native Wayland session")
-    return {"op": "exec", "argv": argv}
+    return argv
+
+
+def exec_tokens(raw, *, pattern=WORD):
+    tokens = list(words(raw, pattern))
+    if tokens and tokens[0][0] == "--no-startup-id":
+        tokens.pop(0)
+    return tokens
+
+
+def exec_action(raw):
+    return {"op": "exec", "argv": literal_exec_argv(exec_tokens(raw))}
+
+
+def quote_exec_arg(arg):
+    # Also quote comma and semicolon, which delimit Mainline binding actions.
+    return "'" + arg.replace("'", """'"'"'""") + "'"
+
+
+def import_exec(raw):
+    tokens = exec_tokens(raw, pattern=EXEC_WORD)
+    if len(tokens) == 1 and QUOTED_COMMAND.fullmatch(tokens[0][1]):
+        # i3 and Sway treat a sole quoted exec argument as command text.
+        tokens = list(words(tokens[0][0], EXEC_WORD))
+    commands = []
+    current = []
+    for token in tokens:
+        if token[1] == "&&":
+            commands.append(literal_exec_argv(current))
+            current = []
+        else:
+            current.append(token)
+    commands.append(literal_exec_argv(current))
+    if len(commands) == 1:
+        argv = commands[0]
+    else:
+        # Emit a shell expression built exclusively from validated literal
+        # arguments. The shell is launched by the compositor on activation.
+        chain = " && ".join(" ".join(map(quote_exec_arg, args)) for args in commands)
+        argv = ["/bin/sh", "-c", chain]
+    return "exec " + " ".join(map(quote_exec_arg, argv))
 
 
 def workspace_number(args):
@@ -214,6 +252,18 @@ class NativeImporter(Importer):
         super().__init__()
         self.parsed = {}
 
+    def prepare_binding(self, binding, dialect):
+        if dialect == "mainline":
+            return binding
+        commands = []
+        original = list(scan(binding.command))
+        for command in original:
+            parts = command.split(maxsplit=1)
+            if parts and parts[0] == "exec":
+                command = import_exec(parts[1] if len(parts) == 2 else "")
+            commands.append(command)
+        return replace(binding, command=", ".join(commands)) if commands != original else binding
+
     def check_binding(self, binding, dialect):
         entered = chord(binding)
         commands = [action(part) for part in scan(binding.command)]
@@ -233,7 +283,7 @@ class NativeImporter(Importer):
     def from_text(self, text):
         if len(text.encode("utf-8")) > MAX_PROFILE_BYTES:
             raise ValueError("profile exceeds the size limit")
-        self.parse(text.splitlines(), native_profile_path().with_suffix(".conf"), "sway", {})
+        self.parse(text.splitlines(), native_profile_path().with_suffix(".conf"), "mainline", {})
         return self
 
     def document(self):

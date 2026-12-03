@@ -208,6 +208,11 @@ resize, fullscreen, close, and Mainline panel shortcuts such as `mainline dock`.
 An `exec` action takes an argument list. A shell expression can be placed in
 one quoted argument to an explicitly named shell. The command starts on
 activation of the applied shortcut.
+For imported i3 and Sway bindings, a whole quoted `exec` command is parsed
+into its arguments. The importer also translates `&&` chains of literal
+commands, preserving the rule that the next command runs only if the previous
+one succeeds. Other shell syntax in an imported command appears in the
+diagnostics.
 
 Each desktop display has its own workspaces numbered 1–10. Select one from
 its top panel or with Super plus the number, and use Super+Shift plus the

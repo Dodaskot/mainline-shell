@@ -13,6 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "shell" / "session"))
+from desktop_bindings import config_quote
 from desktop_native_bindings import NativeImporter, apply_native, native_profile_path, shortcut_labels
 
 
@@ -86,6 +87,16 @@ def fixture(directory):
     includes.mkdir()
     (includes / "10.conf").write_text(f"bindsym Mod4+F1 exec {marker('overwritten')}\n")
     (includes / "mode.conf").write_text(f"bindsym --no-repeat h exec {marker('mode')}\n")
+    tool = includes / "launch tool"
+    tool.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$2"\n')
+    tool.chmod(0o700)
+
+    def argv(value, name):
+        return shlex.join([str(tool), value, str(directory / name)])
+
+    payload = "drun,run"
+    quoted_command = config_quote(argv(payload, "quoted-argv"))
+    literal_payload = "text & ${VALUE} and 'quotes';"
     source = directory / "input.conf"
     source.write_text(f"""\
 set $mod Mod4
@@ -116,6 +127,10 @@ bindsym --locked $mod+F5 nop
 bindsym --input-device=0:0:other $mod+F1 exec {marker("wrong-device")}
 bindsym $mod+Home [app_id="x;y"] focus
 bindsym $mod+End exec echo $(touch {directory / "substitution"})
+bindcode $mod+191 exec {quoted_command}
+bindcode $mod+192 exec --no-startup-id {argv(literal_payload, "chain-first")}&&{argv("next", "chain-second")}
+bindcode $mod+193 exec {argv("ran", "chain-before-failure")} && false && {argv("wrong", "after-failure")}
+bindcode $mod+194 exec {argv("wrong", "unsupported-chain")} && xrandr --auto
 mode "test resize" {{
     include "with spaces/mode.conf"
     bindsym Escape mode default
@@ -123,10 +138,16 @@ mode "test resize" {{
 """)
     imported = NativeImporter().import_files((("i3", source),))
     categories = [item.code for item in imported.diagnostics]
-    assert categories.count("unsupported") == 4 and categories.count("dynamic_include") == 1, categories
+    assert categories.count("unsupported") == 5 and categories.count("dynamic_include") == 1, categories
     conflicts = [item for item in imported.diagnostics if item.code == "conflict"]
     assert len(conflicts) == 1 and conflicts[0].detail.endswith("10.conf:1")
     assert shortcut_labels(imported.document())["dock"] == "Mod4+F12"
+    reopened = NativeImporter().from_text(imported.render())
+    assert not [item for item in reopened.diagnostics if item.code == "unsupported"]
+    assert [entry["actions"] for entry in reopened.document()["bindings"]] == [
+        entry["actions"] for entry in imported.document()["bindings"]]
+    quoted = next(entry for entry in imported.document()["bindings"] if entry["key"] == 191)
+    assert quoted["actions"][0]["argv"] == [str(tool), payload, str(directory / "quoted-argv")]
     assert not any((directory / name).exists() for name in ("autostart", "dynamic", "substitution", "winner"))
     return imported
 
@@ -170,6 +191,8 @@ def run():
             apply_native(CONTROL, imported)
             baseline = saved.read_bytes()
             assert saved.stat().st_mode & 0o777 == 0o600 and not (directory / "winner").exists()
+            assert not any((directory / name).exists() for name in (
+                "quoted-argv", "chain-first", "chain-second", "chain-before-failure", "after-failure", "unsupported-chain"))
 
             keyboard = subprocess.Popen([input_client], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             assert keyboard.stdout.readline().strip() == "ready"
@@ -190,6 +213,17 @@ def run():
                 return wait_for(lambda: (directory / name).exists() and (directory / name).stat().st_size >= count, name)
 
             modifiers(LOGO)
+            push(183)  # Imported F13 bindcode for a whole quoted command.
+            triggered("quoted-argv")
+            assert (directory / "quoted-argv").read_text() == "drun,run\n"
+            push(184)  # Imported F14 executes a literal && chain at activation.
+            triggered("chain-second")
+            assert (directory / "chain-first").read_text() == "text & ${VALUE} and 'quotes';\n"
+            assert (directory / "chain-second").read_text() == "next\n"
+            push(185)
+            triggered("chain-before-failure")
+            push(186)
+            assert not (directory / "after-failure").exists() and not (directory / "unsupported-chain").exists()
             push(59)  # F1
             triggered("winner")
             assert not (directory / "wrong-device").exists() and not (directory / "overwritten").exists()

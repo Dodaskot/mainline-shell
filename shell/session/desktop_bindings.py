@@ -30,9 +30,9 @@ MODIFIERS = {"shift": "Shift", "lock": "Lock", "control": "Ctrl", "ctrl": "Ctrl"
              "mod4": "Mod4", "super": "Mod4", "logo": "Mod4", "mod5": "Mod5"}
 
 
-def words(text):
+def words(text, pattern=WORD):
     while text.strip():
-        match = WORD.match(text)
+        match = pattern.match(text)
         if not match:
             raise ValueError("unclosed quote or invalid token")
         token = match[1]
@@ -265,6 +265,9 @@ class Importer:
     def check_binding(self, binding, dialect):
         return binding.identity(), validate_actions(binding.command, dialect)
 
+    def prepare_binding(self, binding, dialect):
+        return binding
+
     def add_binding(self, path, number, mode, dialect, kind, text, variables):
         text = static_expand(next(scan(text, comments=True)), variables)
         flags = []
@@ -283,7 +286,7 @@ class Importer:
             raise ValueError("missing shortcut or command")
         if not SAFE_KEY.fullmatch(key) or not chain or "\x00" in chain:
             raise ValueError("invalid shortcut or empty command")
-        binding = Binding(path, number, mode, kind, tuple(flags), key, chain)
+        binding = self.prepare_binding(Binding(path, number, mode, kind, tuple(flags), key, chain), dialect)
         identity, notes = self.check_binding(binding, dialect)
         for note in notes:
             self.diagnostic(path, number, note)
