@@ -141,7 +141,7 @@ static DesktopText *desktop_file_dialog_text(const App *a,Rect field,int *origin
 static void desktop_file_dialog_entry(App *a,Rect field,const char *label){
     desktop_settings_label(a,(Rect){field.x,field.y-25,field.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr(label));
     desktop_file_dialog_pane(a,field,12,mix_rgb(PANEL2,0xffffffu,fx_light()?88:17),PANEL2);
-    tile_outline(a,field,12,2,ORANGE,190);
+    if(a->focus<=0)tile_outline(a,field,12,2,ORANGE,190);
     int origin,caret,height;
     DesktopText *layout=desktop_file_dialog_text(a,field,&origin,&caret);
     pango_layout_get_pixel_size(layout->layout,NULL,&height);

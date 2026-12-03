@@ -8,7 +8,7 @@
 typedef struct {
     AtkObject parent;
     GPtrArray *children;
-    int index, action, value;
+    int index, action, value, caret;
     bool enabled, focused, checked;
     gchar *identity;
 } MainlineAccessible;
@@ -495,7 +495,8 @@ static gint entry_get_caret(AtkText *object)
 static gboolean entry_set_caret(AtkText *object,gint offset)
 {
     MainlineAccessible *node=(MainlineAccessible *)object;
-    if(node->action==A_FS_CARET&&accessible_current(node)&&mobile_text_dialog_input(accessible_app)){
+    if(node->action==A_FS_CARET&&accessible_current(node)&&
+       (mobile_text_dialog_input(accessible_app)||desktop_file_fixed_dialog(accessible_app))){
         if(offset<0||offset>entry_length(object))return FALSE;
         const char *path=accessible_app->fs_prompt;
         accessible_app->prompt_cursor=(size_t)(g_utf8_offset_to_pointer(path,offset)-path);
@@ -879,7 +880,13 @@ static void accessible_sync(App *a)
             atk_object_set_description(ATK_OBJECT(node), query);
             int added = entry_length(ATK_TEXT(node));
             if (added) g_signal_emit_by_name(node, "text-changed::insert", 0, added);
-            g_signal_emit_by_name(node, "text-caret-moved", added);
+        }
+        if (entry) {
+            int caret = entry_get_caret(ATK_TEXT(node));
+            if (node->caret != caret) {
+                node->caret = caret;
+                g_signal_emit_by_name(node, "text-caret-moved", caret);
+            }
         }
     }
     accessible_trim(accessible_page, seen);

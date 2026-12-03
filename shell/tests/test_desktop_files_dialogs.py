@@ -129,6 +129,12 @@ def exercise(stage, out, gpu):
         def entry(name):
             return wait_for(lambda:find(name,Atspi.Role.ENTRY),f'{name} entry',files)
 
+        def wait_focused(name, role=None):
+            def focused():
+                item=find(name,role)
+                return item and item.get_state_set().contains(Atspi.StateType.FOCUSED)
+            wait_for(focused,f'keyboard focus on {name}',files)
+
         def field_text(name):
             return Atspi.Text.get_text(entry(name),0,-1)
 
@@ -178,13 +184,16 @@ def exercise(stage, out, gpu):
             until_file('Actions for other.txt')
             filter_actions=('File type · All types','Modified · Any date','Sort by · Name','Clear filters')
             measure('search-floating',CENTER,'Search in folder','Search in folder','Apply',filter_actions)
+            wait_focused('Search in folder',Atspi.Role.ENTRY)
             key(15)
-            filter_type=wait_for(lambda:find('File type · All types'),'file type focus',files)
-            assert filter_type.get_state_set().contains(Atspi.StateType.FOCUSED)
+            wait_focused('File type · All types')
+            key(16)  # q on the focused filter must not edit the search entry.
             key(57)
-            wait_for(lambda:find('File type · Files only'),'Space changed real file type',files)
+            wait_focused('File type · Files only')
+            assert field_text('Search in folder')=='', 'Typing on the focused filter edited the search query'
             key(15,1)
-            assert entry('Search in folder').get_state_set().contains(Atspi.StateType.FOCUSED)
+            wait_focused('Search in folder',Atspi.Role.ENTRY)
+            receipt['checks']['search_filter_focus_and_text_routing']=True
             for code in (25,19,24,48,18):  # probe
                 key(code)
             wait_for(lambda:field_text('Search in folder')=='probe','typed search query',files)
@@ -200,6 +209,12 @@ def exercise(stage, out, gpu):
             for code in (30,33,16,37):  # файл in the Ukrainian XKB group
                 key(code,group=1)
             wait_for(lambda:field_text('Search in folder')=='файл','Unicode keys reach the query',files)
+            query=entry('Search in folder')
+            assert Atspi.Text.set_caret_offset(query,2)
+            key(45)  # x between two multibyte characters
+            wait_for(lambda:field_text('Search in folder')=='фаxйл','AT-SPI places caret by character',files)
+            key(14)
+            wait_for(lambda:field_text('Search in folder')=='файл','Backspace restores the query',files)
             key(28)
             until_file('файл.txt')
             assert not find('probe.txt')
@@ -222,12 +237,26 @@ def exercise(stage, out, gpu):
             until_file('other.txt')
             measure('path-maximized',CENTER,'Edit folder path','Folder path','Open folder')
             field=control_box('Folder path',Atspi.Role.ENTRY)
+            caret_events=[]
+            def on_caret(event):
+                if event.source.get_process_id()==files.pid and event.source.get_name()=='Folder path':
+                    caret_events.append(event.detail1)
+            listener=Atspi.EventListener.new(on_caret)
+            event_type='object:text-caret-moved'
+            assert listener.register(event_type)
+            stack.callback(listener.deregister,event_type)
             view=window()['rect']
             field_left,field_middle=view['x']+field.x,view['y']+field.y+field.height//2
             click((field_left+11,field_middle))
             wait_for(lambda:Atspi.Text.get_caret_offset(entry('Folder path'))==0,'pointer places caret at start',files)
+            def caret_reported(offset):
+                while GLib.MainContext.default().iteration(False): pass
+                return caret_events and caret_events[-1]==offset
+            wait_for(lambda:caret_reported(0),'caret event for pointer at start',files)
             key(45)
             wait_for(lambda:field_text('Folder path')=='x/Documents','text inserts at clicked caret',files)
+            wait_for(lambda:caret_reported(1),'caret event for insertion at start',files)
+            receipt['checks']['path_caret_events']=list(caret_events)
             key(102)  # Home
             key(111)  # Delete
             wait_for(lambda:field_text('Folder path')=='/Documents','Home and Delete operate on the field',files)

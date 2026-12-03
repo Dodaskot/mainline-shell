@@ -12780,6 +12780,10 @@ static uint32_t hw_character(const App*a,unsigned code){
     return cp;
 }
 static void hw_type_character(App*a,uint32_t cp){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_fixed_dialog(a)&&a->focus>=0&&a->focus<a->button_count&&
+       a->buttons[a->focus].action!=A_FS_CARET)return;
+#endif
     /* Typed as the screen keyboard's key would be, through a key slot of its own past the drawn ones. */
     int key=a->keyboard_count;if(key<0||key>=(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))return;
     a->keyboard_keys[key]=cp;a->keyboard_count=key+1;
