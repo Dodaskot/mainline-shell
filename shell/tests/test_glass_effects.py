@@ -47,12 +47,15 @@ def heading_bounds(frame, back):
     return [box[0] + bounds[0], box[1] + bounds[1], box[0] + bounds[2], box[1] + bounds[3]]
 
 
-def exercise(out):
+def exercise(out, stage):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     conf = runtime / "sway.conf"
     conf.write_text("xwayland disable\noutput * mode 540x1204\nseat seat0 fallback true\n")
+    lib = stage / "lib/mainline-shell" if stage else ROOT / "shell"
+    renderer = lib / "mainline-shell" if stage else ROOT / "ui/mainline-shell"
+    helper = lib / "glass_gpu" if stage else ROOT / "ui/mainline-shell-glass-gpu"
     env = dict(os.environ, LANGUAGE="uk", WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-               WLR_LIBINPUT_NO_DEVICES="1", MAINLINE_SHELL_LIBDIR=str(ROOT / "shell"),
+               WLR_LIBINPUT_NO_DEVICES="1", MAINLINE_SHELL_LIBDIR=str(lib),
                MAINLINE_SHELL_IIO_ROOT=str(runtime / "absent-iio"),
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
     config = Path(env["XDG_CONFIG_HOME"])
@@ -67,8 +70,7 @@ def exercise(out):
         env["SWAYSOCK"] = str(wait_for(lambda: next(runtime.glob("sway-ipc*.sock"), None), "IPC", sway))
         Atspi.init()
         desktop = Atspi.get_desktop(0)
-        cmd = [ROOT / "ui/mainline-shell", "--shell", "--gpu", ROOT / "ui/mainline-shell-glass-gpu",
-               "--shell-helper", ROOT / "shell/desktop.py"]
+        cmd = [renderer, "--shell", "--gpu", helper, "--shell-helper", lib / "desktop.py"]
         with closing(VirtualPointer(runtime, env)) as pointer:
             for label, width, height, initial in (("portrait",540,1204,1), ("landscape",1204,540,2)):
                 ack = json.loads(subprocess.check_output(["swaymsg","-r",f"output HEADLESS-1 mode {width}x{height}"],env=env))
@@ -175,8 +177,9 @@ if __name__=="__main__":
     start_private_test()
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts",type=Path)
+    parser.add_argument("--stage", type=Path, help="usr directory of the extracted desktop package")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         target=args.artifacts or Path(temp)
         target.mkdir(parents=True,exist_ok=True)
-        exercise(target)
+        exercise(target, args.stage.resolve() if args.stage else None)

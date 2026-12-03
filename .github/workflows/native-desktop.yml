@@ -45,11 +45,13 @@ jobs:
             adwaita-icon-theme foot gnupg grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
             xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo
       - name: Build and verify the desktop package as an ordinary user
+        id: verify
         run: |
           useradd --create-home builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
           output="$RUNNER_TEMP/native-arch"
           install -d -o builder -g builder "$output"
+          printf 'artifacts_dir=%s\n' "$output" >> "$GITHUB_OUTPUT"
           runuser -u builder -- env MAINLINE_CI_OUTPUT="$output" GDK_BACKEND=wayland \
             bash -euo pipefail <<'RUN'
           out=$MAINLINE_CI_OUTPUT
@@ -81,6 +83,8 @@ jobs:
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_decoration.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_glass_effects.py" \
+            --stage "$stage" --artifacts "$out/shell-glass-accessibility"
           /usr/bin/python -B shell/tests/test_desktop_caption_accessibility.py \
             --stage "$stage" --artifacts "$out/caption-accessibility"
           /usr/bin/python -B shell/tests/test_desktop_window_overview.py \
@@ -127,34 +131,35 @@ jobs:
           cp "$repository/packages.json" "$out/signed-repository-test.json"
           RUN
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.verify.outputs.artifacts_dir != ''
         with:
           name: native-wayland-arch
           path: |
-            ${{ runner.temp }}/native-arch/mainline-shell-desktop-*.pkg.tar.zst
-            !${{ runner.temp }}/native-arch/mainline-shell-desktop-debug-*.pkg.tar.zst
-            ${{ runner.temp }}/native-arch/package.sha256
-            ${{ runner.temp }}/native-arch/signed-repository-test.json
-            ${{ runner.temp }}/native-arch/hotplug/
-            ${{ runner.temp }}/native-arch/panel-display-hotplug/
-            ${{ runner.temp }}/native-arch/dock/
-            ${{ runner.temp }}/native-arch/light/
-            ${{ runner.temp }}/native-arch/cross-output-*/
-            ${{ runner.temp }}/native-arch/decoration/**/*
-            ${{ runner.temp }}/native-arch/caption-accessibility/
-            ${{ runner.temp }}/native-arch/window-overview/
-            ${{ runner.temp }}/native-arch/launcher-window-actions/**/*
-            ${{ runner.temp }}/native-arch/fullscreen-focus/
-            ${{ runner.temp }}/native-arch/directional-focus/
-            ${{ runner.temp }}/native-arch/snap-limits/
-            ${{ runner.temp }}/native-arch/quick-details/
-            ${{ runner.temp }}/native-arch/xwayland/
-            ${{ runner.temp }}/native-arch/xwayland-motion*/
-            ${{ runner.temp }}/native-arch/xwayland-transfer*/
-            ${{ runner.temp }}/native-arch/files/
-            ${{ runner.temp }}/native-arch/files-height/
-            ${{ runner.temp }}/native-arch/files-mkdir/
-            ${{ runner.temp }}/native-arch/files-shortcuts/
-            ${{ runner.temp }}/native-arch/session-portals/
-            ${{ runner.temp }}/native-arch/gtk-palette/
+            ${{ steps.verify.outputs.artifacts_dir }}/mainline-shell-desktop-*.pkg.tar.zst
+            !${{ steps.verify.outputs.artifacts_dir }}/mainline-shell-desktop-debug-*.pkg.tar.zst
+            ${{ steps.verify.outputs.artifacts_dir }}/package.sha256
+            ${{ steps.verify.outputs.artifacts_dir }}/signed-repository-test.json
+            ${{ steps.verify.outputs.artifacts_dir }}/hotplug/
+            ${{ steps.verify.outputs.artifacts_dir }}/panel-display-hotplug/
+            ${{ steps.verify.outputs.artifacts_dir }}/dock/
+            ${{ steps.verify.outputs.artifacts_dir }}/light/
+            ${{ steps.verify.outputs.artifacts_dir }}/cross-output-*/
+            ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/shell-glass-accessibility/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/caption-accessibility/
+            ${{ steps.verify.outputs.artifacts_dir }}/window-overview/
+            ${{ steps.verify.outputs.artifacts_dir }}/launcher-window-actions/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/fullscreen-focus/
+            ${{ steps.verify.outputs.artifacts_dir }}/directional-focus/
+            ${{ steps.verify.outputs.artifacts_dir }}/snap-limits/
+            ${{ steps.verify.outputs.artifacts_dir }}/quick-details/
+            ${{ steps.verify.outputs.artifacts_dir }}/xwayland/
+            ${{ steps.verify.outputs.artifacts_dir }}/xwayland-motion*/
+            ${{ steps.verify.outputs.artifacts_dir }}/xwayland-transfer*/
+            ${{ steps.verify.outputs.artifacts_dir }}/files/
+            ${{ steps.verify.outputs.artifacts_dir }}/files-height/
+            ${{ steps.verify.outputs.artifacts_dir }}/files-mkdir/
+            ${{ steps.verify.outputs.artifacts_dir }}/files-shortcuts/
+            ${{ steps.verify.outputs.artifacts_dir }}/session-portals/
+            ${{ steps.verify.outputs.artifacts_dir }}/gtk-palette/
           if-no-files-found: warn
