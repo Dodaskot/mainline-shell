@@ -96,12 +96,13 @@ static void render_wifi(App*a){
 static void wifi_focus(App*a,int kind){
     if(a->fs_prompt_kind==J_WIFI_SSID)copy(a->wifi_edit_ssid,sizeof(a->wifi_edit_ssid),a->fs_prompt);
     else if(a->fs_prompt_kind==J_WIFI_PASS)copy(a->wifi_edit_password,sizeof(a->wifi_edit_password),a->fs_prompt);
+    if(kind!=a->fs_prompt_kind)a->secret_show=false;
     a->fs_prompt_kind=kind;copy(a->fs_prompt,sizeof(a->fs_prompt),kind==J_WIFI_SSID?a->wifi_edit_ssid:a->wifi_edit_password);
     a->prompt_cursor=strlen(a->fs_prompt);a->prompt_scroll=0;a->dirty=true;
 }
 static void wifi_forget_edit(App*a){
     memset(a->wifi_edit_password,0,sizeof(a->wifi_edit_password));memset(a->fs_prompt,0,sizeof(a->fs_prompt));
-    a->prompt_cursor=0;a->fs_prompt_kind=0;
+    a->prompt_cursor=0;a->fs_prompt_kind=0;a->secret_show=false;
 }
 static void wifi_prompt(App*a,const WifiNet*w){
     memset(a->wifi_edit_password,0,sizeof(a->wifi_edit_password));
@@ -109,6 +110,18 @@ static void wifi_prompt(App*a,const WifiNet*w){
     else a->wifi_edit_ssid[0]=a->wifi_edit_hex[0]=0;
     a->wifi_edit_fixed=w!=NULL;a->fs_prompt_kind=0;wifi_focus(a,w?J_WIFI_PASS:J_WIFI_SSID);screen(a,FILE_PROMPT);
 }
+
+#ifdef MAINLINE_SHELL
+static const char *mobile_wifi_join_problem(const App *a){
+    bool naming=a->fs_prompt_kind==J_WIFI_SSID;
+    const char *name=naming?a->fs_prompt:a->wifi_edit_ssid;
+    const char *secret=naming?a->wifi_edit_password:a->fs_prompt;
+    if(!name[0]||(!a->wifi_edit_fixed&&strlen(name)>32))return "A network name has 1 to 32 bytes";
+    if(!naming&&(!systems_wifi_password_ok(secret)||(a->wifi_edit_fixed&&!secret[0])))
+        return "A Wi-Fi password has 8 to 63 characters.";
+    return NULL;
+}
+#endif
 
 static bool start_wifi_job(App*a,int kind){
 #ifdef MAINLINE_SHELL
@@ -230,11 +243,14 @@ static bool wifi_action(App*a,int id){
         if(id==A_WIFI_FIELD_SSID){if(!a->wifi_edit_fixed)wifi_focus(a,J_WIFI_SSID);return true;}
         if(id==A_WIFI_FIELD_PASS){wifi_focus(a,J_WIFI_PASS);return true;}
         if(id==A_FS_PROMPT_NEXT||id==A_KB_ENTER){
+#ifdef MAINLINE_SHELL
+            if(desktop_mobile_session&&mobile_wifi_join_problem(a))return true;
+#endif
             if(a->fs_prompt_kind==J_WIFI_SSID){if(a->fs_prompt[0]&&strlen(a->fs_prompt)<=32)wifi_focus(a,J_WIFI_PASS);return true;}
             if(!systems_wifi_password_ok(a->fs_prompt))return true;
             wifi_focus(a,J_WIFI_PASS);
             if(!a->wifi_edit_ssid[0]||(!a->wifi_edit_fixed&&strlen(a->wifi_edit_ssid)>32)){wifi_focus(a,J_WIFI_SSID);return true;}
-            memset(a->fs_prompt,0,sizeof(a->fs_prompt));a->prompt_cursor=0;a->fs_prompt_kind=0;screen(a,WIFI);
+            memset(a->fs_prompt,0,sizeof(a->fs_prompt));a->prompt_cursor=0;a->fs_prompt_kind=0;a->secret_show=false;screen(a,WIFI);
             start_wifi_job(a,J_WIFI_CONNECT);return true;
         }
     }

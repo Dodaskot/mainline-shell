@@ -3,9 +3,15 @@
 #define MAINLINE_MOBILE_TEXT_DIALOG_H
 
 static bool mobile_text_dialog_keyboard = true;
+static int mobile_wifi_prompt_status_height(void);
+
+static bool mobile_wifi_prompt(const App *a){
+    return a->screen==FILE_PROMPT&&(a->fs_prompt_kind==J_WIFI_SSID||a->fs_prompt_kind==J_WIFI_PASS);
+}
 
 static void mobile_text_dialog_open(int kind){
-    if(kind==A_FS_SAVE_AS||kind==D_FILE_PATH)mobile_text_dialog_keyboard=true;
+    if(kind==A_FS_SAVE_AS||kind==D_FILE_PATH||kind==J_WIFI_SSID||kind==J_WIFI_PASS)
+        mobile_text_dialog_keyboard=true;
 }
 
 static bool mobile_text_write_error(const App *a){
@@ -19,7 +25,7 @@ static bool mobile_text_dialog_fixed(const App *a){
     bool prompt=a->screen==FILE_PROMPT&&(a->fs_prompt_kind==A_FS_SAVE_AS||a->fs_prompt_kind==D_FILE_PATH);
     bool review=a->screen==FILE_CONFIRM&&a->fs_pending.kind==J_FS_WRITE&&
                 (a->fs_pending.save_as||a->fs_confirm_from==FILE_EDIT);
-    return (prompt||review||mobile_text_write_error(a))&&desktop_mobile_session&&desktop_mode&&!desktop_window_page&&
+    return (prompt||review||mobile_text_write_error(a)||mobile_wifi_prompt(a))&&desktop_mobile_session&&desktop_mode&&!desktop_window_page&&
         !a->locked&&!a->qs.visible&&!a->mu.output_sheet&&!a->bt.pairing_kind&&
         !pip_shown(a)&&!task_shown(a)&&!w7_on()&&
         desktop_file_output_width>=320&&desktop_file_output_height>=320;
@@ -47,7 +53,11 @@ static bool mobile_text_dialog_key(App *a,unsigned int key,bool down){
 
 static bool mobile_text_dialog_action(App *a,int id){
     if(!mobile_text_dialog_input(a))return false;
+    if(id==A_SECRET_SHOW&&mobile_wifi_prompt(a)&&a->fs_prompt_kind==J_WIFI_PASS){
+        a->secret_show=!a->secret_show;a->dirty=true;return true;
+    }
     if(id==A_KB_ENTER){
+        if(mobile_wifi_prompt(a))return false;
         if(ui_free(a)&&a->fs_prompt[0])tap_action(a,A_FS_PROMPT_NEXT);
         return true;
     }
@@ -101,6 +111,7 @@ static MobileTextPrompt mobile_text_prompt_layout(const App *a){
 }
 
 static int mobile_text_dialog_status_height(const App *a){
+    if(mobile_wifi_prompt(a))return mobile_wifi_prompt_status_height();
     return !mobile_text_dialog_input(a)||mobile_text_prompt_layout(a).show_status?MOBILE_HOME_STATUS_HEIGHT:0;
 }
 
@@ -159,7 +170,10 @@ static void mobile_text_dialog_pair(App *a,Rect row,int action,const char *label
     register_labeled_button(a,apply,action,enabled,hold,tr(label));
 }
 
+#include "mobile_wifi_prompt.h"
+
 static void render_mobile_text_prompt(App *a){
+    if(mobile_wifi_prompt(a)){render_mobile_wifi_prompt(a);return;}
     MobileTextPrompt layout=mobile_text_prompt_layout(a);
     Rect panel=layout.panel,field=layout.field;
     int touch=MOBILE_CONTROL_LP;

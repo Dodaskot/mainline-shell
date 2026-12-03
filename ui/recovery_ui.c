@@ -7058,6 +7058,9 @@ static void keyboard_key(App*a,Rect r,uint32_t cp){
 }
 /* The pressed key, large and in a circle above the finger that covers it. */
 static void key_bubble(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_mobile_session&&a->screen==FILE_PROMPT&&a->fs_prompt_kind==J_WIFI_PASS)return;
+#endif
     uint32_t cp=0;Rect r={0,0,0,0};
     if(!a->kb_drawn)return;
     if(a->pointer_down&&a->pressed_action>=A_KB_KEY&&a->pressed_action<A_KB_KEY+a->keyboard_count){cp=a->keyboard_keys[a->pressed_action-A_KB_KEY];r=a->pressed_rect;}

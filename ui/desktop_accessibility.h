@@ -57,7 +57,8 @@ static const char *accessible_file_prompt(const App *a)
 static bool accessible_protected(const App *a)
 {
     return a->locked || a->screen == LOCKSCREEN || a->bt.pairing_kind ||
-        (a->screen == FILE_PROMPT && !accessible_file_prompt(a));
+        (a->screen == FILE_PROMPT && !accessible_file_prompt(a) &&
+         !(mobile_wifi_prompt(a)&&mobile_text_dialog_input(a)));
 }
 
 static const DesktopNotice *accessible_notice_row(const App *a, int action)
@@ -649,7 +650,8 @@ static void accessible_sync(App *a)
     const char *prompt = accessible_file_prompt(a);
     const char *mkdir_error = !protected && !a->qs.visible ? desktop_file_mkdir_error(a) : NULL;
     const char *page = protected ? "Protected input" : a->qs.visible ? desktop_tab_label(TAB_TOOLS) :
-        prompt ? prompt : desktop_file_fixed_dialog(a)&&desktop_file_rename_review(a) ? "Rename" :
+        prompt ? prompt : mobile_wifi_prompt(a)&&mobile_text_dialog_input(a) ? "Join a network" :
+        desktop_file_fixed_dialog(a)&&desktop_file_rename_review(a) ? "Rename" :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ?
                             (desktop_mobile_session ? "Windows" : "Running applications") :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
@@ -757,6 +759,10 @@ static void accessible_sync(App *a)
     unsigned seen = 0;
     GPtrArray *children = ((MainlineAccessible *)accessible_page)->children;
     for (int i = 0; !protected && i < a->button_count; i++) {
+        int action=a->buttons[i].action;
+        /* Publish the form actions while keeping password key focus private. */
+        if(a->fs_prompt_kind==J_WIFI_PASS&&a->screen==FILE_PROMPT&&
+           (action>=A_KB_KEY&&action<A_KB_KEY+a->keyboard_count))continue;
         const char *label = accessible_label(a, i);
         if (!label || !*label) continue;
         Button *button = &a->buttons[i];

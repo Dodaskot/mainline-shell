@@ -5,6 +5,7 @@ import argparse
 from contextlib import ExitStack
 import json
 import os
+import select
 from pathlib import Path
 import signal
 import socket
@@ -16,10 +17,11 @@ import time
 from PIL import Image
 
 from test_motion_wayland import process, sensor_reads
+from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll, drag, rotate, env, fixture):
+def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll, drag, rotate, env, fixture, artifacts):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -95,6 +97,7 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
     width, height = rotate()
     time.sleep(.4)  # Output resize must settle before comparing the actual touch bounds.
     portrait = fixed_controls(panel)
+    wifi_metrics = None
     screenshot("portrait-panel-controls")
     if fixture:
         for name in ("Wi-Fi", "Bluetooth"):
@@ -114,6 +117,78 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
         wifi = page("Wi-Fi")
         element(wifi, "Private")
         screenshot("portrait-panel-wifi-details")
+        click(*center(wifi, "Private"))
+        credentials = page("Join a network")
+        actions = ("Cancel", "Connect", "Keyboard", "PASSWORD", "Show")
+        wifi_metrics = {name: box(credentials, name) for name in actions}
+        assert all(rect[3] == 48 for rect in wifi_metrics.values()), wifi_metrics
+        assert element(credentials, "PASSWORD").get_role() == Atspi.Role.PUSH_BUTTON
+        assert not element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED)
+        keys = {"e": 18, "h": 35, "i": 23, "d": 32, "k": 37, "l": 38, "n": 49, "o": 24, "s": 31,
+                "t": 20, "y": 21, "-": 12}
+        work = Path(env["XDG_RUNTIME_DIR"]).parent
+        radio_log = artifacts / "radios.log"
+        with subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, bufsize=1) as keyboard:
+            try:
+                assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
+
+                def press(code):
+                    for command in (f"k {code} 1", f"k {code} 0"):
+                        keyboard.stdin.write(command + "\n")
+                        keyboard.stdin.flush()
+                        assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ok"
+
+                press(28)  # Return in an empty password field must leave a secured prompt open.
+                screenshot("wifi-empty-password")
+                assert not element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED)
+                assert "accepted secured" not in radio_log.read_text()
+                for char in "test-key-only":
+                    press(keys[char])
+                wait_for(lambda: element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED),
+                         "valid secured passphrase enables Connect", session)
+                screenshot("wifi-masked-password")
+                click(*center(credentials, "Show"))
+                element(credentials, "Hide")
+                visible_password = element(credentials, "PASSWORD")
+                assert not any(interface.endswith(("Text", "EditableText")) for interface in visible_password.get_interfaces())
+                assert all(credentials.get_child_at_index(i).get_name() != "test-key-only"
+                           for i in range(credentials.get_child_count()))
+                click(*center(credentials, "Hide"))
+                element(credentials, "Show")
+                rotate("0")
+                actions_after_rotate = {name: box(credentials, name) for name in actions}
+                assert all(rect[3] == 48 for rect in actions_after_rotate.values()), actions_after_rotate
+                assert element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED)
+                screenshot("wifi-masked-password-landscape")
+                click(*center(credentials, "Keyboard"))
+                assert box(credentials, "Connect")[3] == 48
+                screenshot("wifi-password-ime-closed")
+                click(*center(credentials, "Connect"))
+                wifi = page("Wi-Fi")
+                wait_for(lambda: "accepted secured" in radio_log.read_text(), "private secured association", session)
+
+                rotate()
+                click(*center(wifi, "Other network"))
+                credentials = page("Join a network")
+                assert box(credentials, "NETWORK NAME")[3] == box(credentials, "Next")[3] == 48
+                assert not element(credentials, "Next").get_state_set().contains(Atspi.StateType.ENABLED)
+                for char in "hidnet":
+                    press(keys[char])
+                wait_for(lambda: element(credentials, "Next").get_state_set().contains(Atspi.StateType.ENABLED),
+                         "valid hidden SSID enables Next", session)
+                screenshot("wifi-hidden-ssid")
+                click(*center(credentials, "Next"))
+                wait_for(lambda: element(credentials, "Connect").get_state_set().contains(Atspi.StateType.ENABLED),
+                         "open hidden network may connect with no passphrase", session)
+                screenshot("wifi-hidden-profile")
+                click(*center(credentials, "Connect"))
+                wifi = page("Wi-Fi")
+                wait_for(lambda: "accepted hidden" in radio_log.read_text(), "private hidden association", session)
+            finally:
+                keyboard.terminate()
+        wifi_metrics = {"portrait_lp": wifi_metrics, "landscape_lp": actions_after_rotate,
+                        "passwd_nodes_have_no_text": True, "secured_and_hidden_join": True}
         click(*center(wifi, "Back"))
         click(*center(page("Home"), "Panel"))
         time.sleep(.4)
@@ -134,7 +209,7 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
     page("Home")
     return {"controls": controls, "notifications_controls": notices_controls, "landscape_lp": landscape,
             "portrait_lp": portrait, "wheel_reveals_outputs": True, "top_swipe_and_handle_dismiss": True,
-            "private_radios_and_audio": fixture}
+            "private_radios_and_audio": fixture, "wifi_credentials": wifi_metrics}
 
 
 
@@ -470,17 +545,19 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
             move(x, y)
             pointer.send(f"scroll {steps}")
 
-        def rotate_panel():
+        def rotate_panel(angle="90"):
             nonlocal head, width, height
-            subprocess.run([modes, "--transform", head["name"], "90"], env=env, check=True, timeout=3)
-            head = wait_for(lambda: output() if output()["transform"] == "90" else None,
+            subprocess.run([modes, "--transform", head["name"], angle], env=env, check=True, timeout=3)
+            transform = "normal" if angle == "0" else angle
+            head = wait_for(lambda: output() if output()["transform"] == transform else None,
                             "output rotation", session)
             width, height = (head["rect"][size] for size in ("width", "height"))
-            assert (width, height) == (360, 640), head
+            assert (width, height) == ((640, 360) if angle == "0" else (360, 640)), head
+            time.sleep(.36)
             return width, height
 
         landscape_panel = exercise_landscape_panel(first_renderer, session, width, click, screenshot,
-                                                   scroll, swipe, rotate_panel, env, controls_fixture)
+                                                   scroll, swipe, rotate_panel, env, controls_fixture, result)
         landscape_panel["geometry"] = [640, 360]
 
         wait_for(lambda: screenshot("home", "Favorites"), "Home frame", session)

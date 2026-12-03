@@ -78,13 +78,20 @@ def service():
             return invocation.return_value(V("(a{sa{sv}})", (profile,)))
         if name == "AddAndActivateConnection":
             values, wlan, ap = args
-            assert wlan == WLAN and ap == BSS and bytes(values["802-11-wireless"]["ssid"]) == b"Private"
-            assert values["802-11-wireless-security"] == {"key-mgmt": "wpa-psk", "psk": "test-key-only"}
+            assert wlan == WLAN
+            hidden = values["802-11-wireless"]["hidden"]
+            if hidden:
+                assert ap == "/" and bytes(values["802-11-wireless"]["ssid"]) == b"hidnet"
+                assert "802-11-wireless-security" not in values
+            else:
+                assert ap == BSS and bytes(values["802-11-wireless"]["ssid"]) == b"Private"
+                assert values["802-11-wireless-security"] == {"key-mgmt": "wpa-psk", "psk": "test-key-only"}
             assert values["connection"]["permissions"] == [f"user:{__import__('pwd').getpwuid(os.getuid()).pw_name}:"]
             profile = {"connection": {"uuid": V("s", "fixture")}, "802-11-wireless": {"ssid": V("ay", b"Private")},
                        "802-11-wireless-security": {"key-mgmt": V("s", "wpa-psk")}}
             props[WLAN, DEVICE]["AvailableConnections"] = V("ao", [SAVED])
             joined(True)
+            print("accepted hidden" if hidden else "accepted secured", flush=True)
             return invocation.return_value(V("(oo)", (SAVED, ACTIVE)))
         if name == "DeactivateConnection":
             assert args == (ACTIVE,)
