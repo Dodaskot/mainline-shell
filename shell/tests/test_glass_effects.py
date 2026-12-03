@@ -130,6 +130,8 @@ def exercise(out, stage):
                     panel = get(app,"Панель",Atspi.Role.FRAME)
                     volume = get(panel,"Гучність",Atspi.Role.SLIDER)
                     assert volume.get_value_iface() is not None
+                    # The frame becomes accessible before the opening shade stops moving.
+                    time.sleep(.35)
                     tap(get(panel,"Закрити",Atspi.Role.PUSH_BUTTON))
                     home = get(app,"Домівка",Atspi.Role.FRAME)
                     tap(get(home,"Налаштування",Atspi.Role.PUSH_BUTTON))
