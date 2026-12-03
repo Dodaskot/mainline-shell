@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Use a GTK window and a private synthetic D-Bus to exercise the mobile locker module."""
+"""Exercise the shared locker cover in GTK against a private D-Bus."""
 import ctypes
 import os
 from pathlib import Path
@@ -38,11 +38,12 @@ def find(widget, name):
     return None
 
 
-def exercise(module, expect_status):
+def exercise(module, expect_status, desktop=False):
     layout = Path(__file__).resolve().parents[1] / "session/lock.ui"
     builder = Gtk.Builder.new_from_file(str(layout))
     window = Gtk.Window()
-    window.set_default_size(540, 960)
+    width, height = (2560, 1440) if desktop else (540, 960)
+    window.set_default_size(width, height)
     window.add(builder.get_object("window-box"))
     entry = builder.get_object("input-field")
     clock = builder.get_object("clock-label")
@@ -51,11 +52,14 @@ def exercise(module, expect_status):
     ctypes.CDLL(str(module)).on_window_create(None, None)
     window.show_all()
 
-    cover = find(window, "mobile-lock-cover")
+    cover = find(window, "desktop-lock-cover" if desktop else "mobile-lock-cover")
     assert cover.get_mapped() and not entry.get_mapped() and not entry.get_can_focus()
     large = find(window, "mobile-lock-clock")
     mini = find(window, "mobile-lock-mini-clock")
     assert large.get_text() == "12:34" and not mini.get_visible()
+    date = find(window, "mobile-lock-date").get_text()
+    assert str(GLib.DateTime.new_now_local().get_day_of_month()) in date
+    assert any("А" <= letter <= "я" for letter in date) == desktop
     clock.set_text("12:35")
     assert large.get_text() == "12:35"
     wifi = find(window, "mobile-lock-wifi")
@@ -68,7 +72,17 @@ def exercise(module, expect_status):
         assert bt.get_icon_name().icon_name == "bluetooth-active-symbolic"
         assert battery.get_children()[1].get_text() == "73%"
         assert find(window, "mobile-lock-battery-icon").get_icon_name().icon_name == "battery-level-70-charging-symbolic"
-    find(window, "mobile-lock-open").clicked()
+    button = find(window, "mobile-lock-open")
+    if desktop:
+        assert button.get_accessible().get_name() == "Введіть пароль"
+        submitted = []
+        entry.connect("activate", lambda *_: submitted.append(True))
+        enter = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        enter.keyval = Gdk.KEY_Return
+        assert window.emit("key-press-event", enter)
+        assert not submitted and not entry.get_text()
+    else:
+        button.clicked()
     wait_for(entry.get_mapped)
     assert entry.get_can_focus() and mini.get_visible() and not cover.get_mapped()
     entry.set_text("fixture")
@@ -77,6 +91,10 @@ def exercise(module, expect_status):
     event.keyval = Gdk.KEY_Escape
     assert window.emit("key-press-event", event)
     assert not entry.get_text() and cover.get_mapped() and not mini.get_visible()
+    if desktop:
+        button.clicked()
+        wait_for(entry.get_mapped)
+        assert not submitted and not entry.get_text()
     if expect_status:
         wait_for(lambda: not wifi.get_visible() and not battery.get_visible(), seconds=10)
         assert bt.get_visible() and bt.get_icon_name().icon_name == "bluetooth-disabled-symbolic"
@@ -91,9 +109,14 @@ if __name__ == "__main__":
                                      env=dict(os.environ, XDG_RUNTIME_DIR=runtime, GIO_USE_VFS="local")))
     os.environ.update(MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile",
                       MAINLINE_SHELL_ANDROID_PREVIEW="0", MAINLINE_SHELL_LOCK_LANGUAGE="0",
+                      MAINLINE_SHELL_LOCK_REDUCED_MOTION="1",
                       DBUS_SYSTEM_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"])
     providers = register_providers()
     for i, argument in enumerate(sys.argv[2:]):
         exercise(Path(argument).resolve(), expect_status=i == 0)
+    os.environ.pop("MAINLINE_SHELL_SESSION_PROFILE")
+    os.environ.update(MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_LOCK_LANGUAGE="1")
+    for argument in sys.argv[2:]:
+        exercise(Path(argument).resolve(), expect_status=False, desktop=True)
     providers.close_sync()
-    print("GTK mobile lock cover, real status bindings on synthetic D-Bus, clock and PAM-entry presentation passed")
+    print("PASS desktop and mobile cover, private status bindings, clock, and masked entry")

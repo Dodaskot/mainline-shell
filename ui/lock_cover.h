@@ -1,32 +1,144 @@
 /* SPDX-License-Identifier: MIT */
 #include "lock_status.h"
+#include "font_data.h"
+#include "clock_font.h"
 
 typedef struct {
-    GtkWidget *pages, *entry, *body, *button, *status_clock, *keyboard_toggle;
-} MobileLockCover;
+    GtkWidget *pages, *entry, *body, *button, *summary, *status_clock, *keyboard_toggle;
+} LockCover;
+
+static gboolean draw_lock_clock(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    (void)data;
+    const char *time = gtk_label_get_text(GTK_LABEL(widget));
+    if (!*time || time[strspn(time, "0123456789:")]) return FALSE;
+    double advance = 0;
+    for (const char *c = time; *c; c++)
+        advance += clock_glyphs[*c == ':' ? 10 : *c - '0'].advance / 64.0;
+    int width = gtk_widget_get_allocated_width(widget);
+    int height = gtk_widget_get_allocated_height(widget);
+    double scale = MIN((width - 8) / advance, (double)height / CLOCK_GLYPH_HEIGHT);
+    if (scale <= 0) return TRUE;
+
+    GdkRGBA ink;
+    gtk_style_context_get_color(gtk_widget_get_style_context(widget), gtk_widget_get_state_flags(widget), &ink);
+    cairo_save(cr);
+    gdk_cairo_set_source_rgba(cr, &ink);
+    cairo_translate(cr, (width - advance * scale) / 2, (height - CLOCK_GLYPH_HEIGHT * scale) / 2);
+    cairo_scale(cr, scale, scale);
+    double pen = 0;
+    for (const char *c = time; *c; c++) {
+        const Glyph *glyph = &clock_glyphs[*c == ':' ? 10 : *c - '0'];
+        cairo_surface_t *mask = cairo_image_surface_create(CAIRO_FORMAT_A8, glyph->w, glyph->h);
+        if (cairo_surface_status(mask) == CAIRO_STATUS_SUCCESS) {
+            unsigned char *pixels = cairo_image_surface_get_data(mask);
+            int stride = cairo_image_surface_get_stride(mask);
+            for (int y = 0; y < glyph->h; y++)
+                memcpy(pixels + y * stride, clock_font_alpha + glyph->off + y * glyph->w, glyph->w);
+            cairo_surface_mark_dirty(mask);
+            cairo_mask_surface(cr, mask, pen + glyph->x, glyph->y);
+        }
+        cairo_surface_destroy(mask);
+        pen += glyph->advance / 64.0;
+    }
+    cairo_restore(cr);
+    return TRUE;
+}
+
+static gboolean draw_cover_symbol(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    GdkRGBA ink;
+    gtk_style_context_get_color(gtk_widget_get_style_context(widget), gtk_widget_get_state_flags(widget), &ink);
+    gdk_cairo_set_source_rgba(cr, &ink);
+    int width = gtk_widget_get_allocated_width(widget), height = gtk_widget_get_allocated_height(widget);
+    double size = MIN(width, height);
+    if (size <= 0) return FALSE;
+    cairo_save(cr);
+    cairo_translate(cr, (width - size) / 2, (height - size) / 2);
+    cairo_scale(cr, size / 48, size / 48);
+    cairo_set_line_width(cr, 2.8);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (data) {
+        cairo_move_to(cr, 9, 31);
+        cairo_line_to(cr, 24, 16);
+        cairo_line_to(cr, 39, 31);
+    } else {
+        cairo_rectangle(cr, 10, 22, 28, 20);
+        cairo_move_to(cr, 14, 22);
+        cairo_arc(cr, 24, 17, 10, G_PI, 2 * G_PI);
+        cairo_line_to(cr, 34, 22);
+    }
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    return FALSE;
+}
+
+static gboolean cover_moves(GtkWidget *widget) {
+    gboolean enabled = FALSE;
+    g_object_get(gtk_widget_get_settings(widget), "gtk-enable-animations", &enabled, NULL);
+    return enabled && g_strcmp0(g_getenv("MAINLINE_SHELL_LOCK_REDUCED_MOTION"), "1") != 0;
+}
+
+static void update_cover_date(GtkLabel *clock, GParamSpec *property, gpointer data) {
+    (void)clock;
+    (void)property;
+    GtkLabel *calendar = data;
+    const struct LockLabels *labels = g_object_get_data(G_OBJECT(calendar), "lock-calendar-labels");
+    g_autoptr(GDateTime) now = g_date_time_new_now_local();
+    if (!now) return;
+    g_autofree char *date = g_strdup_printf(labels->date_format,
+        labels->weekdays[g_date_time_get_day_of_week(now) - 1], g_date_time_get_day_of_month(now),
+        labels->months[g_date_time_get_month(now) - 1]);
+    gtk_label_set_text(calendar, date);
+}
 
 static void open_lock_entry(GtkButton *button, gpointer data) {
     (void)button;
-    MobileLockCover *cover = data;
+    LockCover *cover = data;
+    gtk_stack_set_transition_duration(GTK_STACK(cover->pages), cover_moves(cover->pages) ? 180 : 0);
+    gtk_stack_set_transition_type(GTK_STACK(cover->pages), GTK_STACK_TRANSITION_TYPE_SLIDE_UP);
     gtk_stack_set_visible_child_name(GTK_STACK(cover->pages), "authentication");
     gtk_widget_show(cover->status_clock);
     gtk_widget_set_can_focus(cover->entry, TRUE);
+    gtk_revealer_set_transition_duration(GTK_REVEALER(cover->body), cover_moves(cover->pages) ? 180 : 0);
     gtk_revealer_set_reveal_child(GTK_REVEALER(cover->body), TRUE);
     gtk_entry_grab_focus_without_selecting(GTK_ENTRY(cover->entry));
 }
 
-static void lock_cover_drag(GtkGestureDrag *drag, double x, double y, gpointer data) {
+static void lock_cover_drag_update(GtkGestureDrag *drag, double x, double y, gpointer data) {
     (void)drag;
+    LockCover *cover = data;
+    if (cover_moves(cover->pages)) {
+        int lift = x > y && x < -y ? (int)MIN(96, -y * 1.5) : 0;
+        gtk_widget_set_margin_bottom(cover->summary, lift);
+        gtk_widget_set_margin_bottom(cover->button, 18 + lift / 6);
+    }
+}
+
+static void reset_cover_drag(GtkGesture *gesture, GdkEventSequence *sequence, gpointer data) {
+    (void)gesture;
+    (void)sequence;
+    LockCover *cover = data;
+    gtk_widget_set_margin_bottom(cover->summary, 0);
+    gtk_widget_set_margin_bottom(cover->button, 18);
+}
+
+static void lock_cover_drag(GtkGestureDrag *drag, double x, double y, gpointer data) {
+    reset_cover_drag(GTK_GESTURE(drag), NULL, data);
     if (y <= -44 && x > y && x < -y)
         open_lock_entry(NULL, data);
 }
 
-static gboolean lock_cover_escape(GtkWidget *window, GdkEventKey *event, gpointer data) {
+static gboolean lock_cover_key(GtkWidget *window, GdkEventKey *event, gpointer data) {
     (void)window;
-    MobileLockCover *cover = g_object_get_data(G_OBJECT(data), "mainline-mobile-cover");
-    if (event->keyval != GDK_KEY_Escape ||
-        g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(cover->pages)), "authentication") ||
-        !gtk_widget_is_sensitive(cover->entry))
+    LockCover *cover = g_object_get_data(G_OBJECT(data), "mainline-lock-cover");
+    if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(cover->pages)), "authentication")) {
+        if (event->keyval != GDK_KEY_Return && event->keyval != GDK_KEY_KP_Enter &&
+            event->keyval != GDK_KEY_space && event->keyval != GDK_KEY_Up)
+            return FALSE;
+        open_lock_entry(NULL, cover);
+        return TRUE;
+    }
+    if (event->keyval != GDK_KEY_Escape || !gtk_widget_is_sensitive(cover->entry))
         return FALSE;
     GtkEntry *entry = GTK_ENTRY(cover->entry);
     gtk_entry_set_text(entry, "");
@@ -35,6 +147,7 @@ static gboolean lock_cover_escape(GtkWidget *window, GdkEventKey *event, gpointe
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(cover->keyboard_toggle), FALSE);
     gtk_widget_set_can_focus(cover->entry, FALSE);
     gtk_widget_hide(cover->status_clock);
+    gtk_stack_set_transition_type(GTK_STACK(cover->pages), GTK_STACK_TRANSITION_TYPE_SLIDE_DOWN);
     gtk_stack_set_visible_child_name(GTK_STACK(cover->pages), "cover");
     gtk_widget_grab_focus(cover->button);
     return TRUE;
@@ -50,29 +163,30 @@ static void lock_cover_size(GtkWidget *widget, GtkAllocation *size, gpointer dat
     else gtk_style_context_remove_class(style, "compact-cover");
 }
 
-static void add_mobile_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
-                             GtkWidget *keyboard_toggle, const struct LockLabels *labels) {
+static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
+                           GtkWidget *keyboard_toggle, const struct LockLabels *labels) {
+    gboolean mobile = g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") == 0;
+    gboolean desktop = g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0;
     if (g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") != 0 ||
-        g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") != 0 ||
+        (!mobile && !desktop) ||
         g_strcmp0(g_getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") == 0)
         return;
     GtkWidget *root = named_child(window, "window-box");
     GtkWidget *scroll = named_child(window, "lock-scroll");
     GtkWidget *info = named_child(window, "info-box");
     GtkWidget *clock = named_child(window, "clock-label");
-    GtkWidget *date = named_child(window, "date-label");
     GtkWidget *body = gtk_widget_get_parent(grid);
     if (!GTK_IS_BOX(root) || !GTK_IS_SCROLLED_WINDOW(scroll) || gtk_widget_get_parent(scroll) != root ||
-        !GTK_IS_BOX(info) || !GTK_IS_LABEL(clock) || !GTK_IS_LABEL(date) || !GTK_IS_REVEALER(body))
+        !GTK_IS_BOX(info) || !GTK_IS_LABEL(clock) || !GTK_IS_REVEALER(body))
         return;
 
-    MobileLockCover *cover = g_new0(MobileLockCover, 1);
+    LockCover *cover = g_new0(LockCover, 1);
     cover->entry = entry;
     cover->body = body;
     cover->keyboard_toggle = keyboard_toggle;
     cover->pages = gtk_stack_new();
     gtk_stack_set_homogeneous(GTK_STACK(cover->pages), FALSE);
-    g_object_set_data_full(G_OBJECT(cover->pages), "mainline-mobile-cover", cover, g_free);
+    g_object_set_data_full(G_OBJECT(cover->pages), "mainline-lock-cover", cover, g_free);
 
     gtk_orientable_set_orientation(GTK_ORIENTABLE(root), GTK_ORIENTATION_VERTICAL);
     g_object_ref(scroll);
@@ -81,35 +195,54 @@ static void add_mobile_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *gri
     g_object_unref(scroll);
     gtk_widget_set_no_show_all(info, TRUE);
     gtk_widget_hide(info);
+    gtk_style_context_add_class(gtk_widget_get_style_context(gtk_widget_get_parent(info)), "mainline-lock-auth");
 
     GtkWidget *status = lock_status_bar(clock, &cover->status_clock);
     gtk_box_pack_start(GTK_BOX(root), status, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(root), cover->pages, TRUE, TRUE, 0);
 
     GtkWidget *view = gtk_grid_new();
-    gtk_widget_set_name(view, "mobile-lock-cover");
+    gtk_widget_set_name(view, mobile ? "mobile-lock-cover" : "desktop-lock-cover");
+    if (!mobile) gtk_style_context_add_class(gtk_widget_get_style_context(view), "desktop-cover");
     gtk_grid_set_row_homogeneous(GTK_GRID(view), TRUE);
     GtkWidget *summary = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    cover->summary = summary;
     gtk_widget_set_hexpand(summary, TRUE);
     gtk_widget_set_valign(summary, GTK_ALIGN_CENTER);
     gtk_grid_attach(GTK_GRID(view), summary, 0, 0, 1, 2);
 
-    GtkWidget *icon = gtk_image_new_from_icon_name("changes-prevent-symbolic", GTK_ICON_SIZE_BUTTON);
-    gtk_image_set_pixel_size(GTK_IMAGE(icon), 26);
+    GtkWidget *icon = gtk_drawing_area_new();
+    gtk_widget_set_size_request(icon, 34, 34);
+    g_signal_connect(icon, "draw", G_CALLBACK(draw_cover_symbol), NULL);
     gtk_box_pack_start(GTK_BOX(summary), icon, FALSE, FALSE, 0);
     GtkWidget *digits = gtk_label_new(NULL);
     gtk_widget_set_name(digits, "mobile-lock-clock");
     g_object_bind_property(clock, "label", digits, "label", G_BINDING_SYNC_CREATE);
+    g_signal_connect(digits, "draw", G_CALLBACK(draw_lock_clock), NULL);
     gtk_box_pack_start(GTK_BOX(summary), digits, FALSE, FALSE, 0);
     GtkWidget *calendar = gtk_label_new(NULL);
     gtk_widget_set_name(calendar, "mobile-lock-date");
     gtk_label_set_line_wrap(GTK_LABEL(calendar), TRUE);
     gtk_label_set_justify(GTK_LABEL(calendar), GTK_JUSTIFY_CENTER);
-    g_object_bind_property(date, "label", calendar, "label", G_BINDING_SYNC_CREATE);
+    g_object_set_data(G_OBJECT(calendar), "lock-calendar-labels", (gpointer)labels);
+    g_signal_connect_object(clock, "notify::label", G_CALLBACK(update_cover_date), calendar, 0);
+    update_cover_date(GTK_LABEL(clock), NULL, calendar);
     gtk_box_pack_start(GTK_BOX(summary), calendar, FALSE, FALSE, 0);
 
-    cover->button = gtk_button_new_with_label(labels->swipe);
+    const char *prompt = mobile ? labels->swipe : labels->enter_password;
+    cover->button = gtk_button_new();
     gtk_widget_set_name(cover->button, "mobile-lock-open");
+    atk_object_set_name(gtk_widget_get_accessible(cover->button), prompt);
+    GtkWidget *button_content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    GtkWidget *chevron = gtk_drawing_area_new();
+    gtk_widget_set_size_request(chevron, 24, 20);
+    g_signal_connect(chevron, "draw", G_CALLBACK(draw_cover_symbol), GINT_TO_POINTER(1));
+    gtk_box_pack_start(GTK_BOX(button_content), chevron, FALSE, FALSE, 0);
+    GtkWidget *hint = gtk_label_new(prompt);
+    gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+    gtk_label_set_justify(GTK_LABEL(hint), GTK_JUSTIFY_CENTER);
+    gtk_box_pack_start(GTK_BOX(button_content), hint, FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(cover->button), button_content);
     gtk_widget_set_halign(cover->button, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(cover->button, GTK_ALIGN_END);
     gtk_widget_set_margin_bottom(cover->button, 18);
@@ -120,10 +253,12 @@ static void add_mobile_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *gri
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(cover_input), FALSE);
     gtk_container_add(GTK_CONTAINER(cover_input), view);
     GtkGesture *swipe = gtk_gesture_drag_new(cover_input);
+    g_signal_connect(swipe, "cancel", G_CALLBACK(reset_cover_drag), cover);
+    g_signal_connect(swipe, "drag-update", G_CALLBACK(lock_cover_drag_update), cover);
     g_signal_connect(swipe, "drag-end", G_CALLBACK(lock_cover_drag), cover);
     g_object_set_data_full(G_OBJECT(cover_input), "mainline-lock-swipe", swipe, g_object_unref);
     g_signal_connect(view, "size-allocate", G_CALLBACK(lock_cover_size), NULL);
-    g_signal_connect_object(window, "key-press-event", G_CALLBACK(lock_cover_escape), cover->pages, 0);
+    g_signal_connect_object(window, "key-press-event", G_CALLBACK(lock_cover_key), cover->pages, 0);
 
     gtk_stack_add_named(GTK_STACK(cover->pages), cover_input, "cover");
     gtk_widget_show(cover_input);

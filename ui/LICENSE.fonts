@@ -1,4 +1,4 @@
-Fonts embedded as pre-rendered glyphs in font_data.h, font_extra.h and terminal_font.h
+Fonts embedded as pre-rendered glyphs in font_data.h, font_extra.h, clock_font.h and terminal_font.h
 
 == Adwaita Sans (interface text, based on Inter) ==
 

@@ -125,7 +125,8 @@ static gboolean apply_layout(gpointer data) {
     GtkWidget *window = gtk_widget_get_toplevel(box);
     int width = gtk_widget_get_allocated_width(window), height = gtk_widget_get_allocated_height(window);
     gboolean compact = height <= 600 && width > height;
-    int margin = MAX(12, (width - 820) / 2);
+    gboolean desktop = g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0;
+    int margin = MAX(12, (width - (desktop ? 540 : 820)) / 2);
     g_object_set_data(G_OBJECT(box), "layout-pending", NULL);
     if (gtk_widget_get_margin_start(box) != margin) {
         gtk_widget_set_margin_start(box, margin);
@@ -206,7 +207,7 @@ G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) 
         gtk_container_add(GTK_CONTAINER(revealer), keyboard->rows);
         build_rows(keyboard);
         g_signal_connect(toggle, "toggled", G_CALLBACK(toggle_keys), revealer);
-        add_mobile_cover(item->data, entry, grid, toggle, keyboard->labels);
+        add_lock_cover(item->data, entry, grid, toggle, keyboard->labels);
     }
     g_list_free(windows);
 }
