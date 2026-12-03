@@ -68,8 +68,11 @@ static int layout_column_break(int height,int stride,int64_t scroll){
 static ShellLayout layout_home(const App *a,int width,int height){
     ShellLayout layout={0};
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
+    /* A Files toast must not move folder rows under an in-flight tap. */
+    bool keep_files_layout=desktop_mobile_session&&a->screen==FILE_BROWSER;
     if(width<600 || (int64_t)width*5<(int64_t)height*4 || a->qs.visible || a->tr.active ||
-       a->tr.armed || a->locked || a->toast_until>a->now || a->bt.pairing_kind || a->mu.output_sheet ||
+       a->tr.armed || a->locked || (!keep_files_layout&&a->toast_until>a->now) ||
+       a->bt.pairing_kind || a->mu.output_sheet ||
        a->mu.device_sheet||task_shown(a))return layout;
     bool home=a->screen==HOME;
     bool apps=home&&desktop_state.view==1&&!desktop_state.search_keyboard;
