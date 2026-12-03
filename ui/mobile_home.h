@@ -139,20 +139,10 @@ static void mobile_home_search(App *a,Rect field,int action,const char *query){
     register_labeled_button(a,field,action,true,0,tr("Search applications"));
 }
 
-static void mobile_home_xdg_icon(App *a,int x,int y,const DesktopApp *entry){
-    int size=nx(MOBILE_ICON_LP);
-    uint8_t icon[DESKTOP_ICON_PX*DESKTOP_ICON_PX*4];
-    for(int dy=0;dy<size;dy++)for(int dx=0;dx<size;dx++){
-        int sy=dy*DESKTOP_ICON_PX/size,sx=dx*DESKTOP_ICON_PX/size;
-        memcpy(icon+4*(dy*size+dx),entry->icon+4*(sy*DESKTOP_ICON_PX+sx),4);
-    }
-    canvas_rgba(a->pixels,canvas_bounds(a),nx(x),nx(y),icon,size,size);
-}
-
 static void mobile_home_card(App *a,Rect r,int id,int glyph,int tone,const char *title,const char *detail,
                              const DesktopApp *entry){
     desktop_settings_tile(a,r,id,18,tone);
-    if(entry&&entry->has_icon)mobile_home_xdg_icon(a,r.x+16,r.y+15,entry);
+    if(entry&&entry->has_icon)desktop_app_icon(a,r.x+16,r.y+15,MOBILE_ICON_LP,entry);
     else desktop_home_card_icon(a,glyph,r.x+16,r.y+15,MOBILE_ICON_LP,ORANGE);
     mobile_home_label(a,(Rect){r.x+16,r.y+43,r.w-32,detail?24:40},MOBILE_FONT_BODY,detail?1:2,TEXT,title,false);
     if(detail)mobile_home_label(a,(Rect){r.x+16,r.y+65,r.w-32,r.h-68},MOBILE_FONT_SECONDARY,2,MUTED,detail,false);

@@ -787,6 +787,7 @@ static void render_mobile_language(App *a);
 static Rect desktop_theme_viewport(const App *a);
 static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
+static bool desktop_apps_fixed(const App *a);
 static bool mobile_home_fixed(const App *a);
 static bool mobile_browser_fixed(const App *a);
 static bool mobile_browser_reflow(const App *a);
@@ -7839,7 +7840,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
+        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);

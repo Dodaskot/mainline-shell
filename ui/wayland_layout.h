@@ -173,6 +173,18 @@ static ShellLayout layout_home_window(int width,int height){
     return layout;
 }
 
+static ShellLayout layout_apps_window(int width,int height){
+    ShellLayout layout={0};
+    const int canvas=desktop_home_width(),left=(width-canvas)/2;
+    const int split=desktop_home_caption_controls()-(width>canvas?14:0);
+    const int body=MIN(height,CH)-DESKTOP_CAPTION_LP;
+    layout_box(&layout,(Rect){0,0,split,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){split,0,canvas-split,DESKTOP_CAPTION_LP},width-canvas+split,0,1.0,0,0);
+    if(body>0)
+        layout_box(&layout,(Rect){0,DESKTOP_CAPTION_LP,canvas,body},left,DESKTOP_CAPTION_LP,1.0,0,0);
+    return layout;
+}
+
 static ShellLayout layout_media_window(const App *a,int width,int height){
     ShellLayout layout={0};
     if(a->screen==PLAYER&&a->mu.full){
@@ -330,6 +342,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
     if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a))
         return layout_settings_window(a,width,height);
     if(desktop_home_fixed(a))return layout_home_window(width,height);
+    if(desktop_apps_fixed(a))return layout_apps_window(width,height);
     if(desktop_browser_fixed(a))return layout_browser_window(a,width,height);
     if(mobile_display_fixed(a)||mobile_settings_leaf_fixed(a))return layout_mobile_display(a,width,height);
     if(desktop_panel_landscape(a,width,height))

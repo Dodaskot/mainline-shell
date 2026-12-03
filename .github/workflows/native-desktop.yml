@@ -202,6 +202,10 @@ jobs:
           /usr/bin/python -B shell/tests/test_desktop_files_height.py --stage "$stage" --artifacts "$out/files-height"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_settings_glass.py" \
             --stage "$stage" --artifacts "$out/settings-glass"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_home_applications.py" \
+            --stage "$stage" --artifacts "$out/home-applications-qhd"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_home_applications.py" \
+            --stage "$stage" --artifacts "$out/home-applications-portrait" --mode portrait-270
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_settings_glass.py" \
             --stage "$stage" --artifacts "$out/system-power" --mode portrait --system
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_terminal_frame.py" \

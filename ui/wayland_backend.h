@@ -714,6 +714,9 @@ static bool shell_wl_size(int width,int height){
     bool overview=resized&&desktop_windows_visible(a)&&mobile_home_fixed(a);
     MobileOverviewGrid previous_overview={0};
     if(overview)previous_overview=mobile_overview_grid();
+    bool catalog=resized&&desktop_apps_fixed(a);
+    int previous_apps_columns=catalog?desktop_apps_columns():0;
+    if(catalog)desktop_apps_remember_focus(a,a->focus);
     if(resized){w->layout.count=0;cancel_pointer(a);a->dirty=true;}
     w->width=width;w->height=height;
     desktop_files_wide=desktop_files_window()&&width>=(desktop_files_own_frame?640:800);
@@ -726,6 +729,10 @@ static bool shell_wl_size(int width,int height){
             a->home_scroll=first/current.columns*current.step;
         }
         a->focus=-1;
+    }
+    if(catalog&&desktop_apps_columns()!=previous_apps_columns){
+        int64_t first=(a->app_list_scroll/DESKTOP_APPS_STEP_LP)*previous_apps_columns;
+        a->app_list_scroll=(first/desktop_apps_columns())*DESKTOP_APPS_STEP_LP;
     }
     if(was_rename_review!=desktop_file_rename_review(a))a->fs_confirm_page=0;
     if(resized&&NH>NATIVE_HEIGHT&&a->screen==FILE_BROWSER&&desktop_file_workspace(a)){
@@ -1002,7 +1009,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             int controls=w->width-desktop_settings_width()+desktop_settings_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
-        if(desktop_home_fixed(a)){
+        if(desktop_home_fixed(a)||desktop_apps_fixed(a)){
             int controls=w->width-desktop_home_width()+desktop_home_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
@@ -1330,6 +1337,19 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             }
             return;
         }
+    }
+    if(desktop_apps_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&
+       (key==KEY_PAGEUP||key==KEY_PAGEDOWN||key==KEY_HOME||key==KEY_END)){
+        if(pressed){
+            cancel_pointer(a);
+            int64_t offset=a->app_list_scroll;
+            int page=MAX(DESKTOP_APPS_STEP_LP,desktop_apps_viewport(a).h-DESKTOP_GRID_GAP_LP);
+            if(key==KEY_HOME)offset=0;
+            else if(key==KEY_END)offset=home_max_scroll(a);
+            else offset+=key==KEY_PAGEUP?-page:page;
+            home_scroll_to(a,offset);
+        }
+        return;
     }
     if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||
         ((desktop_settings_fixed(a)||mobile_settings_fixed(a))&&!desktop_settings.keyboard))&&
@@ -2324,7 +2344,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     }
     if(desktop_own_glass_frame){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
-        glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a);
+        glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a)||desktop_apps_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
         glass_body=glass_body||desktop_browser_fixed(a);
         shell_wl_browser_footer(a,b,&grid);
