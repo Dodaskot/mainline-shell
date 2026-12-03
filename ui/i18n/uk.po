@@ -3711,6 +3711,12 @@ msgstr "Екран блокування"
 msgid "Locked"
 msgstr "Заблоковано"
 
+msgid "Log out"
+msgstr "Вийти із сеансу"
+
+msgid "Log out of this session?"
+msgstr "Вийти із цього сеансу?"
+
 msgid "Logical partition in super"
 msgstr "Логічний розділ у super"
 
@@ -5735,6 +5741,9 @@ msgstr "Збережіть або явно відкиньте текст ред�
 
 msgid "Save text"
 msgstr "Зберегти текст"
+
+msgid "Save your work in open applications before continuing."
+msgstr "Перш ніж продовжити, збережіть роботу у відкритих програмах."
 
 msgid "SAVE TO"
 msgstr "ЗБЕРЕГТИ НА"

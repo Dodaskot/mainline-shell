@@ -512,7 +512,13 @@ static void accessible_sync(App *a)
         accessible_trim(accessible_page, 0);
         atk_object_set_name(accessible_page, tr(page));
     }
-    if (!protected && !a->qs.visible && a->screen == SYSTEM) {
+    if (!protected && !a->qs.visible && a->screen == POWER_CONFIRM && a->power_intent == D_LOGOUT) {
+        char details[512];
+        snprintf(details, sizeof(details), "%s\n%s", tr(desktop_power_question(a->power_intent)),
+                 tr(desktop_power_warning));
+        if (g_strcmp0(atk_object_get_description(accessible_page), details))
+            atk_object_set_description(accessible_page, details);
+    } else if (!protected && !a->qs.visible && a->screen == SYSTEM) {
         char details[2048] = "";
         for (unsigned n = 0; n < a->sys_row_count; n++) {
             const SysRow *row = &a->sys_rows[n];

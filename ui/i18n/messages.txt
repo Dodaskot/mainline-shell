@@ -1247,6 +1247,8 @@ Local terminal / storage lease held
 Lock screen
 Lock session
 Locked
+Log out
+Log out of this session?
 Logical partition in super
 Looking for cards...
 Looking for copies on the cards...
@@ -1930,6 +1932,7 @@ Save or explicitly discard the edited text before preparing an offline operation
 Save or explicitly discard the text editor before changing installed systems.
 Save or explicitly discard the text editor before opening image installation.
 Save text
+Save your work in open applications before continuing.
 SAVE TO
 SAVED
 Saved

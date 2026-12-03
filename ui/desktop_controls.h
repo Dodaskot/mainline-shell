@@ -190,13 +190,18 @@ static bool desktop_power_available(int id){
     return id==A_SHUTDOWN&&controls.poweroff_available;
 }
 
+static const char desktop_power_warning[]="Save your work in open applications before continuing.";
+
+static const char *desktop_power_question(int id){
+    return id==D_LOGOUT?"Log out of this session?":
+           id==A_REBOOT?"Restart this computer?":"Power off this computer?";
+}
+
 static void desktop_power_render(App *a){
     if(a->screen==POWER_CONFIRM){
-        const char *question=a->power_intent==D_LOGOUT?"Log out of this session?":
-                             a->power_intent==A_REBOOT?"Restart this computer?":"Power off this computer?";
         heading(a,"Power action",NULL,true);
-        wrapped(a,40,354,640,2,TEXT,question,3);
-        wrapped(a,40,584,640,1,MUTED,"Save your work in open applications before continuing.",4);
+        wrapped(a,40,354,640,2,TEXT,desktop_power_question(a->power_intent),3);
+        wrapped(a,40,584,640,1,MUTED,desktop_power_warning,4);
         button(a,(Rect){28,1100,664,96},"Cancel",A_BACK,true,false,0);
         button(a,(Rect){28,1240,664,104},"Confirm",A_POWER_CONFIRM,
                desktop_power_available(a->power_intent),true,0);
