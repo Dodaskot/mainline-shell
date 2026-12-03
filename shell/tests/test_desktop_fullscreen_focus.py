@@ -144,6 +144,7 @@ def exercise(artifacts, compositor, chrome):
         wait_for(lambda: accessible("Open dock"), "real GTK desktop panels", desktop)
         beta_log = open_client("Beta", LEFT)
         alpha_log = open_client("Alpha", LEFT)
+        alpha_floating = window("Alpha")["rect"]
         manage("Alpha", "fullscreen")
         wait_for(lambda: window("Alpha")["fullscreen"] and window("Alpha")["rect"]["width"] == WIDTH,
                  "Alpha commits fullscreen size", server)
@@ -195,6 +196,34 @@ def exercise(artifacts, compositor, chrome):
         after_minimize = capture(LEFT, "05-alpha-after-beta-minimize")
         assert gtk_fullscreen() == [LEFT] and panel_pixels(after_minimize) == panel_pixels(alpha)
 
+        def pose(transform, width, height):
+            run("wlr-randr", "--output", LEFT, "--transform", transform)
+            wait_for(lambda: (rect := window("Alpha")["rect"])["width"] == width and rect["height"] == height,
+                     f"fullscreen {transform} commits", server)
+
+        def leave_fullscreen():
+            manage("Alpha", "fullscreen")
+            return wait_for(lambda: entry if not (entry := window("Alpha"))["fullscreen"] and
+                            entry["rect"]["width"] == alpha_floating["width"] else None,
+                            "floating configure commits after rotation", server)
+
+        narrow_right = HEIGHT - alpha_floating["width"]
+        assert 0 < narrow_right < alpha_floating["x"], alpha_floating
+        pose("90", HEIGHT, WIDTH)
+        capture(LEFT, "06-alpha-fullscreen-portrait")
+        pose("normal", WIDTH, HEIGHT)
+        returned = leave_fullscreen()
+        capture(LEFT, "07-alpha-floating-landscape")
+        assert returned["rect"] == alpha_floating, (alpha_floating, returned["rect"])
+
+        manage("Alpha", "fullscreen")
+        wait_for(lambda: window("Alpha")["rect"]["width"] == WIDTH, "fullscreen commits again", server)
+        pose("90", HEIGHT, WIDTH)
+        clamped = leave_fullscreen()
+        portrait = capture(LEFT, "08-alpha-floating-portrait")
+        assert clamped["rect"]["x"] == narrow_right, clamped
+        assert portrait.getpixel((narrow_right + 40, clamped["rect"]["y"] + 80)) == COLORS["Alpha"]
+
         checks = {"beta_pixels": beta_frame.getpixel(center) == COLORS["Beta"],
                   "beta_panels_visible": all(pixel != COLORS["Alpha"] for pixel in panel_pixels(beta_frame)),
                   "gtk_foreground_fullscreen_set": beta_fullscreen == [] and alpha_fullscreen == [LEFT],
@@ -204,7 +233,9 @@ def exercise(artifacts, compositor, chrome):
                    "checks": checks, "beta_state": beta_state, "neighbor_state": neighbor_state,
                    "gtk_fullscreen_by_focus": {"Beta": beta_fullscreen, "Alpha": alpha_fullscreen},
                    "beta_center_rgb": beta_frame.getpixel(center), "beta_panel_rgb": panel_pixels(beta_frame),
-                   "alpha_events": alpha_events, "beta_keyboard": True}
+                   "alpha_events": alpha_events, "beta_keyboard": True,
+                   "fullscreen_restore_after_rotation": {"original": alpha_floating, "landscape": returned["rect"],
+                                                         "portrait": clamped["rect"]}}
         (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
         assert all(checks.values()), checks
         print("PASS foreground fullscreen, restored panels, real keyboard and stationary pointer, neighboring output")

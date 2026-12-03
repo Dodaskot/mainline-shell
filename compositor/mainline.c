@@ -1723,9 +1723,17 @@ static bool arrange_layers(struct mainline_output *output) {
 			}
 			if (changed && window != server->grabbed_toplevel) {
 				window_geometry_stop(window);
-				if (window_is_placed(window) || window->restore_pending) {
+				bool placed = window_is_placed(window);
+				if (placed && !server->mobile) {
+					/* The saved floating box follows this workarea's origin. Fit it
+					 * only on restore, since the current size may be temporary. */
+					if (previous.width > 0 && previous.height > 0 && usable.width > 0 && usable.height > 0) {
+						window->restored.x += usable.x - previous.x;
+						window->restored.y += usable.y - previous.y;
+					}
+				} else if (placed || window->restore_pending) {
 					relocate_window_box(window, &window->restored, &previous, &usable);
-					if (window->restore_pending && !window_is_placed(window)) {
+					if (!placed) {
 						window->pending_geometry.x = window->restored.x;
 						window->pending_geometry.y = window->restored.y;
 					}
