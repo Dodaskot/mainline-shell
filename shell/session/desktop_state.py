@@ -83,12 +83,16 @@ class WaylandDesktop:
         libdir = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", "/usr/lib/mainline-shell"))
         self.control = libdir / "mainline-desktop-control"
         self.supports_snap = False
+        self.display_changes_deferred = False
 
     def snapshot(self):
         result = subprocess.run([self.control, "state"], capture_output=True, timeout=1, check=True)
         state = json.loads(result.stdout)
         self.supports_snap = state.get("snap_supported", False)
         workspaces = [dict(item, name=str(item["num"])) for item in state.get("workspaces", [])]
+        # Snap-capable desktops report workspaces on each enabled output while
+        # unlocked. The lock omits them and rejects output configuration.
+        self.display_changes_deferred = self.supports_snap and not workspaces
         windows = [Window(item["id"], item["pid"], item["title"], item["app"], item["output"],
                           str(item.get("workspace", "")),
                           item["focused"], int(item["fullscreen"]), True, item["hidden"],

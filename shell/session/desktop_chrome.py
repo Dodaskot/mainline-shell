@@ -280,6 +280,10 @@ class Desktop:
     def retry_display_modes(self):
         try:
             outputs = [output for output in self.direct.snapshot()[0] if output["active"]]
+            if self.direct.display_changes_deferred:
+                # The unlock event re-arms pending modes, using fresh output state.
+                self.mode_retry = 0
+                return GLib.SOURCE_REMOVE
             keys = self.profiles.keys(outputs)
             requested = {}
             for output in outputs:
@@ -315,12 +319,25 @@ class Desktop:
             return GLib.SOURCE_REMOVE
         outputs = {item["name"]: item for item in self.outputs if item.get("active") and not item.get("non_desktop")}
         pending = {name: keys[name] for name in outputs if self.applied.get(name) != keys[name]}
-        self.applied = {key: value for key, value in self.applied.items() if key in outputs} | pending
-        if self.direct:
+        self.applied = {key: value for key, value in self.applied.items() if key in outputs}
+        if not self.direct:
+            self.applied.update(pending)
+            for name, identity in pending.items():
+                if change := self.profiles.display_command(outputs[name], identity):
+                    self.action(change)
+        elif self.direct.display_changes_deferred:
+            if self.mode_retry:
+                GLib.source_remove(self.mode_retry)
+                self.mode_retry = 0
+        else:
             try:
                 changes = {name: fields for name, identity in pending.items()
                            if (fields := self.profiles.display_changes(outputs[name], identity))}
                 waiting = self.direct.apply_display_profiles(changes)
+                # Keep failed transactions pending for the next desktop event.
+                self.applied.update(pending)
+                for name in pending.keys() - waiting:
+                    self.awaiting_modes.pop(name, None)
                 for name in waiting:
                     self.awaiting_modes[name] = (keys[name], mode_tuple(outputs[name].get("current_mode")),
                                                  changes[name]["mode"])
@@ -328,10 +345,6 @@ class Desktop:
                     self.mode_retry = GLib.timeout_add_seconds(2, self.retry_display_modes)
             except UI_ERRORS as error:
                 print(f"mainline-shell: could not restore display layout: {error}", file=sys.stderr)
-        else:
-            for name, identity in pending.items():
-                if change := self.profiles.display_command(outputs[name], identity):
-                    self.action(change)
         monitors = [self.display.get_monitor(i) for i in range(self.display.get_n_monitors())]
         matches = {}
         for name, output in outputs.items():

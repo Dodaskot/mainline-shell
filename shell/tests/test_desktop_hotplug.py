@@ -36,6 +36,8 @@ def exercise(artifacts, compositor, stage):
         # A headless output has custom modes only. Expose one through the
         # mode discovery CLI to model a monitor that advertises QHD later.
         advertised = runtime / "qhd-available"
+        reject_restore = runtime / "reject-next-profile-restore"
+        rejected = runtime / "profile-restore-rejected"
         randr = shutil.which("wlr-randr")
         (runtime / "wlr-randr").write_text(f"""#!{sys.executable}
 import json
@@ -54,6 +56,10 @@ if args == ["--json"]:
                 output["modes"].append(dict(width=2560, height=1440, refresh=60.0))
     print(json.dumps(displays))
 else:
+    reject_restore = Path({str(reject_restore)!r})
+    if args[:2] == ["--output", {CENTER!r}] and "--pos" in args and "--on" not in args and reject_restore.exists():
+        Path({str(rejected)!r}).touch()
+        sys.exit("Test fixture rejected the initial output profile transaction")
     os.execv(tool, [tool, *("--custom-mode" if word == "--mode" else word for word in args)])
 """)
         (runtime / "wlr-randr").chmod(0o700)
@@ -149,7 +155,25 @@ else:
         time.sleep(3)
         assert output(CENTER)["current_mode"]["width"] == 1024
         capture("manual-mode")
-        print("PASS output evacuation, fullscreen and workspace restoration, 720p fallback, late QHD and manual move")
+
+        # A session lock or another transient rejection must not mark the output's
+        # profile applied. An independent desktop change triggers a fresh attempt.
+        advertised.unlink()
+        run("wlr-randr", "--output", CENTER, "--off")
+        start(lambda: not output(CENTER).get("active"), "output removed before transient failure")
+        time.sleep(.2)
+        reject_restore.touch()
+        run("wlr-randr", "--output", CENTER, "--on", "--custom-mode", "1280x720@60Hz", "--pos", "12,34")
+        start(rejected.exists, "initial saved layout transaction rejected")
+        assert output(CENTER)["rect"]["x"] == 12
+        capture("first-profile-apply-failed")
+        reject_restore.unlink()
+        run("wlr-randr", "--output", RIGHT, "--pos", "3281,0")
+        start(lambda: output(CENTER)["rect"]["x"] == 720 and output(CENTER)["rect"]["y"] == 240,
+              "failed profile is retried on the next desktop event")
+        assert output(RIGHT)["rect"]["x"] == 3281
+        capture("profile-recovered")
+        print("PASS output evacuation, workspace restoration, late QHD, manual changes and failed profile retry")
 
 
 if __name__ == "__main__":
