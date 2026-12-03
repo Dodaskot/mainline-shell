@@ -89,8 +89,10 @@ jobs:
             --stage "$stage" --artifacts "$out/popup-output-loss"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_notifications_live.py" \
             --stage "$stage" --artifacts "$out/notifications-live"
-          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_session_logout.py" \
-            --stage "$stage" --artifacts "$out/session-logout"
+          for language in en uk; do
+            /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_session_logout.py" \
+              --stage "$stage" --language "$language" --artifacts "$out/session-logout-$language"
+          done
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_visible_back.py" \
             --stage "$stage" --artifacts "$out/files-visible-back"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_player_video_seek.py" \
@@ -114,6 +116,8 @@ jobs:
           install -m644 "$session_src/navigation.py" "$mobile_stage/lib/mainline-shell/"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_direct.py" \
             --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-direct"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_power_button.py" \
+            --stage "$mobile_stage" --artifacts "$out/mobile-power-button"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_drag_drop.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/drag-drop"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_client_window_close.py" \

@@ -206,12 +206,20 @@ static void launch_locker(struct mainline_server *server) {
 	if (server->lock || server->locker_pid > 0) {
 		return;
 	}
+	const char *library = getenv("MAINLINE_SHELL_LIBDIR");
+	char helper[PATH_MAX];
+	int length = snprintf(helper, sizeof(helper), "%s/desktop.py", library ? library : "/usr/lib/mainline-shell");
+	if (length < 0 || (size_t)length >= sizeof(helper) || helper[0] != '/') {
+		wlr_log(WLR_ERROR, "Invalid path to the session locker helper");
+		return;
+	}
 	pid_t child = fork();
 	if (child < 0) {
 		wlr_log(WLR_ERROR, "Could not start the session locker");
 	} else if (!child) {
 		reset_child_signals();
-		execlp("mainline-shell", "mainline-shell", "--lock", (void *)NULL);
+		execlp("python3", "python3", "-B", helper, "lock", (void *)NULL);
+		perror("Mainline session locker");
 		_exit(127);
 	} else {
 		server->locker_pid = child;
