@@ -335,10 +335,35 @@ static void terminal_queue(App*a,const void*bytes,size_t length){
     stop_inertia(a,"terminal-key");a->terminal_scroll=terminal_max_scroll(a);a->terminal_follow=true;a->terminal_typed=milliseconds();
     memcpy(a->terminal_input+a->terminal_input_length,bytes,length);a->terminal_input_length+=length;a->dirty=true;
 }
+#ifdef MAINLINE_SHELL
+static bool terminal_mobile_vte(App *a) {
+    /* Explicit file actions still send their reviewed command to the original PTY. */
+    if (!desktop_mobile_session || a->terminal_command[0] ||
+        g_strcmp0(getenv("MAINLINE_SHELL_MOBILE_VTE"), "1") != 0 ||
+        g_strcmp0(getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") == 0) return false;
+    for (int index = 0; index < wayland_window_count(); ++index) {
+        if (!strcmp(wayland_window_app_id(index), "org.dodaskot.MainlineShell.MobileTerminal") &&
+            wayland_window_activate(index)) return true;
+    }
+    const char *lib = getenv("MAINLINE_SHELL_LIBDIR");
+    if (!lib || lib[0] != '/') return false;
+    char *program = g_build_filename(lib, "desktop_terminal.py", NULL);
+    char *argv[] = {a->python, "-B", program, "--mobile", NULL};
+    bool started = g_file_test(program, G_FILE_TEST_IS_REGULAR) &&
+        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+    g_free(program);
+    if (started) wayland_home_hide();
+    return started;
+}
+#endif
+
 static bool terminal_action(App*a,int id){
     if(id==A_TERMINAL){
         if(a->job.pid)return true;
         if(a->fs_dirty||a->fs_new_file){files_problem(a,"UNSAVED_EDITS","Save or explicitly discard the edited text before opening a shell that can change storage.",FILE_EDIT);return true;}
+#ifdef MAINLINE_SHELL
+        if(terminal_mobile_vte(a))return true;
+#endif
         /* Opened again while the old shell closes: the new one starts when it has gone. */
         if(a->terminal_close_requested||a->terminal_expected==2){a->terminal_autostart=true;screen(a,TERMINAL);return true;}
         a->terminal_left=a->terminal_left_busy=false;

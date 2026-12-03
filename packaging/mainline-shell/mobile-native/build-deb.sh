@@ -49,6 +49,9 @@ install -m755 "$artifacts/mainline-compositor" "$root/shell/session/mobile-sessi
 install -m644 "$root"/shell/*.py "$root"/archive_members.py "$root"/file_types.py \
     "$root"/theme_codec.py "$root"/terminal.py "$root"/operation_lock.py "$lib/"
 install -m644 "$root/shell/session/lock.ui" "$root/shell/session/keyboard.py" "$root/shell/session/navigation.py" "$lib/"
+install -m644 "$root/shell/session/desktop_terminal.py" "$root/shell/session/desktop_widgets.py" \
+    "$root/shell/session/desktop_state.py" "$lib/"
+python3 "$root/shell/session/build_theme_assets.py" --terminal-only "$root/ui" "$lib"
 install -d "$stage/usr/bin" "$stage/usr/share/wayland-sessions"
 sed -e "s|/usr/lib/mainline-shell|/usr/lib/$package|g" -e "s/mainline-shell-mobile \[/$package [/g" \
     "$root/shell/session/mainline-shell-mobile" > "$stage/usr/bin/$package"

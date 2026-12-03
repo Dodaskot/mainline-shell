@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Export the shared renderer's public wallpaper and terminal palette for GTK."""
 
+import argparse
 import json
 from pathlib import Path
 import re
 import struct
-import sys
 import zlib
 
 
@@ -56,6 +56,11 @@ def export_terminal(source, destination):
 
 
 if __name__ == "__main__":
-    source, destination = map(Path, sys.argv[1:])
-    export_wallpapers(source, destination)
-    export_terminal(source, destination)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--terminal-only", action="store_true")
+    args = parser.parse_args()
+    if not args.terminal_only:
+        export_wallpapers(args.source, args.destination)
+    export_terminal(args.source, args.destination)

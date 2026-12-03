@@ -48,6 +48,11 @@ fi
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$runtime/notifications-$$.sock"
 export MAINLINE_SHELL_ROTATION_STATE="$runtime/rotation-$$.json"
 export MAINLINE_SHELL_MOBILE_CONTROL="$runtime/mobile-$$.sock"
+unset MAINLINE_SHELL_MOBILE_VTE
+if [[ -f $libdir/desktop_terminal.py && ${MAINLINE_SHELL_ANDROID_PREVIEW:-0} != 1 ]] &&
+   python3 -B -c 'import gi; gi.require_version("Vte", "2.91"); from gi.repository import Vte' >/dev/null 2>&1; then
+    export MAINLINE_SHELL_MOBILE_VTE=1
+fi
 unset MAINLINE_SHELL_OSK_LAYOUT_FILE
 if osk_layout=$(mktemp "$runtime/osk-layout.XXXXXXXX"); then
     export MAINLINE_SHELL_OSK_LAYOUT_FILE=$osk_layout

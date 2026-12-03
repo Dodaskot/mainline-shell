@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import socket
 import sys
 
 import gi
@@ -155,7 +156,10 @@ class Terminal(Gtk.Application):
             button.set_valign(Gtk.Align.CENTER)
         self.window.set_titlebar(caption)
         self.window.connect("window-state-event", self.window_state_changed)
+        self.add_terminal_grid(self.window, title)
+        self.start_terminal()
 
+    def add_terminal_grid(self, parent, title, *, mobile=False):
         self.term = GlassTerminal()
         self.term.set_word_char_exceptions("-_./?%&#:@~")
         self.term.set_scroll_on_output(False)
@@ -176,10 +180,21 @@ class Terminal(Gtk.Application):
             self.set_accels_for_action(f"win.{name}", [accel])
         # Keep the VTE and scrollbar allocations inside the rounded corners.
         # The padding uses logical pixels and never depends on the window size.
+        if mobile:
+            # The normal desktop grid must not be the minimum request when
+            # a landscape phone also reserves room for its keyboard.
+            self.term.set_size(16, 2)
+            viewport = mark(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                             vscrollbar_policy=Gtk.PolicyType.AUTOMATIC), "ml-mobile-grid")
+            viewport.add(self.term)
+            parent.pack_start(viewport, True, True, 0)
+            return
         row = Gtk.Box(margin_start=16, margin_end=16, margin_top=12, margin_bottom=16)
         row.pack_start(self.term, True, True, 0)
         row.pack_end(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL, adjustment=self.term.get_vadjustment()), False, False, 0)
-        self.window.add(row)
+        parent.add(row)
+
+    def start_terminal(self):
         self.refresh()
         GLib.timeout_add_seconds(1, self.refresh)
         self.window.show_all()
@@ -347,13 +362,15 @@ class Terminal(Gtk.Application):
         self.show_menu(event)
         return True
 
-    def show_menu(self, event, *, keyboard=False):
-        menu = Gtk.Menu()
-        for title, action in (
-                (self.tr("Copy", "Копіювати"), self.copy),
+    def menu_actions(self):
+        return ((self.tr("Copy", "Копіювати"), self.copy),
                 (self.tr("Paste", "Вставити"), self.term.paste_clipboard),
                 (self.tr("Select all", "Вибрати все"), self.term.select_all),
-                (self.tr("Preferences", "Налаштування"), self.configure)):
+                (self.tr("Preferences", "Налаштування"), self.configure))
+
+    def show_menu(self, event, *, keyboard=False):
+        menu = Gtk.Menu()
+        for title, action in self.menu_actions():
             item = Gtk.MenuItem(label=title)
             item.connect("activate", lambda _, run=action: run())
             menu.append(item)
@@ -399,14 +416,204 @@ class Terminal(Gtk.Application):
         dialog.show_all()
 
 
+MOBILE_TERMINAL_ID = "org.dodaskot.MainlineShell.MobileTerminal"
+MOBILE_ARROWS = (("←", "Left", "Ліворуч", Gdk.KEY_Left), ("↑", "Up", "Вгору", Gdk.KEY_Up),
+                 ("↓", "Down", "Вниз", Gdk.KEY_Down), ("→", "Right", "Праворуч", Gdk.KEY_Right))
+MOBILE_TERMINAL_FRAME = b"""
+    .ml-mobile-terminal .ml-mobile-command {
+      min-height: 46px; min-width: 46px; padding: 0 3px; border-width: 1px;
+      border-style: solid; border-radius: 12px; font-size: 15px;
+    }
+    .ml-mobile-terminal .ml-mobile-grid { padding: 3px 7px; border-radius: 18px; }
+    .ml-mobile-terminal .ml-mobile-caption { padding: 3px; border-radius: 16px; }
+    .ml-mobile-terminal .ml-mobile-title { font-size: 17px; font-weight: 600; }
+    .ml-mobile-terminal .ml-mobile-subtitle { font-size: 13px; }
+    window.ml-mobile-terminal.ml-terminal-glass {
+      background-color: #e2e4fa;
+      background-image: radial-gradient(ellipse at 98% 90%, alpha(#baf0f6, .69), transparent 58%),
+        linear-gradient(147deg, #f3e5f5 4%, #ddddfa 45%, #cde7ff);
+    }
+    .ml-mobile-terminal.ml-terminal-glass .ml-mobile-caption,
+    .ml-mobile-terminal.ml-terminal-glass .ml-mobile-grid {
+      border: 1px solid alpha(white, .78);
+      background-image: linear-gradient(130deg, alpha(#eedbff, .67), alpha(#cde7ff, .66));
+      box-shadow: inset 1px 2px 3px alpha(white, .88),
+        inset -2px -2px 4px alpha(#bdf3da, .71), 0 3px 8px alpha(#505087, .27);
+    }
+    .ml-mobile-terminal.ml-terminal-glass .ml-mobile-command {
+      color: #1c1c2e; border-color: alpha(white, .79);
+      background-image: linear-gradient(170deg, alpha(white, .46), transparent 63%);
+      background-color: #cde7ff;
+      box-shadow: inset 0 1px 2px alpha(white, .8), 0 2px 5px alpha(#465896, .27);
+    }
+    .ml-mobile-terminal.ml-terminal-glass .ml-lavender { background-color: #eedbff; }
+    .ml-mobile-terminal.ml-terminal-glass .ml-apricot { background-color: #ffe4b3; }
+    .ml-mobile-terminal.ml-terminal-glass .ml-mint { background-color: #bdf3da; }
+    .ml-mobile-terminal.ml-terminal-glass .ml-aqua { background-color: #baf0f6; }
+    .ml-mobile-terminal.ml-terminal-glass .ml-rose { background-color: #ffd6d9; }
+    .ml-mobile-terminal.ml-terminal-glass .ml-mobile-command:hover { border-color: #4a41e4; }
+    .ml-mobile-terminal.ml-terminal-glass .ml-mobile-command:active { background-color: #c9c4fc; }
+    .ml-mobile-terminal.ml-terminal-glass scrollbar, .ml-mobile-terminal.ml-terminal-glass scrollbar trough {
+      background: transparent;
+    }
+    .ml-mobile-terminal.ml-terminal-glass scrollbar slider {
+      background-color: alpha(#58586e, .34); border-color: transparent;
+    }
+"""
+
+
+class MobileTerminal(Terminal):
+    def __init__(self, directory):
+        super().__init__(directory)
+        self.set_application_id(MOBILE_TERMINAL_ID)
+        self.set_flags(Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.preferences = self.base / "mobile-terminal.json"
+
+    def button(self, title, action, tint, glyph=None):
+        widget = Gtk.Button(label=title if glyph is None else None)
+        if glyph is not None:
+            widget.add(mark(icon(glyph, 22), "ml-accent"))
+        widget.get_accessible().set_name(title)
+        widget.set_tooltip_text(title)
+        widget.set_focus_on_click(False)
+        widget.connect("clicked", lambda *_: action())
+        return mark(widget, "ml-mobile-command", "ml-" + tint)
+
+    def do_activate(self):
+        if self.term is not None:
+            self.window.present()
+            return
+        title = self.tr("Terminal", "Термінал")
+        self.window = mark(Gtk.ApplicationWindow(application=self, title=title), "ml-window", "ml-mobile-terminal")
+        self.window.set_decorated(False)
+        self.window.set_default_size(360, 640)
+        screen = self.window.get_screen()
+        visual = screen.get_rgba_visual()
+        self.rgba_visual = visual is not None and screen.is_composited()
+        if self.rgba_visual:
+            self.window.set_visual(visual)
+        provider = Gtk.CssProvider()
+        provider.load_from_data(MOBILE_TERMINAL_FRAME)
+        Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
+
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=6)
+        caption = mark(Gtk.Box(spacing=5), "ml-mobile-caption")
+        caption.pack_start(self.button(self.tr("Close terminal", "Закрити термінал"),
+                                       self.window.close, "lavender", "go-previous-symbolic"), False, False, 0)
+        caption.pack_start(mark(icon("terminal", 22), "ml-accent"), False, False, 0)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        titles.pack_start(mark(label(title, xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-mobile-title"),
+                          False, False, 0)
+        subtitle = self.tr("Current user session", "Сеанс поточного користувача")
+        titles.pack_start(mark(label(subtitle, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR),
+                               "ml-mobile-subtitle"), False, False, 0)
+        caption.pack_start(titles, True, True, 0)
+        self.controls = self.button(self.tr("Terminal controls", "Керування терміналом"),
+                                    self.open_controls, "lavender", "sliders")
+        caption.pack_end(self.controls, False, False, 0)
+        caption.pack_end(self.button(self.tr("Keyboard", "Клавіатура"), self.toggle_keyboard, "aqua"), False, False, 0)
+        page.pack_start(caption, False, False, 0)
+        self.add_terminal_grid(page, title, mobile=True)
+        self.touch_keys = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+
+        commands = Gtk.Box(homogeneous=True, spacing=5)
+        for display, sequence, tint in (("Tab", b"\t", "sky"), ("Esc", b"\x1b", "apricot"),
+                                          ("Ctrl+C", b"\x03", "mint"), ("Ctrl+D", b"\x04", "lavender")):
+            commands.pack_start(self.button(display, lambda data=sequence: self.send(data), tint), True, True, 0)
+        commands.pack_start(self.button(self.tr("Live", "Наживо"), self.live, "aqua"), True, True, 0)
+        self.touch_keys.pack_start(commands, False, False, 0)
+        arrows = Gtk.Box(homogeneous=True, spacing=5)
+        for display, english, ukrainian, key in MOBILE_ARROWS:
+            button = self.button(display, lambda keyval=key: self.arrow(keyval), "sky")
+            button.get_accessible().set_name(self.tr(english, ukrainian))
+            arrows.pack_start(button, True, True, 0)
+        self.touch_keys.pack_start(arrows, False, False, 0)
+        footer = Gtk.Box(homogeneous=True, spacing=5)
+        footer.pack_start(self.button(self.tr("Refresh", "Оновити"), self.refresh, "lavender"), True, True, 0)
+        footer.pack_start(self.button(self.tr("Exit terminal", "Вийти з термінала"),
+                                      self.window.close, "apricot"), True, True, 0)
+        self.touch_keys.pack_start(footer, False, False, 0)
+        # Allow the compositor to shrink the page before hiding the touch
+        # actions. Their natural height is useful, but never a window limit.
+        self.touch_viewport = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                vscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                                                propagate_natural_height=True)
+        self.touch_viewport.add(self.touch_keys)
+        page.pack_start(self.touch_viewport, False, False, 0)
+        viewport = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      vscrollbar_policy=Gtk.PolicyType.EXTERNAL)
+        viewport.add(page)
+        self.window.add(viewport)
+        self.window.connect("size-allocate", self.update_touch_keys)
+        self.start_terminal()
+
+    def update_touch_keys(self, _window, size):
+        self.touch_viewport.set_visible(size.height >= 330)
+
+    def send(self, data):
+        self.term.grab_focus()
+        self.term.feed_child(data)
+
+    def arrow(self, keyval):
+        self.term.grab_focus()
+        press = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+        press.window = self.term.get_window()
+        press.keyval = keyval
+        press.time = Gtk.get_current_event_time()
+        press.set_device(press.window.get_display().get_default_seat().get_keyboard())
+        self.term.event(press)
+
+    def live(self):
+        scroll = self.term.get_vadjustment()
+        scroll.set_value(scroll.get_upper() - scroll.get_page_size())
+        self.term.grab_focus()
+
+    def toggle_keyboard(self):
+        endpoint = os.environ.get("MAINLINE_SHELL_MOBILE_CONTROL")
+        if endpoint:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control:
+                    control.connect(endpoint)
+                    control.send(b"keyboard-toggle")
+                self.term.grab_focus()
+                return
+            except OSError:
+                pass
+        self.failure(self.tr("Keyboard unavailable", "Клавіатура недоступна"))
+
+    def menu_actions(self):
+        actions = super().menu_actions()
+        if not self.touch_viewport.get_visible():
+            actions += (("Tab", lambda: self.send(b"\t")), ("Esc", lambda: self.send(b"\x1b")),
+                        ("Ctrl+C", lambda: self.send(b"\x03")), ("Ctrl+D", lambda: self.send(b"\x04")),
+                        (self.tr("Live", "Наживо"), self.live))
+            actions += tuple((self.tr(english, ukrainian), lambda keyval=key: self.arrow(keyval))
+                             for _display, english, ukrainian, key in MOBILE_ARROWS)
+        return actions
+
+    def open_controls(self):
+        menu = Gtk.Menu()
+        for title, action in self.menu_actions():
+            item = Gtk.MenuItem(label=title)
+            item.connect("activate", lambda _, invoke=action: invoke())
+            menu.append(item)
+        menu.show_all()
+        menu.popup_at_widget(self.controls, Gdk.Gravity.SOUTH_EAST, Gdk.Gravity.NORTH_EAST, None)
+
+
 def main():
-    GLib.set_prgname("org.dodaskot.MainlineShell.Terminal")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, default=Path.home())
+    parser.add_argument("--mobile", action="store_true", help="Use the direct mobile controls")
     args = parser.parse_args()
     if not args.directory.is_dir():
         parser.error("Choose an existing working directory")
-    instance = Terminal(str(args.directory.resolve()))
+    if args.mobile and (os.environ.get("MAINLINE_SHELL_DIRECT") != "1" or
+                        os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") != "mobile" or
+                        os.environ.get("MAINLINE_SHELL_ANDROID_PREVIEW") == "1"):
+        parser.error("The mobile terminal requires a direct mobile session")
+    GLib.set_prgname(MOBILE_TERMINAL_ID if args.mobile else "org.dodaskot.MainlineShell.Terminal")
+    instance = (MobileTerminal if args.mobile else Terminal)(str(args.directory.resolve()))
     return instance.run(["mainline-terminal"])
 
 
