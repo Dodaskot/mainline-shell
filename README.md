@@ -2,6 +2,31 @@
 
 Mainline Shell is a Wayland shell for Linux phones, tablets and desktops. Its own compositor uses wlroots for DRM outputs, input and Wayland protocols. The native desktop and mobile sessions have separate login entries. The shell also runs as a window in an existing Wayland session and shares C rendering and interface components with Mainline Recovery.
 
+## Screenshots
+
+**Desktop · Graphite**
+
+<img src="docs/screenshots/desktop-graphite.png" alt="Mainline Shell desktop with the Files window, top panel and dock" width="1000">
+
+Native Arch Wayland session started through SDDM in a QHD KVM guest. Files shows the guest’s home directory.
+
+**Mobile · Daylight**
+
+<img src="docs/screenshots/mobile-daylight.png" alt="Mainline Shell mobile Home with the clock, favorites, app search and bottom navigation" width="360">
+
+Isolated native mobile Wayland session at 360 × 640 logical pixels and 2× output scale.
+
+## Current status
+
+| Area | Working in the preview | Still being verified or developed |
+| --- | --- | --- |
+| Desktop session | Direct Wayland login, top panel and dock, launcher, window overview, display profiles, scale and rotation, maximize, snap, fullscreen and restore. | Mixed-scale and hotplug tests use isolated sessions. A full qualification on a physical three-monitor setup remains open. |
+| Mobile session | Home, Apps, Windows, Panel, touch and keyboard input, rotation, system keyboard for external apps, and power-button locking on a native login. A22x checks cover Files, display mode reporting, rotation and the Wi‑Fi and Bluetooth pages. | Hardware Wi‑Fi association, Bluetooth pairing, and frame pacing are still being verified. The current OnePlus 15 Termux preview is unverified. |
+| Built-in apps | Files with desktop and mobile layouts, a VTE terminal with a PTY, Browser navigation and downloads, local media playback, and theme settings. | Decoded video inside the built-in Browser, direct video-element fullscreen, and complete visual coverage of the desktop and mobile designs are in progress. |
+| System integration | Wi‑Fi credentials and Bluetooth pairing dialogs tested with private services, PipeWire sound routing, notifications, and an i3/Sway shortcut importer with conflict diagnostics. | Radio and sound controls depend on the installed services and devices. The shortcut importer supports a subset of i3/Sway commands. |
+
+Daylight, Aurora, Graphite and AMOLED are built in. Aero is an external theme import. The screenshots are runtime captures from the Arch 0.1.8-60 preview.
+
 ## Build and start
 
 A C compiler, Make, pkg-config, Wayland client and protocols, xkbcommon, Pango/Cairo, AT-SPI/ATK, GTK 3, zstd, FFmpeg and ALSA are needed to build. The package recipes list exact dependencies for the supported distributions.
@@ -9,7 +34,7 @@ A C compiler, Make, pkg-config, Wayland client and protocols, xkbcommon, Pango/C
     make -j
     ./ui/mainline-shell --wayland --shell-helper "$PWD/shell/desktop.py" --gpu "$PWD/ui/mainline-shell-glass-gpu"
 
-The direct sessions also require wlroots 0.20 and their platform dependencies. `make install-desktop` and `make install-mobile` stage the corresponding login entry and components. Set `DESTDIR` and `PREFIX` when building a package. A regular user can start an installed session from a local TTY with `mainline-shell-session --direct` on a desktop or `mainline-shell-mobile` on a phone.
+The direct sessions also require wlroots 0.20 and their platform dependencies. `make install-desktop` and `make install-mobile` stage the corresponding login entry and components. Set `DESTDIR` and `PREFIX` when building a package. From a local TTY, a regular user can run `mainline-shell-session --direct` on a desktop or `mainline-shell-mobile` on a phone. The Debian ARM64 native package uses `mainline-shell-mobile-native`.
 
 The direct desktop session also supports legacy X11 applications when wlroots has Xwayland support and the system has `Xwayland` installed. It starts Xwayland on demand with a private authority file scoped to that login. Set `MAINLINE_SHELL_XWAYLAND=0` to disable it for a desktop session.
 

@@ -49,6 +49,8 @@ def selected(name: str) -> bool:
         return '__pycache__' not in p.parts and (p.suffix in ('.py', '.md', '.json', '.sh') or p.parts[1] == 'session')
     if name.startswith('docs/mainline-shell'):
         return p.suffix in ('.md', '.json')
+    if p.parts[:2] == ('docs', 'screenshots') and len(p.parts) == 3:
+        return p.suffix == '.png'
     if name.startswith('tests/'):
         return p.name.startswith(('test_mainline_shell', 'test_desktop_shell')) and p.suffix == '.py'
     if p.parts[:2] == ('ui', 'i18n') and len(p.parts) == 3:
