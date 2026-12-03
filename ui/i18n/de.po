@@ -3714,6 +3714,9 @@ msgstr "Gesperrt"
 msgid "Logical partition in super"
 msgstr "Logische Partition in super"
 
+msgid "Login failed"
+msgstr "Anmeldung fehlgeschlagen"
+
 msgid "Looking for cards..."
 msgstr "Suche Karten..."
 

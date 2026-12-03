@@ -160,9 +160,13 @@ static void adjust_layout(GtkWidget *window, GtkAllocation *size, gpointer data)
     }
 }
 
-static void show_message(GtkLabel *label, GParamSpec *property, gpointer unused) {
+static void show_message(GtkLabel *label, GParamSpec *property, gpointer data) {
     (void)property;
-    (void)unused;
+    const char *translated_failure = data;
+    const char *text = gtk_label_get_text(label);
+    if (translated_failure && strcmp(text, translated_failure) &&
+        (!strcmp(text, "Login failed") || !strcmp(text, g_dgettext("gtklock", "Login failed"))))
+        gtk_label_set_text(label, translated_failure);
     gtk_widget_set_visible(GTK_WIDGET(label), *gtk_label_get_text(label) != '\0');
 }
 
@@ -188,9 +192,11 @@ G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) 
         for (int row = 3; row <= 4; row++) {
             GtkWidget *message = gtk_grid_get_child_at(GTK_GRID(grid), 0, row);
             if (!GTK_IS_LABEL(message)) continue;
+            const char *id = gtk_buildable_get_name(GTK_BUILDABLE(message));
+            gpointer failure = g_strcmp0(id, "error-label") == 0 ? (gpointer)keyboard->labels->login_failed : NULL;
             gtk_widget_set_no_show_all(message, TRUE);
-            show_message(GTK_LABEL(message), NULL, NULL);
-            g_signal_connect(message, "notify::label", G_CALLBACK(show_message), NULL);
+            show_message(GTK_LABEL(message), NULL, failure);
+            g_signal_connect(message, "notify::label", G_CALLBACK(show_message), failure);
         }
         GtkWidget *box = named_child(item->data, "lock-content");
         if (GTK_IS_BOX(box)) g_signal_connect_object(item->data, "size-allocate", G_CALLBACK(adjust_layout), box, 0);

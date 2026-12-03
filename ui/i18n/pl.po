@@ -3714,6 +3714,9 @@ msgstr "Zablokowany"
 msgid "Logical partition in super"
 msgstr "Partycja logiczna w super"
 
+msgid "Login failed"
+msgstr "Logowanie nie powiodło się"
+
 msgid "Looking for cards..."
 msgstr "Szukam kart..."
 

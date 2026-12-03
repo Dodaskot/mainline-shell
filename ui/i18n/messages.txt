@@ -1250,6 +1250,7 @@ Locked
 Log out
 Log out of this session?
 Logical partition in super
+Login failed
 Looking for cards...
 Looking for copies on the cards...
 Looking for devices. Put a device into pairing mode.

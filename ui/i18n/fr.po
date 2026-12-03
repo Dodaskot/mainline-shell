@@ -3714,6 +3714,9 @@ msgstr "Verrouillé"
 msgid "Logical partition in super"
 msgstr "Partition logique dans super"
 
+msgid "Login failed"
+msgstr "Échec de la connexion"
+
 msgid "Looking for cards..."
 msgstr "Recherche de cartes..."
 

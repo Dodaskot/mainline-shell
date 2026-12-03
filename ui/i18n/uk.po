@@ -3720,6 +3720,9 @@ msgstr "Вийти із цього сеансу?"
 msgid "Logical partition in super"
 msgstr "Логічний розділ у super"
 
+msgid "Login failed"
+msgstr "Не вдалося увійти"
+
 msgid "Looking for cards..."
 msgstr "Шукаю картки..."
 

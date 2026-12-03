@@ -38,7 +38,26 @@ def find(widget, name):
     return None
 
 
-def exercise(module, expect_status, desktop=False):
+def check_failure_label(builder, expected):
+    warning = builder.get_object("warning-label")
+    error = builder.get_object("error-label")
+    assert not error.get_visible() and not warning.get_visible()
+    error.set_text("Login failed")  # The generic text set when gtklock rejects authentication.
+    assert error.get_visible() and error.get_text() == expected, (error.get_text(), expected)
+    assert error.get_accessible().get_name() == expected
+    error.set_text("PAM diagnostic fixture")
+    assert error.get_visible() and error.get_text() == "PAM diagnostic fixture"
+    error.set_text("")
+    assert not error.get_visible()
+    warning.set_text("Login failed")
+    assert warning.get_text() == "Login failed"
+    warning.set_text("Caps Lock is on")
+    assert warning.get_visible() and warning.get_text() == "Caps Lock is on"
+    warning.set_text("")
+    assert not warning.get_visible()
+
+
+def exercise(module, expect_status, desktop=False, ukrainian=False):
     layout = Path(__file__).resolve().parents[1] / "session/lock.ui"
     builder = Gtk.Builder.new_from_file(str(layout))
     window = Gtk.Window()
@@ -59,7 +78,7 @@ def exercise(module, expect_status, desktop=False):
     assert large.get_text() == "12:34" and not mini.get_visible()
     date = find(window, "mobile-lock-date").get_text()
     assert str(GLib.DateTime.new_now_local().get_day_of_month()) in date
-    assert any("А" <= letter <= "я" for letter in date) == desktop
+    assert any("А" <= letter <= "я" for letter in date) == ukrainian
     clock.set_text("12:35")
     assert large.get_text() == "12:35"
     wifi = find(window, "mobile-lock-wifi")
@@ -74,7 +93,8 @@ def exercise(module, expect_status, desktop=False):
         assert find(window, "mobile-lock-battery-icon").get_icon_name().icon_name == "battery-level-70-charging-symbolic"
     button = find(window, "mobile-lock-open")
     if desktop:
-        assert button.get_accessible().get_name() == "Введіть пароль"
+        prompt = "Введіть пароль" if ukrainian else "Enter password"
+        assert button.get_accessible().get_name() == prompt
         submitted = []
         entry.connect("activate", lambda *_: submitted.append(True))
         enter = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
@@ -85,6 +105,7 @@ def exercise(module, expect_status, desktop=False):
         button.clicked()
     wait_for(entry.get_mapped)
     assert entry.get_can_focus() and mini.get_visible() and not cover.get_mapped()
+    check_failure_label(builder, "Не вдалося увійти" if ukrainian else "Login failed")
     entry.set_text("fixture")
     assert not entry.get_visibility()
     event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
@@ -114,9 +135,14 @@ if __name__ == "__main__":
     providers = register_providers()
     for i, argument in enumerate(sys.argv[2:]):
         exercise(Path(argument).resolve(), expect_status=i == 0)
-    os.environ.pop("MAINLINE_SHELL_SESSION_PROFILE")
-    os.environ.update(MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_LOCK_LANGUAGE="1")
+    os.environ.update(MAINLINE_SHELL_LOCK_LANGUAGE="1")
     for argument in sys.argv[2:]:
-        exercise(Path(argument).resolve(), expect_status=False, desktop=True)
+        exercise(Path(argument).resolve(), expect_status=False, ukrainian=True)
+    os.environ.pop("MAINLINE_SHELL_SESSION_PROFILE")
+    os.environ["MAINLINE_SHELL_DESKTOP"] = "1"
+    for language in ("0", "1"):
+        os.environ["MAINLINE_SHELL_LOCK_LANGUAGE"] = language
+        for argument in sys.argv[2:]:
+            exercise(Path(argument).resolve(), expect_status=False, desktop=True, ukrainian=language == "1")
     providers.close_sync()
-    print("PASS desktop and mobile cover, private status bindings, clock, and masked entry")
+    print("PASS desktop and mobile cover, private status bindings, masked entry, and generic locker errors (EN/UA)")
