@@ -634,8 +634,11 @@ static DesktopHomeRows desktop_home_rows(const App *a){
     return rows;
 }
 
+static void desktop_home_draw_fixed(App *a);
+
 static void desktop_home(App*a){
     if(desktop_state.view==2){desktop_window_list(a);return;}
+    if(desktop_home_fixed(a)){desktop_home_draw_fixed(a);return;}
     a->home_scroll=0;
     if(desktop_state.view!=1)a->home_content=0;
     if(desktop_state.view==4){notices_render(a);return;}
@@ -697,6 +700,169 @@ static void desktop_home(App*a){
 
 }
 #include "desktop_settings.h"
+
+typedef struct { int action, top, height; } HomeControl;
+static HomeControl home_controls[24];
+static unsigned home_control_count;
+static int home_focus_action;
+static int home_touch_target_lp=DESKTOP_CONTROL_LP;
+
+static bool desktop_home_fixed(const App *a){
+    return desktop_own_glass_frame&&desktop_window_page&&!strcmp(desktop_window_page,"home")&&
+        a->screen==HOME&&desktop_state.view==0&&!a->locked&&!a->qs.visible&&
+        !a->mu.output_sheet&&!a->bt.pairing_kind;
+}
+
+static int desktop_home_width(void){
+    return MIN(desktop_file_output_width,CW);
+}
+
+static int desktop_home_caption_controls(void){
+    return desktop_home_width()-DESKTOP_CONTENT_MARGIN_LP-3*home_touch_target_lp-8;
+}
+
+static Rect desktop_home_search(void){
+    const int width=desktop_home_width(),pad=DESKTOP_CONTENT_MARGIN_LP;
+    return (Rect){pad,MIN(desktop_file_output_height,CH)-home_touch_target_lp-pad,
+                  width-2*pad,home_touch_target_lp};
+}
+
+static Rect desktop_home_viewport(const App *a){
+    (void)a;
+    return (Rect){0,DESKTOP_CAPTION_LP,desktop_home_width(),
+                  MAX(0,desktop_home_search().y-DESKTOP_GRID_GAP_LP-DESKTOP_CAPTION_LP)};
+}
+
+static void desktop_home_control(App *a,Rect box,int id,const char *label,int top){
+    if(home_control_count<G_N_ELEMENTS(home_controls))
+        home_controls[home_control_count++]=(HomeControl){id,top,box.h};
+    int before=a->button_count;
+    register_labeled_button(a,box,id,true,0,label);
+    if(a->button_count>before&&home_focus_action==id){
+        a->focus=before;
+        home_focus_action=0;
+    }
+}
+
+static void desktop_home_step_focus(App *a,int step){
+    if(!home_control_count)return;
+    int current=a->focus>=0&&a->focus<a->button_count?a->buttons[a->focus].action:0;
+    unsigned n=0;
+    while(n<home_control_count&&home_controls[n].action!=current)n++;
+    if(n==home_control_count)n=step>0?0:home_control_count-1;
+    else n=(n+home_control_count+step)%home_control_count;
+    HomeControl next=home_controls[n];
+    int64_t offset=a->home_scroll;
+    if(next.top>=0){
+        const int room=desktop_home_viewport(a).h;
+        if(next.top<offset)offset=next.top;
+        else if(next.top+next.height>offset+room)offset=next.top+next.height-room;
+    }
+    cancel_pointer(a);
+    home_scroll_to(a,offset);
+    home_focus_action=next.action;
+}
+
+static void desktop_home_continue_fixed(App *a,Rect box,int id,int glyph,const char *title,const char *detail,int top){
+    desktop_settings_tile(a,box,id,12,-1);
+    icon(a,glyph,box.x+10,box.y+(box.h-22)/2,22,ORANGE);
+    icon(a,ICON_CHEVRON,box.x+box.w-27,box.y+(box.h-16)/2,16,MUTED);
+    Rect title_box={box.x+42,box.y,box.w-75,detail?box.h/2+4:box.h};
+    desktop_settings_label(a,title_box,DESKTOP_FONT_BODY,1,TEXT,title);
+    if(detail){
+        Rect desc={title_box.x,box.y+box.h/2,title_box.w,box.h/2};
+        desktop_settings_label(a,desc,DESKTOP_FONT_SECONDARY,1,MUTED,detail);
+    }
+    desktop_home_control(a,box,id,id==D_RESUME_FILES?tr("Resume Files"):title,top);
+}
+
+static void desktop_home_card_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
+    if(glyph==ICON_PLAY){ICON_PATH(12,7,40,24,12,41,12,7);}
+    else icon(a,glyph,x,y,size,c);
+}
+
+static void desktop_home_draw_fixed(App *a){
+    const int pad=DESKTOP_CONTENT_MARGIN_LP,gap=DESKTOP_GRID_GAP_LP;
+    const int row_height=home_touch_target_lp, width=desktop_home_width()-2*pad;
+    const int columns=CLAMP((width+gap)/(DESKTOP_HOME_CARD_WIDTH_LP+gap),1,4);
+    const int card_rows=(HOME_PIN_COUNT+columns-1)/columns;
+    const int grid_width=columns*(DESKTOP_HOME_CARD_WIDTH_LP+gap)-gap;
+    const int grid_left=(desktop_home_width()-grid_width)/2;
+    DesktopHomeRows rows=desktop_home_rows(a);
+    int continue_count=(rows.files!=NULL)+rows.terminal+rows.recent_count;
+    int continue_height=continue_count?32+continue_count*(row_height+8):0;
+    Rect viewport=desktop_home_viewport(a);
+    a->home_content=16+51+continue_height+row_height+gap+
+        card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap);
+    a->home_scroll=MIN(a->home_scroll,home_max_scroll(a));
+    int y=viewport.y+16-(int)a->home_scroll;
+    home_control_count=0;
+    a->clip_active=true;
+    a->clip=viewport;
+    char clock[24],date[128];
+    clock_text(a,clock,sizeof(clock),date,sizeof(date));
+    desktop_settings_label(a,(Rect){pad,y,width,25},DESKTOP_FONT_TITLE,1,TEXT,date);
+    if(g_strcmp0(getenv("MAINLINE_SHELL_SESSION"),"1")==0){
+        flat_fill(a,(Rect){pad,y+34,7,7},4,ORANGE);
+        desktop_settings_label(a,(Rect){pad+15,y+25,width-15,24},DESKTOP_FONT_SECONDARY,1,MUTED,
+                               tr("Current user session"));
+    }
+    y+=51;
+    if(continue_count){
+        desktop_settings_label(a,(Rect){pad,y,width,27},DESKTOP_FONT_TITLE,1,TEXT,tr("Continue"));
+        y+=32;
+        if(rows.files){
+            desktop_home_continue_fixed(a,(Rect){pad,y,width,row_height},D_RESUME_FILES,A_FILES,
+                                        tr("Files"),rows.files,y-viewport.y+(int)a->home_scroll);
+            y+=row_height+8;
+        }
+        if(rows.terminal){
+            desktop_home_continue_fixed(a,(Rect){pad,y,width,row_height},A_TERMINAL,ICON_TERMINAL,
+                                        tr("Terminal"),NULL,y-viewport.y+(int)a->home_scroll);
+            y+=row_height+8;
+        }
+        for(int n=0;n<rows.recent_count;n++){
+            int index=rows.recent[n];
+            desktop_state.task_ids[n]=wayland_window_id(index);
+            desktop_home_continue_fixed(a,(Rect){pad,y,width,row_height},D_ACTIVATE+n,ICON_WINDOWS,
+                                        wayland_window_title(index),wayland_window_app_id(index),
+                                        y-viewport.y+(int)a->home_scroll);
+            y+=row_height+8;
+        }
+    }
+    const int edit_width=MIN(154,width/2);
+    desktop_settings_label(a,(Rect){pad,y,width-edit_width-gap,row_height},DESKTOP_FONT_TITLE,1,TEXT,tr("Favorites"));
+    Rect edit={pad+width-edit_width,y,edit_width,row_height};
+    const char *edit_label=tr(desktop_state.edit_pins?"Done":"Edit favorites");
+    desktop_settings_tile(a,edit,D_EDIT_PINS,12,-1);
+    desktop_settings_label(a,(Rect){edit.x+10,edit.y,edit.w-20,edit.h},DESKTOP_FONT_BODY,2,TEXT,edit_label);
+    desktop_home_control(a,edit,D_EDIT_PINS,edit_label,y-viewport.y+(int)a->home_scroll);
+    y+=row_height+gap;
+    static const int tones[]={1,2,3,4};
+    for(unsigned slot=0;slot<HOME_PIN_COUNT;slot++){
+        unsigned app=desktop_state.pins[slot];
+        int x=grid_left+(int)(slot%columns)*(DESKTOP_HOME_CARD_WIDTH_LP+gap);
+        int top=y+(int)(slot/columns)*(DESKTOP_HOME_CARD_HEIGHT_LP+gap);
+        Rect card={x,top,DESKTOP_HOME_CARD_WIDTH_LP,DESKTOP_HOME_CARD_HEIGHT_LP};
+        int id=D_PIN+(int)slot;
+        desktop_settings_tile(a,card,id,22,tones[app]);
+        desktop_home_card_icon(a,home_apps[app].icon,card.x+22,card.y+27,24,ORANGE);
+        const char *name=tr(home_apps[app].label);
+        desktop_settings_label(a,(Rect){card.x+22,card.y+58,card.w-44,48},DESKTOP_FONT_TITLE,2,TEXT,name);
+        if(desktop_state.edit_pins&&desktop_state.selected_pin==slot+1)
+            icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
+        desktop_home_control(a,card,id,name,top-viewport.y+(int)a->home_scroll);
+    }
+    a->clip_active=false;
+    scroll_indicator(a,(Rect){viewport.w-9,viewport.y+4,3,MAX(0,viewport.h-8)},
+                     a->home_scroll,a->home_content,ORANGE);
+    Rect field=desktop_home_search();
+    desktop_settings_tile(a,field,D_HOME_FIND,12,-1);
+    icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-22)/2,22,ORANGE);
+    desktop_settings_label(a,(Rect){field.x+42,field.y,field.w-52,field.h},DESKTOP_FONT_BODY,1,MUTED,tr("Search applications"));
+    desktop_home_control(a,field,D_HOME_FIND,tr("Search applications"),-1);
+}
+
 static void desktop_show(App*a,int view){
     desktop_file_hide(a);
     desktop_state.search_keyboard=false;
@@ -734,35 +900,53 @@ static void desktop_caption_icon(App *a, Rect button, int action, uint32_t c)
     }
 }
 
-static void desktop_settings_caption(App *a){
+static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){
+    ICON_PATH(5,5,19,5,19,19,5,19,5,5);
+    ICON_PATH(29,5,43,5,43,19,29,19,29,5);
+    ICON_PATH(5,29,19,29,19,43,5,43,5,29);
+    ICON_PATH(29,29,43,29,43,43,29,43,29,29);
+}
+
+static void desktop_fixed_caption(App *a,const char *title,int glyph,int controls,bool home){
     const char *labels[]={"Minimize",desktop_caption_maximized?"Restore size":"Maximize","Close window"};
-    int controls=desktop_settings_caption_controls();
-    icon(a,ICON_TUNE,DESKTOP_CONTENT_MARGIN_LP,(DESKTOP_CAPTION_LP-22)/2,22,ORANGE);
+    const int icon_top=(DESKTOP_CAPTION_LP-22)/2;
+    if(home)desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,22,ORANGE);
+    else icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,22,ORANGE);
     desktop_settings_label(a,(Rect){48,0,controls-56,DESKTOP_CAPTION_LP},
-                           DESKTOP_FONT_TITLE,1,TEXT,tr("Settings"));
+                           DESKTOP_FONT_TITLE,1,TEXT,tr(title));
+    const int size=home?home_touch_target_lp:DESKTOP_CONTROL_LP;
     for(int n=0;n<3;n++){
         int id=D_CAPTION_MIN+n;
-        Rect key={controls+n*(DESKTOP_CONTROL_LP+4),(DESKTOP_CAPTION_LP-DESKTOP_CONTROL_LP)/2,
-                  DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+        Rect key={controls+n*(size+4),(DESKTOP_CAPTION_LP-size)/2,size,size};
         uint32_t ink=TEXT;
         if(id==D_CAPTION_CLOSE&&(pressed(a,id)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y)))){
             gradient(a,key,12,pressed(a,id)?0x952237u:0xbc2a44u,0x79192bu);
             ink=0xffffffu;
         }else desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,ink);
-        desktop_settings_control(a,key,id,true,labels[n],-1);
+        if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
+        else desktop_settings_control(a,key,id,true,labels[n],-1);
     }
 }
 
 static void desktop_caption(App *a)
 {
-    if(desktop_settings_fixed(a)){desktop_settings_caption(a);return;}
+    if(desktop_settings_fixed(a)){
+        desktop_fixed_caption(a,"Settings",ICON_TUNE,desktop_settings_caption_controls(),false);
+        return;
+    }
+    if(desktop_home_fixed(a)){
+        desktop_fixed_caption(a,"Home",ICON_HOME,desktop_home_caption_controls(),true);
+        return;
+    }
     const char *title = !strcmp(desktop_window_page, "files") ? "Files" :
         !strcmp(desktop_window_page, "browser") ? "Browser" :
-        !strcmp(desktop_window_page, "player") ? "Player" : "Settings";
+        !strcmp(desktop_window_page, "player") ? "Player" :
+        !strcmp(desktop_window_page, "home") ? "Home" : "Settings";
     int title_icon = !strcmp(desktop_window_page, "files") ? A_FILES :
         !strcmp(desktop_window_page, "browser") ? ICON_BROWSER :
-        !strcmp(desktop_window_page, "player") ? ICON_PLAY : ICON_TUNE;
+        !strcmp(desktop_window_page, "player") ? ICON_PLAY :
+        !strcmp(desktop_window_page, "home") ? ICON_HOME : ICON_TUNE;
     const char *labels[] = {"Minimize", desktop_caption_maximized ? "Restore size" : "Maximize", "Close window"};
     const char *hint = NULL;
     shell_glass(a, (Rect){8,4,CW-16,desktop_files_own_frame?DESKTOP_FILES_CAPTION_CANVAS-4:82}, 24);

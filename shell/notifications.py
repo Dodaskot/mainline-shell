@@ -34,6 +34,7 @@ class Banner:
     def __init__(self):
         import gi
         gi.require_version('Gtk', '3.0')
+        gi.require_version('Gdk', '3.0')
         gi.require_version('GtkLayerShell', '0.1')
         from gi.repository import Gtk, GtkLayerShell, Pango
         self.gtk, self.layer, self.pango = Gtk, GtkLayerShell, Pango
@@ -41,6 +42,15 @@ class Banner:
         self.window = None
         self.identifier = None
         self.css = None
+        self.widgets = None
+        self.style_key = None
+        if (self.available and os.environ.get('MAINLINE_SHELL_DIRECT') == '1' and
+                os.environ.get('MAINLINE_SHELL_SESSION_PROFILE') != 'mobile'):
+            if (Path(__file__).parent / 'session/desktop_widgets.py').is_file():
+                from session import desktop_widgets
+            else:
+                import desktop_widgets
+            self.widgets = desktop_widgets
 
     def hide(self, identifier=None):
         if self.window and (identifier is None or identifier == self.identifier):
@@ -55,26 +65,79 @@ class Banner:
         if window:
             window.remove(window.get_child())
         else:
-            window = gtk.Window()
-            display = window.get_display()
+            from gi.repository import Gdk
+            display = Gdk.Display.get_default()
             monitor = display.get_primary_monitor() or display.get_monitor(0)
+            if self.widgets:
+                window = self.widgets.layer('mainline-notification-banner', monitor, layer.Layer.OVERLAY,
+                                            ('TOP', 'RIGHT'), 0)
+                layer.set_margin(window, layer.Edge.RIGHT, 8)
+            else:
+                window = gtk.Window()
+                layer.init_for_window(window)
+                if monitor:
+                    layer.set_monitor(window, monitor)
+                layer.set_namespace(window, 'mainline-notifications')
+                layer.set_layer(window, layer.Layer.OVERLAY)
+                layer.set_keyboard_mode(window, layer.KeyboardMode.NONE)
+                layer.set_anchor(window, layer.Edge.TOP, True)
+                layer.set_exclusive_zone(window, -1)
             if monitor:
                 width = monitor.get_geometry().width
                 window.set_size_request(max(1, min(420, width-24)), -1)
-            layer.init_for_window(window)
-            if monitor:
-                layer.set_monitor(window, monitor)
-            layer.set_namespace(window, 'mainline-notifications')
-            layer.set_layer(window, layer.Layer.OVERLAY)
-            layer.set_keyboard_mode(window, layer.KeyboardMode.NONE)
-            layer.set_anchor(window, layer.Edge.TOP, True)
             layer.set_margin(window, layer.Edge.TOP, 10)
-            layer.set_exclusive_zone(window, -1)
             window.set_name('mainline-notification')
         config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
+        try:
+            settings = json.loads((config/'mainline-shell/settings.json').read_text())
+        except (OSError, ValueError):
+            settings = {}
+        if not isinstance(settings, dict):
+            settings = {}
+        if self.widgets:
+            self.desktop_banner(window, settings, row, dismiss, invoke)
+        else:
+            self.classic_banner(window, settings, row, dismiss, invoke)
+        self.window, self.identifier = window, row['id']
+        window.show_all()
+
+    def desktop_banner(self, window, settings, row, dismiss, invoke):
+        widgets = self.widgets
+        gtk = self.gtk
+        key = (settings.get('theme'), settings.get('effects'))
+        if self.css is None or self.style_key != key:
+            screen = window.get_screen()
+            if self.css:
+                gtk.StyleContext.remove_provider_for_screen(screen, self.css)
+            self.css = widgets.style(settings)
+            gtk.StyleContext.add_provider_for_screen(screen, self.css, gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self.style_key = key
+        box = widgets.mark(gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=6),
+                           'ml-glass', 'ml-chrome-glass', 'ml-notices')
+        window.add(box)
+        header = gtk.Box(spacing=8)
+        header.pack_start(widgets.mark(widgets.icon('notifications', 22), 'ml-chrome-glyph'), False, False, 0)
+        header.pack_start(widgets.label(row['app'], xalign=0, ellipsize=self.pango.EllipsizeMode.END), True, True, 0)
+        header.pack_end(widgets.mark(widgets.button('Dismiss notification', lambda: dismiss(row['id'], 2), 'close'),
+                                     'ml-detail-control'), False, False, 0)
+        box.add(header)
+        for field in ('summary', 'body'):
+            if row[field]:
+                text = widgets.label(row[field], xalign=0, wrap=True, lines=2, max_width_chars=32,
+                                     ellipsize=self.pango.EllipsizeMode.END)
+                box.add(widgets.mark(text, 'ml-heading' if field == 'summary' else 'ml-muted'))
+        if row.get('actions'):
+            action, title = row['actions'][0]
+            control = widgets.mark(widgets.button(title, lambda: invoke(row['id'], action)),
+                                   'ml-detail-control', 'ml-chrome-tile', 'ml-aqua')
+            control.set_halign(gtk.Align.END)
+            box.add(control)
+
+    def classic_banner(self, window, settings, row, dismiss, invoke):
+        gtk = self.gtk
         palette = (0x191c21, 0xf4f5f7, 0xffa75c)
         try:
-            values = json.loads((config/'mainline-shell/settings.json').read_text())['notification_palette']
+            values = settings['notification_palette']
             if len(values) == 3 and all(type(v) is int and 0 <= v <= 0xffffff for v in values):
                 palette = values
         except (OSError, ValueError, TypeError, KeyError):
@@ -123,8 +186,6 @@ class Banner:
             button = gtk.Button(label=label)
             button.connect('clicked', lambda *_: invoke(row['id'], key))
             box.pack_start(button, False, False, 0)
-        self.window, self.identifier = window, row['id']
-        window.show_all()
 
 
 class Notifications:

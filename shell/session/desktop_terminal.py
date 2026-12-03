@@ -82,13 +82,10 @@ TERMINAL_FRAME = b"""
     .ml-terminal-glass scrollbar, .ml-terminal-glass scrollbar trough { background: transparent; }
     .ml-terminal-glass scrollbar slider { background-color: alpha(#58586e, .34); border-color: transparent; }
     .ml-terminal-glass scrollbar slider:hover { background-color: alpha(#58586e, .72); }
-    window.ml-terminal-glass.maximized, window.ml-terminal-glass.fullscreen,
-    window.ml-terminal-glass.tiled {
+    window.ml-terminal-glass.fullscreen {
       border-radius: 0; box-shadow: none;
     }
-    .ml-terminal-glass.maximized decoration, .ml-terminal-glass.fullscreen decoration,
-    .ml-terminal-glass.tiled decoration, .ml-terminal-glass.maximized .ml-caption,
-    .ml-terminal-glass.fullscreen .ml-caption, .ml-terminal-glass.tiled .ml-caption {
+    .ml-terminal-glass.fullscreen decoration, .ml-terminal-glass.fullscreen .ml-caption {
       border-radius: 0; box-shadow: none;
     }
 """

@@ -527,6 +527,34 @@ static void desktop_inner_glass_test(App *a){
     a->qs.visible=false;
 }
 
+static void desktop_bounded_out_test(App *a){
+    if(gg.cpu.fd[2]>=0)return; /* Shared buffers have no readback. */
+    assert(preview(a,"file-browser"));
+    render(a);
+    assert(gg_client_frame(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT));
+    size_t bytes=(size_t)NH*GG_STRIDE*sizeof(*gg.out);
+    uint32_t *full=malloc(bytes);
+    assert(full);
+    memcpy(full,gg.out,bytes);
+    /* A wider later read must include rows from the new FRAME, even if they
+       were not needed by its first, cropped draw. */
+    const uint32_t new_color=0x22bb33u;
+    a->pixels[(size_t)(NH-1)*NW]=new_color;
+    const unsigned int rows[]={NH/2+1,NH/3+1};
+    for(size_t i=0;i<sizeof(rows)/sizeof(*rows);i++){
+        size_t first_skipped=(size_t)rows[i]*GG_STRIDE;
+        gg.outs[1-gg.cur][first_skipped]=0x12345678u;
+        assert(gg_client_frame_rows(a,(i==0?GG_UPLOAD_FRAME:0u)|GG_OUT,rows[i]));
+        assert(!memcmp(full,gg.out,first_skipped*sizeof(*gg.out)));
+        assert(gg.out[first_skipped]==0x12345678u);
+    }
+    assert(gg_client_frame(a,GG_OUT));
+    full[(size_t)(NH-1)*GG_STRIDE]=new_color;
+    assert(!memcmp(full,gg.out,bytes));
+    free(full);
+    puts("PASS cropped GPU readback matches full glass pixels and restores all rows");
+}
+
 static void desktop_optical_ink_test(App *a){
     const char *saved_theme=ui_theme->code;
     assert(theme_select(a,"daylight"));
@@ -636,6 +664,7 @@ static void desktop_glass_test(App *a,const char *helper){
             desktop_inner_glass_test(a);
         }
     }
+    desktop_bounded_out_test(a);
     ui_effects=FX_OFF;a->screen=HOME;desktop_state.view=0;render(a);
     assert(!gg_mode&&!gg_count&&!glass_inlay);
     gg_client_stop(false);

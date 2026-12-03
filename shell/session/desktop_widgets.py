@@ -34,6 +34,8 @@ PATHS = {
     "previous": (((6, 5), (6, 19)), ((8, 12), (18, 5), (18, 19), (8, 12))),
     "next": (((18, 5), (18, 19)), ((16, 12), (6, 5), (6, 19), (16, 12))),
     "search": (((15.5, 15.5), (21, 21)),),
+    "refresh": (((20, 6), (20, 11), (15, 11)), ((20, 11), (18.7, 7.5), (15.5, 5), (11.5, 4.5),
+                 (8, 6), (5.5, 9), (5, 13), (6.6, 16.8), (9.5, 19), (13.5, 19.5), (17, 18), (19, 15))),
     "monitor": (((3, 4), (21, 4), (21, 16), (3, 16), (3, 4)),
                 ((12, 16), (12, 21)), ((7, 21), (17, 21))),
     "brightness": (((12, 1.5), (12, 4)), ((12, 20), (12, 22.5)), ((1.5, 12), (4, 12)), ((20, 12), (22.5, 12)),
@@ -141,6 +143,19 @@ def style(settings):
           border-color: alpha(white, .68); box-shadow: inset 0 1px alpha(white, .85), 0 2px 4px alpha(#273962, .19);
         }}
         .ml-dock-search.ml-button:hover {{ background-color: alpha(#e4dfff, .91); border-color: alpha({accent}, .51); }}
+        .ml-launcher entry.ml-launcher-control {{
+          background-color: alpha(#eeebfd, .58);
+          background-image: linear-gradient(150deg, alpha(white, .51), transparent 49%, alpha(#c3eff4, .18));
+          border-color: alpha(white, .77);
+          box-shadow: inset 0 1px alpha(white, .89), 0 2px 4px alpha(#303863, .20);
+        }}
+        .ml-launcher .ml-launcher-card.ml-chrome-tile {{
+          border-radius: 22px;
+          box-shadow: inset 0 1px 2px alpha(white, .98), inset 0 4px 5px alpha(white, .40),
+                      inset 2px 0 4px alpha(#8d79ce, .28), inset -2px 0 4px alpha(#a9e3dd, .44),
+                      inset 0 -2px 3px alpha(#fff4c1, .84), inset 0 -5px 7px alpha(#7867af, .19),
+                      0 3px 6px alpha(#303863, .22);
+        }}
         .ml-chrome-tile {{
           background-image: linear-gradient(166deg, alpha(white, .48), transparent 39%, alpha(white, .18)),
                             linear-gradient(132deg, alpha(#eeebfd, .38), transparent 49%, alpha(#e0f6f7, .20));
@@ -155,11 +170,23 @@ def style(settings):
           border-color: alpha({accent}, .89);
           box-shadow: inset 0 1px 4px alpha({accent}, .30), inset 0 -1px 2px alpha(white, .82);
         }}
-        .ml-quick switch {{ background-image: none; background-color: alpha({accent}, .22); border-radius: 14px; }}
-        .ml-quick switch:checked {{ background-color: {accent}; }}
-        .ml-quick scale trough {{ border-radius: 6px; min-height: 6px; background-color: alpha({accent}, .25); }}
-        .ml-quick scale trough highlight {{ border-radius: 6px; }}
-        .ml-quick scale slider {{ background: #f9f8ff; border: 1px solid alpha(white, .84); border-radius: 50%; }}
+        .ml-quick switch, .ml-detail switch, .ml-notices switch {{
+          background-image: none; background-color: alpha({accent}, .22); border-radius: 15px;
+        }}
+        .ml-quick switch:checked, .ml-detail switch:checked, .ml-notices switch:checked {{ background-color: {accent}; }}
+        .ml-quick scale trough, .ml-detail scale trough {{
+          border-radius: 6px; min-height: 6px; background-color: alpha({accent}, .25);
+        }}
+        .ml-quick scale trough highlight, .ml-detail scale trough highlight {{ border-radius: 6px; }}
+        .ml-quick scale slider, .ml-detail scale slider {{
+          background: #f9f8ff; border: 1px solid alpha(white, .84); border-radius: 50%;
+        }}
+        .ml-detail entry.ml-detail-control, .ml-detail .ml-detail-device button {{
+          background-color: alpha(#eeebfd, .58);
+          background-image: linear-gradient(150deg, alpha(white, .51), transparent 49%, alpha(#c3eff4, .18));
+          border-color: alpha(white, .77);
+          box-shadow: inset 0 1px alpha(white, .89), 0 2px 4px alpha(#303863, .20);
+        }}
         """
         daylight_chrome += "\n".join(
             f".ml-chrome-tile.ml-{name} {{ background-color: alpha({color}, .82); }}"
@@ -260,14 +287,47 @@ def style(settings):
         window.ml-window, .ml-window decoration {{ background: {background}; color: {text}; }}
         .ml-dock {{ border-radius: 26px; padding: 7px 8px; }}
         .ml-quick {{ border-radius: 26px; padding: 12px; }}
+        .ml-detail, .ml-notices {{ border-radius: 26px; padding: 12px; font-size: 15px; }}
+        .ml-detail-heading {{ min-height: 48px; }}
+        .ml-detail-heading .ml-heading, .ml-notices .ml-heading {{ font-size: 17px; }}
+        .ml-detail .ml-muted, .ml-notices .ml-muted {{ font-size: 13px; }}
+        .ml-detail-tile, .ml-notice-card {{
+          padding: 6px 9px; border-radius: 14px; border: 1px solid alpha({rim}, .78);
+          background-color: alpha({glass}, .56); background-image: {button_light}; box-shadow: {button_rim};
+        }}
+        .ml-detail-item {{ min-height: 42px; }}
+        .ml-detail-control, .ml-detail .ml-detail-device button {{
+          min-width: 20px; min-height: 38px; padding: 0 9px; border-radius: 12px;
+        }}
+        .ml-detail switch {{ margin: 0 2px; min-width: 44px; }}
+        .ml-detail-stream {{ background-color: alpha({shade}, .28); border-radius: 12px; padding: 2px 6px; }}
         .ml-chrome-glyph, .ml-chrome-tile .ml-vector-icon, .ml-dock-search .ml-vector-icon {{ color: {accent}; }}
         .ml-dock-item.ml-button {{ padding: 2px; }}
         .ml-dock-item label, .ml-dock-search label {{ font-size: 13px; }}
         .ml-quick .ml-heading {{ font-size: 17px; }}
         .ml-quick .ml-muted {{ font-size: 13px; }}
-        .ml-quick .ml-chrome-tile {{ min-height: 40px; padding: 0 9px; }}
-        .ml-quick .ml-radio-tile, .ml-quick .ml-media-tile {{ min-height: 56px; }}
-        .ml-quick button.ml-quick-header {{ min-width: 32px; min-height: 36px; padding: 1px 3px; }}
+        .ml-quick .ml-chrome-tile {{ min-height: 38px; padding: 0 9px; }}
+        .ml-quick .ml-radio-tile, .ml-quick .ml-media-tile {{ min-height: 54px; }}
+        .ml-quick button.ml-quick-header {{ min-width: 38px; min-height: 38px; padding: 0; }}
+        .ml-quick button.ml-details-link {{
+          color: {text}; background: transparent; padding: 0 6px; min-height: 38px;
+          border-color: transparent; box-shadow: none;
+        }}
+        .ml-quick button.ml-details-link:hover {{ background-color: alpha({accent}, .15); }}
+        .ml-launcher {{ border-radius: 26px; padding: 15px; font-size: 15px; }}
+        .ml-launcher .ml-heading {{ font-size: 17px; }}
+        .ml-launcher .ml-muted {{ font-size: 13px; }}
+        .ml-launcher label.ml-launcher-placeholder {{ color: {muted}; }}
+        .ml-launcher .ml-launcher-control {{
+          border-radius: 12px; min-width: 0; min-height: 0; padding: 0 8px;
+        }}
+        .ml-launcher entry.ml-launcher-control image {{ color: {accent}; }}
+        .ml-launcher .ml-launcher-card {{
+          border-radius: 22px; padding: 8px 12px; font-weight: 600;
+        }}
+        .ml-launcher .ml-launcher-card:focus, .ml-launcher .ml-launcher-card:hover {{
+          border-color: {accent}; outline-color: {accent};
+        }}
         {daylight_chrome}
         """.encode())
     return provider

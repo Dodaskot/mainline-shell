@@ -117,7 +117,7 @@ typedef unsigned int GgGLuint;typedef int GgGLint;typedef int GgGLsizei;typedef 
     GG_FN(void,glGetProgramInfoLog,(GgGLuint,GgGLsizei,GgGLsizei*,char*)) GG_FN(void,glUseProgram,(GgGLuint)) GG_FN(GgGLint,glGetUniformLocation,(GgGLuint,const char*)) \
     GG_FN(void,glUniform1i,(GgGLint,GgGLint)) GG_FN(void,glUniform1f,(GgGLint,GgGLfloat)) GG_FN(void,glUniform2f,(GgGLint,GgGLfloat,GgGLfloat)) GG_FN(void,glUniform3f,(GgGLint,GgGLfloat,GgGLfloat,GgGLfloat)) \
     GG_FN(void,glUniform4f,(GgGLint,GgGLfloat,GgGLfloat,GgGLfloat,GgGLfloat)) \
-    GG_FN(void,glViewport,(GgGLint,GgGLint,GgGLsizei,GgGLsizei)) GG_FN(void,glDrawArrays,(GgGLenum,GgGLint,GgGLsizei)) GG_FN(void,glFinish,(void)) GG_FN(void,glFlush,(void)) GG_FN(void,glActiveTexture,(GgGLenum)) \
+    GG_FN(void,glViewport,(GgGLint,GgGLint,GgGLsizei,GgGLsizei)) GG_FN(void,glScissor,(GgGLint,GgGLint,GgGLsizei,GgGLsizei)) GG_FN(void,glDrawArrays,(GgGLenum,GgGLint,GgGLsizei)) GG_FN(void,glFinish,(void)) GG_FN(void,glFlush,(void)) GG_FN(void,glActiveTexture,(GgGLenum)) \
     GG_FN(void,glReadPixels,(GgGLint,GgGLint,GgGLsizei,GgGLsizei,GgGLenum,GgGLenum,void*)) GG_FN(const unsigned char*,glGetString,(GgGLenum)) \
     GG_FN(void,glGenVertexArrays,(GgGLsizei,GgGLuint*)) GG_FN(void,glBindVertexArray,(GgGLuint)) \
     GG_FN(void,glDrawArraysInstanced,(GgGLenum,GgGLint,GgGLsizei,GgGLsizei)) GG_FN(void,glEnable,(GgGLenum)) GG_FN(void,glDisable,(GgGLenum)) GG_FN(void,glBlendFunc,(GgGLenum,GgGLenum)) \
@@ -155,6 +155,9 @@ typedef struct{
     GgGLuint out_tex[2],out_fbo[2];int out;                    /* the two OUTs as what is drawn into, and which this frame goes to */
     float view_shift[2],eye_delta[3];
     int stride;float flip;        /* a row of the shared frames, pixels; -1: drawn top down, straight into OUT */
+    int out_rows;
+    uint8_t *readback;
+    size_t readback_size;
     int w,h;bool timer_ready;unsigned int timer_zero_results;GgGLuint timer_query;GgGLint timer_disjoint;GgGLenum timer_error,timer_setup_prior_error;
     GgGLuint print_light;
     float print_azimuth,print_elevation;
@@ -1273,6 +1276,7 @@ static void gg_timer_observe_frame(Gg*g,uint64_t ns,uint64_t wall_us,bool comple
 static void gg_stop(Gg*g){
     if(g->display){if(g->context){if(g->timer_query&&gg_glDeleteQueriesEXT)gg_glDeleteQueriesEXT(1,&g->timer_query);gg_eglMakeCurrent(g->display,NULL,NULL,NULL);gg_eglDestroyContext(g->display,g->context);}gg_eglTerminate(g->display);}
     g->display=NULL;g->context=NULL;g->started=false;
+    free(g->readback);g->readback=NULL;g->readback_size=0;
 }
 /* A context with no window system (through the GPU's render node), the textures of a W x H page, the programs. */
 static bool gg_share(Gg*g,int memfd,uint64_t first,uint64_t slot);
@@ -1406,10 +1410,17 @@ static bool gg_start_shared(Gg*g,int w,int h,int stride,int memfd,uint64_t first
 static bool gg_start(Gg*g,int w,int h){return gg_start_shared(g,w,h,w,-1,0,0);}
 /* The page and what lies under its panes, as the CPU drew them (W x H pixels of B G R clear, rows top down): uploaded,
    or, shared, already made the GPU's to read by the client's completed CPU-access interval. */
+static void gg_upload_frame_rows(Gg *g,const uint32_t *frame,int first,int count){
+    gg_glActiveTexture(GG_GL_TEXTURE0);
+    gg_glPixelStorei(GG_GL_UNPACK_ROW_LENGTH,g->stride);
+    gg_glBindTexture(GG_GL_TEXTURE_2D,g->frame);
+    gg_glTexSubImage2D(GG_GL_TEXTURE_2D,0,0,first,g->w,count,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,
+                      frame+(size_t)first*(size_t)g->stride);
+}
 static void gg_upload(Gg*g,const uint32_t*frame,const uint32_t*under,const uint32_t*room){
     if(g->shared)return;  /* GG10: the client ended its CPU writes before sending the frame. */
+    if(frame)gg_upload_frame_rows(g,frame,0,g->h);
     gg_glActiveTexture(GG_GL_TEXTURE0);gg_glPixelStorei(GG_GL_UNPACK_ROW_LENGTH,g->stride);
-    if(frame){gg_glBindTexture(GG_GL_TEXTURE_2D,g->frame);gg_glTexSubImage2D(GG_GL_TEXTURE_2D,0,0,0,g->w,g->h,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,frame);}
     if(room){gg_glBindTexture(GG_GL_TEXTURE_2D,g->room);gg_glTexSubImage2D(GG_GL_TEXTURE_2D,0,0,0,g->w,g->h,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,room);}
     if(under){gg_glBindTexture(GG_GL_TEXTURE_2D,g->under);gg_glTexSubImage2D(GG_GL_TEXTURE_2D,0,0,0,g->w,g->h,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,under);}
 }
@@ -1629,10 +1640,12 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
         gg_glActiveTexture(GG_GL_TEXTURE0+7);gg_glBindTexture(GG_GL_TEXTURE_2D,g->transfer);gg_glActiveTexture(GG_GL_TEXTURE0);
     }
     if(g->prog_lower && g->buttons && !(gg_skip&4)){
+        if(g->out_rows)gg_glDisable(GG_GL_SCISSOR_TEST);
         gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,g->lower_fbo);gg_glViewport(0,0,16*64,12*40);
         gg_pane_offset(g->roots);gg_glUseProgram(g->prog_lower);
         gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,12,g->buttons);gg_pane_offset(0);
         gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,target);gg_glViewport(0,viewport_y,width,height_px);
+        if(g->out_rows)gg_glEnable(GG_GL_SCISSOR_TEST);
         gg_glActiveTexture(GG_GL_TEXTURE0+6);gg_glBindTexture(GG_GL_TEXTURE_2D,g->lower_light);gg_glActiveTexture(GG_GL_TEXTURE0);
     }
     }
@@ -1771,7 +1784,14 @@ static void gg_draw_target(Gg*g,const GgLook*look,float azimuth,float height,flo
     gg_glFramebufferRenderbuffer(GG_GL_FRAMEBUFFER,GG_GL_DEPTH_ATTACHMENT,GG_GL_RENDERBUFFER,0);
 }
 static void gg_draw(Gg*g,const GgLook*look,float azimuth,float height,float power){
+    if(g->out_rows){
+        /* This fallback renders into a normal GL texture. Its top rows are
+           at the high end of the framebuffer. Keep the viewport unchanged. */
+        gg_glScissor(0,g->h-g->out_rows,g->w,g->out_rows);
+        gg_glEnable(GG_GL_SCISSOR_TEST);
+    }
     gg_draw_target(g,look,azimuth,height,power,g->shared?g->out_fbo[g->out]:g->back_fbo,0);
+    if(g->out_rows)gg_glDisable(GG_GL_SCISSOR_TEST);
 }
 /* The interface's FRAME, UNDER and OUT as the GPU's own with no copy: each slot of the memfd made a dma-buf (udmabuf: the
    very pages the CPU draws into and reads) and imported into EGL, FRAME and UNDER as textures, OUT as what frames are
@@ -1807,12 +1827,21 @@ static bool gg_share(Gg*g,int memfd,uint64_t first,uint64_t slot){
 }
 /* The frame drawn, in OUT (rows of STRIDE pixels 0x..RRGGBB, top down) for the interface to show or keep: shared, it is
    there once the GPU has finished; else it is read back (14 ms on the phone: only where nothing can be shared). */
-static void gg_out(Gg*g,uint32_t*out){
-    if(g->shared){gg_glFinish();return;}  /* The client begins its CPU read only after the completed-frame reply. */
-    uint8_t*raw=malloc((size_t)g->w*(size_t)g->h*4u);if(!raw)return;
-    gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,g->back_fbo);gg_glReadPixels(0,0,g->w,g->h,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,raw);
-    for(int y=0;y<g->h;y++){const uint8_t*row=raw+(size_t)(g->h-1-y)*(size_t)g->w*4u;uint32_t*to=out+(size_t)y*(size_t)g->stride;
+static bool gg_out(Gg*g,uint32_t*out){
+    if(g->shared){gg_glFinish();return true;}  /* The client begins its CPU read only after the completed-frame reply. */
+    int rows=g->out_rows?g->out_rows:g->h;
+    size_t bytes=(size_t)g->w*(size_t)rows*4u;
+    uint8_t *raw=g->out_rows?g->readback:NULL;
+    if(!raw||bytes>g->readback_size){
+        raw=realloc(raw,bytes);
+        if(!raw)return false;
+        if(g->out_rows){g->readback=raw;g->readback_size=bytes;}
+    }
+    gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,g->back_fbo);
+    gg_glReadPixels(0,g->h-rows,g->w,rows,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,raw);
+    for(int y=0;y<rows;y++){const uint8_t*row=raw+(size_t)(rows-1-y)*(size_t)g->w*4u;uint32_t*to=out+(size_t)y*(size_t)g->stride;
         for(int x=0;x<g->w;x++)to[x]=(uint32_t)row[x*4]<<16|(uint32_t)row[x*4+1]<<8|(uint32_t)row[x*4+2];}
-    free(raw);
+    if(!g->out_rows)free(raw);
+    return true;
 }
 #endif

@@ -70,6 +70,9 @@ typedef struct{
        zero. The serial binds the filtered gravity sample to one submission. */
     uint32_t view_serial;
     float view_slope[2];
+    /* Top rows of OUT consumed by a reflowed client. Zero means all rows.
+       Older helpers draw the full OUT, which also satisfies the request. */
+    uint32_t out_rows;
 }GgShared;
 _Static_assert(sizeof(GgPane)==112,"a pane is seven vec4");
 #define GG_SHARED_HEAD 65536u      /* the header's room; the frames follow, each in a slot of whole 64 KiB pages */

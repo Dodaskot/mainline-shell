@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Measure live lower-surface blur with native renderer and fallback controls."""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import signal
+import statistics
+import subprocess
+import sys
+import time
+
+from PIL import Image
+
+from private_bus import start_private_test
+from test_motion_wayland import process
+from test_sway_session import wait_for
+
+
+OUTPUT = "HEADLESS-1"
+PATTERN_APP = "org.example.GlassFixture"
+COLORS = (((.04, .18, .64), (.92, .08, .1)), ((.08, .8, .14), (.85, .7, .07)))
+
+
+def fixture():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+
+    GLib.set_prgname(PATTERN_APP)
+    palette = 0
+    window = Gtk.Window(title="Backdrop fixture")
+    window.set_decorated(False)
+    window.set_default_size(1100, 900)
+    drawing = Gtk.DrawingArea()
+    window.add(drawing)
+
+    def draw(widget, context):
+        width, height = widget.get_allocated_width(), widget.get_allocated_height()
+        for index, left in enumerate(range(0, width, 8)):
+            context.set_source_rgb(*COLORS[palette][index % 2])
+            context.rectangle(left, 0, 8, height)
+            context.fill()
+
+    def switch():
+        nonlocal palette
+        palette = 1 - palette
+        drawing.queue_draw()
+        return GLib.SOURCE_CONTINUE
+
+    drawing.connect("draw", draw)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, switch)
+    window.connect("destroy", Gtk.main_quit)
+    window.show_all()
+    window.maximize()
+    Gtk.main()
+
+
+def contrast(frame, x, y, width):
+    pixels = [frame.getpixel((column, y))[0] for column in range(x, x + width)]
+    return statistics.mean(abs(right - left) for left, right in zip(pixels, pixels[1:]))
+
+
+def exercise(stage, output, transform, scale, method, drm_device, compare, lock):
+    output.mkdir(parents=True, exist_ok=True)
+    lib = stage / "lib/mainline-shell"
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    home = runtime / "home"
+    (home / "Documents").mkdir(parents=True)
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
+    config.mkdir(mode=0o700, parents=True)
+    settings = {"theme": "daylight", "language": 0, "animation": 5, "effects": 2, "glass_motion": False}
+    if method == "effects-off":
+        settings["effects"] = 0
+    elif method == "imported-theme":
+        settings["theme"] = "private-aero-test"
+    (config / "settings.json").write_text(json.dumps(settings))
+    env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
+               MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_GPU="0", WLR_HEADLESS_OUTPUTS="1",
+               WLR_RENDERER="pixman" if method == "pixman" else "gles2", GDK_BACKEND="wayland",
+               GTK_USE_PORTAL="0", LC_ALL="C.UTF-8", LANGUAGE="en",
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system", SHELL="/bin/bash",
+               MAINLINE_SCENE_GLASS="0" if method == "no-blur" else "1")
+    env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
+    if drm_device:
+        env["WLR_RENDER_DRM_DEVICE"] = str(drm_device)
+    baseline = json.loads(compare.read_text()) if compare else None
+    with ExitStack() as stack:
+        compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
+                                                  env, output / "compositor.log"))
+        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*")
+                                                        if path.is_socket()), None), "private Wayland", compositor)
+
+        def run(*command):
+            return subprocess.check_output(command, env=env, timeout=8)
+
+        def control(*args):
+            return run(lib / "mainline-desktop-control", *args)
+
+        def geometry(app_id):
+            return next((entry["rect"] for entry in json.loads(control("state"))["windows"]
+                         if entry["app"] == app_id and entry["rect"]["width"] > 0), None)
+
+        def capture(name):
+            path = output / f"{name}.png"
+            run("grim", "-s", "1", "-l", "1", "-o", OUTPUT, path)
+            with Image.open(path) as frame:
+                return frame.convert("RGB")
+
+        run("wlr-randr", "--output", OUTPUT, "--custom-mode", "1600x1200@60Hz", "--transform", transform,
+            "--scale", scale, "--pos", "0,0")
+        pattern = stack.enter_context(process([sys.executable, __file__, "--fixture"], env, output / "fixture.log"))
+        wait_for(lambda: geometry(PATTERN_APP), "GTK lower client", pattern)
+        time.sleep(.45)
+        pattern_frame = capture("fixture")
+        results = {}
+        for page in ("files", "settings", "terminal"):
+            args = [stage / "bin/mainline-shell", "--desktop-page", page]
+            if page == "terminal":
+                args = [sys.executable, "-B", lib / "desktop_terminal.py"]
+            with process(args, dict(env, MAINLINE_SHELL_SIZE="640x480"), output / f"{page}.log") as client:
+                app_id = f"org.dodaskot.MainlineShell.{page.title()}"
+                rect = wait_for(lambda: geometry(app_id), app_id, client)
+                time.sleep(.45)
+                first = capture(f"{page}-a")
+                x, y, width, height = (rect[k] for k in ("x", "y", "width", "height"))
+                x += 50
+                y += height - 31
+                measure = min(width - 100, 160)
+                raw_contrast = contrast(pattern_frame, x, y, measure)
+                assert raw_contrast > 10, (page, "fixture pattern", raw_contrast)
+                results[page] = {"geometry": rect, "probe": [x, y, measure],
+                                 "raw_contrast": raw_contrast, "fx_contrast": contrast(first, x, y, measure)}
+                outside = (x, y - height - 24)
+                if outside[1] > 4:
+                    assert first.getpixel(outside) == pattern_frame.getpixel(outside), (page, outside)
+                pattern.send_signal(signal.SIGUSR1)
+                time.sleep(.45)
+                second = capture(f"{page}-b")
+                results[page]["background_color_delta"] = max(abs(a - b) for a, b in zip(
+                    first.getpixel((x + 25, y)), second.getpixel((x + 25, y))))
+                if method in {"gles2", "pixman", "no-blur"}:
+                    assert results[page]["background_color_delta"] >= 12, (page, results[page])
+                if baseline and method == "gles2":
+                    plain = baseline["results"][page]["fx_contrast"]
+                    assert results[page]["fx_contrast"] < plain * 0.7, (page, results[page], plain)
+                pattern.send_signal(signal.SIGUSR1)
+                time.sleep(.45)
+        locked = {}
+        if lock:
+            args = [sys.executable, "-B", lib / "desktop_terminal.py"]
+            with process(args, env, output / "lock-terminal.log") as terminal:
+                wait_for(lambda: geometry("org.dodaskot.MainlineShell.Terminal"), "terminal before lock", terminal)
+                time.sleep(.65)
+                before_lock = capture("before-lock")
+                assert any(high > 0 for low, high in before_lock.getextrema())
+                with process(["gtklock"], env, output / "locker.log") as locker:
+                    time.sleep(.7)
+                    if locker.poll() is not None:
+                        raise AssertionError(("locker exited", locker.returncode))
+                    capture("locked")
+                    locker.kill()
+                    locker.wait(3)
+                def black():
+                    frame = capture("locker-killed")
+                    return frame if frame.getextrema() == ((0, 0), (0, 0), (0, 0)) else None
+                wait_for(black, "all output pixels black after a real ext-session-lock client crashes", compositor)
+                pattern.send_signal(signal.SIGUSR1)
+                time.sleep(.3)
+                final = capture("while-locked-lower-client-repaint")
+                assert final.getextrema() == ((0, 0), (0, 0), (0, 0))
+                locked = {"crash_output_extrema": final.getextrema()}
+        result = {"size": pattern_frame.size, "transform": transform, "scale": float(scale),
+                  "method": method, "results": results, "lock": locked}
+        compositor_log = (output / "compositor.log").read_text()
+        result["gles2_filter_drawn"] = "Live scene glass via GLES2" in compositor_log
+        assert result["gles2_filter_drawn"] == (method == "gles2"), compositor_log
+        (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--fixture"]:
+        fixture()
+    else:
+        start_private_test()
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("stage", type=Path)
+        parser.add_argument("output", type=Path)
+        parser.add_argument("transform", choices=("normal", "90", "270"))
+        parser.add_argument("scale")
+        parser.add_argument("method", choices=("gles2", "no-blur", "pixman", "effects-off", "imported-theme"))
+        parser.add_argument("--drm-device", type=Path)
+        parser.add_argument("--compare", type=Path, help="Result from an equal-scale plain-alpha run")
+        parser.add_argument("--lock", action="store_true", help="Test failed locker coverage with installed gtklock")
+        args = parser.parse_args()
+        exercise(args.stage.resolve(), args.output.resolve(), args.transform, args.scale, args.method,
+                 args.drm_device, args.compare, args.lock)

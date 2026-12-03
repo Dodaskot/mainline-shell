@@ -56,12 +56,21 @@ def probe(endpoint):
                                for key, (text, switch, _, _) in bar.quick_radios.items()},
                     "sliders": {key: int(slider.get_value()) for key, (_, slider, _, _) in bar.quick_sliders.items()},
                     "viewport": scroll.get_page_size(), "content": scroll.get_upper()}
+        if command == "quick-detail-point":
+            text = bar.quick_radios[value][0]
+            detail = text.get_ancestor(Gtk.Button)
+            x, y = detail.translate_coordinates(bar.popup, 0, 0)
+            rect = bar.output["rect"]
+            return (rect["x"] + rect["width"] - bar.popup.get_allocated_width() - 8 + x
+                    + detail.get_allocated_width() // 2,
+                    rect["y"] + Layer.get_margin(bar.popup, Layer.Edge.TOP) + y + detail.get_allocated_height() // 2)
         details = bar.details
         if command == "item":
             details.items[value].clicked()
         elif command == "password":
             entry = next(widget for widget in details.prompt.get_children() if isinstance(widget, Gtk.Entry))
             assert not entry.get_visibility()
+            assert details.prompt.get_parent() == details.network_cards[details.prompt_target]
             entry.set_text(value)
             entry.emit("activate")
         elif command == "confirm":
@@ -74,6 +83,8 @@ def probe(endpoint):
         elif command == "app-volume":
             key, amount = value
             details.items[tuple(key)].set_value(amount)
+        elif command == "app-mute":
+            details.items["mute", *value].clicked()
         elif command == "long-list":
             current, page = details.previous
             network = page["rows"][0]
@@ -205,6 +216,8 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
         assert network["ssid"] == "Private" and not network["connected"]
         record("wifi", left, wifi)
         ask("item", left, network["target"])
+        wait_for(lambda: ask("state")[left]["size"][1] > wifi["size"][1], "inline Wi-Fi prompt expands its card", compositor)
+        record("wifi-password", left, ask("state")[left])
         ask("password", left, "test-key-only")
         wait_for(lambda: panel(left, "wifi")["details"][1]["rows"][0]["connected"], "secured Wi-Fi join on private bus", compositor)
         ask("long-list", left)
@@ -258,6 +271,15 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
         sound = wait_for(lambda: (state := fitted(left, "audio")) and state["details"][1]["rows"][0]["percent"] == 37 and state,
                          "the visible slider reflects real playback volume", compositor)
         record("audio", left, sound)
+        ask("app-mute", left, [app["id"], app["serial"]])
+        wait_for(lambda: any(v["id"] == app["id"] and v["muted"] for v in audio.snapshot()["rows"]),
+                 "per-application mute changed the real stream", pipe)
+        wait_for(lambda: panel(left, "audio")["details"][1]["rows"][0]["muted"], "muted state appears in Audio", compositor)
+        assert Controls().sound() == master
+        assert next(row for row in audio.snapshot()["rows"] if row["name"] == second["name"]) == second
+        ask("app-mute", left, [app["id"], app["serial"]])
+        wait_for(lambda: any(v["id"] == app["id"] and not v["muted"] and v["percent"] == 37
+                             for v in audio.snapshot()["rows"]), "unmute preserves playback volume", pipe)
         pointer.send(f"move 30 300 {width} {height}")
         pointer.send("press")
         pointer.send("release")
@@ -274,12 +296,18 @@ def run(artifacts, compositor_dir=COMP, theme="graphite"):
         assert quick["sliders"]["volume"] == Controls().sound()["percent"]
         assert quick["viewport"] >= quick["content"] >= 220, quick
         record("quick", left, ask("state")[left])
+        x, y = ask("quick-detail-point", left, "wifi")
+        pointer.send(f"move {x} {y} {width} {height}")
+        pointer.send("press")
+        pointer.send("release")
+        from_quick = wait_for(lambda: fitted(left, "wifi"), "Wi-Fi tile opens details without toggling the radio", compositor)
+        assert from_quick["details"][0]["enabled"] and from_quick["details"][1]["rows"][0]["connected"]
 
     receipt = {"source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                "tracked_diff": subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip(),
                "theme": theme, "outputs": 2, "wayland_pointer_status_clicks": ["wifi", "bluetooth", "volume", "quick"],
                "private_dbus": ["Wi-Fi WPA join", "Bluetooth discovery/pair/connect and cleanup"],
-               "private_pipewire": ["two audio sinks", "select default", "app volume 37%",
+               "private_pipewire": ["two audio sinks", "select default", "app volume 37%", "app mute and unmute",
                                     "master and the second app unchanged", "reject a stale audio stream"],
                "screenshots": snapshots}
     (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")

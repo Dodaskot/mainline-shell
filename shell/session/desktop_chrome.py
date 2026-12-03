@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import time
+from zlib import crc32
 
 # Installed sessions share a directory with the service modules. Source tests
 # run the entry point directly from shell/session.
@@ -47,11 +48,17 @@ BUILTINS = {
     "settings": ("Settings", "Налаштування", "sliders", "org.dodaskot.MainlineShell.Settings"),
 }
 NATIVE_APP_IDS = {details[3].casefold(): key for key, details in BUILTINS.items()}
+NATIVE_APP_IDS["org.dodaskot.mainlineshell"] = "home"
 DOCK_ITEM_WIDTHS = {"compact": 48, "regular": 64, "large": 72}
 DOCK_ITEM_HEIGHT = 56
 DOCK_QUICK_ACTIONS = {"home": ("Home", "Дім", "home-grid"), "apps": ("Apps", "Програми", "stack")}
 DOCK_TINTS = {"home": "sky", "apps": "lavender", "files": "mint", "browser": "aqua",
               "terminal": "lavender", "player": "rose", "settings": "lavender"}
+APPLICATION_TINTS = {"files": "sky", "browser": "apricot", "terminal": "mint",
+                     "player": "rose", "settings": "lavender", "panel-editor": "aqua"}
+APPLICATION_TINT_ORDER = ("sky", "apricot", "mint", "lavender", "aqua", "rose")
+APPLICATION_CARD_WIDTH, APPLICATION_CARD_HEIGHT = 192, 128
+APPLICATION_GRID_GAP = 12
 MOD_NAMES = {
     "clock": ("Clock", "Годинник"), "workspaces": ("Workspaces", "Робочі столи"),
     "wifi": ("Wi-Fi", "Wi-Fi"), "bluetooth": ("Bluetooth", "Bluetooth"),
@@ -126,7 +133,8 @@ class Desktop:
         self.control_refresh_pending = False
         self.device = {}
         self.live = True
-        self.apps = applications()
+        self.apps = {}
+        self.reload_apps()
         self.apps_monitor = Gio.AppInfoMonitor.get()
         self.apps_monitor.connect("changed", self.reload_apps)
         self.display.connect("monitor-added", self.monitor_added)
@@ -153,7 +161,14 @@ class Desktop:
         return ukrainian if chosen == 1 else english
 
     def reload_apps(self, *_):
-        self.apps = applications()
+        self.apps_error = False
+        try:
+            self.apps = applications()
+        except UI_ERRORS as error:
+            self.apps_error = True
+            print(f"mainline-shell: application catalog: {error}", file=sys.stderr)
+        if self.active_popup and self.active_popup.refresh_launcher:
+            self.active_popup.refresh_launcher(force=True)
 
     def refresh_wallpaper(self):
         path = self.settings_path.with_name("wallpaper.png")
@@ -461,14 +476,16 @@ class Desktop:
                 self.direct.focus(bar.name)
             else:
                 self.action(f"focus output {bar.name}")
-            bar.dismiss()
         if key in BUILTINS or key == "home":
-            arguments = ["mainline-shell"] if key == "home" else ["mainline-shell", "--desktop-page", key]
+            arguments = ["mainline-shell", "--desktop-page", key]
             if key == "terminal":
                 arguments = [sys.executable, "-B", str(Path(__file__).with_name("desktop_terminal.py"))]
             subprocess.Popen(arguments, stdin=subprocess.DEVNULL, start_new_session=True)
         elif key in self.apps:
-            self.apps[key].launch([], None)
+            if not self.apps[key].launch([], None):
+                raise OSError("Could not launch the desktop application")
+        if bar:
+            bar.dismiss()
 
     def app_key(self, window):
         identifier = (window.app or "").casefold()
@@ -551,6 +568,8 @@ class Output:
         self.popup_menu_target = None
         self.details = None
         self.popup_kind = ""
+        self.launcher_grid = None
+        self.refresh_launcher = None
         self.popup_preview = False
         self.popup_closing = False
         self.popup_motion = 0
@@ -667,7 +686,7 @@ class Output:
     def refresh(self, output, fullscreen):
         resized = output["rect"] != self.output["rect"]
         self.output = output
-        if resized and (self.details or self.popup_menu_target):
+        if resized and (self.details or self.popup_menu_target or self.launcher_grid):
             self.position_popup()
         if self.desktop.direct:
             current = next((ws["num"] for ws in self.desktop.workspaces
@@ -1054,6 +1073,9 @@ class Output:
             self.details.resize()
         elif self.popup_kind == "quick" and self.quick_scroller:
             self.size_quick()
+        elif self.launcher_grid:
+            self.size_launcher()
+            self.popup.resize(1, 1)
 
     def dock_inset(self):
         reserved = self.bottom_size[1]
@@ -1232,6 +1254,8 @@ class Output:
                     self.desktop.change_control(["radio-page", "home"], lambda _: None)
             self.popup = None
             self.quick_scroller = None
+            self.launcher_grid = None
+            self.refresh_launcher = None
             self.popup_menu_target = None
             self.popup_kind = ""
             self.popup_preview = False
@@ -1274,8 +1298,8 @@ class Output:
     def context(self, widget, options):
         widget.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
 
-        def open_menu(_item, event):
-            if event.button != 3:
+        def open_menu(_item, event=None):
+            if event is not None and event.button != 3:
                 return False
             menu = Gtk.Menu()
             for title, action in options():
@@ -1283,10 +1307,14 @@ class Output:
                 item.connect("activate", lambda _, use=action: use())
                 menu.append(item)
             menu.show_all()
-            menu.popup_at_pointer(event)
+            if event is None:
+                menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+            else:
+                menu.popup_at_pointer(event)
             return True
 
         widget.connect("button-press-event", open_menu)
+        widget.connect("popup-menu", open_menu)
 
     def pin_entry(self, key, enable):
         pins = self.desktop.profiles.pins()
@@ -1677,20 +1705,71 @@ class Output:
             target = self.overview_actions.get(previous) or self.overview_actions.get((previous[0], "focus"))
             (target or self.overview_all).grab_focus()
 
+    def size_launcher(self):
+        bounds = self.output["rect"]
+        width = max(1, min(850, bounds["width"] - 24))
+        reserved = 0 if self.fullscreen else self.profile["height"] + self.bottom_size[1]
+        columns = max(1, (width - 46 + APPLICATION_GRID_GAP) // (APPLICATION_CARD_WIDTH + APPLICATION_GRID_GAP))
+        count = len(self.launcher_grid.get_children())
+        rows = (count + columns - 1) // columns
+        preferred_height = 130 + min(2, rows) * (APPLICATION_CARD_HEIGHT + APPLICATION_GRID_GAP)
+        height = max(1, min(preferred_height, bounds["height"] - reserved - 24))
+        used_columns = max(1, min(columns, count))
+        self.launcher_grid.set_max_children_per_line(used_columns)
+        self.launcher_grid.set_size_request(
+            used_columns * (APPLICATION_CARD_WIDTH + APPLICATION_GRID_GAP) - APPLICATION_GRID_GAP, -1)
+        self.popup_body.set_size_request(width, height)
+
     def launcher(self):
-        self.popup_body.set_size_request(min(590, self.output["rect"]["width"] - 24), 414)
-        self.heading(self.tr("Applications", "Програми"))
-        search = mark(Gtk.SearchEntry(), "ml-entry")
-        search.set_placeholder_text(self.tr("Search apps and actions", "Пошук програм і дій"))
+        mark(self.popup_body, "ml-launcher")
+        title = self.tr("Applications", "Програми")
+        self.popup.get_accessible().set_name(title)
+        heading = Gtk.Box(spacing=10)
+        heading.pack_start(mark(icon("stack", 22), "ml-chrome-glyph"), False, False, 0)
+        heading.pack_start(mark(label(title, xalign=0), "ml-heading"), True, True, 0)
+        close = mark(self.close_button(), "ml-launcher-control")
+        close.set_size_request(40, 40)
+        heading.pack_end(close, False, False, 0)
+        self.popup_body.pack_start(heading, False, False, 0)
+        toolbar = Gtk.Box(spacing=8)
+        search = mark(Gtk.SearchEntry(), "ml-entry", "ml-launcher-control")
+        search.set_size_request(-1, 40)
+        search.get_accessible().set_name(self.tr("Search apps and actions", "Пошук програм і дій"))
         self.popup_focus = search
-        self.popup_body.add(search)
+        search_overlay = Gtk.Overlay()
+        search_overlay.add(search)
+        placeholder = mark(label(self.tr("Search applications", "Пошук програм"), xalign=0, margin_start=34),
+                           "ml-launcher-placeholder")
+        placeholder.set_no_show_all(True)
+        search_overlay.add_overlay(placeholder)
+        search_overlay.set_overlay_pass_through(placeholder, True)
+        search.connect("changed", lambda entry: placeholder.set_visible(not entry.get_text()))
+        placeholder.show()
+        toolbar.pack_start(search_overlay, True, True, 0)
+        reload_button = mark(button(self.tr("Refresh applications", "Оновити програми"),
+                                    self.desktop.reload_apps, "refresh"), "ml-launcher-control", "ml-chrome-tile",
+                             "ml-lavender")
+        reload_button.set_size_request(40, 40)
+        toolbar.pack_end(reload_button, False, False, 0)
+        self.popup_body.pack_start(toolbar, False, False, 0)
         scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True)
+        scrolled.set_kinetic_scrolling(True)
+        results = mark(Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, activate_on_single_click=True,
+                                   column_spacing=APPLICATION_GRID_GAP, row_spacing=APPLICATION_GRID_GAP,
+                                   min_children_per_line=1, halign=Gtk.Align.CENTER, valign=Gtk.Align.START),
+                       "ml-launcher-grid")
+        results.get_accessible().set_name(self.tr("Application results", "Результати пошуку програм"))
+        results.set_focus_vadjustment(scrolled.get_vadjustment())
+        self.launcher_grid = results
+        self.size_launcher()
         scrolled.add(results)
         self.popup_body.pack_start(scrolled, True, True, 0)
+        feedback = mark(label(wrap=True, xalign=0), "ml-muted")
+        feedback.set_no_show_all(True)
+        self.popup_body.pack_start(feedback, False, False, 0)
         shell_actions = ("panel-editor", "bindings", "window-actions")
-        shown_query = None
+        shown = None
 
         def focused_window(windows):
             return next((window for window in windows if window.focused and window.output == self.name
@@ -1708,22 +1787,31 @@ class Output:
                         return
                     window = focused_window(windows)
                     if not window or window.id != item.window_id:
-                        search_apps(search, windows)
+                        search_apps(windows=windows)
                         return
                     x, y, _, _ = window.rect
                     self.open("window-menu", menu=(window, x + 8, y + 4))
                 else:
-                    self.desktop.launch(self, item.app_key)
+                    try:
+                        self.desktop.launch(self, item.app_key)
+                    except UI_ERRORS as error:
+                        print(f"mainline-shell: launch application: {error}", file=sys.stderr)
+                        feedback.set_text(self.tr("Could not open this application.", "Не вдалося відкрити цю програму."))
+                        feedback.show()
 
-        def search_apps(_widget, windows=None):
-            nonlocal shown_query
+        def search_apps(*, windows=None, force=False):
+            nonlocal shown
             query = search.get_text()
-            if query == shown_query and windows is None:
-                return
-            shown_query = query
-            replace_contents(results)
             terms = search_text(query).split()
             window = focused_window(self.desktop.windows if windows is None else windows) if self.desktop.direct else None
+            signature = query, (window.id, window.title) if window else None
+            if not force and signature == shown:
+                return
+            previous = results.get_selected_children()
+            was_focused = bool(previous and previous[0].is_focus())
+            previous_key = previous[0].app_key if previous and shown and query == shown[0] else None
+            shown = signature
+            replace_contents(results)
             extras = [*BUILTINS, *shell_actions]
             matches = []
             for key in extras + list(self.desktop.apps):
@@ -1742,45 +1830,73 @@ class Output:
                 else:
                     name, symbol, app = self.desktop.app_details(key)
                     aliases = " ".join(BUILTINS[key][:2]) if key in BUILTINS else (app.get_description() or "")
+                    if app and hasattr(app, "get_keywords"):
+                        aliases += " " + " ".join(app.get_keywords() or [])
                 haystack = search_text(" ".join((key, name, aliases)))
                 if all(word in haystack for word in terms):
-                    matches.append((key in self.desktop.apps, search_text(name), key, name, symbol, app))
-            for _, _, key, name, symbol, app in sorted(matches):
-                item = Gtk.ListBoxRow()
+                    priority = ((0, extras.index(key)) if key in BUILTINS else
+                                (2 if not terms and key in shell_actions else 1, search_text(name)))
+                    matches.append((priority, key, name, symbol, app))
+            selected = None
+            for _, key, name, symbol, app in sorted(matches):
+                tint_index = crc32(key.encode("utf-8")) % len(APPLICATION_TINT_ORDER)
+                tint = APPLICATION_TINTS.get(key, APPLICATION_TINT_ORDER[tint_index])
+                item = mark(Gtk.FlowBoxChild(can_focus=True), "ml-button", "ml-chrome-tile", "ml-launcher-card", f"ml-{tint}")
+                item.set_size_request(APPLICATION_CARD_WIDTH, APPLICATION_CARD_HEIGHT)
                 item.app_key = key
+                item.get_accessible().set_name(name)
+                item.set_tooltip_text(name)
                 if key == "window-actions":
                     item.window_id = window.id
-                    item.get_accessible().set_name(name)
-                    item.set_tooltip_text(name)
-                row = Gtk.Box(spacing=12, margin_start=6, margin_end=6, margin_top=5, margin_bottom=5)
-                row.pack_start(app_icon(app, symbol), False, False, 0)
-                row.pack_start(label(name, xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
-                item.add(row)
+                contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=10)
+                contents.pack_start(app_icon(app, symbol, 24), False, False, 0)
+                contents.pack_start(label(name, justify=Gtk.Justification.CENTER, wrap=True,
+                                          wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2,
+                                          ellipsize=Pango.EllipsizeMode.END, max_width_chars=14), False, False, 0)
+                item.add(contents)
                 results.add(item)
+                if key == previous_key:
+                    selected = item
                 if key not in shell_actions:
                     self.context(item, lambda target=key: [(self.tr("Pin to dock", "Закріпити в доці"),
                                                            lambda: self.pin_entry(target, True))])
             results.show_all()
-            results.select_row(results.get_row_at_index(0))
+            selected = selected or results.get_child_at_index(0)
+            if selected:
+                results.select_child(selected)
+            if was_focused:
+                (selected or search).grab_focus()
+            if self.desktop.apps_error:
+                feedback.set_text(self.tr("Could not load installed applications. Use Refresh to try again.",
+                                          "Не вдалося завантажити встановлені програми. Спробуйте оновити список."))
+            else:
+                feedback.set_text(self.tr("No matching applications or actions", "Немає відповідних програм або дій"))
+            feedback.set_visible(self.desktop.apps_error or not matches)
+            self.size_launcher()
+            self.popup.resize(1, 1)
+
+        def selected_result():
+            return next(iter(results.get_selected_children()), None)
 
         def search_activation(_entry):
             # Gtk.SearchEntry debounces search-changed, so Enter can arrive first.
-            search_apps(search)
-            launch(results.get_selected_row())
+            search_apps()
+            launch(selected_result())
 
         def move_focus(_entry, event):
             if event.keyval == Gdk.KEY_Down:
-                search_apps(search)
-                if selected := results.get_selected_row():
+                search_apps()
+                if selected := selected_result():
                     selected.grab_focus()
                     return True
             return False
 
-        search.connect("search-changed", search_apps)
+        self.refresh_launcher = search_apps
+        search.connect("search-changed", lambda _: search_apps())
         search.connect("activate", search_activation)
         search.connect("key-press-event", move_focus)
-        results.connect("row-activated", lambda _, row: launch(row))
-        search_apps(search)
+        results.connect("child-activated", lambda _, child: launch(child))
+        search_apps()
 
     def send_notice(self, command=None):
         address = os.environ.get("MAINLINE_SHELL_NOTIFICATIONS_SOCKET")
@@ -1801,17 +1917,52 @@ class Output:
             return {}
 
     def notifications(self):
+        mark(self.popup_body, "ml-notices")
         self.popup_body.set_size_request(min(430, self.output["rect"]["width"] - 20), -1)
-        self.popup_focus = button(self.tr("Controls", "Керування"), lambda: self.open("quick"), "sliders")
-        self.heading(self.tr("Notifications", "Сповіщення"), self.popup_focus)
+        self.popup_focus = mark(button(self.tr("Controls", "Керування"), lambda: self.open("quick"), "sliders"),
+                                "ml-detail-control")
+        heading = self.heading(self.tr("Notifications", "Сповіщення"), self.popup_focus)
+        mark(heading, "ml-detail-heading")
+        glyph = mark(icon("notifications", 22), "ml-chrome-glyph")
+        heading.pack_start(glyph, False, False, 0)
+        heading.reorder_child(glyph, 0)
+        mark(heading.get_children()[-1], "ml-detail-control")
+        for control in (self.popup_focus, heading.get_children()[-1]):
+            control.set_valign(Gtk.Align.CENTER)
+        controls = Gtk.Box(spacing=8)
+        quiet = mark(Gtk.Box(spacing=6), "ml-notice-card", "ml-chrome-tile", "ml-sky")
+        quiet.add(mark(icon("moon", 22), "ml-chrome-glyph"))
+        dnd_name = self.tr("Do not disturb", "Не турбувати")
+        quiet.pack_start(label(dnd_name, xalign=0, wrap=True, lines=2,
+                               ellipsize=Pango.EllipsizeMode.END), True, True, 0)
+        self.notice_dnd = Gtk.Switch(sensitive=False, valign=Gtk.Align.CENTER)
+        self.notice_dnd.get_accessible().set_name(dnd_name)
+
+        def do_not_disturb(_widget, enabled):
+            self.notice_request(f"dnd {int(enabled)}")
+            return True
+
+        self.notice_dnd_signal = self.notice_dnd.connect("state-set", do_not_disturb)
+        quiet.pack_end(self.notice_dnd, False, False, 0)
+        controls.pack_start(quiet, True, True, 0)
+        self.notice_clear = mark(button(self.tr("Clear history", "Очистити історію"),
+                                        lambda: self.notice_request("clear")),
+                                 "ml-detail-control", "ml-chrome-tile", "ml-apricot")
+        self.notice_clear.set_sensitive(False)
+        controls.pack_end(self.notice_clear, False, False, 0)
+        self.popup_body.add(controls)
         scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_max_content_height(420)
         scrolled.set_propagate_natural_height(True)
         self.notice_scroller = scrolled
-        self.notification_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self.notification_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_start=2,
+                                         margin_end=2, margin_bottom=4)
         scrolled.add(self.notification_list)
         self.popup_body.add(scrolled)
+        self.notice_navigation = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        self.notice_navigation.set_no_show_all(True)
+        self.popup_body.add(self.notice_navigation)
         self.notice_view = ()
         address = os.environ.get("MAINLINE_SHELL_NOTIFICATIONS_SOCKET")
         if not address:
@@ -1862,54 +2013,89 @@ class Output:
             self.show_notices(None)
 
     def show_notices(self, state):
+        self.notice_dnd.set_sensitive(state is not None)
+        self.notice_clear.set_sensitive(bool(state and state["total"]))
+        if state:
+            with self.notice_dnd.handler_block(self.notice_dnd_signal):
+                self.notice_dnd.set_active(state["dnd"])
         rows = state["rows"] if state else []
         page = state["page"] if state else 0
         older = state.get("older", False) if state else False
         view = (rows, page, older) if state else None
         if view == self.notice_view:
             return
+        scroll = self.notice_scroller.get_vadjustment()
+        old_scroll = scroll.get_value() if self.notice_view and page == self.notice_view[1] else 0
         self.notice_view = view
         focus = getattr(self.popup.get_focus(), "notice_target", None)
         targets = {}
 
-        def action(container, key, title, command):
-            widget = button(title, lambda: self.notice_request(command))
+        def action(container, key, title, command, symbol=None):
+            widget = mark(button(title, lambda: self.notice_request(command), symbol), "ml-detail-control")
             widget.notice_target = key
             targets[key] = widget
             container.add(widget)
+            return widget
 
         replace_contents(self.notification_list)
+        replace_contents(self.notice_navigation)
         if state is None:
             self.notification_list.add(label(self.tr("Notifications are unavailable", "Сповіщення недоступні"), xalign=0))
         elif not rows:
             self.notification_list.add(label(self.tr("No notifications", "Немає сповіщень"), xalign=0))
-        for notice in rows:
-            self.notification_list.add(mark(label(notice["summary"], xalign=0, wrap=True), "ml-heading"))
+        for index, notice in enumerate(rows):
+            card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "ml-notice-card", "ml-chrome-tile",
+                        "ml-lavender" if index % 2 == 0 else "ml-mint")
+            line = Gtk.Box(spacing=6)
+            line.pack_start(mark(icon("notifications", 22), "ml-chrome-glyph"), False, False, 0)
+            line.pack_start(label(notice["app"], xalign=0, ellipsize=Pango.EllipsizeMode.END), True, True, 0)
+            line.pack_start(mark(label(notice["time"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=16), "ml-muted"),
+                            False, False, 0)
+            action(line, (notice["id"], "remove"), self.tr("Dismiss notification", "Прибрати сповіщення"),
+                   f'remove {notice["id"]}', "close")
+            card.add(line)
+            card.add(mark(label(notice["summary"], xalign=0, wrap=True), "ml-heading"))
             if notice.get("body"):
-                self.notification_list.add(label(notice["body"], xalign=0, wrap=True, max_width_chars=42))
-            actions = Gtk.Box(spacing=4)
+                card.add(mark(label(notice["body"], xalign=0, wrap=True, max_width_chars=42), "ml-muted"))
+            actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, row_spacing=6, column_spacing=6,
+                                  halign=Gtk.Align.END)
             for index, (_, title) in enumerate(notice.get("actions", [])):
                 key = notice["id"], notice["revision"], index
-                action(actions, key, title, f"action {key[0]} {index} {key[1]}")
-            self.notification_list.add(actions)
-        if page or older:
-            nav = Gtk.Box(spacing=6)
-            if page:
-                action(nav, "newer", self.tr("Newer", "Новіші"), f"page {page - 1}")
-            if older:
-                action(nav, "older", self.tr("Older", "Старіші"), f"page {page + 1}")
-            self.notification_list.add(nav)
+                control = action(actions, key, title, f"action {key[0]} {index} {key[1]}")
+                control.set_size_request(128, -1)
+                control.set_halign(Gtk.Align.END)
+                control.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+                control.get_child().set_max_width_chars(19)
+                mark(control, "ml-chrome-tile", "ml-aqua")
+            if actions.get_children():
+                card.add(actions)
+            self.notification_list.add(card)
+        if page:
+            action(self.notice_navigation, "newer", self.tr("Newer", "Новіші"), f"page {page - 1}")
+        if older:
+            action(self.notice_navigation, "older", self.tr("Older", "Старіші"), f"page {page + 1}")
+        self.notice_navigation.set_visible(bool(page or older))
+        for control in self.notice_navigation.get_children():
+            control.show_all()
         self.notification_list.show_all()
         rect = self.output["rect"]
         width = min(430, rect["width"] - 20)
         _, height = self.notification_list.get_preferred_height_for_width(max(1, width - 24))
-        limit = min(420, max(1, rect["height"] - self.profile["height"] - self.bottom_size[1] - 64))
+        chrome = 136 if page or older else 88
+        limit = min(420, max(1, rect["height"] - self.profile["height"] - self.bottom_size[1] - chrome))
         self.notice_scroller.set_min_content_height(min(height, limit))
         if self.popup.get_mapped():
             natural = self.popup_body.get_preferred_size()[1]
             self.popup.resize(max(1, natural.width), max(1, natural.height))
         if focus is not None:
             targets.get(focus, self.popup_focus).grab_focus()
+
+        def restore_scroll():
+            if self.popup_kind == "notifications" and self.notice_view is view:
+                scroll.set_value(old_scroll)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(restore_scroll)
 
     def quick_settings(self):
         mark(self.popup_body, "ml-quick")
@@ -1997,12 +2183,17 @@ class Output:
 
     def radio_row(self, name, service, tint, enabled, sensitive, target):
         line = mark(Gtk.Box(spacing=10), "ml-chrome-tile", "ml-radio-tile", "ml-" + tint)
-        line.pack_start(mark(icon(service, 22), "ml-chrome-glyph"), False, False, 0)
+        details = mark(button(name, lambda: self.open(service)), "ml-details-link")
+        details.remove(details.get_child())
+        contents = Gtk.Box(spacing=8)
+        contents.pack_start(mark(icon(service, 22), "ml-chrome-glyph"), False, False, 0)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         words.add(label(name, xalign=0, ellipsize=Pango.EllipsizeMode.END))
         status = mark(label(xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted")
         words.add(status)
-        line.pack_start(words, True, True, 0)
+        contents.pack_start(words, True, True, 0)
+        details.add(contents)
+        line.pack_start(details, True, True, 0)
         switch = Gtk.Switch(active=enabled, sensitive=sensitive, valign=Gtk.Align.CENTER)
         switch.get_accessible().set_name(name)
         signal = switch.connect("state-set", lambda _, active:
@@ -2013,7 +2204,12 @@ class Output:
 
     def control_slider(self, title, value, minimum, key, glyph, tint, target):
         row = mark(Gtk.Box(spacing=10), "ml-chrome-tile", "ml-" + tint)
-        row.pack_start(mark(icon(glyph, 22), "ml-chrome-glyph"), False, False, 0)
+        if key == "volume":
+            details = mark(button(self.tr("Audio", "Звук"), lambda: self.open("audio"), glyph),
+                           "ml-details-link", "ml-chrome-glyph")
+            row.pack_start(details, False, False, 0)
+        else:
+            row.pack_start(mark(icon(glyph, 22), "ml-chrome-glyph"), False, False, 0)
         number = label(f"{value}%", width_chars=4)
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, minimum, 100, 1)
         scale.set_value(value)

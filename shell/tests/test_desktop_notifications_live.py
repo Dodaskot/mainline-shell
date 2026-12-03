@@ -33,7 +33,7 @@ def exercise(artifacts, stage):
     endpoint = runtime / "mainline-shell/notices.sock"
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
-    (config / "settings.json").write_text('{"language":0,"theme":"graphite","animation":"off"}')
+    (config / "settings.json").write_text('{"language":0,"theme":"daylight","animation":"off"}')
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                MAINLINE_SHELL_SESSION="1", MAINLINE_SHELL_NOTIFICATIONS_SOCKET=str(endpoint),
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system", WLR_HEADLESS_OUTPUTS="1",
@@ -122,7 +122,7 @@ def exercise(artifacts, stage):
             wait("Arrived with panel open")
         finally:
             capture("02-after-delivery")
-        for _ in range(6):
+        for _ in range(12):
             if item("Open source", focused=True):
                 break
             key(15)  # Tab through the real keyboard focus chain.
@@ -150,16 +150,37 @@ def exercise(artifacts, stage):
         wait("Newest on another page")
         capture("05-newest-page")
 
+        assert wait("Live notification fixture")
+        activate("Dismiss notification")
+        wait_for(lambda: not item("Newest on another page"), "dismiss removes the displayed notification", desktop)
+        activate("Clear history")
+        wait("No notifications")
+        capture("06-cleared")
+        notify("After clearing history")
+        wait("After clearing history")
+
         activate("Close")
-        wait_for(lambda: not item("Newest on another page"), "notification popup closed", desktop)
+        wait_for(lambda: not item("After clearing history"), "notification popup closed", desktop)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+            peer.settimeout(4)
+            peer.connect(str(endpoint))
+            peer.recv(65536)
+            peer.sendall(b"dnd 0")
+            assert not json.loads(peer.recv(65536))["dnd"]
+        banner = notify("Notification banner", actions=("banner", "Open banner source"))
+        wait("Notification banner")
+        capture("07-banner")
+        activate("Open banner source")
+        wait_for(lambda: not item("Open banner source") and (banner, "banner") in received,
+                 "banner action reaches its sender and closes the banner", daemon)
         activate("Notifications")
-        wait("Newest on another page")
+        wait("After clearing history")
         daemon.terminate()
         daemon.wait(timeout=4)
         wait("Notifications are unavailable")
-        capture("06-service-stopped")
+        capture("08-service-stopped")
         activate("Close")
-    print("PASS live delivery, action identity and focus, paging, reopen, and service disconnect")
+    print("PASS live delivery, action identity and focus, paging, dismiss, clear, reopen, and service disconnect")
 
 
 if __name__ == "__main__":

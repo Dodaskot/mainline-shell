@@ -57,6 +57,7 @@ static int serve(int sock,int mem,int card){
     snprintf(hello.note,sizeof(hello.note),"%.52s%s%s",g.renderer,g.shared?"; shared":"; uploads",card<0?"":(shown?"; panel":"; no panel"));
     if(card>=0&&!shown)fprintf(stderr,"glass_gpu: frames cannot be shown on the panel: %s\n",g.error);
     if(!send_hello(sock,&hello,&g)){gg_stop(&g);return 3;}
+    int uploaded_frame_rows=0;
     for(;;){
         GgMsg m;ssize_t n=recv(sock,&m,sizeof(m),0);
         if(n==0)break;
@@ -64,10 +65,24 @@ static int serve(int sock,int mem,int card){
         if(n!=(ssize_t)sizeof(m)||m.magic!=GG_MAGIC)break;
         if(m.flags&GG_QUIT)break;
         GgReply r;memset(&r,0,sizeof(r));r.magic=GG_MAGIC;r.serial=m.serial;
+        g.out_rows=0;
+        if(card<0&&!g.shared&&(m.flags&GG_OUT)&&sh->view_serial==m.serial&&sh->out_rows<(uint32_t)g.h)
+            g.out_rows=(int)sh->out_rows;
         uint64_t t0=now_us(),cpu0=thread_cpu_us();
         gg_view_pose(&g,sh,m.serial);
+        if(!g.shared&&(uploaded_frame_rows||(m.flags&GG_UPLOAD_FRAME))){
+            /* FRAME is sampled at the drawn fragment. Allow for interpolant
+               precision at the crop boundary. ROOM and UNDER may be sampled
+               elsewhere by the optics, so they keep their full extent. */
+            int rows=g.out_rows&&g.out_rows+4<g.h?g.out_rows+4:g.h;
+            int first=m.flags&GG_UPLOAD_FRAME?0:uploaded_frame_rows;
+            if(first<rows){
+                gg_upload_frame_rows(&g,frame,first,rows-first);
+                uploaded_frame_rows=rows;
+            }
+        }
         if(m.flags&GG_UPLOAD_UNDER)g.under_cur=m.flags&GG_UNDER_SECOND?1:0;
-        if(m.flags&(GG_UPLOAD_FRAME|GG_UPLOAD_UNDER))gg_upload(&g,m.flags&GG_UPLOAD_FRAME?frame:NULL,m.flags&GG_UPLOAD_UNDER?(g.under_cur?under2:under):NULL,(m.flags&GG_NEW_PANES)&&!(m.flags&GG_READABLE)?(uint32_t*)((uint8_t*)sh+GG_SHARED_HEAD+GG_ROOM_SLOT*slot):NULL);
+        if(m.flags&(GG_UPLOAD_FRAME|GG_UPLOAD_UNDER))gg_upload(&g,NULL,m.flags&GG_UPLOAD_UNDER?(g.under_cur?under2:under):NULL,(m.flags&GG_NEW_PANES)&&!(m.flags&GG_READABLE)?(uint32_t*)((uint8_t*)sh+GG_SHARED_HEAD+GG_ROOM_SLOT*slot):NULL);
         g.lighting.moving=(m.flags&GG_INTERACTIVE)!=0;
         if(m.flags&(GG_NEW_PANES|GG_UPLOAD_UNDER)){g.lighting.native_valid=false;g.lighting.detail_valid=false;}
         if(m.flags&GG_NEW_PANES){
@@ -83,7 +98,10 @@ static int serve(int sock,int mem,int card){
         gg_glFinish();uint64_t tf=now_us();
         if(measured){r.gpu_timer_valid=gg_timer_result(&g,&r.gpu_ns);gg_timer_observe_frame(&g,r.gpu_ns,tf-t1,gg_skip==0);}
         {static unsigned int count,requested,attempted,bad;count++;requested+=(m.flags&GG_MEASURE)!=0;attempted+=measured;if(measured&&!r.gpu_timer_valid)bad++;if(count==120){fprintf(stderr,"glass_gpu: timer evidence frames=120 requested=%u attempted=%u ready=%d invalid=%u/%u last_disjoint=%d last_gl_error=0x%x last_ns=%llu\n",requested,attempted,g.timer_ready,bad,attempted,g.timer_disjoint,g.timer_error,(unsigned long long)r.gpu_ns);count=requested=attempted=bad=0;}}
-        if((m.flags&GG_OUT)&&!g.shared)gg_out(&g,outs[g.out]);
+        if((m.flags&GG_OUT)&&!g.shared&&!gg_out(&g,outs[g.out])){
+            r.status=-ENOMEM;
+            snprintf(r.note,sizeof(r.note),"Cannot allocate glass readback");
+        }
         uint64_t t2=now_us();
         {static unsigned int n,fin,syn;n++;fin+=(unsigned int)(tf-t1);syn+=(unsigned int)(t2-tf);
          if(n==120){fprintf(stderr,"glass_gpu: 120 frames: draw to finish %u us, hand-over %u us (means), skip=%d\n",fin/n,syn/n,gg_skip);n=fin=syn=0;

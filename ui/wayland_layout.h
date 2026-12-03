@@ -111,6 +111,21 @@ static ShellLayout layout_settings_window(const App *a,int width,int height){
     return layout;
 }
 
+static ShellLayout layout_home_window(int width,int height){
+    ShellLayout layout={0};
+    int content_width=desktop_home_width(),controls=desktop_home_caption_controls();
+    Rect field=desktop_home_search();
+    layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){controls,0,content_width-controls,DESKTOP_CAPTION_LP},
+               width-content_width+controls,0,1.0,0,0);
+    int y=DESKTOP_CAPTION_LP,x=(width-content_width)/2;
+    if(field.y>y)
+        layout_box(&layout,(Rect){0,y,content_width,field.y-y},x,y,1.0,0,0);
+    int footer=field.h+DESKTOP_CONTENT_MARGIN_LP;
+    layout_box(&layout,(Rect){0,field.y,content_width,footer},x,height-footer,1.0,0,0);
+    return layout;
+}
+
 /* Fit the shade to the landscape output independently of the portrait page
  * behind it. The status and navigation stay in a neighboring column. */
 static ShellLayout layout_mobile_panel(const App *a,int width,int height){
@@ -138,6 +153,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
     ShellLayout layout={0};
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     if(desktop_settings_fixed(a))return layout_settings_window(a,width,height);
+    if(desktop_home_fixed(a))return layout_home_window(width,height);
     if(desktop_panel_landscape(a,width,height))
         return layout_mobile_panel(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */

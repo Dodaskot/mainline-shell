@@ -745,6 +745,8 @@ static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
 static bool desktop_settings_fixed(const App *a);
 static Rect desktop_settings_viewport(const App *a);
+static bool desktop_home_fixed(const App *a);
+static Rect desktop_home_viewport(const App *a);
 static void desktop_file_browser(App *a);
 static bool desktop_file_workspace(const App *a);
 static bool mobile_file_toast_row(const App *a);
@@ -915,6 +917,7 @@ static Rect desktop_windows_viewport(const App *a);
 #endif
 static Rect home_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_home_fixed(a))return desktop_home_viewport(a);
     if(desktop_mode&&desktop_apps_visible(a))return desktop_apps_viewport(a);
     if(desktop_windows_visible(a))return desktop_windows_viewport(a);
 #endif
@@ -3321,7 +3324,7 @@ static bool gg_answered(void){
 /* A frame handed to the helper: FLAGS of GG_*; the light as the glass is lit now. The page, its panes and what lies under
    them go with GG_UPLOAD_FRAME, GG_NEW_PANES and GG_UPLOAD_UNDER. An answer still awaited is taken first (that frame is
    not shown: the caller that wants it shown takes it itself before). False: the helper failed and is ended. */
-static bool gg_hand(const App*a,unsigned int flags){
+static bool gg_hand_rows(const App*a,unsigned int flags,unsigned int out_rows){
     if(!gg.ready||gg.pending)return false;
     if(gg_readable()){flags&=~GG_UPLOAD_UNDER;if(flags&GG_NEW_PANES)flags|=GG_READABLE;}
     bool moving=a->glass_light_at&&a->now>=a->glass_light_at&&a->now-a->glass_light_at<200;
@@ -3357,6 +3360,7 @@ static bool gg_hand(const App*a,unsigned int flags){
     gg.sh->view_slope[0]=sample.source?.58f*sample.up[0]:0.f;
     gg.sh->view_slope[1]=sample.source?-.58f*sample.up[1]:0.f;
     gg.sh->view_serial=m.serial;
+    gg.sh->out_rows=out_rows;
     gg.pending_frame=glass_trace_freeze(m.serial,GLASS_FRAME_GPU,!(flags&GG_UPLOAD_FRAME),m.azimuth,m.height,m.power,sample,gg_sweep_active,gg_handed.cpu);
     if(gg.pending_frame.run)gg.pending_frame.submit_ns=glass_trace_ns();
     memset(&gg_handed,0,sizeof(gg_handed));
@@ -3379,11 +3383,15 @@ static bool gg_hand(const App*a,unsigned int flags){
     gg.obsolete=false;gg.pending=true;gg.pending_serial=m.serial;gg.pending_out=!external&&(flags&GG_OUT)?gg.out:NULL;gg.pending_at=milliseconds();
     return true;
 }
+static bool gg_hand(const App*a,unsigned int flags){return gg_hand_rows(a,flags,0);}
 /* A frame to the helper and its answer. False: the helper failed and is ended; the caller draws the frame again with the
    CPU's glass. */
-static bool gg_client_frame(const App*a,unsigned int flags){
+static bool gg_client_frame_rows(const App*a,unsigned int flags,unsigned int out_rows){
     bool previous=scanout.force_copy;scanout.force_copy=true;
-    bool ok=(!gg.pending||gg_take(2000))&&gg_hand(a,flags)&&gg_take(2000);scanout.force_copy=previous;return ok;
+    bool ok=(!gg.pending||gg_take(2000))&&gg_hand_rows(a,flags,out_rows)&&gg_take(2000);scanout.force_copy=previous;return ok;
+}
+static bool gg_client_frame(const App*a,unsigned int flags){
+    return gg_client_frame_rows(a,flags,0);
 }
 static void render(App*a);
 static void render_canonical_snapshot(App *a){
@@ -16431,7 +16439,7 @@ static void sample_system(App*a){
 }
 static void usage(FILE*f){
 #ifdef MAINLINE_SHELL
-    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page files|browser|player|settings\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
+    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
 #endif
     fputs("A22x native recovery UI\n  --device | --fixture-root DIR\n  --repository DIR (repeat up to 6) --backend FILE --python FILE\n  --workdir PRIVATE_DIR --fb /dev/fb0 --input /dev/input/eventN\n  --storage-helper FILE (device mode; Python helper inventory|mount|umount)\n  --filesystem-helper FILE (mount/browser/editor backend)\n  --management-helper FILE (USB SSH status and diagnostic export)\n  --display-helper FILE (reported panel refresh status and 60/90 Hz selection)\n  --usb-files-helper FILE (explicit mounted-volume MTP sharing)\n  --terminal-helper FILE (explicit local PTY shell)\n  --distro-helper FILE (reviewed ARM64 bundle install and system switch)\n  --install-helper FILE (reviewed BOOT / fixed stock image installer)\n  --profile-render (log aggregate kinetic frame costs)\n  --allow-power-actions (exit 200=system, 201=off, 202=recovery, 203=Download)\n  --preview home|backup|plan|device-restore|restore|storage|system|files|file-browser|file-editor|file-confirm|file-locked|file-info|file-symlink|file-permissions|power|download-confirm|tools|tools-export|display|display-unavailable|file-scroll|volume-scroll|editor-scroll|text-scroll|linux-prepare|linux-plan|linux-space-blocked|linux-wipe|linux-restore|usb-files|usb-active|usb-unavailable|terminal|terminal-unicode|terminal-scroll|terminal-ready|terminal-close|systems|systems-scroll|systems-unmounted|systems-pending|systems-import|systems-switch|systems-resume|systems-manifest\n  --press ACTION (with --preview: that control's action held down)\n"
         "  --light AZIMUTH[,HEIGHT[,POWER]] (with --preview: where the glass's light stands, degrees; as the phone's turn would put it)\n  --gpu HELPER [--gpu-libs DIR] (with --preview: the maximum's glass by the GPU helper, gpu/glass_gpu)\n     --render OUTPUT.ppm (720x1600) | --render-native OUTPUT.ppm (1080x2408)\n  --workflow inventory|backup-linux|backup-android|verify-first|restore-first|files-scroll|files-roundtrip|files-stale-write|files-large-read|files-metadata|files-stale-metadata|files-link|files-link-escape|files-copy-tree|files-stale-tree|tools-status|tools-export|tools-stale-export|tools-no-volume|display-roundtrip|display-unsupported|display-no-service|display-not-applied|display-set-error|volumes-motion|files-fling-60|files-fling-90|files-editor-motion|linux-backup|linux-wipe|linux-restore|linux-prep-stale|usb-roundtrip|usb-stale-start|usb-stale-stop\n     (regular-file fixtures only; uses the real backend and confirmation flow)\n  --self-test\n",f);}
@@ -16459,7 +16467,7 @@ int main(int argc,char**argv){
         if(!strcmp(arg,"--wayland")){desktop_mode=true;shell_layer=false;continue;}
         if(!strcmp(arg,"--desktop-page")){
             if(n+1>=argc||!desktop_window_index(argv[n+1])){
-                fprintf(stderr,"Choose files, browser, player or settings for --desktop-page\n");return 2;
+                fprintf(stderr,"Choose home, files, browser, player or settings for --desktop-page\n");return 2;
             }
             desktop_window_page=argv[++n];desktop_mode=true;continue;
         }

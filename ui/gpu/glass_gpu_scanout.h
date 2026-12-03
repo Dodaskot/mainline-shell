@@ -188,7 +188,7 @@ static int serve_scanout(int sock,int mem){
                 if(measured)gg_timer_end();
                 gg_glFinish();uint64_t tf=now_us();
                 if(measured){r.metrics.gpu_timer_valid=gg_timer_result(&g,&r.metrics.gpu_ns);gg_timer_observe_frame(&g,r.metrics.gpu_ns,tf-t1,gg_skip==0);}
-                if(!external&&!g.shared)gg_out(&g,outs[g.out]);
+                if(!external&&!g.shared&&!gg_out(&g,outs[g.out]))r.metrics.status=-ENOMEM;
                 GgGLenum err=gg_glGetError();if(err){r.metrics.status=-EIO;snprintf(g.error,sizeof(g.error),"GG11 draw GL 0x%x",err);}
                 r.done_ns=gg_wire_ns();r.metrics.upload_us=(uint32_t)(t1-t0);r.metrics.draw_us=(uint32_t)(now_us()-t1);
                 r.metrics.helper_cpu_us=(uint32_t)(thread_cpu_us()-cpu0);

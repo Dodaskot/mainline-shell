@@ -60,6 +60,9 @@
 #include <wlr/util/log.h>
 #include <xf86drmMode.h>
 #include <xkbcommon/xkbcommon.h>
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+#include "scene-glass-gles.h"
+#endif
 #ifdef MAINLINE_HAS_XWAYLAND
 #include <X11/Xauth.h>
 #include <glib.h>
@@ -110,6 +113,17 @@ struct mainline_contact {
 	double layout_x, layout_y;
 };
 
+struct scene_glass_view {
+	struct wlr_scene_buffer *marker;
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+	struct mainline_server *server;
+	struct mainline_toplevel *window;
+	struct wl_listener sample, destroy;
+	struct wl_list link;
+	float radius;
+#endif
+};
+
 struct mainline_server {
 	struct wl_display *wl_display;
 	struct wlr_backend *backend;
@@ -117,6 +131,15 @@ struct mainline_server {
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
 	struct wlr_scene *scene;
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+	struct glass_gles glass;
+	struct wlr_buffer *glass_marker_buffer;
+	struct wlr_scene_output *glass_output;
+	struct wl_list glass_views;
+	struct stat glass_settings;
+	uint64_t glass_check_after;
+	bool glass_have_settings, glass_active;
+#endif
 	struct wlr_scene_output_layout *scene_layout;
 	struct wlr_scene_tree *app_tree;
 	struct wlr_scene_tree *fullscreen_tree;
@@ -248,6 +271,7 @@ struct mainline_toplevel {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wl_listener decoration_mode, decoration_destroy;
 	struct wlr_scene_buffer *caption;
+	struct scene_glass_view glass;
 	struct caption_visual caption_visual;
 	struct caption_palette caption_colors;
 	bool server_decoration;
@@ -287,6 +311,7 @@ struct mainline_layer {
 	struct mainline_server *server;
 	struct wlr_layer_surface_v1 *surface;
 	struct wlr_scene_layer_surface_v1 *scene;
+	struct scene_glass_view glass;
 	struct wl_listener commit;
 	struct wl_listener map;
 	struct wl_listener unmap;
@@ -372,6 +397,7 @@ static enum caption_target caption_accessibility_focused(const struct mainline_t
 #include "window-light.h"
 #include "window-decoration.h"
 #include "caption-accessibility.h"
+#include "scene-glass.h"
 
 static bool window_is_placed(const struct mainline_toplevel *window) {
 	return window->maximized || window->fullscreen || window->snap != WINDOW_FLOATING;
@@ -1704,6 +1730,7 @@ static bool clear_lost_layer_keyboard(struct mainline_server *server, struct wlr
 static void layer_commit(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, commit);
+	scene_glass_layer(layer);
 	if (layer->surface->initial_commit || layer->surface->current.committed) {
 		arrange_all(layer->server);
 	}
@@ -1720,6 +1747,7 @@ static void layer_commit(struct wl_listener *listener, void *data) {
 static void layer_map(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, map);
+	scene_glass_layer(layer);
 	arrange_all(layer->server);
 	if (layer->surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
 		focus_layer(layer);
@@ -1729,6 +1757,7 @@ static void layer_map(struct wl_listener *listener, void *data) {
 static void layer_unmap(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, unmap);
+	scene_glass_remove(&layer->glass);
 	struct mainline_server *server = layer->server;
 	arrange_all(server);
 	if (server->seat->keyboard_state.focused_surface == layer->surface->surface) {
@@ -1740,6 +1769,7 @@ static void layer_unmap(struct wl_listener *listener, void *data) {
 static void layer_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, destroy);
+	scene_glass_remove(&layer->glass);
 	wl_list_remove(&layer->commit.link);
 	wl_list_remove(&layer->map.link);
 	wl_list_remove(&layer->unmap.link);
@@ -1807,7 +1837,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	window_transitions_prepare_frame(output->server);
 	struct window_geometry_frame geometry = {.count = 0};
 	window_geometry_prepare(output->server, output, &geometry, true);
-	bool committed = wlr_scene_output_commit(scene_output, NULL);
+	bool committed = scene_glass_commit(output, scene_output);
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -2359,6 +2389,7 @@ static void toplevel_title_changed(struct wl_listener *listener, void *data) {
 
 static void toplevel_app_id_changed(struct wl_listener *listener, void *data) {
 	struct mainline_toplevel *window = wl_container_of(listener, window, set_app_id);
+	scene_glass_window(window);
 	if (window->foreign) {
 		wlr_foreign_toplevel_handle_v1_set_app_id(window->foreign, window_app_id(window));
 	}
@@ -2412,9 +2443,11 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	const struct wlr_xdg_toplevel_requested *requested = &toplevel->xdg_toplevel->requested;
 	bool maximize = requested->maximized || (toplevel->server->mobile && !toplevel->xdg_toplevel->parent);
 	map_toplevel(toplevel, find_output(toplevel->server, requested->fullscreen_output), maximize, requested->fullscreen);
+	scene_glass_window(toplevel);
 }
 
 static void unmap_toplevel(struct mainline_toplevel *toplevel) {
+	scene_glass_remove(&toplevel->glass);
 	window_transition_unmap(toplevel);
 	window_geometry_stop(toplevel);
 	toplevel->restore_pending = false;
@@ -2482,6 +2515,9 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	}
 	window_decoration_draw(toplevel, false);
 	window_geometry_commit(toplevel, serial);
+	if (toplevel->glass.marker) {
+		scene_glass_window(toplevel);
+	}
 	if (toplevel->xdg_toplevel->base->initial_commit) {
 		window_decoration_configure(toplevel);
 		struct mainline_output *output = preferred_output(toplevel->server);
@@ -2498,6 +2534,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
+	scene_glass_remove(&toplevel->glass);
 	window_geometry_stop(toplevel);
 	window_transition_finish(toplevel->transition);
 	window_transition_finish(toplevel->closing);
@@ -2871,7 +2908,10 @@ int main(int argc, char *argv[]) {
 	server.new_output.notify = server_new_output;
 	wl_signal_add(&server.backend->events.new_output, &server.new_output);
 
-	server.scene = wlr_scene_create();
+	server.scene = scene_glass_create(&server);
+	if (!server.scene) {
+		return 1;
+	}
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
 	server.layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND] = wlr_scene_tree_create(&server.scene->tree);
 	server.layer_tree[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] = wlr_scene_tree_create(&server.scene->tree);
@@ -3080,6 +3120,7 @@ int main(int argc, char *argv[]) {
 	wlr_backend_destroy(server.backend);
 	binding_profile_free(server.bindings);
 	wlr_scene_node_destroy(&server.scene->tree.node);
+	scene_glass_finish(&server);
 	wlr_xcursor_manager_destroy(server.cursor_mgr);
 	wlr_cursor_destroy(server.cursor);
 	wlr_allocator_destroy(server.allocator);

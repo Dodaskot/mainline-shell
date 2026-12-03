@@ -751,6 +751,10 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             int controls=w->width-desktop_settings_width()+desktop_settings_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
+        if(desktop_home_fixed(a)){
+            int controls=w->width-desktop_home_width()+desktop_home_caption_controls();
+            caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
+        }
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&caption&&desktop_window_page&&w->xdg_toplevel&&w->seat){
             xdg_toplevel_move(w->xdg_toplevel,w->seat,serial);return;
         }
@@ -871,6 +875,20 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
     }
     if(!editing&&!(a->hw_mods&(HW_CTRL|HW_ALT))&&desktop_file_preview_key(a,key,pressed))return;
+    if(desktop_home_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+        if(key==KEY_TAB){
+            if(pressed)desktop_home_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
+            return;
+        }
+        if(key==KEY_PAGEUP||key==KEY_PAGEDOWN){
+            if(pressed){
+                cancel_pointer(a);
+                int page=MAX(DESKTOP_HOME_CARD_HEIGHT_LP,desktop_home_viewport(a).h-DESKTOP_HOME_CARD_HEIGHT_LP);
+                home_scroll_to(a,a->home_scroll+(key==KEY_PAGEUP?-page:page));
+            }
+            return;
+        }
+    }
     if(desktop_settings_fixed(a)&&!desktop_settings.keyboard&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
             if(pressed)desktop_settings_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
@@ -1092,6 +1110,11 @@ static const struct wl_keyboard_listener shell_wl_keyboard_listener={
 };
 static void shell_wl_seat_capabilities(void*data,struct wl_seat*seat,uint32_t caps){
     (void)data;ShellWayland*w=&shell_wl;
+    const int home_target=(caps&WL_SEAT_CAPABILITY_TOUCH)?DESKTOP_TOUCH_TARGET_LP:DESKTOP_CONTROL_LP;
+    if(home_touch_target_lp!=home_target&&desktop_own_glass_frame&&g_strcmp0(desktop_window_page,"home")==0){
+        home_touch_target_lp=home_target;
+        w->app->dirty=true;
+    }
     if((caps&WL_SEAT_CAPABILITY_POINTER)&&!w->pointer){w->pointer=wl_seat_get_pointer(seat);wl_pointer_add_listener(w->pointer,&shell_wl_pointer_listener,w);}
     else if(!(caps&WL_SEAT_CAPABILITY_POINTER)&&w->pointer){wl_pointer_destroy(w->pointer);w->pointer=NULL;w->pointer_pressed=false;cancel_pointer(w->app);}
     if((caps&WL_SEAT_CAPABILITY_KEYBOARD)&&!w->keyboard){w->keyboard=wl_seat_get_keyboard(seat);wl_keyboard_add_listener(w->keyboard,&shell_wl_keyboard_listener,w);}
@@ -1175,10 +1198,7 @@ static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,i
         w->square_frame=false;
         wl_array_for_each(state,states){
             if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED)desktop_caption_maximized=true;
-            if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED||*state==XDG_TOPLEVEL_STATE_FULLSCREEN||
-               (*state>=XDG_TOPLEVEL_STATE_TILED_LEFT&&*state<=XDG_TOPLEVEL_STATE_TILED_BOTTOM)){
-                w->square_frame=true;
-            }
+            if(*state==XDG_TOPLEVEL_STATE_FULLSCREEN)w->square_frame=true;
         }
     }
 }
@@ -1290,6 +1310,7 @@ static const struct { const char *name,*title,*id; int action,width,height; } de
     {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
     {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
     {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,680,400},
+    {"home","Home","org.dodaskot.MainlineShell",D_HOME,496,598},
 };
 
 static unsigned desktop_window_index(const char *name){
@@ -1425,6 +1446,18 @@ static void shell_wl_render(App *a){
     if(mapped)a->backdrop=wall;
 }
 
+static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
+    if(!desktop_files_own_frame||!desktop_file_workspace(a))return 0;
+    /* Match layout_compose's physical source coordinates, including the
+       pixels a reflowed group can paint below its nominal bounds. */
+    int rows=0;
+    for(unsigned i=0;i<layout->count;i++){
+        ShellGroup group=layout->groups[i];
+        rows=MAX(rows,nx(group.source.y)+nx(group.source.h)+nx(group.paint_after));
+    }
+    return rows<NH?(unsigned)rows:0;
+}
+
 static uint64_t shell_wl_gpu_warm_up(App *a, uint64_t deadline){
     if(!gg.warming)return 0;
     if(!gg.ready){
@@ -1434,7 +1467,10 @@ static uint64_t shell_wl_gpu_warm_up(App *a, uint64_t deadline){
         gg.warming=false;
         shell_wl_render(a);
         a->dirty=true;
-        if(!gg_mode||!gg_hand(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT))return 0;
+        ShellWayland *w=&shell_wl;
+        ShellLayout layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
+        unsigned rows=shell_wl_glass_rows(a,&layout);
+        if(!gg_mode||!gg_hand_rows(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT,rows))return 0;
         /* Warm the shader using this page while the live UI keeps drawing on the CPU. */
         gg_mode=false;
         gg.warming=true;
@@ -1512,15 +1548,20 @@ static bool shell_wl_present(App*a,bool light_only){
     ShellWlBuffer*b=shell_wl_buffer();if(!b){a->dirty=true;return errno==EAGAIN;}
     uint64_t start_ns=shell_profile.enabled?profile_now(CLOCK_MONOTONIC):0,read_ns=start_ns,copy_ns=start_ns;
     const uint32_t*pixels=a->pixels;size_t stride=NW;
+    w->layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
+    unsigned rows=shell_wl_glass_rows(a,&w->layout);
     if(gg_mode&&gg.ready){
         unsigned flags=light_only?GG_OUT:GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT;
-        if(gg_client_frame(a,flags)){
+        if(gg_client_frame_rows(a,flags,rows)){
             if(start_ns)read_ns=profile_now(CLOCK_MONOTONIC);
             pixels=gg.out;stride=GG_STRIDE;gg_synced=true;
-        }else{fprintf(stderr,"mainline-shell: GPU helper failed; CPU material fallback\n");shell_wl_render(a);pixels=a->pixels;}
+        }else{
+            fprintf(stderr,"mainline-shell: GPU helper failed; CPU material fallback\n");
+            shell_wl_render(a);pixels=a->pixels;
+            w->layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
+        }
     }
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
-    w->layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
     if(w->layout.count){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
@@ -1529,13 +1570,16 @@ static bool shell_wl_present(App*a,bool light_only){
     else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;
     if(desktop_own_glass_frame){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
-        glass_body=glass_body||!strcmp(desktop_window_page,"settings");
+        glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a);
         shell_wl_desktop_frame(b,w->scale,w->square_frame,glass_body);
     }
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
         fprintf(stderr,"shell-profile submit frame=%u draw_us=%" PRIu64 " helper_us=%" PRIu64 " copy_us=%" PRIu64 " compose_us=%" PRIu64 " light_only=%d\n",
             w->submitted+1,(start_ns-shell_profile.draw_ns)/1000,(read_ns-start_ns)/1000,(copy_ns-read_ns)/1000,(composed-copy_ns)/1000,light_only);
+        if(read_ns!=start_ns)
+            fprintf(stderr,"shell-profile glass frame=%u upload_us=%u draw_us=%u requested_rows=%u\n",
+                w->submitted+1,gg.last.upload_us,gg.last.draw_us,rows?rows:(unsigned)NH);
         profile_commit(w->surface,w->submitted+1);
     }
     w->frame=wl_surface_frame(w->surface);wl_callback_add_listener(w->frame,&shell_wl_frame_listener,w);

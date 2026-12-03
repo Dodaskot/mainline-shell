@@ -68,6 +68,16 @@ def exercise(stage, out, ukrainian):
         return chrome_item(lambda node: node.get_name() == name and
                            (state is None or node.get_state_set().contains(state)))
 
+    def selected_result(name):
+        # GtkFlowBox exposes its selection through the parent interface.
+        result = chrome_item(lambda node: node.get_name() == name and
+                             node.get_role() == Atspi.Role.LIST_ITEM)
+        if result is None:
+            return False
+        selection = result.get_parent().get_selection_iface()
+        return (selection is not None and selection.get_n_selected_children() == 1 and
+                selection.get_selected_child(0).get_name() == name)
+
     with tempfile.TemporaryDirectory(prefix="launcher-window-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
         config = runtime / "config/mainline-shell"
@@ -157,7 +167,7 @@ def exercise(stage, out, ukrainian):
                                                   and node.get_editable_text_iface() is not None), "launcher search", chrome)
             assert search.get_editable_text_iface().set_text_contents(query)
             if not immediate:
-                wait_for(lambda: named(result_name, Atspi.StateType.SELECTED), "current query result selected", chrome)
+                wait_for(lambda: selected_result(result_name), "current query result selected", chrome)
                 assert not named(result_name.replace(TITLES[0], TITLES[1]))
                 capture(invoking, "search-result")
             # The fast path sends Enter before another accessibility call or a capture.

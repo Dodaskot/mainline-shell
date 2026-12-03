@@ -86,5 +86,7 @@ class AudioControls:
             self.wpctl("set-default", identifier)
         elif action == "stream" and len(values) == 1 and values[0].isdecimal() and 0 <= int(values[0]) <= 100:
             self.wpctl("set-volume", identifier, values[0] + "%")
+        elif action == "mute" and values in (["0"], ["1"]):
+            self.wpctl("set-mute", identifier, values[0])
         else:
             raise ValueError("Invalid audio action")

@@ -217,7 +217,7 @@ def exercise(stage, output, theme, mode, gpu, rapid_caption):
     for state, rect in report["geometry"].items():
         # A logical-size screencopy filters physical samples at fractional output scales.
         # Keep the square state's probes just inside the surface edge.
-        inset = 2 if state in ("maximized", "fullscreen") else 0
+        inset = 2 if state == "fullscreen" else 0
         results[state] = {"wallpaper_error": [], "wallpaper_delta": [], "antialias_pixels": []}
         for box in corner_boxes(rect, 4, inset):
             results[state]["wallpaper_error"].append([
@@ -238,16 +238,15 @@ def exercise(stage, output, theme, mode, gpu, rapid_caption):
         assert report["file_row"]["max_rgb_delta"] <= 34, report["file_row"]
     else:
         assert report["file_row"]["max_rgb_delta"] <= 1, report["file_row"]
-    for state in ("windowed", "restored"):
+    for state in ("windowed", "maximized", "restored"):
         assert all(max(errors) <= 1 for errors in results[state]["wallpaper_error"]), (state, results[state])
         assert min(results[state]["antialias_pixels"]) >= 3, (state, results[state])
-    for state in ("maximized", "fullscreen"):
-        assert max(results[state]["wallpaper_delta"]) <= 1, (state, results[state])
-        assert min(min(errors) for errors in results[state]["wallpaper_error"]) > 20, (state, results[state])
+    assert max(results["fullscreen"]["wallpaper_delta"]) <= 1, results["fullscreen"]
+    assert min(min(errors) for errors in results["fullscreen"]["wallpaper_error"]) > 20, results["fullscreen"]
     if rapid_caption:
         result = report["rapid_caption"]
         assert 0 < result["pointer_release_interval_ms"] <= 400 and result["restored"], result
-    print(f"PASS {theme} {mode}: painted transparent corners, opaque maximize/fullscreen, restored Files and AT-SPI")
+    print(f"PASS {theme} {mode}: rounded floating/maximized Files, opaque fullscreen, restore and AT-SPI")
 
 
 if __name__ == "__main__":

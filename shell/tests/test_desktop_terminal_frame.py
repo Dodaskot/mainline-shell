@@ -198,6 +198,12 @@ def exercise(stage, artifacts, mode, scale):
             a, b = first.getpixel(point), second.getpixel(point)
             return max(abs(one - two) for one, two in zip(a, b))
 
+        def corner_to_backdrop(frame, rect):
+            corner = frame.getpixel((rect["x"] + 2, rect["y"] + 2))
+            edge = frame.getpixel((rect["x"] + 30, rect["y"] + 2))
+            assert max(abs(value - reference) for value, reference in zip(edge, expected_b)) > 40, edge
+            return max(abs(value - reference) for value, reference in zip(corner, expected_b))
+
         assert delta(corner) > 70, ("clear rounded corner", delta(corner))
         assert 12 < delta(center) < 90, ("glass body follows the changing backdrop", delta(center))
         assert first.getpixel(center) != expected_a and second.getpixel(center) != expected_b
@@ -207,7 +213,7 @@ def exercise(stage, artifacts, mode, scale):
         maximized = wait_for(lambda: synchronized_metrics(
             lambda state: all(a > b for a, b in zip(state["grid"], before["grid"]))),
             "maximized terminal gets more PTY rows and columns", terminal)
-        capture("maximized")
+        maximized_corner = corner_to_backdrop(capture("maximized"), window()["rect"])
         run(control, "window", str(floating["id"]), "maximize")
         wait_for(lambda: window()["rect"] == box, "restored terminal geometry", terminal)
         restored = wait_for(lambda: synchronized_metrics(lambda state: state["grid"] == before["grid"]),
@@ -217,7 +223,8 @@ def exercise(stage, artifacts, mode, scale):
         wait_for(lambda: window()["snap"] == "left", "snapped terminal", terminal)
         snapped = wait_for(lambda: synchronized_metrics(lambda state: state["grid"] != before["grid"]),
                            "snapped terminal reports its new PTY size", terminal)
-        capture("snapped")
+        snapped_corner = corner_to_backdrop(capture("snapped"), window()["rect"])
+        assert max(maximized_corner, snapped_corner) < 30, (maximized_corner, snapped_corner)
         for state in (before, maximized, restored, snapped):
             assert state["caption"] == 48 and state["buttons"] == [[40, 40]] * 3, state
             assert state["caption_text"] == ["Terminal"], state
@@ -225,7 +232,8 @@ def exercise(stage, artifacts, mode, scale):
         assert "Theme parsing error" not in (artifacts / "terminal.log").read_text()
 
     evidence = {"output": mode, "scale": scale, "floating": before, "maximized": maximized,
-                "restored": restored, "snapped": snapped, "corner_delta": delta(corner), "glass_body_delta": delta(center)}
+                "restored": restored, "snapped": snapped, "corner_delta": delta(corner), "glass_body_delta": delta(center),
+                "corner_error_from_backdrop": {"maximized": maximized_corner, "snapped": snapped_corner}}
     (artifacts / "result.json").write_text(json.dumps(evidence, indent=2) + "\n")
     print(json.dumps(evidence))
 

@@ -14,6 +14,12 @@ ifeq ($(shell $(PKG_CONFIG) --variable=have_xwayland wlroots-0.20),true)
 CPPFLAGS += -DMAINLINE_HAS_XWAYLAND
 COMPOSITOR_PKGS += xau
 endif
+ifeq ($(shell $(PKG_CONFIG) --variable=have_gles2_renderer wlroots-0.20),true)
+ifneq ($(shell $(PKG_CONFIG) --exists egl glesv2 pixman-1 && printf 1),)
+CPPFLAGS += -DMAINLINE_HAS_GLASS_BACKDROP
+COMPOSITOR_PKGS += egl glesv2 pixman-1
+endif
+endif
 COMPOSITOR_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(COMPOSITOR_PKGS))
 COMPOSITOR_LIBS = $(shell $(PKG_CONFIG) --libs $(COMPOSITOR_PKGS))
 COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-window-light-v1.c
@@ -22,9 +28,9 @@ COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-wind
 all: mainline-compositor mainline-desktop-control
 
 mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
-		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h $(COMPOSITOR_PROTOCOLS) \
+		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
-		.protocols/wlr-layer-shell-unstable-v1-protocol.h ../ui/theme_file_format.h
+		.protocols/wlr-layer-shell-unstable-v1-protocol.h ../ui/theme_file_format.h ../ui/desktop_geometry.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c $(COMPOSITOR_PROTOCOLS) $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)
 
 mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.client.h .protocols/mainline-desktop-v1.c

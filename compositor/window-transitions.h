@@ -190,6 +190,7 @@ static struct window_transition *window_transition_start(struct mainline_server 
 
 struct window_snapshot {
     struct wlr_scene_tree *tree;
+    struct wlr_scene_buffer *glass_marker;
     uint64_t pixels;
     unsigned buffers;
     bool unsupported;
@@ -201,7 +202,7 @@ static bool snapshot_accepts_input(struct wlr_scene_buffer *buffer, double *sx, 
 
 static void snapshot_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
     struct window_snapshot *snapshot = data;
-    if (snapshot->unsupported || !buffer->buffer) {
+    if (snapshot->unsupported || !buffer->buffer || buffer == snapshot->glass_marker) {
         return;
     }
     struct wlr_client_buffer *client = wlr_client_buffer_get(buffer->buffer);
@@ -244,7 +245,9 @@ static struct wlr_scene_tree *window_snapshot_create(struct mainline_toplevel *w
     if (!wlr_scene_node_coords(&live->parent->node, &x, &y)) {
         return NULL;
     }
-    struct window_snapshot snapshot = { .tree = wlr_scene_tree_create(live->parent) };
+    struct window_snapshot snapshot = {
+        .tree = wlr_scene_tree_create(live->parent), .glass_marker = window->glass.marker,
+    };
     if (!snapshot.tree) {
         return NULL;
     }
