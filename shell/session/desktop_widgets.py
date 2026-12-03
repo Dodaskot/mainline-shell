@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: MIT
 """Shared GTK surfaces, icons and palette for the desk and its own windows."""
 
-from math import tau
+from math import cos, radians, sin, tau
 
 import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, Gtk, GtkLayerShell, Pango
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, Pango
 
 
 # Match the accent and foreground used by the Shell renderer for each palette.
@@ -92,12 +92,33 @@ PATHS = {
     "speaker-off": (((3, 9), (7, 9), (12, 5), (12, 19), (7, 15), (3, 15), (3, 9)),
                     ((15.5, 9), (21, 15)), ((15.5, 15), (21, 9))),
     "sliders": (((3, 8), (7, 8)), ((11, 8), (21, 8)), ((3, 16), (13, 16)), ((17, 16), (21, 16))),
+    "power": (((12, 2.8), (12, 11)), tuple((12 + 8.4 * cos(radians(angle)), 13 + 8.4 * sin(radians(angle)))
+                                         for angle in range(-55, 236, 13))),
+    "logout": (((14, 4), (19, 4), (19, 20), (14, 20)), ((4, 12), (14.5, 12)), ((10.5, 8), (14.5, 12), (10.5, 16))),
+    "wallpaper": (((3, 5), (21, 5), (21, 19), (3, 19), (3, 5)), ((3, 17), (8.5, 11.5), (12.5, 15.5), (15.5, 12.5), (21, 18))),
+    "window-new": (((4, 5), (20, 5), (20, 19), (4, 19), (4, 5)), ((4, 8.5), (20, 8.5)),
+                   ((12, 11), (12, 17)), ((9, 14), (15, 14))),
+    "pin": (((9, 3), (15, 3)), ((10, 3), (10, 9), (7, 13.5), (17, 13.5), (14, 9), (14, 3)), ((12, 13.5), (12, 21))),
+    "arrow-up": (((12, 19), (12, 5)), ((6.5, 10.5), (12, 5), (17.5, 10.5))),
+    "arrow-down": (((12, 5), (12, 19)), ((6.5, 13.5), (12, 19), (17.5, 13.5))),
+    "clock": (((12, 7), (12, 12), (15.5, 14)),),
+    "check": (((5, 12.5), (10, 17.5), (19, 7)),),
+    "trash": (((4, 7), (20, 7)), ((9, 7), (9, 4), (15, 4), (15, 7)), ((6, 7), (7, 20), (17, 20), (18, 7)),
+              ((10, 11), (10, 16)), ((14, 11), (14, 16))),
+    "battery": (((3, 7), (19, 7), (19, 17), (3, 17), (3, 7)), ((21, 10), (21, 14))),
+    "panel": (((3, 4), (21, 4), (21, 20), (3, 20), (3, 4)), ((3, 8), (21, 8)), ((8, 16.5), (16, 16.5))),
 }
 CIRCLES = {"compass": ((12, 12, 8.5),), "search": ((10.5, 10.5, 6.5),), "brightness": ((12, 12, 4),),
-           "wifi": ((12, 20, .5),), "eye": ((12, 12, 2.8),), "sliders": ((9, 8, 2), (15, 16, 2))}
+           "wifi": ((12, 20, .5),), "eye": ((12, 12, 2.8),), "sliders": ((9, 8, 2), (15, 16, 2)),
+           "wallpaper": ((16, 9, 1.6),), "clock": ((12, 12, 8.5),)}
 DAYLIGHT_TILE_TINTS = {
     "sky": "#cde7ff", "apricot": "#ffe4b3", "mint": "#bdf3da",
     "lavender": "#eedbff", "aqua": "#baf0f6", "rose": "#ffd6d9",
+}
+# Saturated tones of the same tints: a hovered tile glows in its own colour.
+TILE_GLOWS = {
+    "sky": "#5f9dff", "apricot": "#ffa940", "mint": "#33c98f",
+    "lavender": "#9b72ff", "aqua": "#2fc4dc", "rose": "#ff6f80",
 }
 
 
@@ -119,169 +140,212 @@ def palette(settings):
     return PALETTES["graphite"]
 
 
-def style(settings):
-    text, muted, accent, glass, shade, rim, background = palette(settings)
-    flat = settings.get("effects") == 0
-    if flat:
-        glass = shade
-        rim = shade
-    panel_light = "none" if flat else (
-        "linear-gradient(150deg, alpha(white, .19), alpha(white, 0) 48%), "
-        f"linear-gradient(132deg, alpha({glass}, .98), alpha({shade}, .91) 54%, alpha({glass}, .94))")
-    panel_rim = "none" if flat else (
-        f"inset 0 1px alpha(white, .53), inset 1px 0 alpha(white, .16), inset 0 -1px alpha({accent}, .32)")
-    button_light = "none" if flat else "linear-gradient(166deg, alpha(white, .22), alpha(white, 0) 76%)"
-    button_rim = "none" if flat else f"inset 0 1px alpha(white, .35), inset 0 -1px alpha({accent}, .22)"
-    selection = f"mix({shade}, {accent}, .36)"
-    dock_material = ""
-    if not flat:
-        light = settings.get("theme") == "daylight"
-        dock_material = f"""
-        .ml-dock.ml-chrome-glass {{
-          background-color: alpha({shade}, {'.30' if light else '.50'});
-          background-image: linear-gradient(168deg, alpha(white, .17), transparent 28%, transparent 76%, alpha({glass}, .20)),
-                            linear-gradient(113deg, alpha({rim}, .12), transparent 42%, alpha({accent}, .08));
-          border-color: alpha({rim}, .74);
-          box-shadow: inset 0 1px 2px alpha(white, .91), inset 1px 0 3px alpha(white, .42),
-                      inset -1px 0 3px alpha({accent}, .36), inset 0 -2px 3px alpha({rim}, .72);
-        }}
-        """
+def luminance(color):
+    value = Gdk.RGBA()
+    if not value.parse(color):
+        return 0.0
+    return .2126 * value.red + .7152 * value.green + .0722 * value.blue
+
+
+def tile_faces(light, flat, shade):
+    """Pastel bodies of the Recovery tiles: translucent on glass, solid in Minimal."""
+    faces = {}
+    for name, color in DAYLIGHT_TILE_TINTS.items():
         if light:
-            dock_material += "\n".join(
-                f".ml-dock .ml-chrome-tile.ml-{name} {{ background-color: alpha({color}, .58); }}"
-                for name, color in DAYLIGHT_TILE_TINTS.items())
-    daylight_chrome = ""
-    if not flat and settings.get("theme") == "daylight":
-        daylight_chrome = f"""
-        .ml-chrome-glass {{
-          border-color: alpha(white, .91);
-          background-color: alpha(#dce8f8, .66);
-          background-image: linear-gradient(131deg, alpha(#e1caed, .21), transparent 49%, alpha(#aee8ed, .25)),
-                            linear-gradient(173deg, alpha(white, .22), transparent 23%);
-          box-shadow: inset 0 1px 2px alpha(white, .97), inset 0 3px 4px alpha(white, .45),
-                      inset 2px 0 5px alpha(#8e76d0, .35), inset -2px 0 4px alpha(#b8f2e7, .64),
-                      inset 0 -2px 3px alpha(#fff6c1, .84), inset 0 -5px 7px alpha(#7c6dbc, .19);
-        }}
-        .ml-top.ml-chrome-glass {{
-          background-color: alpha(#d4e4f8, .57); border-radius: 22px; padding: 1px 14px;
-        }}
-        .ml-workspaces {{ border-radius: 16px; background-color: alpha(#e0e9fa, .38); }}
-        .ml-top .ml-workspaces .ml-button:hover {{ background-color: alpha(#faf8ff, .52); }}
-        .ml-top .ml-workspaces .ml-button.ml-active {{
-          background-color: alpha(#b6baff, .72); border-color: alpha({accent}, .29);
-          box-shadow: inset 0 1px alpha(white, .76);
-        }}
-        .ml-dock-search.ml-button {{
-          border-radius: 22px; background-color: alpha(#eaf0fc, .64);
-          background-image: linear-gradient(175deg, alpha(white, .55), transparent 55%);
-          border-color: alpha(white, .68); box-shadow: inset 0 1px alpha(white, .85), 0 2px 4px alpha(#273962, .19);
-        }}
-        .ml-dock-search.ml-button:hover {{ background-color: alpha(#e4dfff, .91); border-color: alpha({accent}, .51); }}
-        .ml-launcher entry.ml-launcher-control {{
-          background-color: alpha(#eeebfd, .58);
-          background-image: linear-gradient(150deg, alpha(white, .51), transparent 49%, alpha(#c3eff4, .18));
-          border-color: alpha(white, .77);
-          box-shadow: inset 0 1px alpha(white, .89), 0 2px 4px alpha(#303863, .20);
-        }}
-        .ml-launcher .ml-launcher-card.ml-chrome-tile {{
-          border-radius: 22px;
-          box-shadow: inset 0 1px 2px alpha(white, .98), inset 0 4px 5px alpha(white, .40),
-                      inset 2px 0 4px alpha(#8d79ce, .28), inset -2px 0 4px alpha(#a9e3dd, .44),
-                      inset 0 -2px 3px alpha(#fff4c1, .84), inset 0 -5px 7px alpha(#7867af, .19),
-                      0 3px 6px alpha(#303863, .22);
-        }}
-        .ml-chrome-tile {{
-          background-image: linear-gradient(166deg, alpha(white, .48), transparent 39%, alpha(white, .18)),
-                            linear-gradient(132deg, alpha(#eeebfd, .38), transparent 49%, alpha(#e0f6f7, .20));
-          border: 1px solid alpha(white, .79); border-radius: 13px;
-          box-shadow: inset 0 1px 2px alpha(white, .94), inset 0 3px 3px alpha(white, .40),
-                      inset 2px 0 3px alpha(#8d79ce, .28), inset -1px 0 3px alpha(#a9e3dd, .44),
-                      inset 0 -2px 3px alpha(#fff4c1, .72), inset 0 -4px 6px alpha(#7867af, .19),
-                      0 2px 4px alpha(#303863, .20);
-        }}
-        .ml-chrome-tile.ml-button:hover {{ border-color: alpha({accent}, .58); }}
-        .ml-chrome-tile.ml-button:active, .ml-chrome-tile.ml-button.ml-active {{
-          border-color: alpha({accent}, .89);
-          box-shadow: inset 0 1px 4px alpha({accent}, .30), inset 0 -1px 2px alpha(white, .82);
-        }}
-        .ml-quick.ml-chrome-glass, .ml-detail.ml-chrome-glass {{
-          background-color: alpha(#dce2fb, .76);
-          background-image: linear-gradient(143deg, alpha(#e1caed, .26), transparent 49%, alpha(#aee8ed, .26)),
-                            linear-gradient(176deg, alpha(white, .32), transparent 24%);
-        }}
-        .ml-detail .ml-detail-state-action {{
-          background-image: linear-gradient(165deg, alpha(white, .47), transparent 70%);
-          border-color: alpha(white, .82);
-          box-shadow: inset 0 1px alpha(white, .84), 0 2px 3px alpha(#303863, .16);
-        }}
-        .ml-detail .ml-detail-state-action.ml-sky {{ background-color: alpha(#d2e7fb, .79); }}
-        .ml-detail .ml-detail-state-action.ml-mint {{ background-color: alpha(#d1eff9, .82); }}
-        .ml-detail .ml-detail-state-action.ml-apricot {{ background-color: alpha(#f7dfb9, .83); }}
-        .ml-detail .ml-detail-state-action.ml-lavender {{ background-color: alpha(#e8d8fa, .84); }}
-        .ml-detail .ml-detail-stream {{ background-color: alpha(#eee9fc, .40); border: 1px solid alpha(white, .54); }}
-        .ml-detail .ml-detail-app-icon {{ background-color: alpha(#cde7ff, .76); }}
-        .ml-quick switch, .ml-detail switch, .ml-notices switch {{
-          background-image: none; background-color: alpha({accent}, .22); border-radius: 15px;
-        }}
-        .ml-quick switch:checked, .ml-detail switch:checked, .ml-notices switch:checked {{ background-color: {accent}; }}
-        .ml-quick scale trough, .ml-detail scale trough {{
-          border-radius: 6px; min-height: 6px; background-color: alpha({accent}, .25);
-        }}
-        .ml-quick scale trough highlight, .ml-detail scale trough highlight {{ border-radius: 6px; }}
-        .ml-quick scale slider, .ml-detail scale slider {{
-          background: #f9f8ff; border: 1px solid alpha(white, .84); border-radius: 50%;
-        }}
-        .ml-detail entry.ml-detail-control, .ml-detail .ml-detail-device button {{
-          background-color: alpha(#eeebfd, .58);
-          background-image: linear-gradient(150deg, alpha(white, .51), transparent 49%, alpha(#c3eff4, .18));
-          border-color: alpha(white, .77);
-          box-shadow: inset 0 1px alpha(white, .89), 0 2px 4px alpha(#303863, .20);
-        }}
-        """
-        daylight_chrome += "\n".join(
-            f".ml-chrome-tile.ml-{name} {{ background-color: alpha({color}, .82); }}"
-            for name, color in DAYLIGHT_TILE_TINTS.items())
+            faces[name] = color if flat else f"alpha({color}, .80)"
+        else:
+            faces[name] = f"mix({shade}, {color}, .15)" if flat else f"alpha(mix({shade}, {color}, .17), .88)"
+    return faces
+
+
+def style(settings):
+    """GTK chrome material.
+
+    Glass (Balanced/Maximum): pastel translucent tiles, a light rim and a soft
+    contact shadow. Hover makes the body glow from inside; there is no accent
+    outline. Running dock items keep a quieter steady glow. Minimal (effects 0)
+    uses Material: solid faces, no gradients, glows or shadows, and a flat
+    state layer for hover and press.
+    """
+    text, muted, accent, glass, shade, rim, background = palette(settings)
+    theme = settings.get("theme")
+    flat = settings.get("effects") == 0
+    light = luminance(text) < .35
+    daylight = theme == "daylight"
+    motion = settings.get("animation") not in (5, "off")
+    red = "#e5484d"
+    faces = tile_faces(light, flat, shade)
+    selection = f"mix({shade}, {accent}, .36)"
+    transition = ("transition: background-color 160ms ease-out, background-image 160ms ease-out, "
+                  "box-shadow 200ms ease-out, color 120ms ease-out, -gtk-icon-transform 180ms ease-out;"
+                  if motion else "transition: none;")
+    if flat:
+        panel = glass if light else shade
+        panel_css = f"background-color: {panel}; background-image: none; border: 1px solid {panel}; box-shadow: none;"
+        top_css = panel_css
+        dock_css = panel_css
+        tile_rim = "transparent"
+        tile_light = "none"
+        button_face = f"mix({panel}, {text}, .06)"
+        rest = running = active = hover = pressed = "none"
+        hover_light = f"linear-gradient(alpha({accent}, .12), alpha({accent}, .12))"
+        pressed_light = f"linear-gradient(alpha({accent}, .22), alpha({accent}, .22))"
+        running_light = f"linear-gradient(alpha({accent}, .06), alpha({accent}, .06))"
+        active_light = f"linear-gradient(alpha({accent}, .14), alpha({accent}, .14))"
+        top_hover = f"background-color: alpha({accent}, .14); box-shadow: none;"
+    else:
+        if daylight:
+            panel_css = (
+                "background-color: alpha(#e8eefb, .62);"
+                "background-image: linear-gradient(180deg, alpha(white, .34), alpha(white, .06) 32%, "
+                "alpha(#efe6ff, .10) 70%, alpha(#e3f6fb, .16));"
+                "border: 1px solid alpha(white, .88);"
+                "box-shadow: inset 0 1px 1px alpha(white, .92), inset 0 -1px 1px alpha(white, .32);")
+            top_css = (
+                "background-color: alpha(#dde7f8, .56);"
+                "background-image: linear-gradient(180deg, alpha(white, .30), alpha(white, .04) 60%);"
+                "border: 1px solid alpha(white, .86);"
+                "box-shadow: inset 0 1px 1px alpha(white, .90), inset 0 -1px 1px alpha(white, .26);")
+            # Windows can pass under the dock. A dense, frosted body and tiles
+            # with their own pastel faces keep it visibly in front of them.
+            dock_css = (
+                "background-color: alpha(#e7ecfa, .84);"
+                "background-image: linear-gradient(180deg, alpha(white, .42), alpha(white, .08) 40%, alpha(#efe7ff, .20));"
+                "border: 1px solid alpha(white, .86);"
+                "box-shadow: inset 0 1px 1px alpha(white, .92), inset 0 -1px 1px alpha(white, .30);")
+        elif light:
+            panel_css = (f"background-color: alpha({glass}, .94);"
+                         "background-image: linear-gradient(180deg, alpha(white, .26), alpha(white, 0) 40%);"
+                         "border: 1px solid alpha(white, .80); box-shadow: inset 0 1px 1px alpha(white, .85);")
+            top_css = panel_css
+            dock_css = panel_css
+        else:
+            panel_css = (f"background-color: alpha({shade}, .93);"
+                         f"background-image: linear-gradient(180deg, alpha({glass}, .55), alpha({shade}, 0) 46%);"
+                         f"border: 1px solid alpha(mix({rim}, white, .25), .55);"
+                         "box-shadow: inset 0 1px 1px alpha(white, .10);")
+            top_css = panel_css
+            dock_css = (f"background-color: alpha({shade}, .90);"
+                        f"background-image: linear-gradient(180deg, alpha({glass}, .40), alpha({shade}, 0) 50%);"
+                        f"border: 1px solid alpha(mix({rim}, white, .25), .55);"
+                        "box-shadow: inset 0 1px 1px alpha(white, .10);")
+        if light:
+            tile_rim = "alpha(white, .84)"
+            tile_light = "linear-gradient(180deg, alpha(white, .42), alpha(white, .05) 62%)"
+            hover_light = "linear-gradient(180deg, alpha(white, .52), alpha(white, .12) 70%)"
+            pressed_light = "linear-gradient(180deg, alpha(white, .18), alpha(white, .06) 70%)"
+            running_light = active_light = tile_light
+            button_face = f"alpha({glass}, .66)"
+            contact = "0 1px 3px alpha(#2b3566, .17)"
+            rest = f"inset 0 1px alpha(white, .92), inset 0 0 0 0 alpha(white, 0), {contact}"
+
+            def glows(tone):
+                return (f"inset 0 1px alpha(white, .92), inset 0 0 10px 0 alpha({tone}, .30), {contact}",
+                        f"inset 0 1px alpha(white, .94), inset 0 0 12px 1px alpha({tone}, .42), 0 0 8px 1px alpha({tone}, .34)",
+                        f"inset 0 1px alpha(white, .98), inset 0 0 16px 2px alpha({tone}, .40), 0 0 14px 2px alpha({tone}, .55)",
+                        f"inset 0 2px 3px alpha({tone}, .34), inset 0 0 10px 1px alpha({tone}, .40), 0 0 6px alpha({tone}, .30)")
+            top_hover = ("background-color: alpha(white, .34);"
+                         f"box-shadow: inset 0 0 10px 1px alpha(white, .60), 0 0 8px alpha({accent}, .18);")
+        else:
+            tile_rim = "alpha(white, .13)"
+            tile_light = "linear-gradient(180deg, alpha(white, .08), alpha(white, 0) 60%)"
+            hover_light = "linear-gradient(180deg, alpha(white, .14), alpha(white, .03) 70%)"
+            pressed_light = "linear-gradient(180deg, alpha(black, .10), alpha(black, 0) 70%)"
+            running_light = active_light = tile_light
+            button_face = f"alpha({glass}, .72)"
+            contact = "0 1px 3px alpha(black, .40)"
+            rest = f"inset 0 1px alpha(white, .10), inset 0 0 0 0 alpha(white, 0), {contact}"
+
+            def glows(tone):
+                return (f"inset 0 1px alpha(white, .12), inset 0 0 10px 0 alpha({tone}, .20), {contact}",
+                        f"inset 0 1px alpha(white, .14), inset 0 0 12px 1px alpha({tone}, .30), 0 0 8px 1px alpha({tone}, .30)",
+                        f"inset 0 1px alpha(white, .18), inset 0 0 16px 2px alpha({tone}, .34), 0 0 14px 2px alpha({tone}, .50)",
+                        f"inset 0 2px 3px alpha(black, .35), inset 0 0 10px 1px alpha({tone}, .30), 0 0 4px alpha({tone}, .20)")
+            top_hover = ("background-color: alpha(white, .08);"
+                         f"box-shadow: inset 0 0 10px 1px alpha({accent}, .22), 0 0 8px alpha({accent}, .20);")
+    if not flat:
+        running, active, hover, pressed = glows(accent)
+    tone_rules = []
+    for name, tone in TILE_GLOWS.items():
+        if flat:
+            break
+        t_running, t_active, t_hover, t_pressed = glows(tone)
+        selector = f".ml-chrome-tile.ml-button.ml-{name}"
+        tone_rules.append(
+            f"{selector}:hover, {selector}.ml-running:hover, {selector}.ml-active:hover {{ box-shadow: {t_hover}; }}\n"
+            f"{selector}.ml-running {{ box-shadow: {t_running}; }}\n"
+            f"{selector}.ml-active {{ box-shadow: {t_active}; }}\n"
+            f"{selector}:active, {selector}:checked {{ box-shadow: {t_pressed}; }}")
+    tone_css = "\n".join(tone_rules)
+    workspace_on = ("alpha(#b9bcff, .80)" if light and not flat else f"mix({glass}, {accent}, .30)" if flat
+                    else f"alpha({accent}, .34)")
+    primary_text = "white" if luminance(accent) < .55 else text
+    tints = "\n".join(f".ml-chrome-tile.ml-{name}, .ml-tint.ml-{name} {{ background-color: {face}; }}"
+                      for name, face in faces.items())
     provider = Gtk.CssProvider()
     provider.load_from_data(f"""
         window.mainline-layer {{ background: transparent; }}
         .ml-top, .ml-handle, .ml-glass, .ml-caption {{
           color: {text}; border: 1px solid alpha({rim}, .95);
-          background-color: alpha({shade}, .89);
-          background-image: {panel_light}; box-shadow: {panel_rim};
+          background-color: alpha({shade}, .92); background-image: none; box-shadow: none;
         }}
-        .ml-top {{ border-radius: 0 0 10px 10px; padding: 1px 10px; }}
-        .ml-handle {{ border-radius: 12px; padding: 0; }}
-        .ml-grip {{ background-color: alpha({text}, .62); min-height: 4px; border-radius: 2px; }}
-        .ml-glass {{ border-radius: 20px; padding: 12px; }}
-        menu, popover {{
-          color: {text}; background-color: {shade}; background-image: {panel_light};
-          border: 1px solid alpha({rim}, .95); border-radius: 10px; padding: 4px;
-          box-shadow: {panel_rim};
+        .ml-glass, .ml-chrome-glass {{ {panel_css} }}
+        .ml-top.ml-chrome-glass {{ {top_css} }}
+        .ml-dock.ml-chrome-glass {{ {dock_css} }}
+        .ml-top {{ border-radius: 22px; padding: 1px 12px; }}
+        .ml-handle {{ border-radius: 13px; padding: 0; {dock_css} }}
+        .ml-grip {{ background-color: alpha({text}, .55); min-height: 4px; border-radius: 2px; }}
+        .ml-glass {{ border-radius: 22px; padding: 12px; }}
+
+        tooltip, tooltip.background {{
+          color: {text}; background-color: {glass if light else shade}; background-image: none;
+          border: 1px solid alpha({rim if not light else '#ffffff'}, .80); border-radius: 10px; box-shadow: none;
+          padding: 3px 6px; text-shadow: none;
         }}
-        menuitem {{ color: inherit; border-radius: 6px; }}
-        menuitem:hover, menuitem:focus {{ color: {text}; background-color: alpha({accent}, .23); }}
+        tooltip *, tooltip label {{ color: {text}; text-shadow: none; }}
+        menu, .menu, .context-menu, popover {{
+          color: {text}; background-color: {glass if light else shade}; background-image: none;
+          border: 1px solid alpha({rim if not light else '#ffffff'}, .85); border-radius: 12px; padding: 5px;
+          box-shadow: none;
+        }}
+        menuitem {{ color: inherit; border-radius: 8px; padding: 6px 10px; min-height: 22px; {transition} }}
+        menuitem:hover, menuitem:focus {{ color: {text}; background-color: alpha({accent}, .16);
+          box-shadow: inset 0 0 10px alpha({accent}, .14); }}
+        menu separator {{ background: alpha({text}, .10); min-height: 1px; margin: 4px 6px; }}
+
         .ml-glass combobox button, .ml-glass spinbutton {{
-          color: {text}; border: 1px solid alpha({rim}, .78); border-radius: 9px;
-          background-color: {shade}; background-image: {button_light}; box-shadow: {button_rim};
-          text-shadow: none; -gtk-icon-shadow: none;
+          color: {text}; border: 1px solid {tile_rim}; border-radius: 12px;
+          background-color: {button_face}; background-image: {tile_light}; box-shadow: {rest};
+          text-shadow: none; -gtk-icon-shadow: none; {transition}
+        }}
+        .ml-glass combobox button:hover, .ml-glass spinbutton:hover {{
+          background-image: {hover_light}; box-shadow: {hover};
         }}
         .ml-glass entry, .ml-glass spinbutton entry, .ml-glass spinbutton button {{
-          color: {text}; background-color: alpha({shade}, .82); background-image: none;
-          outline-color: {accent}; border-color: alpha({rim}, .65); text-shadow: none;
+          color: {text}; background-color: transparent; background-image: none;
+          outline-color: {accent}; border-color: transparent; box-shadow: none; text-shadow: none;
         }}
+        .ml-glass spinbutton button {{ border-radius: 10px; min-width: 26px; padding: 0 2px; }}
+        .ml-glass spinbutton button:hover {{ background-color: alpha({accent}, .14); }}
+        .ml-glass entry {{
+          background-color: {button_face}; border: 1px solid {tile_rim}; border-radius: 12px;
+          box-shadow: {rest}; {transition}
+        }}
+        .ml-glass entry:focus {{ box-shadow: {active}; }}
         .ml-glass entry selection {{ color: {text}; background-color: {selection}; }}
         .ml-glass checkbutton {{ color: {text}; }}
         .ml-glass checkbutton check {{
-          color: {text}; background-color: {shade}; background-image: {button_light};
-          border: 1px solid mix({rim}, {text}, .28); border-radius: 4px;
-          box-shadow: {button_rim}; -gtk-icon-shadow: none;
+          color: {primary_text}; background-color: {button_face}; background-image: none;
+          border: 1px solid mix({rim}, {text}, .28); border-radius: 5px;
+          box-shadow: none; -gtk-icon-shadow: none; min-width: 16px; min-height: 16px;
         }}
         .ml-glass checkbutton check:checked, .ml-glass checkbutton check:indeterminate {{
-          background-color: {selection}; background-image: none; border-color: {accent};
+          background-color: {accent}; background-image: none; border-color: {accent};
         }}
-        .ml-glass checkbutton:hover check {{ border-color: {accent}; }}
-        .ml-glass checkbutton:focus {{ outline: 1px solid {accent}; outline-offset: 1px; }}
+        .ml-glass checkbutton:hover check {{ box-shadow: 0 0 6px alpha({accent}, .35); }}
+        .ml-glass checkbutton:focus {{ outline: 2px solid alpha({accent}, .80); outline-offset: 1px; }}
         .ml-glass checkbutton:disabled {{ opacity: .50; }}
+
         .ml-caption {{ border-radius: 13px 13px 0 0; min-height: 34px; padding: 2px 6px; }}
         .ml-top label, .ml-glass label, .ml-caption label {{ color: inherit; }}
         .ml-top .ml-accent, .ml-glass .ml-accent, .ml-caption .ml-accent {{ color: {accent}; }}
@@ -290,108 +354,167 @@ def style(settings):
         .ml-clock {{ font-weight: 600; }}
         .ml-compact {{ font-size: .9em; }}
         .ml-large {{ font-size: 1.1em; }}
-        .ml-button {{ color: {text}; padding: 3px 8px; min-height: 0; min-width: 0;
-          border: 1px solid alpha({rim}, .62); border-radius: 11px;
-          background-color: alpha({glass}, .58);
-          background-image: {button_light}; box-shadow: {button_rim};
-          text-shadow: none; -gtk-icon-shadow: none;
-          transition: background-color 140ms ease-out, border-color 140ms ease-out; }}
-        .ml-top .ml-button {{ background: transparent; border-color: transparent; box-shadow: none; }}
-        .ml-button:hover {{ background-color: alpha({accent}, .22); border-color: alpha({accent}, .62); }}
-        .ml-button:active, .ml-button.ml-active {{ background-color: alpha({accent}, .34); border-color: {accent}; }}
-        .ml-button:focus {{ outline-color: {accent}; outline-style: solid; outline-width: 2px; outline-offset: -2px; }}
-        .ml-button:disabled {{ opacity: .50; }}
-        .ml-button.ml-close:hover {{ background-color: alpha(#c42b41, .32); }}
+
+        .ml-button {{ color: {text}; padding: 3px 9px; min-height: 0; min-width: 0;
+          border: 1px solid {tile_rim}; border-radius: 12px;
+          background-color: {button_face}; background-image: {tile_light}; box-shadow: {rest};
+          text-shadow: none; -gtk-icon-shadow: none; outline-color: transparent; {transition} }}
+        .ml-button:hover {{ background-image: {hover_light}; box-shadow: {hover}; }}
+        .ml-button:active, .ml-button:checked {{ background-image: {pressed_light}; box-shadow: {pressed}; }}
+        .ml-button.ml-active {{ background-image: {active_light}; box-shadow: {active}; }}
+        .ml-button.ml-active:hover {{ background-image: {hover_light}; box-shadow: {hover}; }}
+        .ml-button:focus {{ outline-color: alpha({accent}, .85); outline-style: solid; outline-width: 2px;
+          outline-offset: -2px; }}
+        .ml-button:disabled {{ opacity: .50; box-shadow: {rest}; background-image: {tile_light}; }}
+        .ml-button.ml-primary {{ color: {primary_text}; background-color: {accent};
+          background-image: {'none' if flat else 'linear-gradient(180deg, alpha(white, .26), alpha(white, 0) 70%)'};
+          border-color: {'transparent' if flat else 'alpha(white, .55)'}; }}
+        .ml-button.ml-primary label, .ml-button.ml-primary .ml-vector-icon {{ color: {primary_text}; }}
+        .ml-button.ml-primary:hover {{ background-color: mix({accent}, white, .12);
+          box-shadow: {'none' if flat else f'inset 0 1px alpha(white, .40), inset 0 0 12px 1px alpha(white, .30), 0 0 12px 1px alpha({accent}, .40)'}; }}
+        .ml-button.ml-close:hover, .ml-button.ml-close:active,
+        .ml-caption .ml-caption-button.ml-close:hover, .ml-caption .ml-caption-button.ml-close:active {{
+          color: white; background-color: {red}; background-image: none; border-color: {'transparent' if flat else 'alpha(white, .45)'};
+          box-shadow: {'none' if flat else f'inset 0 1px alpha(white, .30), inset 0 0 0 0 alpha(white, 0), 0 0 10px alpha({red}, .42)'};
+        }}
+        .ml-button.ml-close:active, .ml-caption .ml-caption-button.ml-close:active {{ background-color: mix({red}, black, .14); }}
+        .ml-button.ml-close:hover .ml-vector-icon, .ml-button.ml-close:active .ml-vector-icon,
+        .ml-caption-button.ml-close:hover .ml-vector-icon {{ color: white; }}
+
+        .ml-top .ml-button {{ background: transparent; border-color: transparent; box-shadow: none; border-radius: 14px; }}
+        .ml-top .ml-button:hover {{ {top_hover} }}
+        .ml-top .ml-button:active {{ background-color: alpha({accent}, .20); }}
+        .ml-workspaces {{ border-radius: 16px; background-color: {'transparent' if flat else 'alpha(white, .26)' if light else 'alpha(white, .05)'}; }}
+        .ml-top .ml-workspaces .ml-button {{ min-width: 22px; }}
+        .ml-top .ml-workspaces .ml-button.ml-active {{ background-color: {workspace_on};
+          box-shadow: {'none' if flat else 'inset 0 1px alpha(white, .70)' if light else f'inset 0 0 8px alpha({accent}, .30)'}; }}
+        .ml-top .ml-power {{ color: {text}; }}
+
         .ml-caption .ml-caption-button {{ min-width: 32px; min-height: 28px; padding: 1px 5px;
-          border-radius: 9px; color: {text};
-          background-image: linear-gradient(172deg, alpha({glass}, .88), alpha({shade}, .88));
-          box-shadow: inset 0 1px alpha(white, .32), inset 0 -1px alpha({accent}, .18); }}
-        .ml-caption .ml-caption-button:hover {{
-          background-image: linear-gradient(172deg, alpha({accent}, .34), alpha({shade}, .88));
-          border-color: alpha({accent}, .72);
+          border-radius: 9px; color: {text}; }}
+
+        .ml-chrome-tile, .ml-detail-tile, .ml-notice-card, .ml-overview-card {{
+          border: 1px solid {tile_rim}; border-radius: 14px;
+          background-image: {tile_light}; box-shadow: {rest}; {transition}
         }}
-        .ml-caption .ml-caption-button:active {{
-          background-image: linear-gradient(172deg, alpha({accent}, .45), alpha({shade}, .96));
-        }}
-        .ml-caption .ml-caption-button.ml-close:hover {{
-          color: white; border-color: #b1223c;
-          background-image: linear-gradient(172deg, #bc2a44, #79192b);
-        }}
-        .ml-caption .ml-caption-button.ml-close:active {{
-          color: white; background-image: linear-gradient(172deg, #952237, #79192b);
-        }}
-        .ml-dot {{ min-width: 6px; min-height: 4px; border-radius: 3px; margin: 0 1px; }}
-        .ml-dot.ml-running {{ background: {muted}; }} .ml-dot.ml-active {{ background: {accent}; }}
-        .ml-displays, .ml-entry {{ color: {text}; background: {shade}; }}
-        .ml-detail-device button {{ color: {text}; background: {shade}; border-color: {rim}; }}
-        .ml-glass treeview {{ color: {text}; background: {shade}; }}
+        .ml-detail-tile, .ml-notice-card, .ml-overview-card {{ padding: 6px 10px; background-color: {button_face}; }}
+        .ml-chrome-tile.ml-button:hover {{ background-image: {hover_light}; box-shadow: {hover}; }}
+        .ml-chrome-tile.ml-button:active, .ml-chrome-tile.ml-button:checked {{ background-image: {pressed_light}; box-shadow: {pressed}; }}
+        .ml-chrome-tile.ml-button.ml-running {{ background-image: {running_light}; box-shadow: {running}; }}
+        .ml-chrome-tile.ml-button.ml-active {{ background-image: {active_light}; box-shadow: {active}; }}
+        .ml-chrome-tile.ml-button.ml-running:hover, .ml-chrome-tile.ml-button.ml-active:hover {{
+          background-image: {hover_light}; box-shadow: {hover}; }}
+        .ml-chrome-tile.ml-button.ml-running:active, .ml-chrome-tile.ml-button.ml-active:active {{
+          background-image: {pressed_light}; box-shadow: {pressed}; }}
+        {tints}
+        {tone_css}
+
+        .ml-dot {{ min-width: 4px; min-height: 4px; border-radius: 3px; margin: 0 1px; background-color: transparent; {transition} }}
+        .ml-dot.ml-running {{ background-color: alpha({accent}, .55); min-width: 5px; }}
+        .ml-dot.ml-active {{ background-color: {accent}; min-width: 14px; }}
+        .ml-dock-item image {{ -gtk-icon-transform: none; }}
+        .ml-dock-item:hover image {{ -gtk-icon-transform: {'none' if not motion else 'translate(0, -2px) scale(1.08)'}; }}
+        .ml-dock-item:active image {{ -gtk-icon-transform: {'none' if not motion else 'scale(.94)'}; }}
+
+        .ml-displays, .ml-entry {{ color: {text}; }}
+        .ml-glass treeview {{ color: {text}; background: transparent; }}
         .ml-glass treeview header button {{
-          color: {text}; background-color: {glass}; background-image: {button_light};
-          border-color: {rim}; box-shadow: none; text-shadow: none;
+          color: {text}; background-color: transparent; background-image: none;
+          border-color: transparent; box-shadow: none; text-shadow: none;
         }}
         .ml-glass list {{ color: {text}; background: transparent; }}
-        .ml-glass row:selected {{ background: alpha({accent}, .22); color: {text}; }}
+        .ml-glass row:selected {{ background: alpha({accent}, .18); color: {text}; }}
         .ml-glass row:focus {{ outline-color: {accent}; }}
         .ml-glass trough highlight, .ml-glass switch:checked {{ background-color: {accent}; }}
         .ml-scroll, .ml-scroll viewport {{ background-color: transparent; }}
+        .ml-scroll scrollbar {{ background: transparent; border: none; }}
+        .ml-scroll scrollbar slider {{ background-color: alpha({text}, .28); border-radius: 4px; min-width: 4px; }}
         window.ml-window, .ml-window decoration {{ background: {background}; color: {text}; }}
-        .ml-dock {{ border-radius: 26px; padding: 7px 8px; }}
+
+        .ml-dock {{ border-radius: 26px; padding: 1px 8px; }}
+        .ml-dock-flow {{ margin: 6px 3px; }}
         .ml-quick {{ border-radius: 26px; padding: 12px; }}
-        .ml-detail, .ml-notices, .ml-overview {{ border-radius: 26px; padding: 12px; font-size: 15px; }}
+        .ml-detail, .ml-notices, .ml-overview, .ml-power-sheet, .ml-editor {{ border-radius: 26px; padding: 12px; font-size: 15px; }}
+        .ml-context {{ border-radius: 16px; padding: 6px; font-size: 15px; }}
+        .ml-context .ml-context-item {{ background-color: transparent; background-image: none; border-color: transparent;
+          box-shadow: none; padding: 0 10px; min-height: 36px; border-radius: 10px; }}
+        .ml-context .ml-context-item:hover {{ background-color: alpha({accent}, .14);
+          box-shadow: {'none' if flat else f'inset 0 0 12px alpha({accent}, .14)'}; }}
+        .ml-context .ml-context-item.ml-danger:hover {{ background-color: alpha({red}, .16); }}
+        .ml-context .ml-context-title {{ color: {muted}; font-size: 13px; padding: 4px 10px 2px 10px; }}
+        .ml-context-separator {{ background-color: alpha({text}, .10); min-height: 1px; margin: 4px 8px; }}
         .ml-detail-heading {{ min-height: 48px; }}
-        .ml-detail-heading .ml-heading, .ml-notices .ml-heading {{ font-size: 17px; }}
-        .ml-detail .ml-muted, .ml-notices .ml-muted, .ml-overview .ml-muted {{ font-size: 13px; }}
-        .ml-detail-tile, .ml-notice-card, .ml-overview-card {{
-          padding: 6px 9px; border-radius: 14px; border: 1px solid alpha({rim}, .78);
-          background-color: alpha({glass}, .56); background-image: {button_light}; box-shadow: {button_rim};
-        }}
+        .ml-detail-heading .ml-heading, .ml-notices .ml-heading, .ml-power-sheet .ml-heading, .ml-editor .ml-heading {{ font-size: 17px; }}
+        .ml-detail .ml-muted, .ml-notices .ml-muted, .ml-overview .ml-muted, .ml-power-sheet .ml-muted, .ml-editor .ml-muted {{ font-size: 13px; }}
         .ml-detail-item {{ min-height: 42px; }}
         .ml-detail-title {{ font-weight: 600; }}
         .ml-detail-level {{ font-size: 13px; }}
         .ml-detail-control, .ml-detail .ml-detail-device button {{
-          min-width: 20px; min-height: 38px; padding: 0 9px; border-radius: 12px;
+          min-width: 20px; min-height: 38px; padding: 0 10px; border-radius: 12px;
         }}
         .ml-detail switch {{ margin: 0 2px; min-width: 44px; }}
-        .ml-detail-stream {{ background-color: alpha({shade}, .28); border-radius: 12px; padding: 2px 6px; }}
-        .ml-detail-app-icon {{ background-color: alpha({accent}, .18); min-width: 32px;
-                              border-radius: 9px; margin: 3px 0; }}
+        .ml-detail-stream {{ background-color: alpha({text}, .05); border-radius: 12px; padding: 2px 6px; }}
+        .ml-detail-app-icon {{ background-color: {faces['sky']}; min-width: 32px; border-radius: 10px; margin: 3px 0; }}
         .ml-detail-password button.ml-password-reveal {{ min-width: 38px; padding: 0; }}
-        .ml-detail-password button.ml-password-reveal:checked {{ background-color: alpha({accent}, .22); }}
         .ml-detail entry.ml-device-filter image {{ color: {accent}; }}
+        .ml-quick switch, .ml-detail switch, .ml-notices switch {{
+          background-image: none; background-color: alpha({accent}, .22); border-radius: 15px; border-color: transparent;
+        }}
+        .ml-quick switch:checked, .ml-detail switch:checked, .ml-notices switch:checked {{ background-color: {accent}; }}
+        .ml-quick switch slider, .ml-detail switch slider, .ml-notices switch slider {{
+          background-color: #fbfaff; background-image: none; border-radius: 50%; border-color: alpha(white, .8);
+          box-shadow: {'none' if flat else '0 1px 2px alpha(black, .22)'};
+        }}
+        .ml-quick scale trough, .ml-detail scale trough {{
+          border-radius: 6px; min-height: 6px; background-color: alpha({accent}, .22); border: none;
+        }}
+        .ml-quick scale trough highlight, .ml-detail scale trough highlight {{ border-radius: 6px; background-color: {accent}; }}
+        .ml-quick scale slider, .ml-detail scale slider {{
+          background: #fbfaff; border: 1px solid alpha(white, .84); border-radius: 50%; min-width: 18px; min-height: 18px;
+          box-shadow: {'none' if flat else '0 1px 3px alpha(black, .25)'};
+        }}
         .ml-overview-card {{ border-radius: 18px; padding: 8px; }}
-        .ml-overview-well {{ border-radius: 10px; background: alpha({text}, .07); }}
-        .ml-overview-card.ml-current-window {{ border-color: {accent}; }}
+        .ml-overview-well {{ border-radius: 12px; background: alpha({text}, .06); }}
+        .ml-overview-card.ml-current-window {{ box-shadow: {active}; }}
         .ml-overview-activate {{ font-weight: 600; }}
         .ml-window-menu {{ border-radius: 16px; }}
-        .ml-chrome-glyph, .ml-chrome-tile .ml-vector-icon, .ml-dock-search .ml-vector-icon {{ color: {accent}; }}
-        .ml-dock-item.ml-button {{ padding: 2px; }}
+        .ml-chrome-glyph, .ml-chrome-tile .ml-vector-icon, .ml-dock-search .ml-vector-icon,
+        .ml-context .ml-vector-icon, .ml-power-sheet .ml-vector-icon {{ color: {accent}; }}
+        .ml-dock-item.ml-button {{ padding: 2px; border-radius: 16px; }}
         .ml-dock-item label, .ml-dock-search label {{ font-size: 13px; }}
+        .ml-dock-search.ml-button {{ border-radius: 22px; padding: 0 14px; }}
         .ml-quick .ml-heading {{ font-size: 17px; }}
         .ml-quick .ml-muted {{ font-size: 13px; }}
-        .ml-quick .ml-chrome-tile {{ min-height: 38px; padding: 0 9px; }}
-        .ml-quick .ml-radio-tile, .ml-quick .ml-media-tile {{ min-height: 54px; }}
-        .ml-quick button.ml-quick-header {{ min-width: 38px; min-height: 38px; padding: 0; }}
+        .ml-quick .ml-chrome-tile {{ min-height: 40px; padding: 0 10px; }}
+        .ml-quick .ml-radio-tile, .ml-quick .ml-media-tile {{ min-height: 56px; }}
+        .ml-quick button.ml-quick-header, .ml-header-action {{ min-width: 40px; min-height: 40px; padding: 0; }}
         .ml-quick button.ml-details-link {{
-          color: {text}; background: transparent; padding: 0 6px; min-height: 38px;
+          color: {text}; background: transparent; padding: 0 6px; min-height: 40px;
           border-color: transparent; box-shadow: none;
         }}
-        .ml-quick button.ml-details-link:hover {{ background-color: alpha({accent}, .15); }}
+        .ml-quick button.ml-details-link:hover {{ background-color: alpha(white, {'.0' if flat else '.20' if light else '.06'});
+          box-shadow: none; }}
+        .ml-power-row.ml-button {{ min-height: 48px; padding: 0 14px; border-radius: 16px; }}
+        .ml-power-confirm {{ padding: 8px 12px; border-radius: 16px; }}
         .ml-launcher {{ border-radius: 26px; padding: 15px; font-size: 15px; }}
         .ml-launcher .ml-heading {{ font-size: 17px; }}
         .ml-launcher .ml-muted {{ font-size: 13px; }}
         .ml-launcher label.ml-launcher-placeholder {{ color: {muted}; }}
-        .ml-launcher .ml-launcher-control {{
-          border-radius: 12px; min-width: 0; min-height: 0; padding: 0 8px;
-        }}
+        .ml-launcher .ml-launcher-control {{ border-radius: 12px; min-width: 0; min-height: 0; padding: 0 8px; }}
+        .ml-launcher entry.ml-launcher-control {{ border-radius: 20px; padding: 0 12px; }}
         .ml-launcher entry.ml-launcher-control image {{ color: {accent}; }}
-        .ml-launcher .ml-launcher-card {{
-          border-radius: 22px; padding: 8px 12px; font-weight: 600;
-        }}
-        .ml-launcher .ml-launcher-card:focus, .ml-launcher .ml-launcher-card:hover {{
-          border-color: {accent}; outline-color: {accent};
-        }}
-        {daylight_chrome}
-        {dock_material}
+        .ml-launcher .ml-launcher-card {{ border-radius: 20px; padding: 8px 12px; font-weight: 600; }}
+        .ml-launcher .ml-launcher-card:focus {{ outline-color: alpha({accent}, .85); }}
+        .ml-launcher-grid flowboxchild {{ padding: 0; }}
+        .ml-editor-section {{ font-weight: 600; font-size: 15px; margin-top: 4px; }}
+        .ml-segment {{ border-radius: 12px; background-color: alpha({text}, .06); padding: 2px; }}
+        .ml-segment .ml-button {{ background-color: transparent; background-image: none; border-color: transparent;
+          box-shadow: none; padding: 0 10px; min-height: 30px; border-radius: 10px; font-size: 13px; }}
+        .ml-segment .ml-button:hover {{ background-color: alpha(white, {'.0' if flat else '.40' if light else '.08'});
+          box-shadow: {'none' if flat else f'inset 0 0 8px alpha({accent}, .16)'}; }}
+        .ml-segment .ml-button:checked {{ background-color: {workspace_on}; box-shadow: none; }}
+        .ml-module-row {{ min-height: 44px; padding: 0 6px 0 10px; }}
+        .ml-module-row .ml-header-action {{ min-width: 32px; min-height: 32px; }}
         """.encode())
     return provider
 
@@ -416,7 +539,15 @@ def icon(name, size=20):
     drawing.set_size_request(size, size)
 
     def draw(widget, cr):
-        cr.translate((widget.get_allocated_width() - size) / 2, (widget.get_allocated_height() - size) / 2)
+        width, height = widget.get_allocated_width(), widget.get_allocated_height()
+        # GlyphMotion eases these for a hovered or pressed dock item.
+        lift, press = getattr(widget, "lift", 0.0), getattr(widget, "press", 0.0)
+        if lift or press:
+            zoom = 1 + .10 * lift - .07 * press
+            cr.translate(width / 2, height / 2 - 2.0 * lift + .8 * press)
+            cr.scale(zoom, zoom)
+            cr.translate(-width / 2, -height / 2)
+        cr.translate((width - size) / 2, (height - size) / 2)
         cr.scale(size / 24, size / 24)
         color = widget.get_style_context().get_color(widget.get_state_flags())
         cr.set_source_rgba(color.red, color.green, color.blue, color.alpha)
@@ -435,6 +566,61 @@ def icon(name, size=20):
 
     drawing.connect("draw", draw)
     return drawing
+
+
+class GlyphMotion:
+    """Lift a dock glyph on hover and press it in on click, easing both states.
+
+    The glyph keeps its allocation, so neighbouring items never move. With
+    reduced motion the final state is applied at once.
+    """
+
+    def __init__(self, widget, glyph, enabled):
+        self.glyph = glyph
+        self.enabled = enabled
+        self.values = [0.0, 0.0]
+        self.targets = [0.0, 0.0]
+        self.tick = 0
+        self.last = None
+        widget.connect("state-flags-changed", self.changed)
+
+    def changed(self, widget, _previous):
+        flags = widget.get_state_flags()
+        self.targets = [float(bool(flags & Gtk.StateFlags.PRELIGHT)), float(bool(flags & Gtk.StateFlags.ACTIVE))]
+        if not self.enabled():
+            if self.tick:
+                self.glyph.remove_tick_callback(self.tick)
+                self.tick = 0
+            self.values = list(self.targets)
+            self.apply()
+        elif not self.tick and self.values != self.targets:
+            self.last = None
+            self.tick = self.glyph.add_tick_callback(self.step)
+
+    def step(self, _glyph, clock):
+        now = clock.get_frame_time() / 1e6
+        elapsed = .016 if self.last is None else min(.05, max(0.0, now - self.last))
+        self.last = now
+        settled = True
+        for index, seconds in ((0, .16), (1, .08)):
+            delta = self.targets[index] - self.values[index]
+            step = elapsed / seconds
+            if abs(delta) <= step:
+                self.values[index] = self.targets[index]
+            else:
+                self.values[index] += step if delta > 0 else -step
+                settled = False
+        self.apply()
+        if settled:
+            self.tick = 0
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def apply(self):
+        hover, press = self.values
+        self.glyph.lift = hover * hover * (3 - 2 * hover)
+        self.glyph.press = press
+        self.glyph.queue_draw()
 
 
 def app_icon(app, fallback, size=24):
@@ -456,7 +642,9 @@ def button(text, activate, symbol=None, *, show_label=False, focus=True):
         widget.add(icon(symbol))
     else:
         widget.set_label(text)
-    widget.set_tooltip_text(text)
+    if symbol and not show_label:
+        # A visible caption already names the control. Only icon buttons need a tooltip.
+        widget.set_tooltip_text(text)
     widget.get_accessible().set_name(text)
     widget.connect("clicked", lambda w: activate())
     return widget
