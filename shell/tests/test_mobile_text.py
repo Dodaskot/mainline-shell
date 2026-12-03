@@ -167,8 +167,21 @@ def run_editor(stage, result, cpu, link_properties=False):
                      f'surface {width}×{height}', session)
 
         def press_control(label, name, hold=0):
-            rect = accessible(label, name).get_extents(Atspi.CoordType.WINDOW)
-            click((rect.x + rect.width//2, rect.y + rect.height//2), hold)
+            if label:
+                accessible(label, name)
+
+            def visible_center():
+                control = accessible(None, name, optional=True)
+                if control is None:
+                    return None
+                rect = control.get_extents(Atspi.CoordType.WINDOW)
+                bounds = state()['outputs'][0]['rect']
+                within_x = 0 <= rect.x < rect.x + rect.width <= bounds['width']
+                within_y = 0 <= rect.y < rect.y + rect.height <= bounds['height']
+                if within_x and within_y:
+                    return rect.x + rect.width//2, rect.y + rect.height//2
+
+            click(wait_for(visible_center, f'{name} in the current output', session), hold)
 
         resize(390, 630)
         pointer = VirtualPointer(work, env)
