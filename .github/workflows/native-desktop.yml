@@ -85,6 +85,10 @@ jobs:
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_notifications_live.py" \
             --stage "$stage" --artifacts "$out/notifications-live"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_visible_back.py" \
+            --stage "$stage" --artifacts "$out/files-visible-back"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_player_video_seek.py" \
+            --player "$lib/mainline-shell-player"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_density.py" \
             --stage "$stage" --artifacts "$out/dock-density"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_terminal_shortcuts.py" \
@@ -160,6 +164,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/dock-density/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/terminal-shortcuts/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/notifications-live/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/files-visible-back/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/light/
             ${{ steps.verify.outputs.artifacts_dir }}/cross-output-*/
             ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*
