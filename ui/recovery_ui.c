@@ -803,6 +803,9 @@ static bool mobile_system_fixed(const App *a);
 static Rect mobile_system_viewport(const App *a);
 static void render_mobile_system(App *a);
 static bool mobile_text_fixed(const App *a);
+static bool mobile_link_info_fixed(const App *a);
+static Rect mobile_link_info_viewport(const App *a);
+static void render_mobile_link_info(App *a);
 static bool mobile_text_input(const App *a);
 static bool mobile_text_dialog_fixed(const App *a);
 static bool mobile_text_dialog_input(const App *a);
@@ -1080,6 +1083,7 @@ static int page_height_base(const App*a){
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_link_info_fixed(a))return mobile_link_info_viewport(a).h;
     if(mobile_system_fixed(a))return mobile_system_viewport(a).h;
     if(mobile_player_fixed(a))return mobile_player_viewport().h;
     if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a).h;
@@ -1097,6 +1101,7 @@ static int page_height(const App*a){
 }
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_link_info_fixed(a))return mobile_link_info_viewport(a);
     if(mobile_system_fixed(a))return mobile_system_viewport(a);
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a);
@@ -1115,6 +1120,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_link_info_fixed(a))return true;
     if(mobile_system_fixed(a)&&a->screen!=POWER_CONFIRM)return true;
     if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
     if(desktop_browser_start_scrolls(a)||mobile_browser_scrolls(a)||desktop_glass_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
@@ -6865,6 +6871,9 @@ static void render_file_info(App*a){
     if(a->mi_review){render_module_review(a);return;}
     if(a->aq_review){render_apk_review(a);return;}
     if(a->systems_pick_manifest){if(a->systems_pick_script)render_systems_script(a);else render_systems_manifest(a);return;}
+#ifdef MAINLINE_SHELL
+    if(mobile_link_info_fixed(a)){render_mobile_link_info(a);return;}
+#endif
     heading(a,"File actions",file_type_label(&a->fs_selected),true);rounded(a,(Rect){28,242,664,354},24,PANEL);
     raw_text(true);wrapped(a,52,264,608,1,TEXT,a->fs_selected.name,2);wrapped(a,52,354,608,0,MUTED,a->fs_selected.path,3);raw_text(false);
     char bytes[64],metadata[192];human_bytes(a->fs_selected.size,bytes,sizeof(bytes));text(a,52,456,0,ORANGE,bytes);
@@ -7729,7 +7738,7 @@ static bool files_open_viewer(App*a,int index){
 #endif
 static int status_touch_height(const App *a){
 #ifdef MAINLINE_SHELL
-    if(mobile_file_volumes_fixed(a))return mobile_file_volumes_status_height();
+    if(mobile_link_info_fixed(a)||mobile_file_volumes_fixed(a))return mobile_file_volumes_status_height();
     if(mobile_browser_reflow(a))return mobile_browser_status_height(a);
     if(mobile_text_dialog_fixed(a))return mobile_text_dialog_status_height(a);
 #else
@@ -7843,7 +7852,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
+        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);

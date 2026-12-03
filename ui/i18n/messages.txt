@@ -3077,6 +3077,7 @@ Screen
 Search in folder
 Search settings
 Selection copied
+Size
 Sound settings
 System and session
 The selected entry changed

@@ -9378,3 +9378,6 @@ msgstr "Активувати"
 
 msgid "Windows"
 msgstr "Вікна"
+
+msgid "Size"
+msgstr "Розмір"

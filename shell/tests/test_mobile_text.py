@@ -30,7 +30,7 @@ MATCH = 'Єнот'
 REPLACEMENT = MATCH + '\n'
 
 
-def run_editor(stage, result, cpu):
+def run_editor(stage, result, cpu, link_properties=False):
     with tempfile.TemporaryDirectory(prefix='ml-text.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         env = os.environ.copy()
@@ -48,6 +48,9 @@ def run_editor(stage, result, cpu):
         home = Path(env['HOME'])
         fixture = home / 'Notebook.txt'
         fixture.write_text(BASE)
+        link = home / 'Посилання на Notebook.txt'
+        if link_properties:
+            link.symlink_to(fixture.name)
         folder = home / 'Drafts'
         folder.mkdir()
         duplicate = folder / 'Нотатка.txt'
@@ -201,6 +204,61 @@ def run_editor(stage, result, cpu):
             return rect
 
         accessible(None, 'Folder actions')
+        if link_properties:
+            def open_link_properties():
+                press_control('link-files', f'Actions for {link.name}')
+                press_control('link-menu', 'Properties')
+                return accessible(None, 'Properties', role=Atspi.Role.FRAME)
+
+            screen = open_link_properties()
+            assert link.name in screen.get_description() and fixture.name in screen.get_description()
+            assert accessible(None, 'Apps', optional=True) is None
+            assert not accessible(None, 'Open resolved target').get_state_set().contains(Atspi.StateType.ENABLED)
+            layouts = {}
+            for name, width, height, angle in (
+                ('portrait', 360, 800, '0'), ('compact', 320, 520, '0'),
+                ('landscape-90', 360, 800, '90'), ('landscape-270', 540, 1204, '270'),
+                ('portrait-return', 360, 800, '0'),
+            ):
+                resize(width, height)
+                if angle != '0':
+                    rotate(angle)
+                w, h = (width, height) if angle == '0' else (height, width)
+                control_width = (min(w, 720) - 44) // 2
+                resolve = touch_rect('Resolve link', width=lambda value: value == control_width)
+                follow = touch_rect('Open resolved target', width=lambda value: value in (control_width, control_width + 1))
+                assert resolve.y == follow.y and 0 <= resolve.x < follow.x < w and resolve.y + 48 <= h - 20
+                shot = frame(f'link-{name}')
+                with Image.open(shot) as image:
+                    assert image.size == (2 * w, 2 * h), image.size
+                layouts[name] = {label: [rect.x, rect.y, rect.width, rect.height]
+                                 for label, rect in [('resolve', resolve), ('follow', follow)]}
+                if angle == '90':
+                    press(109)  # Page Down keeps both operations visible while scrolling the facts.
+                    touch_rect('Resolve link', 'link-landscape-scrolled', lambda value: value == control_width)
+
+            press_control(None, 'Back')
+            accessible(None, link.name)
+            open_link_properties()
+            press_control(None, 'Resolve link')
+
+            def resolved():
+                frame_node = accessible(None, 'Properties', optional=True, role=Atspi.Role.FRAME)
+                return frame_node and f'VOLUME: /{fixture.name}' in frame_node.get_description()
+
+            wait_for(resolved, 'real relative symlink resolved in its volume', session)
+            target = accessible('link-resolved', 'Open resolved target')
+            assert target.get_state_set().contains(Atspi.StateType.ENABLED)
+            press_control(None, 'Open resolved target')
+            accessible('link-opened-real-target', 'Text file', role=Atspi.Role.FRAME)
+            find('link-opened-real-target', 'Needle')
+            assert link.is_symlink() and link.readlink() == Path(fixture.name) and fixture.read_text() == BASE
+            receipt = {'link': link.name, 'resolved': fixture.name, 'output_scale': 2, 'layouts': layouts,
+                       'inspected_and_opened_real_target': True, 'back_to_files': True, 'cpu_requested': cpu}
+            (result / 'receipt.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
+            print(json.dumps(receipt, ensure_ascii=False))
+            return
+
         resize(320, 520)
         press(38, 4)  # Ctrl+L enters the independent Files path editor
         entry = wait_entry('Folder path')
@@ -375,9 +433,10 @@ def main():
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--cpu', action='store_true')
+    parser.add_argument('--link-properties', action='store_true', help='exercise a real symbolic link in Files')
     options = parser.parse_args()
     options.artifacts.mkdir(parents=True, exist_ok=True)
-    run_editor(options.stage.resolve(), options.artifacts.resolve(), options.cpu)
+    run_editor(options.stage.resolve(), options.artifacts.resolve(), options.cpu, options.link_properties)
 
 
 if __name__ == '__main__':

@@ -9267,3 +9267,9 @@ msgstr "Activar"
 
 msgid "Windows"
 msgstr "Ventanas"
+
+msgid "Properties"
+msgstr "Propiedades"
+
+msgid "Size"
+msgstr "Tamaño"

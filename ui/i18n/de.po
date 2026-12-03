@@ -9288,3 +9288,9 @@ msgstr "Fokus"
 
 msgid "Windows"
 msgstr "Fenster"
+
+msgid "Properties"
+msgstr "Eigenschaften"
+
+msgid "Size"
+msgstr "Größe"

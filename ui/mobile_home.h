@@ -76,6 +76,14 @@ static void mobile_home_neutral_tile(App *a,Rect r,int id,int radius){
         veil(a,r,radius,ORANGE,pressed(a,id)?58u:24u);
 }
 
+static void mobile_home_foreground_tile(App *a,Rect r,int id,int radius){
+    /* A raised control on a larger live pane has its own foreground rim. */
+    bool gpu=gg_mode;
+    gg_mode=false;
+    mobile_home_neutral_tile(a,r,id,radius);
+    gg_mode=gpu;
+}
+
 static void mobile_home_button(App *a,Rect r,int id,int glyph,const char *label,bool enabled){
     if(id==D_SETTINGS||id==D_EDIT_PINS)mobile_home_neutral_tile(a,r,id,14);
     else desktop_settings_tile(a,r,id,14,-1);

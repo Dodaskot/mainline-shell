@@ -662,6 +662,7 @@ static void accessible_sync(App *a)
         a->screen == GLASS_SETTINGS ? "Glass" : a->screen == THEME ? "Theme" : a->screen == ANIMATIONS ? "Animations" :
         a->screen == THEME_EDITOR ? te_label("Theme editor","Редактор теми","Themeneditor") :
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
+        mobile_link_info_fixed(a) ? "Properties" :
         a->screen==RESULT&&mobile_text_dialog_fixed(a) ? "Not completed" :
         a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a) ? (a->fs_pending.save_as ? "Save as" : "Write text") :
         mobile_text_fixed(a) ? (a->screen==FILE_EDIT ? "Edit text" : a->screen==FILE_DISCARD ? "Discard edits?" : "Text file") :
@@ -682,6 +683,13 @@ static void accessible_sync(App *a)
     } else if (!protected && desktop_windows_visible(a) && mobile_home_fixed(a)) {
         char details[192];
         mobile_overview_summary(details,sizeof(details));
+        if(g_strcmp0(atk_object_get_description(accessible_page),details))
+            atk_object_set_description(accessible_page,details);
+    } else if (!protected && mobile_link_info_fixed(a)) {
+        char details[3*PATH_LEN+sizeof(a->fs_selected.name)+192];
+        snprintf(details,sizeof(details),"%s\n%s: %s\n%s: %s\n%s: %s",a->fs_selected.name,
+                 tr("PATH"),a->fs_selected.path,tr("LINK TEXT"),mobile_link_info_raw_target(a),
+                 tr("RESOLVED INSIDE THIS VOLUME"),mobile_link_info_resolved_target(a));
         if(g_strcmp0(atk_object_get_description(accessible_page),details))
             atk_object_set_description(accessible_page,details);
     } else if (!protected && a->screen==RESULT&&mobile_text_dialog_fixed(a)) {

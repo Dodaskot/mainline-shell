@@ -42,12 +42,7 @@ static void mobile_overview_summary(char *label,size_t size){
 
 static void mobile_overview_action(App *a,Rect r,int action,bool close,const char *title){
     const char *verb=tr(close?"Close":"Focus");
-    /* The card provides live GPU optics. Keep the smaller, raised control in
-       the foreground so the card and the button do not share an inlay mask. */
-    bool gpu=gg_mode;
-    gg_mode=false;
-    mobile_home_neutral_tile(a,r,action,17);
-    gg_mode=gpu;
+    mobile_home_foreground_tile(a,r,action,17);
     int size=MOBILE_ICON_LP,x=r.x+8,y=r.y+(r.h-size)/2;
     uint32_t c=ORANGE;
     if(close)icon(a,ICON_CLOSE,x,y,size,c);

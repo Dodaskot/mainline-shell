@@ -142,6 +142,8 @@ jobs:
             --pip-only --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-pip"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_text.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-text" --cpu
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_text.py" \
+            --stage "$mobile_stage" --artifacts "$out/mobile-link-properties" --cpu --link-properties
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_cold_start.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-cold-start"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
