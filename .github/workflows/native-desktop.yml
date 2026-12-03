@@ -132,6 +132,8 @@ jobs:
             --stage "$mobile_stage" --results "$out/mobile-notifications"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_themes.py" \
             --stage "$mobile_stage" --results "$out/mobile-themes"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_themes.py" \
+            --volume-picker --stage "$mobile_stage" --results "$out/mobile-volume-picker"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_player.py" \
             --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-player"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_player.py" \
