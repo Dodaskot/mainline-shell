@@ -288,6 +288,7 @@ struct mainline_toplevel {
 	uint32_t id;
 	struct wlr_box restored, pending_geometry;
 	uint32_t restore_serial;
+	int committed_width, committed_height;
 	bool restore_pending;
 	struct parked_window *parked;
 	bool maximized, fullscreen, minimized;
@@ -2551,6 +2552,11 @@ static void toplevel_unmapped(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, commit);
+	struct wlr_box geometry = window_geometry(toplevel);
+	bool resized = toplevel->committed_width > 0 && toplevel->committed_height > 0 &&
+		(geometry.width != toplevel->committed_width || geometry.height != toplevel->committed_height);
+	toplevel->committed_width = geometry.width;
+	toplevel->committed_height = geometry.height;
 
 	uint32_t serial = toplevel->xdg_toplevel->base->current.configure_serial;
 	if (toplevel->restore_pending && (uint32_t)(serial - toplevel->restore_serial) <= INT32_MAX) {
@@ -2561,15 +2567,23 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	bool decoration_changed = window_decoration_sync_mode(toplevel);
 	if (decoration_changed) {
 		window_decoration_cancel(toplevel);
-		if (toplevel->output && !window_is_placed(toplevel)) {
-			const struct wlr_box *area = &toplevel->output->usable;
-			struct wlr_scene_node *node = &toplevel->scene_tree->node;
-			struct wlr_box geometry = window_geometry(toplevel);
-			geometry.x = node->x;
-			geometry.y = node->y;
-			relocate_window_box(toplevel, &geometry, area, area);
+	}
+	/* Toolkits can round a floating window to a different size after a
+	 * scale change. Apply the workarea to the committed geometry as well. */
+	if ((decoration_changed || (resized && !toplevel->server->mobile)) &&
+			toplevel->output && !window_is_placed(toplevel) && !toplevel->restore_pending &&
+			toplevel != toplevel->server->grabbed_toplevel) {
+		const struct wlr_box *area = &toplevel->output->usable;
+		struct wlr_scene_node *node = &toplevel->scene_tree->node;
+		geometry.x = node->x;
+		geometry.y = node->y;
+		relocate_window_box(toplevel, &geometry, area, area);
+		if (geometry.x != node->x || geometry.y != node->y) {
 			window_set_position(toplevel, geometry.x, geometry.y);
+			desktop_changed(toplevel->server);
 		}
+	}
+	if (decoration_changed) {
 		update_window_layout(toplevel);
 	} else if (toplevel->snap && !toplevel->maximized && !toplevel->fullscreen && toplevel->output) {
 		/* Content commits only affect placement when the client outgrows its half. */

@@ -152,6 +152,8 @@ jobs:
             --stage "$stage" --artifacts "$out/pointer-resize"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_fractional_scale.py" \
             --stage "$stage" --artifacts "$out/fractional-scale"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_floating_scale_fit.py" \
+            --stage "$stage" --artifacts "$out/floating-scale-fit"
           if bwrap --unshare-all --ro-bind / / /usr/bin/true; then
             /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_browser_viewport.py" \
               --stage "$stage" --artifacts "$out/browser-viewport" --4k
@@ -240,6 +242,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-player/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-display/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/pointer-resize/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/floating-scale-fit/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/deferred-restore/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/drag-drop/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/client-close-*/**/*
