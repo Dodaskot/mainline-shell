@@ -819,10 +819,10 @@ fail:
 }
 #endif
 
-static void picture_send(unsigned int seq, int fd, int w, int h, int turn)
+static void picture_send(unsigned int seq, int fd, int w, int h, int turn, int source_w, int source_h)
 {
 	char text[96];
-	int n = snprintf(text, sizeof(text), "picture %u %d %d %d\n", seq, w, h, turn);
+	int n = snprintf(text, sizeof(text), "picture %u %d %d %d %d %d\n", seq, w, h, turn, source_w, source_h);
 	char cmsgbuf[CMSG_SPACE(sizeof(int))];
 	memset(cmsgbuf, 0, sizeof(cmsgbuf));
 	struct iovec io = { text, (size_t)n };
@@ -919,7 +919,7 @@ static void *picture_thread(void *arg)
 	}
 	munmap(map, bytes);
 	if (converted) {
-		picture_send(job.seq, out, w, h, turn);
+		picture_send(job.seq, out, w, h, turn, frame->width, frame->height);
 		why = NULL;
 	}
 	close(out);

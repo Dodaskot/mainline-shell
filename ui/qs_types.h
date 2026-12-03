@@ -108,6 +108,8 @@ typedef struct {
     bool from_queue;              /* the viewer shows the player's photos */
     int back;                     /* the page the viewer returns to (an enum Screen) */
     uint32_t *pixels; int w, h;   /* the picture shown, XRGB, turned as its EXIF says */
+    int original_w, original_h;  /* size before the rendering preview was downsampled */
+    int64_t player_scroll;       /* return to the same part of the mobile queue */
     char shown[1100];             /* volume + path of the picture in PIXELS */
     char loading[1100];           /* volume + path of the picture being decoded */
     pid_t pid; int fd;            /* the decoder: a child of its own */

@@ -181,6 +181,9 @@ static void photo_child(int source,int out,size_t size,uint8_t*shared,size_t cap
     px=photo_orient(px,&W,&H,o);
     size_t bytes=(size_t)W*(size_t)H*4u;
     if(16u+bytes>cap)_exit(PHOTO_TOO_LARGE);
+    bool turned=o>=5&&o<=8;
+    uint32_t metadata[4]={PHOTO_MAGIC,(uint32_t)(turned?h:w),(uint32_t)(turned?w:h),0};
+    memcpy(shared,metadata,sizeof(metadata));
     memcpy(shared+16,px,bytes);
     uint32_t head[4]={PHOTO_MAGIC,(uint32_t)W,(uint32_t)H,(uint32_t)o};
     _exit(photo_write_all(out,head,sizeof(head))?0:1);
@@ -264,6 +267,7 @@ static void photo_load(App*a){
             float dx=(float)x-1180.f,dy=(float)y-300.f;if(dx*dx+dy*dy<110.f*110.f)c=0xffd25au;
             a->ph.pixels[(size_t)y*(size_t)a->ph.w+(size_t)x]=c;
         }
+        a->ph.original_w=a->ph.w;a->ph.original_h=a->ph.h;
         copy(a->ph.shown,sizeof(a->ph.shown),key);a->ph.loading[0]=0;a->ph.bytes=3456789;photo_view_reset(a);return;
     }
     if(picture_needs_player(it->name)){photo_ask_player(a);return;}
@@ -317,6 +321,9 @@ static void photo_pump(App*a){
             uint32_t*px=malloc((size_t)w*(size_t)h*4u);
             if(!px){photo_fail(a,tr("The picture is too large to show"));return;}
             memcpy(px,a->ph.shared+16,(size_t)w*(size_t)h*4u);
+            const uint32_t *metadata=(const uint32_t *)a->ph.shared;
+            a->ph.original_w=metadata[0]==PHOTO_MAGIC?(int)metadata[1]:0;
+            a->ph.original_h=metadata[0]==PHOTO_MAGIC?(int)metadata[2]:0;
             close(a->ph.fd);a->ph.fd=-1;munmap(a->ph.shared,a->ph.shared_cap);a->ph.shared=NULL;a->ph.shared_cap=0;
             free(a->ph.pixels);a->ph.pixels=px;
             a->ph.w=(int)w;a->ph.h=(int)h;
@@ -333,11 +340,13 @@ static void photo_pump(App*a){
         return;
     }
 }
-/* The player's answer, «SEQ W H TURN» with the picture in the memory file that came with it, or «SEQ WHY». */
+/* The player's answer includes the preview size and may include the source dimensions. */
 static void photo_from_player(App*a,const char*args,bool failed){
     int fd=a->ph.picture_fd;a->ph.picture_fd=-1;
-    unsigned int seq=0;int w=0,h=0,turn=0;
-    bool parsed=failed?sscanf(args,"%u",&seq)==1:sscanf(args,"%u %d %d %d",&seq,&w,&h,&turn)==4;
+    unsigned int seq=0;int w=0,h=0,turn=0,original_w=0,original_h=0;
+    int fields=failed?sscanf(args,"%u",&seq):
+        sscanf(args,"%u %d %d %d %d %d",&seq,&w,&h,&turn,&original_w,&original_h);
+    bool parsed=failed?fields==1:fields>=4;
     if(!a->ph.asked_player||!parsed||seq!=a->ph.asked_seq){if(fd>=0)close(fd);return;}  /* an answer no longer awaited */
     a->ph.asked_player=false;
     if(failed){if(fd>=0)close(fd);photo_fail(a,tr("This picture cannot be shown"));return;}
@@ -350,6 +359,8 @@ static void photo_from_player(App*a,const char*args,bool failed){
     munmap((void*)map,bytes);
     if(!px){photo_fail(a,tr("This picture cannot be shown"));return;}
     free(a->ph.pixels);a->ph.pixels=px;a->ph.w=w;a->ph.h=h;
+    a->ph.original_w=fields==6&&original_w>0&&original_h>0?original_w:0;
+    a->ph.original_h=a->ph.original_w?original_h:0;
     copy(a->ph.shown,sizeof(a->ph.shown),a->ph.loading);a->ph.loading[0]=0;photo_view_reset(a);a->ph.rot=((turn/90)%4+4)%4;a->dirty=true;
     fprintf(stderr,"[recovery-ui:photo] shown by the player %dx%d turn=%d in %llu ms\n",w,h,turn,(unsigned long long)(milliseconds()-a->ph.started));
 }
@@ -601,6 +612,7 @@ static void render_desktop_player_photos(App *a,DesktopMedia layout){
 static void render_photo_view(App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_media_fixed(a)){render_desktop_photo(a);return;}
+    if(mobile_photo_fixed(a)){render_mobile_photo(a);return;}
 #endif
     canvas_rect(a->pixels,canvas_bounds(a),0,0,NW,NH,0x000000u,255);
     photo_load(a);
@@ -754,17 +766,21 @@ static bool photo_set_background(App*a){
 static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
     if(a->screen!=PHOTO_VIEW)return false;
     Rect view={0,0,CW,CH};
-    bool fixed=false;
+    bool fixed=false,mobile=false;
 #ifdef MAINLINE_SHELL
-    fixed=desktop_media_fixed(a);
+    fixed=desktop_media_fixed(a);mobile=mobile_photo_fixed(a);
     if(fixed)view=desktop_photo_area(a);
+    if(mobile)view=mobile_photo_area(a);
 #endif
     if(down&&!a->pointer_down){
+#ifdef MAINLINE_SHELL
+        if(mobile&&mobile_photo_controls_at(a,x,y))return false;
+#endif
         /* the bars' own buttons first */
-        if(fixed&&!inside(view,x,y))return false;
-        if(!fixed&&a->ph.bars&&(y<150||y>CH-PHOTO_BAR_H-60))return false;
+        if((fixed||mobile)&&!inside(view,x,y))return false;
+        if(!fixed&&!mobile&&a->ph.bars&&(y<150||y>CH-PHOTO_BAR_H-60))return false;
         /* the offer of a background and the details' card take their own touches */
-        if(!fixed&&a->ph.bars&&(a->bg_pick||a->ph.info)&&y>CH-PHOTO_BAR_H-44-340)return false;
+        if(!fixed&&!mobile&&a->ph.bars&&(a->bg_pick||a->ph.info)&&y>CH-PHOTO_BAR_H-44-340)return false;
         a->pointer_down=true;a->pressed_action=A_PH_TAP;a->pressed_at=now;
         a->ph.drag_x=x;a->ph.drag_y=y;a->ph.drag_cx=a->ph.cx;a->ph.drag_cy=a->ph.cy;a->ph.dragging=a->ph.swiping=false;a->ph.down_at=now;return true;
     }
@@ -791,11 +807,16 @@ static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
         a->ph.view_key=0;a->dirty=true;return true;
     }
     a->ph.last_tap=now;
-    if(!fixed){a->ph.bars=!a->ph.bars;a->ph.info=false;a->dirty=true;}
+    if(!fixed||mobile){a->ph.bars=!a->ph.bars;a->ph.info=false;a->dirty=true;}
     return true;
 }
 static bool photo_action(App*a,int id){
-    if(id==A_PH_TAP)return true;
+    if(id==A_PH_TAP){
+#ifdef MAINLINE_SHELL
+        if(mobile_photo_fixed(a)){a->ph.bars=!a->ph.bars;a->ph.info=false;a->dirty=true;}
+#endif
+        return true;
+    }
     if(id==A_BACK&&a->screen==PHOTO_VIEW){id=A_PH_BACK;}
 #ifdef MAINLINE_SHELL
     if(a->screen==PHOTO_VIEW&&desktop_media_fixed(a)){
@@ -812,6 +833,9 @@ static bool photo_action(App*a,int id){
 #ifdef MAINLINE_SHELL
         desktop_photo_expanded=false;
 #endif
+#ifdef MAINLINE_SHELL
+        if(mobile_photo_fixed(a)&&a->ph.back==PLAYER)a->page_scroll=a->ph.player_scroll;
+#endif
         photo_close(a);screen(a,(enum Screen)a->ph.back);return true;
     }
     if(id==A_PH_BACKGROUND){if(!photo_set_background(a))toast(a,"The background could not be set");a->dirty=true;return true;}
@@ -819,7 +843,13 @@ static bool photo_action(App*a,int id){
     if(id==A_PH_NEXT){photo_go(a,1);return true;}
     if(id==A_PH_ROTATE){a->ph.rot=(a->ph.rot+1)&3;a->ph.zoom=1.f;a->ph.cx=a->ph.cy=-1.f;a->dirty=true;return true;}
     if(id==A_PH_ZOOM){if(a->ph.zoom>1.01f)a->ph.zoom=1.f;else a->ph.zoom=2.5f;a->dirty=true;return true;}
-    if(id==A_PH_INFO){a->ph.info=!a->ph.info;a->dirty=true;return true;}
+    if(id==A_PH_INFO){
+        a->ph.info=!a->ph.info;
+#ifdef MAINLINE_SHELL
+        if(mobile_photo_fixed(a))a->page_scroll=0;
+#endif
+        a->dirty=true;return true;
+    }
     if(id==A_PH_SLIDE){a->ph.slideshow=!a->ph.slideshow;a->ph.next_at=a->now+PHOTO_SLIDE_MS;a->dirty=true;return true;}
     if(id==A_PH_QUEUE&&a->screen==FILE_INFO){const FileVolume*v=current_volume(a);if(v&&v->mounted)photo_enqueue(a,v->id,a->fs_selected.path,a->fs_selected.name,a->fs_selected.device_number,a->fs_selected.inode);return true;}
     if(id==A_PH_VIEW&&a->screen==FILE_INFO){
@@ -837,7 +867,15 @@ static bool photo_action(App*a,int id){
 #endif
         a->mu.tab=2;a->page_scroll=0;photo_use_queue(a);photo_load(a);a->dirty=true;return true;
     }
-    if(id==A_PH_FULL){if(a->ph.queue_count){photo_use_queue(a);a->ph.back=PLAYER;a->ph.bars=true;photo_load(a);screen(a,PHOTO_VIEW);}return true;}
+    if(id==A_PH_FULL){
+        if(a->ph.queue_count){
+#ifdef MAINLINE_SHELL
+            if(mobile_player_fixed(a)){a->ph.player_scroll=a->page_scroll;a->page_scroll=0;}
+#endif
+            photo_use_queue(a);a->ph.back=PLAYER;a->ph.bars=true;photo_load(a);screen(a,PHOTO_VIEW);
+        }
+        return true;
+    }
     if(id>=A_PH_ITEM&&id<A_PH_ITEM+PHOTO_ITEMS){int n=id-A_PH_ITEM;if(n<a->ph.queue_count){a->ph.queue_at=n;a->ph.from_queue=false;photo_use_queue(a);a->ph.at=n;photo_load(a);a->dirty=true;}return true;}
     if(id>=A_PH_REMOVE&&id<A_PH_REMOVE+PHOTO_ITEMS){
         int n=id-A_PH_REMOVE;if(n>=a->ph.queue_count)return true;

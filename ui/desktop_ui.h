@@ -874,6 +874,7 @@ static void desktop_home_draw_fixed(App *a){
 #include "mobile_home.h"
 #include "mobile_theme.h"
 #include "mobile_media.h"
+#include "mobile_photo.h"
 #include "mobile_settings.h"
 #include "mobile_glass_settings.h"
 #include "mobile_animations.h"

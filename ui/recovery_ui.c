@@ -792,6 +792,11 @@ static bool mobile_player_fixed(const App *a);
 static Rect mobile_player_viewport(void);
 static void render_mobile_player(App *a);
 static void render_mobile_player_full(App *a);
+static bool mobile_photo_fixed(const App *a);
+static Rect mobile_photo_area(const App *a);
+static Rect mobile_photo_info_viewport(const App *a);
+static bool mobile_photo_controls_at(const App *a,int x,int y);
+static void render_mobile_photo(App *a);
 
 static Rect desktop_player_queue_view(const App *a);
 static void desktop_fixed_caption(App *,const char *,int,int,bool);
@@ -1017,6 +1022,7 @@ static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_player_fixed(a))return mobile_player_viewport().h;
+    if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a).h;
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a).h;
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
@@ -1034,6 +1040,7 @@ static Rect page_viewport(const App*a){
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a);
     if(mobile_player_fixed(a))return mobile_player_viewport();
+    if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a);
     if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport();
 #endif
@@ -1041,6 +1048,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
     if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS

@@ -277,6 +277,20 @@ static ShellLayout layout_mobile_display(const App *a,int width,int height){
 
 static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
+    if(mobile_photo_fixed(a)){
+        MobilePhoto photo=mobile_photo_layout(a);
+        layout.topmost_first=true;
+        layout.groups[layout.count++]=(ShellGroup){.source=photo.image,.destination=photo.image_on_output};
+        if(a->ph.bars&&photo.separate){
+            layout.groups[layout.count++]=(ShellGroup){.source=photo.caption,.destination=photo.caption_on_output};
+            layout.groups[layout.count++]=(ShellGroup){.source=photo.toolbar,.destination=photo.toolbar_on_output};
+            if(a->ph.info)
+                layout.groups[layout.count++]=(ShellGroup){.source=photo.info,.destination=photo.info_on_output};
+            else if(a->bg_pick)
+                layout.groups[layout.count++]=(ShellGroup){.source=photo.wallpaper,.destination=photo.wallpaper_on_output};
+        }
+        return layout;
+    }
     if(mobile_player_fixed(a)&&a->mu.full&&mobile_player_full_reflow()){
         MobileCinema cinema=mobile_player_cinema(a);
         layout.topmost_first=true;
@@ -619,7 +633,7 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
                            size_t stride,uint32_t *frame,const ShellRasterGrid *grid){
     const int width=grid->width,height=grid->height;
     const uint32_t *wall=theme_frame_backdrop(a);
-    bool cinema=(desktop_media_fixed(a)||mobile_player_fixed(a))&&a->screen==PLAYER&&a->mu.full;
+    bool cinema=mobile_photo_fixed(a)||((desktop_media_fixed(a)||mobile_player_fixed(a))&&a->screen==PLAYER&&a->mu.full);
     if(!source_wall)source_wall=wall;
     int xmap[8192];
     for(int x=0;x<width;x++)xmap[x]=x*NW/width;

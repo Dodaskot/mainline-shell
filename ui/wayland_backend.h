@@ -1060,13 +1060,13 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();a->last_activity=a->now;
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
-    if(desktop_media_fixed(a)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+    if((desktop_media_fixed(a)||mobile_photo_fixed(a)||(mobile_player_fixed(a)&&a->mu.full))&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         int command=0;
         if(a->screen==PHOTO_VIEW){
             if(key==KEY_LEFT)command=A_PH_PREV;
             else if(key==KEY_RIGHT)command=A_PH_NEXT;
             else if(key==KEY_ESC)command=A_PH_BACK;
-            else if(symbol==XKB_KEY_F11)command=A_PH_EXPAND;
+            else if(symbol==XKB_KEY_F11)command=mobile_photo_fixed(a)?A_PH_TAP:A_PH_EXPAND;
         }else if(a->mu.full&&key==KEY_ESC)command=A_PL_EXIT_FULL;
         if(command){if(pressed)tap_action(a,command);return;}
     }
@@ -1766,7 +1766,7 @@ static void shell_wl_render(App *a){
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&
-       !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a))return 0;
+       !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&!mobile_photo_fixed(a))return 0;
     /* Match layout_compose's physical source coordinates, including the
        pixels a reflowed group can paint below its nominal bounds. */
     int rows=0;

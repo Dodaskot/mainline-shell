@@ -27,7 +27,9 @@ def make_media(home, work):
     (home / "Audio").mkdir()
     (home / "Clips").mkdir()
     (home / "Pictures").mkdir()
-    Image.new("RGB", (480, 320), (32, 180, 90)).save(home / "Pictures/Frame.png")
+    (home / "Other").mkdir()
+    Image.new("RGB", (2880, 1920), (32, 180, 90)).save(home / "Pictures/Frame.png")
+    Image.new("RGB", (3000, 2000), (32, 180, 90)).save(home / "Other/Large.webp")
     alsa = work / "alsa.conf"
     alsa.write_text("pcm.!default { type null }\n")
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
@@ -162,7 +164,7 @@ def exercise(stage, control, result):
                 tap(*wait_for(lambda: word("files-volumes", "Home", (105, 440)), "Home volume", session))
             click(name)
 
-        def fit(label, channel):
+        def fit(label, channel, mask_bands=True):
             path = screen(label)
             with Image.open(path) as frame:
                 red, green, blue = frame.convert("RGB").split()
@@ -173,8 +175,9 @@ def exercise(stage, control, result):
                 mask = ImageChops.multiply(*(ImageChops.subtract(dominant, other).point(
                     lambda value: 255 if value > amount else 0) for other in others))
                 # Exclude two narrow status/transport bands where app icons use accent colors.
-                mask.paste(0, (0, 0, mask.width, 138 if label.startswith("full") else 2*154))
-                mask.paste(0, (0, mask.height-125, mask.width, mask.height))
+                if mask_bands:
+                    mask.paste(0, (0, 0, mask.width, 138 if label.startswith("full") else 2*154))
+                    mask.paste(0, (0, mask.height-125, mask.width, mask.height))
                 box = mask.getbbox()
                 if not box or box[2]-box[0]<180:
                     return None
@@ -272,8 +275,67 @@ def exercise(stage, control, result):
         assert 1.46 < (photo[2]-photo[0])/(photo[3]-photo[1]) < 1.54, photo
         pose("0", (640, 360))
         controls()
+        def toggle_photo_chrome(x, y):
+            time.sleep(.36)  # Keep a single tap separate from the viewer's double-tap zoom.
+            tap(x, y)
+
         screen("photo-landscape")
-        return {"compact": compact, "portrait": portrait, "landscape": landscape, "fullscreen_blue_box": box, "wide_black_letterbox": wide_box,
+        click("Open photo")
+        landscape_photo_controls = {name: target(name)[:4] for name in
+                                    ("Back", "Photo info", "Rotate photo", "Zoom photo")}
+        assert all(w == 48 and h == 48 for _, _, w, h in landscape_photo_controls.values()), landscape_photo_controls
+        click("Zoom photo")
+        target("Fit photo")
+        click("Fit photo")
+        toggle_photo_chrome(315, 180)
+        wait_for(lambda: node("Show photo controls"), "image without chrome", session)
+        viewer_landscape = wait_for(lambda: fit("viewer-full-landscape", "green", False),
+                                    "native landscape full photo", session)
+        rw, rh = viewer_landscape[2]-viewer_landscape[0], viewer_landscape[3]-viewer_landscape[1]
+        assert abs(rw/rh-1.5) < .02 and rh > 700, viewer_landscape
+        run("wlr-randr", "--output", output()["name"], "--custom-mode", "1600x720", "--scale", "2")
+        wait_for(lambda: output()["rect"]["width"] == 800, "wide viewer", session)
+
+        def wide_photo():
+            bounds = fit("viewer-full-wide", "green", False)
+            return bounds if bounds and abs(bounds[0]-260) < 6 and abs(bounds[2]-1340) < 6 else None
+        viewer_wide = wait_for(wide_photo, "same photo fitted into wide viewer", session)
+        toggle_photo_chrome(395, 180)
+        assert target("Back")[2:4] == [48, 48]
+        click("Photo info")
+        expected = wait_for(lambda: word("viewer-wide-info", "2880"), "original PNG dimensions", session)
+        assert expected[0] > output()["rect"]["width"]//2
+        click("Rotate photo")
+        move(700, 239)
+        pointer.send("scroll 30")
+        wait_for(lambda: word("viewer-wide-rotated", "Portrait"), "rotated photo orientation", session, timeout=16)
+        run("wlr-randr", "--output", output()["name"], "--custom-mode", "1280x720", "--scale", "2")
+        pose("90", (360, 640))
+        target("Close info")
+        assert target("Set as background")[-1], "wallpaper action missing from photo metadata"
+        screen("viewer-portrait-info-kept")
+        click("Close info")
+        toggle_photo_chrome(170, 321)
+        wait_for(lambda: node("Show photo controls"), "portrait photo without chrome", session)
+        rotated = wait_for(lambda: fit("viewer-portrait-rotated", "green", False), "rotated photo in portrait", session)
+        rw, rh = rotated[2]-rotated[0], rotated[3]-rotated[1]
+        assert abs(rw/rh-2/3) < .02, rotated
+        toggle_photo_chrome(173, 322)
+        click("Back")
+        controls()
+        target("Open photo")
+
+        home_folder("Other")
+        click("Large.webp")
+        wait_for(lambda: (entry := node("Photo info")) and entry[-1], "completed WebP decode", session)
+        click("Photo info")
+        wait_for(lambda: word("viewer-ffmpeg-info", "3000"), "original WebP dimensions", session)
+        click("Back")
+        target("Large.webp")
+        return {"viewer_landscape": viewer_landscape, "viewer_wide": viewer_wide,
+                "viewer_portrait_rotated": rotated, "png_original_width": 2880, "webp_original_width": 3000,
+                "viewer_photo_toolbar": landscape_photo_controls, "compact": compact,
+                "portrait": portrait, "landscape": landscape, "fullscreen_blue_box": box, "wide_black_letterbox": wide_box,
                 "photo_box": photo, "seek_held_across_rotation": True, "queue_removed": True}
 
 

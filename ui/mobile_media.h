@@ -273,8 +273,7 @@ static MobileCinema mobile_player_cinema(const App *a){
 
 /* Reuse the fitted decoder pixels behind the fixed-size control panels.
  * The size of the picture may exceed the renderer's backing canvas on a wide output. */
-static void mobile_cinema_plate(App *a,MobileCinema cinema,Rect local,Rect output){
-    Rect picture=cinema.picture,present=cinema.picture_on_output;
+static void mobile_media_plate(App *a,Rect picture,Rect present,Rect local,Rect output){
     int sx0=nx(picture.x),sy0=nx(picture.y),sw=nx(picture.w),sh=nx(picture.h);
     int ox=nx(output.x-present.x),oy=nx(output.y-present.y);
     int dw=nx(present.w),dh=nx(present.h),width=nx(local.w),height=nx(local.h);
@@ -308,8 +307,8 @@ static void render_mobile_player_full(App *a){
     Rect bar=separate?cinema.controls:(Rect){pad,h-pad-(wide?control:2*control+gap),
                                            w-2*pad,wide?control:2*control+gap};
     if(separate){
-        mobile_cinema_plate(a,cinema,caption,cinema.caption_on_output);
-        mobile_cinema_plate(a,cinema,bar,cinema.controls_on_output);
+        mobile_media_plate(a,picture,cinema.picture_on_output,caption,cinema.caption_on_output);
+        mobile_media_plate(a,picture,cinema.picture_on_output,bar,cinema.controls_on_output);
     }
     desktop_settings_tile(a,caption,0,18,3);
     mobile_media_button(a,(Rect){caption.x,caption.y,control,control},A_PL_EXIT_FULL,ICON_BACK,3,
