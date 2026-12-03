@@ -140,10 +140,10 @@ jobs:
             ${{ runner.temp }}/native-arch/dock/
             ${{ runner.temp }}/native-arch/light/
             ${{ runner.temp }}/native-arch/cross-output-*/
-            ${{ runner.temp }}/native-arch/decoration/
+            ${{ runner.temp }}/native-arch/decoration/**/*
             ${{ runner.temp }}/native-arch/caption-accessibility/
             ${{ runner.temp }}/native-arch/window-overview/
-            ${{ runner.temp }}/native-arch/launcher-window-actions/
+            ${{ runner.temp }}/native-arch/launcher-window-actions/**/*
             ${{ runner.temp }}/native-arch/fullscreen-focus/
             ${{ runner.temp }}/native-arch/directional-focus/
             ${{ runner.temp }}/native-arch/snap-limits/

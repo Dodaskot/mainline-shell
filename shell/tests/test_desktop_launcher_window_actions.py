@@ -134,9 +134,11 @@ def exercise(stage, out, ukrainian):
         def action_failure_evidence():
             state = json.dumps(windows(), ensure_ascii=False)
             print(f"Windows at launcher action failure: {state}", flush=True)
-            trace = [line for line in chrome_log.read_text(errors="replace").splitlines()
-                     if "wl_keyboard#" in line or "mainline-window-menu" in line
-                     or "mainline-launcher" in line or "mainline-shell:" in line]
+            lines = chrome_log.read_text(errors="replace").splitlines()
+            diagnostics = [line for line in lines if not line.startswith("[")]
+            trace = [line for line in lines if line.startswith("[") and any(
+                marker in line for marker in ("wl_keyboard#", "mainline-window-menu", "mainline-launcher"))]
+            print("\n".join(diagnostics[-60:]), flush=True)
             print("\n".join(trace[-45:]), flush=True)
             capture(invoking, "failed-invoking-output")
             capture(adjacent, "failed-adjacent-output")
