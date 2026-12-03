@@ -53,6 +53,7 @@ NATIVE_APP_IDS = {details[3].casefold(): key for key, details in BUILTINS.items(
 NATIVE_APP_IDS["org.dodaskot.mainlineshell"] = "home"
 DOCK_ITEM_WIDTHS = {"compact": 48, "regular": 64, "large": 72}
 DOCK_ITEM_HEIGHT = 56
+DOCK_SEARCH_LABEL_MIN_WIDTH = 720
 DOCK_QUICK_ACTIONS = {"home": ("Home", "Дім", "home-grid"), "apps": ("Apps", "Програми", "stack")}
 DOCK_TINTS = {"home": "sky", "apps": "lavender", "files": "mint", "browser": "aqua",
               "terminal": "lavender", "player": "rose", "settings": "lavender"}
@@ -235,7 +236,10 @@ class Desktop:
             for bar in self.bars.values():
                 bar.rebuild_top()
                 bar.wall.queue_draw()
-                if bar.dock_canvas:
+                if bar.fixed_dock:
+                    bar.resize_bottom()
+                elif bar.dock_canvas:
+                    bar.size_dock()
                     bar.dock_canvas.queue_draw()
         for bar in self.bars.values():
             bar.update_clock()
@@ -716,9 +720,10 @@ class Output:
 
     def resize_bottom(self):
         if self.fixed_dock:
+            self.adapt_dock_controls()
             controls = sum(widget.get_preferred_width()[1] for widget in self.dock_controls)
             contents = self.dock_flow.get_preferred_width()[1]
-            padding = 18 + 3 * self.dock_row.get_spacing()
+            padding = 18 + len(self.dock_controls) * self.dock_row.get_spacing()
             width = min(1060, self.output["rect"]["width"] - 24, controls + contents + padding)
             height = max(68, self.handle.get_child().get_preferred_height()[1])
         else:
@@ -733,7 +738,7 @@ class Output:
     def refresh(self, output, fullscreen):
         resized = output["rect"] != self.output["rect"]
         self.output = output
-        if resized and (self.details or self.update_view or self.popup_menu_target or self.launcher_grid):
+        if resized and (self.details or self.update_view or self.popup_menu_target or self.launcher_grid or self.dock_canvas):
             self.position_popup()
         if resized and self.popup_kind == "overview":
             self.size_overview()
@@ -1133,6 +1138,7 @@ class Output:
         return (0 if self.fullscreen else reserved) + 8
 
     def size_dock(self):
+        self.adapt_dock_controls()
         self.popup_body.set_size_request(min(1060, self.output["rect"]["width"] - 24), 64)
         natural = self.popup_body.get_preferred_size()[1]
         width, height = natural.width, natural.height + self.dock_inset()
@@ -1435,6 +1441,7 @@ class Output:
         launch = button(self.tr("Search apps (Super+Space)", "Пошук програм (Super+Space)"),
                         lambda: self.open("launcher"), "search", show_label=True)
         mark(launch, "ml-dock-search")
+        self.dock_search_label = launch.get_child().get_children()[-1]
         self.dock_row.pack_start(launch, False, False, 0)
         self.dock_flow = Gtk.Box(spacing=5)
         self.scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
@@ -1462,7 +1469,16 @@ class Output:
         self.dock_controls = launch, overview, self.dock_all
         if self.desktop.direct:
             updates = mark(button(self.tr("Updates", "Оновлення", "Updates"),
-                                  lambda: self.open("updates"), "refresh"), "ml-detail-control", "ml-chrome-tile", "ml-aqua")
+                                  lambda: self.open("updates"), "refresh", show_label=True),
+                           "ml-detail-control", "ml-chrome-tile", "ml-aqua")
+            # The caption is visible even at the bottom of the output, where
+            # a Gtk tooltip can fall outside the layer-shell surface.
+            updates.set_tooltip_text(None)
+            self.dock_update_label = updates.get_child().get_children()[-1]
+            self.dock_update_label.set_ellipsize(Pango.EllipsizeMode.NONE)
+            self.dock_update = updates
+            self.dock_search_label.set_no_show_all(True)
+            self.adapt_dock_controls()
             self.dock_row.pack_end(updates, False, False, 0)
             self.dock_controls += (updates,)
         body.pack_start(self.dock_row, False, False, 0)
@@ -1472,6 +1488,15 @@ class Output:
         self.scroller.connect("scroll-event", self.wheel)
         self.fill_dock()
         return launch
+
+    def adapt_dock_controls(self):
+        if not self.desktop.direct:
+            return
+        self.dock_search_label.set_visible(self.output["rect"]["width"] >= DOCK_SEARCH_LABEL_MIN_WIDTH)
+        title = self.tr("Updates", "Оновлення", "Updates")
+        if self.dock_update_label.get_text() != title:
+            self.dock_update_label.set_text(title)
+            self.dock_update.get_accessible().set_name(title)
 
     def scroll_cues(self, *_):
         # Visibility changes invalidate the GtkBox layout. Wait for the
@@ -1493,7 +1518,11 @@ class Output:
                 self.reveal_item(target)
         value = self.adjust.get_value()
         maximum = self.adjust.get_upper() - self.adjust.get_page_size()
-        overflow = maximum > 1
+        # Compare with the space available without the navigation arrows.
+        # Their own width should never keep a dock in overflow.
+        spacing = self.dock_row.get_spacing()
+        cue_space = sum(cue.get_allocated_width() + spacing for cue in (self.before, self.after) if cue.get_visible())
+        overflow = maximum > cue_space + 1
         self.before.set_visible(overflow)
         self.after.set_visible(overflow)
         self.before.set_sensitive(value > 1)
