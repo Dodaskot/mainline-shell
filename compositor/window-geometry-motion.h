@@ -21,7 +21,7 @@ struct window_geometry_motion {
     uint64_t started, paused;
     unsigned duration;
     uint32_t serial;
-    bool finishing, transfer;
+    bool finishing, transfer, awaiting_x11_commit;
     size_t view_count;
     struct window_geometry_view views[];
 };
@@ -125,10 +125,24 @@ static void window_geometry_schedule(struct window_geometry_motion *motion) {
     }
 }
 
+#ifdef MAINLINE_HAS_XWAYLAND
+static void geometry_check_x11_popup(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+    struct wlr_scene_surface *scene = wlr_scene_surface_try_from_buffer(buffer);
+    if (scene) {
+        struct wlr_xwayland_surface *x11 = wlr_xwayland_surface_try_from_wlr_surface(
+            wlr_surface_get_root_surface(scene->surface));
+        if (x11 && x11->override_redirect) {
+            *(bool *)data = true;
+        }
+    }
+}
+#endif
+
 static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_box from, bool transfer) {
     window_geometry_stop(window);
     struct mainline_server *server = window->server;
-    if (!window->xdg_toplevel || !workspace_window_visible(window) || !window->output ||
+    if (!window_initialized(window) || !workspace_window_visible(window) || !window->output ||
+            (transfer && !window->xdg_toplevel) ||
             from.width <= 0 || from.height <= 0 ||
             wl_list_length(&server->geometry_motions) >= WINDOW_GEOMETRY_MAX_WINDOWS) {
         return;
@@ -137,6 +151,15 @@ static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_b
     if (!duration || window_geometry_has_contact(server)) {
         return;
     }
+#ifdef MAINLINE_HAS_XWAYLAND
+    if (window->x11) {
+        bool popup = false;
+        wlr_scene_node_for_each_buffer(&window->scene_tree->node, geometry_check_x11_popup, &popup);
+        if (popup) {
+            return;
+        }
+    }
+#endif
     struct wlr_box target = window_requested_geometry(window);
     if (window->restore_pending) {
         int x, y;
@@ -156,12 +179,14 @@ static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_b
     }
     window_transition_finish(window->transition);
     struct wlr_box committed = window_geometry_positioned(window);
+    bool size_pending = committed.width != target.width || committed.height != target.height;
     *motion = (struct window_geometry_motion){
         .window = window, .output = window->output, .from = from, .target = target,
         .shown = from, .next = from, .started = window_motion_clock(), .duration = duration,
-        .serial = !transfer || committed.width != target.width || committed.height != target.height
+        .serial = window->xdg_toplevel && (!transfer || size_pending)
             ? window->xdg_toplevel->base->scheduled_serial : 0,
         .transfer = transfer,
+        .awaiting_x11_commit = !window->xdg_toplevel && size_pending,
     };
     struct mainline_output *output;
     wl_list_for_each(output, &server->outputs, link) {
@@ -201,7 +226,8 @@ static void window_geometry_tick(struct mainline_server *server, uint64_t now) {
         }
         uint64_t elapsed = now - motion->started;
         if (elapsed >= motion->duration) {
-            if (!motion->serial || elapsed >= motion->duration + WINDOW_GEOMETRY_COMMIT_GRACE_MS) {
+            bool awaiting_commit = motion->serial || motion->awaiting_x11_commit;
+            if (!awaiting_commit || elapsed >= motion->duration + WINDOW_GEOMETRY_COMMIT_GRACE_MS) {
                 motion->next = window_geometry_positioned(window);
                 motion->finishing = true;
                 window_geometry_schedule(motion);
@@ -248,6 +274,20 @@ static void window_geometry_commit(struct mainline_toplevel *window, uint32_t se
         motion->finishing = false;
     }
 }
+
+#ifdef MAINLINE_HAS_XWAYLAND
+static void window_geometry_x11_commit(struct mainline_toplevel *window) {
+    struct window_geometry_motion *motion = window->geometry_motion;
+    if (motion && motion->awaiting_x11_commit) {
+        /* ConfigureNotify reports X server geometry. The Wayland buffer
+         * commit supplies the logical surface size used for rendering. */
+        struct wlr_box committed = window_geometry(window);
+        if (committed.width == motion->target.width && committed.height == motion->target.height) {
+            motion->awaiting_x11_commit = false;
+        }
+    }
+}
+#endif
 
 static bool geometry_buffer_accepts_input(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
     struct window_geometry_buffer *saved = buffer->node.data;

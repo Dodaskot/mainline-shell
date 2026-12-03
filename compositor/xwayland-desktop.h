@@ -40,6 +40,9 @@ static void xwayland_mapped(struct wl_listener *listener, void *data) {
 				parent = focused;
 			}
 		}
+		if (parent) {
+			window_geometry_stop(parent);
+		}
 		wlr_scene_node_reparent(&window->scene_tree->node,
 			parent ? parent->scene_tree : window->server->xwayland_popups);
 		xwayland_position_popup(window);
@@ -65,13 +68,15 @@ static void xwayland_unmapped(struct wl_listener *listener, void *data) {
 static void xwayland_committed(struct wl_listener *listener, void *data) {
 	struct mainline_toplevel *window = wl_container_of(listener, window, commit);
 	struct mainline_xwayland_window *entry = window->x11->data;
-	if (entry->managed && window->surface->mapped) {
+	if (entry->managed && window->scene_tree && window->surface->mapped) {
+		window_geometry_x11_commit(window);
 		window_decoration_draw(window, false);
 	}
 }
 
 static void xwayland_scene_destroyed(struct wl_listener *listener, void *data) {
 	struct mainline_xwayland_window *entry = wl_container_of(listener, entry, scene_destroy);
+	window_geometry_stop(&entry->window);
 	wl_list_remove(&entry->scene_destroy.link);
 	entry->window.scene_tree = NULL;
 }
@@ -119,6 +124,7 @@ static void xwayland_dissociate(struct wl_listener *listener, void *data) {
 static void xwayland_destroyed(struct wl_listener *listener, void *data) {
 	struct mainline_toplevel *window = wl_container_of(listener, window, destroy);
 	struct mainline_xwayland_window *entry = window->x11->data;
+	window_geometry_stop(window);
 	struct wl_listener *listeners[] = {
 		&entry->associate, &entry->dissociate, &entry->configure, &entry->activate, &entry->geometry,
 		&window->destroy, &window->request_maximize, &window->request_fullscreen, &window->request_minimize,
@@ -148,6 +154,9 @@ static void xwayland_request_configure(struct wl_listener *listener, void *data)
 			/* The current mode owns the placement, even when the app requests another size. */
 			xwayland_configure(window, window->x11->width, window->x11->height);
 		} else {
+			if (event->width != window->x11->width || event->height != window->x11->height) {
+				window_geometry_stop(window);
+			}
 			xwayland_configure(window, event->width, event->height);
 		}
 	}
