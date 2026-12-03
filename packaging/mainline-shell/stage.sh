@@ -46,6 +46,7 @@ if [ "$profile" = desktop ]; then
         install -m755 "$root/compositor/mainline-overview-bridge.so" "$lib/"
     fi
     install -m644 "$root"/shell/session/desktop_*.py "$lib/"
+    install -m644 "$root/shell/session/wallpaper-daylight.png" "$lib/"
     python3 "$root/shell/session/build_theme_assets.py" "$root/ui" "$lib"
     install -Dm644 "$root/shell/session/mainline-shell-desktop.desktop" "$share/wayland-sessions/mainline-shell-desktop.desktop"
     install -Dm644 "$root/compositor/LICENSE.tinywl" "$share/licenses/mainline-shell/LICENSE.tinywl"

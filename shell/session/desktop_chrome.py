@@ -634,12 +634,9 @@ class Output:
             cr.set_source_rgb(color.red, color.green, color.blue)
         else:
             width, height = widget.get_allocated_width(), widget.get_allocated_height()
-            scale_x, scale_y = width / image.get_width(), height / image.get_height()
-            if self.desktop.custom_wallpaper is not None:
-                scale = max(scale_x, scale_y)
-                cr.translate((width - scale * image.get_width()) / 2, (height - scale * image.get_height()) / 2)
-                scale_x = scale_y = scale
-            cr.scale(scale_x, scale_y)
+            scale = max(width / image.get_width(), height / image.get_height())
+            cr.translate((width - scale * image.get_width()) / 2, (height - scale * image.get_height()) / 2)
+            cr.scale(scale, scale)
             cr.set_source_surface(image)
         cr.paint()
         return False
