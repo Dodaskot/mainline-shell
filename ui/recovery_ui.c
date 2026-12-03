@@ -114,6 +114,7 @@ static const char*const web_download_codes[4]={"auto","sdcard","usb","ram"};
    was left under it); the list ends above that row, or above the line of a note when there is one. */
 #define FILE_ACTIONS_ROW file_actions_row(a)
 #define FILE_LIST_BOTTOM file_list_bottom(a)
+#define TOAST_HEIGHT 68
 #define VOLUME_LIST_TOP 240
 #define VOLUME_LIST_BOTTOM 1188
 #define VOLUME_ROW_HEIGHT 158
@@ -735,6 +736,7 @@ static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
 static void desktop_file_browser(App *a);
 static bool desktop_file_workspace(const App *a);
+static bool mobile_file_toast_row(const App *a);
 static bool desktop_file_prompt_window(const App *a);
 static bool desktop_file_mkdir_prompt(const App *a);
 static bool desktop_file_has_sidebar(const App *a);
@@ -6050,9 +6052,20 @@ static int file_actions_row(const App*a){
 #endif
     int bottom=shell_bottom(a);return bottom<1484||w7_on()?bottom-84:1462;
 }
+#ifdef MAINLINE_SHELL
+static int mobile_file_toast_top(const App *a){
+    int actions=FILE_ACTIONS_ROW;
+    if(a->fs_select)actions-=46;
+    else if(a->fs_restore_batch[0])actions-=66;
+    else if(a->fs_status[0])actions-=44;
+    return actions-TOAST_HEIGHT-8;
+}
+#endif
 static int file_list_bottom(const App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_file_workspace(a))return desktop_file_body_bottom(a);
+    /* Keep a place for messages above the footer even while the row is empty. */
+    if(mobile_file_toast_row(a))return mobile_file_toast_top(a)-8;
     if(desktop_mode&&a->fs_restore_batch[0])return FILE_ACTIONS_ROW-78;
 #endif
     return a->fs_status[0]?FILE_ACTIONS_ROW-56:FILE_ACTIONS_ROW-16;
@@ -7226,7 +7239,10 @@ static void render_toast(App*a){
     int width=text_width(a->toast,0)+96;if(width>CW-40)width=CW-40;int x=(CW-width)/2;
     /* above the tabs and an operation's indicator, where they show (shell_ui.h) */
     int top=shell_bottom(a)<1484?shell_bottom(a)-76:1420;
-    Rect r={x,top,width,68};
+#ifdef MAINLINE_SHELL
+    if(mobile_file_toast_row(a))top=mobile_file_toast_top(a);
+#endif
+    Rect r={x,top,width,TOAST_HEIGHT};
     if(fx_aero()&&fx_light()){
         /* Windows 7's tooltip: from white to #e4e5f0, a rim of #767676, its text #575757 */
         Bounds b=canvas_bounds(a);canvas_shadow(a->pixels,b,nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),4.5f,0x000000u,60u);

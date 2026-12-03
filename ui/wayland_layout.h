@@ -65,15 +65,24 @@ static int layout_column_break(int height,int stride,int64_t scroll){
     return split>0&&split<height?split:height;
 }
 
+static bool shell_reflow_available(const App *a,int width,int height){
+    return width>=600&&(int64_t)width*5>=(int64_t)height*4&&!a->qs.visible&&!a->tr.active&&
+           !a->tr.armed&&!a->locked&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
+           !a->mu.device_sheet&&!task_shown(a);
+}
+
+static bool mobile_file_toast_row(const App *a){
+    return desktop_mobile_session&&a->screen==FILE_BROWSER&&desktop_files.menu==FILE_MENU_NONE&&
+           desktop_file_output_width>desktop_file_output_height&&
+           shell_reflow_available(a,desktop_file_output_width,desktop_file_output_height);
+}
+
 static ShellLayout layout_home(const App *a,int width,int height){
     ShellLayout layout={0};
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */
     bool keep_files_layout=desktop_mobile_session&&a->screen==FILE_BROWSER;
-    if(width<600 || (int64_t)width*5<(int64_t)height*4 || a->qs.visible || a->tr.active ||
-       a->tr.armed || a->locked || (!keep_files_layout&&a->toast_until>a->now) ||
-       a->bt.pairing_kind || a->mu.output_sheet ||
-       a->mu.device_sheet||task_shown(a))return layout;
+    if(!shell_reflow_available(a,width,height)||(!keep_files_layout&&a->toast_until>a->now))return layout;
     bool home=a->screen==HOME;
     bool apps=home&&desktop_state.view==1&&!desktop_state.search_keyboard;
     bool tasks=home&&desktop_state.view==2;
