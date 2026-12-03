@@ -58,8 +58,26 @@ static void mobile_home_label(App *a,Rect r,int font,int lines,uint32_t color,co
     desktop_paint_layout(a,nx(r.x),nx(r.y+(r.h-layout->lines*step)/2),color,layout);
 }
 
+static void mobile_home_neutral_tile(App *a,Rect r,int id,int radius){
+    if(ui_theme->material!=MATERIAL_DAYLIGHT||ui_effects==FX_OFF||fx_aero()){
+        desktop_settings_tile(a,r,id,radius,-1);
+        return;
+    }
+    /* The readable shader has no lens. Draw the neutral rim in the base
+       frame in that mode, while Maximum can render the full pane on the GPU. */
+    bool gpu=gg_mode;
+    if(gpu&&gg_readable())gg_mode=false;
+    glass_inlay=true;
+    liquid_glass(a,r,radius,true,0,0,0);
+    glass_close_inlay(a,r,(Rect){0});
+    gg_mode=gpu;
+    if(id&&(pressed(a,id)||(a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))))
+        veil(a,r,radius,ORANGE,pressed(a,id)?58u:24u);
+}
+
 static void mobile_home_button(App *a,Rect r,int id,int glyph,const char *label,bool enabled){
-    desktop_settings_tile(a,r,id,14,-1);
+    if(id==D_SETTINGS||id==D_EDIT_PINS)mobile_home_neutral_tile(a,r,id,14);
+    else desktop_settings_tile(a,r,id,14,-1);
     if(glyph)icon(a,glyph,r.x+(r.w-MOBILE_ICON_LP)/2,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
     else mobile_home_label(a,(Rect){r.x+6,r.y,r.w-12,r.h},MOBILE_FONT_BODY,1,enabled?TEXT:MUTED,label,true);
     register_labeled_button(a,r,id,enabled,0,label);
@@ -113,7 +131,7 @@ static void mobile_home_nav(App *a){
 }
 
 static void mobile_home_search(App *a,Rect field,int action,const char *query){
-    desktop_settings_tile(a,field,action,18,-1);
+    mobile_home_neutral_tile(a,field,action,18);
     icon(a,ICON_SEARCH,field.x+12,field.y+(field.h-24)/2,24,ORANGE);
     mobile_home_label(a,(Rect){field.x+46,field.y,field.w-56,field.h},MOBILE_FONT_BODY,1,query?TEXT:MUTED,
                       query?query:tr("Search applications"),false);
@@ -190,7 +208,7 @@ static void mobile_home_draw(App *a,const char *clock,const char *date){
                        D_SETTINGS,ICON_TUNE,tr("Settings"),true);
     y+=64;
     Rect time_box={pad,y,w,hero};
-    desktop_settings_tile(a,time_box,0,18,-1);
+    mobile_home_neutral_tile(a,time_box,0,18);
     mobile_home_label(a,(Rect){pad+14,y+10,w-28,38},MOBILE_HOME_CLOCK_FONT,1,TEXT,clock,false);
     mobile_home_label(a,(Rect){pad+14,y+49,w-28,26},MOBILE_FONT_SECONDARY,1,MUTED,date,false);
     y+=hero+gap;
