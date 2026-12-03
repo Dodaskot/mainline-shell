@@ -39,8 +39,8 @@ from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, Z
                            Sway, WaylandDesktop, panel_profile, read_settings)
 from desktop_state import mode_tuple, placement, windows_in
 from desktop_update_view import UpdateView
-from desktop_widgets import (GlyphMotion, app_icon, button, icon, label, layer, mark, palette, replace_contents,
-                             style)
+from desktop_widgets import (GlyphMotion, app_icon, button, icon, label, layer, luminance, mark, palette,
+                             replace_contents, style)
 
 
 BUILTINS = {
@@ -281,6 +281,7 @@ class Desktop:
             for bar in self.bars.values():
                 bar.rebuild_top()
                 bar.wall.queue_draw()
+                bar.update_dock_shadow()
                 if bar.fixed_dock:
                     bar.resize_bottom()
                 elif bar.dock_canvas:
@@ -701,6 +702,7 @@ class Output:
         self.dock_keyboard = False
         self.fixed_dock_key = ()
         self.bottom_size = None
+        self.dock_shadow = None
         self.wall = layer("mainline-wallpaper", monitor, Layer.Layer.BACKGROUND, ("TOP", "RIGHT", "BOTTOM", "LEFT"), -1)
         self.wall.connect("draw", self.draw_wallpaper)
         self.wall.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
@@ -789,12 +791,61 @@ class Output:
             height = max(68, self.handle.get_child().get_preferred_height()[1])
         else:
             width, height = 144, self.profile["handle"]
+        self.update_dock_shadow(width)
         if self.bottom_size == (width, height):
             return
         self.bottom_size = width, height
         Layer.set_exclusive_zone(self.handle, height)
         self.handle.set_size_request(width, height)
         self.handle.resize(width, height)
+
+    def update_dock_shadow(self, width=None):
+        """A soft shadow cast upwards by the fixed dock onto windows that pass under it.
+
+        It is a separate, input-transparent layer just above the dock's
+        reservation, so the dock's glass keeps the exact dock shape.
+        """
+        wanted = self.fixed_dock and self.desktop.settings.get("effects") != 0 and not (
+            self.fullscreen and not self.desktop.direct)
+        if not wanted:
+            if self.dock_shadow:
+                self.dock_shadow.destroy()
+                self.dock_shadow = None
+            return
+        if self.dock_shadow is None:
+            self.dock_shadow = layer("mainline-dock-shadow", self.monitor, Layer.Layer.TOP, ("BOTTOM",), 0)
+            self.dock_shadow.set_app_paintable(True)
+            self.dock_shadow.connect("draw", self.draw_dock_shadow)
+            self.dock_shadow.show()
+            check_input(self.dock_shadow, False)
+        width = (width or self.dock_target_width or 400) + 36
+        if self.dock_shadow.get_size() != (width, 14):
+            self.dock_shadow.set_size_request(width, 14)
+            self.dock_shadow.resize(width, 14)
+        self.dock_shadow.queue_draw()
+
+    def draw_dock_shadow(self, widget, cr):
+        width, height = widget.get_allocated_width(), widget.get_allocated_height()
+        light = luminance(palette(self.desktop.settings)[0]) < .35
+        red, green, blue = (.17, .21, .40) if light else (0, 0, 0)
+        vertical = cairo.LinearGradient(0, 0, 0, height)
+        vertical.add_color_stop_rgba(0, red, green, blue, 0)
+        vertical.add_color_stop_rgba(.5, red, green, blue, .06 if light else .14)
+        vertical.add_color_stop_rgba(1, red, green, blue, .22 if light else .42)
+        ends = cairo.LinearGradient(0, 0, width, 0)
+        fade = min(.2, 40 / max(1, width))
+        for offset, alpha in ((0, 0), (fade, 1), (1 - fade, 1), (1, 0)):
+            ends.add_color_stop_rgba(offset, 0, 0, 0, alpha)
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.push_group()
+        cr.set_source(vertical)
+        cr.paint()
+        cr.pop_group_to_source()
+        cr.mask(ends)
+        return True
 
     def refresh(self, output, fullscreen):
         resized = output["rect"] != self.output["rect"]
@@ -834,6 +885,7 @@ class Output:
                 if not self.desktop.direct:
                     self.top.hide()
                     self.handle.hide()
+            self.update_dock_shadow()
             # The native compositor suppresses these mapped TOP layers on
             # fullscreen outputs without giving up their exclusive zones.
             if (self.desktop.direct and initial) or (not self.desktop.direct and not fullscreen):
@@ -1444,6 +1496,9 @@ class Output:
         self.top.destroy()
         self.handle.destroy()
         self.wall.destroy()
+        if self.dock_shadow:
+            self.dock_shadow.destroy()
+            self.dock_shadow = None
 
     def set_dock_tooltip(self):
         title = self.tr("Open dock", "Відкрити док")
