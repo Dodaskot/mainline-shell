@@ -131,19 +131,29 @@ def run(stage, result, arm_replay, fontconfig):
 
             command('wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', '1080x2408@60Hz', '--scale', '2')
             sample = result / 'capture.png'
+            home_labels = ('Startseite', 'Favoriten', 'Dateien')
             visible = None
             while child.poll() is None and time.monotonic() < deadline:
                 remaining = max(.01, deadline - time.monotonic())
-                command('grim', sample, timeout=remaining)
+                try:
+                    command('grim', sample, timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    break
                 captured = time.monotonic()
                 body = body_crop(sample)
-                if captured < deadline and body.size == (1080, 1806) and ImageStat.Stat(body).mean[0] > 100:
+                luma = ImageStat.Stat(body).mean[0]
+                if (captured < deadline and body.size == (1080, 1806) and luma > 100
+                        and check_frame(sample, '01-home', home_labels)):
                     visible = round((captured - began) * 1000)
                     break
+                receipt['last_rejected_body_luma'] = round(luma, 2)
                 time.sleep(.1)
-            assert visible is not None, 'no complete Shell body visible within 8 seconds'
+            if visible is None:
+                if sample.exists():
+                    sample.replace(result / '01-home-last-capture.png')
+                missing = receipt['frames'].get('01-home', {}).get('missing', home_labels)
+                raise AssertionError(f'no complete German Home within {STARTUP_LIMIT}s; missing {missing}')
             receipt['first_visible_ms'] = visible
-            assert check_frame(sample, '01-home', ('Startseite', 'Favoriten', 'Dateien')), 'German Home not visible'
             words = subprocess.check_output(['tesseract', result / '01-home-body.png', 'stdout',
                                              '-l', ocr_language, '--psm', '11', 'tsv'],
                                             stderr=subprocess.DEVNULL, text=True, timeout=8)
@@ -199,8 +209,10 @@ def run(stage, result, arm_replay, fontconfig):
             await_frame('04-files', (1080, 2408), files)
             command('wlr-randr', '--output', 'HEADLESS-1', '--transform', '90')
             await_frame('05-files-90', (2408, 1080), files)
+            command('wlr-randr', '--output', 'HEADLESS-1', '--transform', '270')
+            await_frame('06-files-270', (2408, 1080), files)
             command('wlr-randr', '--output', 'HEADLESS-1', '--transform', 'normal')
-            await_frame('06-files-return', (1080, 2408), files)
+            await_frame('07-files-return', (1080, 2408), files)
             receipt['pass'] = True
     finally:
         (result / 'receipt.json').write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + '\n')
@@ -211,7 +223,9 @@ if __name__ == '__main__':
     args.add_argument('--stage', type=Path, required=True, help='usr directory of the extracted package')
     args.add_argument('--artifacts', type=Path, required=True)
     args.add_argument('--arm-replay', action='store_true', help='use the ARM64 .deb QEMU replay stage and library paths')
-    args.add_argument('--fontconfig', type=Path, help='override Fontconfig for a prepared replay fixture')
+    args.add_argument('--fontconfig', type=Path, help='Fontconfig file matching the ARM64 sysroot for replay')
     options = args.parse_args()
+    if options.arm_replay and options.fontconfig is None:
+        args.error('--arm-replay requires --fontconfig for the staged ARM64 runtime')
     run(options.stage.resolve(), options.artifacts.resolve(), options.arm_replay,
         options.fontconfig.resolve(strict=True) if options.fontconfig else None)
