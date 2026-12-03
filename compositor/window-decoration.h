@@ -70,10 +70,6 @@ static struct caption_buffer *caption_buffer_create(int width, int height) {
 	return buffer;
 }
 
-struct caption_palette {
-	uint32_t text, accent, glass, shade, rim;
-};
-
 static struct caption_palette caption_palette(void) {
 	static const struct {
 		const char *name;
@@ -220,7 +216,7 @@ static void caption_title(cairo_t *cr, const char *title, double width, uint32_t
 }
 
 static struct caption_buffer *caption_paint(struct mainline_toplevel *window,
-		const struct caption_visual *visual) {
+		const struct caption_visual *visual, struct caption_palette palette) {
 	int width = visual->width;
 	int pixels = width > CAPTION_RENDER_LIMIT / visual->scale
 		? CAPTION_RENDER_LIMIT : width * visual->scale;
@@ -228,7 +224,6 @@ static struct caption_buffer *caption_paint(struct mainline_toplevel *window,
 	if (!buffer) {
 		return NULL;
 	}
-	struct caption_palette palette = caption_palette();
 	cairo_t *cr = cairo_create(buffer->image);
 	cairo_scale(cr, (double)pixels / width, visual->scale);
 	cairo_pattern_t *glass = cairo_pattern_create_linear(0, 0, 0, CAPTION_HEIGHT);
@@ -286,7 +281,7 @@ static bool caption_accepts_input(struct wlr_scene_buffer *buffer, double *sx, d
 	return true;
 }
 
-static void window_decoration_draw(struct mainline_toplevel *window, bool refresh) {
+static void window_decoration_draw_at(struct mainline_toplevel *window, bool refresh, int width) {
 	struct mainline_server *server = window->server;
 	if (!window_decoration_height(window) || window->fullscreen ||
 			!window->surface || !window->surface->mapped) {
@@ -295,7 +290,9 @@ static void window_decoration_draw(struct mainline_toplevel *window, bool refres
 		}
 		return;
 	}
-	int width = window_geometry(window).width;
+	if (!width) {
+		width = window_geometry(window).width;
+	}
 	if (width <= 0) {
 		return;
 	}
@@ -313,7 +310,10 @@ static void window_decoration_draw(struct mainline_toplevel *window, bool refres
 	if (!window->caption || refresh ||
 			old->width != visual.width || old->scale != visual.scale || old->focused != visual.focused ||
 			old->maximized != visual.maximized || old->hovered != visual.hovered || old->pressed != visual.pressed) {
-		struct caption_buffer *buffer = caption_paint(window, &visual);
+		if (!window->geometry_motion || !window->caption || refresh) {
+			window->caption_colors = caption_palette();
+		}
+		struct caption_buffer *buffer = caption_paint(window, &visual, window->caption_colors);
 		if (!buffer) {
 			return;
 		}
@@ -335,6 +335,11 @@ static void window_decoration_draw(struct mainline_toplevel *window, bool refres
 		window->caption_visual = visual;
 	}
 	wlr_scene_node_set_enabled(&window->caption->node, true);
+}
+
+static void window_decoration_draw(struct mainline_toplevel *window, bool refresh) {
+	int width = window->geometry_motion ? window_geometry_shown(window).width : 0;
+	window_decoration_draw_at(window, refresh, width);
 }
 
 static bool window_decoration_sync_mode(struct mainline_toplevel *window) {
@@ -418,8 +423,8 @@ static struct mainline_toplevel *window_decoration_at(struct mainline_server *se
 		return NULL;
 	}
 	double sx, sy;
-	struct wlr_scene_node *node = wlr_scene_node_at(&server->scene->tree.node,
-		server->cursor->x, server->cursor->y, &sx, &sy);
+	struct wlr_scene_node *node = window_geometry_node_at(server,
+		server->cursor->x, server->cursor->y, &sx, &sy, NULL);
 	if (!node || node->type != WLR_SCENE_NODE_BUFFER ||
 			wlr_scene_buffer_from_node(node)->point_accepts_input != caption_accepts_input) {
 		return NULL;

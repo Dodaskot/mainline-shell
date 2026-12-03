@@ -16,6 +16,7 @@ struct window_light_feedback {
     struct wl_resource *resource;
     struct mainline_toplevel *window;
     double x, y;
+    int width, height;
     bool positioned;
     uint64_t moved_at, checked_at, expires_at;
     unsigned settle_ms;
@@ -148,11 +149,17 @@ static void window_light_sample(struct mainline_server *server) {
             window_light_reset(feedback, now);
             continue;
         }
-        double center_x = x + xdg->base->geometry.width / 2.0;
-        double center_y = y + xdg->base->geometry.height / 2.0;
-        double dx = center_x - feedback->x, dy = center_y - feedback->y;
+        struct wlr_box shown = window_geometry_shown(window);
+        double center_x = shown.x + shown.width / 2.0;
+        double center_y = shown.y + shown.height / 2.0;
+        /* A centered resize changes the extent of the glass even when its
+         * center stays fixed. Include part of the edge's displacement. */
+        double dx = center_x - feedback->x + (shown.width - feedback->width) * .25;
+        double dy = center_y - feedback->y + (shown.height - feedback->height) * .25;
         feedback->x = center_x;
         feedback->y = center_y;
+        feedback->width = shown.width;
+        feedback->height = shown.height;
         if (!feedback->positioned) {
             feedback->positioned = true;
             feedback->moved_at = 0;

@@ -96,10 +96,15 @@ struct caption_visual {
 	enum caption_target hovered, pressed;
 };
 
+struct caption_palette {
+	uint32_t text, accent, glass, shade, rim;
+};
+
 struct mainline_contact {
 	struct wlr_touch *device;
 	int32_t device_id;
 	double x, y;
+	double scale_x, scale_y;
 };
 
 struct mainline_server {
@@ -139,6 +144,7 @@ struct mainline_server {
 	struct wlr_scene_buffer *caption_tooltip;
 	struct wl_list toplevels;
 	struct wl_list transitions;
+	struct wl_list geometry_motions;
 	struct wl_event_source *transition_timer;
 	struct wl_list window_light_feedbacks;
 	struct wl_global *window_light_global;
@@ -176,6 +182,7 @@ struct mainline_server {
 	struct mainline_toplevel *grabbed_toplevel;
 	double grab_x, grab_y;
 	double pointer_origin_x, pointer_origin_y;
+	double pointer_scale_x, pointer_scale_y;
 	struct wlr_box grab_geobox;
 	uint32_t resize_edges;
 
@@ -234,8 +241,10 @@ struct mainline_toplevel {
 	struct wl_listener decoration_mode, decoration_destroy;
 	struct wlr_scene_buffer *caption;
 	struct caption_visual caption_visual;
+	struct caption_palette caption_colors;
 	bool server_decoration;
 	struct window_transition *transition, *closing;
+	struct window_geometry_motion *geometry_motion;
 	struct mainline_output *output;
 	uint32_t workspace;
 	uint32_t id;
@@ -338,9 +347,14 @@ static void binding_stop_repeat(struct mainline_keyboard *keyboard);
 static void binding_cancel(struct mainline_server *server);
 static void binding_configure(struct mainline_server *server, int fd, bool apply, char *error, size_t error_size);
 static bool client_is_shell_program(const struct wl_client *client, const char *program);
+static void window_geometry_tick(struct mainline_server *server, uint64_t now);
+static void window_geometry_reset(struct mainline_server *server);
+static struct wlr_scene_tree *window_visibility_snapshot(struct mainline_toplevel *window);
+static void window_decoration_draw_at(struct mainline_toplevel *window, bool refresh, int width);
 
 #include "window-client.h"
 #include "window-transitions.h"
+#include "window-geometry-motion.h"
 #include "window-light.h"
 #include "window-decoration.h"
 
@@ -812,10 +826,9 @@ static void seat_start_drag(struct wl_listener *listener, void *data) {
 
 static struct mainline_toplevel *desktop_toplevel_at(
 		struct mainline_server *server, double lx, double ly,
-		struct wlr_surface **surface, double *sx, double *sy) {
+		struct wlr_surface **surface, double *sx, double *sy, struct window_geometry_mapping *scale) {
 
-	struct wlr_scene_node *node = wlr_scene_node_at(
-		&server->scene->tree.node, lx, ly, sx, sy);
+	struct wlr_scene_node *node = window_geometry_node_at(server, lx, ly, sx, sy, scale);
 	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
 		return NULL;
 	}
@@ -858,7 +871,8 @@ static void touch_down(struct wl_listener *listener, void *data) {
 	double x, y, sx, sy;
 	wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base, event->x, event->y, &x, &y);
 	struct wlr_surface *surface = NULL;
-	struct mainline_toplevel *window = desktop_toplevel_at(server, x, y, &surface, &sx, &sy);
+	struct window_geometry_mapping scale;
+	struct mainline_toplevel *window = desktop_toplevel_at(server, x, y, &surface, &sx, &sy, &scale);
 	/* Later contacts belong to the in-progress gesture or touch grab. */
 	if (!wlr_seat_touch_num_points(server->seat) && !wlr_seat_touch_has_grab(server->seat)) {
 		dismiss_popup_on_press(server, server->seat->keyboard_state.focused_surface, surface);
@@ -866,7 +880,9 @@ static void touch_down(struct wl_listener *listener, void *data) {
 	if (!surface || !wlr_seat_touch_notify_down(server->seat, surface, event->time_msec, slot, sx, sy)) {
 		return;
 	}
-	server->contacts[slot] = (struct mainline_contact){event->touch, event->touch_id, x - sx, y - sy};
+	server->contacts[slot] = (struct mainline_contact){
+		event->touch, event->touch_id, x - sx / scale.x, y - sy / scale.y, scale.x, scale.y,
+	};
 	if (window) {
 		focus_toplevel(window);
 	} else if (server->locked) {
@@ -882,10 +898,11 @@ static void touch_motion(struct wl_listener *listener, void *data) {
 	if (slot >= 0) {
 		double x, y;
 		wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base, event->x, event->y, &x, &y);
-		double sx = x - server->contacts[slot].x, sy = y - server->contacts[slot].y;
+		const struct mainline_contact *contact = &server->contacts[slot];
+		double sx = (x - contact->x) * contact->scale_x, sy = (y - contact->y) * contact->scale_y;
 		if (server->seat->drag && server->seat->drag->grab_touch_id == slot) {
 			struct wlr_surface *target = NULL;
-			desktop_toplevel_at(server, x, y, &target, &sx, &sy);
+			desktop_toplevel_at(server, x, y, &target, &sx, &sy, NULL);
 			if (target) {
 				wlr_seat_touch_point_focus(server->seat, target, event->time_msec, slot, sx, sy);
 			} else {
@@ -1020,8 +1037,8 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 	if (seat->pointer_state.button_count && !wlr_seat_pointer_has_grab(seat)) {
 		if (seat->pointer_state.focused_surface) {
 			wlr_seat_pointer_notify_motion(seat, time,
-				server->cursor->x - server->pointer_origin_x,
-				server->cursor->y - server->pointer_origin_y);
+				(server->cursor->x - server->pointer_origin_x) * server->pointer_scale_x,
+				(server->cursor->y - server->pointer_origin_y) * server->pointer_scale_y);
 		}
 		return;
 	}
@@ -1041,8 +1058,11 @@ static void process_cursor_motion(struct mainline_server *server, uint32_t time)
 		return;
 	}
 	struct wlr_surface *surface = NULL;
+	struct window_geometry_mapping scale;
 	struct mainline_toplevel *toplevel = desktop_toplevel_at(server,
-			server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+			server->cursor->x, server->cursor->y, &surface, &sx, &sy, &scale);
+	server->pointer_scale_x = scale.x;
+	server->pointer_scale_y = scale.y;
 	if (!toplevel) {
 
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
@@ -1231,8 +1251,11 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_seat_pointer_state *pointer = &server->seat->pointer_state;
 	bool was_held = pointer->button_count > 0;
 	if (!was_held && event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-		server->pointer_origin_x = server->cursor->x - pointer->sx;
-		server->pointer_origin_y = server->cursor->y - pointer->sy;
+		if (!wl_list_empty(&server->geometry_motions) && !wlr_seat_pointer_has_grab(server->seat)) {
+			process_cursor_motion(server, event->time_msec);
+		}
+		server->pointer_origin_x = server->cursor->x - pointer->sx / server->pointer_scale_x;
+		server->pointer_origin_y = server->cursor->y - pointer->sy / server->pointer_scale_y;
 	}
 	if (server->trace_input) {
 		struct wlr_surface *focused = pointer->focused_surface;
@@ -1260,7 +1283,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		double sx, sy;
 		struct wlr_surface *surface = NULL;
 		struct mainline_toplevel *toplevel = desktop_toplevel_at(server,
-				server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+				server->cursor->x, server->cursor->y, &surface, &sx, &sy, NULL);
 		dismiss_popup_on_press(server, keyboard_surface, surface);
 		if (toplevel) {
 			focus_toplevel(toplevel);
@@ -1354,6 +1377,7 @@ static void attach_output(struct mainline_toplevel *toplevel, struct mainline_ou
 	if (toplevel->output == output) {
 		return;
 	}
+	window_geometry_stop(toplevel);
 	toplevel->restore_pending = false;
 	if (toplevel->foreign && toplevel->output) {
 		wlr_foreign_toplevel_handle_v1_output_leave(toplevel->foreign, toplevel->output->wlr_output);
@@ -1493,6 +1517,7 @@ static bool arrange_layers(struct mainline_output *output) {
 				wlr_scene_node_set_enabled(node, enabled);
 			}
 			if (changed && window != server->grabbed_toplevel) {
+				window_geometry_stop(window);
 				if (window_is_placed(window) || window->restore_pending) {
 					relocate_window_box(window, &window->restored, &previous, &usable);
 				} else {
@@ -1631,12 +1656,20 @@ static void output_frame(struct wl_listener *listener, void *data) {
 		output->lock_commit = output->wlr_output->commit_seq + 1;
 	}
 	window_transitions_prepare_frame(output->server);
-	wlr_scene_output_commit(scene_output, NULL);
-	window_light_sample(output->server);
+	struct window_geometry_frame geometry = {.count = 0};
+	window_geometry_prepare(output->server, output, &geometry);
+	bool committed = wlr_scene_output_commit(scene_output, NULL);
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(scene_output, &now);
+	window_geometry_restore(&geometry, 0);
+	if (committed && window_geometry_frame_committed(output)) {
+		process_cursor_motion(output->server, (uint32_t)window_motion_clock());
+	} else if (!committed) {
+		window_geometry_restore_captions(output);
+	}
+	window_light_sample(output->server);
 }
 
 static void output_present(struct wl_listener *listener, void *data) {
@@ -1973,6 +2006,7 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 	}
 	if (transition && minimized) {
 		window_animate_visibility(toplevel, false);
+		window_geometry_stop(toplevel);
 	}
 	toplevel->minimized = minimized;
 #ifdef MAINLINE_HAS_XWAYLAND
@@ -2027,6 +2061,7 @@ static bool apply_window_state(struct mainline_toplevel *toplevel, bool maximize
 	toplevel->snap = snap;
 	if (fullscreen) {
 		window_transition_finish(toplevel->transition);
+		window_geometry_stop(toplevel);
 	}
 	window_apply_state(toplevel);
 	if (toplevel->xdg_toplevel && (was_snapped || snap)) {
@@ -2068,8 +2103,14 @@ static bool apply_window_state(struct mainline_toplevel *toplevel, bool maximize
 
 static void window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen,
 		struct mainline_output *output) {
+	bool animate = !window->server->mobile && !fullscreen && !window->fullscreen &&
+		window->maximized != maximized && (!output || output == window->output);
+	struct wlr_box from = animate ? window_geometry_shown(window) : (struct wlr_box){0};
 	if (apply_window_state(window, maximized, fullscreen, window->snap, output)) {
 		arrange_all(window->server);
+		if (animate) {
+			window_geometry_begin(window, from);
+		}
 		desktop_changed(window->server);
 	}
 }
@@ -2086,9 +2127,14 @@ static bool snap_window(struct mainline_toplevel *window, enum window_snap snap)
 		}
 	}
 	if (window->snap != snap || window->maximized || window->fullscreen) {
+		bool animate = !window->fullscreen;
+		struct wlr_box from = window_geometry_shown(window);
 		clear_parked_window(window);
 		apply_window_state(window, false, false, snap, NULL);
 		arrange_all(window->server);
+		if (animate) {
+			window_geometry_begin(window, from);
+		}
 		desktop_changed(window->server);
 	}
 	return true;
@@ -2201,6 +2247,7 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 }
 
 static void unmap_toplevel(struct mainline_toplevel *toplevel) {
+	window_geometry_stop(toplevel);
 	toplevel->restore_pending = false;
 	toplevel->snap = WINDOW_FLOATING;
 	window_transition_unmap(toplevel);
@@ -2266,6 +2313,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		}
 	}
 	window_decoration_draw(toplevel, false);
+	window_geometry_commit(toplevel, serial);
 	if (toplevel->xdg_toplevel->base->initial_commit) {
 		window_decoration_configure(toplevel);
 		struct mainline_output *output = preferred_output(toplevel->server);
@@ -2282,6 +2330,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
+	window_geometry_stop(toplevel);
 	window_transition_finish(toplevel->transition);
 	window_transition_finish(toplevel->closing);
 	window_decoration_cancel(toplevel);
@@ -2317,6 +2366,7 @@ static void begin_interactive(struct mainline_toplevel *toplevel,
 	if (toplevel->snap && mode == MAINLINE_CURSOR_RESIZE) {
 		return;
 	}
+	window_geometry_stop(toplevel);
 
 	server->grabbed_toplevel = toplevel;
 	toplevel->restore_pending = false;
@@ -2643,6 +2693,7 @@ int main(int argc, char *argv[]) {
 
 	wl_list_init(&server.toplevels);
 	wl_list_init(&server.transitions);
+	wl_list_init(&server.geometry_motions);
 	if (!server.mobile) {
 		server.transition_timer = wl_event_loop_add_timer(event_loop, window_transition_tick, &server);
 	}
@@ -2661,6 +2712,7 @@ int main(int argc, char *argv[]) {
 	server.cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
 
 	server.cursor_mode = MAINLINE_CURSOR_PASSTHROUGH;
+	server.pointer_scale_x = server.pointer_scale_y = 1;
 	server.cursor_motion.notify = server_cursor_motion;
 	wl_signal_add(&server.cursor->events.motion, &server.cursor_motion);
 	server.cursor_motion_absolute.notify = server_cursor_motion_absolute;

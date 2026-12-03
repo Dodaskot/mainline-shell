@@ -1,0 +1,379 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MAINLINE_WINDOW_GEOMETRY_MOTION_H
+#define MAINLINE_WINDOW_GEOMETRY_MOTION_H
+
+enum {
+    WINDOW_GEOMETRY_MAX_WINDOWS = 8,
+    WINDOW_GEOMETRY_MAX_BUFFERS = 32,
+    WINDOW_GEOMETRY_COMMIT_GRACE_MS = 240,
+};
+
+struct window_geometry_motion {
+    struct wl_list link;
+    struct mainline_toplevel *window;
+    struct mainline_output *output;
+    struct wlr_box from, target, shown, next;
+    uint64_t started, paused;
+    unsigned duration;
+    uint32_t serial;
+    bool finishing;
+};
+
+struct window_geometry_buffer {
+    struct wlr_scene_buffer *buffer;
+    int x, y, width, height;
+    double scale_x, scale_y;
+    void *data;
+    wlr_scene_buffer_point_accepts_input_func_t accepts_input;
+};
+
+struct window_geometry_frame {
+    struct window_geometry_buffer buffers[WINDOW_GEOMETRY_MAX_WINDOWS * WINDOW_GEOMETRY_MAX_BUFFERS];
+    size_t count;
+};
+
+struct window_geometry_mapping {
+    double x, y;
+};
+
+static void window_geometry_stop(struct mainline_toplevel *window) {
+    struct window_geometry_motion *motion = window->geometry_motion;
+    if (!motion) {
+        return;
+    }
+    window->geometry_motion = NULL;
+    wl_list_remove(&motion->link);
+    free(motion);
+    if (window->caption) {
+        window_decoration_draw_at(window, false, 0);
+    }
+}
+
+static void window_geometry_reset(struct mainline_server *server) {
+    struct window_geometry_motion *motion, *next;
+    wl_list_for_each_safe(motion, next, &server->geometry_motions, link) {
+        window_geometry_stop(motion->window);
+    }
+}
+
+static struct wlr_box window_geometry_positioned(const struct mainline_toplevel *window) {
+    struct wlr_box box = window_geometry(window);
+    wlr_scene_node_coords(&window->scene_tree->node, &box.x, &box.y);
+    return box;
+}
+
+static struct wlr_box window_geometry_shown(const struct mainline_toplevel *window) {
+    return window->geometry_motion ? window->geometry_motion->shown : window_geometry_positioned(window);
+}
+
+static bool window_geometry_has_contact(struct mainline_server *server) {
+    return server->caption_press || server->seat->pointer_state.button_count ||
+        wlr_seat_touch_num_points(server->seat) != 0;
+}
+
+static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_box from) {
+    window_geometry_stop(window);
+    struct mainline_server *server = window->server;
+    if (!window->xdg_toplevel || !workspace_window_visible(window) || !window->output ||
+            from.width <= 0 || from.height <= 0 ||
+            wl_list_length(&server->geometry_motions) >= WINDOW_GEOMETRY_MAX_WINDOWS) {
+        return;
+    }
+    unsigned duration = window_motion_duration(window);
+    if (!duration || window_geometry_has_contact(server)) {
+        return;
+    }
+    struct wlr_box target = window_requested_geometry(window);
+    if (window->restore_pending) {
+        int x, y;
+        wlr_scene_node_coords(&window->scene_tree->node.parent->node, &x, &y);
+        target.x = x + window->restored.x;
+        target.y = y + window->restored.y;
+    } else {
+        wlr_scene_node_coords(&window->scene_tree->node, &target.x, &target.y);
+    }
+    if (wlr_box_equal(&from, &target) || target.width <= 0 || target.height <= 0) {
+        return;
+    }
+    struct window_geometry_motion *motion = calloc(1, sizeof(*motion));
+    if (!motion) {
+        return;
+    }
+    window_transition_finish(window->transition);
+    *motion = (struct window_geometry_motion){
+        .window = window, .output = window->output, .from = from, .target = target,
+        .shown = from, .next = from, .started = window_motion_clock(), .duration = duration,
+        .serial = window->xdg_toplevel->base->scheduled_serial,
+    };
+    window->geometry_motion = motion;
+    wl_list_insert(&server->geometry_motions, &motion->link);
+    wlr_output_schedule_frame(window->output->wlr_output);
+    wl_event_source_timer_update(server->transition_timer, WINDOW_MOTION_TICK_MS);
+}
+
+static int geometry_interpolate(int from, int to, double progress) {
+    return (int)lround(from + ((double)to - from) * progress);
+}
+
+static void window_geometry_tick(struct mainline_server *server, uint64_t now) {
+    const bool held = window_geometry_has_contact(server);
+    struct window_geometry_motion *motion, *next;
+    wl_list_for_each_safe(motion, next, &server->geometry_motions, link) {
+        struct mainline_toplevel *window = motion->window;
+        if (window->output != motion->output || !workspace_window_visible(window) ||
+                window->fullscreen || server->locked) {
+            window_geometry_stop(window);
+            continue;
+        }
+        if (held || window->closing) {
+            if (!motion->paused) {
+                motion->paused = now;
+            }
+            continue;
+        }
+        if (motion->paused) {
+            motion->started += now - motion->paused;
+            motion->paused = 0;
+        }
+        uint64_t elapsed = now - motion->started;
+        if (elapsed >= motion->duration) {
+            if (!motion->serial || elapsed >= motion->duration + WINDOW_GEOMETRY_COMMIT_GRACE_MS) {
+                motion->next = window_geometry_positioned(window);
+                motion->finishing = true;
+                wlr_output_schedule_frame(motion->output->wlr_output);
+            } else if (!wlr_box_equal(&motion->next, &motion->target)) {
+                motion->next = motion->target;
+                wlr_output_schedule_frame(motion->output->wlr_output);
+            }
+            continue;
+        }
+        double progress = (double)elapsed / motion->duration;
+        progress = progress * progress * (3 - 2 * progress);
+        const struct wlr_box from = motion->from, to = motion->target;
+        struct wlr_box box = {
+            geometry_interpolate(from.x, to.x, progress), geometry_interpolate(from.y, to.y, progress),
+            geometry_interpolate(from.width, to.width, progress), geometry_interpolate(from.height, to.height, progress),
+        };
+        if (!wlr_box_equal(&box, &motion->next)) {
+            motion->next = box;
+            wlr_output_schedule_frame(motion->output->wlr_output);
+        }
+    }
+}
+
+static void window_geometry_commit(struct mainline_toplevel *window, uint32_t serial) {
+    struct window_geometry_motion *motion = window->geometry_motion;
+    if (!motion || !motion->serial || (uint32_t)(serial - motion->serial) > INT32_MAX) {
+        return;
+    }
+    motion->serial = 0;
+    struct wlr_box target = window_geometry_positioned(window);
+    if (!wlr_box_equal(&target, &motion->target)) {
+        /* Clients can round the requested size or choose a smaller one. */
+        uint64_t now = window_motion_clock();
+        uint64_t elapsed = now - motion->started;
+        motion->duration = elapsed + WINDOW_MOTION_TICK_MS < motion->duration
+            ? motion->duration - elapsed : WINDOW_MOTION_DEFAULT_MS / 2;
+        motion->started = now;
+        if (motion->paused) {
+            motion->paused = now;
+        }
+        motion->from = motion->shown;
+        motion->next = motion->shown;
+        motion->target = target;
+        motion->finishing = false;
+    }
+}
+
+static bool geometry_buffer_accepts_input(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
+    struct window_geometry_buffer *saved = buffer->node.data;
+    *sx *= saved->scale_x;
+    *sy *= saved->scale_y;
+    if (!saved->accepts_input) {
+        return true;
+    }
+    buffer->node.data = saved->data;
+    bool accepts = saved->accepts_input(buffer, sx, sy);
+    buffer->node.data = saved;
+    return accepts;
+}
+
+struct geometry_buffer_transform {
+    struct window_geometry_frame *frame;
+    struct mainline_toplevel *window;
+    struct wlr_box committed, view;
+    int parent_x, parent_y;
+    size_t start;
+    bool overflow;
+};
+
+static void window_geometry_buffer_transform(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+    struct geometry_buffer_transform *transform = data;
+    if (!buffer->buffer) {
+        return;
+    }
+    struct window_geometry_frame *frame = transform->frame;
+    if (frame->count - transform->start >= WINDOW_GEOMETRY_MAX_BUFFERS) {
+        transform->overflow = true;
+        return;
+    }
+    int width = buffer->dst_width, height = buffer->dst_height;
+    if (!width || !height) {
+        if (buffer->transform & 1) {
+            width = buffer->buffer->height;
+            height = buffer->buffer->width;
+        } else {
+            width = buffer->buffer->width;
+            height = buffer->buffer->height;
+        }
+    }
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    const struct wlr_box committed = transform->committed, view = transform->view;
+    bool caption = buffer == transform->window->caption;
+    double scale_x = (double)view.width / (caption ? width : committed.width);
+    double scale_y = caption ? 1 : (double)view.height / committed.height;
+    double absolute_x = (double)x + transform->parent_x, absolute_y = (double)y + transform->parent_y;
+    double dx = absolute_x - committed.x, dy = absolute_y - committed.y;
+    double left = round(dx * scale_x), top = round(dy * scale_y);
+    double dest_width = fmax(1, round((dx + width) * scale_x) - left);
+    double dest_height = fmax(1, round((dy + height) * scale_y) - top);
+    double node_x = buffer->node.x + (double)view.x + left - absolute_x;
+    double node_y = buffer->node.y + (double)view.y + top - absolute_y;
+    if (node_x < INT_MIN || node_x > INT_MAX || node_y < INT_MIN || node_y > INT_MAX ||
+            dest_width > INT_MAX || dest_height > INT_MAX) {
+        transform->overflow = true;
+        return;
+    }
+
+    struct window_geometry_buffer *saved = &frame->buffers[frame->count++];
+    *saved = (struct window_geometry_buffer){
+        .buffer = buffer, .x = buffer->node.x, .y = buffer->node.y,
+        .width = buffer->dst_width, .height = buffer->dst_height,
+        .scale_x = (double)width / dest_width, .scale_y = (double)height / dest_height,
+        .data = buffer->node.data, .accepts_input = buffer->point_accepts_input,
+    };
+    buffer->node.data = saved;
+    buffer->point_accepts_input = geometry_buffer_accepts_input;
+    wlr_scene_node_set_position(&buffer->node, (int)node_x, (int)node_y);
+    wlr_scene_buffer_set_dest_size(buffer, (int)dest_width, (int)dest_height);
+}
+
+static void window_geometry_restore(struct window_geometry_frame *frame, size_t count) {
+    while (frame->count > count) {
+        struct window_geometry_buffer *saved = &frame->buffers[--frame->count];
+        struct wlr_scene_buffer *buffer = saved->buffer;
+        buffer->node.data = saved->data;
+        buffer->point_accepts_input = saved->accepts_input;
+        wlr_scene_node_set_position(&buffer->node, saved->x, saved->y);
+        wlr_scene_buffer_set_dest_size(buffer, saved->width, saved->height);
+    }
+}
+
+static bool window_geometry_transform_window(struct mainline_toplevel *window, struct wlr_box view,
+        struct window_geometry_frame *frame) {
+    struct geometry_buffer_transform transform = {
+        .frame = frame, .window = window, .start = frame->count,
+        .view = view, .committed = window_geometry_positioned(window),
+    };
+    if (wlr_box_equal(&transform.view, &transform.committed) ||
+            transform.committed.width <= 0 || transform.committed.height <= 0) {
+        return true;
+    }
+    wlr_scene_node_coords(&window->scene_tree->node.parent->node, &transform.parent_x, &transform.parent_y);
+    wlr_scene_node_for_each_buffer(&window->scene_tree->node, window_geometry_buffer_transform, &transform);
+    if (transform.overflow) {
+        window_geometry_restore(frame, transform.start);
+        return false;
+    }
+    return true;
+}
+
+static struct wlr_scene_tree *window_visibility_snapshot(struct mainline_toplevel *window) {
+    if (!window->geometry_motion) {
+        return window_snapshot_create(window);
+    }
+    struct window_geometry_frame frame = {.count = 0};
+    window_geometry_transform_window(window, window->geometry_motion->shown, &frame);
+    struct wlr_scene_tree *snapshot = window_snapshot_create(window);
+    window_geometry_restore(&frame, 0);
+    return snapshot;
+}
+
+/* Keep logical scene positions, size negotiations and layout events independent
+ * of the view used to render a frame or resolve input against that frame. */
+static void window_geometry_prepare(struct mainline_server *server, struct mainline_output *output,
+        struct window_geometry_frame *frame) {
+    if (wl_list_empty(&server->geometry_motions)) {
+        return;
+    }
+    struct window_geometry_motion *motion, *next;
+    const bool advance = output && !window_geometry_has_contact(server);
+    wl_list_for_each_safe(motion, next, &server->geometry_motions, link) {
+        struct mainline_toplevel *window = motion->window;
+        if (!workspace_window_visible(window)) {
+            continue;
+        }
+        bool update = advance && output == motion->output && !window->closing;
+        struct wlr_box view = update ? motion->next : motion->shown;
+        if (output && window->caption) {
+            /* Repaint the title and vector controls at the displayed width. */
+            window_decoration_draw_at(window, false, view.width);
+        }
+        if (!window_geometry_transform_window(window, view, frame)) {
+            window_geometry_stop(window);
+        }
+    }
+}
+
+static void window_geometry_restore_captions(struct mainline_output *output) {
+    struct window_geometry_motion *motion;
+    wl_list_for_each(motion, &output->server->geometry_motions, link) {
+        if (motion->output == output && motion->window->caption) {
+            window_decoration_draw_at(motion->window, false, motion->shown.width);
+        }
+    }
+}
+
+static bool window_geometry_frame_committed(struct mainline_output *output) {
+    struct mainline_server *server = output->server;
+    if (wl_list_empty(&server->geometry_motions) || window_geometry_has_contact(server)) {
+        return false;
+    }
+    bool changed = false;
+    struct window_geometry_motion *motion, *next;
+    wl_list_for_each_safe(motion, next, &server->geometry_motions, link) {
+        if (motion->output != output || !workspace_window_visible(motion->window) || motion->window->closing) {
+            continue;
+        }
+        changed |= !wlr_box_equal(&motion->next, &motion->shown);
+        motion->shown = motion->next;
+        if (motion->finishing) {
+            window_geometry_stop(motion->window);
+        }
+    }
+    return changed;
+}
+
+static struct wlr_scene_node *window_geometry_node_at(struct mainline_server *server,
+        double x, double y, double *sx, double *sy, struct window_geometry_mapping *scale) {
+    if (scale) {
+        *scale = (struct window_geometry_mapping){1, 1};
+    }
+    if (wl_list_empty(&server->geometry_motions)) {
+        return wlr_scene_node_at(&server->scene->tree.node, x, y, sx, sy);
+    }
+    struct window_geometry_frame frame = {.count = 0};
+    window_geometry_prepare(server, NULL, &frame);
+    struct wlr_scene_node *node = wlr_scene_node_at(&server->scene->tree.node, x, y, sx, sy);
+    if (scale && node && node->type == WLR_SCENE_NODE_BUFFER &&
+            wlr_scene_buffer_from_node(node)->point_accepts_input == geometry_buffer_accepts_input) {
+        const struct window_geometry_buffer *saved = node->data;
+        *scale = (struct window_geometry_mapping){saved->scale_x, saved->scale_y};
+    }
+    window_geometry_restore(&frame, 0);
+    return node;
+}
+
+#endif

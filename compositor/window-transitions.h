@@ -143,7 +143,8 @@ static int window_transition_tick(void *data) {
             window_tree_opacity(&transition->tree->node, transition->opacity);
         }
     }
-    if (!wl_list_empty(&server->transitions)) {
+    window_geometry_tick(server, now);
+    if (!wl_list_empty(&server->transitions) || !wl_list_empty(&server->geometry_motions)) {
         wl_event_source_timer_update(server->transition_timer, WINDOW_MOTION_TICK_MS);
     }
     return 0;
@@ -257,7 +258,7 @@ static void window_animate_visibility(struct mainline_toplevel *window, bool sho
     if (!duration || wl_list_length(&server->transitions) >= WINDOW_MOTION_MAX_JOBS) {
         return;
     }
-    struct wlr_scene_tree *tree = show ? window->scene_tree : window_snapshot_create(window);
+    struct wlr_scene_tree *tree = show ? window->scene_tree : window_visibility_snapshot(window);
     if (!tree) {
         return;
     }
@@ -273,7 +274,7 @@ static void request_window_close(struct mainline_toplevel *window) {
     }
     if (!window->minimized && window_motion_duration(window) &&
             wl_list_length(&window->server->transitions) < WINDOW_MOTION_MAX_JOBS) {
-        struct wlr_scene_tree *tree = window_snapshot_create(window);
+        struct wlr_scene_tree *tree = window_visibility_snapshot(window);
         if (tree) {
             float opacity = window->transition ? window->transition->opacity : 1.f;
             window_transition_start(window->server, &window->closing, tree, true, true,
@@ -304,6 +305,7 @@ static void window_transition_unmap(struct mainline_toplevel *window) {
 }
 
 static void window_transitions_reset(struct mainline_server *server) {
+    window_geometry_reset(server);
     struct window_transition *transition, *next;
     wl_list_for_each_safe(transition, next, &server->transitions, link) {
         window_transition_finish(transition);

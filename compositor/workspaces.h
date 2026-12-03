@@ -69,6 +69,7 @@ static void workspace_place_window(struct mainline_toplevel *window) {
 		parent = window->fullscreen ? workspace->fullscreen : workspace->windows;
 	}
 	if (window->scene_tree->node.parent != parent) {
+		window_geometry_stop(window);
 		wlr_scene_node_reparent(&window->scene_tree->node, parent);
 	}
 }
