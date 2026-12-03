@@ -148,6 +148,91 @@ DAYLIGHT_LOCK_CSS = """
 """
 
 
+MOBILE_LOCK_LAYOUT_CSS = """
+    .mainline-mobile-lock .mobile-lock-card { padding: 14px; border-radius: 26px; }
+    .mainline-mobile-lock .mobile-lock-card label { font-size: 16px; }
+    .mainline-mobile-lock .mobile-lock-card #input-label { font-size: 14px; }
+    .mainline-mobile-lock #mobile-lock-account { font-size: 19px; font-weight: 600; }
+    .mainline-mobile-lock .mobile-lock-card #input-field,
+    .mainline-mobile-lock .mobile-lock-card #unlock-button,
+    .mainline-mobile-lock .mobile-lock-card #keyboard-toggle {
+        min-height: 46px; padding: 0 8px; border-width: 1px;
+        border-style: solid; border-radius: 12px; font-size: 16px;
+    }
+    .mainline-mobile-lock #lock-keys { padding: 6px; border-radius: 18px; }
+    .mainline-mobile-lock #lock-keys button {
+        font-size: 14px; min-height: 30px; min-width: 0; padding: 0;
+        border: 1px solid alpha(currentColor, .18); border-radius: 8px;
+    }
+    .mainline-mobile-lock.mobile-lock-compact #lock-keys button { min-height: 22px; }
+    .mainline-mobile-lock #lock-keys #lock-key-actions button { min-height: 46px; }
+    .mainline-mobile-lock #mobile-lock-open { min-height: 48px; }
+"""
+
+MOBILE_DAYLIGHT_LOCK_CSS = """
+    window.mainline-mobile-daylight-lock {
+        background-color: #e2e4fa;
+        background-image:
+            radial-gradient(ellipse at 118% 100%, alpha(#aee5ef, .62), transparent 54%),
+            radial-gradient(ellipse at 96% 28%, transparent 28%, alpha(white, .42) 36%, transparent 46%),
+            linear-gradient(150deg, #f6e5f5 3%, #ded7fa 49%, #c4eaf4);
+        color: #1c1c2e;
+    }
+    .mainline-mobile-daylight-lock .mobile-lock-clock-card,
+    .mainline-mobile-daylight-lock .mobile-lock-card,
+    .mainline-mobile-daylight-lock #lock-keys {
+        border: 1px solid alpha(white, .87);
+        background-color: alpha(#cde7ff, .69);
+        background-image: linear-gradient(125deg, alpha(#eedbff, .75),
+            alpha(#cde7ff, .24) 51%, alpha(#bdf3da, .50));
+        box-shadow: inset 1px 2px 3px alpha(white, .88),
+            inset -2px -2px 4px alpha(#fff2c5, .85),
+            inset 1px -2px 4px alpha(#d3a6ff, .64), 0 5px 12px alpha(#5a5b91, .27);
+    }
+    .mainline-mobile-daylight-lock .mobile-lock-clock-card {
+        border-radius: 26px; padding: 12px 16px 16px;
+    }
+    .mainline-mobile-daylight-lock #mobile-lock-clock { min-height: 88px; }
+    .mainline-mobile-daylight-lock #mobile-lock-cover.compact-cover #mobile-lock-clock { min-height: 72px; }
+    .mainline-mobile-daylight-lock #mobile-lock-date { font-size: 16px; }
+    .mainline-mobile-daylight-lock #mobile-lock-date,
+    .mainline-mobile-daylight-lock .mobile-lock-card #input-label { color: #58586e; }
+    .mainline-mobile-daylight-lock #lock-cover-mark,
+    .mainline-mobile-daylight-lock #mobile-lock-keyboard-icon,
+    .mainline-mobile-daylight-lock #input-field image { color: #4a41e4; }
+    .mainline-mobile-daylight-lock .mobile-lock-card #input-field,
+    .mainline-mobile-daylight-lock .mobile-lock-card #unlock-button,
+    .mainline-mobile-daylight-lock .mobile-lock-card #keyboard-toggle,
+    .mainline-mobile-daylight-lock #lock-keys button {
+        color: #1c1c2e;
+        border-color: alpha(white, .85);
+        background-image: linear-gradient(171deg, alpha(white, .50), transparent 50%,
+            alpha(white, .22));
+        box-shadow: inset 0 1px 1px alpha(white, .83),
+            inset 0 -1px 2px alpha(#f4f4ff, .86), 0 2px 4px alpha(#555b95, .18);
+    }
+    .mainline-mobile-daylight-lock .mobile-lock-card #input-field { background-color: #cde7ff; }
+    .mainline-mobile-daylight-lock .mobile-lock-card #unlock-button { background-color: #ffe4b3; }
+    .mainline-mobile-daylight-lock .mobile-lock-card #unlock-button label { color: #1c1c2e; }
+    .mainline-mobile-daylight-lock .mobile-lock-card #keyboard-toggle { background-color: #eedbff; }
+    .mainline-mobile-daylight-lock .mobile-lock-card #input-field:focus,
+    .mainline-mobile-daylight-lock .mobile-lock-card #unlock-button:focus,
+    .mainline-mobile-daylight-lock .mobile-lock-card #keyboard-toggle:focus {
+        border-color: #4a41e4;
+    }
+    .mainline-mobile-daylight-lock .mobile-lock-card #keyboard-toggle:checked {
+        background-color: #d6ccff;
+    }
+    .mainline-mobile-daylight-lock #lock-keys button { background-color: #cde7ff; }
+    .mainline-mobile-daylight-lock #lock-keys box:nth-child(2) button { background-color: #eedbff; }
+    .mainline-mobile-daylight-lock #lock-keys box:nth-child(3) button { background-color: #bdf3da; }
+    .mainline-mobile-daylight-lock #lock-keys box:nth-child(4) button { background-color: #baf0f6; }
+    .mainline-mobile-daylight-lock #lock-key-actions button { background-color: #eedbff; }
+    .mainline-mobile-daylight-lock #lock-key-actions button:last-child { background-color: #ffd6d9; }
+    .mainline-mobile-daylight-lock #lock-keys button:active { background-color: #cbc6fc; }
+"""
+
+
 def wait_for_gtk_lock(command, ready, env):
     # Keep one known child until the compositor acknowledges the lock. The
     # upstream daemon parent can time out while its grandchild is still starting.
@@ -177,14 +262,7 @@ def wait_for_gtk_lock(command, ready, env):
         time.sleep(.025)
 
 
-def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motion=True, daylight=False):
-    # Both releases support ext-session-lock and our GTK layout. The loader
-    # requires the module's exported major ABI to match the executable.
-    version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=2)
-    major = re.search(r"\bv([45])\.", version.stdout)
-    if version.returncode or not major:
-        return False
-    module_name = "lock-keyboard-4.so" if major[1] == "4" else "lock-keyboard.so"
+def gtk_lock_css(colors, *, daylight=False, mobile=False):
     bg, panel, text, accent, on_accent = colors
     css = f"""
         window {{ background-color: #{bg}; color: #{text}; }}
@@ -223,13 +301,29 @@ def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motio
         #mobile-lock-open:hover, #mobile-lock-open:focus {{ border-color: #{accent}; }}
         #mobile-lock-cover #mobile-lock-open:focus {{ border-color: #{accent}; }}
     """
+    if mobile:
+        css += MOBILE_LOCK_LAYOUT_CSS
+    if daylight:
+        css += MOBILE_DAYLIGHT_LOCK_CSS if mobile else DAYLIGHT_LOCK_CSS
+    return css
+
+
+def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motion=True, daylight=False,
+             mobile=False):
+    # Both releases support ext-session-lock and our GTK layout. The loader
+    # requires the module's exported major ABI to match the executable.
+    version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=2)
+    major = re.search(r"\bv([45])\.", version.stdout)
+    if version.returncode or not major:
+        return False
+    module_name = "lock-keyboard-4.so" if major[1] == "4" else "lock-keyboard.so"
     layout = Path(__file__).with_name("lock.ui")
     if not layout.is_file():
         layout = Path(__file__).with_name("session") / "lock.ui"
     with tempfile.TemporaryDirectory(dir=runtime, prefix="lock-") as directory:
         style = Path(directory) / "style.css"
         config = Path(directory) / "config.ini"
-        style.write_text(css + DAYLIGHT_LOCK_CSS if daylight else css)
+        style.write_text(gtk_lock_css(colors, daylight=daylight, mobile=mobile))
         config.write_text("[main]\n")
         command = [executable, "--style", str(style),
                    "--config", str(config), "--layout", str(layout),
@@ -255,14 +349,15 @@ def lock():
     runtime = runtime_directory()
     wallpaper = runtime / "lock-wallpaper.png"
     colors, language, reduce_motion, daylight = lock_preferences()
-    daylight = (daylight and os.environ.get("MAINLINE_SHELL_DIRECT") == "1"
-                and os.environ.get("MAINLINE_SHELL_DESKTOP") == "1"
-                and os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") != "mobile"
-                and os.environ.get("MAINLINE_SHELL_ANDROID_PREVIEW") != "1")
+    native = (os.environ.get("MAINLINE_SHELL_DIRECT") == "1"
+              and os.environ.get("MAINLINE_SHELL_ANDROID_PREVIEW") != "1")
+    mobile = native and os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") == "mobile"
+    desktop = native and not mobile and os.environ.get("MAINLINE_SHELL_DESKTOP") == "1"
+    daylight = daylight and (mobile or desktop)
     gtk = shutil.which("gtklock")
     if gtk:
         try:
-            if gtk_lock(gtk, runtime, wallpaper, colors, language, reduce_motion, daylight):
+            if gtk_lock(gtk, runtime, wallpaper, colors, language, reduce_motion, daylight, mobile):
                 return {"ok": True, "mode": "desktop", "operation": "lock", "backend": "gtklock"}
         except (OSError, subprocess.SubprocessError):
             pass

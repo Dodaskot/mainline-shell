@@ -106,7 +106,7 @@ def verify_idle_lock(renderer_pid, command, window, pointer, visible, trace, ses
     assert visible() == "2: Apps", "the underlying Home affordance accepted input while locked"
 
 
-def verify_lock_key_input(artifacts, pointer, snap, palette):
+def verify_lock_key_input(artifacts, pointer, snap, palette, *, mobile=False):
     import gi
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
@@ -140,16 +140,28 @@ def verify_lock_key_input(artifacts, pointer, snap, palette):
         pointer.send('press')
         pointer.send('release')
 
-    # The full-width panel following the accent-colored Unlock button is the
-    # keyboard toggle. Its position depends on the output and the GTK theme.
     unlock_bottom = max(y for y in range(height) if any(b-a>=100 for a,b in spans(pixel,width,y,accent)))
-    for y in range(unlock_bottom+1,height):
-        toggle = [(a,b) for a,b in spans(pixel,width,y,panel) if b-a>=100]
-        if toggle:
-            break
+    if mobile:
+        # The mobile form places Keyboard immediately right of Unlock.
+        for y in range(unlock_bottom - 10, unlock_bottom - 28, -1):
+            unlock = [(a, b) for a, b in spans(pixel, width, y, accent) if b-a >= 100]
+            if not unlock:
+                continue
+            toggle = [(a, b) for a, b in spans(pixel, width, y, panel) if a > unlock[-1][1] and b-a >= 48]
+            if toggle:
+                tap(sum(toggle[0]) // 2, y)
+                break
+        else:
+            raise AssertionError('The mobile keyboard toggle is outside the lock surface')
     else:
-        raise AssertionError('The keyboard toggle is outside the lock surface')
-    tap(sum(toggle[0])//2, y+8)
+        # The legacy locker places Keyboard in a full-width panel below Unlock.
+        for y in range(unlock_bottom+1,height):
+            toggle = [(a,b) for a,b in spans(pixel,width,y,panel) if b-a>=100]
+            if toggle:
+                tap(sum(toggle[0])//2, y+8)
+                break
+        else:
+            raise AssertionError('The keyboard toggle is outside the lock surface')
     time.sleep(.25)
     snap("locked-keyboard.png")
     pixel, width, height = load("locked-keyboard.png")

@@ -76,7 +76,9 @@ def exercise(libdir, out, width, height, ukrainian, mobile_cover):
                     pointer.send('release')
                     time.sleep(.35)
                 snap('locked.png')
-                geometry = verify_lock_key_input(out, pointer, snap, [0x0e1013, 0x191c21, 0xf4f5f7, 0xff9a4b, 0x2b1605])
+                geometry = verify_lock_key_input(out, pointer, snap,
+                                                 [0x0e1013, 0x191c21, 0xf4f5f7, 0xff9a4b, 0x2b1605],
+                                                 mobile=mobile_cover)
                 assert geometry['numeric_row_width'] >= min(width * .65, 600), geometry
                 if width < height:
                     ipc = next(runtime.glob('sway-ipc*.sock'))

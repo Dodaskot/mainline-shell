@@ -143,6 +143,56 @@ def exercise(module, expect_status, desktop=False, ukrainian=False, size=None, d
     window.destroy()
 
 
+def exercise_mobile_keyboard_rotation(module, ukrainian):
+    layout = Path(__file__).resolve().parents[1] / "session/lock.ui"
+    builder = Gtk.Builder.new_from_file(str(layout))
+    window = Gtk.Window()
+    window.set_default_size(320, 640)
+    window.add(builder.get_object("window-box"))
+    ctypes.CDLL(str(module)).on_window_create(None, None)
+    window.show_all()
+
+    entry = builder.get_object("input-field")
+    unlock = builder.get_object("unlock-button")
+    scroll = builder.get_object("lock-scroll")
+    toggle = find(window, "keyboard-toggle")
+    panel = find(window, "mobile-lock-keyboard")
+    assert panel.get_parent() == scroll.get_parent()
+    assert toggle.get_label() == ("Клавіатура" if ukrainian else "Keyboard")
+    find(window, "mobile-lock-open").clicked()
+    wait_for(entry.get_mapped)
+    assert entry.is_focus() and not entry.get_visibility()
+
+    submitted = []
+    entry.connect("activate", lambda *_: submitted.append(True))
+    toggle.set_active(True)
+    wait_for(panel.get_child_revealed)
+    actions = find(window, "lock-key-actions")
+    enter = next(action for action in actions.get_children() if action.get_label() == "↵")
+    enter.clicked()
+    assert submitted == [True]
+    entry.set_text("fixtureЖ")
+    entry.select_region(2, 5)
+
+    def fully_visible(widget):
+        position = widget.translate_coordinates(scroll, 0, 0)
+        height = widget.get_allocated_height()
+        return position and height == 48 and 0 <= position[1] <= scroll.get_allocated_height() - height
+
+    for width, height in ((320, 640), (640, 320), (320, 640)):
+        window.resize(width, height)
+        wait_for(lambda: window.get_size() == (width, height) and all(fully_visible(widget)
+                  for widget in (entry, unlock, toggle)))
+        assert entry.get_text() == "fixtureЖ" and entry.get_selection_bounds() == (2, 5)
+        assert toggle.get_active() and entry.is_focus() and not entry.get_visibility()
+
+    escape = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+    escape.keyval = Gdk.KEY_Escape
+    assert window.emit("key-press-event", escape)
+    assert not entry.get_text() and not toggle.get_active() and not panel.get_reveal_child()
+    window.destroy()
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] != ["--private"]:
         with tempfile.TemporaryDirectory(prefix="mainline-lock-status-") as runtime:
@@ -166,9 +216,10 @@ if __name__ == "__main__":
         for argument in sys.argv[2:]:
             exercise(Path(argument).resolve(), expect_status=False, desktop=True, ukrainian=language == "1")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from locker import DAYLIGHT_LOCK_CSS
+    from locker import gtk_lock_css
     css = Gtk.CssProvider()
-    css.load_from_data(DAYLIGHT_LOCK_CSS.encode())
+    daylight_colors = ("f7f4fd", "fefdff", "1c1c2e", "4a41e4", "ffffff")
+    css.load_from_data(gtk_lock_css(daylight_colors, daylight=True).encode())
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     os.environ["MAINLINE_SHELL_DAYLIGHT_LOCK"] = "1"
     for language in ("0", "1"):
@@ -177,5 +228,12 @@ if __name__ == "__main__":
             for size in ((2560, 1440), (1080, 1920), (720, 480)):
                 exercise(Path(argument).resolve(), expect_status=False, desktop=True, size=size,
                          daylight=True, ukrainian=language == "1")
+    os.environ.pop("MAINLINE_SHELL_DESKTOP")
+    os.environ["MAINLINE_SHELL_SESSION_PROFILE"] = "mobile"
+    css.load_from_data(gtk_lock_css(daylight_colors, daylight=True, mobile=True).encode())
+    for language in ("0", "1"):
+        os.environ["MAINLINE_SHELL_LOCK_LANGUAGE"] = language
+        for argument in sys.argv[2:]:
+            exercise_mobile_keyboard_rotation(Path(argument).resolve(), ukrainian=language == "1")
     providers.close_sync()
-    print("PASS desktop and mobile cover, Daylight geometry, private status, masked entry, and locker errors (EN/UA)")
+    print("PASS desktop/mobile cover, Daylight geometry, rotated mobile keypad, masked entry, and locker errors (EN/UA)")

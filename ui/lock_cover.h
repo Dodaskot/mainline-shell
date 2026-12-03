@@ -88,6 +88,12 @@ static gboolean daylight_desktop_lock(void) {
            g_strcmp0(g_getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") != 0;
 }
 
+static gboolean direct_mobile_lock(void) {
+    return g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") == 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") == 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") != 0;
+}
+
 static void update_cover_date(GtkLabel *clock, GParamSpec *property, gpointer data) {
     (void)clock;
     (void)property;
@@ -208,8 +214,33 @@ static void add_desktop_lock_heading(GtkWidget *info, GtkWidget *clock, const st
     gtk_box_reorder_child(content, heading, 0);
 }
 
+static void reveal_mobile_lock_field(GtkWidget *scroll, GtkAllocation *allocation, GtkWidget *entry) {
+    /* A resized viewport may hide an already focused entry. Scroll once per
+     * height change, and let the user navigate the rest of the form normally. */
+    if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(scroll), "lock-viewport-height")) == allocation->height)
+        return;
+    g_object_set_data(G_OBJECT(scroll), "lock-viewport-height", GINT_TO_POINTER(allocation->height));
+    if (!gtk_widget_get_mapped(entry)) return;
+    GtkWidget *viewport = gtk_bin_get_child(GTK_BIN(scroll));
+    int x, y;
+    if (!viewport || !gtk_widget_translate_coordinates(entry, viewport, 0, 0, &x, &y)) return;
+
+    GtkAdjustment *vertical = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
+    double top = gtk_adjustment_get_value(vertical) + y;
+    double bottom = top + gtk_widget_get_allocated_height(entry);
+    GtkWidget *unlock = named_child(gtk_widget_get_parent(entry), "unlock-button");
+    int button_y;
+    if (unlock && gtk_widget_translate_coordinates(unlock, viewport, 0, 0, &x, &button_y)) {
+        int through_button = button_y - y + gtk_widget_get_allocated_height(unlock);
+        if (through_button <= gtk_adjustment_get_page_size(vertical))
+            bottom = top + through_button;
+    }
+    gtk_adjustment_clamp_page(vertical, top, bottom);
+}
+
 static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
-                           GtkWidget *keyboard_toggle, const struct LockLabels *labels) {
+                           GtkWidget *keyboard_toggle, GtkWidget *keys,
+                           const struct LockLabels *labels) {
     gboolean mobile = g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") == 0;
     gboolean desktop = g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0;
     if (g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") != 0 ||
@@ -237,7 +268,32 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     gtk_orientable_set_orientation(GTK_ORIENTABLE(root), GTK_ORIENTATION_VERTICAL);
     g_object_ref(scroll);
     gtk_container_remove(GTK_CONTAINER(root), scroll);
-    gtk_stack_add_named(GTK_STACK(cover->pages), scroll, "authentication");
+    gboolean mobile_daylight = mobile && g_strcmp0(g_getenv("MAINLINE_SHELL_DAYLIGHT_LOCK"), "1") == 0;
+    if (mobile) {
+        GtkStyleContext *style = gtk_widget_get_style_context(window);
+        gtk_style_context_add_class(style, "mainline-mobile-lock");
+        if (mobile_daylight) gtk_style_context_add_class(style, "mainline-mobile-daylight-lock");
+        GtkWidget *authentication = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        /* The previous output's centering margins must not become the lock
+         * surface's minimum width while the compositor rotates a display. */
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
+        g_signal_connect_object(scroll, "size-allocate", G_CALLBACK(reveal_mobile_lock_field), entry,
+                                G_CONNECT_AFTER);
+        gtk_box_pack_start(GTK_BOX(authentication), scroll, TRUE, TRUE, 0);
+        g_object_ref(keys);
+        gtk_container_remove(GTK_CONTAINER(grid), keys);
+        gtk_widget_set_margin_start(keys, 8);
+        gtk_widget_set_margin_end(keys, 8);
+        gtk_box_pack_end(GTK_BOX(authentication), keys, FALSE, FALSE, 0);
+        g_object_unref(keys);
+        gtk_stack_add_named(GTK_STACK(cover->pages), authentication, "authentication");
+        gtk_widget_show(authentication);
+        GtkStyleContext *form = gtk_widget_get_style_context(grid);
+        gtk_style_context_add_class(form, "mainline-lock-auth");
+        gtk_style_context_add_class(form, "mobile-lock-card");
+    } else {
+        gtk_stack_add_named(GTK_STACK(cover->pages), scroll, "authentication");
+    }
     g_object_unref(scroll);
     gtk_widget_set_no_show_all(info, TRUE);
     gtk_widget_hide(info);
@@ -250,7 +306,7 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
             gtk_style_context_add_class(style, "desktop-lock-touch");
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         add_desktop_lock_heading(info, clock, labels);
-    } else {
+    } else if (!mobile) {
         gtk_style_context_add_class(gtk_widget_get_style_context(gtk_widget_get_parent(info)), "mainline-lock-auth");
     }
 
@@ -267,6 +323,11 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     cover->summary = summary;
     gtk_widget_set_hexpand(summary, TRUE);
     gtk_widget_set_valign(summary, mobile ? GTK_ALIGN_START : GTK_ALIGN_CENTER);
+    if (mobile_daylight) {
+        gtk_widget_set_halign(summary, GTK_ALIGN_CENTER);
+        gtk_widget_set_size_request(summary, 260, -1);
+        gtk_style_context_add_class(gtk_widget_get_style_context(summary), "mobile-lock-clock-card");
+    }
     gtk_grid_attach(GTK_GRID(view), summary, 0, 0, 1, 2);
 
     GtkWidget *icon = gtk_drawing_area_new();
@@ -283,6 +344,7 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     gtk_widget_set_name(calendar, "mobile-lock-date");
     gtk_label_set_line_wrap(GTK_LABEL(calendar), TRUE);
     gtk_label_set_justify(GTK_LABEL(calendar), GTK_JUSTIFY_CENTER);
+    if (mobile_daylight) gtk_label_set_max_width_chars(GTK_LABEL(calendar), 26);
     g_object_set_data(G_OBJECT(calendar), "lock-calendar-labels", (gpointer)labels);
     g_signal_connect_object(clock, "notify::label", G_CALLBACK(update_cover_date), calendar, 0);
     update_cover_date(GTK_LABEL(clock), NULL, calendar);

@@ -47,6 +47,10 @@ static void press_key(GtkButton *button, gpointer data) {
     LockKeyboard *keyboard = data;
     const char *key = gtk_button_get_label(button);
     if (!gtk_editable_get_editable(keyboard->entry)) return;
+    if (!strcmp(key, "↵")) {
+        g_signal_emit_by_name(keyboard->entry, "activate");
+        return;
+    }
     if (!strcmp(key, "⇧") || !strcmp(key, "⇪")) keyboard->shift = !keyboard->shift;
     else if (!strcmp(key, "#+=") || !strcmp(key, "abc")) keyboard->symbols = !keyboard->symbols;
     else if (!strcmp(key, "УКР") || !strcmp(key, "EN")) {
@@ -82,6 +86,8 @@ static void add_key(GtkWidget *row, const char *key, LockKeyboard *keyboard) {
         atk_object_set_name(gtk_widget_get_accessible(button), keyboard->labels->shift);
     else if (!strcmp(key, "⌫"))
         atk_object_set_name(gtk_widget_get_accessible(button), keyboard->labels->backspace);
+    else if (!strcmp(key, "↵"))
+        atk_object_set_name(gtk_widget_get_accessible(button), keyboard->labels->unlock);
     else if (!strcmp(key, "УКР") || !strcmp(key, "EN"))
         atk_object_set_name(gtk_widget_get_accessible(button), keyboard->ukrainian ? "English" : "Українська");
     gtk_widget_set_can_focus(button, FALSE);
@@ -106,11 +112,13 @@ static void build_rows(LockKeyboard *keyboard) {
         }
     }
     GtkWidget *actions = add_row(keyboard->rows);
+    gtk_widget_set_name(actions, "lock-key-actions");
     add_key(actions, keyboard->shift ? "⇪" : "⇧", keyboard);
     add_key(actions, keyboard->ukrainian ? "УКР" : "EN", keyboard);
     add_key(actions, keyboard->symbols ? "abc" : "#+=", keyboard);
     add_key(actions, keyboard->labels->space, keyboard);
     add_key(actions, "⌫", keyboard);
+    if (direct_mobile_lock()) add_key(actions, "↵", keyboard);
     gtk_widget_show_all(keyboard->rows);
 }
 
@@ -125,13 +133,20 @@ static gboolean apply_layout(gpointer data) {
     GtkWidget *window = gtk_widget_get_toplevel(box);
     int width = gtk_widget_get_allocated_width(window), height = gtk_widget_get_allocated_height(window);
     gboolean daylight = daylight_desktop_lock();
-    gboolean compact = !daylight && height <= 600 && width > height;
+    gboolean mobile = direct_mobile_lock();
+    gboolean compact = !daylight && !mobile && height <= 600 && width > height;
     gboolean desktop = g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0;
-    int margin = MAX(12, (width - (daylight ? 420 : desktop ? 540 : 820)) / 2);
+    int ideal_width = mobile ? 460 : daylight ? 420 : desktop ? 540 : 820;
+    int margin = MAX(12, (width - ideal_width) / 2);
     g_object_set_data(G_OBJECT(box), "layout-pending", NULL);
     if (gtk_widget_get_margin_start(box) != margin) {
         gtk_widget_set_margin_start(box, margin);
         gtk_widget_set_margin_end(box, margin);
+    }
+    if (mobile) {
+        GtkStyleContext *window_style = gtk_widget_get_style_context(window);
+        if (height < 400 && width > height) gtk_style_context_add_class(window_style, "mobile-lock-compact");
+        else gtk_style_context_remove_class(window_style, "mobile-lock-compact");
     }
     GtkStyleContext *style = gtk_widget_get_style_context(box);
     if (gtk_style_context_has_class(style, "compact-lock") == compact) return G_SOURCE_REMOVE;
@@ -205,6 +220,55 @@ static void style_desktop_lock_form(GtkWidget *grid, GtkWidget *entry, GtkWidget
     gtk_button_set_always_show_image(GTK_BUTTON(keyboard_toggle), TRUE);
 }
 
+static gboolean draw_mobile_lock_keys(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    (void)data;
+    GdkRGBA color;
+    gtk_style_context_get_color(gtk_widget_get_style_context(widget), gtk_widget_get_state_flags(widget), &color);
+    gdk_cairo_set_source_rgba(cr, &color);
+    cairo_save(cr);
+    cairo_translate(cr, (gtk_widget_get_allocated_width(widget) - 24) / 2.,
+                    (gtk_widget_get_allocated_height(widget) - 24) / 2.);
+    cairo_set_line_width(cr, 1.6);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_rectangle(cr, 2, 5, 20, 14);
+    for (int column = 0; column < 4; column++) {
+        double x = 6 + column * 4;
+        cairo_move_to(cr, x, 9);
+        cairo_line_to(cr, x + .2, 9);
+        cairo_move_to(cr, x, 12);
+        cairo_line_to(cr, x + .2, 12);
+    }
+    cairo_move_to(cr, 8, 15.5);
+    cairo_line_to(cr, 16, 15.5);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    return FALSE;
+}
+
+static void style_mobile_lock_form(GtkWidget *grid, GtkWidget *entry, GtkWidget *unlock,
+                                   GtkWidget *keyboard_toggle) {
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    for (int row = 0; row <= 4; row++) {
+        GtkWidget *child = gtk_grid_get_child_at(GTK_GRID(grid), 0, row);
+        if (child) gtk_container_child_set(GTK_CONTAINER(grid), child, "width", 2, NULL);
+    }
+    GtkWidget *account = gtk_label_new(g_get_user_name());
+    gtk_widget_set_name(account, "mobile-lock-account");
+    gtk_label_set_ellipsize(GTK_LABEL(account), PANGO_ELLIPSIZE_END);
+    gtk_grid_attach(GTK_GRID(grid), account, 0, -1, 2, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(entry), 10);
+    gtk_widget_set_hexpand(unlock, TRUE);
+    gtk_widget_set_focus_on_click(keyboard_toggle, FALSE);
+    GtkWidget *icon = gtk_drawing_area_new();
+    gtk_widget_set_name(icon, "mobile-lock-keyboard-icon");
+    gtk_widget_set_size_request(icon, 24, 24);
+    g_signal_connect(icon, "draw", G_CALLBACK(draw_mobile_lock_keys), NULL);
+    gtk_button_set_image(GTK_BUTTON(keyboard_toggle), icon);
+    gtk_button_set_always_show_image(GTK_BUTTON(keyboard_toggle), TRUE);
+}
+
 /* The module interface passes two opaque handles. Use public GTK widgets
  * from our supplied layout to avoid coupling to gtklock's private structs. */
 G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) {
@@ -239,18 +303,24 @@ G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) 
         GtkWidget *toggle = gtk_toggle_button_new_with_label(keyboard->labels->keyboard);
         gtk_widget_set_name(toggle, "keyboard-toggle");
         gboolean daylight = daylight_desktop_lock();
-        gtk_widget_set_can_focus(toggle, daylight);
-        gtk_grid_attach(GTK_GRID(grid), toggle, daylight ? 1 : 0, daylight ? 5 : 6, 1, 1);
+        gboolean mobile = direct_mobile_lock();
+        gboolean buttons_share_row = daylight || mobile;
+        gtk_widget_set_can_focus(toggle, buttons_share_row);
+        gtk_grid_attach(GTK_GRID(grid), toggle, buttons_share_row ? 1 : 0,
+                        buttons_share_row ? 5 : 6, 1, 1);
         GtkWidget *revealer = gtk_revealer_new();
+        if (mobile) gtk_widget_set_name(revealer, "mobile-lock-keyboard");
         gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_NONE);
-        gtk_grid_attach(GTK_GRID(grid), revealer, 0, daylight ? 6 : 7, daylight ? 2 : 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), revealer, 0, buttons_share_row ? 6 : 7,
+                        buttons_share_row ? 2 : 1, 1);
         keyboard->rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
         gtk_widget_set_name(keyboard->rows, "lock-keys");
         gtk_container_add(GTK_CONTAINER(revealer), keyboard->rows);
         build_rows(keyboard);
         g_signal_connect(toggle, "toggled", G_CALLBACK(toggle_keys), revealer);
         if (daylight) style_desktop_lock_form(grid, entry, label, toggle, keyboard->labels);
-        add_lock_cover(item->data, entry, grid, toggle, keyboard->labels);
+        if (mobile && GTK_IS_BUTTON(unlock)) style_mobile_lock_form(grid, entry, unlock, toggle);
+        add_lock_cover(item->data, entry, grid, toggle, revealer, keyboard->labels);
     }
     g_list_free(windows);
 }
