@@ -14,7 +14,7 @@ Native Arch Wayland session started through SDDM in a QHD KVM guest, with live F
 
 <img src="docs/screenshots/mobile-daylight.png" alt="Mainline Shell mobile Home with the clock, favorites, app search and bottom navigation" width="360">
 
-Isolated native mobile Wayland session at 360 × 640 logical pixels and 2× output scale.
+Isolated native mobile Wayland session at 360 × 640 logical pixels and 2× output scale. The mobile theme editor previews the draft colours, corners and border on both tiles and list rows. [View the theme editor with GPU glass](docs/screenshots/mobile-theme-editor.png).
 
 ## Current status
 
@@ -25,7 +25,7 @@ Isolated native mobile Wayland session at 360 × 640 logical pixels and 2× outp
 | Built-in apps | Files with desktop and mobile layouts, a VTE terminal with a PTY, Browser navigation and downloads, local media playback, and theme settings. Inline and fullscreen Browser video and pasting plain text into focused web form fields passed in an isolated native mobile session. | Browser fullscreen on physical phones and complete visual coverage of the desktop and mobile designs are still being verified. |
 | System integration | Wi‑Fi credentials and Bluetooth pairing dialogs tested with private services, PipeWire sound routing, notifications, and an i3/Sway shortcut importer with conflict diagnostics. | Radio and sound controls depend on the installed services and devices. The shortcut importer supports a subset of i3/Sway commands. |
 
-Daylight, Aurora, Graphite and AMOLED are built in. Aero is an external theme import. The screenshots are runtime captures from the Arch 0.1.8-60 preview.
+Daylight, Aurora, Graphite and AMOLED are built in. Aero is an external theme import. The desktop and Home overviews were captured on the Arch 0.1.8-60 preview. The theme editor and Updates button were captured in isolated Wayland sessions during development of the subsequent previews.
 
 ## Build and start
 
@@ -57,5 +57,7 @@ Settings groups the controls by task. In Appearance, choose a theme from the pre
 ## Updates
 
 On the native Arch x86_64 desktop, click **Updates** in the bottom dock. The panel checks the signed desktop preview channel and shows the running, installed and latest published versions. Choose **Install update** to prepare the new version for your account. Save your work and sign out and back in when ready. Checking and installing from the dock run as your desktop user. The existing session keeps using its current build.
+
+The 0.1.8-62 dock uses a circular arrow for Updates. From 0.1.8-63 the button also shows its name. [See the dock button](docs/screenshots/desktop-dock-updates.png).
 
 The signed preview channels publish `mainline-shell` packages for the listed distributions and architectures. The Arch recipe for the direct desktop builds `mainline-shell-desktop`. [Mainline Shell package channel](https://github.com/Dodaskot/mainline-shell/tree/mainline-shell-packages) · [Releases](https://github.com/Dodaskot/mainline-shell/releases)
