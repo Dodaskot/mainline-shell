@@ -77,7 +77,9 @@ def gtk_lock(executable, runtime, wallpaper, colors, language=None, reduce_motio
         #mobile-lock-date {{ font-size: 18px; margin: 0 12px; }}
         #mobile-lock-open {{ background: #{panel}; color: #{text}; border-radius: 12px;
             border: 1px solid alpha(#{text}, .22); min-height: 44px; padding: 3px 16px; }}
+        #mobile-lock-cover #mobile-lock-open {{ background: transparent; border-color: transparent; }}
         #mobile-lock-open:hover, #mobile-lock-open:focus {{ border-color: #{accent}; }}
+        #mobile-lock-cover #mobile-lock-open:focus {{ border-color: #{accent}; }}
     """
     layout = Path(__file__).with_name("lock.ui")
     if not layout.is_file():

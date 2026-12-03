@@ -4,7 +4,9 @@
 #include "clock_font.h"
 
 typedef struct {
-    GtkWidget *pages, *entry, *body, *button, *summary, *status_clock, *keyboard_toggle;
+    GtkWidget *pages, *view, *entry, *body, *button, *summary, *status_clock, *keyboard_toggle;
+    gboolean mobile;
+    int lift;
 } LockCover;
 
 static gboolean draw_lock_clock(GtkWidget *widget, cairo_t *cr, gpointer data) {
@@ -104,13 +106,20 @@ static void open_lock_entry(GtkButton *button, gpointer data) {
     gtk_entry_grab_focus_without_selecting(GTK_ENTRY(cover->entry));
 }
 
+static void position_cover(LockCover *cover, int height) {
+    if (cover->mobile)
+        gtk_widget_set_margin_top(cover->summary, MAX(0, height / 10 - cover->lift));
+    else
+        gtk_widget_set_margin_bottom(cover->summary, cover->lift);
+    gtk_widget_set_margin_bottom(cover->button, 18 + cover->lift / 6);
+}
+
 static void lock_cover_drag_update(GtkGestureDrag *drag, double x, double y, gpointer data) {
     (void)drag;
     LockCover *cover = data;
     if (cover_moves(cover->pages)) {
-        int lift = x > y && x < -y ? (int)MIN(96, -y * 1.5) : 0;
-        gtk_widget_set_margin_bottom(cover->summary, lift);
-        gtk_widget_set_margin_bottom(cover->button, 18 + lift / 6);
+        cover->lift = x > y && x < -y ? (int)MIN(96, -y * .75) : 0;
+        position_cover(cover, gtk_widget_get_allocated_height(cover->view));
     }
 }
 
@@ -118,8 +127,8 @@ static void reset_cover_drag(GtkGesture *gesture, GdkEventSequence *sequence, gp
     (void)gesture;
     (void)sequence;
     LockCover *cover = data;
-    gtk_widget_set_margin_bottom(cover->summary, 0);
-    gtk_widget_set_margin_bottom(cover->button, 18);
+    cover->lift = 0;
+    position_cover(cover, gtk_widget_get_allocated_height(cover->view));
 }
 
 static void lock_cover_drag(GtkGestureDrag *drag, double x, double y, gpointer data) {
@@ -154,7 +163,7 @@ static gboolean lock_cover_key(GtkWidget *window, GdkEventKey *event, gpointer d
 }
 
 static void lock_cover_size(GtkWidget *widget, GtkAllocation *size, gpointer data) {
-    (void)data;
+    position_cover(data, size->height);
     GtkStyleContext *style = gtk_widget_get_style_context(widget);
     gboolean compact = size->width < 400 || size->height < 470;
     if (compact == gtk_style_context_has_class(style, "compact-cover"))
@@ -181,6 +190,7 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
         return;
 
     LockCover *cover = g_new0(LockCover, 1);
+    cover->mobile = mobile;
     cover->entry = entry;
     cover->body = body;
     cover->keyboard_toggle = keyboard_toggle;
@@ -202,13 +212,14 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     gtk_box_pack_start(GTK_BOX(root), cover->pages, TRUE, TRUE, 0);
 
     GtkWidget *view = gtk_grid_new();
+    cover->view = view;
     gtk_widget_set_name(view, mobile ? "mobile-lock-cover" : "desktop-lock-cover");
     if (!mobile) gtk_style_context_add_class(gtk_widget_get_style_context(view), "desktop-cover");
     gtk_grid_set_row_homogeneous(GTK_GRID(view), TRUE);
     GtkWidget *summary = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     cover->summary = summary;
     gtk_widget_set_hexpand(summary, TRUE);
-    gtk_widget_set_valign(summary, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(summary, mobile ? GTK_ALIGN_START : GTK_ALIGN_CENTER);
     gtk_grid_attach(GTK_GRID(view), summary, 0, 0, 1, 2);
 
     GtkWidget *icon = gtk_drawing_area_new();
@@ -235,7 +246,7 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     atk_object_set_name(gtk_widget_get_accessible(cover->button), prompt);
     GtkWidget *button_content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
     GtkWidget *chevron = gtk_drawing_area_new();
-    gtk_widget_set_size_request(chevron, 24, 20);
+    gtk_widget_set_size_request(chevron, mobile ? 38 : 24, mobile ? 32 : 20);
     g_signal_connect(chevron, "draw", G_CALLBACK(draw_cover_symbol), GINT_TO_POINTER(1));
     gtk_box_pack_start(GTK_BOX(button_content), chevron, FALSE, FALSE, 0);
     GtkWidget *hint = gtk_label_new(prompt);
@@ -257,7 +268,7 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     g_signal_connect(swipe, "drag-update", G_CALLBACK(lock_cover_drag_update), cover);
     g_signal_connect(swipe, "drag-end", G_CALLBACK(lock_cover_drag), cover);
     g_object_set_data_full(G_OBJECT(cover_input), "mainline-lock-swipe", swipe, g_object_unref);
-    g_signal_connect(view, "size-allocate", G_CALLBACK(lock_cover_size), NULL);
+    g_signal_connect(view, "size-allocate", G_CALLBACK(lock_cover_size), cover);
     g_signal_connect_object(window, "key-press-event", G_CALLBACK(lock_cover_key), cover->pages, 0);
 
     gtk_stack_add_named(GTK_STACK(cover->pages), cover_input, "cover");
