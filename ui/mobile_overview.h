@@ -7,7 +7,8 @@ enum {
     MOBILE_OVERVIEW_CARD_PAD = 12,
     MOBILE_OVERVIEW_ACTION_GAP = 8,
     MOBILE_OVERVIEW_INLINE_HEIGHT = 96,
-    MOBILE_OVERVIEW_STACKED_HEIGHT = 122,
+    MOBILE_OVERVIEW_STACKED_HEIGHT = 140,
+    MOBILE_OVERVIEW_INLINE_LABEL_WIDTH = 208,
 };
 
 typedef struct {
@@ -23,7 +24,8 @@ static MobileOverviewGrid mobile_overview_grid(void){
     int focus=desktop_single_line(tr("Focus"),MOBILE_FONT_SECONDARY,-1)->measured;
     int close=desktop_single_line(tr("Close"),MOBILE_FONT_SECONDARY,-1)->measured;
     int action_width=MAX(76,40+(MAX(focus,close)*2+2)/3);
-    bool inline_actions=width>=2*MOBILE_OVERVIEW_CARD_PAD+2*action_width+MOBILE_OVERVIEW_ACTION_GAP+132;
+    bool inline_actions=width>=2*MOBILE_OVERVIEW_CARD_PAD+2*action_width+
+                               MOBILE_OVERVIEW_ACTION_GAP+MOBILE_OVERVIEW_INLINE_LABEL_WIDTH;
     int height=inline_actions?MOBILE_OVERVIEW_INLINE_HEIGHT:MOBILE_OVERVIEW_STACKED_HEIGHT;
     return (MobileOverviewGrid){columns,width,height,height+gap,action_width,inline_actions};
 }
@@ -40,7 +42,12 @@ static void mobile_overview_summary(char *label,size_t size){
 
 static void mobile_overview_action(App *a,Rect r,int action,bool close,const char *title){
     const char *verb=tr(close?"Close":"Focus");
+    /* The card provides live GPU optics. Keep the smaller, raised control in
+       the foreground so the card and the button do not share an inlay mask. */
+    bool gpu=gg_mode;
+    gg_mode=false;
     mobile_home_neutral_tile(a,r,action,17);
+    gg_mode=gpu;
     int size=MOBILE_ICON_LP,x=r.x+8,y=r.y+(r.h-size)/2;
     uint32_t c=ORANGE;
     if(close)icon(a,ICON_CLOSE,x,y,size,c);
@@ -76,12 +83,15 @@ static void mobile_overview_card(App *a,Rect card,MobileOverviewGrid grid,int in
     desktop_settings_tile(a,card,0,20,tone);
     int right=card.x+card.w-pad,left=right-2*grid.action_width-gap;
     int row_y=grid.inline_actions?card.y+(card.h-key)/2:card.y+card.h-key-pad;
-    int name_y=grid.inline_actions?card.y+(card.h-49)/2:card.y+10;
+    int title_height=grid.inline_actions?24:42;
+    int name_y=grid.inline_actions?card.y+(card.h-49)/2:card.y+7;
     int name_x=card.x+pad+40,name_right=grid.inline_actions?left-gap:right;
     desktop_home_card_icon(a,glyph,card.x+pad,name_y+9,MOBILE_ICON_LP,ORANGE);
-    mobile_home_label(a,(Rect){name_x,name_y,name_right-name_x,24},MOBILE_FONT_BODY,1,TEXT,title,false);
+    mobile_home_label(a,(Rect){name_x,name_y,name_right-name_x,title_height},MOBILE_FONT_BODY,
+                      grid.inline_actions?1:2,TEXT,title,false);
     if(detail[0]&&strcmp(detail,title))
-        mobile_home_label(a,(Rect){name_x,name_y+24,name_right-name_x,22},MOBILE_FONT_SECONDARY,1,MUTED,detail,false);
+        mobile_home_label(a,(Rect){name_x,name_y+title_height,name_right-name_x,22},
+                          MOBILE_FONT_SECONDARY,1,MUTED,detail,false);
 
     desktop_state.task_ids[index]=wayland_window_id(index);
     mobile_overview_action(a,(Rect){left,row_y,grid.action_width,key},D_ACTIVATE+index,false,title);

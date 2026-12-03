@@ -522,11 +522,28 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         assert sensor_reads(axis, .8) == 0, "covered shell still sampled IIO"
 
         def resume():
-            # Select Windows through the same bounded renderer signal as the
-            # mobile edge, then select the real window from the native list.
+            from gi.repository import Atspi, GLib
+
+            def focus_control():
+                try:
+                    def named(parent, name):
+                        if parent is None:
+                            return None
+                        parent.clear_cache()
+                        return next((child for i in range(parent.get_child_count())
+                                     if (child := parent.get_child_at_index(i)) and child.get_name() == name), None)
+
+                    app = named(Atspi.get_desktop(0), "Mainline Shell")
+                    return named(named(app, "Windows"), "Focus: Mobile fixture")
+                except GLib.Error:
+                    return None
+
             os.kill(renderer(), signal.SIGRTMIN + 1)
-            wait_for(lambda: screenshot("windows-resume", "Focus"), "Windows list", session)
-            click(210, 174)
+            focus = wait_for(focus_control, "real running-window focus control", session)
+            area = focus.get_extents(Atspi.CoordType.WINDOW)
+            assert area.height == 48, area
+            screenshot("windows-resume")
+            click(area.x + area.width // 2, area.y + area.height // 2)
             wait_for(lambda: screenshot("external-resumed", "External client running"),
                      "window activation", session)
             assert windows()[0]["id"] == window["id"] and windows()[0]["fullscreen"]
