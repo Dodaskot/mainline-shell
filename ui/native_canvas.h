@@ -113,6 +113,10 @@ static void canvas_rgba(uint32_t*pixels,Bounds b,int x0,int y0,const uint8_t*rgb
 /* Corner coverage depends only on the radius, so it is worked out once per radius. Along a row
  * coverage only grows towards the card: a few soft pixels, then solid fill for a vector span. */
 typedef struct { float radius;int corner;float*cover;uint16_t*start,*full; } CanvasCorner;
+static inline float canvas_corner_coverage(float radius,int row,int column){
+    float dx=fmaxf(0.f,radius-(float)column-.5f),dy=fmaxf(0.f,radius-(float)row-.5f);
+    return canvas_cover(sqrtf(dx*dx+dy*dy)-radius);
+}
 static const CanvasCorner*canvas_corner(float radius,int corner){
     static CanvasCorner cache[32];static int count;
     if(corner<=0||corner>160)return NULL;
@@ -121,13 +125,9 @@ static const CanvasCorner*canvas_corner(float radius,int corner){
     float*cover=malloc((size_t)corner*(size_t)corner*sizeof(float));uint16_t*start=malloc((size_t)corner*sizeof(uint16_t)),*full=malloc((size_t)corner*sizeof(uint16_t));
     if(!cover||!start||!full){free(cover);free(start);free(full);return NULL;}
     for(int edge=0;edge<corner;edge++){
-        float dy=radius-((float)edge+.5f);
-        if(dy<0)dy=0;
         int first=corner,solid=corner;
         for(int column=corner-1;column>=0;column--){
-            float dx=radius-((float)column+.5f);
-            if(dx<0)dx=0;
-            float value=canvas_cover(sqrtf(dx*dx+dy*dy)-radius);cover[(size_t)edge*(size_t)corner+(size_t)column]=value;
+            float value=canvas_corner_coverage(radius,edge,column);cover[(size_t)edge*(size_t)corner+(size_t)column]=value;
             if(value>0)first=column;
             if(value>=1&&solid==column+1)solid=column;
         }
@@ -168,12 +168,8 @@ static void canvas_rounded(uint32_t*pixels,Bounds b,int left,int top,int right,i
             if(to>from)canvas_span(row,from,to,color,alpha);
             continue;
         }
-        float dy=radius-((float)from_edge+.5f);
-        if(dy<0)dy=0;
         for(int column=0;column<corner;column++){
-            float dx=radius-((float)column+.5f);
-            if(dx<0)dx=0;
-            unsigned int value=(unsigned int)(canvas_cover(sqrtf(dx*dx+dy*dy)-radius)*(float)alpha+.5f);
+            unsigned int value=(unsigned int)(canvas_corner_coverage(radius,from_edge,column)*(float)alpha+.5f);
             if(!value)continue;
             int l=left+column,r=right-1-column;
             if(l>=x0&&l<x1)row[l]=canvas_blend(row[l],color,value);

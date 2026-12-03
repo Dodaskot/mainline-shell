@@ -288,7 +288,7 @@ static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wal
 
 static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t *source,const uint32_t *source_wall,
                            size_t stride,uint32_t *frame,int width,int height,int scale){
-    const uint32_t *wall=ui_theme->backdrop?a->backdrop:NULL;
+    const uint32_t *wall=theme_frame_backdrop(a);
     if(!source_wall)source_wall=wall;
     int xmap[8192];
     for(int x=0;x<width;x++)xmap[x]=x*NW/width;

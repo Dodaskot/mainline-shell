@@ -110,6 +110,7 @@ typedef struct {
     uint64_t repeat_at;
     double pointer_x,pointer_y,axis;
     bool configured,ready,closed,pointer_inside,pointer_pressed,overlay;
+    bool files_square_frame;
     bool mobile,mobile_apps,mobile_activated,mobile_keyboard_target;
     unsigned submitted,released,callbacks;
     char pid_path[PATH_LEN];
@@ -558,7 +559,8 @@ static ShellWlBuffer*shell_wl_buffer(void){
         if(p==MAP_FAILED){close(fd);return NULL;}
         struct wl_shm_pool*pool=wl_shm_create_pool(w->shm,fd,(int)bytes);
         if(!pool){munmap(p,bytes);close(fd);return NULL;}
-        b->buffer=wl_shm_pool_create_buffer(pool,0,width,height,width*4,WL_SHM_FORMAT_XRGB8888);
+        uint32_t format=desktop_files_own_frame?WL_SHM_FORMAT_ARGB8888:WL_SHM_FORMAT_XRGB8888;
+        b->buffer=wl_shm_pool_create_buffer(pool,0,width,height,width*4,format);
         wl_shm_pool_destroy(pool);close(fd);
         if(!b->buffer){munmap(p,bytes);return NULL;}
         b->pixels=p;b->bytes=bytes;b->width=width;b->height=height;
@@ -1138,8 +1140,16 @@ static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,i
     }
     if(!shell_wl_size(width,height))w->closed=true;
     if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
-        uint32_t *state;desktop_caption_maximized=false;
-        wl_array_for_each(state,states)if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED)desktop_caption_maximized=true;
+        uint32_t *state;
+        desktop_caption_maximized=false;
+        w->files_square_frame=false;
+        wl_array_for_each(state,states){
+            if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED)desktop_caption_maximized=true;
+            if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED||*state==XDG_TOPLEVEL_STATE_FULLSCREEN||
+               (*state>=XDG_TOPLEVEL_STATE_TILED_LEFT&&*state<=XDG_TOPLEVEL_STATE_TILED_BOTTOM)){
+                w->files_square_frame=true;
+            }
+        }
     }
 }
 static void shell_wl_toplevel_bounds(void*data,struct xdg_toplevel*toplevel,int32_t width,int32_t height){
@@ -1203,6 +1213,7 @@ static bool shell_wl_open(App*a,bool layer){
     w->mobile=desktop_mobile_session=layer&&session&&!strcmp(session,"mobile")&&direct&&!strcmp(direct,"1");
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
     unsigned page=desktop_window_index(desktop_window_page);
+    desktop_files_own_frame=!layer&&desktop_files_window()&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
     w->window_light.eligible=!layer&&page;
     w->native_cursor=!layer&&page&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
     if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
@@ -1346,6 +1357,42 @@ static uint64_t shell_wl_gpu_warm_up(App *a, uint64_t deadline){
     return 0;
 }
 
+static uint32_t shell_wl_premultiply(uint32_t color,unsigned alpha){
+    unsigned red=(((color>>16)&255u)*alpha+127u)/255u;
+    unsigned green=(((color>>8)&255u)*alpha+127u)/255u;
+    unsigned blue=((color&255u)*alpha+127u)/255u;
+    return alpha<<24|red<<16|green<<8|blue;
+}
+
+static void shell_wl_files_frame(ShellWlBuffer *buffer,int scale,bool square){
+    int width=buffer->width,height=buffer->height;
+    uint32_t *pixels=buffer->pixels;
+    int radius=square?0:MIN(aero_corner(18)*scale,MIN(width,height)/2);
+    if(radius&&ui_effects!=FX_OFF&&!fx_aero()){
+        glass_root_rim(pixels,width,(Bounds){0,0,width,height},(Rect){0,0,width,height},(float)radius,2*scale);
+    }
+
+    /* The canvas's top byte represents optical coverage. XDG needs premultiplied surface alpha. */
+    size_t count=(size_t)width*height;
+    for(size_t i=0;i<count;i++)pixels[i]|=0xff000000u;
+    if(!radius)return;
+    const CanvasCorner *corner=canvas_corner((float)radius,radius);
+    for(int y=0;y<radius;y++){
+        uint32_t *top=pixels+(size_t)y*width,*bottom=pixels+(size_t)(height-1-y)*width;
+        const float *coverage=corner?corner->cover+(size_t)y*radius:NULL;
+        int limit=corner?corner->full[y]:radius;
+        for(int x=0;x<limit;x++){
+            float opacity=coverage?coverage[x]:canvas_corner_coverage((float)radius,y,x);
+            unsigned alpha=(unsigned)(opacity*255.f+.5f);
+            int right=width-1-x;
+            top[x]=shell_wl_premultiply(top[x],alpha);
+            top[right]=shell_wl_premultiply(top[right],alpha);
+            bottom[x]=shell_wl_premultiply(bottom[x],alpha);
+            bottom[right]=shell_wl_premultiply(bottom[right],alpha);
+        }
+    }
+}
+
 static bool shell_wl_present(App*a,bool light_only){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
@@ -1367,6 +1414,7 @@ static bool shell_wl_present(App*a,bool light_only){
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,b->width,b->height,w->scale);
     }
     else if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,w->vx*w->scale,w->vy*w->scale,w->vw*w->scale,w->vh*w->scale))return false;
+    if(desktop_files_own_frame)shell_wl_files_frame(b,w->scale,w->files_square_frame);
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
         fprintf(stderr,"shell-profile submit frame=%u draw_us=%" PRIu64 " helper_us=%" PRIu64 " copy_us=%" PRIu64 " compose_us=%" PRIu64 " light_only=%d\n",

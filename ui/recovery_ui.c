@@ -694,6 +694,7 @@ static bool desktop_native_cursor;
 static bool desktop_file_mouse_release;
 static int desktop_file_output_width,desktop_file_output_height;
 static bool desktop_files_window(void){return desktop_window_page&&!strcmp(desktop_window_page,"files");}
+static bool desktop_files_own_frame;
 enum { D_CAPTION_MIN=53900,D_CAPTION_MAX,D_CAPTION_CLOSE,D_DESKTOP_PANELS,
        D_FILE_PLACE=53920,D_FILE_TERMINAL=53925 };
 enum { DESKTOP_FILE_PLACES_TOP=1020, DESKTOP_FILE_PLACES_HEIGHT=360,
@@ -1123,6 +1124,13 @@ static void rectangle(App *a,Rect r,uint32_t color){
     canvas_rect(a->pixels,canvas_bounds(a),x0,y0,x1,y1,color,255);
 }
 static void fx_discard(void);
+static const uint32_t *theme_frame_backdrop(const App *a){
+#ifdef MAINLINE_SHELL
+    /* Daylight Files uses a palette backing. The desktop paints the wallpaper below this XDG surface. */
+    if(desktop_files_own_frame&&ui_theme->backdrop==backdrop_daylight)return NULL;
+#endif
+    return ui_theme->backdrop?a->backdrop:NULL;
+}
 /* The theme's backdrop, or its plain ground, once more over a part of the page. */
 static void backdrop_again(App*a,Rect r){fx_flush(a);
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);
@@ -1131,7 +1139,8 @@ static void backdrop_again(App*a,Rect r){fx_flush(a);
     if(x1>NW)x1=NW;
     if(y1>NH)y1=NH;
     if(x1<=x0||y1<=y0)return;
-    if(ui_theme->backdrop&&a->backdrop)for(int y=y0;y<y1;y++)memcpy(a->pixels+(size_t)y*NW+x0,a->backdrop+(size_t)y*NW+x0,(size_t)(x1-x0)*sizeof(uint32_t));
+    const uint32_t *wall=theme_frame_backdrop(a);
+    if(wall)for(int y=y0;y<y1;y++)memcpy(a->pixels+(size_t)y*NW+x0,wall+(size_t)y*NW+x0,(size_t)(x1-x0)*sizeof(uint32_t));
     else canvas_rect(a->pixels,canvas_bounds(a),x0,y0,x1,y1,BG,255);
 }
 /* A colour exactly as it is, never the accent's gradient: the theme editor's samples (2026-11-28). */
@@ -1200,20 +1209,32 @@ static void float_shadow(App*a,Rect r,int radius,unsigned int strength){
     bool light=fx_light();int m=r.w<r.h?r.w:r.h;if(radius>m/2)radius=m/2;
     canvas_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,light?ui_theme->shadow:0u,light?strength*2u/3u:strength);
 }
-/* A rim of WIDTH (panel pixels) whose light falls from TOP at the top edge to BOTTOM at the bottom. */
-static void glass_edge(App*a,Rect r,int radius,int width,int inset,uint32_t ink,unsigned top,unsigned bottom){
-    Bounds b=canvas_bounds(a);int l=nx(r.x)+inset,tp=nx(r.y)+inset,w=nx(r.x+r.w)-inset-l,h=nx(r.y+r.h)-inset-tp;
+/* A rim whose light falls from TOP at the top edge to BOTTOM at the bottom. */
+static void glass_edge_pixels(uint32_t *pixels,int stride,Bounds b,Rect r,float radius,int width,
+                              uint32_t ink,unsigned top,unsigned bottom){
+    int l=r.x,tp=r.y,w=r.w,h=r.h;
     if(w<=2*width||h<=2*width)return;
-    float rad=fmaxf(0,fminf(radius*1.5f-(float)inset,fminf(w,h)*.5f));
+    float rad=fmaxf(0,fminf(radius,fminf(w,h)*.5f));
     for(int y=0;y<h;y++){
         int py=tp+y;if(py<b.y0||py>=b.y1)continue;
         float f=(float)y/(float)(h>1?h-1:1);unsigned alpha=(unsigned)((float)top*(1.f-f)*(1.f-f)+(float)bottom*f*f+.5f);
         if(!alpha)continue;
         int row=y<h-1-y?y:h-1-y,outer=rim_inset(rad,row);
         int inner=row<width?(w+1)/2:width+rim_inset(fmaxf(0,rad-width),row-width);
-        canvas_rect(a->pixels,b,l+outer,py,l+inner,py+1,ink,alpha);
-        canvas_rect(a->pixels,b,l+w-inner,py,l+w-outer,py+1,ink,alpha);
+        uint32_t *line=pixels+(size_t)py*stride;
+        int left0=l+outer,left1=l+inner,right0=l+w-inner,right1=l+w-outer;
+        canvas_span(line,left0>b.x0?left0:b.x0,left1<b.x1?left1:b.x1,ink,alpha);
+        canvas_span(line,right0>b.x0?right0:b.x0,right1<b.x1?right1:b.x1,ink,alpha);
     }
+}
+static void glass_edge(App*a,Rect r,int radius,int width,int inset,uint32_t ink,unsigned top,unsigned bottom){
+    Rect box={nx(r.x)+inset,nx(r.y)+inset,nx(r.x+r.w)-nx(r.x)-2*inset,nx(r.y+r.h)-nx(r.y)-2*inset};
+    glass_edge_pixels(a->pixels,NW,canvas_bounds(a),box,radius*1.5f-(float)inset,width,ink,top,bottom);
+}
+static void glass_root_rim(uint32_t *pixels,int stride,Bounds b,Rect box,float radius,int width){
+    bool light=fx_light();
+    glass_edge_pixels(pixels,stride,b,box,radius,width,0xffffffu,light?255u:85u,light?80u:0u);
+    glass_edge_pixels(pixels,stride,b,box,radius,width,light?EDGE:0u,0,light?90u:40u);
 }
 /* Gloss: light over the upper part of a panel, strongest at its top. */
 static void glass_sheen(App*a,Rect r,int radius,uint32_t ink,unsigned strength){
@@ -1533,7 +1554,8 @@ static const uint32_t*aero_frost(App*a){
     return a->shell.glass;
 }
 static const uint32_t*fx_frost(App*a){
-    if(!ui_theme->backdrop||!a->backdrop)return NULL;
+    const uint32_t *wall=theme_frame_backdrop(a);
+    if(!wall)return NULL;
     if(!a->shell.glass)a->shell.glass=malloc((size_t)NW*NH*sizeof(uint32_t));
     if(!a->shell.glass)return NULL;
     if(fx_aero())return aero_frost(a);
@@ -1541,13 +1563,13 @@ static const uint32_t*fx_frost(App*a){
         if(ui_effects==FX_MAX){
             /* the maximum's clear glass: what lies behind is seen sharp, through the glass's colour, a little of the
                accent (2026-11-28, the owner: «not blurred», «coloured glass») */
-            memcpy(a->shell.glass,a->backdrop,(size_t)NW*NH*sizeof(uint32_t));
+            memcpy(a->shell.glass,wall,(size_t)NW*NH*sizeof(uint32_t));
             uint32_t panel=mix_rgb(PANEL,ORANGE,fx_light()?34u:46u);unsigned alpha=fx_tint_alpha();
             for(size_t n=0;n<(size_t)NW*NH;n++)a->shell.glass[n]=canvas_blend(a->shell.glass[n],panel,alpha);
             glass_detail_make(a->shell.glass);
         }else{
             /* the balanced mode's frosted glass: the backdrop blurred under the panel's colour, as it was measured */
-            canvas_blur(a->shell.glass,a->backdrop);
+            canvas_blur(a->shell.glass,wall);
             if(ui_effects!=FX_OFF){uint32_t panel=PANEL;unsigned alpha=fx_tint_alpha();for(size_t n=0;n<(size_t)NW*NH;n++)a->shell.glass[n]=canvas_blend(a->shell.glass[n],panel,alpha);}
         }
         a->shell.glass_theme=ui_theme;a->shell.glass_mode=ui_effects;
@@ -3643,7 +3665,11 @@ static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,u
     /* the GPU's glass: its colour, its light and its shadow are the shader's, over the page itself (a root pane shows the
        backdrop as it is, or the ground); what the pane holds is drawn over it */
     if(gg_mode){
-        if(!nested){if(ui_theme->backdrop&&a->backdrop)frost_fill(a,r,radius,a->backdrop);else canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,BG,BG,255);}
+        if(!nested){
+            const uint32_t *wall=theme_frame_backdrop(a);
+            if(wall)frost_fill(a,r,radius,wall);
+            else canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,BG,BG,255);
+        }
         gg_pane(a,r,radius,nested,tint_bottom,glow?tint_alpha:0u,glow);return;}  /* coloured glass has its ink (GLOW); plain glass none */
     if(nested)fx_over(a,r);
     else if(glass)frost_fill(a,r,radius,glass);
@@ -3691,8 +3717,7 @@ static void glass_surface(App*a,Rect r,int radius,bool nested){
     const uint32_t*frost=fx_frost(a);
     if(frost)frost_fill(a,r,radius,frost);
     else canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,PANEL,PANEL,fx_tint_alpha());
-    glass_edge(a,r,radius,2,0,white,light?255u:85u,light?80u:0u);
-    glass_edge(a,r,radius,2,0,light?EDGE:0x000000u,0,light?90u:40u);
+    glass_root_rim(a->pixels,NW,b,(Rect){x0,y0,x1-x0,y1-y0},native,2);
 }
 /* --- the accent as glass (2026-11-28, the owner: «this gradient», About phone's card, «for every other button lit
    with the accent; and no dark accent anywhere: the gradient instead») ------------------------------------------
@@ -7458,9 +7483,10 @@ static void render(App*a){
 #endif
         a->dirty=false;return;}
     a->mu.frame_wanted=false;
+    const uint32_t *wall=theme_frame_backdrop(a);
     if(a->screen==POWER_MENU&&a->menu_backdrop)memcpy(a->pixels,a->menu_backdrop,(size_t)NW*NH*sizeof(uint32_t));
     else if(a->locked&&a->lock_backdrop&&a->screen!=SPLASH)memcpy(a->pixels,a->lock_backdrop,(size_t)NW*NH*sizeof(uint32_t));
-    else if(ui_theme->backdrop&&a->backdrop)memcpy(a->pixels,a->backdrop,(size_t)NW*NH*sizeof(uint32_t));
+    else if(wall)memcpy(a->pixels,wall,(size_t)NW*NH*sizeof(uint32_t));
     else canvas_rect(a->pixels,canvas_bounds(a),0,0,NW,NH,BG,255);
 #ifdef MAINLINE_SHELL
     if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
@@ -11321,6 +11347,10 @@ static void screen_sleep(App*a){
     else (void)start_display_control(a,DC_BLANK,0);
 }
 static bool status_double_tap(App*a,bool down,int x,int y,uint64_t now){
+#ifdef MAINLINE_SHELL
+    /* A desktop app's caption shares these canvas coordinates with the mobile status bar. */
+    if(desktop_window_page)return false;
+#endif
     if(a->web_fullscreen&&a->screen==WEB_BROWSER){a->status_down=false;return false;}
     if(down&&!a->pointer_down&&!a->status_down){
         if(y>=STATUS_ZONE_Y){a->status_tap_at=0;return false;}
