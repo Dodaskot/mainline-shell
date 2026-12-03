@@ -1002,9 +1002,18 @@ class Output:
                 target = name if name in ("notifications", "power") else STATUS_DETAILS.get(name, "quick")
                 control = button(text, lambda destination=target: self.open(destination, toggle=True), symbol, focus=False)
                 if name == "power":
+                    # The sheet opens under its button, wherever the module sits.
+                    control = button(text, lambda owner=module: self.open("power", toggle=True, anchor=self.below(owner)),
+                                     symbol, focus=False)
                     mark(control, "ml-power")
                 module.add(control)
                 module.show_all()
+
+    def below(self, widget):
+        """Anchor a top popup centred under a panel widget, in output-local coordinates."""
+        point = widget.translate_coordinates(self.top, 0, 0)
+        x = 3 + (point[0] if point else self.output["rect"]["width"] // 2) + widget.get_allocated_width() // 2
+        return x, (8 if self.fullscreen else self.profile["height"] + 8), "below", "panel"
 
     def touch(self, _widget, event):
         kind = event.type
@@ -1195,7 +1204,8 @@ class Output:
             natural = self.popup_body.get_preferred_size()[1]
             top_limit = 8 if self.fullscreen else self.profile["height"] + 8
             bottom = 8 if self.fullscreen or mode == "above" else self.bottom_size[1] + 8
-            left, top = (x - natural.width // 2, y - natural.height) if mode == "above" else (x, y)
+            left, top = ((x - natural.width // 2, y - natural.height) if mode == "above" else
+                         (x - natural.width // 2, y) if mode == "below" else (x, y))
             left = max(8, min(left, rect["width"] - natural.width - 8))
             top = max(top_limit, min(top, rect["height"] - natural.height - bottom))
             Layer.set_margin(self.popup, Layer.Edge.LEFT, left)
@@ -1779,6 +1789,7 @@ class Output:
         self.dock_search_label = launch.get_child().get_children()[-1]
         self.dock_search_label.set_no_show_all(True)
         self.dock_row.pack_start(launch, False, False, 0)
+        self.dock_row.pack_start(mark(Gtk.Box(), "ml-dock-separator"), False, False, 0)
         self.dock_flow = mark(Gtk.Box(spacing=6), "ml-dock-flow")
         self.scroller = mark(Gtk.ScrolledWindow(), "ml-scroll")
         self.scroller.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
@@ -1795,7 +1806,7 @@ class Output:
             cue.set_valign(Gtk.Align.CENTER)
             cue.set_no_show_all(True)
         self.dock_row.pack_start(self.before, False, False, 0)
-        self.dock_row.reorder_child(self.before, 1)
+        self.dock_row.reorder_child(self.before, 2)
         self.dock_row.pack_start(self.after, False, False, 0)
         # The overview is a dock tile with a visible caption. A GTK tooltip at
         # the bottom edge would be placed below the output.
@@ -2189,7 +2200,7 @@ class Output:
                 mark(card, "ml-current-window")
             actions = Gtk.Box(spacing=5)
             activate = mark(button(window.title, lambda target=window: self.activate_window(target), symbol, show_label=True),
-                            "ml-detail-control", "ml-overview-activate")
+                            "ml-detail-control", "ml-overview-activate", "ml-flat")
             title = window.title
             activate.set_tooltip_text(self.tr("Activate", "Активувати"))
             activate.get_accessible().set_name(
@@ -2198,23 +2209,32 @@ class Output:
             self.overview_actions[window.id, "focus"] = activate
             activate.set_hexpand(True)
             actions.add(activate)
+            # The design's card: title and window buttons, then the preview,
+            # then where the window lives and how to place it.
             card.add(actions)
+            buttons = actions
             if self.desktop.overview_preview and self.desktop.overview_preview.ready():
                 well = mark(Gtk.DrawingArea(), "ml-overview-well")
                 well.set_size_request(-1, 120)
                 well.connect("size-allocate", self.queue_overview_preview)
                 self.preview_wells[window.id] = well
                 card.add(well)
-            elif app is not None:
-                card.add(app_icon(app, symbol, 28))
+            else:
+                well = mark(Gtk.Box(), "ml-overview-well")
+                well.set_size_request(-1, 96)
+                glyph = app_icon(app, symbol, 24)
+                glyph.set_halign(Gtk.Align.CENTER)
+                glyph.set_valign(Gtk.Align.CENTER)
+                well.set_center_widget(mark(glyph, "ml-chrome-glyph"))
+                card.add(well)
             details = [window.output] if self.overview_all.get_active() else []
             if self.desktop.direct and window.workspace:
                 details.append(self.tr(f"Workspace {window.workspace}", f"Робочий стіл {window.workspace}"))
             if window.hidden:
                 details.append(self.tr("Minimized", "Згорнуто"))
-            if details:
-                card.add(mark(label(" · ".join(details), xalign=0), "ml-muted"))
-            buttons = Gtk.Box(spacing=5)
+            footer = Gtk.Box(spacing=5)
+            footer.pack_start(mark(label(" · ".join(details), xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-muted"),
+                              True, True, 0)
             destinations = [ws for ws in self.desktop.workspaces
                             if ws["output"] == window.output and ws["name"] != window.workspace]
             placement = Gtk.Box(spacing=5)
@@ -2244,15 +2264,15 @@ class Output:
                     else:
                         buttons.add(self.overview_action(window, "maximize", "Maximize", "Розгорнути", "maximize"))
             close = self.overview_action(window, "close", "Close", "Закрити", "close")
-            buttons.pack_end(mark(close, "ml-close"), False, False, 0)
-            card.add(buttons)
+            buttons.add(mark(close, "ml-close"))
             if self.desktop.direct and self.desktop.direct.supports_snap and window.workspace_active and not window.hidden:
                 placement.add(self.overview_action(window, "snap-left", "Snap left", "Прикріпити ліворуч", "snap-left"))
                 placement.add(self.overview_action(window, "snap-right", "Snap right", "Прикріпити праворуч", "snap-right"))
                 if window.snap:
                     placement.add(self.overview_action(window, "unsnap", "Restore floating size of", "Повернути вільний розмір", "unsnap"))
-            if placement.get_children():
-                card.add(placement)
+            footer.pack_end(placement, False, False, 0)
+            if placement.get_children() or details:
+                card.add(footer)
             self.context(activate, lambda w=window: [
                 (widget.get_tooltip_text(), widget.clicked) for change in ("focus", "minimize", "maximize", "snap-left",
                  "snap-right", "unsnap", "close") if (widget := self.overview_actions.get((w.id, change))) is not None
@@ -2407,7 +2427,6 @@ class Output:
                 item.set_size_request(APPLICATION_CARD_WIDTH, APPLICATION_CARD_HEIGHT)
                 item.app_key = key
                 item.get_accessible().set_name(name)
-                item.set_tooltip_text(name)
                 if key == "window-actions":
                     item.window_id = window.id
                 contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=10)

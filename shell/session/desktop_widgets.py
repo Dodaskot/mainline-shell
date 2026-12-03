@@ -72,8 +72,7 @@ PATHS = {
                            ((12, 5), (12, 19)), ((16, 9.5), (18.5, 12), (16, 14.5))),
     "caption-unsnap": (((5, 6), (19, 6), (19, 18), (5, 18), (5, 6)),
                        ((9, 12), (15, 12)), ((11, 10), (9, 12), (11, 14)), ((13, 10), (15, 12), (13, 14))),
-    "workspaces": (((8, 6), (4, 9), (4, 20), (20, 20), (20, 9), (16, 6)),
-                  ((8, 6), (8, 4), (16, 4), (16, 6), (8, 6))),
+    "workspaces": (((4, 5), (20, 5), (20, 19), (4, 19), (4, 5)), ((8, 12), (16, 12)), ((13, 9), (16, 12), (13, 15))),
     "chevron": (((9, 5), (15, 12), (9, 19)),),
     "chevron-up": (((6, 15), (12, 9), (18, 15)),),
     "lock": (((6, 21), (6, 10), (18, 10), (18, 21), (6, 21)),
@@ -202,10 +201,10 @@ def style(settings):
                 "border: 1px solid alpha(white, .88);"
                 "box-shadow: inset 0 1px 1px alpha(white, .92), inset 0 -1px 1px alpha(white, .32);")
             top_css = (
-                "background-color: alpha(#dde7f8, .56);"
-                "background-image: linear-gradient(180deg, alpha(white, .30), alpha(white, .04) 60%);"
-                "border: 1px solid alpha(white, .86);"
-                "box-shadow: inset 0 1px 1px alpha(white, .90), inset 0 -1px 1px alpha(white, .26);")
+                "background-color: alpha(#e2e5fb, .52);"
+                "background-image: linear-gradient(180deg, alpha(white, .38), alpha(white, .06) 55%, alpha(#efe6ff, .14));"
+                "border: 1px solid alpha(white, .90);"
+                "box-shadow: inset 0 1px 1px alpha(white, .95), inset 0 -1px 2px alpha(white, .40);")
             # Windows can pass under the dock. A dense, frosted body and tiles
             # with their own pastel faces keep it visibly in front of them.
             dock_css = (
@@ -292,7 +291,8 @@ def style(settings):
         .ml-glass, .ml-chrome-glass {{ {panel_css} }}
         .ml-top.ml-chrome-glass {{ {top_css} }}
         .ml-dock.ml-chrome-glass {{ {dock_css} }}
-        .ml-top {{ border-radius: 22px; padding: 1px 12px; }}
+        .ml-top {{ border-radius: 22px; padding: 1px 12px; font-size: 15px; }}
+        .ml-top .ml-clock {{ font-size: 15px; }}
         .ml-handle {{ border-radius: 13px; padding: 0; {dock_css} }}
         .ml-grip {{ background-color: alpha({text}, .55); min-height: 4px; border-radius: 2px; }}
         .ml-glass {{ border-radius: 22px; padding: 12px; }}
@@ -385,9 +385,11 @@ def style(settings):
         .ml-top .ml-button:hover {{ {top_hover} }}
         .ml-top .ml-button:active {{ background-color: alpha({accent}, .20); }}
         .ml-workspaces {{ border-radius: 16px; background-color: {'transparent' if flat else 'alpha(white, .26)' if light else 'alpha(white, .05)'}; }}
-        .ml-top .ml-workspaces .ml-button {{ min-width: 22px; }}
+        .ml-top .ml-workspaces .ml-button {{ min-width: 24px; min-height: 26px; padding: 0 9px; }}
+        .ml-dock-separator {{ background-color: alpha({text}, .12); min-width: 1px; margin: 12px 2px; }}
         .ml-top .ml-workspaces .ml-button.ml-active {{ background-color: {workspace_on};
-          box-shadow: {'none' if flat else 'inset 0 1px alpha(white, .70)' if light else f'inset 0 0 8px alpha({accent}, .30)'}; }}
+          background-image: {'none' if flat or not light else 'linear-gradient(180deg, alpha(white, .45), alpha(white, 0) 70%)'};
+          box-shadow: {'none' if flat else 'inset 0 1px alpha(white, .85), inset 0 0 8px alpha(white, .35), 0 1px 3px alpha(#3c3a8c, .20)' if light else f'inset 0 0 8px alpha({accent}, .30)'}; }}
         .ml-top .ml-power {{ color: {text}; }}
 
         .ml-caption .ml-caption-button {{ min-width: 32px; min-height: 28px; padding: 1px 5px;
@@ -474,7 +476,12 @@ def style(settings):
           box-shadow: {'none' if flat else '0 1px 3px alpha(black, .25)'};
         }}
         .ml-overview-card {{ border-radius: 18px; padding: 8px; }}
-        .ml-overview-well {{ border-radius: 12px; background: alpha({text}, .06); }}
+        .ml-overview-card .ml-detail-control {{ min-height: 32px; min-width: 32px; padding: 0 6px; border-radius: 16px; }}
+        .ml-overview-well {{ border-radius: 12px; background-color: alpha(white, {'.0' if flat else '.34' if light else '.05'});
+          border: 1px solid alpha(white, {'.0' if flat or not light else '.60'}); }}
+        .ml-button.ml-flat {{ background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }}
+        .ml-button.ml-flat:hover {{ background-color: alpha(white, {'.0' if flat else '.30' if light else '.06'});
+          box-shadow: {'none' if flat else f'inset 0 0 10px alpha({accent}, .14)'}; }}
         .ml-overview-card.ml-current-window {{ box-shadow: {active}; }}
         .ml-overview-activate {{ font-weight: 600; }}
         .ml-window-menu {{ border-radius: 16px; }}
