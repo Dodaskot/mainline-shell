@@ -44,9 +44,6 @@ if [[ ${MAINLINE_SHELL_NESTED:-0} == 0 ]]; then
     fi
 fi
 
-if [[ -n ${MAINLINE_SHELL_MOBILE_SCALE:-} ]]; then
-    "$libdir/mainline-shell-output-modes" --scale "$MAINLINE_SHELL_MOBILE_SCALE" || exit 1
-fi
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$runtime/notifications-$$.sock"
 export MAINLINE_SHELL_ROTATION_STATE="$runtime/rotation-$$.json"
 export MAINLINE_SHELL_MOBILE_CONTROL="$runtime/mobile-$$.sock"

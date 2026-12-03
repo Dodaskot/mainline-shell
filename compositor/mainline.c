@@ -210,6 +210,7 @@ struct mainline_server {
 	bool restrict_capture;
 	int shell_status;
 	bool mobile, power_button_lock;
+	int mobile_scale;
 	bool trace_input;
 	bool terminate_requested;
 };
@@ -2081,6 +2082,11 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	wlr_output_state_set_enabled(&state, true);
+	/* A connector can be recreated while the session is locked. The first
+	 * configuration of the replacement must already use the mobile scale. */
+	if (server->mobile_scale) {
+		wlr_output_state_set_scale(&state, server->mobile_scale);
+	}
 
 	struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
 	if (mode != NULL) {
@@ -2790,6 +2796,16 @@ int main(int argc, char *argv[]) {
 	server.restrict_capture = !testing || getenv("MAINLINE_TEST_RESTRICT_SCREENSHOT") != NULL;
 	const char *profile = getenv("MAINLINE_SHELL_SESSION_PROFILE");
 	server.mobile = profile && strcmp(profile, "mobile") == 0;
+	const char *scale = getenv("MAINLINE_SHELL_MOBILE_SCALE");
+	if (server.mobile && scale && *scale) {
+		char *end;
+		long value = strtol(scale, &end, 10);
+		if (*end || value < 1 || value > 4) {
+			fputs("MAINLINE_SHELL_MOBILE_SCALE must be an integer from 1 to 4.\n", stderr);
+			return 2;
+		}
+		server.mobile_scale = (int)value;
+	}
 	const char *power = getenv("MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK");
 	server.power_button_lock = server.mobile && power && strcmp(power, "1") == 0;
 	server.trace_input = testing && getenv("MAINLINE_TRACE_INPUT") != NULL;
