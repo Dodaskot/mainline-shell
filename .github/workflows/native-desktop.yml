@@ -83,6 +83,10 @@ jobs:
           archive_tests="$out/archive-tests"
           mkdir -p "$archive_tests"
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_dock_density.py" \
+            --stage "$stage" --artifacts "$out/dock-density"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_terminal_shortcuts.py" \
+            --stage "$stage" --artifacts "$out/terminal-shortcuts"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_decoration.py" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/decoration"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_drag_drop.py" \
@@ -151,6 +155,8 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/panel-display-hotplug/
             ${{ steps.verify.outputs.artifacts_dir }}/dock/
             ${{ steps.verify.outputs.artifacts_dir }}/dock-keyboard/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/dock-density/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/terminal-shortcuts/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/light/
             ${{ steps.verify.outputs.artifacts_dir }}/cross-output-*/
             ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*
