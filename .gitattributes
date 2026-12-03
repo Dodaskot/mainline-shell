@@ -1,0 +1,5 @@
+*.pkg.tar.zst binary
+*.sig binary
+*.db binary
+*.gz binary
+*.files binary

@@ -10,6 +10,24 @@ curl -fLo mainline-shell.asc "$base/mainline-shell.asc"
 gpg --show-keys --with-fingerprint mainline-shell.asc
 ```
 
+## Native Wayland desktop preview for Arch x86_64
+
+The native Mainline compositor has its own signed package, `mainline-shell-desktop`.
+Open **Updates** in the bottom dock to check this channel and install a preview
+for your next login. The package database, package and their signatures are in
+[archlinux-desktop-amd64](archlinux-desktop-amd64). This channel uses the same
+project key fingerprint shown above.
+
+For a system-wide installation, import the project key following the Arch
+instructions below, then add this repository to `/etc/pacman.conf` and install
+with `sudo pacman -Syu mainline-shell-desktop`.
+
+```ini
+[mainline-shell-desktop]
+SigLevel = Required DatabaseRequired
+Server = https://raw.githubusercontent.com/Dodaskot/mainline-shell/mainline-shell-packages/archlinux-desktop-amd64
+```
+
 ## Debian, Ubuntu and Mobian
 
 Select the suite that matches your system. This example uses Debian 13 on amd64. Other directories are debian-13-arm64, mobian-13-arm64, ubuntu-24.04-amd64, ubuntu-24.04-arm64 and ubuntu-26.04-arm64. Mobian packages use Debian 13 arm64 libraries.
