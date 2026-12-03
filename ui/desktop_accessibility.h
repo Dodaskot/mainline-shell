@@ -48,6 +48,7 @@ static const char *accessible_file_prompt(const App *a)
     case J_FS_QUERY: return "Search and filters";
     case J_FS_MKDIR: return "New folder";
     case J_FS_WRITE: return "New text file";
+    case J_THEME_NAME: return "Theme name";
     default: return NULL;
     }
 }
@@ -94,6 +95,7 @@ static const char *accessible_label(App *a, int i)
     case A_WEB_PAGE_BACK: return tr("Back");
     case A_QS_BRIGHTNESS: return tr("Brightness");
     case A_QS_VOLUME: return tr(sound_volume_label());
+    case A_TE_NAME: return tr("Name");
     case A_BACK: case A_NAV_BACK: return tr("Back");
     case A_NAV_HOME: return tr("Home");
     case A_NAV_TERMINAL: return tr("Running applications");
@@ -335,6 +337,7 @@ static int slider_minimum(const MainlineSlider *node)
 }
 static int slider_maximum(const MainlineSlider *node)
 {
+    if (mobile_theme_slider_action(node->action)) return mobile_theme_slider_max(node->action);
     return mobile_glass_slider(node->action) ? glass_ranges[node->action - D_GLASS_SLIDER].high : 100;
 }
 static void slider_number(GValue *value, gdouble number)
@@ -348,6 +351,7 @@ static void slider_max(AtkValue *object, GValue *value) { slider_number(value, s
 static gdouble slider_increment(AtkValue *object)
 {
     int action = ((MainlineSlider *)object)->action;
+    if (mobile_theme_slider_action(action)) return 1;
     return mobile_glass_slider(action) ? glass_ranges[action - D_GLASS_SLIDER].step : 5;
 }
 static void slider_step(AtkValue *object, GValue *value) { slider_number(value, slider_increment(object)); }
@@ -357,6 +361,7 @@ static gboolean slider_request(MainlineSlider *node, gdouble next)
     if (!isfinite(next) || !accessible_current(node) || !accessible_app->buttons[node->index].enabled) return FALSE;
     int level = (int)lround(CLAMP(next, slider_minimum(node), slider_maximum(node)));
     if (mobile_glass_slider(node->action)) return mobile_glass_set(accessible_app, node->action - D_GLASS_SLIDER, level);
+    if (mobile_theme_slider_action(node->action)) return mobile_theme_slider_set(accessible_app, node->action, level);
     return desktop_panel_adjust(accessible_app, node->action, level);
 }
 
@@ -372,7 +377,9 @@ static void slider_read(AtkValue *object, gdouble *out, gchar **text)
     MainlineSlider *node = (MainlineSlider *)object;
     *out = node->value;
     bool angle = mobile_glass_slider(node->action) && node->action < D_GLASS_SLIDER + GLASS_POWER;
-    if (text) *text = node->enabled ? g_strdup_printf(angle ? "%d°" : "%d%%", node->value) : g_strdup(tr("Unavailable"));
+    bool integer = mobile_theme_slider_action(node->action) && node->action >= D_THEME_SLIDER + 4;
+    const char *format = angle ? "%d°" : integer ? "%d" : "%d%%";
+    if (text) *text = node->enabled ? g_strdup_printf(format, node->value) : g_strdup(tr("Unavailable"));
 }
 
 static AtkRange *slider_range(AtkValue *object)
@@ -402,6 +409,10 @@ static char *accessible_query(App *a,int action,size_t *capacity)
     if (action == D_SETTINGS_SEARCH && desktop_settings_visible(a)) {
         *capacity=sizeof(desktop_settings.query);
         return desktop_settings.query;
+    }
+    if(action==A_TE_NAME&&a->screen==FILE_PROMPT&&a->fs_prompt_kind==J_THEME_NAME){
+        *capacity=sizeof(a->editor.name);
+        return a->fs_prompt;
     }
     if (action == A_FS_CARET && accessible_file_prompt(a)) {
         *capacity=a->fs_prompt_kind==J_FS_QUERY?sizeof(a->fs_query):sizeof(a->fs_prompt);
@@ -523,6 +534,7 @@ static void accessible_sync(App *a)
         a->screen == POWER || a->screen == POWER_MENU ? "Power" :
         a->screen == TOOLS ? (desktop_settings.group>=0&&!desktop_settings.query[0]?settings_groups[desktop_settings.group].label:"Settings") :
         a->screen == GLASS_SETTINGS ? "Glass" : a->screen == THEME ? "Theme" : a->screen == ANIMATIONS ? "Animations" :
+        a->screen == THEME_EDITOR ? te_label("Theme editor","Редактор теми","Themeneditor") :
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
         a->screen == FILE_VOLUMES ? "Storage volumes" : a->screen == FILE_BROWSER ? "Files" : a->screen == TERMINAL ? "Terminal" :
         a->screen == PLAYER ? "Media player" : a->screen == WEB_BROWSER ? (a->web_page == 1 ? "Downloads" : "Web browser") : "Mainline Shell";
@@ -559,7 +571,7 @@ static void accessible_sync(App *a)
     } else if (!protected && !a->qs.visible && a->screen == DISPLAY_SETTINGS) {
         if (g_strcmp0(atk_object_get_description(accessible_page), desktop_display.description))
             atk_object_set_description(accessible_page, desktop_display.description);
-    } else if (!protected && desktop_theme_fixed(a)) {
+    } else if (!protected && (desktop_theme_fixed(a)||(mobile_theme_fixed(a)&&a->screen==THEME))) {
         char current[160];
         snprintf(current,sizeof(current),tr("Current theme: %s"),ui_theme->name);
         if (g_strcmp0(atk_object_get_description(accessible_page), current))
@@ -589,7 +601,8 @@ static void accessible_sync(App *a)
         bool animation = button->action >= A_ANIMATION_ITEM && button->action < A_ANIMATION_ITEM + ANIMATION_COUNT;
         const Theme *theme = accessible_theme(a, button->action);
         bool glass_slider = mobile_glass_slider(button->action);
-        bool slider = glass_slider || button->action == A_QS_BRIGHTNESS || button->action == A_QS_VOLUME;
+        bool theme_slider = mobile_theme_slider_action(button->action);
+        bool slider = glass_slider || theme_slider || button->action == A_QS_BRIGHTNESS || button->action == A_QS_VOLUME;
         int toggle = accessible_toggle(a, button->action);
         size_t capacity;
         const char *query=accessible_query(a,button->action,&capacity);
@@ -616,7 +629,8 @@ static void accessible_sync(App *a)
         seen++;
         node->index = i;
         if (slider) {
-            int current = glass_slider ? glass_setting(button->action - D_GLASS_SLIDER) : desktop_panel_level(a, button->action);
+            int current = glass_slider ? glass_setting(button->action - D_GLASS_SLIDER) :
+                          theme_slider ? mobile_theme_slider_value(a, button->action) : desktop_panel_level(a, button->action);
             int level = CLAMP(current, slider_minimum(node), slider_maximum(node));
             if (node->value != level) {
                 node->value = level;

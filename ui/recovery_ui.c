@@ -713,7 +713,7 @@ enum { DESKTOP_FILE_PLACES_TOP=1020, DESKTOP_FILE_PLACES_HEIGHT=360,
 enum { DESKTOP_GLASS_SAMPLE_Y=296, DESKTOP_GLASS_ROW_STEP=120,
        DESKTOP_GLASS_SPLIT_Y=DESKTOP_GLASS_SAMPLE_Y+148+100+2*DESKTOP_GLASS_ROW_STEP };
 static bool accessible_protected(const App *a);
-enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUSPEND, D_TRASH_RESTORE, D_SYSTEM_BROWSER, D_LOGOUT, D_SWITCH_USER, D_PANEL_CONTROLS, D_PANEL_NOTICES, D_PANEL_KEYBOARD, D_THEME_UNDO, D_THEME_APPLY, D_THEME_CREATE };
+enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUSPEND, D_TRASH_RESTORE, D_SYSTEM_BROWSER, D_LOGOUT, D_SWITCH_USER, D_PANEL_CONTROLS, D_PANEL_NOTICES, D_PANEL_KEYBOARD, D_THEME_UNDO, D_THEME_APPLY, D_THEME_CREATE, D_THEME_PREVIOUS, D_THEME_SLIDER };
 enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SORT,
        D_FILE_MENU_CLOSE, D_FILE_PROPERTIES, D_FILE_OPEN, D_FILE_SELECT, D_FILE_ALL,
        D_FILE_COPY, D_FILE_MOVE, D_FILE_PASTE, D_FILE_VOLUMES, D_OPEN_FILES, D_RESUME_FILES,
@@ -760,6 +760,11 @@ static bool mobile_settings_fixed(const App *a);
 static Rect mobile_settings_viewport(const App *a);
 static void render_mobile_settings(App *,const struct DesktopSetting *const *,int,bool,bool);
 static bool desktop_theme_fixed(const App *a);
+static bool mobile_theme_fixed(const App *a);
+static Rect mobile_theme_viewport(const App *a);
+static Rect mobile_theme_editor_control(const App *a,int kind);
+static void render_mobile_theme_gallery(App *a);
+static void render_mobile_theme_editor(App *a);
 static bool desktop_glass_fixed(const App *a);
 static Rect desktop_glass_viewport(const App *a);
 static void render_desktop_glass_settings(App *a);
@@ -1007,6 +1012,7 @@ static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
+    if(mobile_theme_fixed(a))return mobile_theme_viewport(a).h;
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a).h;
@@ -1017,6 +1023,7 @@ static int page_height(const App*a){
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
+    if(mobile_theme_fixed(a))return mobile_theme_viewport(a);
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a);
@@ -1027,7 +1034,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a))return true;
+    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
@@ -5816,6 +5823,7 @@ static void render_desktop_theme(App *a) {
 #endif
 static void render_theme(App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_theme_fixed(a)){render_mobile_theme_gallery(a);return;}
     if(desktop_theme_fixed(a)){render_desktop_theme_fixed(a);return;}
     if(desktop_mode){render_desktop_theme(a);return;}
 #endif
@@ -7653,7 +7661,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);
@@ -10981,9 +10989,16 @@ static void action_run(App*a,int id){
             a->fs_prompt_kind=J_THEME_NAME;copy(a->fs_prompt,sizeof(a->fs_prompt),a->editor.name);
             a->prompt_cursor=strlen(a->fs_prompt);a->prompt_scroll=0;screen(a,FILE_PROMPT);return;
         }
-        if(id==A_TE_COLORS_TAB||id==A_TE_TILES_TAB){a->editor_shape=id==A_TE_TILES_TAB;a->dirty=true;return;}
+        if(id==A_TE_COLORS_TAB||id==A_TE_TILES_TAB){
+            a->editor_shape=id==A_TE_TILES_TAB;a->page_scroll=0;a->dirty=true;return;
+        }
         if(id==A_BACK){screen(a,THEME);return;}
         if(id==A_TE_PAGE){a->editor_page=(a->editor_page+1)%EDITOR_PAGES;a->dirty=true;return;}
+#ifdef MAINLINE_SHELL
+        if(id==D_THEME_PREVIOUS&&mobile_theme_fixed(a)){
+            a->editor_page=(a->editor_page+EDITOR_PAGES-1)%EDITOR_PAGES;a->dirty=true;return;
+        }
+#endif
         if(id>=A_TE_COLOR&&id<A_TE_COLOR+EDITOR_ROLES){editor_select(a,id-A_TE_COLOR);return;}
         if(id==A_TE_LAYOUT){a->editor.flags^=THEME_FLAG_BENTO;editor_changed(a);return;}
         if(id==A_TE_SAVE&&!a->job.pid){

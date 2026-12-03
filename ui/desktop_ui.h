@@ -872,6 +872,7 @@ static void desktop_home_draw_fixed(App *a){
 }
 
 #include "mobile_home.h"
+#include "mobile_theme.h"
 #include "mobile_settings.h"
 #include "mobile_glass_settings.h"
 #include "mobile_animations.h"
@@ -1198,7 +1199,7 @@ static bool desktop_action(App*a,int id){
     switch(id){
     case A_BACK:case A_DONE:case A_NAV_BACK:case A_MENU_CLOSE:case A_FILES:case A_TERMINAL:
     case D_THEME_CREATE:case A_THEME_EDIT:case A_THEME_ADD:case A_THEME_RESTORE:case A_TERMINAL_ADD:case A_THEME_USE:case A_THEME_CANCEL_PICK:
-    case A_THEME_PHOTO:case A_TE_NAME:case A_TE_COLORS_TAB:case A_TE_TILES_TAB:case A_TE_LAYOUT:case A_TE_PAGE:case A_TE_SAVE:
+    case A_THEME_PHOTO:case A_TE_NAME:case A_TE_COLORS_TAB:case A_TE_TILES_TAB:case A_TE_LAYOUT:case A_TE_PAGE:case D_THEME_PREVIOUS:case A_TE_SAVE:
     case A_PH_TAP:case A_PH_BACK:case A_PH_PREV:case A_PH_NEXT:case A_PH_ROTATE:case A_PH_INFO:
     case A_PH_QUEUE:case A_PH_FULL:case A_PH_ZOOM:case A_PH_SLIDE:case A_PH_VIEW:case A_PH_BACKGROUND:
     case A_PH_ZOOM_IN:case A_PH_ZOOM_OUT:case A_PH_EXPAND:case A_PL_DESKTOP_QUEUE:

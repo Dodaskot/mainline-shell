@@ -202,6 +202,9 @@ static void editor_colors(App*a){
     }
 }
 static void render_theme_editor(App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_theme_fixed(a)){render_mobile_theme_editor(a);return;}
+#endif
     heading(a,te_label("Theme editor","Редактор теми","Themeneditor"),NULL,true);
     button(a,(Rect){40,153,308,48},te_label("Colors","Кольори","Farben"),A_TE_COLORS_TAB,ui_free(a)&&a->editor_shape,!a->editor_shape,0);
     button(a,(Rect){372,153,308,48},te_label("Tiles","Плитки","Kacheln"),A_TE_TILES_TAB,ui_free(a)&&!a->editor_shape,a->editor_shape,0);
@@ -214,33 +217,56 @@ static void render_theme_editor(App*a){
     button(a,(Rect){354,1332,338,88},save,A_TE_SAVE,ui_free(a),true,0);
     if(a->editor_warning[0])wrapped(a,40,1430,640,0,ORANGE,a->editor_warning,2);
 }
+static void editor_adjust(App *a,int i,float u){
+    if(i==0)a->editor.surface_alpha=255-lroundf(159*u);
+    if(i==1)a->editor.edge_alpha=255-lroundf(255*u);
+    if(i==2)a->editor.shadow_strength=lroundf(255*u);
+    if(i==3)a->editor.flags=(a->editor.flags&~THEME_BLUR_MASK)|((unsigned int)lroundf(100*u)<<8);
+    if(i>=4){
+        int style=i-4;unsigned shift=editor_shifts[style];
+        unsigned level=1+(unsigned)lroundf(editor_style_max[style]*u);
+        a->editor.flags=(a->editor.flags&~(editor_masks[style]<<shift))|(level<<shift);
+    }
+    editor_changed(a);
+}
+
+static Rect editor_control(const App *a,int kind){
+#ifdef MAINLINE_SHELL
+    if(mobile_theme_fixed(a))return mobile_theme_editor_control(a,kind);
+#else
+    (void)a;
+#endif
+    if(kind==1)return editor_sv;
+    if(kind==2)return editor_hues;
+    return editor_bar(kind-3);
+}
+
 static bool editor_touch(App*a,bool down,int x,int y){
     if(!a->editor_drag){
         if(!down||a->pointer_down||!ui_free(a))return false;
-        if(!a->editor_shape&&inside(editor_sv,x,y))a->editor_drag=1;
-        else if(!a->editor_shape&&inside(editor_hues,x,y))a->editor_drag=2;
-        else for(int i=a->editor_shape?4:0;i<(a->editor_shape?7:4);i++)if(inside(editor_bar(i),x,y))a->editor_drag=3+i;
+#ifdef MAINLINE_SHELL
+        if(mobile_theme_fixed(a)&&!inside(mobile_theme_viewport(a),x,y))return false;
+#endif
+        if(!a->editor_shape&&inside(editor_control(a,1),x,y))a->editor_drag=1;
+        else if(!a->editor_shape&&inside(editor_control(a,2),x,y))a->editor_drag=2;
+        else for(int i=a->editor_shape?4:0;i<(a->editor_shape?7:4);i++)
+            if(inside(editor_control(a,i+3),x,y))a->editor_drag=3+i;
         if(!a->editor_drag)return false;
         a->pointer_down=true;a->pressed_action=0;
     }
+    Rect r=editor_control(a,a->editor_drag);
+    float u=editor_unit((x-r.x)/(float)(r.w-1));
     if(a->editor_drag<=2){
-        float u=editor_unit((x-editor_sv.x)/(float)(editor_sv.w-1));
-        if(a->editor_drag==1){a->editor_sat=u;a->editor_value=1-editor_unit((y-editor_sv.y)/(float)(editor_sv.h-1));}
+        float vertical=editor_unit((y-r.y)/(float)(r.h-1));
+        if(a->editor_drag==1){a->editor_sat=u;a->editor_value=1-vertical;}
+#ifdef MAINLINE_SHELL
+        else if(mobile_theme_fixed(a))a->editor_hue=vertical;
+#endif
         else a->editor_hue=u;
         *editor_color(&a->editor,a->editor_role)=editor_rgb(a->editor_hue,a->editor_sat,a->editor_value);
         if(a->editor_role>=39)a->editor.flags|=THEME_FLAG_TERMINAL;
-    }else{
-        int i=a->editor_drag-3;Rect r=editor_bar(i);float u=editor_unit((x-r.x)/(float)(r.w-1));
-        if(i==0)a->editor.surface_alpha=255-lroundf(159*u);
-        if(i==1)a->editor.edge_alpha=255-lroundf(255*u);
-        if(i==2)a->editor.shadow_strength=lroundf(255*u);
-        if(i==3)a->editor.flags=(a->editor.flags&~THEME_BLUR_MASK)|((unsigned int)lroundf(100*u)<<8);
-        if(i>=4){
-            int style=i-4;unsigned shift=editor_shifts[style];
-            unsigned level=1+(unsigned)lroundf(editor_style_max[style]*u);
-            a->editor.flags=(a->editor.flags&~(editor_masks[style]<<shift))|(level<<shift);
-        }
-    }
+        editor_changed(a);
+    }else editor_adjust(a,a->editor_drag-3,u);
     if(!down){a->editor_drag=0;a->pointer_down=false;}
-    editor_changed(a);return true;
+    return true;
 }
