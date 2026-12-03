@@ -10,16 +10,8 @@ enum {
 };
 
 static bool mobile_glass_fixed(const App *a){
-    return desktop_mobile_session&&a->screen==GLASS_SETTINGS&&!a->locked&&!a->qs.visible&&
-        !a->mu.output_sheet&&!a->bt.pairing_kind&&!pip_shown(a)&&!task_shown(a)&&!w7_on()&&
-        desktop_file_output_width>=320&&desktop_file_output_height>=320;
+    return a->screen==GLASS_SETTINGS&&mobile_settings_leaf_fixed(a);
 }
-
-static Rect mobile_glass_viewport(const App *a){
-    const int pad=MOBILE_PAGE_MARGIN_LP,top=mobile_settings_header_end();
-    return (Rect){pad,top,mobile_home_width()-2*pad,MAX(0,mobile_display_bottom(a)-top-pad)};
-}
-
 static bool mobile_glass_slider(int action){
     return action>=D_GLASS_SLIDER&&action<D_GLASS_SLIDER+GLASS_SETTING_COUNT;
 }
@@ -115,7 +107,7 @@ static void render_mobile_glass_settings(App *a){
     const int gap=MOBILE_GRID_GAP_LP,touch=MOBILE_CONTROL_LP;
     desktop_settings.focus_count=0;
     mobile_settings_caption(a,"Light and glass");
-    Rect view=mobile_glass_viewport(a);
+    Rect view=mobile_settings_leaf_viewport(a);
     bool columns=view.w>=594&&desktop_file_output_width>desktop_file_output_height;
     int left=columns?(view.w-gap)/2:view.w;
     int right=view.w-(columns?left+gap:0);

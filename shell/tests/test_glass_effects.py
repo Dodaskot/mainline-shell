@@ -6,11 +6,12 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
@@ -245,6 +246,58 @@ def exercise(out, stage):
                                     "accessible_theme_selection_and_undo":True,"accessible_panel_volume":"Гучність",
                                     "effect_radio_controls":targets,"gpu":gpu,"light_slider_bounds":settings_slider,
                                     "initial_effect":initial,"saved":2}
+                    if stage:
+                        tap(get(glass,"Назад",Atspi.Role.PUSH_BUTTON))
+                        appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
+                        tap(get(appearance_page,"Анімації",Atspi.Role.PUSH_BUTTON))
+                        animations = get(app,"Анімації",Atspi.Role.FRAME)
+                        slide = get(animations,"Ковзання",Atspi.Role.RADIO_BUTTON)
+                        off = get(animations,"Вимк.",Atspi.Role.RADIO_BUTTON)
+                        assert off.get_state_set().contains(Atspi.StateType.CHECKED)
+                        ax, ay, aw, ah = bounds(slide)
+                        assert ah == 74 and bounds(off)[3] == ah
+                        if width > height:
+                            assert bounds(off)[0] > ax
+                        assert child(animations,"Додатки",Atspi.Role.PUSH_BUTTON) is None
+                        pointer.send(f"move {ax+aw//2} {ay+ah//2} {width} {height}")
+                        pointer.send("press")
+                        pointer.send("release")
+                        crops = []
+                        for sample in range(5):
+                            path = out / f"{label}-animation-{sample}.png"
+                            subprocess.run(["grim", "-o", "HEADLESS-1", path],env=env,check=True)
+                            with Image.open(path) as frame:
+                                crops.append(frame.convert("RGB").crop((ax+16,ay+21,ax+62,ay+54)))
+                            time.sleep(.048)
+                        assert any(ImageChops.difference(crops[1], crop).getbbox() for crop in crops[2:]), (
+                            "animation preview never advanced after selection", label)
+                        watch = out / (label+".log")
+                        wait_for(lambda: json.loads(prefs.read_text())["animation"]==2 and
+                                 slide.get_state_set().contains(Atspi.StateType.CHECKED),"selected slide",shell)
+                        previous = watch.read_text().count("[recovery-ui:transition]")
+                        tap(get(animations,"Назад",Atspi.Role.PUSH_BUTTON))
+                        for sample in range(4):
+                            path = out / f"{label}-page-slide-{sample}.png"
+                            subprocess.run(["grim", "-o", "HEADLESS-1", path],env=env,check=True)
+                            time.sleep(.025)
+                        appearance_page = get(app,"Оформлення",Atspi.Role.FRAME)
+                        wait_for(lambda: watch.read_text().count("[recovery-ui:transition]")==previous+1,
+                                 "real slide transition finishes on first change from Off",shell)
+                        match = re.findall(r"\[recovery-ui:transition\] kind=5 frames=(\d+) elapsed_ms=(\d+) worst_ms=(\d+)",
+                                           watch.read_text())[-1]
+                        assert int(match[0]) >= 2, match
+                        tap(get(appearance_page,"Анімації",Atspi.Role.PUSH_BUTTON))
+                        animations = get(app,"Анімації",Atspi.Role.FRAME)
+                        wait_for(lambda: watch.read_text().count("[recovery-ui:transition]")==previous+2,
+                                 "return transition",shell)
+                        tap(get(animations,"Вимк.",Atspi.Role.RADIO_BUTTON))
+                        wait_for(lambda: json.loads(prefs.read_text())["animation"]==5,"motion disabled",shell)
+                        tap(get(animations,"Назад",Atspi.Role.PUSH_BUTTON))
+                        get(app,"Оформлення",Atspi.Role.FRAME)
+                        time.sleep(.45)
+                        assert watch.read_text().count("[recovery-ui:transition]")==previous+2
+                        receipt[label]["animation_preview_advances_and_off_stops_page_transitions"]=True
+                        receipt[label]["slide_submission_timing"] = dict(zip(("frames","elapsed_ms","worst_ms"),map(int,match)))
                 wait_for(lambda: child(desktop,"Mainline Shell",Atspi.Role.APPLICATION) is None,"shell shutdown",compositor)
     (out/"result.json").write_text(json.dumps(receipt,indent=2)+"\n")
     print("PASS Ukrainian Panel, Settings and Glass, theme selection and undo, pointer, and both orientations")

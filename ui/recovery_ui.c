@@ -764,9 +764,11 @@ static bool desktop_glass_fixed(const App *a);
 static Rect desktop_glass_viewport(const App *a);
 static void render_desktop_glass_settings(App *a);
 static bool mobile_glass_fixed(const App *a);
-static Rect mobile_glass_viewport(const App *a);
+static bool mobile_settings_leaf_fixed(const App *a);
+static Rect mobile_settings_leaf_viewport(const App *a);
 static void render_mobile_glass_settings(App *a);
 static bool mobile_glass_slider_pointer(App *a,bool down,int x,int y);
+static void render_mobile_animations(App *a);
 static Rect desktop_theme_viewport(const App *a);
 static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
@@ -1007,7 +1009,7 @@ static int page_height(const App*a){
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
-    if(mobile_glass_fixed(a))return mobile_glass_viewport(a).h;
+    if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
 #endif
     int h=page_height_base(a),room=shell_bottom(a)-page_top(a);return a->screen!=WEB_BROWSER&&room<h?room:h;
@@ -1017,7 +1019,7 @@ static Rect page_viewport(const App*a){
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
-    if(mobile_glass_fixed(a))return mobile_glass_viewport(a);
+    if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a);
     if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport();
 #endif
@@ -1025,7 +1027,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_glass_fixed(a)||mobile_display_fixed(a))return true;
+    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
@@ -5988,18 +5990,24 @@ static void render_glass_settings(App*a){
     if(!lit)text_tile(a,y,0,MUTED,"Shown with the Maximum graphic effects.",2);
 }
 /* The page is drawn again while the chosen animation's picture plays (the main loop's tick). */
-static void animation_demo_tick(App*a){if(a->screen==ANIMATIONS&&a->anim_demo_at&&a->now>=a->anim_demo_at&&a->now-a->anim_demo_at<ANIMATION_DEMO_MS+40)a->dirty=true;}
+static bool animation_demo_active(const App *a){
+    return a->screen==ANIMATIONS&&a->anim_demo_at&&a->now>=a->anim_demo_at&&a->now-a->anim_demo_at<ANIMATION_DEMO_MS+40;
+}
+static void animation_demo_tick(App*a){if(animation_demo_active(a))a->dirty=true;}
+static const char*const animation_names[ANIMATION_COUNT]={"Zoom","Zoom with blur","Slide","Fade","Blur dissolve","Off"};
+static const char*const animation_notes[ANIMATION_COUNT]={"The page grows out of the tile, with its icon","The page grows while the one behind goes soft","Pages slide sideways, without blur","Pages melt into each other, without blur","The old page blurs away and the new one sharpens","Pages change at once"};
 static void render_animations(App*a){
-    static const char*const names[ANIMATION_COUNT]={"Zoom","Zoom with blur","Slide","Fade","Blur dissolve","Off"};
-    static const char*const notes[ANIMATION_COUNT]={"The page grows out of the tile, with its icon","The page grows while the one behind goes soft","Pages slide sideways, without blur","Pages melt into each other, without blur","The old page blurs away and the new one sharpens","Pages change at once"};
+#ifdef MAINLINE_SHELL
+    if(mobile_settings_leaf_fixed(a)){render_mobile_animations(a);return;}
+#endif
     heading(a,"Animations","How one page gives way to the next.",true);
     for(int n=0;n<(int)ANIMATION_COUNT;n++){
         glass_inlay=glass_theme_profile()!=0;
         Rect r={28,232+n*176,664,160};bool selected=(int)a->animation==n;int action=A_ANIMATION_ITEM+n;surface(a,r,26,chosen_fill(selected,PANEL),action);
         animation_glyph(a,(Rect){r.x+22,r.y+26,108,108},n,selected);
         glass_close_inlay(a,r,(Rect){r.x+22,r.y+26,108,108});
-        text(a,r.x+152,r.y+24,1,on_chosen(selected,TEXT),names[n]);text_block_spaced(a,r.x+152,r.y+74,440,0,28,on_chosen_sub(selected,MUTED),notes[n],2,0,true);
-        ui_radio(a,644,r.y+80,selected);register_button(a,r,action,ui_free(a),0);
+        text(a,r.x+152,r.y+24,1,on_chosen(selected,TEXT),animation_names[n]);text_block_spaced(a,r.x+152,r.y+74,440,0,28,on_chosen_sub(selected,MUTED),animation_notes[n],2,0,true);
+        ui_radio(a,644,r.y+80,selected);register_labeled_button(a,r,action,ui_free(a),0,tr(animation_names[n]));
     }
     text_tile(a,1300,0,MUTED,"A new theme always spreads as a circle, unless animations are off.",2);
 }
@@ -11007,7 +11015,14 @@ static void action_run(App*a,int id){
         bool up=id>=A_GLASS_UP;int k=up?id-A_GLASS_UP:id-A_GLASS_DOWN;
         glass_setting_set(k,glass_setting(k)+(up?glass_ranges[k].step:-glass_ranges[k].step));settings_changed(a);a->dirty=true;return;
     }
-    if(id>=A_ANIMATION_ITEM&&id<A_ANIMATION_ITEM+(int)ANIMATION_COUNT){a->animation=(unsigned int)(id-A_ANIMATION_ITEM);a->anim_demo_at=a->now?a->now:1;settings_changed(a);a->dirty=true;return;}
+    if(id>=A_ANIMATION_ITEM&&id<A_ANIMATION_ITEM+(int)ANIMATION_COUNT){
+        a->animation=(unsigned int)(id-A_ANIMATION_ITEM);
+        a->anim_demo_at=a->animation==ANIM_OFF?0:(a->now?a->now:1);
+#ifdef MAINLINE_SHELL
+        if(desktop_mode)a->animate=a->animation!=ANIM_OFF&&a->tr.from&&a->tr.to;
+#endif
+        settings_changed(a);a->dirty=true;return;
+    }
     if(id==A_BACK&&a->screen==ANIMATIONS){screen(a,TOOLS);return;}
     if(id>=A_TERMINAL_THEME_ITEM&&id<A_TERMINAL_THEME_ITEM+TERMINAL_SCHEME_COUNT+THEME_FILE_MAX){
         int n=id-A_TERMINAL_THEME_ITEM;if(n<TERMINAL_SCHEME_COUNT)ui_terminal=&terminal_schemes[n];else if((unsigned int)(n-TERMINAL_SCHEME_COUNT)<theme_file_count)ui_terminal=&theme_files[n-TERMINAL_SCHEME_COUNT].scheme;

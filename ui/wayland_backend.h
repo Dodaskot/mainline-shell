@@ -1106,7 +1106,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             return;
         }
     }
-    if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||mobile_glass_fixed(a)||
+    if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)||
         ((desktop_settings_fixed(a)||mobile_settings_fixed(a))&&!desktop_settings.keyboard))&&
        !(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
@@ -1117,8 +1117,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             if(pressed){
                 cancel_pointer(a);
                 int step=key==KEY_PAGEUP?-1:1;
-                if(desktop_theme_fixed(a)||desktop_glass_fixed(a)||mobile_glass_fixed(a)){
-                    int control=mobile_glass_fixed(a)?MOBILE_CONTROL_LP:DESKTOP_CONTROL_LP;
+                if(desktop_theme_fixed(a)||desktop_glass_fixed(a)||mobile_settings_leaf_fixed(a)){
+                    int control=mobile_settings_leaf_fixed(a)?MOBILE_CONTROL_LP:DESKTOP_CONTROL_LP;
                     int page=MAX(control,page_viewport(a).h-control);
                     page_scroll_to(a,a->page_scroll+step*page);
                 }else{
@@ -1666,7 +1666,7 @@ static void shell_wl_render(App *a){
     bool gutter=false,mapped=false,rebuilt=false;
     bool fixed_panel=mobile_panel_fixed(a);
     bool panel=!fixed_panel&&desktop_panel_landscape(a,w->width,w->height);
-    bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_glass_fixed(a)||
+    bool fixed_surface=mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
                        mobile_notices_history_fixed(a)||fixed_panel;
     bool landscape_home=!fixed_surface&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
                         !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
@@ -1705,7 +1705,7 @@ static void shell_wl_render(App *a){
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&
-       !mobile_settings_fixed(a)&&!mobile_glass_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_panel_fixed(a))return 0;
+       !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_panel_fixed(a))return 0;
     /* Match layout_compose's physical source coordinates, including the
        pixels a reflowed group can paint below its nominal bounds. */
     int rows=0;
@@ -1869,7 +1869,7 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     }
 }
 
-static bool shell_wl_present(App*a,bool light_only){
+static bool shell_wl_present(App*a,bool light_only,bool transition){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
     ShellRasterGrid grid={.surface_width=w->width,.surface_height=w->height};
@@ -1879,7 +1879,9 @@ static bool shell_wl_present(App*a,bool light_only){
     const uint32_t*pixels=a->pixels;size_t stride=NW;
     w->layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
     unsigned rows=shell_wl_glass_rows(a,&w->layout);
-    if(gg_mode&&gg.ready){
+    /* Transition endpoints already contain the glass. Replaying the standing
+       pane list here would paint the destination glass over moving content. */
+    if(gg_mode&&gg.ready&&!transition){
         unsigned flags=light_only?GG_OUT:GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT;
         if(gg_client_frame_rows(a,flags,rows)){
             if(start_ns)read_ns=profile_now(CLOCK_MONOTONIC);
@@ -1893,7 +1895,7 @@ static bool shell_wl_present(App*a,bool light_only){
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
     if(w->layout.count){
         bool rebased=a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||
-            mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_glass_fixed(a)||
+            mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
             mobile_notices_history_fixed(a)||mobile_panel_fixed(a);
         const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
@@ -2113,6 +2115,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(a->nav_settle_end){if(a->now>=a->nav_settle_end)a->nav_settle_end=0;a->dirty=true;}
         if(a->kb_bubble_until){if(a->now>=a->kb_bubble_until){a->kb_bubble_until=0;a->kb_bubble_cp=0;}a->dirty=true;}
         if(a->toast_until&&a->now>=a->toast_until){a->toast_until=0;a->dirty=true;}
+        animation_demo_tick(a);
         if(a->pointer_down||a->kinetic.active||recents_animating(a))a->dirty=true;
         if(a->qs.visible&&!a->pointer_down&&!a->qs.dragging&&a->qs.target>0){
             int height=desktop_panel_height(a);
@@ -2134,18 +2137,27 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         else shell_wl_motion(a);
         if(w->configured&&w->ready&&!w->frame&&(a->dirty||gg_light_dirty)){
             bool light_only=gg_light_dirty&&!a->dirty&&gg_mode&&gg.ready&&gg_synced&&!a->tr.active&&!a->tr.armed;
+            bool transition=false;
+            uint64_t before=milliseconds();
+            unsigned submitted=w->submitted;
             if(shell_profile.enabled)shell_profile.draw_ns=profile_now(CLOCK_MONOTONIC);
             if(!light_only){
                 if(a->tr.armed)transition_start(a);
-                if(!a->tr.active||!transition_frame(a,a->now))shell_wl_render(a);
+                transition=a->tr.active&&transition_frame(a,a->now);
+                if(!transition)shell_wl_render(a);
             }
             gg_light_dirty=false;
-            if(!shell_wl_present(a,light_only)){rc=1;break;}
+            if(!shell_wl_present(a,light_only,transition)){rc=1;break;}
+            if(a->tr.active&&w->submitted!=submitted){
+                a->tr.frames++;
+                a->tr.worst=MAX(a->tr.worst,milliseconds()-before);
+            }
             if(!light_only)accessible_sync(a);
             if(a->tr.active)a->dirty=true;
         }
         if(smoke_frames&&w->callbacks>=smoke_frames)break;
-        int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||recents_animating(a)?16:(a->job.pid||terminal_session_open(a)?40:100);
+        int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||
+            recents_animating(a)||animation_demo_active(a)?16:(a->job.pid||terminal_session_open(a)?40:100);
         if(!shell_wl_wait(timeout)){fprintf(stderr,"mainline-shell: Wayland connection ended: %s\n",strerror(errno));rc=1;break;}
     }
     if(smoke_frames)printf("{\"ok\":%s,\"backend\":\"%s\",\"submitted\":%u,\"frame_callbacks\":%u,\"buffer_releases\":%u,\"buffer_scale\":%d,\"windows\":%d,\"gpu\":%s}\n",

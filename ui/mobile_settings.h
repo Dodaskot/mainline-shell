@@ -23,6 +23,17 @@ static int mobile_settings_header_end(void){
     return MOBILE_HOME_STATUS_HEIGHT+MOBILE_SETTINGS_CAPTION_LP+MOBILE_GRID_GAP_LP;
 }
 
+static bool mobile_settings_leaf_fixed(const App *a){
+    return desktop_mobile_session&&(a->screen==GLASS_SETTINGS||a->screen==ANIMATIONS)&&!a->locked&&!a->qs.visible&&
+        !a->mu.output_sheet&&!a->bt.pairing_kind&&!pip_shown(a)&&!task_shown(a)&&!w7_on()&&
+        desktop_file_output_width>=320&&desktop_file_output_height>=320;
+}
+
+static Rect mobile_settings_leaf_viewport(const App *a){
+    const int pad=MOBILE_PAGE_MARGIN_LP,top=mobile_settings_header_end();
+    return (Rect){pad,top,mobile_home_width()-2*pad,MAX(0,mobile_display_bottom(a)-top-pad)};
+}
+
 static bool mobile_settings_side_keyboard(void){
     return desktop_settings.keyboard&&mobile_home_width()>=MOBILE_SETTINGS_COLUMNS_LP&&
         desktop_file_output_width>desktop_file_output_height;
