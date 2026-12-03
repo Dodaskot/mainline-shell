@@ -9276,3 +9276,6 @@ msgstr "Heruntergeladene Dateien ansehen"
 
 msgid "Browsing data cleared"
 msgstr "Browserdaten gelöscht"
+
+msgid "Hold to save"
+msgstr "Zum Speichern halten"

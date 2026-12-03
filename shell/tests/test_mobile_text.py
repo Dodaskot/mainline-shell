@@ -48,6 +48,13 @@ def run_editor(stage, result, cpu):
         home = Path(env['HOME'])
         fixture = home / 'Notebook.txt'
         fixture.write_text(BASE)
+        folder = home / 'Drafts'
+        folder.mkdir()
+        duplicate = folder / 'Нотатка.txt'
+        visited = home / 'PathCheck'
+        visited.mkdir()
+        marker = visited / 'Opened-from-path.txt'
+        marker.write_text('The path form opened this directory.')
         settings = Path(env['XDG_CONFIG_HOME']) / 'mainline-shell'
         settings.mkdir(mode=0o700)
         (settings / 'settings.json').write_text(json.dumps({'theme': 'daylight', 'effects': 2, 'language': 0}))
@@ -98,7 +105,7 @@ def run_editor(stage, result, cpu):
         def find(label, text):
             return wait_for(lambda: word(label, text), f'{text} in {label}', session)
 
-        def accessible(label, name, optional=False):
+        def accessible(label, name, optional=False, role=None):
             def children(node):
                 node.clear_cache()
                 for index in range(node.get_child_count()):
@@ -106,7 +113,8 @@ def run_editor(stage, result, cpu):
                         yield child
 
             def walk(node):
-                if node.get_name() == name and node.get_state_set().contains(Atspi.StateType.SHOWING):
+                if (node.get_name() == name and (role is None or node.get_role() == role)
+                        and node.get_state_set().contains(Atspi.StateType.SHOWING)):
                     return node
                 for child in children(node):
                     if found := walk(child):
@@ -163,16 +171,59 @@ def run_editor(stage, result, cpu):
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
         click(find('01-home', 'Files'))
-        notebook = find('02-files', 'Notebook.txt')
-        click(notebook)
-        press_control('03-reader', 'Edit text')
-        doc = accessible('04-editor', 'Text')
-        assert Atspi.Text.get_text(doc, 0, -1) == BASE
-        assert doc.get_state_set().contains(Atspi.StateType.MULTI_LINE)
         keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ready'
+
+        def entry_named(label):
+            return accessible(None, label, optional=True, role=Atspi.Role.ENTRY)
+
+        def wait_entry(label):
+            return wait_for(lambda: entry_named(label), f'editable {label}', session)
+
+        def contents(label):
+            entry = entry_named(label)
+            return Atspi.Text.get_text(entry, 0, -1) if entry else None
+
+        def touch_rect(name, label=None, width=None):
+            def ready():
+                target = accessible(None, name, optional=True)
+                if target:
+                    rect = target.get_extents(Atspi.CoordType.WINDOW)
+                    if rect.height == 48 and rect.width >= 48 and (width is None or width(rect.width)):
+                        return rect
+                return None
+            rect = wait_for(ready, f'{name} at 48 lp', session)
+            if label:
+                time.sleep(.34)
+                frame(label)
+            return rect
+
+        accessible(None, 'Folder actions')
+        resize(320, 520)
+        press(38, 4)  # Ctrl+L enters the independent Files path editor
+        entry = wait_entry('Folder path')
+        assert Atspi.EditableText.set_text_contents(entry, '/PathChec')
+        rotate('90')
+        touch_rect('Open folder', '26-edit-path-landscape')
+        assert contents('Folder path') == '/PathChec'
+        press_control(None, 'k')
+        wait_for(lambda: contents('Folder path') == '/PathCheck', 'edited rotated Files path', session)
+        resize(820, 650)
+        touch_rect('Open folder', '26b-edit-path-tablet')
+        assert contents('Folder path') == '/PathCheck'
+        press_control(None, 'Enter')
+        accessible('27-opened-real-path', marker.name)
+        press(38, 4)
+        assert Atspi.EditableText.set_text_contents(wait_entry('Folder path'), '/')
+        press_control(None, 'Open folder')
+        resize(390, 630)
+        press_control('02-files', 'Notebook.txt')
+        press_control('03-reader', 'Edit text')
+        doc = accessible('04-editor', 'Text')
+        assert Atspi.Text.get_text(doc, 0, -1) == BASE
+        assert doc.get_state_set().contains(Atspi.StateType.MULTI_LINE)
         press(33, 4)  # Ctrl+F
         accessible('05-find', 'Find in document')
         for code in (40, 21, 36, 49):  # Єнот using the Ukrainian XKB layout
@@ -228,7 +279,7 @@ def run_editor(stage, result, cpu):
         frame('12-draft')
         assert fixture.read_text() == BASE, 'edit wrote to disk before review'
         press(31, 4)  # Ctrl+S opens the existing review
-        press_control('13-write-review', 'Hold 1 second to confirm', 2.16)
+        press_control('13-write-review', 'Hold to save', 2.16)
         wait_for(lambda: fixture.read_text() == REPLACEMENT, 'real SHA-checked file write', session)
         frame('14-saved')
         press_control('15-new-draft', 'Edit text')
@@ -244,8 +295,79 @@ def run_editor(stage, result, cpu):
         press_control(None, 'Hold 1 second to discard', 1.18)
         accessible('17-after-discard', 'Folder actions')
         assert fixture.read_text() == REPLACEMENT
+        press_control('18-open-original', 'Notebook.txt')
+        press_control(None, 'Edit text')
+        press(30)  # make a second draft before testing conflict rules
+        draft = 'a' + REPLACEMENT
+        wait_for(lambda: document_equals(draft), 'draft to save as', session)
+        fixture.write_text('Changed by another process')
+        press(31, 4)  # Ctrl+S must keep the original version guard
+        press_control('19-stale-write-review', 'Hold to save', 2.16)
+        error = accessible('20-stale-original', 'Not completed')
+        assert 'FILE_CHANGED' in error.get_description()
+        assert fixture.read_text() == 'Changed by another process'
+        press_control(None, 'Keep editing')
+        wait_for(lambda: document_equals(draft), 'draft retained after stale rejection', session)
+
+        resize(320, 520)
+        touch_rect('Save as')
+        press_control(None, 'Save as')
+        entry = wait_entry('NEW PATH')
+        assert Atspi.Text.get_text(entry, 0, -1) == '/Notebook.txt'
+        long_target = '/' + '/'.join(['long-directory-component'] * 12) + '/review.txt'
+        assert Atspi.EditableText.set_text_contents(entry, long_target)
+        rotate('90')
+        touch_rect('Review')
+        press_control(None, 'Review')
+        touch_rect('Next', '20b-paginated-target-review')
+        hold = accessible(None, 'Hold to save')
+        assert not hold.get_state_set().contains(Atspi.StateType.ENABLED), 'review must show every target page'
+        press_control(None, 'Next')
+        wait_for(lambda: (control := accessible(None, 'Previous', optional=True))
+                 and control.get_state_set().contains(Atspi.StateType.ENABLED), 'review advanced to a later page', session)
+        press_control(None, 'Cancel')
+        wait_for(lambda: contents('NEW PATH') == long_target, 'paginated target retained after cancel', session)
+        rotate('0')
+        entry = wait_entry('NEW PATH')
+        original_path = '/Drafts/Нотатка.tx'
+        assert Atspi.EditableText.set_text_contents(entry, original_path)
+        touch_rect('Review', '21-save-as-portrait')
+        rotate('90')
+        touch_rect('Review', '22-save-as-landscape')
+        assert contents('NEW PATH') == original_path
+        assert Atspi.Text.get_caret_offset(wait_entry('NEW PATH')) == len(original_path)
+        press_control(None, 't')
+        full = '/Drafts/' + duplicate.name
+        wait_for(lambda: contents('NEW PATH') == full, 'inline keyboard completed the rotated path', session)
+        rotate('270')
+        touch_rect('Review', '23-save-as-rotated')
+        assert contents('NEW PATH') == full
+        press_control(None, 'Review')
+        touch_rect('Hold to save', '24-save-as-review')
+        assert not duplicate.exists()
+        press_control(None, 'Hold to save', .14)
+        assert not duplicate.exists(), 'brief tap must not write the copy'
+        press_control(None, 'Cancel')
+        wait_for(lambda: contents('NEW PATH') == full, 'exact reviewed path after cancel', session)
+        press_control(None, 'Review')
+        press_control(None, 'Hold to save', 2.16)
+        wait_for(lambda: duplicate.exists() and duplicate.read_text() == draft, 'created independent UTF-8 copy', session)
+        assert fixture.read_text() == 'Changed by another process'
+
+        press_control(None, 'Edit text')
+        press_control(None, 'Save as')
+        entry = wait_entry('NEW PATH')
+        assert Atspi.Text.get_text(entry, 0, -1) == full
+        press_control(None, 'Review')
+        press_control(None, 'Hold to save', 2.16)
+        error = accessible('25-copy-collision', 'Not completed')
+        assert 'IO_ERROR' in error.get_description() and 'File exists' in error.get_description()
+        assert duplicate.read_text() == draft and fixture.read_text() == 'Changed by another process'
+        press_control(None, 'Keep editing')
+        wait_for(lambda: document_equals(draft), 'editor still open after copy collision', session)
         print(json.dumps({'file': fixture.name, 'original_bytes': len(BASE.encode()), 'saved_bytes': len(REPLACEMENT.encode()),
-                          'rotations': ['90', '270', '0'], 'clipboard_match': MATCH, 'discard_checked': True, 'cpu_requested': cpu}, indent=2))
+                          'rotations': ['90', '270', '0'], 'clipboard_match': MATCH, 'discard_checked': True, 'create_only': True, 'stale_write_rejected': True,
+                          'rotated_path_edit': True, 'paginated_review': True, 'cpu_requested': cpu}, indent=2))
 
 
 def main():

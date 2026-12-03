@@ -799,6 +799,15 @@ static Rect mobile_system_viewport(const App *a);
 static void render_mobile_system(App *a);
 static bool mobile_text_fixed(const App *a);
 static bool mobile_text_input(const App *a);
+static bool mobile_text_dialog_fixed(const App *a);
+static bool mobile_text_dialog_input(const App *a);
+static int mobile_text_dialog_status_height(const App *a);
+static void mobile_text_dialog_open(int kind);
+static unsigned int mobile_text_review_pages(const App *a);
+static void mobile_text_prompt_caret_at(App *a);
+static void render_mobile_text_prompt(App *a);
+static void render_mobile_text_review(App *a);
+static void render_mobile_text_write_error(App *a);
 static Rect mobile_text_box(const App *a);
 static void mobile_text_range(const App *a,size_t *start,size_t *end);
 static bool mobile_text_delete_selection(App *a);
@@ -5371,6 +5380,9 @@ static const char*storage_result_title(const char*code){
 }
 static bool usb_session_open(const App*a);
 static void render_result(App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_text_dialog_fixed(a)){render_mobile_text_write_error(a);return;}
+#endif
     /* In tiles (2026-11-11): what happened beside its sign, then the message, its first paragraph
        apart from the details that follow it. The text is translated whole before it is split. */
     const char*storage_state=a->successful?NULL:storage_result_title(a->status);
@@ -7299,6 +7311,7 @@ static void render_theme_name_prompt(App*a){
 }
 static void render_file_prompt(App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_text_dialog_input(a)){render_mobile_text_prompt(a);return;}
     if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
     if(desktop_mode&&(a->fs_prompt_kind==D_FILE_PATH||a->fs_prompt_kind==J_FS_MKDIR)){
         desktop_file_path_prompt(a);return;
@@ -7401,6 +7414,7 @@ static unsigned int confirmation_pages(const FileRequest*q){
 static unsigned file_review_pages(const App *a){
 #ifdef MAINLINE_SHELL
     if(desktop_file_rename_review(a))return desktop_file_review_pages(&a->fs_pending);
+    if(a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a))return mobile_text_review_pages(a);
 #endif
     return confirmation_pages(&a->fs_pending);
 }
@@ -7418,6 +7432,7 @@ static bool backup_password_sent(const App*a){return a->backup_password[0]&&a->b
 static void render_file_confirmation(App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
+    if(mobile_text_dialog_fixed(a)){render_mobile_text_review(a);return;}
 #endif
     FileRequest*q=&a->fs_pending;if(q->kind==J_FS_FORMAT&&!strcmp(q->volume,"userdata")){render_android_format_confirmation(a);return;}heading(a,q->save_as?"Save as":files_operation_title(q->kind),"Review the exact target before continuing.",true);
     rounded(a,(Rect){28,240,664,420},24,PANEL);text(a,52,264,0,ORANGE,"VOLUME");raw_text(true);wrapped(a,52,306,606,1,TEXT,q->volume,2);raw_text(false);
@@ -7663,6 +7678,7 @@ static bool files_open_viewer(App*a,int index){
 static int status_touch_height(const App *a){
 #ifdef MAINLINE_SHELL
     if(mobile_browser_reflow(a))return mobile_browser_status_height(a);
+    if(mobile_text_dialog_fixed(a))return mobile_text_dialog_status_height(a);
 #else
     (void)a;
 #endif
@@ -7774,7 +7790,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
+        if(!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);
@@ -7892,6 +7908,8 @@ static void screen(App*a,enum Screen s){
     if(a->nav_hold){a->dirty=true;return;}
     if(a->locked&&s!=LOCKSCREEN&&s!=ACCESS_REQUEST&&s!=POWER_MENU&&!(s==FILE_PROMPT&&lock_kind(a->fs_prompt_kind))){if(s!=FILE_PROMPT)a->lock_return=s;a->dirty=true;return;}
 #ifdef MAINLINE_SHELL
+    if(desktop_mobile_session&&s==FILE_PROMPT&&a->screen!=FILE_CONFIRM&&a->screen!=RESULT)
+        mobile_text_dialog_open(a->fs_prompt_kind);
     if(desktop_mode&&a->screen==FILE_PROMPT&&s!=FILE_PROMPT&&
        (a->fs_prompt_kind==J_WIFI_SSID||a->fs_prompt_kind==J_WIFI_PASS))wifi_forget_edit(a);
 #endif
@@ -10343,6 +10361,7 @@ static bool files_action(App*a,int id){
     case A_FS_DISCARD:a->fs_dirty=false;a->fs_new_file=false;a->fs_text[0]=0;a->fs_length=0;screen(a,FILE_BROWSER);start_files_job(a,J_FS_LIST);return true;
     case A_FS_CARET:
 #ifdef MAINLINE_SHELL
+        if(mobile_text_dialog_input(a)){mobile_text_prompt_caret_at(a);return true;}
         if(desktop_file_fixed_dialog(a)){desktop_file_dialog_caret_at(a);return true;}
 #endif
         tap_text_cursor(a);return true;
@@ -12688,7 +12707,7 @@ static bool hw_key(App*a,unsigned code,int value){
     }
     if(!a->kb_drawn&&!(a->screen==WEB_BROWSER&&a->web_mode)
 #ifdef MAINLINE_SHELL
-       &&!desktop_file_prompt_window(a)&&!mobile_text_input(a)
+       &&!desktop_file_prompt_window(a)&&!mobile_text_input(a)&&!mobile_text_dialog_input(a)
 #endif
     )return false;
     if(code==KEY_ENTER){action(a,A_KB_ENTER);a->dirty=true;return true;}

@@ -470,7 +470,8 @@ static App *entry_document(AtkText *object)
 static gint entry_get_caret(AtkText *object)
 {
     MainlineAccessible *node=(MainlineAccessible *)object;
-    if(node->action==A_FS_CARET&&accessible_current(node)&&desktop_file_fixed_dialog(accessible_app)){
+    if(node->action==A_FS_CARET&&accessible_current(node)&&
+       (desktop_file_fixed_dialog(accessible_app)||mobile_text_dialog_input(accessible_app))){
         const char *value=entry_contents(object);
         size_t cursor=MIN(strlen(value),accessible_app->prompt_cursor);
         return (gint)g_utf8_pointer_to_offset(value,value+cursor);
@@ -481,6 +482,14 @@ static gint entry_get_caret(AtkText *object)
 
 static gboolean entry_set_caret(AtkText *object,gint offset)
 {
+    MainlineAccessible *node=(MainlineAccessible *)object;
+    if(node->action==A_FS_CARET&&accessible_current(node)&&mobile_text_dialog_input(accessible_app)){
+        if(offset<0||offset>entry_length(object))return FALSE;
+        const char *path=accessible_app->fs_prompt;
+        accessible_app->prompt_cursor=(size_t)(g_utf8_offset_to_pointer(path,offset)-path);
+        accessible_app->dirty=true;
+        return TRUE;
+    }
     App *a=entry_document(object);
     if(!a||offset<0||offset>entry_length(object))return FALSE;
     const char *position=g_utf8_offset_to_pointer(a->fs_text,offset);
@@ -644,6 +653,8 @@ static void accessible_sync(App *a)
         a->screen == GLASS_SETTINGS ? "Glass" : a->screen == THEME ? "Theme" : a->screen == ANIMATIONS ? "Animations" :
         a->screen == THEME_EDITOR ? te_label("Theme editor","Редактор теми","Themeneditor") :
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
+        a->screen==RESULT&&mobile_text_dialog_fixed(a) ? "Not completed" :
+        a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a) ? (a->fs_pending.save_as ? "Save as" : "Write text") :
         mobile_text_fixed(a) ? (a->screen==FILE_EDIT ? "Edit text" : a->screen==FILE_DISCARD ? "Discard edits?" : "Text file") :
         a->screen == FILE_VOLUMES ? "Storage volumes" : a->screen == FILE_BROWSER ? "Files" : a->screen == TERMINAL ? "Terminal" :
         a->screen == PLAYER ? "Media player" : a->screen == WEB_BROWSER ? (a->web_page == 1 ? "Downloads" :
@@ -659,6 +670,14 @@ static void accessible_sync(App *a)
                  tr(desktop_power_warning));
         if (g_strcmp0(atk_object_get_description(accessible_page), details))
             atk_object_set_description(accessible_page, details);
+    } else if (!protected && a->screen==RESULT&&mobile_text_dialog_fixed(a)) {
+        char details[sizeof(a->message)+sizeof(a->status)+8];
+        snprintf(details,sizeof(details),"%s · %s",a->status,a->message);
+        if(g_strcmp0(atk_object_get_description(accessible_page),details))atk_object_set_description(accessible_page,details);
+    } else if (!protected && a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a)) {
+        char details[PATH_LEN+136];
+        snprintf(details,sizeof(details),"%s · %s",a->fs_pending.volume,a->fs_pending.path);
+        if(g_strcmp0(atk_object_get_description(accessible_page),details))atk_object_set_description(accessible_page,details);
     } else if (!protected && !a->qs.visible && a->screen == SYSTEM) {
         char details[2048] = "";
         for (unsigned n = 0; n < a->sys_row_count; n++) {

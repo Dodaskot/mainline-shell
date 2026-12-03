@@ -291,7 +291,12 @@ static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
             utf8_encode(cp,label);
             int id=A_KB_KEY+a->keyboard_count;
             a->keyboard_keys[a->keyboard_count++]=cp;
-            mobile_home_button(a,(Rect){left+1,row_y,right-left-2,row_height},id,0,label,true);
+            Rect key={left+1,row_y,right-left-2,row_height};
+            if(mobile_text_dialog_input(a)&&key.w<30){
+                desktop_settings_tile(a,key,id,14,-1);
+                mobile_home_label(a,(Rect){key.x+1,key.y,key.w-2,key.h},MOBILE_FONT_BODY,1,TEXT,label,true);
+                register_labeled_button(a,key,id,true,0,label);
+            }else mobile_home_button(a,key,id,0,label,true);
         }
     }
     int y=panel.y+4+4*step,inner=panel.w-8;
@@ -302,7 +307,14 @@ static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
     for(unsigned n=0;n<G_N_ELEMENTS(actions);n++){
         int left=panel.x+4+(int)n*inner/(int)G_N_ELEMENTS(actions);
         int right=panel.x+4+((int)n+1)*inner/(int)G_N_ELEMENTS(actions);
-        mobile_home_button(a,(Rect){left,y,right-left,MOBILE_CONTROL_LP},actions[n],glyphs[n],labels[n],true);
+        Rect key={left,y,right-left,MOBILE_CONTROL_LP};
+        if(mobile_text_dialog_input(a)&&key.w<48&&n>=1&&n<=3){
+            static const char *const compact[]={"#+=","⇧","␣"};
+            desktop_settings_tile(a,key,actions[n],14,-1);
+            mobile_home_label(a,(Rect){left+2,y,key.w-4,key.h},MOBILE_FONT_BODY,1,TEXT,
+                              n==1&&a->kb_symbols?"abc":compact[n-1],true);
+            register_labeled_button(a,key,actions[n],true,0,labels[n]);
+        }else mobile_home_button(a,key,actions[n],glyphs[n],labels[n],true);
     }
 }
 

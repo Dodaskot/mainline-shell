@@ -3124,3 +3124,4 @@ No downloads yet
 Cookies and other site data
 View downloaded files
 Browsing data cleared
+Hold to save

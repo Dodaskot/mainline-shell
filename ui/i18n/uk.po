@@ -9366,3 +9366,6 @@ msgstr "Переглянути завантажені файли"
 
 msgid "Browsing data cleared"
 msgstr "Дані перегляду очищено"
+
+msgid "Hold to save"
+msgstr "Утримуйте, щоб зберегти"
