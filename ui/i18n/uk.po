@@ -9252,3 +9252,9 @@ msgstr "Імпортувати тему"
 
 msgid "Remove theme"
 msgstr "Видалити тему"
+
+msgid "Keep this display change?"
+msgstr "Зберегти цю зміну дисплея?"
+
+msgid "Shell exited (%d)."
+msgstr "Оболонка завершилася (%d)."

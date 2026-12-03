@@ -163,8 +163,8 @@ static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_b
     if (window->restore_pending) {
         int x, y;
         wlr_scene_node_coords(&window->scene_tree->node.parent->node, &x, &y);
-        target.x = x + window->restored.x;
-        target.y = y + window->restored.y;
+        target.x = x + window->pending_geometry.x;
+        target.y = y + window->pending_geometry.y;
     } else {
         wlr_scene_node_coords(&window->scene_tree->node, &target.x, &target.y);
     }

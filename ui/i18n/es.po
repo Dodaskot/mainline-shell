@@ -9141,3 +9141,9 @@ msgstr "Importar tema"
 
 msgid "Remove theme"
 msgstr "Eliminar tema"
+
+msgid "Keep this display change?"
+msgstr "¿Conservar este cambio de pantalla?"
+
+msgid "Shell exited (%d)."
+msgstr "El intérprete terminó (%d)."

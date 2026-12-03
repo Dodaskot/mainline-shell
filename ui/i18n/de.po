@@ -9162,3 +9162,9 @@ msgstr "Größe wiederherstellen"
 
 msgid "Close window"
 msgstr "Fenster schließen"
+
+msgid "Keep this display change?"
+msgstr "Diese Anzeigeänderung beibehalten?"
+
+msgid "Shell exited (%d)."
+msgstr "Shell beendet (%d)."

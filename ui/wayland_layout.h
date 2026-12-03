@@ -230,14 +230,43 @@ static ShellLayout layout_mobile_panel(const App *a,int width,int height){
     return layout;
 }
 
+static ShellLayout layout_mobile_display(const App *a,int width,int height){
+    ShellLayout layout={0};
+    int content=mobile_display_width();
+    layout_box(&layout,(Rect){0,0,content,mobile_display_bottom(a)},(width-content)/2,0,1.0,0,0);
+    if(a->nav_mode==NAV_GESTURES){
+        /* The existing gesture code still owns the bottom edge sequence. */
+        const double scale=.6;
+        int span=MIN(CW,(int)floor(width/scale));
+        layout_box(&layout,(Rect){(CW-span)/2,1554,span,46},0,0,scale,
+                   (width-(int)lround(span*scale))/2,height-28);
+    }else if(a->nav_mode==NAV_BUTTONS){
+        const double scale=.64;
+        int span=MIN(180,(int)floor(width/(3*scale)));
+        int draw=(int)lround(span*scale);
+        for(int n=0;n<3;n++){
+            int center=150+210*n;
+            layout_box(&layout,(Rect){center-span/2,1512,span,88},0,0,scale,
+                       width*(2*n+1)/6-draw/2,height-58);
+        }
+    }
+    return layout;
+}
+
 static ShellLayout layout_home(const App *a,int width,int height,bool home_gutter){
     ShellLayout layout={0};
+    if(mobile_home_fixed(a)){
+        int canvas=mobile_home_width(),content_height=mobile_home_height();
+        layout_box(&layout,(Rect){0,0,canvas,content_height},(width-canvas)/2,0,1.0,0,0);
+        return layout;
+    }
     if(desktop_media_fixed(a))return layout_media_window(a,width,height);
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a))
         return layout_settings_window(a,width,height);
     if(desktop_home_fixed(a))return layout_home_window(width,height);
     if(desktop_browser_fixed(a))return layout_browser_window(a,width,height);
+    if(mobile_display_fixed(a))return layout_mobile_display(a,width,height);
     if(desktop_panel_landscape(a,width,height))
         return layout_mobile_panel(a,width,height);
     /* A Files toast must not move folder rows under an in-flight tap. */

@@ -89,6 +89,7 @@ static bool desktop_display_action(App *a,int id){
         if(a->screen!=DISPLAY_SETTINGS){
             desktop_display.count=desktop_display.seconds=0;
             desktop_display.notice[0]=desktop_display.description[0]=0;
+            a->page_scroll=0;
             desktop_display.start=true;screen(a,DISPLAY_SETTINGS);
         }
         return true;
@@ -104,7 +105,9 @@ static bool desktop_display_action(App *a,int id){
     if(send(desktop_display.fd,request,n,MSG_NOSIGNAL|MSG_DONTWAIT)==n)desktop_display.busy=true;
     a->dirty=true;return true;
 }
+#include "mobile_display.h"
 static void desktop_display_render(App *a){
+    if(mobile_display_fixed(a)){render_mobile_display(a);return;}
     heading(a,"Display settings",NULL,true);
     if(!desktop_display.count){
         text(a,36,314,1,TEXT,desktop_display.notice[0]?"Display unavailable":"Reading active displays…");

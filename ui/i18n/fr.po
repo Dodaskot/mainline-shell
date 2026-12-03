@@ -9141,3 +9141,9 @@ msgstr "Importer un thème"
 
 msgid "Remove theme"
 msgstr "Retirer le thème"
+
+msgid "Keep this display change?"
+msgstr "Conserver cette modification de l’écran ?"
+
+msgid "Shell exited (%d)."
+msgstr "Le shell s’est arrêté (%d)."

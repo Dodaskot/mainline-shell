@@ -286,7 +286,7 @@ struct mainline_toplevel {
 	struct mainline_output *output;
 	uint32_t workspace;
 	uint32_t id;
-	struct wlr_box restored;
+	struct wlr_box restored, pending_geometry;
 	uint32_t restore_serial;
 	bool restore_pending;
 	struct parked_window *parked;
@@ -1089,6 +1089,10 @@ static void touch_frame(struct wl_listener *listener, void *data) {
 
 static void reset_cursor_mode(struct mainline_server *server) {
 
+	if (server->cursor_mode == MAINLINE_CURSOR_RESIZE && server->grabbed_toplevel &&
+			server->grabbed_toplevel->xdg_toplevel) {
+		wlr_xdg_toplevel_set_resizing(server->grabbed_toplevel->xdg_toplevel, false);
+	}
 	if (server->caption_press) {
 		window_decoration_cancel(server->caption_press);
 	}
@@ -1118,6 +1122,12 @@ static void process_cursor_move(struct mainline_server *server) {
 		server->cursor->y - server->grab_y);
 }
 
+static int resize_dimension(int requested, int minimum, int maximum) {
+	int lower = minimum > 0 ? minimum : 1;
+	int upper = maximum >= lower ? maximum : INT_MAX;
+	return requested < lower ? lower : requested > upper ? upper : requested;
+}
+
 static void process_cursor_resize(struct mainline_server *server) {
 
 	struct mainline_toplevel *toplevel = server->grabbed_toplevel;
@@ -1131,33 +1141,35 @@ static void process_cursor_resize(struct mainline_server *server) {
 
 	if (server->resize_edges & WLR_EDGE_TOP) {
 		new_top = border_y;
-		if (new_top >= new_bottom) {
-			new_top = new_bottom - 1;
-		}
 	} else if (server->resize_edges & WLR_EDGE_BOTTOM) {
 		new_bottom = border_y;
-		if (new_bottom <= new_top) {
-			new_bottom = new_top + 1;
-		}
 	}
 	if (server->resize_edges & WLR_EDGE_LEFT) {
 		new_left = border_x;
-		if (new_left >= new_right) {
-			new_left = new_right - 1;
-		}
 	} else if (server->resize_edges & WLR_EDGE_RIGHT) {
 		new_right = border_x;
-		if (new_right <= new_left) {
-			new_right = new_left + 1;
-		}
 	}
 
+	struct wlr_box minimum = window_size_limits(toplevel, false);
+	struct wlr_box maximum = window_size_limits(toplevel, true);
+	int new_width = new_right - new_left;
+	int new_height = new_bottom - new_top;
+	if (server->resize_edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) {
+		new_width = resize_dimension(new_width, minimum.width, maximum.width);
+	}
+	if (server->resize_edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) {
+		new_height = resize_dimension(new_height, minimum.height, maximum.height);
+	}
+	if (server->resize_edges & WLR_EDGE_LEFT) {
+		new_left = new_right - new_width;
+	}
+	if (server->resize_edges & WLR_EDGE_TOP) {
+		new_top = new_bottom - new_height;
+	}
 	struct wlr_box geometry = window_geometry(toplevel);
 	window_set_position(toplevel,
 		new_left - geometry.x, new_top - geometry.y);
 
-	int new_width = new_right - new_left;
-	int new_height = new_bottom - new_top;
 	window_set_size(toplevel, new_width, new_height);
 }
 
@@ -1597,10 +1609,28 @@ static void update_window_layout(struct mainline_toplevel *toplevel) {
 	if (configure_frame >= area.height) {
 		configure_frame = 0;
 	}
-	window_set_position(toplevel, area.x, area.y + frame);
+	area.y += frame;
 	area.height -= configure_frame;
 	struct wlr_box next = window_requested_geometry(toplevel);
-	if (next.width != area.width || next.height != area.height) {
+	bool size_changed = next.width != area.width || next.height != area.height;
+	struct wlr_scene_node *node = &toplevel->scene_tree->node;
+	struct wlr_box current = window_geometry(toplevel);
+	if (toplevel->xdg_toplevel && toplevel->surface->mapped &&
+			(node->x != area.x || node->y != area.y) &&
+			(current.width > area.width || current.height > area.height)) {
+		/* Keep the old buffer at its original position while shrinking it
+		 * into a smaller placed area, for example when leaving fullscreen
+		 * for a right snap beside a differently scaled display. */
+		if (!toplevel->restore_pending || size_changed) {
+			toplevel->restore_serial = window_set_size(toplevel, area.width, area.height);
+		}
+		toplevel->pending_geometry = area;
+		toplevel->restore_pending = true;
+		return;
+	}
+	toplevel->restore_pending = false;
+	window_set_position(toplevel, area.x, area.y);
+	if (size_changed) {
 		window_set_size(toplevel, area.width, area.height);
 	}
 }
@@ -1667,6 +1697,10 @@ static bool arrange_layers(struct mainline_output *output) {
 				window_geometry_stop(window);
 				if (window_is_placed(window) || window->restore_pending) {
 					relocate_window_box(window, &window->restored, &previous, &usable);
+					if (window->restore_pending && !window_is_placed(window)) {
+						window->pending_geometry.x = window->restored.x;
+						window->pending_geometry.y = window->restored.y;
+					}
 				} else {
 					struct wlr_scene_node *node = &window->scene_tree->node;
 					struct wlr_box box = window_geometry(window);
@@ -2306,10 +2340,11 @@ static bool apply_window_state(struct mainline_toplevel *toplevel, bool maximize
 			relocate_window_box(toplevel, &restore, area, area);
 		}
 		uint32_t serial = window_set_size(toplevel, restore.width, restore.height);
-		if (toplevel->xdg_toplevel && toplevel->server_decoration) {
+		if (toplevel->xdg_toplevel) {
 			/* Keep the expanded buffer on its output until the floating
 			 * configure commits. Moving it sooner can enter a differently scaled output. */
 			toplevel->restored = restore;
+			toplevel->pending_geometry = restore;
 			toplevel->restore_serial = serial;
 			toplevel->restore_pending = true;
 		} else {
@@ -2511,7 +2546,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	uint32_t serial = toplevel->xdg_toplevel->base->current.configure_serial;
 	if (toplevel->restore_pending && (uint32_t)(serial - toplevel->restore_serial) <= INT32_MAX) {
 		toplevel->restore_pending = false;
-		window_set_position(toplevel, toplevel->restored.x, toplevel->restored.y);
+		window_set_position(toplevel, toplevel->pending_geometry.x, toplevel->pending_geometry.y);
 		desktop_changed(toplevel->server);
 	}
 	bool decoration_changed = window_decoration_sync_mode(toplevel);
@@ -2629,6 +2664,9 @@ static void begin_interactive(struct mainline_toplevel *toplevel,
 		server->grab_geobox.y += toplevel->scene_tree->node.y;
 
 		server->resize_edges = edges;
+		if (toplevel->xdg_toplevel) {
+			wlr_xdg_toplevel_set_resizing(toplevel->xdg_toplevel, true);
+		}
 	}
 }
 
@@ -2648,7 +2686,8 @@ static void xdg_toplevel_request_resize(
 
 	struct wlr_xdg_toplevel_resize_event *event = data;
 	struct mainline_toplevel *toplevel = wl_container_of(listener, toplevel, request_resize);
-	if (!toplevel->fullscreen && !toplevel->maximized && !toplevel->snap && wlr_seat_validate_pointer_grab_serial(
+	if (event->edges && event->seat && event->seat->seat == toplevel->server->seat &&
+			!window_is_placed(toplevel) && wlr_seat_validate_pointer_grab_serial(
 			toplevel->server->seat, toplevel->xdg_toplevel->base->surface, event->serial)) {
 		begin_interactive(toplevel, MAINLINE_CURSOR_RESIZE, event->edges);
 	}

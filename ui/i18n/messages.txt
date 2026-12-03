@@ -1180,6 +1180,7 @@ Keep the cable connected to flash from the computer.
 Keep the phone powered and storage connected.
 Keep the previous system available for rollback.
 Keep the verified Linux backup on the microSD card: Restore brings Linux back.
+Keep this display change?
 KEnter
 KEPT
 Kept as it is
@@ -3030,6 +3031,7 @@ Zoom with blur
 Shell home tab
 Shell windows tab
 Shell panel tab
+Shell exited (%d).
 Favorites
 Edit favorites
 Controls

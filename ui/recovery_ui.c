@@ -187,7 +187,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     /* Explorer's drives (Windows 7's look, 2026-11-29): a disk, the system's, a memory card, a removable one, a locked one,
        one that cannot be read */
     ICON_DRIVE,ICON_DRIVE_SYSTEM,ICON_DRIVE_SD,ICON_DRIVE_USB,ICON_DRIVE_LOCKED,ICON_DRIVE_ERROR,
-    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,
+    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,ICON_MONITOR,
     A_WIFI=5700,A_WIFI_SCAN,A_WIFI_DISCONNECT,A_WIFI_HIDDEN,A_WIFI_FIELD_SSID,A_WIFI_FIELD_PASS,A_WIFI_PAGE_PREV,A_WIFI_PAGE_NEXT,A_WIFI_FORGET,A_WIFI_NET=5720,
     A_WEB_CATALOG=8400,A_WEB_ADDRESS,A_WEB_TYPE,A_WEB_HISTORY,A_WEB_RELOAD,A_WEB_CLEAR,A_WEB_FORWARD,
     A_HOME_THEME=5760,A_BROWSER,
@@ -724,6 +724,8 @@ static void desktop_suspend(App*a);
 static void desktop_power_render(App *a);
 static bool desktop_power_action(App *a,int id);
 static void desktop_display_render(App *a);
+static bool mobile_display_fixed(const App *a);
+static Rect mobile_display_viewport(const App *a);
 static void desktop_system_render(App *a);
 static bool desktop_system_action(App *a,int id);
 static void clipboard_start(App *a,bool paste);
@@ -756,6 +758,8 @@ static void render_desktop_glass_settings(App *a);
 static Rect desktop_theme_viewport(const App *a);
 static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
+static bool mobile_home_fixed(const App *a);
+static Rect mobile_home_viewport(const App *a);
 static bool desktop_media_fixed(const App *a);
 static Rect desktop_player_queue_view(const App *a);
 static void desktop_fixed_caption(App *,const char *,int,int,bool);
@@ -935,6 +939,7 @@ static Rect desktop_windows_viewport(const App *a);
 #endif
 static Rect home_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_home_fixed(a))return mobile_home_viewport(a);
     if(desktop_home_fixed(a))return desktop_home_viewport(a);
     if(desktop_mode&&desktop_apps_visible(a))return desktop_apps_viewport(a);
     if(desktop_windows_visible(a))return desktop_windows_viewport(a);
@@ -971,6 +976,7 @@ static int page_height_base(const App*a){
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
@@ -979,6 +985,7 @@ static int page_height(const App*a){
 }
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_display_fixed(a))return mobile_display_viewport(a);
     if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
     if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
     if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
@@ -988,7 +995,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
-    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a))return true;
+    if(desktop_browser_start_scrolls(a)||desktop_glass_fixed(a)||mobile_display_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
@@ -4256,6 +4263,7 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case A_FILES:ICON_PATH(6,38,6,11,19,11,24,17,42,17,42,38,6,38);break;
     case ICON_DOWNLOAD:ICON_PATH(24,7,24,33);ICON_PATH(15,24,24,33,33,24);ICON_PATH(8,41,40,41);break;
     case ICON_LAYERS:ICON_PATH(5,15,24,5,43,15,24,25,5,15);ICON_PATH(5,24,24,34,43,24);ICON_PATH(5,33,24,43,43,33);break;
+    case ICON_MONITOR:ICON_PATH(5,7,43,7,43,34,5,34,5,7);ICON_PATH(24,34,24,42);ICON_PATH(15,42,33,42);break;
     case ICON_DOCUMENT:ICON_PATH(10,6,29,6,39,16,39,42,10,42,10,6);ICON_PATH(29,6,29,16,39,16);
         ICON_PATH(17,24,32,24);ICON_PATH(17,32,32,32);break;
     case A_STORAGE:ICON_PATH(12,6,31,6,40,15,40,42,12,42,12,6);ICON_PATH(20,14,20,20);ICON_PATH(27,14,27,20);break;
@@ -4609,7 +4617,14 @@ static void heading(App*a,const char*title,const char*subtitle,bool back){
     if(subtitle)wrapped(a,back?104:34,164+heading_sub_dy,CW-(back?134:66),0,MUTED,subtitle,2);
 }
 static void footer(App*a){
-    if(terminal_screen(a)&&terminal_session_open(a))text(a,32,1492,0,MUTED,a->terminal_busy?"Command running / it continues after you exit":"Local terminal / storage lease held");
+    if(terminal_screen(a)&&terminal_session_open(a)){
+        if(a->terminal_busy)text(a,32,1492,0,MUTED,"Command running / it continues after you exit");
+#ifdef MAINLINE_SHELL
+        else if(!desktop_mode)text(a,32,1492,0,MUTED,"Local terminal / storage lease held");
+#else
+        else text(a,32,1492,0,MUTED,"Local terminal / storage lease held");
+#endif
+    }
 }
 static void destination(App*a,int y){
     rounded(a,(Rect){28,y,664,154},24,PANEL);
@@ -7587,7 +7602,14 @@ static void render(App*a){
     fx_flush(a);  /* the page's last glass */
     w7_compose(a);  /* Windows 7's window lifted where a finger moved it, opening, closing */
     /* Locked pages show the time and the password, not what the phone is doing. */
-    if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);w7_start_menu(a);fx_flush(a);}
+    if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
+        footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
+#ifdef MAINLINE_SHELL
+        if(!mobile_home_fixed(a))
+#endif
+        {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
+        w7_start_menu(a);fx_flush(a);
+    }
     fx_flush(a);
     key_bubble(a);
     if(!a->recents_capturing){render_web_float(a);fx_flush(a);render_pip(a);fx_flush(a);

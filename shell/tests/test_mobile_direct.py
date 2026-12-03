@@ -93,7 +93,119 @@ def initial_mobile_output(compositor, control, env, result):
         return head
 
 
-def exercise(stage, control, result):
+def exercise_home_apps(session, click, screenshot, rotate, resize=None):
+    from gi.repository import Atspi, GLib
+
+    def named(parent, name, role=None):
+        try:
+            parent.clear_cache()
+            return next((child for index in range(parent.get_child_count())
+                         if (child := parent.get_child_at_index(index)) and child.get_name() == name
+                         and (role is None or child.get_role() == role)), None)
+        except GLib.Error:
+            return None
+
+    registry = Atspi.get_desktop(0)
+    app = wait_for(lambda: named(registry, "Mainline Shell", Atspi.Role.APPLICATION),
+                   "Home and Apps accessibility tree", session)
+
+    def frame(name):
+        return wait_for(lambda: named(app, name, Atspi.Role.FRAME), name, session)
+
+    def box(node):
+        rect = node.get_extents(Atspi.CoordType.WINDOW)
+        return rect.x, rect.y, rect.width, rect.height
+
+    def element(parent, name, role=None):
+        return wait_for(lambda: named(parent, name, role), name, session)
+
+    def tap(parent, name, role=None):
+        x, y, width, height = box(element(parent, name, role))
+        click(x + width // 2, y + height // 2)
+
+    home = frame("Home")
+    favorites = {name: box(element(home, name)) for name in ("Files", "Browser", "Terminal", "Player")}
+    assert {extent[2:] for extent in favorites.values()} == {(158, 105)}, favorites
+    settings = box(element(home, "Settings"))
+    assert settings[2:] == (48, 48), settings
+    screenshot("home-logical-portrait")
+    tap(home, "Edit favorites")
+    element(home, "Done")
+    screenshot("home-edit-favorites")
+    tap(home, "Done")
+
+    tap(home, "Apps")
+    apps = frame("Applications")
+    search = element(apps, "Search applications", Atspi.Role.ENTRY)
+    portrait_search = box(search)
+    assert portrait_search[3] == 48, portrait_search
+    apps_before = {name: box(element(apps, name, Atspi.Role.PUSH_BUTTON))
+                   for name in ("Files", "Browser", "Terminal", "Player")}
+    assert {extent[2:] for extent in apps_before.values()} == {(158, 105)}, apps_before
+    screenshot("apps-logical-portrait")
+
+    tap(apps, "Search applications", Atspi.Role.ENTRY)
+    keyboard = element(apps, "Enter")
+    assert box(keyboard)[3] == 48, box(keyboard)
+    tap(apps, "q")
+    wait_for(lambda: Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1) == "q",
+             "typed launcher query", session)
+    screenshot("apps-ime-portrait")
+
+    rotate("normal")
+    apps = frame("Applications")
+    def focused_search():
+        node = named(apps, "Search applications", Atspi.Role.ENTRY)
+        return node if node and Atspi.Text.get_text(node, 0, -1) == "q" and box(node)[3] == 48 else None
+    search = wait_for(focused_search, "preserved query after rotation", session)
+    landscape_search = box(search)
+    assert Atspi.Text.get_caret_offset(search) == 1
+    keyboard = element(apps, "Enter")
+    ime_action = box(keyboard)
+    assert ime_action[3] == 48 and ime_action[0] > landscape_search[0] + landscape_search[2], ime_action
+    screenshot("apps-ime-landscape")
+    tap(apps, "w")
+    wait_for(lambda: Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1) == "qw",
+             "launcher keyboard still enters text after rotation", session)
+    tap(apps, "Enter")
+    wait_for(lambda: named(apps, "Enter") is None, "launcher keyboard dismissed", session)
+    tap(apps, "Clear")
+    rotate("90")
+    apps = frame("Applications")
+    element(apps, "Files")
+    tap(apps, "Home")
+    frame("Home")
+    matrix = {}
+    if resize:
+        for width, height, columns, card_width, card_height in (
+                (320, 800, 1, 192, 128), (360, 800, 2, 158, 105),
+                (412, 915, 2, 184, 123), (540, 1204, 3, 161, 107), (800, 1280, 4, 163, 109)):
+            resize(width, height)
+            home = frame("Home")
+            def reflowed():
+                cards = [named(home, name) for name in ("Files", "Browser", "Terminal", "Player")[:columns]]
+                if not all(cards):
+                    return None
+                bounds = [box(card) for card in cards]
+                return bounds if all(item[2:] == (card_width, card_height) for item in bounds) else None
+            bounds = wait_for(reflowed, f"{columns} Home columns at {width} lp", session)
+            assert len({item[0] for item in bounds}) == columns and len({item[1] for item in bounds}) == 1
+            assert box(element(home, "Settings"))[2:] == (48, 48)
+            screenshot(f"home-logical-{width}x{height}")
+            tap(home, "Apps")
+            apps = frame("Applications")
+            assert box(element(apps, "Search applications", Atspi.Role.ENTRY))[3] == 48
+            screenshot(f"apps-logical-{width}x{height}")
+            tap(apps, "Home")
+            matrix[f"{width}x{height}"] = bounds
+        resize(640, 360)
+        rotate("90")
+    return {"favorites": favorites, "apps": apps_before, "settings": settings, "search": portrait_search,
+            "landscape_search": landscape_search, "landscape_enter": ime_action, "query_survived_rotation": True,
+            "continued_input_after_rotate": True, "viewport_matrix": matrix}
+
+
+def exercise(stage, control, result, home_apps_matrix=False):
     with tempfile.TemporaryDirectory(prefix="ml-mobile-test.", dir="/tmp") as directory, ExitStack() as stack:
         work = Path(directory)
         env = os.environ.copy()
@@ -187,6 +299,24 @@ def exercise(stage, control, result):
         assert (width, height) == (360, 640), head
         wait_for(lambda: screenshot("home", "Favorites"), "Home frame", session)
         wait_for(lambda: sensor_reads(axis, .3), "read-only IIO acquisition", session)
+
+        def rotate_home(transform):
+            nonlocal width, height
+            subprocess.run([modes, "--transform", head["name"], "0" if transform == "normal" else transform], env=env, check=True, timeout=3)
+            rotated = wait_for(lambda: output() if output()["transform"] == transform else None,
+                               f"Home and Apps rotation {transform}", session)
+            width, height = (rotated["rect"][size] for size in ("width", "height"))
+
+        def resize_home(next_width, next_height):
+            nonlocal width, height
+            subprocess.run(["wlr-randr", "--output", head["name"], "--custom-mode",
+                            f"{next_width * 2}x{next_height * 2}@60Hz", "--transform", "normal", "--scale", "2"],
+                           env=env, check=True, timeout=4)
+            wait_for(lambda: (output()["rect"]["width"], output()["rect"]["height"]) == (next_width, next_height),
+                     f"Home and Apps viewport {next_width}x{next_height}", session)
+            width, height = next_width, next_height
+
+        home_apps = exercise_home_apps(session, click, screenshot, rotate_home, resize_home if home_apps_matrix else None)
 
         typed = work / "typed"
         reader = ("import os,sys,tty; print(sys.argv[2], flush=True); "
@@ -293,7 +423,7 @@ def exercise(stage, control, result):
         return {"geometry": [width, height], "scale": head["scale"], "output": head["name"],
                 "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
                 "initial_output_before_session_start": initial,
-                "landscape_panel": landscape_panel,
+                "landscape_panel": landscape_panel, "home_apps": home_apps,
                 "pages": [name for _, name, _ in pages], "external_swipe": True, "external_osk": data.decode(),
                 "fullscreen_and_window_id_preserved": True, "keyboard_layout_persisted": True, "alternate_visible_and_typed": alternate_key.decode(),
                 "iio": {"visible": "reads", "covered": "paused", "returned": "reads"}}
@@ -304,9 +434,10 @@ def main():
     parser.add_argument("--stage", type=Path, required=True, help="staged prefix, e.g. /tmp/stage/usr")
     parser.add_argument("--desktop-control", type=Path, required=True, help="companion compositor query client")
     parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--home-apps-matrix", action="store_true", help="include five native Home and Apps viewport changes")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
-    receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve())
+    receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(), args.home_apps_matrix)
     (args.results / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
 

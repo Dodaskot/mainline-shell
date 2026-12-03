@@ -80,7 +80,17 @@ static void terminal_glyph(App*a,int x,int y,uint32_t cp,uint32_t color,bool bol
     if(bold)canvas_text_mask(a->pixels,b,nx(x)+g->x+1,nx(y)+g->y,g->w,g->h,alpha,color);
 }
 static void terminal_draw_grid(App*a){
-    Rect view=terminal_viewport();gradient(a,(Rect){28,232,664,528},24,terminal_scheme_bg(),terminal_scheme_bg());
+    Rect view=terminal_viewport(),frame={28,232,664,528};
+    bool glass=false;
+#ifdef MAINLINE_SHELL
+    glass=desktop_mobile_session&&ui_terminal->follow_theme&&!fx_aero()&&ui_effects!=FX_OFF;
+    if(glass){
+        uint32_t color=terminal_scheme_bg();
+        liquid_glass(a,frame,24,false,color,color,fx_light()?190u:212u);
+        fx_flush(a);
+    }
+#endif
+    if(!glass)gradient(a,frame,24,terminal_scheme_bg(),terminal_scheme_bg());
     int64_t maximum=terminal_max_scroll(a);a->terminal_scroll=(int64_t)scroll_clamp((double)a->terminal_scroll,(double)maximum);
     bool clip=a->clip_active;Rect previous=a->clip;a->clip_active=true;a->clip=view;
     unsigned first=(unsigned)(a->terminal_scroll/TERMINAL_CELL_H),lines=tm_line_count(&a->terminal);
@@ -92,7 +102,8 @@ static void terminal_draw_grid(App*a){
             int x=view.x+(int)col*TERMINAL_CELL_W,width=(int)c->width*TERMINAL_CELL_W;
             uint32_t fg=terminal_color(c->fg),bg=terminal_color(c->bg);if(c->flags&TM_INVERSE){uint32_t swap=fg;fg=bg;bg=swap;}
             if(c->flags&TM_DIM)fg=((fg&0xfefefeu)>>1)+((bg&0xfefefeu)>>1);
-            rectangle(a,(Rect){x,y,width,TERMINAL_CELL_H},bg);
+            if(!glass||c->bg!=TM_DEFAULT_BG||(c->flags&TM_INVERSE))
+                rectangle(a,(Rect){x,y,width,TERMINAL_CELL_H},bg);
             Rect cell_clip={x,y,width,TERMINAL_CELL_H};int bottom=y+TERMINAL_CELL_H;if(cell_clip.y<view.y){cell_clip.y=view.y;cell_clip.h=bottom-view.y;}if(cell_clip.y+cell_clip.h>view.y+view.h)cell_clip.h=view.y+view.h-cell_clip.y;
             a->clip=cell_clip;
             if(!(c->flags&TM_HIDDEN)){
@@ -112,16 +123,20 @@ static void terminal_draw_grid(App*a){
     scroll_indicator(a,(Rect){680,view.y,4,view.h},a->terminal_scroll,(int64_t)lines*TERMINAL_CELL_H,ORANGE);
 }
 static void render_terminal(App*a){
-    heading(a,"Terminal","Recovery RAM / root shell\nLinux: /mnt/volumes/userdata",true);
+    bool user_session=false;
+#ifdef MAINLINE_SHELL
+    user_session=desktop_mode;
+#endif
+    heading(a,"Terminal",user_session?"Current user session":"Recovery RAM / root shell\nLinux: /mnt/volumes/userdata",true);
     /* The shell opens by itself, so these moments show the terminal, not a page about it. */
     if(!terminal_session_open(a)&&(a->terminal_autostart||(a->job.pid&&a->job.kind==J_TERM_START))){terminal_draw_grid(a);return;}
     if(!terminal_session_open(a)){
         rounded(a,(Rect){28,252,664,600},18,PANEL);text(a,52,282,0,ORANGE,"LOCAL SHELL");
         wrapped(a,52,340,604,1,TEXT,"Run commands directly on this phone.",3);
-        wrapped(a,52,466,604,0,MUTED,"The starting root is recovery RAM. Mount Linux in Files first, then use /mnt/volumes/userdata. The microSD backup mount is /mnt/backup.",6);
+        if(!user_session)wrapped(a,52,466,604,0,MUTED,"The starting root is recovery RAM. Mount Linux in Files first, then use /mnt/volumes/userdata. The microSD backup mount is /mnt/backup.",6);
         wrapped(a,52,676,604,0,MUTED,"Basic ANSI, UTF-8, history and completion. Full-screen programs may have limited display support.",4);
         if(a->terminal_reason[0])wrapped(a,40,904,640,0,RED,a->terminal_reason,8);
-        else wrapped(a,40,904,640,0,MUTED,"While the shell is open, other storage operations wait for this terminal to close.",4);
+        else if(!user_session)wrapped(a,40,904,640,0,MUTED,"While the shell is open, other storage operations wait for this terminal to close.",4);
         button(a,(Rect){28,1198,664,84},"Refresh terminal status",A_TERM_REFRESH,ui_free(a),false,0);
         button(a,(Rect){28,1320,664,102},a->job.pid?"Reading terminal state...":"Start local shell",A_TERM_START,a->terminal_known&&a->terminal_available&&!strcmp(a->terminal_state,"stopped")&&ui_free(a),true,0);
         return;
@@ -129,7 +144,10 @@ static void render_terminal(App*a){
     terminal_draw_grid(a);
     char info[192];
     if(a->terminal_reason[0])copy(info,sizeof(info),a->terminal_reason);
-    else if(!strcmp(a->terminal_state,"exited"))snprintf(info,sizeof(info),T("Shell exited (%d). Exit to release storage."),a->terminal_exit_code);
+    else if(!strcmp(a->terminal_state,"exited")){
+        if(user_session)snprintf(info,sizeof(info),T("Shell exited (%d)."),a->terminal_exit_code);
+        else snprintf(info,sizeof(info),T("Shell exited (%d). Exit to release storage."),a->terminal_exit_code);
+    }
     else if(a->terminal_lost)snprintf(info,sizeof(info),"Output gap: %" PRIu64 " bytes skipped / %s",a->terminal_lost,tr(a->terminal_follow?"live":"history"));
     else snprintf(info,sizeof(info),T("%s / %u history rows / basic ANSI"),tr(a->terminal_follow?"Live output":"Scrollback"),a->terminal.history_count);
     ellipsis(a,34,770,652,0,a->terminal_paused?RED:MUTED,info);

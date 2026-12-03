@@ -120,7 +120,9 @@ jobs:
           install -m755 "$session_src/mobile-session-start" "$mobile_stage/lib/mainline-shell/"
           install -m644 "$session_src/navigation.py" "$mobile_stage/lib/mainline-shell/"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_direct.py" \
-            --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-direct"
+            --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-direct" --home-apps-matrix
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_display_provider.py" \
+            --stage "$mobile_stage" --artifacts "$out/mobile-display"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_power_button.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-power-button"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_drag_drop.py" \
@@ -135,6 +137,10 @@ jobs:
             --stage "$stage" --artifacts "$out/caption-accessibility"
           /usr/bin/python -B shell/tests/test_desktop_window_overview.py \
             --stage "$stage" --artifacts "$out/window-overview"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_pointer_resize.py" \
+            --stage "$stage" --artifacts "$out/pointer-resize"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_deferred_restore.py" \
+            --stage "$stage" --artifacts "$out/deferred-restore"
           /usr/bin/python -B shell/tests/test_desktop_launcher_window_actions.py \
             --stage "$stage" --artifacts "$out/launcher-window-actions"
           /usr/bin/python -B shell/tests/test_desktop_fullscreen_focus.py \
@@ -209,6 +215,9 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/caption-theme/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/gpu-startup/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-direct/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/mobile-display/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/pointer-resize/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/deferred-restore/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/drag-drop/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/client-close-*/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/shell-glass-accessibility/**/*

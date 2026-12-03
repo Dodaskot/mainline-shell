@@ -275,7 +275,9 @@ static int desktop_builtin_apps(int indexes[HOME_PIN_COUNT]) {
     return count;
 }
 
+static void mobile_apps_catalog_geometry(const App *a,int *columns,int *step,int *locals);
 static Rect desktop_apps_viewport(const App *a) {
+    if(mobile_home_fixed(a))return mobile_home_viewport(a);
     int bottom=desktop_state.search_keyboard?820:shell_bottom(a);
     return (Rect){28,340,664,bottom-340};
 }
@@ -288,9 +290,10 @@ static Rect desktop_windows_viewport(const App *a) {
 static int desktop_apps_needed(const App *a) {
     if (!desktop_apps_visible(a) || desktop_state.matched <= 0) return -1;
     int builtins[HOME_PIN_COUNT];
-    int count=desktop_builtin_apps(builtins);
-    int first=(int)(a->app_list_scroll/APP_GRID_STEP)*APP_GRID_COLS-count;
-    int stop=(int)((a->app_list_scroll+desktop_apps_viewport(a).h)/APP_GRID_STEP+1)*APP_GRID_COLS-count;
+    int count=desktop_builtin_apps(builtins),columns=APP_GRID_COLS,step=APP_GRID_STEP;
+    if(mobile_home_fixed(a))mobile_apps_catalog_geometry(a,&columns,&step,&count);
+    int first=(int)(a->app_list_scroll/step)*columns-count;
+    int stop=(int)((a->app_list_scroll+desktop_apps_viewport(a).h)/step+1)*columns-count;
     int last_page=(desktop_state.matched-1)/APP_BATCH;
     int end=(stop>0?stop:0)/APP_BATCH;
     if(end<last_page)++end;
@@ -635,8 +638,10 @@ static DesktopHomeRows desktop_home_rows(const App *a){
 }
 
 static void desktop_home_draw_fixed(App *a);
+static void render_mobile_home(App *a);
 
 static void desktop_home(App*a){
+    if(mobile_home_fixed(a)){render_mobile_home(a);return;}
     if(desktop_state.view==2){desktop_window_list(a);return;}
     if(desktop_home_fixed(a)){desktop_home_draw_fixed(a);return;}
     a->home_scroll=0;
@@ -865,6 +870,7 @@ static void desktop_home_draw_fixed(App *a){
     desktop_home_control(a,field,D_HOME_FIND,tr("Search applications"),-1);
 }
 
+#include "mobile_home.h"
 static void desktop_show(App*a,int view){
     desktop_file_hide(a);
     desktop_state.search_keyboard=false;

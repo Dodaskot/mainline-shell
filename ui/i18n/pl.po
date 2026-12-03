@@ -9141,3 +9141,9 @@ msgstr "Importuj motyw"
 
 msgid "Remove theme"
 msgstr "Usuń motyw"
+
+msgid "Keep this display change?"
+msgstr "Zachować tę zmianę ustawień ekranu?"
+
+msgid "Shell exited (%d)."
+msgstr "Powłoka zakończyła działanie (%d)."
