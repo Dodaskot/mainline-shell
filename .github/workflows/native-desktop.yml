@@ -59,6 +59,8 @@ jobs:
           version=$(cat packaging/mainline-shell/VERSION)
           /usr/bin/python -B shell/tests/test_desktop_hotplug.py --stage "$stage" \
             --compositor "$lib/mainline-compositor" --artifacts "$out/hotplug"
+          /usr/bin/python -B shell/tests/test_desktop_panel_display_hotplug.py \
+            --stage "$stage" --artifacts "$out/panel-display-hotplug"
           /usr/bin/python -B shell/tests/test_desktop_dock_morph.py \
             --compositor "$lib/mainline-compositor" --control "$lib/mainline-desktop-control" \
             --artifacts "$out/dock"
@@ -127,6 +129,7 @@ jobs:
             ${{ runner.temp }}/native-arch/package.sha256
             ${{ runner.temp }}/native-arch/signed-repository-test.json
             ${{ runner.temp }}/native-arch/hotplug/
+            ${{ runner.temp }}/native-arch/panel-display-hotplug/
             ${{ runner.temp }}/native-arch/dock/
             ${{ runner.temp }}/native-arch/light/
             ${{ runner.temp }}/native-arch/cross-output-*/

@@ -619,6 +619,8 @@ class Output:
                 self.top.show_all()
                 self.handle.show_all()
             self.update_status()
+        if self.popup_kind == "editor" and not self.popup_closing:
+            self.refresh_rotation_displays()
 
     def set_profile(self, profile):
         self.profile = panel_profile(profile)
@@ -1789,29 +1791,44 @@ class Output:
         row = Gtk.Box(spacing=8)
         self.rotation_display = Gtk.ComboBoxText()
         self.rotation_display.get_accessible().set_name(self.tr("Display", "Екран"))
-        for output in self.desktop.outputs:
-            if output.get("active") and OUTPUT_NAME.fullmatch(output["name"]):
-                name = output["name"]
-                model = output.get("model")
-                self.rotation_display.append(name, f"{model} · {name}" if model else name)
-        self.rotation_display.set_active_id(self.name)
         row.pack_start(self.rotation_display, True, True, 0)
         self.rotation = Gtk.ComboBoxText()
         for token, en, uk in (("normal", "Normal", "Без повороту"), ("90", "90°", "90°"),
                               ("180", "180°", "180°"), ("270", "270°", "270°")):
             self.rotation.append(token, self.tr(en, uk))
         self.rotation.get_accessible().set_name(title)
-        self.rotation_display.connect("changed", self.update_rotation_choice)
-        self.update_rotation_choice()
+        self.rotation_rows = ()
+        self.rotation_current = None
+        self.rotation_handler = self.rotation_display.connect("changed", self.update_rotation_choice)
+        self.refresh_rotation_displays()
         row.add(self.rotation)
         row.add(button(self.tr("Apply rotation", "Застосувати поворот"), self.apply_rotation))
         column.add(row)
 
+    def refresh_rotation_displays(self):
+        displays = {output["name"]: output.get("model") for output in self.desktop.outputs
+                    if output.get("active") and OUTPUT_NAME.fullmatch(output["name"])}
+        rows = tuple(displays.items())
+        if rows != self.rotation_rows:
+            selected = self.rotation_display.get_active_id()
+            with self.rotation_display.handler_block(self.rotation_handler):
+                self.rotation_display.remove_all()
+                for name, model in rows:
+                    self.rotation_display.append(name, f"{model} · {name}" if model else name)
+                self.rotation_display.set_active_id(selected if selected in displays else self.name)
+            self.rotation_rows = rows
+        self.update_rotation_choice()
+
     def update_rotation_choice(self, *_):
         display = self.rotation_display.get_active_id()
-        output = next((item for item in self.desktop.outputs if item["name"] == display), None)
-        if output:
-            self.rotation.set_active_id(output["transform"])
+        output = next((item for item in self.desktop.outputs if item["name"] == display and item.get("active")), None)
+        current = (display, output["transform"], output.get("make"), output.get("model"),
+                   output.get("serial")) if output else None
+        if current == self.rotation_current:
+            return
+        self.rotation_current = current
+        if not current or not self.rotation.set_active_id(output["transform"]):
+            self.rotation.set_active(-1)
 
     def apply_rotation(self):
         transform = self.rotation.get_active_id()
