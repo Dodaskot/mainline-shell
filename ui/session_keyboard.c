@@ -153,6 +153,7 @@ static void build_rows(Keyboard *keyboard) {
         }
     }
     GtkWidget *bottom = add_row(keyboard->rows);
+    gtk_widget_set_name(bottom, "mainline-keyboard-actions");
     add_key(bottom,keyboard->shift ? "⇧" : "Shift",keyboard);
     add_key(bottom,keyboard->ukrainian ? "UK" : "EN",keyboard);
     add_key(bottom,keyboard->symbols ? "abc" : "#+=",keyboard);
@@ -184,20 +185,26 @@ int main(int argc, char **argv) {
     gtk_layer_set_anchor(GTK_WINDOW(window),GTK_LAYER_SHELL_EDGE_BOTTOM,TRUE);
     gtk_layer_set_anchor(GTK_WINDOW(window),GTK_LAYER_SHELL_EDGE_LEFT,TRUE);
     gtk_layer_set_anchor(GTK_WINDOW(window),GTK_LAYER_SHELL_EDGE_RIGHT,TRUE);
-    gtk_layer_set_margin(GTK_WINDOW(window),GTK_LAYER_SHELL_EDGE_BOTTOM,24);
+    gboolean direct = g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") == 0;
+    if (!direct) gtk_layer_set_margin(GTK_WINDOW(window), GTK_LAYER_SHELL_EDGE_BOTTOM, 24);
     gtk_layer_auto_exclusive_zone_enable(GTK_WINDOW(window));
     keyboard.rows = gtk_box_new(GTK_ORIENTATION_VERTICAL,2);
     gtk_container_set_border_width(GTK_CONTAINER(keyboard.rows),3);
-    GdkMonitor *monitor = gdk_display_get_primary_monitor(display);
-    if (!monitor) monitor = gdk_display_get_monitor(display,0);
-    GdkRectangle geometry = {0,0,360,720};
-    if (monitor) gdk_monitor_get_geometry(monitor,&geometry);
-    gtk_widget_set_size_request(keyboard.rows,-1,CLAMP(geometry.height/4,120,240));
+    if (!direct) {
+        GdkMonitor *monitor = gdk_display_get_primary_monitor(display);
+        if (!monitor) monitor = gdk_display_get_monitor(display,0);
+        GdkRectangle geometry = {0,0,360,720};
+        if (monitor) gdk_monitor_get_geometry(monitor,&geometry);
+        gtk_widget_set_size_request(keyboard.rows,-1,CLAMP(geometry.height/4,120,240));
+    }
     gtk_container_add(GTK_CONTAINER(window),keyboard.rows);
     GtkCssProvider *style = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(style,
+    g_autofree char *css = g_strconcat(
         "#mainline-keyboard { background: @theme_bg_color; } "
-        "#mainline-keyboard button { padding: 1px; min-width: 0; min-height: 0; border-radius: 6px; }",-1,NULL);
+        "#mainline-keyboard button { padding: 1px; min-width: 0; min-height: 0; border-radius: 6px; }",
+        direct ? "#mainline-keyboard button { min-height: 26px; } "
+                 "#mainline-keyboard #mainline-keyboard-actions button { min-height: 46px; }" : "", NULL);
+    gtk_css_provider_load_from_data(style, css, -1, NULL);
     gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window), GTK_STYLE_PROVIDER(style),
                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(style);

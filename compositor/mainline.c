@@ -1588,7 +1588,11 @@ static void update_window_layout(struct mainline_toplevel *toplevel) {
 	}
 	struct wlr_box area = output->usable;
 	if (toplevel->fullscreen) {
-		wlr_output_layout_get_box(toplevel->server->output_layout, output->wlr_output, &area);
+		/* Mobile keeps fullscreen state while making room for the visible
+		 * navigation and input panels. Desktop fullscreen still owns its output. */
+		if (!toplevel->server->mobile) {
+			wlr_output_layout_get_box(toplevel->server->output_layout, output->wlr_output, &area);
+		}
 	} else if (!toplevel->maximized && toplevel->snap) {
 		if (area.width <= 0 || area.height <= 0) {
 			return;
@@ -1656,12 +1660,17 @@ static bool arrange_layers(struct mainline_output *output) {
 	struct wlr_box usable = full;
 	const struct mainline_toplevel *front = workspace_front_window(output);
 	bool fullscreen = front && front->fullscreen;
-	for (int pass = 0; pass < 2; pass++) {
+	for (int pass = server->mobile ? 0 : 1; pass < 3; pass++) {
 		struct mainline_layer *layer;
 		wl_list_for_each(layer, &server->layers, link) {
 			struct wlr_layer_surface_v1 *surface = layer->surface;
+			bool exclusive = surface->current.exclusive_zone > 0;
+			/* The mobile navigation strip belongs above the input keys. */
+			bool mobile_keyboard = exclusive && server->mobile &&
+				strcmp(surface->namespace, "mainline-keyboard") == 0;
+			int layer_pass = mobile_keyboard ? 0 : exclusive ? 1 : 2;
 			if (surface->output != output->wlr_output || !surface->initialized ||
-					(surface->current.exclusive_zone > 0) != (pass == 0)) {
+					layer_pass != pass) {
 				continue;
 			}
 			struct wlr_scene_tree *tree = server->layer_tree[surface->current.layer];

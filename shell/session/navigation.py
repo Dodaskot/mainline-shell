@@ -180,7 +180,10 @@ class Navigation:
         GtkLayerShell.set_monitor(window, monitor)
         for edge in (GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
             GtkLayerShell.set_anchor(window, edge, True)
-        GtkLayerShell.set_exclusive_zone(window, -1)
+        if self.direct:
+            GtkLayerShell.auto_exclusive_zone_enable(window)
+        else:
+            GtkLayerShell.set_exclusive_zone(window, -1)
         GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
 
         row = Gtk.Box(homogeneous=True, spacing=4)
@@ -223,6 +226,8 @@ class Navigation:
         window.navigation_row = row
         for page, glyph in zip(PAGES, SYMBOLS):
             button = Gtk.Button()
+            if self.direct:
+                button.set_size_request(-1, 48)
             button.set_relief(Gtk.ReliefStyle.NONE)
             button.set_can_focus(False)
             button.connect("clicked", lambda _button, target=page: self.go_page(target))
