@@ -16,6 +16,7 @@ from test_sway_session import VirtualPointer, wait_for
 
 
 NAMES = ("Home folder", "Search in folder", "By name")
+GERMAN_SORT_TITLE = "Sortieren nach"
 GERMAN_SORT = ("Nach Name", "Neueste zuerst", "Älteste zuerst", "Größte zuerst")
 GERMAN_CAPTION = ("Fenster schließen", "Maximieren", "Minimieren")
 
@@ -29,8 +30,11 @@ def exercise(stage, output, profile, gpu=False):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     home = runtime / "home"
     home.mkdir()
-    for name in NAMES:
-        (home / name).write_text(f"Literal filename fixture: {name}\n")
+    for name, age in zip(NAMES, (3, 1, 2)):
+        path = home / name
+        path.write_text(f"Literal filename fixture: {name}\n")
+        timestamp = 1700000000 - age * 3600
+        os.utime(path, (timestamp, timestamp))
     config = runtime / "config/mainline-shell"
     config.mkdir(parents=True)
     (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": 2, "animation": 5}))
@@ -86,6 +90,23 @@ def exercise(stage, output, profile, gpu=False):
         def capture(filename):
             subprocess.run(["grim", "-l", "1", output / filename], env=env, check=True, timeout=5)
 
+        def sort_menu():
+            found = matching(*GERMAN_SORT)
+            if found and found[GERMAN_SORT[0]].get_parent().get_description() == GERMAN_SORT_TITLE:
+                return found
+            return None
+
+        def capture_sort(filename):
+            def heading_visible():
+                capture(filename)
+                words = subprocess.check_output(
+                    ["tesseract", output / filename, "stdout", "-l", "eng", "--psm", "11"],
+                    stderr=subprocess.DEVNULL, text=True, timeout=8)
+                (output / (Path(filename).stem + ".ocr.txt")).write_text(words)
+                return GERMAN_SORT_TITLE in " ".join(words.split())
+
+            wait_for(heading_visible, "visible German sort menu title", client)
+
         def box(node):
             rect = node.get_extents(Atspi.CoordType.WINDOW)
             return rect.x, rect.y, rect.width, rect.height
@@ -113,17 +134,17 @@ def exercise(stage, output, profile, gpu=False):
         if gpu:
             wait_for(lambda: "glass on the GPU:" in (output / "files.log").read_text(), "GPU material", client)
         capture("files.png")
-        toolbar = ("Im Ordner suchen", "Sortieren nach")
+        toolbar = ("Im Ordner suchen", GERMAN_SORT_TITLE)
         if not mobile:
             toolbar = ("Persönlicher Ordner", *toolbar)
         initial = wait_for(lambda: matching(*NAMES, *toolbar), "German Files controls alongside literal filenames", client)
         if not mobile:
             wait_for(lambda: matching(*GERMAN_CAPTION), "German caption buttons", client)
-        sort = initial.get("Sortieren nach")
+        sort = initial.get(GERMAN_SORT_TITLE)
         assert sort and sort.do_action(0), "Open the Files sort menu"
-        menu = wait_for(lambda: matching(*GERMAN_SORT), "all German sort options", client)
+        menu = wait_for(sort_menu, "German sort menu title and all four options", client)
         assert not {"By name", "Newest first", "Oldest first", "Largest first"}.intersection(menu)
-        capture("sort.png")
+        capture_sort("sort.png")
         responsive = None
         if mobile:
             pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
@@ -134,7 +155,7 @@ def exercise(stage, output, profile, gpu=False):
             landscape = wait_for(lambda: menu_boxes(GERMAN_SORT, 2), "48 lp landscape sort options in two columns", client)
             span = max(x + w for x, y, w, h in landscape) - min(item[0] for item in landscape)
             assert span >= 640, landscape
-            capture("sort-rotated.png")
+            capture_sort("sort-rotated.png")
             tap(pointer, nodes()["Größte zuerst"], 1204, 540)
             expected_order = sorted(NAMES, key=lambda name: (home / name).stat().st_size, reverse=True)
 
@@ -155,12 +176,28 @@ def exercise(stage, output, profile, gpu=False):
             subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--transform", "normal"],
                            env=env, check=True, timeout=5)
             wait_for(lambda: menu_boxes(GERMAN_SORT, 1), "sort after returning to portrait", client)
-            menu = nodes()
-            capture("sort-portrait-return.png")
+            menu = wait_for(sort_menu, "German sort menu after returning to portrait", client)
+            capture_sort("sort-portrait-return.png")
             responsive = {"sort_portrait": portrait, "sort_landscape": landscape, "landscape_list_width": list_width}
-        assert menu["Nach Name"].do_action(0)
-        wait_for(lambda: matching(*NAMES, *toolbar),
-                 "literal filenames after choosing the sort order", client)
+        expected_orders = {
+            "Neueste zuerst": sorted(NAMES, key=lambda name: (home / name).stat().st_mtime_ns, reverse=True),
+            "Älteste zuerst": sorted(NAMES, key=lambda name: (home / name).stat().st_mtime_ns),
+            "Größte zuerst": sorted(NAMES, key=lambda name: (home / name).stat().st_size, reverse=True),
+            "Nach Name": sorted(NAMES),
+        }
+
+        def ordered_rows(expected):
+            rows = matching(*NAMES, *toolbar)
+            if rows and sorted(NAMES, key=lambda name: box(rows[name])[1]) == expected:
+                return rows
+            return None
+
+        for choice, expected in expected_orders.items():
+            assert menu[choice].do_action(0), choice
+            rows = wait_for(lambda: ordered_rows(expected), f"literal filenames ordered by {choice}", client)
+            if choice != GERMAN_SORT[0]:
+                assert rows[GERMAN_SORT_TITLE].do_action(0)
+                menu = wait_for(sort_menu, "reopened German sort menu", client)
         if mobile:
             folder_label = next(name for name in nodes() if name in ("Folder actions", "Ordneraktionen"))
             tap(pointer, nodes()[folder_label], 540, 1204)
@@ -202,8 +239,9 @@ def exercise(stage, output, profile, gpu=False):
             wait_for(toast_visible, "a visible file copy toast in the reflowed list", client)
         for name in NAMES:
             assert (home / name).read_text() == f"Literal filename fixture: {name}\n"
-        result = {"profile": profile, "gpu": gpu, "toolbar": toolbar,
-                  "sort_options": GERMAN_SORT, "literal_filenames": list(NAMES), "responsive": responsive}
+        result = {"profile": profile, "gpu": gpu, "toolbar": toolbar, "sort_title": GERMAN_SORT_TITLE,
+                  "sort_options": GERMAN_SORT, "applied_orders": expected_orders,
+                  "literal_filenames": list(NAMES), "responsive": responsive}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         print(json.dumps(result, ensure_ascii=False), flush=True)
 

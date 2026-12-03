@@ -5,6 +5,7 @@
 #include <glib.h>
 
 enum FileMenu { FILE_MENU_NONE, FILE_MENU_FOLDER, FILE_MENU_SORT, FILE_MENU_ENTRY };
+static const char desktop_file_sort_label[]="Sort by";
 
 typedef struct {
     char volume[128], path[PATH_LEN], query[257];
@@ -802,7 +803,7 @@ static void desktop_file_browser(App *a){
     surface(a,sort,23,PANEL,D_FILE_SORT);
     ellipsis(a,sort.x+16,sort.y+22,sort.w-52,desktop_files_own_frame?1:0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
     icon(a,ICON_CHEVRON,sort.x+sort.w-38,sort.y+23,23,MUTED);
-    register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid&&!a->fs_select,0,tr("Sort by"));
+    register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid&&!a->fs_select,0,tr(desktop_file_sort_label));
     if(details_toggle)
         button(a,(Rect){544,286,148,70},"Details",D_FILE_PREVIEW,!a->job.pid,desktop_file_preview.enabled,0);
 
@@ -931,7 +932,7 @@ static int desktop_file_menu_actions(App *a,FileMenuAction items[5],const char *
     const char *const *labels=sorting?desktop_file_orders:entry?entry_labels:a->fs_select?selection_labels:folder_labels;
     const int *actions=entry?entry_actions:a->fs_select?selection_actions:folder_actions;
     int count=sorting?4:entry||!a->fs_select?5:3;
-    *title=entry?desktop_files.entry.name:tr(sorting?"Sort by":"Folder actions");
+    *title=entry?desktop_files.entry.name:tr(sorting?desktop_file_sort_label:"Folder actions");
     bool entry_valid=!entry||desktop_file_entry_index(a)>=0;
     for(int i=0;i<count;i++){
         int action=sorting?D_FILE_SORT_ITEM+i:actions[i];

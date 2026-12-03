@@ -142,6 +142,8 @@ jobs:
             --stage "$mobile_stage" --artifacts "$out/mobile-text" --cpu
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_cold_start.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-cold-start"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
+            --profile mobile --stage "$mobile_stage" --artifacts "$out/files-german-mobile"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_browser.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-browser" --cpu --allow-sandbox-fallback
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_display_provider.py" \
@@ -251,6 +253,8 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/terminal-shortcuts/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/notifications-live/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/files-visible-back/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/files-german/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/files-german-mobile/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/light/
             ${{ steps.verify.outputs.artifacts_dir }}/cross-output-*/
             ${{ steps.verify.outputs.artifacts_dir }}/decoration/**/*

@@ -738,8 +738,9 @@ static void accessible_sync(App *a)
         char path[PATH_LEN + 2];
         g_snprintf(path, sizeof(path), "%s%s", home ? "~" : "",
                    home && !strcmp(a->fs_path, "/") ? "" : a->fs_path);
-        if (g_strcmp0(atk_object_get_description(accessible_page), path))
-            atk_object_set_description(accessible_page, path);
+        const char *description = desktop_files.menu == FILE_MENU_SORT ? tr(desktop_file_sort_label) : path;
+        if (g_strcmp0(atk_object_get_description(accessible_page), description))
+            atk_object_set_description(accessible_page, description);
     } else if (mkdir_error) {
         if (g_strcmp0(atk_object_get_description(accessible_page), mkdir_error))
             atk_object_set_description(accessible_page, mkdir_error);

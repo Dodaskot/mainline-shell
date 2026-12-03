@@ -227,7 +227,7 @@ static void mobile_files_toolbar(App *a){
     icon(a,ICON_CHEVRON,sort.x+sort.w-26,sort.y+15,18,MUTED);
     unsigned order=a->fs_filters.sort<G_N_ELEMENTS(desktop_file_orders)?a->fs_filters.sort:0;
     mobile_home_label(a,(Rect){sort.x+10,sort.y,sort.w-38,sort.h},MOBILE_FONT_BODY,2,TEXT,tr(desktop_file_orders[order]),false);
-    register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid,0,tr("Sort by"));
+    register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid,0,tr(desktop_file_sort_label));
 }
 
 static int mobile_files_icon(const FileEntry *entry){
