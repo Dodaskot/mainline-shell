@@ -9276,3 +9276,6 @@ msgstr "Tamaño"
 
 msgid "Use 8 to 63 characters or 64 hexadecimal digits."
 msgstr "Introduce de 8 a 63 caracteres o 64 dígitos hexadecimales."
+
+msgid "Allow this device to pair?"
+msgstr "¿Permitir que este dispositivo se empareje?"

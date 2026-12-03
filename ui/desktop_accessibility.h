@@ -56,7 +56,7 @@ static const char *accessible_file_prompt(const App *a)
 
 static bool accessible_protected(const App *a)
 {
-    return a->locked || a->screen == LOCKSCREEN || a->bt.pairing_kind ||
+    return a->locked || a->screen == LOCKSCREEN || (a->bt.pairing_kind&&!mobile_bt_pairing_fixed(a)) ||
         (a->screen == FILE_PROMPT && !accessible_file_prompt(a) &&
          !(mobile_wifi_prompt(a)&&mobile_text_dialog_input(a)));
 }
@@ -127,6 +127,8 @@ static const char *accessible_label(App *a, int i)
 
 static const char *accessible_identity(const App *a, int id, char *key, size_t size)
 {
+    if(mobile_bt_pairing_fixed(a)&&(id==A_BT_PAIR_YES||id==A_BT_PAIR_NO))
+        return desktop_radios.pair_token;
     const DesktopNotice *notice = accessible_notice_row(a, id);
     bool notice_page=(a->screen==HOME&&desktop_state.view==4)||
                      (mobile_panel_fixed(a)&&desktop_panel_notices);
@@ -650,6 +652,7 @@ static void accessible_sync(App *a)
     const char *prompt = accessible_file_prompt(a);
     const char *mkdir_error = !protected && !a->qs.visible ? desktop_file_mkdir_error(a) : NULL;
     const char *page = protected ? "Protected input" : a->qs.visible ? desktop_tab_label(TAB_TOOLS) :
+        mobile_bt_pairing_fixed(a) ? mobile_bt_pairing_title(a) :
         prompt ? prompt : mobile_wifi_prompt(a)&&mobile_text_dialog_input(a) ? "Join a network" :
         desktop_file_fixed_dialog(a)&&desktop_file_rename_review(a) ? "Rename" :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ?
@@ -680,6 +683,14 @@ static void accessible_sync(App *a)
                  tr(desktop_power_warning));
         if (g_strcmp0(atk_object_get_description(accessible_page), details))
             atk_object_set_description(accessible_page, details);
+    } else if (!protected && mobile_bt_pairing_fixed(a)) {
+        char details[512],code[sizeof(a->bt.pairing_passkey)+2]="";
+        if(a->bt.pairing_kind!=3)mobile_bt_pairing_code(a,code,sizeof(code));
+        bool waiting=mobile_bt_keyboard(a)||desktop_bt_pair_pending(a);
+        snprintf(details,sizeof(details),"%s\n%s%s%s%s%s",a->bt.pairing_name,tr(mobile_bt_pairing_instruction(a)),
+                 code[0]?"\n":"",code,waiting?"\n":"",waiting?tr("Waiting..."):"");
+        if(g_strcmp0(atk_object_get_description(accessible_page),details))
+            atk_object_set_description(accessible_page,details);
     } else if (!protected && desktop_windows_visible(a) && mobile_home_fixed(a)) {
         char details[192];
         mobile_overview_summary(details,sizeof(details));

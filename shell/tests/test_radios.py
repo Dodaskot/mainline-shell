@@ -45,13 +45,16 @@ def service():
     agent = ""
     discovery_owner = ""
     calls = []
+    scripted_pairings = iter(("RequestAuthorization", "RequestConfirmation", "DisplayPasskey", "RequestAuthorization"))
+    pending_keyboard = None
+    pairing_count = 0
 
     def joined(on):
         props[WLAN, DEVICE]["ActiveConnection"] = V("o", ACTIVE if on else "/")
         props[WLAN, WIRELESS]["ActiveAccessPoint"] = V("o", BSS if on else "/")
 
     def method(_bus, sender, path, interface, name, params, invocation):
-        nonlocal profile, agent, discovery_owner
+        nonlocal profile, agent, discovery_owner, pending_keyboard, pairing_count
         args = params.unpack()
         calls.append(name)
         # Two identically named entries can occupy the same result slot after a scan.
@@ -73,6 +76,10 @@ def service():
                                              "NameHasOwner", V("(s)", (discovery_owner,)), None,
                                              Gio.DBusCallFlags.NONE, 1500, None).unpack()
             bt[HCI][ADAPTER]["Discovering"] = V("b", discovering)
+            if os.environ.get("MAINLINE_TEST_BLUEZ_MODALS"):
+                keyboard = pairing_count == 2
+                bt[MOUSE][BT_DEVICE]["Alias"] = V("s", "Keyboard" if keyboard else "Mouse")
+                bt[MOUSE][BT_DEVICE]["Icon"] = V("s", "input-keyboard" if keyboard else "input-mouse")
             return invocation.return_value(V("(a{oa{sa{sv}}})", (bt,)))
         if name == "GetSettings":
             return invocation.return_value(V("(a{sa{sv}})", (profile,)))
@@ -108,16 +115,33 @@ def service():
             agent = sender
         elif name == "Pair":
             assert agent == sender
+            scripted = os.environ.get("MAINLINE_TEST_BLUEZ_MODALS")
+            prompt = next(scripted_pairings) if scripted else "RequestConfirmation"
+            pairing_count += 1
             def confirmed(connection, result):
+                nonlocal pending_keyboard
                 try:
                     connection.call_finish(result)
+                    if prompt == "DisplayPasskey":
+                        pending_keyboard = invocation
+                        return
                     bt[MOUSE][BT_DEVICE]["Paired"] = V("b", True)
                     invocation.return_value(None)
+                    if scripted:
+                        print(f"accepted {prompt}", flush=True)
                 except GLib.Error:
                     invocation.return_dbus_error(BLUEZ + ".Error.Rejected", "Pairing rejected")
-            bus.call(agent, AGENT_PATH, BLUEZ + ".Agent1", "RequestConfirmation", V("(ou)", (MOUSE, 348512)),
-                     None, Gio.DBusCallFlags.NONE, 15000, None, confirmed)
+                    if scripted:
+                        print(f"canceled {prompt}", flush=True)
+            params = V("(o)", (MOUSE,)) if prompt == "RequestAuthorization" else (
+                V("(ouq)", (MOUSE, 348512, 0)) if prompt == "DisplayPasskey" else V("(ou)", (MOUSE, 348512))
+            )
+            bus.call(agent, AGENT_PATH, BLUEZ + ".Agent1", prompt, params, None, Gio.DBusCallFlags.NONE, 15000, None, confirmed)
             return
+        elif name == "CancelPairing" and pending_keyboard:
+            pending_keyboard.return_dbus_error(BLUEZ + ".Error.AuthenticationCanceled", "Keyboard pairing canceled")
+            pending_keyboard = None
+            print("canceled DisplayPasskey", flush=True)
         elif name in ("Connect", "Disconnect"):
             bt[MOUSE][BT_DEVICE]["Connected"] = V("b", name == "Connect")
         elif name == "RemoveDevice":

@@ -779,6 +779,9 @@ static Rect desktop_glass_viewport(const App *a);
 static void render_desktop_glass_settings(App *a);
 static bool mobile_glass_fixed(const App *a);
 static bool mobile_settings_leaf_fixed(const App *a);
+static bool mobile_bt_pairing_fixed(const App *a);
+static void render_mobile_bt_pairing(App *a);
+static bool desktop_bt_pair_pending(const App *a);
 static Rect mobile_settings_leaf_viewport(const App *a);
 static void render_mobile_glass_settings(App *a);
 static bool mobile_glass_slider_pointer(App *a,bool down,int x,int y);
@@ -7656,6 +7659,9 @@ static bool nav_open(const App*a){
 }
 /* What going back means on this page: the arrow it shows, or the button that ends it. */
 static int nav_back_action(const App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_bt_pairing_fixed(a))return A_BT_PAIR_NO;
+#endif
     if(a->screen==PROGRESS&&a->job.pid)return A_JOB_COLLAPSE;
     /* The sheet that asks where a file is covers the page's own Back: Back closes the sheet. */
     if(a->source_sheet)return A_BACK;
@@ -7811,6 +7817,16 @@ static void render(App*a){
     else if(wall)memcpy(a->pixels,wall,(size_t)NW*NH*sizeof(uint32_t));
     else canvas_rect(a->pixels,canvas_bounds(a),0,0,NW,NH,BG,255);
 #ifdef MAINLINE_SHELL
+    if(mobile_bt_pairing_fixed(a)){
+        render_mobile_bt_pairing(a);
+        fx_flush(a);
+        desktop_focus_ring(a);
+        mouse_draw(a);
+        home_stats_frame_end(a);
+        home_status_frame_end(a);
+        a->dirty=false;
+        return;
+    }
     if(mobile_system_fixed(a))render_mobile_system(a);
     else if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
     else

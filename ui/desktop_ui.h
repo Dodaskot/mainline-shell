@@ -1022,6 +1022,7 @@ static void desktop_show(App*a,int view){
 #include "desktop_files.h"
 #include "mobile_text.h"
 #include "mobile_text_dialog.h"
+#include "mobile_bluetooth_pairing.h"
 #include "mobile_link_info.h"
 #include "mobile_pip.h"
 static void desktop_caption_icon(App *a, Rect button, int action, int size, uint32_t c)

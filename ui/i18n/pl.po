@@ -9276,3 +9276,6 @@ msgstr "Rozmiar"
 
 msgid "Use 8 to 63 characters or 64 hexadecimal digits."
 msgstr "Wpisz od 8 do 63 znaków lub 64 cyfry szesnastkowe."
+
+msgid "Allow this device to pair?"
+msgstr "Zezwolić temu urządzeniu na sparowanie?"

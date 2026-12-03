@@ -98,6 +98,7 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
     time.sleep(.4)  # Output resize must settle before comparing the actual touch bounds.
     portrait = fixed_controls(panel)
     wifi_metrics = None
+    bluetooth_metrics = None
     screenshot("portrait-panel-controls")
     if fixture:
         for name in ("Wi-Fi", "Bluetooth"):
@@ -215,6 +216,59 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
         click(*center(page("Panel"), "Bluetooth"))
         bluetooth = page("Bluetooth")
         screenshot("portrait-panel-bluetooth-details")
+
+        def pairing(title, description, has_pair, capture, device="Mouse"):
+            wait_for(lambda: named(bluetooth, device), "pairable fixture device", session)
+            click(*center(bluetooth, device))
+            element(bluetooth, "Pair")
+            click(*center(bluetooth, "Pair"))
+            modal = page(title)
+            wait_for(lambda: description in modal.get_description(), "pairing instructions", session)
+            actions = ("Cancel", "Pair") if has_pair else ("Cancel",)
+            bounds = {name: box(modal, name) for name in actions}
+            assert all(rect[2] >= 48 and rect[3] == 48 for rect in bounds.values()), bounds
+            if not has_pair:
+                assert not named(modal, "Pair")
+            expected_code = description != "Allow this device to pair?"
+            assert ("348 512" in modal.get_description()) == expected_code
+            assert device in modal.get_description()
+            assert not named(modal, device), "underlying device list must stay out of the modal accessibility tree"
+            screenshot(capture)
+            return modal,bounds
+
+        modal,consent_bounds = pairing("Pair this device?", "Allow this device to pair?", True, "bluetooth-consent")
+        click(*center(modal, "Cancel"))
+        wait_for(lambda: "canceled RequestAuthorization" in radio_log.read_text(), "BlueZ consent canceled", session)
+        bluetooth = page("Bluetooth")
+        rotate("0", (320, 520))
+        modal,comparison_bounds = pairing("Pair this device?", "Check that the device shows the same code", True,
+                                         "bluetooth-comparison-compact")
+        with subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, bufsize=1) as keyboard:
+            try:
+                assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
+                for cmd in ("k 158 1", "k 158 0"):  # Linux Back on the active Wayland hardware seat.
+                    keyboard.stdin.write(cmd + "\n")
+                    keyboard.stdin.flush()
+                    assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ok"
+            finally:
+                keyboard.terminate()
+        wait_for(lambda: "canceled RequestConfirmation" in radio_log.read_text(), "BlueZ comparison canceled by Back", session)
+        bluetooth = page("Bluetooth")
+        rotate("0", (640, 360))
+        modal,keyboard_bounds = pairing("Connect the keyboard?", "Type this code on the keyboard and press Enter", False,
+                                       "bluetooth-keyboard-landscape", device="Keyboard")
+        assert "Waiting..." in modal.get_description()
+        click(*center(modal, "Cancel"))
+        wait_for(lambda: "canceled DisplayPasskey" in radio_log.read_text(), "keyboard pairing canceled by BlueZ", session)
+        bluetooth = page("Bluetooth")
+        rotate()
+        modal,_ = pairing("Pair this device?", "Allow this device to pair?", True, "bluetooth-consent-final")
+        click(*center(modal, "Pair"))
+        wait_for(lambda: "accepted RequestAuthorization" in radio_log.read_text(), "BlueZ approved consent", session)
+        bluetooth = page("Bluetooth")
+        bluetooth_metrics = {"consent_lp": consent_bounds, "comparison_compact_lp": comparison_bounds,
+                             "keyboard_landscape_lp": keyboard_bounds, "cancel_and_back": True, "paired": True}
         click(*center(bluetooth, "Back"))
         click(*center(page("Home"), "Panel"))
         time.sleep(.4)
@@ -229,7 +283,8 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
     page("Home")
     return {"controls": controls, "notifications_controls": notices_controls, "landscape_lp": landscape,
             "portrait_lp": portrait, "wheel_reveals_outputs": True, "top_swipe_and_handle_dismiss": True,
-            "private_radios_and_audio": fixture, "wifi_credentials": wifi_metrics}
+            "private_radios_and_audio": fixture, "wifi_credentials": wifi_metrics,
+            "bluetooth_pairing": bluetooth_metrics}
 
 
 
@@ -448,7 +503,8 @@ def panel_fixture(work, env, result, stack):
                                       env, result / "controls-bus.log"))
     wait_for((work / "controls-bus").is_socket, "isolated system service bus", bus)
     radio = stack.enter_context(process([sys.executable, "-B", Path(__file__).with_name("test_radios.py"), "service"],
-                                        dict(env, DBUS_SESSION_BUS_ADDRESS=address), result / "radios.log"))
+                                        dict(env, DBUS_SESSION_BUS_ADDRESS=address, MAINLINE_TEST_BLUEZ_MODALS="1"),
+                                        result / "radios.log"))
     wait_for(lambda: "ready" in (result / "radios.log").read_text(), "private radio service", radio)
     pipeconf = config / "pipewire/pipewire.conf.d"
     pipeconf.mkdir(parents=True)

@@ -3130,3 +3130,4 @@ Browsing data cleared
 Hold to save
 Media playback
 Use 8 to 63 characters or 64 hexadecimal digits.
+Allow this device to pair?

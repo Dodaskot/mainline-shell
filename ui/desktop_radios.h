@@ -3,7 +3,7 @@
 #define MAINLINE_DESKTOP_RADIOS_H
 static struct {
     int page;
-    char wlan[128], bt_adapter[128], hidden_wlan[128], selected[65], active[65], pair_token[33];
+    char wlan[128], bt_adapter[128], hidden_wlan[128], selected[65], active[65], pair_token[33], answer_token[33];
 } desktop_radios;
 
 static int desktop_radio_page(const App *a){
@@ -12,16 +12,30 @@ static int desktop_radio_page(const App *a){
     return 0;
 }
 static bool desktop_radio_visible(const App*a){return desktop_radio_page(a)!=0;}
+static bool desktop_bt_pair_pending(const App *a){
+    return desktop_mobile_session&&a->bt.pairing_kind&&desktop_radios.answer_token[0]&&
+           !strcmp(desktop_radios.pair_token,desktop_radios.answer_token);
+}
 static void desktop_radio_tick(App *a){
     int page=desktop_radio_page(a);
     if(page!=desktop_radios.page&&controls_send(a,page==1?"radio-page wifi":page==2?"radio-page bluetooth":"radio-page home")){
         desktop_radios.page=page;controls.read_at=a->now;
-        if(page!=2){a->bt.pairing_kind=0;a->mu.device_sheet=false;}
+        if(page!=2){
+            a->bt.pairing_kind=0;a->mu.device_sheet=false;
+            desktop_radios.pair_token[0]=desktop_radios.answer_token[0]=0;
+        }
     }
 }
 static void desktop_radio_accept(App *a,const Json *j){
     int obj=json_get(j,0,"radio_page");
-    if(!control_object(j,obj)||a->pointer_down)return;
+    if(!control_object(j,obj)){
+        if(desktop_mobile_session&&controls.fd<0&&a->screen==BT_PAGE){
+            a->bt.pairing_kind=0;
+            desktop_radios.pair_token[0]=desktop_radios.answer_token[0]=0;
+        }
+        return;
+    }
+    if(a->pointer_down)return;
     char page[16],error[256];jstring(j,obj,"page",page,sizeof(page));jstring(j,obj,"error",error,sizeof(error));
     int rows=json_get(j,obj,"rows");
     if(!strcmp(page,"wifi")&&desktop_radio_page(a)==1){
@@ -52,10 +66,16 @@ static void desktop_radio_accept(App *a,const Json *j){
             a->bt.count++;
         }
         int prompt=json_get(j,obj,"prompt");
+        int previous_kind=a->bt.pairing_kind;
         a->bt.pairing_kind=(int)json_uint(j,json_get(j,prompt,"kind"),0);
+        if(desktop_mobile_session&&previous_kind!=a->bt.pairing_kind){a->focus=-1;page_changed(a);}
         jstring(j,prompt,"name",a->bt.pairing_name,sizeof(a->bt.pairing_name));
         jstring(j,prompt,"code",a->bt.pairing_passkey,sizeof(a->bt.pairing_passkey));
         jstring(j,prompt,"token",desktop_radios.pair_token,sizeof(desktop_radios.pair_token));
+        char control_error[256];
+        jstring(j,0,"error",control_error,sizeof(control_error));
+        if(control_error[0]||strcmp(desktop_radios.answer_token,desktop_radios.pair_token))
+            desktop_radios.answer_token[0]=0;
         if(!a->bt.available)copy(a->bt.reason,sizeof(a->bt.reason),"No Bluetooth adapter");
         else if(error[0])toast(a,error);
     }
@@ -87,9 +107,20 @@ static bool desktop_wifi_request(App *a,int kind){
     else return false;
     bool ok=controls_send(a,command);explicit_bzero(command,sizeof(command));return ok;
 }
-static void desktop_bt_command(App*a,const char*verb,const char*value){
+static bool desktop_bt_command(App*a,const char*verb,const char*value){
     char request[256];snprintf(request,sizeof(request),"bluez %s %s %s",verb,desktop_radios.bt_adapter,value?value:"");
-    (void)controls_send(a,request);
+    return controls_send(a,request);
+}
+
+static bool desktop_bt_pair_action(App *a,int id){
+    if(!a->bt.pairing_kind||!desktop_radios.pair_token[0]||desktop_bt_pair_pending(a)||
+       (a->bt.pairing_kind==2&&id==A_BT_PAIR_YES))return true;
+    char answer[48];
+    snprintf(answer,sizeof(answer),"%s %s",desktop_radios.pair_token,id==A_BT_PAIR_YES?"yes":"no");
+    if(desktop_bt_command(a,"answer",answer))
+        copy(desktop_radios.answer_token,sizeof(desktop_radios.answer_token),desktop_radios.pair_token);
+    a->dirty=true;
+    return true;
 }
 static bool desktop_radio_action(App *a,int id){
     if(id==A_WIFI||id==D_NETWORK||id==A_QS_WIFI||id==A_BLUETOOTH||id==D_BLUETOOTH||id==A_QS_BT){
@@ -105,6 +136,8 @@ static bool desktop_radio_action(App *a,int id){
         return wifi_action(a,id);
     }
     if(a->screen!=BT_PAGE)return false;
+    if(desktop_mobile_session&&a->bt.pairing_kind&&
+       (id==A_BACK||id==A_BT_PAIR_NO||id==A_BT_PAIR_YES))return desktop_bt_pair_action(a,id);
     if(id==A_BACK){if(a->mu.device_sheet)a->mu.device_sheet=false;else screen(a,came_from(a,TOOLS));a->dirty=true;return true;}
     if(id==A_BT_TOGGLE){char msg[192];snprintf(msg,sizeof(msg),"bluetooth %s %s",a->bt.powered?"off":"on",desktop_radios.bt_adapter);controls_send(a,msg);return true;}
     if(id==A_BT_SCAN){desktop_bt_command(a,a->bt.scanning?"stop":"scan",NULL);return true;}
