@@ -3559,7 +3559,7 @@ msgid "Large files, read by Android and computers"
 msgstr "Große Dateien, lesbar für Android und Computer"
 
 msgid "Largest first"
-msgstr ""
+msgstr "Größte zuerst"
 
 msgid "Last 30 days"
 msgstr ""
@@ -3889,7 +3889,7 @@ msgid "Model"
 msgstr "Modell"
 
 msgid "Modified"
-msgstr ""
+msgstr "Geändert"
 
 msgid "Module action unavailable"
 msgstr "Modulaktion nicht verfügbar"
@@ -4105,7 +4105,7 @@ msgid "New user: %s"
 msgstr "Neuer Benutzer: %s"
 
 msgid "Newest first"
-msgstr ""
+msgstr "Neueste zuerst"
 
 msgid "Next"
 msgstr "Weiter"
@@ -4480,7 +4480,7 @@ msgid "Offline used-block snapshot"
 msgstr "Offline-Snapshot belegter Blöcke"
 
 msgid "Oldest first"
-msgstr ""
+msgstr "Älteste zuerst"
 
 msgid "On"
 msgstr "Ein"
@@ -6070,7 +6070,7 @@ msgid "Software"
 msgstr "Software"
 
 msgid "Sort by"
-msgstr ""
+msgstr "Sortieren nach"
 
 msgid "Sound"
 msgstr "Ton"
@@ -9138,3 +9138,27 @@ msgstr "Text kopiert"
 
 msgid "Clipboard text unavailable"
 msgstr "Text der Zwischenablage nicht verfügbar"
+
+msgid "Create theme"
+msgstr "Design erstellen"
+
+msgid "Current theme: %s"
+msgstr "Aktuelles Design: %s"
+
+msgid "Import theme"
+msgstr "Design importieren"
+
+msgid "Remove theme"
+msgstr "Design entfernen"
+
+msgid "Minimize"
+msgstr "Minimieren"
+
+msgid "Maximize"
+msgstr "Maximieren"
+
+msgid "Restore size"
+msgstr "Größe wiederherstellen"
+
+msgid "Close window"
+msgstr "Fenster schließen"

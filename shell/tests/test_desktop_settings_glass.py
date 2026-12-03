@@ -19,6 +19,7 @@ from test_sway_session import VirtualPointer, wait_for
 
 
 GROUPS = ("Connections", "Appearance", "Screen", "Input and navigation", "Sound", "System and session")
+THEMES = ("Graphite", "Daylight", "Aurora", "AMOLED")
 MODES = {
     "qhd": ("2560x1440", "normal", "1", (2560, 1440)),
     "portrait": ("1920x1080", "90", "1.25", (864, 1536)),
@@ -100,10 +101,13 @@ def exercise(stage, output, mode, gpu):
         def geometry(names):
             return {name: wait_for(lambda: visible(name), name, client) for name in names}
 
-        def click(name):
+        def move_to(name):
             x, y, w, h = geometry((name,))[name]
             bounds = window()["rect"]
             pointer.send(f"move {bounds['x'] + x + w // 2} {bounds['y'] + y + h // 2} {size[0]} {size[1]}")
+
+        def click(name):
+            move_to(name)
             pointer.send("press")
             pointer.send("release")
 
@@ -116,6 +120,14 @@ def exercise(stage, output, mode, gpu):
         def focused(name):
             node = nodes().get(name)
             return node and node.get_state_set().contains(Atspi.StateType.FOCUSED)
+
+        def checked(name):
+            node = nodes().get(name)
+            return node and node.get_state_set().contains(Atspi.StateType.CHECKED)
+
+        def enabled(name):
+            node = nodes().get(name)
+            return node and node.get_state_set().contains(Atspi.StateType.ENABLED)
 
         def capture(name):
             path = output / (name + ".png")
@@ -146,6 +158,8 @@ def exercise(stage, output, mode, gpu):
         assert [wide[group][0] for group in GROUPS] == [wide[GROUPS[0]][0], wide[GROUPS[1]][0]] * 3, wide
         assert len({wide[group][1] for group in GROUPS}) == 3, wide
         if gpu:
+            wait_for(lambda: "glass on the GPU:" in (output / "settings.log").read_text(), "GPU helper", client)
+            move_to("Search settings")
             wait_for(gpu_presented, "presented GPU glass", client)
         palette = spectrum(capture("floating"), wide)
         assert len(set(palette.values())) == 6, palette
@@ -191,6 +205,30 @@ def exercise(stage, output, mode, gpu):
         click("Back")
         geometry(GROUPS)
 
+        theme_layout = None
+        if mode == "qhd":
+            click("Maximize")
+            wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
+            click("Appearance")
+            click("Theme")
+            theme_layout = geometry(THEMES)
+            assert {box[3] for box in theme_layout.values()} == {148}, theme_layout
+            assert len({box[0] for box in theme_layout.values()}) == 2, theme_layout
+            assert checked("Daylight") and not enabled("Apply")
+            capture("themes-daylight")
+            click("Aurora")
+            wait_for(lambda: checked("Aurora") and enabled("Apply"), "staged Aurora selection", client)
+            prefs = config / "settings.json"
+            assert json.loads(prefs.read_text())["theme"] == "daylight"
+            click("Apply")
+            wait_for(lambda: json.loads(prefs.read_text())["theme"] == "aurora", "applied Aurora", client)
+            capture("themes-aurora")
+            click("Undo")
+            wait_for(lambda: json.loads(prefs.read_text())["theme"] == "daylight", "restored Daylight", client)
+            assert checked("Daylight")
+            click("Create theme")
+            wait_for(lambda: visible("Colors") and visible("Tiles"), "theme editor opened", client)
+
         compact_focus = None
         if mode == "portrait":
             click("Close window")
@@ -207,10 +245,21 @@ def exercise(stage, output, mode, gpu):
             compact_focus = geometry(("System and session",))["System and session"]
             assert compact_focus[2:] == (288, 60), compact_focus
             capture("compact-keyboard-scroll")
+            key(33, 4)  # Ctrl+F
+            wait_for(lambda: focused("Search settings"), "compact Settings search", client)
+            for code in (20, 35, 18, 50, 18):  # theme
+                key(code)
+            click("Theme")
+            wait_for(lambda: visible("Graphite"), "compact Themes", client)
+            for name in ("Back", *THEMES, "Create theme", "Import theme", "Edit current theme"):
+                key(15)
+                wait_for(lambda: focused(name), f"compact Themes Tab on {name}", client)
+            assert visible("Edit current theme")[3] == 40
+            capture("themes-compact-keyboard-scroll")
 
         result = {"mode": mode, "window": original["rect"], "wide": wide, "maximized": expanded,
                   "snapped": compact, "compact_tab_focus": compact_focus, "palette_rgb": palette,
-                  "search_route": True, "category_back": True}
+                  "search_route": True, "category_back": True, "themes": theme_layout}
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
 

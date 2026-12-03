@@ -14,9 +14,11 @@ from test_sway_session import wait_for
 
 
 NAMES = ("Home folder", "Search in folder", "By name")
+GERMAN_SORT = ("Nach Name", "Neueste zuerst", "Älteste zuerst", "Größte zuerst")
+GERMAN_CAPTION = ("Fenster schließen", "Maximieren", "Minimieren")
 
 
-def exercise(stage, output):
+def exercise(stage, output, profile):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -35,12 +37,18 @@ def exercise(stage, output):
                MAINLINE_SHELL_SIZE="1120x690", WLR_HEADLESS_OUTPUTS="1", LC_ALL="C.UTF-8", LANGUAGE="en",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system", GTK_USE_PORTAL="0")
 
+    mobile = profile == "mobile"
+    env["MAINLINE_SHELL_SESSION_PROFILE"] = profile
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
                                                   env, output / "compositor.log"))
         env["WAYLAND_DISPLAY"] = wait_for(lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()), None),
                                           "native Files output", compositor)
-        client = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "files"],
+        if mobile:
+            subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "1080x2408@60Hz",
+                            "--scale", "2"], env=env, check=True, timeout=5)
+        arguments = ["--shell"] if mobile else ["--desktop-page", "files"]
+        client = stack.enter_context(process([stage / "bin/mainline-shell", *arguments],
                                              env, output / "files.log"))
         Atspi.init()
         registry = Atspi.get_desktop(0)
@@ -52,12 +60,14 @@ def exercise(stage, output):
             except GLib.Error:
                 return []
 
-        def nodes():
+        def nodes(page="Dateien"):
             while GLib.MainContext.default().iteration(False):
                 pass
             for app in children(registry):
+                if app.get_process_id() != client.pid:
+                    continue
                 for frame in children(app):
-                    if frame.get_name() == "Dateien":
+                    if frame.get_name() == page:
                         return {node.get_name(): node for node in children(frame)
                                 if node.get_state_set().contains(Atspi.StateType.SHOWING)}
             return {}
@@ -69,23 +79,40 @@ def exercise(stage, output):
         def capture(filename):
             subprocess.run(["grim", "-l", "1", output / filename], env=env, check=True, timeout=5)
 
+        if mobile:
+            files = wait_for(lambda: nodes("Startseite").get("Dateien") or nodes("Home").get("Dateien"),
+                             "mobile Files launcher", client)
+            assert files.do_action(0)
         rows = wait_for(lambda: matching(*NAMES), "literal English filenames", client)
         assert all(rows[name].get_extents(Atspi.CoordType.WINDOW).width > 0 for name in NAMES)
         capture("files.png")
-        initial = wait_for(lambda: matching(*NAMES, "Persönlicher Ordner", "Im Ordner suchen"),
-                           "German Home and search alongside literal filenames", client)
-        sort = initial.get("Sortieren nach") or initial.get("Sort by")
+        toolbar = ("Im Ordner suchen", "Sortieren nach")
+        if not mobile:
+            toolbar = ("Persönlicher Ordner", *toolbar)
+        initial = wait_for(lambda: matching(*NAMES, *toolbar), "German Files controls alongside literal filenames", client)
+        if not mobile:
+            wait_for(lambda: matching(*GERMAN_CAPTION), "German caption buttons", client)
+        sort = initial.get("Sortieren nach")
         assert sort and sort.do_action(0), "Open the Files sort menu"
-        menu = wait_for(lambda: matching("Nach Name"), "German alphabetical sort option", client)
-        assert "By name" not in menu
+        menu = wait_for(lambda: matching(*GERMAN_SORT), "all German sort options", client)
+        assert not {"By name", "Newest first", "Oldest first", "Largest first"}.intersection(menu)
         capture("sort.png")
+        if mobile:
+            subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--transform", "90"],
+                           env=env, check=True, timeout=5)
+            wait_for(lambda: matching(*GERMAN_SORT), "German menu after rotating the mobile output", client)
+            capture("sort-rotated.png")
+            subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--transform", "normal"],
+                           env=env, check=True, timeout=5)
+            menu = wait_for(lambda: matching(*GERMAN_SORT), "German menu after returning to portrait", client)
+            capture("sort-portrait-return.png")
         assert menu["Nach Name"].do_action(0)
-        wait_for(lambda: matching(*NAMES, "Persönlicher Ordner", "Im Ordner suchen"),
+        wait_for(lambda: matching(*NAMES, *toolbar),
                  "literal filenames after choosing the sort order", client)
         for name in NAMES:
             assert (home / name).read_text() == f"Literal filename fixture: {name}\n"
-        result = {"toolbar": ["Persönlicher Ordner", "Im Ordner suchen"],
-                  "sort_option": "Nach Name", "literal_filenames": list(NAMES)}
+        result = {"profile": profile, "toolbar": toolbar,
+                  "sort_options": GERMAN_SORT, "literal_filenames": list(NAMES)}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         print(json.dumps(result, ensure_ascii=False), flush=True)
 
@@ -95,6 +122,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--profile", choices=("desktop", "mobile"), default="desktop")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve())
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile)

@@ -127,20 +127,24 @@ def qualify(stage, output, report_only):
             def click_item(client, kind, name):
                 def chosen():
                     node = items(client.pid).get(name)
-                    if node is None:
+                    entry = window(kind)
+                    if node is None or entry is None:
                         return None
+                    rect = entry["rect"]
                     try:
                         box = node.get_extents(Atspi.CoordType.WINDOW)
-                        return box if min(box.width, box.height) > 0 else None
+                        # The generic canvas may register before the native layout commits.
+                        if (min(box.width, box.height) > 0 and box.y >= 48 and box.x >= 0
+                                and box.x + box.width <= rect["width"] and box.y + box.height <= rect["height"]):
+                            return box, rect
                     except GLib.Error:
                         return None
                 try:
-                    box = wait_for(chosen, name, client)
+                    box, rect = wait_for(chosen, name, client)
                 except RuntimeError:
                     capture(f"{label}-unresolved")
                     print("available", list(items(client.pid)), flush=True)
                     raise
-                rect = window(kind)["rect"]
                 print(f"click {name} {box.x} {box.y} {box.width} {box.height}", flush=True)
                 click(rect["x"] + box.x + box.width // 2, rect["y"] + box.y + box.height // 2)
             def launch(page, name=None):

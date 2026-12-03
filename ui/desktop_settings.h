@@ -129,14 +129,16 @@ static void desktop_settings_step_focus(App *a,int step){
     if(n==count)n=step>0?0:count-1;
     else n=step>0?(n+1)%count:(n+count-1)%count;
     SettingsFocusable focus=desktop_settings.focus_order[n];
-    int64_t scroll=a->tools_scroll;
+    bool theme=desktop_theme_fixed(a);
+    int64_t scroll=theme?a->page_scroll:a->tools_scroll;
     if(focus.top>=0){
-        int height=desktop_settings_viewport(a).h;
+        int height=theme?desktop_theme_viewport(a).h:desktop_settings_viewport(a).h;
         if(focus.top<scroll)scroll=focus.top;
         else if(focus.top+focus.height>scroll+height)scroll=focus.top+focus.height-height;
     }
     cancel_pointer(a);
-    tools_scroll_to(a,scroll);
+    if(theme)page_scroll_to(a,scroll);
+    else tools_scroll_to(a,scroll);
     desktop_settings.focus_action=focus.action;
 }
 

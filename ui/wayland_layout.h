@@ -110,7 +110,8 @@ static bool mobile_file_toast_row(const App *a){
 static ShellLayout layout_settings_window(const App *a,int width,int height){
     ShellLayout layout={0};
     int content_width=desktop_settings_width(),controls=desktop_settings_caption_controls();
-    Rect view=desktop_settings_viewport(a);
+    bool theme=desktop_theme_fixed(a);
+    Rect view=theme?desktop_theme_viewport(a):desktop_settings_viewport(a);
     layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
     layout_box(&layout,(Rect){controls,0,content_width-controls,DESKTOP_CAPTION_LP},
                width-content_width+controls,0,1.0,0,0);
@@ -119,7 +120,7 @@ static ShellLayout layout_settings_window(const App *a,int width,int height){
     if(content_height>0)
         layout_box(&layout,(Rect){0,y,content_width,content_height},
                    (width-content_width)/2,y,1.0,0,0);
-    if(desktop_settings.keyboard){
+    if(!theme&&desktop_settings.keyboard){
         double scale=desktop_settings_keyboard_scale();
         if(scale>0.)layout_group(&layout,SETTINGS_KEYBOARD_Y,SETTINGS_KEYBOARD_HEIGHT,0,0,scale,
                                  (width-(int)lround(CW*scale))/2,height-(int)lround(SETTINGS_KEYBOARD_HEIGHT*scale));
@@ -232,7 +233,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
     ShellLayout layout={0};
     if(desktop_media_fixed(a))return layout_media_window(a,width,height);
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
-    if(desktop_settings_fixed(a))return layout_settings_window(a,width,height);
+    if(desktop_settings_fixed(a)||desktop_theme_fixed(a))return layout_settings_window(a,width,height);
     if(desktop_home_fixed(a))return layout_home_window(width,height);
     if(desktop_browser_fixed(a))return layout_browser_window(a,width,height);
     if(desktop_panel_landscape(a,width,height))

@@ -9129,3 +9129,15 @@ msgstr "Tekst skopiowany"
 
 msgid "Clipboard text unavailable"
 msgstr "Tekst ze schowka niedostępny"
+
+msgid "Create theme"
+msgstr "Utwórz motyw"
+
+msgid "Current theme: %s"
+msgstr "Bieżący motyw: %s"
+
+msgid "Import theme"
+msgstr "Importuj motyw"
+
+msgid "Remove theme"
+msgstr "Usuń motyw"

@@ -9240,3 +9240,15 @@ msgstr "Текст скопійовано"
 
 msgid "Clipboard text unavailable"
 msgstr "Текст буфера обміну недоступний"
+
+msgid "Create theme"
+msgstr "Створити тему"
+
+msgid "Current theme: %s"
+msgstr "Поточна тема: %s"
+
+msgid "Import theme"
+msgstr "Імпортувати тему"
+
+msgid "Remove theme"
+msgstr "Видалити тему"

@@ -590,6 +590,7 @@ Close a tab first: 12 is the most.
 Close all tabs
 Close the terminal
 Close whatever is using the stick and try again.
+Close window
 Code name
 Collapse
 Color intensity:
@@ -644,6 +645,7 @@ Could not save the theme. Try again.
 Could not start display control.
 Could not start the password check. Refresh the volume state.
 Create empty ext4 filesystem
+Create theme
 Create this text file. An existing file will not be overwritten.
 Creating a portable copy
 Current
@@ -653,6 +655,7 @@ CURRENT DISPLAY MODE
 CURRENT FOLDER
 Current password
 CURRENT SYSTEM
+Current theme: %s
 Current user session
 Current userdata does not match the backup.
 Current userdata matches the backup. BOOT is bound to the original transaction and checkpoint.
@@ -1069,6 +1072,7 @@ IMAGE
 Image source
 Images in the phone's memory, no SD card needed
 Import a system
+Import theme
 In BOOT; mount userdata to see its systems
 In der Themenliste gespeichert
 In RAM, waiting for the card
@@ -1283,6 +1287,7 @@ Maps
 March
 Match the theme
 Matches the checksum saved with it: %s
+Maximize
 Maximum
 Maximum effects: the graphics chip draws the glass
 May
@@ -1303,6 +1308,7 @@ microSD, partition %s
 Mindestens 8 Zeichen
 minimal
 Minimal images from the catalog, downloaded over Wi-Fi
+Minimize
 Mobian
 Mode after restart
 Mode for flashing from a computer
@@ -1806,6 +1812,7 @@ Remove root
 Remove root: flash the stock BOOT back
 Remove safely
 Remove system
+Remove theme
 Remove this system
 Removed %u cache entries.
 Removed %u items and freed %s. Recovery settings are stored in /misc.
@@ -1855,6 +1862,7 @@ Restoring BOOT
 Restoring identity partitions must be confirmed
 Restoring shared files
 Restoring userdata
+Restore size
 Results in the current folder.
 Resume switch
 Resumption is a no go

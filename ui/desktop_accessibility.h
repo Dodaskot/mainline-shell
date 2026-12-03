@@ -534,6 +534,11 @@ static void accessible_sync(App *a)
     } else if (!protected && !a->qs.visible && a->screen == DISPLAY_SETTINGS) {
         if (g_strcmp0(atk_object_get_description(accessible_page), desktop_display.description))
             atk_object_set_description(accessible_page, desktop_display.description);
+    } else if (!protected && desktop_theme_fixed(a)) {
+        char current[160];
+        snprintf(current,sizeof(current),tr("Current theme: %s"),ui_theme->name);
+        if (g_strcmp0(atk_object_get_description(accessible_page), current))
+            atk_object_set_description(accessible_page, current);
     } else if (!protected && !a->qs.visible && a->screen == FILE_BROWSER) {
         const FileVolume *volume = current_volume(a);
         const bool home = volume && !strcmp(volume->id, "home");
@@ -588,7 +593,7 @@ static void accessible_sync(App *a)
                 g_signal_emit_by_name(node, "value-changed", (gdouble)level, NULL);
             }
         }
-        bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) || (theme && theme == ui_theme) ||
+        bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) || (theme && desktop_theme_selected(a,theme)) ||
             (toggle > 0 && button->enabled);
         if (node->checked != checked) {
             node->checked = checked;

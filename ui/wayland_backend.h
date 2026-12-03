@@ -926,7 +926,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             return;
         }
     }
-    if(desktop_settings_fixed(a)&&!desktop_settings.keyboard&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+    if((desktop_theme_fixed(a)||(desktop_settings_fixed(a)&&!desktop_settings.keyboard))&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
             if(pressed)desktop_settings_step_focus(a,(a->hw_mods&HW_SHIFT)?-1:1);
             return;
@@ -934,9 +934,15 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         if(key==KEY_PAGEUP||key==KEY_PAGEDOWN){
             if(pressed){
                 cancel_pointer(a);
-                int page=MAX(DESKTOP_SETTINGS_TILE_HEIGHT_LP,
-                             desktop_settings_viewport(a).h-DESKTOP_SETTINGS_TILE_HEIGHT_LP);
-                tools_scroll_to(a,a->tools_scroll+(key==KEY_PAGEUP?-page:page));
+                int step=key==KEY_PAGEUP?-1:1;
+                if(desktop_theme_fixed(a)){
+                    int page=MAX(DESKTOP_CONTROL_LP,desktop_theme_viewport(a).h-DESKTOP_CONTROL_LP);
+                    page_scroll_to(a,a->page_scroll+step*page);
+                }else{
+                    int page=MAX(DESKTOP_SETTINGS_TILE_HEIGHT_LP,
+                                 desktop_settings_viewport(a).h-DESKTOP_SETTINGS_TILE_HEIGHT_LP);
+                    tools_scroll_to(a,a->tools_scroll+step*page);
+                }
             }
             return;
         }

@@ -700,6 +700,7 @@ static void desktop_home(App*a){
 
 }
 #include "desktop_settings.h"
+#include "desktop_theme.h"
 
 typedef struct { int action, top, height; } HomeControl;
 static HomeControl home_controls[24];
@@ -924,7 +925,7 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         }else desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
-        else if(desktop_settings_fixed(a))desktop_settings_control(a,key,id,true,labels[n],-1);
+        else if(desktop_settings_fixed(a)||desktop_theme_fixed(a))desktop_settings_control(a,key,id,true,labels[n],-1);
         else if(desktop_browser_start_scrolls(a))desktop_browser_register(a,key,id,true,tr(labels[n]),-1);
         else register_labeled_button(a,key,id,true,0,tr(labels[n]));
     }
@@ -932,6 +933,10 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
 
 static void desktop_caption(App *a)
 {
+    if(desktop_theme_fixed(a)){
+        desktop_fixed_caption(a,"Theme",ICON_LAYERS,desktop_settings_caption_controls(),false);
+        return;
+    }
     if(desktop_settings_fixed(a)){
         desktop_fixed_caption(a,"Settings",ICON_TUNE,desktop_settings_caption_controls(),false);
         return;
@@ -1122,7 +1127,21 @@ static bool desktop_action(App*a,int id){
            (id==A_FS_UNMOUNT?v->mounted:(!v->mounted&&v->mountable&&(id==A_FS_MOUNT_RO||v->write_supported))))return false;
         toast(a,"Select a removable volume with this access mode");return true;
     }
+    if(id==D_THEME_APPLY&&desktop_theme_fixed(a)){
+        if(*a->desktop_theme_choice){
+            char previous[sizeof(a->previous_desktop_theme)];
+            copy(previous,sizeof(previous),ui_theme->code);
+            if(theme_select(a,a->desktop_theme_choice)){
+                copy(a->previous_desktop_theme,sizeof(a->previous_desktop_theme),previous);
+                settings_changed(a);
+            }
+            a->desktop_theme_choice[0]=0;
+            a->dirty=true;
+        }
+        return true;
+    }
     if(id==D_THEME_UNDO&&a->screen==THEME){
+        a->desktop_theme_choice[0]=0;
         if(a->previous_desktop_theme[0]) {
             if(theme_select(a,a->previous_desktop_theme))settings_changed(a);
             a->previous_desktop_theme[0]=0;
@@ -1159,7 +1178,7 @@ static bool desktop_action(App*a,int id){
        (id>=A_GLASS_DOWN&&id<A_GLASS_DOWN+GLASS_SETTING_COUNT)||(id>=A_GLASS_UP&&id<A_GLASS_UP+GLASS_SETTING_COUNT)||(id>=A_GLASS_STYLE&&id<A_GLASS_STYLE+GLASS_STYLE_COUNT))return false;
     switch(id){
     case A_BACK:case A_DONE:case A_NAV_BACK:case A_MENU_CLOSE:case A_FILES:case A_TERMINAL:
-    case A_THEME_EDIT:case A_THEME_ADD:case A_TERMINAL_ADD:case A_THEME_USE:case A_THEME_CANCEL_PICK:
+    case D_THEME_CREATE:case A_THEME_EDIT:case A_THEME_ADD:case A_THEME_RESTORE:case A_TERMINAL_ADD:case A_THEME_USE:case A_THEME_CANCEL_PICK:
     case A_THEME_PHOTO:case A_TE_NAME:case A_TE_COLORS_TAB:case A_TE_TILES_TAB:case A_TE_LAYOUT:case A_TE_PAGE:case A_TE_SAVE:
     case A_PH_TAP:case A_PH_BACK:case A_PH_PREV:case A_PH_NEXT:case A_PH_ROTATE:case A_PH_INFO:
     case A_PH_QUEUE:case A_PH_FULL:case A_PH_ZOOM:case A_PH_SLIDE:case A_PH_VIEW:case A_PH_BACKGROUND:

@@ -38,7 +38,7 @@ Item {
         font.pixelSize: root.daylight ? (centered ? 22 : 15) : 17
         font.weight: root.daylight && centered ? Font.DemiBold : Font.Normal
         leftPadding: root.daylight && glyph.length ? 40 : 12
-        rightPadding: root.daylight ? 40 : 32
+        rightPadding: root.daylight ? 34 : 32
         palette.button: root.daylight ? "#d9e8f4" : "#252b34"
         palette.buttonText: root.ink
         palette.window: root.daylight ? "#ece9f8" : "#1d232c"
@@ -342,7 +342,7 @@ Item {
             Rectangle {
                 id: card
                 objectName: "loginCard"
-                readonly property int formInset: root.daylight && width >= 416 ? 32 : 16
+                readonly property int formInset: root.daylight && width >= 416 ? 24 : 16
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: root.daylight ? Math.min(448, parent.width) : parent.width
                 height: form.height + 2 * root.pageMargin
@@ -564,7 +564,7 @@ Item {
                                 text: {
                                     if (!root.showKeys)
                                         return root.ukrainianLabels ? "Клавіатура" : qsTr("Keyboard")
-                                    if (root.compact || root.width < 380)
+                                    if (root.daylight || root.compact || root.width < 380)
                                         return root.ukrainianLabels ? "Сховати" : qsTr("Hide")
                                     return root.ukrainianLabels ? "Сховати клавіатуру" : qsTr("Hide keyboard")
                                 }
@@ -615,7 +615,7 @@ Item {
                             id: desktopKeyboardSlot
                             anchors.right: parent.right
                             y: desktopActions.inlineControls ? 0 : 52
-                            width: desktopActions.inlineControls ? 136 : desktopActions.width
+                            width: desktopActions.inlineControls ? 128 : desktopActions.width
                             height: 40
                         }
                     }

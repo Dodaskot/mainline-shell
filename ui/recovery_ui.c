@@ -187,7 +187,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     /* Explorer's drives (Windows 7's look, 2026-11-29): a disk, the system's, a memory card, a removable one, a locked one,
        one that cannot be read */
     ICON_DRIVE,ICON_DRIVE_SYSTEM,ICON_DRIVE_SD,ICON_DRIVE_USB,ICON_DRIVE_LOCKED,ICON_DRIVE_ERROR,
-    ICON_DOWNLOAD,ICON_DOCUMENT,
+    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,
     A_WIFI=5700,A_WIFI_SCAN,A_WIFI_DISCONNECT,A_WIFI_HIDDEN,A_WIFI_FIELD_SSID,A_WIFI_FIELD_PASS,A_WIFI_PAGE_PREV,A_WIFI_PAGE_NEXT,A_WIFI_FORGET,A_WIFI_NET=5720,
     A_WEB_CATALOG=8400,A_WEB_ADDRESS,A_WEB_TYPE,A_WEB_HISTORY,A_WEB_RELOAD,A_WEB_CLEAR,A_WEB_FORWARD,
     A_HOME_THEME=5760,A_BROWSER,
@@ -426,7 +426,7 @@ typedef struct {
     ThemeFileHeader editor;uint8_t*editor_pixels;uint8_t*editor_pictures;size_t editor_pictures_size;  /* PICTURES: the theme's own, kept as they are */
     int editor_role,editor_drag,editor_page;bool editor_shape,editor_confirm_contrast;
     char editor_warning[160];float editor_hue,editor_sat,editor_value;char editor_file[PATH_LEN];
-    char previous_desktop_theme[32];
+    char previous_desktop_theme[32],desktop_theme_choice[32];
     enum Screen theme_pick,theme_return;uint8_t*theme_image;char theme_remove_code[24];int theme_armed;uint64_t theme_armed_until;
     SysRow sys_rows[SYS_ROWS],sys_summary[SYS_SUMMARY];uint64_t sys_live_at;char sys_titles[SYS_SECTIONS][40],sys_name[48],sys_model[24],sys_codename[24],sys_version[24];const char*sysinfo_root;
     unsigned int sys_row_count,sys_summary_count,sys_section_count;bool sys_tried;
@@ -709,7 +709,7 @@ enum { DESKTOP_FILE_PLACES_TOP=1020, DESKTOP_FILE_PLACES_HEIGHT=360,
 enum { DESKTOP_GLASS_SAMPLE_Y=296, DESKTOP_GLASS_ROW_STEP=120,
        DESKTOP_GLASS_SPLIT_Y=DESKTOP_GLASS_SAMPLE_Y+148+100+2*DESKTOP_GLASS_ROW_STEP };
 static bool accessible_protected(const App *a);
-enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUSPEND, D_TRASH_RESTORE, D_SYSTEM_BROWSER, D_LOGOUT, D_SWITCH_USER, D_PANEL_CONTROLS, D_PANEL_NOTICES, D_PANEL_KEYBOARD, D_THEME_UNDO };
+enum { D_NOTIFICATIONS=52500, D_COPY_TEXT=52520, D_PASTE_TEXT, D_ROTATION, D_SUSPEND, D_TRASH_RESTORE, D_SYSTEM_BROWSER, D_LOGOUT, D_SWITCH_USER, D_PANEL_CONTROLS, D_PANEL_NOTICES, D_PANEL_KEYBOARD, D_THEME_UNDO, D_THEME_APPLY, D_THEME_CREATE };
 enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SORT,
        D_FILE_MENU_CLOSE, D_FILE_PROPERTIES, D_FILE_OPEN, D_FILE_SELECT, D_FILE_ALL,
        D_FILE_COPY, D_FILE_MOVE, D_FILE_PASTE, D_FILE_VOLUMES, D_OPEN_FILES, D_RESUME_FILES,
@@ -748,6 +748,9 @@ static void desktop_tools(App*a);
 static bool desktop_settings_keyboard(const App *a);
 static bool desktop_settings_fixed(const App *a);
 static Rect desktop_settings_viewport(const App *a);
+static bool desktop_theme_fixed(const App *a);
+static Rect desktop_theme_viewport(const App *a);
+static void desktop_settings_control(App *,Rect,int,bool,const char *,int);
 static bool desktop_home_fixed(const App *a);
 static bool desktop_media_fixed(const App *a);
 static Rect desktop_player_queue_view(const App *a);
@@ -964,12 +967,14 @@ static int page_height_base(const App*a){
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
 #endif
     int h=page_height_base(a),room=shell_bottom(a)-page_top(a);return a->screen!=WEB_BROWSER&&room<h?room:h;
 }
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
     if(a->screen==PLAYER&&desktop_media_fixed(a))return desktop_player_queue_view(a);
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport();
 #endif
@@ -4244,6 +4249,7 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case A_VERIFY:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(15,25,22,32,34,17);break;
     case A_FILES:ICON_PATH(6,38,6,11,19,11,24,17,42,17,42,38,6,38);break;
     case ICON_DOWNLOAD:ICON_PATH(24,7,24,33);ICON_PATH(15,24,24,33,33,24);ICON_PATH(8,41,40,41);break;
+    case ICON_LAYERS:ICON_PATH(5,15,24,5,43,15,24,25,5,15);ICON_PATH(5,24,24,34,43,24);ICON_PATH(5,33,24,43,43,33);break;
     case ICON_DOCUMENT:ICON_PATH(10,6,29,6,39,16,39,42,10,42,10,6);ICON_PATH(29,6,29,16,39,16);
         ICON_PATH(17,24,32,24);ICON_PATH(17,32,32,32);break;
     case A_STORAGE:ICON_PATH(12,6,31,6,40,15,40,42,12,42,12,6);ICON_PATH(20,14,20,20);ICON_PATH(27,14,27,20);break;
@@ -5689,6 +5695,7 @@ static void theme_card(App*a,const Theme*t,const ThemeFile*f,const char*note,int
     ui_radio(a,644,r.y+105,selected);register_button(a,r,action,ui_free(a),0);
 }
 #ifdef MAINLINE_SHELL
+static void render_desktop_theme_fixed(App *a);
 /* All four previews describe the same Home layout in the theme's own colors. */
 static void desktop_theme_preview(App *a, Rect box, const Theme *theme) {
     uint32_t top=theme->bg,bottom=theme->bg;
@@ -5756,6 +5763,7 @@ static void render_desktop_theme(App *a) {
 #endif
 static void render_theme(App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_theme_fixed(a)){render_desktop_theme_fixed(a);return;}
     if(desktop_mode){render_desktop_theme(a);return;}
 #endif
     static const char*const notes[THEME_COUNT]={"Dark and calm, the classic look","Light glass on a soft gradient","Dark glass with northern lights","Pure black: dark pixels stay off"};
@@ -7717,6 +7725,9 @@ static void screen(App*a,enum Screen s){
     nav_visit(a,s);
     bool resume=s==WEB_BROWSER&&a->screen!=WEB_BROWSER&&a->web_last_url[0]&&a->web_fd<0;
     if(s==WEB_BROWSER)a->wf.open=false;  /* in full, the browser's window is its page (web_ui.h) */
+#ifdef MAINLINE_SHELL
+    if(a->screen==THEME&&s!=THEME)a->desktop_theme_choice[0]=0;
+#endif
     a->screen=s;a->focus=-1;a->button_count=0;a->dirty=true;
     shell_screen_changed(a);
     if(resume)web_resume(a);
@@ -10876,6 +10887,16 @@ static void action_run(App*a,int id){
         a->volume_scroll=0;a->fs_inventory_destination=FILE_VOLUMES;a->fs_beside_busy=false;a->fs_status[0]=0;screen(a,FILE_VOLUMES);start_files_job(a,J_FS_INVENTORY);return;
     }
     if(a->screen==THEME&&id==A_THEME_EDIT){if(editor_begin(a))screen(a,THEME_EDITOR);else toast(a,"Out of memory");return;}
+#ifdef MAINLINE_SHELL
+    if(a->screen==THEME&&id==D_THEME_CREATE){
+        if(editor_begin(a)){
+            a->editor.code[0]=a->editor.note[0]=0;
+            copy(a->editor.name,sizeof(a->editor.name),te_label("My theme","Моя тема","Mein Thema"));
+            screen(a,THEME_EDITOR);
+        }else toast(a,"Out of memory");
+        return;
+    }
+#endif
     if(a->screen==THEME_EDITOR){
         if(id==A_TE_NAME){
             a->fs_prompt_kind=J_THEME_NAME;copy(a->fs_prompt,sizeof(a->fs_prompt),a->editor.name);
@@ -10928,6 +10949,13 @@ static void action_run(App*a,int id){
         if(desktop_mode){
             const Theme *target=n<THEME_COUNT?&themes[n]:
                 ((unsigned)(n-THEME_COUNT)<theme_file_count?&theme_files[n-THEME_COUNT].theme:NULL);
+            if(desktop_theme_fixed(a)){
+                if(target){
+                    copy(a->desktop_theme_choice,sizeof(a->desktop_theme_choice),target==ui_theme?"":target->code);
+                    a->dirty=true;
+                }
+                return;
+            }
             if(target&&target!=ui_theme)copy(a->previous_desktop_theme,sizeof(a->previous_desktop_theme),ui_theme->code);
         }
 #endif
