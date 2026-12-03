@@ -5678,14 +5678,19 @@ static const char*power_confirmation(int intent){
 }
 #include "sound_ui.h"
 #include "motion_ui.h"
-static void settings_row(App*a,int y,int glyph,const char*title,const char*value,int action,bool enabled){
+static Rect settings_row_surface(App*a,int y,int glyph,const char*title,const char*value,int action,bool enabled){
     /* A leaf setting is a raised action tile. Its title, current value and
        chevron stay above the glass; multi-control setting groups stay roots. */
     glass_inlay=glass_theme_profile()!=0;
     Rect r={28,y,664,104};surface(a,r,24,PANEL,action);icon_tile(a,glyph,r.x+18,y+20,64,ICON_FILL);
     glass_close_inlay(a,r,(Rect){r.x+18,y+20,64,64});
     text(a,r.x+100,y+14,1,enabled||!a->tools_known?TEXT:MUTED,title);ellipsis(a,r.x+100,y+60,500,0,MUTED,value);
-    icon(a,ICON_CHEVRON,r.x+r.w-48,y+36,32,MUTED);register_button(a,r,action,enabled,0);button_glyph(a,action,glyph);
+    icon(a,ICON_CHEVRON,r.x+r.w-48,y+36,32,MUTED);
+    return r;
+}
+static void settings_row(App*a,int y,int glyph,const char*title,const char*value,int action,bool enabled){
+    Rect r=settings_row_surface(a,y,glyph,title,value,action,enabled);
+    register_button(a,r,action,enabled,0);button_glyph(a,action,glyph);
 }
 static void utc_label(int minutes,char*out,size_t size){
     int value=minutes<0?-minutes:minutes;if(value%60)snprintf(out,size,"UTC%c%d:%02d",minutes<0?'-':'+',value/60,value%60);else snprintf(out,size,"UTC%c%d",minutes<0?'-':'+',value/60);
@@ -7373,6 +7378,11 @@ static void render_theme_name_prompt(App*a){
     button(a,(Rect){28,1370,256,84},"Cancel",A_BACK,ui_free(a),false,0);
     button(a,(Rect){304,1370,388,84},"Done",A_FS_PROMPT_NEXT,ui_free(a)&&valid,true,0);
 }
+static void file_filter_row(App*a,int y,int glyph,const char*title,const char*value,int action){
+    Rect r=settings_row_surface(a,y,glyph,title,value,action,true);
+    char name[256];snprintf(name,sizeof(name),"%s · %s",tr(title),tr(value));
+    register_labeled_button(a,r,action,true,0,name);button_glyph(a,action,glyph);
+}
 static void render_file_prompt(App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_text_dialog_input(a)){render_mobile_text_prompt(a);return;}
@@ -7388,9 +7398,9 @@ static void render_file_prompt(App*a){
         if(desktop_mode)field=A_FS_CARET;
 #endif
         account_field(a,236,"NAME CONTAINS",a->fs_prompt,false,true,field);
-        settings_row(a,390,ICON_TUNE,"File type",browser_filter_types[a->fs_filter_draft.type],A_FS_FILTER_TYPE,true);
-        settings_row(a,506,ICON_CLOCK,"Modified",browser_filter_dates[a->fs_filter_draft.date],A_FS_FILTER_DATE,true);
-        settings_row(a,622,ICON_TUNE,"Sort by",browser_filter_orders[a->fs_filter_draft.sort],A_FS_FILTER_SORT,true);
+        file_filter_row(a,390,ICON_TUNE,"File type",browser_filter_types[a->fs_filter_draft.type],A_FS_FILTER_TYPE);
+        file_filter_row(a,506,ICON_CLOCK,"Modified",browser_filter_dates[a->fs_filter_draft.date],A_FS_FILTER_DATE);
+        file_filter_row(a,622,ICON_TUNE,"Sort by",browser_filter_orders[a->fs_filter_draft.sort],A_FS_FILTER_SORT);
         button(a,(Rect){28,764,664,76},"Clear filters",A_FS_FILTER_RESET,true,false,0);
         render_keyboard(a);
         button(a,(Rect){28,1370,256,84},"Cancel",A_BACK,ui_free(a),false,0);

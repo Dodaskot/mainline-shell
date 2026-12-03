@@ -898,7 +898,7 @@ msgid "Antarctica"
 msgstr "Antarktis"
 
 msgid "Any date"
-msgstr ""
+msgstr "Beliebiges Datum"
 
 msgid "AOSP"
 msgstr "AOSP"
@@ -1765,7 +1765,7 @@ msgid "Clear browsing data"
 msgstr "Browserdaten löschen"
 
 msgid "Clear filters"
-msgstr ""
+msgstr "Filter leeren"
 
 msgid "Clears the Dalvik and ART runtime cache directories in Android Data."
 msgstr ""
@@ -2611,7 +2611,7 @@ msgid "FILE TRANSFER / MTP"
 msgstr "DATEIÜBERTRAGUNG / MTP"
 
 msgid "File type"
-msgstr ""
+msgstr "Dateityp"
 
 msgid "FILES"
 msgstr "DATEIEN"
@@ -2629,7 +2629,7 @@ msgid "Files of the same name are replaced; nothing else in the system is remove
 msgstr "Dateien gleichen Namens werden ersetzt; sonst wird im System nichts entfernt. Fehlende Konten werden mit ihren Passwörtern angelegt. Pakete werden über WLAN unter den Namen installiert, die dieses System ihnen gibt."
 
 msgid "Files only"
-msgstr ""
+msgstr "Nur Dateien"
 
 msgid "FILES, IN THIS ORDER"
 msgstr "DATEIEN, IN DIESER REIHENFOLGE"
@@ -2764,7 +2764,7 @@ msgid "Folder tree copied"
 msgstr "Ordnerbaum kopiert"
 
 msgid "Folders only"
-msgstr ""
+msgstr "Nur Ordner"
 
 msgid "For each, the package of the new system is installed."
 msgstr "Für jede wird das Paket des neuen Systems installiert."
@@ -3580,10 +3580,10 @@ msgid "Largest first"
 msgstr "Größte zuerst"
 
 msgid "Last 30 days"
-msgstr ""
+msgstr "Letzte 30 Tage"
 
 msgid "Last 7 days"
-msgstr ""
+msgstr "Letzte 7 Tage"
 
 msgid "Lavender"
 msgstr "Lavendel"
@@ -3640,7 +3640,7 @@ msgid "LINK TEXT"
 msgstr "LINKTEXT"
 
 msgid "Links only"
-msgstr ""
+msgstr "Nur Verknüpfungen"
 
 msgid "Linux"
 msgstr "Linux"
@@ -4024,7 +4024,7 @@ msgid "Name"
 msgstr "Name"
 
 msgid "NAME CONTAINS"
-msgstr ""
+msgstr "NAME ENTHÄLT"
 
 msgid "Name or part of it"
 msgstr "Name oder ein Teil davon"
@@ -4660,7 +4660,7 @@ msgid "Orange"
 msgstr "Orange"
 
 msgid "Other entries"
-msgstr ""
+msgstr "Andere Einträge"
 
 msgid "Other network"
 msgstr "Anderes Netzwerk"
@@ -5539,7 +5539,7 @@ msgid "Restoring userdata"
 msgstr "userdata wird wiederhergestellt"
 
 msgid "Results in the current folder."
-msgstr ""
+msgstr "Ergebnisse im aktuellen Ordner."
 
 msgid "Resume switch"
 msgstr "Umschalten fortsetzen"
@@ -5881,7 +5881,7 @@ msgid "Search"
 msgstr "Suchen"
 
 msgid "Search and filters"
-msgstr ""
+msgstr "Suche und Filter"
 
 msgid "Search in folder"
 msgstr "Im Ordner suchen"

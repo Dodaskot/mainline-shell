@@ -43,7 +43,7 @@ jobs:
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
             adwaita-icon-theme foot gnupg grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
-            tesseract tesseract-data-eng tesseract-data-deu xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo xorg-server-xvfb xorg-xauth
+            tesseract tesseract-data-eng tesseract-data-deu tesseract-data-ukr xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo xorg-server-xvfb xorg-xauth
       - name: Build and verify the desktop package as an ordinary user
         id: verify
         run: |
@@ -148,6 +148,8 @@ jobs:
             --stage "$mobile_stage" --artifacts "$out/mobile-cold-start"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
             --profile mobile --stage "$mobile_stage" --artifacts "$out/files-german-mobile"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
+            --profile mobile --language uk --stage "$mobile_stage" --artifacts "$out/files-ukrainian-mobile"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_browser.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-browser" --cpu --allow-sandbox-fallback
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_display_provider.py" \
@@ -216,6 +218,8 @@ jobs:
             "$stage" "$out/glass-backdrop-pixman" normal 1 pixman
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
             --stage "$stage" --artifacts "$out/files-german"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_locale.py" \
+            --language uk --stage "$stage" --artifacts "$out/files-ukrainian"
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_files_dialogs.py" \
             --stage "$stage" --artifacts "$out/files-dialogs"

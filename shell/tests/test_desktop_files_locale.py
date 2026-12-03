@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Check localized German Files controls and literal filenames in a Wayland session."""
+"""Check German and Ukrainian Files controls and literal filenames in a Wayland session."""
 import argparse
 from contextlib import ExitStack, closing
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import subprocess
+import time
+import unicodedata
 
 from PIL import Image
 
@@ -16,12 +19,46 @@ from test_sway_session import VirtualPointer, wait_for
 
 
 NAMES = ("Home folder", "Search in folder", "By name")
-GERMAN_SORT_TITLE = "Sortieren nach"
-GERMAN_SORT = ("Nach Name", "Neueste zuerst", "Älteste zuerst", "Größte zuerst")
 GERMAN_CAPTION = ("Fenster schließen", "Maximieren", "Minimieren")
 
 
-def exercise(stage, output, profile, gpu=False):
+@dataclass(frozen=True)
+class FilesLocale:
+    setting: int
+    ocr: str
+    home: str
+    files: str
+    home_folder: str
+    search: str
+    sort_title: str
+    sort_options: tuple[str, str, str, str]
+    filters: str
+    modified: str
+    dates: tuple[str, str, str]
+    clear: str
+    apply: str
+
+
+LOCALES = {
+    "de": FilesLocale(2, "deu", "Startseite", "Dateien", "Persönlicher Ordner", "Im Ordner suchen",
+                      "Sortieren nach", ("Nach Name", "Neueste zuerst", "Älteste zuerst", "Größte zuerst"),
+                      "Suche und Filter", "Geändert", ("Beliebiges Datum", "Letzte 7 Tage", "Letzte 30 Tage"),
+                      "Filter leeren", "Anwenden"),
+    "uk": FilesLocale(1, "ukr", "Домівка", "Файли", "Домівка", "Пошук у папці",
+                      "Сортувати за", ("За назвою", "Спочатку новіші", "Спочатку старіші", "Спочатку більші"),
+                      "Пошук і фільтри", "Дата зміни", ("Будь-яка дата", "За 7 днів", "За 30 днів"),
+                      "Очистити фільтри", "Застосувати"),
+}
+
+
+def normalized_label(value):
+    return " ".join("".join(char for char in unicodedata.normalize("NFKD", value.casefold())
+                            if not unicodedata.combining(char)).split())
+
+
+def exercise(stage, output, profile, gpu=False, language="de"):
+    locale = LOCALES[language]
+    by_name, newest, oldest, largest = locale.sort_options
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -30,14 +67,15 @@ def exercise(stage, output, profile, gpu=False):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     home = runtime / "home"
     home.mkdir()
-    for name, age in zip(NAMES, (3, 1, 2)):
+    now = time.time()
+    for name, age in zip(NAMES, (40, 1, 14)):
         path = home / name
         path.write_text(f"Literal filename fixture: {name}\n")
-        timestamp = 1700000000 - age * 3600
+        timestamp = now - age * 24 * 3600
         os.utime(path, (timestamp, timestamp))
     config = runtime / "config/mainline-shell"
     config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": 2, "animation": 5}))
+    (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": locale.setting, "animation": 5}))
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_HELPER=str(lib / "desktop.py"),
@@ -67,7 +105,7 @@ def exercise(stage, output, profile, gpu=False):
             except GLib.Error:
                 return []
 
-        def nodes(page="Dateien"):
+        def nodes(page=locale.files):
             while GLib.MainContext.default().iteration(False):
                 pass
             try:
@@ -91,25 +129,42 @@ def exercise(stage, output, profile, gpu=False):
             subprocess.run(["grim", "-l", "1", output / filename], env=env, check=True, timeout=5)
 
         def sort_menu():
-            found = matching(*GERMAN_SORT)
-            if found and found[GERMAN_SORT[0]].get_parent().get_description() == GERMAN_SORT_TITLE:
+            found = matching(*locale.sort_options)
+            if found and found[by_name].get_parent().get_description() == locale.sort_title:
                 return found
             return None
 
-        def capture_sort(filename):
+        def capture_text(filename, *labels, crop=None, segmentation="11"):
             def heading_visible():
                 capture(filename)
+                screenshot = output / filename
+                ocr_input = screenshot
+                if crop or not mobile:
+                    ocr_input = output / (screenshot.stem + "-ocr.png")
+                    with Image.open(screenshot) as image:
+                        frame = image.crop(crop) if crop else image
+                        frame.resize((frame.width * 2, frame.height * 2), Image.Resampling.BICUBIC).save(ocr_input)
                 words = subprocess.check_output(
-                    ["tesseract", output / filename, "stdout", "-l", "eng", "--psm", "11"],
+                    ["tesseract", ocr_input, "stdout", "-l", locale.ocr, "--psm", segmentation],
                     stderr=subprocess.DEVNULL, text=True, timeout=8)
-                (output / (Path(filename).stem + ".ocr.txt")).write_text(words)
-                return GERMAN_SORT_TITLE in " ".join(words.split())
+                (output / (screenshot.stem + ".ocr.txt")).write_text(words)
+                return all(normalized_label(label) in normalized_label(words) for label in labels)
 
-            wait_for(heading_visible, "visible German sort menu title", client)
+            wait_for(heading_visible, f"visible localized text {labels}", client)
 
         def box(node):
             rect = node.get_extents(Atspi.CoordType.WINDOW)
             return rect.x, rect.y, rect.width, rect.height
+
+        def filter_crop(node):
+            state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
+            output = state["outputs"][0]
+            x, y, w, h = box(node)
+            if not mobile:
+                view = next(item["rect"] for item in state["windows"] if item["app"] == "org.dodaskot.MainlineShell.Files")
+                x += view["x"] - output["rect"]["x"]
+                y += view["y"] - output["rect"]["y"]
+            return tuple(round(value * output["scale"]) for value in (x + 42, y + 3, x + w - 24, y + h - 3))
 
         def tap(pointer, node, width, height):
             x, y, w, h = box(node)
@@ -126,37 +181,71 @@ def exercise(stage, output, profile, gpu=False):
             return bounds if {item[3] for item in bounds} == {48} and len({item[0] for item in bounds}) == columns else None
 
         if mobile:
-            files = wait_for(lambda: nodes("Startseite").get("Dateien") or nodes("Home").get("Dateien"),
+            files = wait_for(lambda: nodes(locale.home).get(locale.files),
                              "mobile Files launcher", client)
             assert files.do_action(0)
         rows = wait_for(lambda: matching(*NAMES), "literal English filenames", client)
         assert all(rows[name].get_extents(Atspi.CoordType.WINDOW).width > 0 for name in NAMES)
         if gpu:
             wait_for(lambda: "glass on the GPU:" in (output / "files.log").read_text(), "GPU material", client)
-        capture("files.png")
-        toolbar = ("Im Ordner suchen", GERMAN_SORT_TITLE)
-        if not mobile:
-            toolbar = ("Persönlicher Ordner", *toolbar)
-        initial = wait_for(lambda: matching(*NAMES, *toolbar), "German Files controls alongside literal filenames", client)
-        if not mobile:
-            wait_for(lambda: matching(*GERMAN_CAPTION), "German caption buttons", client)
-        sort = initial.get(GERMAN_SORT_TITLE)
+        toolbar = (locale.search, locale.sort_title)
+        if mobile:
+            capture_text("files.png", locale.home_folder, by_name)
+        else:
+            toolbar = (locale.home_folder, *toolbar)
+            capture_text("files.png", locale.modified)
+            if language == "de":
+                wait_for(lambda: matching(*GERMAN_CAPTION), "German caption buttons", client)
+        initial = wait_for(lambda: matching(*NAMES, *toolbar), "localized Files controls alongside literal filenames", client)
+
+        def filter_option(value):
+            name = f"{locale.modified} · {value}"
+            return wait_for(lambda: nodes(locale.filters).get(name), name, client)
+
+        def dated_files(*expected):
+            found = nodes()
+            return found if locale.search in found and set(NAMES).intersection(found) == set(expected) else None
+
+        assert initial[locale.search].do_action(0)
+        for index, value in enumerate(locale.dates):
+            option = filter_option(value)
+            assert box(option)[2] > 0 and box(option)[3] > 0
+            capture_text(f"modified-{index}.png", locale.modified, value, crop=filter_crop(option), segmentation="6")
+            if index < len(locale.dates) - 1:
+                assert option.do_action(0)
+        assert nodes(locale.filters)[locale.apply].do_action(0)
+        monthly = wait_for(lambda: dated_files(*NAMES[1:]), "only the 30-day literal filenames", client)
+        capture("files-last-thirty-days.png")
+        assert monthly[locale.search].do_action(0)
+        assert filter_option(locale.dates[2]).do_action(0)
+        assert filter_option(locale.dates[0]).do_action(0)
+        filter_option(locale.dates[1])
+        assert nodes(locale.filters)[locale.apply].do_action(0)
+        filtered = wait_for(lambda: dated_files(NAMES[1]), "only the 7-day literal filename", client)
+        capture("files-last-seven-days.png")
+        assert filtered[locale.search].do_action(0)
+        filter_option(locale.dates[1])
+        assert nodes(locale.filters)[locale.clear].do_action(0)
+        filter_option(locale.dates[0])
+        assert nodes(locale.filters)[locale.apply].do_action(0)
+        initial = wait_for(lambda: matching(*NAMES, *toolbar), "all literal filenames after clearing filters", client)
+        sort = initial.get(locale.sort_title)
         assert sort and sort.do_action(0), "Open the Files sort menu"
-        menu = wait_for(sort_menu, "German sort menu title and all four options", client)
+        menu = wait_for(sort_menu, "localized sort menu title and all four options", client)
         assert not {"By name", "Newest first", "Oldest first", "Largest first"}.intersection(menu)
-        capture_sort("sort.png")
+        capture_text("sort.png", locale.sort_title)
         responsive = None
         if mobile:
             pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
-            portrait = wait_for(lambda: menu_boxes(GERMAN_SORT, 1), "48 lp portrait sort options", client)
+            portrait = wait_for(lambda: menu_boxes(locale.sort_options, 1), "48 lp portrait sort options", client)
             assert portrait[0][2] >= 480, portrait
             subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--transform", "90"],
                            env=env, check=True, timeout=5)
-            landscape = wait_for(lambda: menu_boxes(GERMAN_SORT, 2), "48 lp landscape sort options in two columns", client)
+            landscape = wait_for(lambda: menu_boxes(locale.sort_options, 2), "48 lp landscape sort options in two columns", client)
             span = max(x + w for x, y, w, h in landscape) - min(item[0] for item in landscape)
             assert span >= 640, landscape
-            capture_sort("sort-rotated.png")
-            tap(pointer, nodes()["Größte zuerst"], 1204, 540)
+            capture_text("sort-rotated.png", locale.sort_title)
+            tap(pointer, nodes()[largest], 1204, 540)
             expected_order = sorted(NAMES, key=lambda name: (home / name).stat().st_size, reverse=True)
 
             def largest_files():
@@ -171,19 +260,19 @@ def exercise(stage, output, profile, gpu=False):
                 # The modal dim covers the output to the left of the centered Files column too.
                 x, y = 40, 60
                 assert sum(scrim.getpixel((x, y))[:3]) < sum(base.getpixel((x, y))[:3]) - 70
-            tap(pointer, ordered["Sortieren nach"], 1204, 540)
-            wait_for(lambda: menu_boxes(GERMAN_SORT, 2), "reopened landscape sort", client)
+            tap(pointer, ordered[locale.sort_title], 1204, 540)
+            wait_for(lambda: menu_boxes(locale.sort_options, 2), "reopened landscape sort", client)
             subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--transform", "normal"],
                            env=env, check=True, timeout=5)
-            wait_for(lambda: menu_boxes(GERMAN_SORT, 1), "sort after returning to portrait", client)
-            menu = wait_for(sort_menu, "German sort menu after returning to portrait", client)
-            capture_sort("sort-portrait-return.png")
+            wait_for(lambda: menu_boxes(locale.sort_options, 1), "sort after returning to portrait", client)
+            menu = wait_for(sort_menu, "sort menu after returning to portrait", client)
+            capture_text("sort-portrait-return.png", locale.sort_title)
             responsive = {"sort_portrait": portrait, "sort_landscape": landscape, "landscape_list_width": list_width}
         expected_orders = {
-            "Neueste zuerst": sorted(NAMES, key=lambda name: (home / name).stat().st_mtime_ns, reverse=True),
-            "Älteste zuerst": sorted(NAMES, key=lambda name: (home / name).stat().st_mtime_ns),
-            "Größte zuerst": sorted(NAMES, key=lambda name: (home / name).stat().st_size, reverse=True),
-            "Nach Name": sorted(NAMES),
+            newest: sorted(NAMES, key=lambda name: (home / name).stat().st_mtime_ns, reverse=True),
+            oldest: sorted(NAMES, key=lambda name: (home / name).stat().st_mtime_ns),
+            largest: sorted(NAMES, key=lambda name: (home / name).stat().st_size, reverse=True),
+            by_name: sorted(NAMES),
         }
 
         def ordered_rows(expected):
@@ -195,10 +284,10 @@ def exercise(stage, output, profile, gpu=False):
         for choice, expected in expected_orders.items():
             assert menu[choice].do_action(0), choice
             rows = wait_for(lambda: ordered_rows(expected), f"literal filenames ordered by {choice}", client)
-            if choice != GERMAN_SORT[0]:
-                assert rows[GERMAN_SORT_TITLE].do_action(0)
-                menu = wait_for(sort_menu, "reopened German sort menu", client)
-        if mobile:
+            if choice != by_name:
+                assert rows[locale.sort_title].do_action(0)
+                menu = wait_for(sort_menu, "reopened sort menu", client)
+        if mobile and language == "de":
             folder_label = next(name for name in nodes() if name in ("Folder actions", "Ordneraktionen"))
             tap(pointer, nodes()[folder_label], 540, 1204)
             folder = wait_for(lambda: matching("Neue Textdatei", "Alle auswählen", "Aktualisieren", "Schließen"),
@@ -239,8 +328,10 @@ def exercise(stage, output, profile, gpu=False):
             wait_for(toast_visible, "a visible file copy toast in the reflowed list", client)
         for name in NAMES:
             assert (home / name).read_text() == f"Literal filename fixture: {name}\n"
-        result = {"profile": profile, "gpu": gpu, "toolbar": toolbar, "sort_title": GERMAN_SORT_TITLE,
-                  "sort_options": GERMAN_SORT, "applied_orders": expected_orders,
+        result = {"profile": profile, "language": language, "gpu": gpu, "toolbar": toolbar,
+                  "sort_title": locale.sort_title, "sort_options": locale.sort_options, "applied_orders": expected_orders,
+                  "modified": locale.modified, "date_options": locale.dates, "seven_days_matches": [NAMES[1]],
+                  "thirty_days_matches": list(NAMES[1:]),
                   "literal_filenames": list(NAMES), "responsive": responsive}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
         print(json.dumps(result, ensure_ascii=False), flush=True)
@@ -252,7 +343,8 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--profile", choices=("desktop", "mobile"), default="desktop")
+    parser.add_argument("--language", choices=LOCALES, default="de")
     parser.add_argument("--gpu", action="store_true", help="run the same GUI assertions with the GPU helper")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language)
