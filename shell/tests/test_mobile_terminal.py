@@ -65,6 +65,59 @@ finally:
 '''
 
 
+def find_up_button(renderer, client, session):
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    prefix = b"DBUS_SESSION_BUS_ADDRESS="
+    address = next(value[len(prefix):] for value in Path(f"/proc/{renderer}/environ").read_bytes().split(b"\0")
+                   if value.startswith(prefix))
+    bus_variables = ("DBUS_SESSION_BUS_ADDRESS", "AT_SPI_BUS_ADDRESS")
+    previous = {key: os.environ.pop(key) for key in bus_variables if key in os.environ}
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = os.fsdecode(address)
+    Atspi.init()
+
+    def children(node):
+        node.clear_cache()
+        for index in range(node.get_child_count()):
+            child = node.get_child_at_index(index)
+            if child is not None:
+                yield child
+
+    def button(node):
+        if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == "Up":
+            return node
+        for child in children(node):
+            if found := button(child):
+                return found
+        return None
+
+    def up_bounds():
+        while GLib.MainContext.default().iteration(False):
+            pass
+        try:
+            for app in children(Atspi.get_desktop(0)):
+                if app.get_process_id() != client:
+                    continue
+                target = button(app)
+                if target and target.get_state_set().contains(Atspi.StateType.SHOWING):
+                    rect = target.get_extents(Atspi.CoordType.WINDOW)
+                    if rect.width >= 48 and rect.height >= 48:
+                        return rect.x, rect.y, rect.width, rect.height
+        except GLib.Error:
+            return None
+        return None
+
+    try:
+        return wait_for(up_bounds, "visible accessible Up touch control", session)
+    finally:
+        Atspi.exit()
+        for key in bus_variables:
+            os.environ.pop(key, None)
+        os.environ.update(previous)
+
+
 def exercise(stage, control, result):
     with tempfile.TemporaryDirectory(prefix="ml-mob-vte.", dir="/tmp") as name, ExitStack() as stack:
         work = Path(name)
@@ -217,14 +270,21 @@ def exercise(stage, control, result):
                             "SIGWINCH on return to portrait", session)
         assert returned["pid"] == start["pid"] and returned["sizes"][-1]["rows"] == start["sizes"][-1]["rows"]
         screen("08-portrait-restored")
+        x, y, width, height = find_up_button(renderer, window["pid"], session)
         bounds = terminal()["rect"]
-        # The Up touch control is the second button in the arrow row.
-        click((round(bounds["width"] * 3 / 8), bounds["height"] - 82))
-        arrow = wait_for(lambda: pty() if "1b4f41" in pty()["received"] else None,
-                         "Up in application cursor mode (SS3 A)", session)
+        assert x >= 0 and y >= 0 and x + width <= bounds["width"] and y + height <= bounds["height"], (
+            "Up touch target outside the committed terminal", (x, y, width, height), bounds)
+        click((bounds["x"] + x + width // 2, bounds["y"] + y + height // 2))
+        try:
+            arrow = wait_for(lambda: pty() if "1b4f41" in pty()["received"] else None,
+                             "Up in application cursor mode (SS3 A)", session)
+        except RuntimeError as error:
+            screen("failed-application-up")
+            raise RuntimeError(f"{error}; Up={(x, y, width, height)}, window={terminal()}, "
+                               f"PTY={pty()}") from error
 
         press(68, 1)  # Shift+F10 opens the native terminal menu.
-        time.sleep(.25)
+        wait_for(lambda: word("09-context-menu", "Select"), "visible Select all", session)
         press(108)
         press(108)
         press(28)
@@ -237,7 +297,13 @@ def exercise(stage, control, result):
         screen("09-unicode-selection")
         os.kill(renderer, signal.SIGUSR2)
         wait_for(lambda: word("10-home-resume", "Favorites"), "Home visibly opened", session)
-        click(wait_for(lambda: word("10-home-resume", "Terminal"), "Home Terminal resume tile", session))
+        continue_label = word("10-home-resume", "Continue")
+        terminal_label = word("10-home-resume", "Terminal")
+        favorites_label = word("10-home-resume", "Favorites")
+        assert continue_label and terminal_label and favorites_label and (
+            continue_label[1] < terminal_label[1] < favorites_label[1]), (
+            "Home Continue must give the terminal a labeled resume row", continue_label, terminal_label, favorites_label)
+        click(terminal_label)
         wait_for(lambda: word("11-resumed-terminal", "Keyboard"), "original terminal visibly resumed", session)
         assert terminal()["id"] == window["id"] and terminal()["pid"] == window["pid"]
         screen("11-resumed-terminal")
@@ -245,7 +311,8 @@ def exercise(stage, control, result):
         wait_for(lambda: terminal() is None, "mobile terminal closed", session)
         return {"window": window, "before": start, "portrait_ime": portrait, "landscape_ime": landscape,
                 "landscape_after_hide": restored, "returned": returned, "unicode_clipboard": MARKER,
-                "application_up_bytes": arrow["received"], "same_window_and_pty": True, "closed": True}
+                "application_up_bytes": arrow["received"], "up_button_lp": [x, y, width, height],
+                "labeled_continue_row": True, "same_window_and_pty": True, "closed": True}
 
 
 if __name__ == "__main__":

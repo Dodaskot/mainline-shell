@@ -206,8 +206,11 @@ static void mobile_home_draw(App *a,const char *clock,const char *date){
         for(int n=0;n<rows.recent_count;n++){
             int index=rows.recent[n];
             desktop_state.task_ids[n]=wayland_window_id(index);
-            mobile_home_continue(a,(Rect){pad,y,w,resume},D_ACTIVATE+n,ICON_WINDOWS,n?4:3,
-                                 wayland_window_title(index),wayland_window_app_id(index));
+            const char *app_id=wayland_window_app_id(index);
+            bool terminal=!strcmp(app_id,mobile_terminal_app_id);
+            mobile_home_continue(a,(Rect){pad,y,w,resume},D_ACTIVATE+n,terminal?ICON_TERMINAL:ICON_WINDOWS,n?4:3,
+                                 terminal?tr("Terminal"):wayland_window_title(index),
+                                 terminal?tr("Current user session"):app_id);
             y+=resume+8;
         }
     }

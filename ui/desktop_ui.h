@@ -1189,6 +1189,8 @@ static bool desktop_action(App*a,int id){
        (id>=A_TERMINAL_THEME_ITEM&&id<A_TERMINAL_THEME_ITEM+TERMINAL_SCHEME_COUNT+THEME_FILE_MAX)||(id>=A_ANIMATION_ITEM&&id<A_ANIMATION_ITEM+ANIMATION_COUNT)||
        (id>=A_NAV_MODE&&id<A_NAV_MODE+3)||(id>=A_EFFECTS&&id<A_EFFECTS+FX_COUNT)||
        (id>=A_GLASS_DOWN&&id<A_GLASS_DOWN+GLASS_SETTING_COUNT)||(id>=A_GLASS_UP&&id<A_GLASS_UP+GLASS_SETTING_COUNT)||(id>=A_GLASS_STYLE&&id<A_GLASS_STYLE+GLASS_STYLE_COUNT))return false;
+    if (id == A_FS_RUN_SCRIPT && desktop_mobile_session &&
+        g_strcmp0(getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") != 0) return false;
     switch(id){
     case A_BACK:case A_DONE:case A_NAV_BACK:case A_MENU_CLOSE:case A_FILES:case A_TERMINAL:
     case D_THEME_CREATE:case A_THEME_EDIT:case A_THEME_ADD:case A_THEME_RESTORE:case A_TERMINAL_ADD:case A_THEME_USE:case A_THEME_CANCEL_PICK:

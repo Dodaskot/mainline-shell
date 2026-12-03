@@ -228,6 +228,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/caption-theme/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/gpu-startup/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-direct/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/mobile-terminal/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-display/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/pointer-resize/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/deferred-restore/**/*

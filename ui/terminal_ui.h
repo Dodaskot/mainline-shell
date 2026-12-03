@@ -336,13 +336,15 @@ static void terminal_queue(App*a,const void*bytes,size_t length){
     memcpy(a->terminal_input+a->terminal_input_length,bytes,length);a->terminal_input_length+=length;a->dirty=true;
 }
 #ifdef MAINLINE_SHELL
+static const char mobile_terminal_app_id[] = "org.dodaskot.MainlineShell.MobileTerminal";
+
 static bool terminal_mobile_vte(App *a) {
     /* Explicit file actions still send their reviewed command to the original PTY. */
     if (!desktop_mobile_session || a->terminal_command[0] ||
         g_strcmp0(getenv("MAINLINE_SHELL_MOBILE_VTE"), "1") != 0 ||
         g_strcmp0(getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") == 0) return false;
     for (int index = 0; index < wayland_window_count(); ++index) {
-        if (!strcmp(wayland_window_app_id(index), "org.dodaskot.MainlineShell.MobileTerminal") &&
+        if (!strcmp(wayland_window_app_id(index), mobile_terminal_app_id) &&
             wayland_window_activate(index)) return true;
     }
     const char *lib = getenv("MAINLINE_SHELL_LIBDIR");
