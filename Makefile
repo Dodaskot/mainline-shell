@@ -12,6 +12,7 @@ compositor:
 install-compositor: compositor
 	install -Dm755 compositor/mainline-compositor $(DESTDIR)$(PREFIX)/lib/mainline-shell/mainline-compositor
 	install -Dm755 compositor/mainline-desktop-control $(DESTDIR)$(PREFIX)/lib/mainline-shell/mainline-desktop-control
+	install -Dm755 shell/session/mainline-xwayland-launch $(DESTDIR)$(PREFIX)/lib/mainline-shell/mainline-xwayland-launch
 	install -Dm755 shell/session/native-session-start $(DESTDIR)$(PREFIX)/lib/mainline-shell/native-session-start
 	install -Dm644 compositor/LICENSE.tinywl $(DESTDIR)$(PREFIX)/share/licenses/mainline-shell/LICENSE.tinywl
 

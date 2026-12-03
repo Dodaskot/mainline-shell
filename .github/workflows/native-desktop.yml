@@ -43,7 +43,7 @@ jobs:
           source packaging/mainline-shell/desktop/PKGBUILD.in
           pacman -S --noconfirm --needed -- "${depends[@]}" "${makedepends[@]}" \
             adwaita-icon-theme foot gnupg grim pipewire-audio python-pillow sway ttf-dejavu wayland-utils wireplumber \
-            xdg-desktop-portal-gtk
+            xdg-desktop-portal-gtk xorg-xwayland xorg-xdpyinfo
       - name: Build and verify the desktop package as an ordinary user
         run: |
           useradd --create-home builder
@@ -76,6 +76,7 @@ jobs:
             --compositor "$lib/mainline-compositor" --chrome "$lib/desktop_chrome.py" --artifacts "$out/snap-limits"
           /usr/bin/python -B shell/tests/test_desktop_quick_details.py \
             --compositor-dir "$lib" --artifacts "$out/quick-details"
+          /usr/bin/python -B shell/tests/test_native_xwayland.py --stage "$stage" --artifacts "$out/xwayland"
           /usr/bin/python -B shell/tests/test_desktop_files_preview.py --stage "$stage" --artifacts "$out/files"
           /usr/bin/python -B shell/tests/test_desktop_files_mkdir.py --stage "$stage" --artifacts "$out/files-mkdir"
           /usr/bin/python -B shell/tests/test_desktop_files_shortcuts.py --stage "$stage" --artifacts "$out/files-shortcuts"
@@ -118,6 +119,7 @@ jobs:
             ${{ runner.temp }}/native-arch/directional-focus/
             ${{ runner.temp }}/native-arch/snap-limits/
             ${{ runner.temp }}/native-arch/quick-details/
+            ${{ runner.temp }}/native-arch/xwayland/
             ${{ runner.temp }}/native-arch/files/
             ${{ runner.temp }}/native-arch/files-mkdir/
             ${{ runner.temp }}/native-arch/files-shortcuts/

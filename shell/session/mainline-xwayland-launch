@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+authority=${MAINLINE_SHELL_XAUTHORITY:?}
+[ -f "$authority" ] && [ -r "$authority" ]
+exec /usr/bin/Xwayland "$@" -auth "$authority"

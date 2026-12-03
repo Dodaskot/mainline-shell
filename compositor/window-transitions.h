@@ -280,7 +280,7 @@ static void request_window_close(struct mainline_toplevel *window) {
                 WINDOW_CLOSE_GRACE_MS, opacity, 0.f);
         }
     }
-    wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+    window_send_close(window);
 }
 
 static void window_transition_unmap(struct mainline_toplevel *window) {

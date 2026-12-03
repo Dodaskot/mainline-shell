@@ -73,7 +73,7 @@ static void remember_window_output(struct mainline_toplevel *window) {
 	parked->area = home->usable;
 	parked->geometry = window->restored;
 	if (!window_is_placed(window)) {
-		parked->geometry = window->xdg_toplevel->base->geometry;
+		parked->geometry = window_geometry(window);
 		parked->geometry.x = window->scene_tree->node.x;
 		parked->geometry.y = window->scene_tree->node.y;
 	}
@@ -98,12 +98,12 @@ static void fit_parked_window(struct mainline_toplevel *window, const struct wlr
 	if (available > 0 && geometry.height > available) {
 		geometry.height = available;
 	}
-	const struct wlr_box *current = &window->xdg_toplevel->base->geometry;
+	struct wlr_box current = window_geometry(window);
 	if (geometry.width > 0 && geometry.height > 0 &&
-			(geometry.width != current->width || geometry.height != current->height)) {
-		wlr_xdg_toplevel_set_size(window->xdg_toplevel, geometry.width, geometry.height);
+			(geometry.width != current.width || geometry.height != current.height)) {
+		window_set_size(window, geometry.width, geometry.height);
 	}
-	wlr_scene_node_set_position(&window->scene_tree->node, geometry.x, geometry.y);
+	window_set_position(window, geometry.x, geometry.y);
 }
 
 static void evacuate_window(struct mainline_toplevel *window, struct mainline_output *fallback) {

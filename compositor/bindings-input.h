@@ -57,12 +57,12 @@ static void binding_focus(struct mainline_server *server, const char *target) {
 			}
 			distance = delta > 0 ? delta : delta + ((int64_t)UINT32_MAX + 1);
 		} else {
-			const struct wlr_box *a = &current->xdg_toplevel->base->geometry;
-			const struct wlr_box *b = &candidate->xdg_toplevel->base->geometry;
+			struct wlr_box a = window_geometry(current);
+			struct wlr_box b = window_geometry(candidate);
 			int64_t dx = (int64_t)candidate->scene_tree->node.x - current->scene_tree->node.x +
-				((int64_t)b->width - a->width) / 2;
+				((int64_t)b.width - a.width) / 2;
 			int64_t dy = (int64_t)candidate->scene_tree->node.y - current->scene_tree->node.y +
-				((int64_t)b->height - a->height) / 2;
+				((int64_t)b.height - a.height) / 2;
 			int64_t forward = direction < 2 ? dx : dy;
 			if (direction == 0 || direction == 2) {
 				forward = -forward;
@@ -117,7 +117,7 @@ static void binding_move(struct mainline_toplevel *window, const struct binding_
 		center_window(window);
 	} else {
 		const struct wlr_box *area = &window->output->usable;
-		const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
+		struct wlr_box geometry = window_geometry(window);
 		struct wlr_scene_node *node = &window->scene_tree->node;
 		int dx = 0, dy = 0;
 		switch (action->target[0]) {
@@ -127,11 +127,11 @@ static void binding_move(struct mainline_toplevel *window, const struct binding_
 		case 'd': dy = action->amount; break;
 		}
 		/* Keep a window reachable even when its own size exceeds usable space. */
-		wlr_scene_node_set_position(node,
+		window_set_position(window,
 			binding_clamp((int64_t)node->x + dx, area->x,
-				area->x + area->width - (geometry->width < 32 ? geometry->width : 32)),
+				area->x + area->width - (geometry.width < 32 ? geometry.width : 32)),
 			binding_clamp((int64_t)node->y + dy, area->y,
-				area->y + area->height - (geometry->height < 32 ? geometry->height : 32)));
+				area->y + area->height - (geometry.height < 32 ? geometry.height : 32)));
 		window_decoration_keep_visible(window);
 	}
 	desktop_changed(window->server);
@@ -142,17 +142,16 @@ static void binding_resize(struct mainline_toplevel *window, const struct bindin
 		return;
 	}
 	clear_parked_window(window);
-	struct wlr_xdg_toplevel *toplevel = window->xdg_toplevel;
-	const struct wlr_box *geometry = &toplevel->base->geometry;
-	int width = toplevel->scheduled.width > 0 ? toplevel->scheduled.width : geometry->width;
-	int height = toplevel->scheduled.height > 0 ? toplevel->scheduled.height : geometry->height;
+	struct wlr_box target = window_requested_geometry(window);
+	struct wlr_box minimum = window_size_limits(window, false);
+	struct wlr_box maximum = window_size_limits(window, true);
 	bool horizontal = action->target[0] == 'w';
-	int minimum = horizontal ? toplevel->current.min_width : toplevel->current.min_height;
-	int maximum = horizontal ? toplevel->current.max_width : toplevel->current.max_height;
-	int *dimension = horizontal ? &width : &height;
-	*dimension = binding_clamp((int64_t)*dimension + action->amount, minimum > 0 ? minimum : 1,
-		maximum > 0 ? maximum : 32768);
-	wlr_xdg_toplevel_set_size(toplevel, width, height);
+	int smaller = horizontal ? minimum.width : minimum.height;
+	int larger = horizontal ? maximum.width : maximum.height;
+	int *dimension = horizontal ? &target.width : &target.height;
+	*dimension = binding_clamp((int64_t)*dimension + action->amount, smaller > 0 ? smaller : 1,
+		larger > 0 ? larger : 32768);
+	window_set_size(window, target.width, target.height);
 }
 
 static void binding_run(struct mainline_server *server, const struct native_binding *binding) {
@@ -262,8 +261,8 @@ static void keyboard_focus_changed(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, keyboard_focus_change);
 	update_inhibitors(server);
 	struct wlr_seat_keyboard_focus_change_event *event = data;
-	window_decoration_focus(event->old_surface);
-	window_decoration_focus(event->new_surface);
+	window_decoration_focus(server, event->old_surface);
+	window_decoration_focus(server, event->new_surface);
 }
 
 static bool keyboard_inhibited(const struct mainline_server *server) {

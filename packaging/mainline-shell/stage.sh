@@ -39,7 +39,8 @@ install -m644 "$root/shell/session/keyboard.py" "$lib/keyboard.py"
 install -Dm644 "$root/shell/session/mainline-portals.conf" "$share/xdg-desktop-portal/mainline-portals.conf"
 install -Dm644 "$root/shell/session/mainline-shell.desktop" "$share/applications/org.dodaskot.MainlineShell.desktop"
 if [ "$profile" = desktop ]; then
-    install -m755 "$root/compositor/mainline-compositor" "$root/compositor/mainline-desktop-control" "$lib/"
+    install -m755 "$root/compositor/mainline-compositor" "$root/compositor/mainline-desktop-control" \
+        "$root/shell/session/mainline-xwayland-launch" "$lib/"
     install -m755 "$root/shell/session/native-session-start" "$lib/native-session-start"
     install -m644 "$root"/shell/session/desktop_*.py "$lib/"
     python3 "$root/shell/session/build_theme_assets.py" "$root/ui" "$lib"

@@ -246,7 +246,7 @@ static struct caption_buffer *caption_paint(struct mainline_toplevel *window,
 	cairo_line_to(cr, width - 1, 1.5);
 	cairo_set_source_rgba(cr, 1, 1, 1, visual->focused ? .32 : .15);
 	cairo_stroke(cr);
-	caption_title(cr, window->xdg_toplevel->title,
+	caption_title(cr, window_title(window),
 		caption_button_x(width, CAPTION_TARGET_MINIMIZE) - 25, palette.text, visual->focused);
 	for (enum caption_target target = CAPTION_TARGET_MINIMIZE; target <= CAPTION_TARGET_CLOSE; ++target) {
 		caption_paint_button(cr, &palette, width, target, visual);
@@ -267,11 +267,16 @@ static void window_decoration_keep_visible(struct mainline_toplevel *window) {
 	struct wlr_scene_node *node = &window->scene_tree->node;
 	int top = window->output->usable.y + CAPTION_HEIGHT;
 	if (node->y < top) {
-		wlr_scene_node_set_position(node, node->x, top);
+		window_set_position(window, node->x, top);
 	}
 }
 
 static int window_decoration_configure_height(const struct mainline_toplevel *window) {
+#ifdef MAINLINE_HAS_XWAYLAND
+	if (window->x11) {
+		return window_decoration_height(window);
+	}
+#endif
 	return window->decoration &&
 		window->decoration->scheduled_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
 		? CAPTION_HEIGHT : 0;
@@ -283,12 +288,15 @@ static bool caption_accepts_input(struct wlr_scene_buffer *buffer, double *sx, d
 
 static void window_decoration_draw(struct mainline_toplevel *window, bool refresh) {
 	struct mainline_server *server = window->server;
-	int width = window->xdg_toplevel->base->geometry.width;
 	if (!window_decoration_height(window) || window->fullscreen ||
-			!window->xdg_toplevel->base->surface->mapped || width <= 0) {
+			!window->surface || !window->surface->mapped) {
 		if (window->caption) {
 			wlr_scene_node_set_enabled(&window->caption->node, false);
 		}
+		return;
+	}
+	int width = window_geometry(window).width;
+	if (width <= 0) {
 		return;
 	}
 
@@ -296,7 +304,7 @@ static void window_decoration_draw(struct mainline_toplevel *window, bool refres
 	struct caption_visual visual = {
 		.width = width,
 		.scale = output_scale <= 1 ? 1 : output_scale <= 2 ? 2 : 3,
-		.focused = server->seat->keyboard_state.focused_surface == window->xdg_toplevel->base->surface,
+		.focused = server->seat->keyboard_state.focused_surface == window->surface,
 		.maximized = window->maximized,
 		.hovered = server->caption_hover == window ? server->caption_hover_target : CAPTION_TARGET_NONE,
 		.pressed = server->caption_press == window ? server->caption_press_target : CAPTION_TARGET_NONE,
@@ -384,12 +392,23 @@ static void window_decoration_new(struct wl_listener *listener, void *data) {
 	window_decoration_configure(window);
 }
 
-static void window_decoration_focus(struct wlr_surface *surface) {
+static void window_decoration_focus(struct mainline_server *server, struct wlr_surface *surface) {
 	struct wlr_xdg_toplevel *xdg = surface ? wlr_xdg_toplevel_try_from_wlr_surface(surface) : NULL;
 	struct wlr_scene_tree *tree = xdg ? xdg->base->data : NULL;
 	if (tree && tree->node.data) {
 		window_decoration_draw(tree->node.data, false);
 	}
+#ifdef MAINLINE_HAS_XWAYLAND
+	if (surface && !xdg && server->xwayland) {
+		struct mainline_toplevel *window;
+		wl_list_for_each(window, &server->toplevels, link) {
+			if (window->x11 && window->surface == surface) {
+				window_decoration_draw(window, false);
+				break;
+			}
+		}
+	}
+#endif
 }
 
 static struct mainline_toplevel *window_decoration_at(struct mainline_server *server,

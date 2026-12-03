@@ -129,6 +129,7 @@ static void on_unlock(struct wl_listener *listener, void *data) {
 	struct mainline_lock *lock = wl_container_of(listener, lock, unlock);
 	struct mainline_server *server = lock->server;
 	server->locked = false;
+	xwayland_update_seat(server);
 	wlr_scene_node_set_enabled(&server->lock_backgrounds->node, false);
 	wlr_scene_node_set_enabled(&server->lock_surfaces->node, false);
 	wlr_seat_keyboard_notify_clear_focus(server->seat);
@@ -171,6 +172,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
 	bool already_locked = server->locked;
 	cancel_screenshot(server);
 	server->locked = true;
+	xwayland_update_seat(server);
 	window_transitions_reset(server);
 	binding_cancel(server);
 	desktop_changed(server);

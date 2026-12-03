@@ -119,7 +119,7 @@ static void desktop_get_state(struct wl_client *client, struct wl_resource *reso
 		if (!has_workspaces && workspace_available(window->output) && !workspace_on_active(window)) {
 			continue;
 		}
-		struct wlr_box geometry = window->xdg_toplevel->base->geometry;
+		struct wlr_box geometry = window_geometry(window);
 		struct wlr_scene_node *node = &window->scene_tree->node;
 		uint32_t flags = (window == server->focused ? MAINLINE_DESKTOP_V1_WINDOW_STATE_FOCUSED : 0)
 			| (window->maximized ? MAINLINE_DESKTOP_V1_WINDOW_STATE_MAXIMIZED : 0)
@@ -132,10 +132,9 @@ static void desktop_get_state(struct wl_client *client, struct wl_resource *reso
 				flags |= MAINLINE_DESKTOP_V1_WINDOW_STATE_SNAP_RIGHT;
 			}
 		}
-		pid_t pid = 0;
-		wl_client_get_credentials(window->xdg_toplevel->base->client->client, &pid, NULL, NULL);
-		mainline_desktop_v1_send_window(resource, window->id, pid, string_or_empty(window->xdg_toplevel->title),
-			string_or_empty(window->xdg_toplevel->app_id), window->output ? window->output->wlr_output->name : "",
+		pid_t pid = window_pid(window);
+		mainline_desktop_v1_send_window(resource, window->id, pid, window_title(window),
+			window_app_id(window), window->output ? window->output->wlr_output->name : "",
 			flags, node->x, node->y, geometry.width, geometry.height);
 		if (has_workspaces && workspace_available(window->output)) {
 			mainline_desktop_v1_send_window_workspace(resource, window->id,

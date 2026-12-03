@@ -46,7 +46,7 @@ static bool workspace_on_active(const struct mainline_toplevel *window) {
 
 static bool workspace_window_visible(const struct mainline_toplevel *window) {
 	return window && workspace_on_active(window) && !window->minimized &&
-		window->xdg_toplevel->base->surface->mapped;
+		window->surface->mapped;
 }
 
 static struct mainline_toplevel *workspace_front_window(const struct mainline_output *output) {
@@ -126,7 +126,7 @@ static void workspace_focus_output(struct mainline_output *output) {
 		focus_toplevel(candidate);
 	} else {
 		if (server->focused) {
-			wlr_xdg_toplevel_set_activated(server->focused->xdg_toplevel, false);
+			window_set_activated(server->focused, false);
 			if (server->focused->foreign) {
 				wlr_foreign_toplevel_handle_v1_set_activated(server->focused->foreign, false);
 			}
@@ -148,7 +148,7 @@ static bool workspace_select(struct mainline_output *output, uint32_t number) {
 
 static bool workspace_move_window(struct mainline_toplevel *window, uint32_t number) {
 	if (!window || window->server->locked || !workspace_available(window->output) ||
-			!window->xdg_toplevel->base->surface->mapped || number == 0 || number > MAINLINE_WORKSPACE_COUNT) {
+			!window->surface->mapped || number == 0 || number > MAINLINE_WORKSPACE_COUNT) {
 		return false;
 	}
 	if (window->workspace == number - 1) {

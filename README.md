@@ -11,6 +11,8 @@ A C compiler, Make, pkg-config, Wayland client and protocols, xkbcommon, Pango/C
 
 The direct sessions also require wlroots 0.20 and their platform dependencies. `make install-desktop` and `make install-mobile` stage the corresponding login entry and components. Set `DESTDIR` and `PREFIX` when building a package. A regular user can start an installed session from a local TTY with `mainline-shell-session --direct` on a desktop or `mainline-shell-mobile` on a phone.
 
+The direct desktop session also supports legacy X11 applications when wlroots has Xwayland support and the system has `Xwayland` installed. It starts Xwayland on demand with a private authority file scoped to that login. Set `MAINLINE_SHELL_XWAYLAND=0` to disable it for a desktop session.
+
 [Session, hardware integration and tests](shell/README.md) · [Native packages and signed repositories](packaging/mainline-shell/README.md) · [Source and licenses](docs/mainline-shell-provenance.md)
 
 ## Use the shell
