@@ -192,40 +192,45 @@ static void render_mobile_text_prompt(App *a){
     mobile_text_navigation(a);
 }
 
-typedef struct {Rect panel, path, buttons;int rows;} MobileWriteReview;
-
-static DesktopText *mobile_review_path_layout(const App *a,int width){
-    return desktop_layout(a->fs_pending.path,MOBILE_FONT_BODY,width-22,PATH_LEN,nx(20),false);
-}
+typedef struct {
+    Rect panel, path, buttons;
+    PangoLayout *text;
+    int rows;
+    unsigned pages;
+} MobileWriteReview;
 
 static MobileWriteReview mobile_text_review_layout(const App *a){
     int w=MIN(560,mobile_home_width()-2*MOBILE_PAGE_MARGIN_LP);
     int available=mobile_text_dialog_bottom(a)-MOBILE_HOME_STATUS_HEIGHT-8;
     int capacity=CLAMP((available-194)/20,1,8);
-    int rows=CLAMP(mobile_review_path_layout(a,w-24)->lines,1,capacity),h=194+rows*20;
+    PangoLayout *text=desktop_literal_path_layout(a->fs_pending.path,MOBILE_FONT_BODY,w-46);
+    int lines=pango_layout_get_line_count(text);
+    int rows=CLAMP(lines,1,capacity),h=194+rows*20;
     int x=(mobile_home_width()-w)/2,y=MOBILE_HOME_STATUS_HEIGHT+MAX(4,(available-h)/2);
     return (MobileWriteReview){.panel={x,y,w,h},.path={x+12,y+86,w-24,rows*20+10},
-                               .buttons={x+12,y+h-60,w-24,MOBILE_CONTROL_LP},.rows=rows};
+                               .buttons={x+12,y+h-60,w-24,MOBILE_CONTROL_LP},.text=text,
+                               .rows=rows,.pages=MAX(1,(lines+rows-1)/rows)};
 }
 
 static unsigned int mobile_text_review_pages(const App *a){
     MobileWriteReview review=mobile_text_review_layout(a);
-    return MAX(1,(mobile_review_path_layout(a,review.path.w)->lines+review.rows-1)/review.rows);
+    g_object_unref(review.text);
+    return review.pages;
 }
 
 static void mobile_text_review_draw_path(App *a,MobileWriteReview review){
     Rect box=review.path;
     desktop_settings_tile(a,box,0,13,-1);
     fx_flush(a);
-    DesktopText *path=mobile_review_path_layout(a,box.w);
     cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)a->pixels,CAIRO_FORMAT_RGB24,NW,NH,NW*4);
     cairo_t *cr=cairo_create(surface);
     cairo_rectangle(cr,nx(box.x+9),nx(box.y+2),nx(box.w-18),nx(box.h-4));
     cairo_clip(cr);
     mobile_text_dialog_ink(cr);
     unsigned int start=a->fs_confirm_page*review.rows;
-    for(int row=0;row<review.rows&&start+(unsigned)row<(unsigned)path->lines;row++){
-        PangoLayoutLine *line=pango_layout_get_line_readonly(path->layout,(int)start+row);
+    for(int row=0;row<review.rows;row++){
+        PangoLayoutLine *line=pango_layout_get_line_readonly(review.text,(int)start+row);
+        if(!line)break;
         cairo_move_to(cr,nx(box.x+11),nx(box.y+21+row*20));
         pango_cairo_show_layout_line(cr,line);
     }
@@ -237,7 +242,7 @@ static void mobile_text_review_draw_path(App *a,MobileWriteReview review){
 static void render_mobile_text_review(App *a){
     MobileWriteReview review=mobile_text_review_layout(a);
     Rect panel=review.panel,path=review.path;
-    unsigned int pages=mobile_text_review_pages(a);
+    unsigned int pages=review.pages;
     a->fs_confirm_page=MIN(a->fs_confirm_page,pages-1);
     char clock[64],date[64];
     clock_text(a,clock,sizeof(clock),date,sizeof(date));
@@ -261,6 +266,7 @@ static void render_mobile_text_review(App *a){
     else snprintf(target,sizeof(target),tr("To: %.170s"),volume);
     mobile_home_label(a,(Rect){path.x+2,path.y-31,path.w-4,26},MOBILE_FONT_SECONDARY,1,MUTED,target,false);
     mobile_text_review_draw_path(a,review);
+    g_object_unref(review.text);
     const char *note=a->fs_pending.create?"Create this text file. An existing file will not be overwritten.":
                       "Replace this file only if its contents still match the version you opened.";
     mobile_home_label(a,(Rect){path.x+2,path.y+path.h+1,path.w-4,36},MOBILE_FONT_SECONDARY,2,MUTED,tr(note),false);

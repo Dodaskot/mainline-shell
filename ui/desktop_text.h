@@ -114,6 +114,20 @@ static DesktopText *desktop_single_line(const char *s, int font, int width)
     return desktop_layout(s, font, width, 1, nx(height[font]), false);
 }
 
+static PangoLayout *desktop_literal_path_layout(const char *path, int font, int width)
+{
+    PangoLayout *layout = pango_layout_copy(desktop_single_line(path, font, -1)->layout);
+    PangoAttrList *attributes = pango_attr_list_new();
+    pango_attr_list_insert(attributes, pango_attr_insert_hyphens_new(FALSE));
+    pango_layout_set_attributes(layout, attributes);
+    pango_attr_list_unref(attributes);
+    pango_layout_set_single_paragraph_mode(layout, FALSE);
+    pango_layout_set_auto_dir(layout, FALSE);
+    pango_layout_set_width(layout, nx(width) * PANGO_SCALE);
+    pango_layout_set_wrap(layout, PANGO_WRAP_CHAR);
+    return layout;
+}
+
 typedef struct {
     PangoLayoutLine *line;
     int x;

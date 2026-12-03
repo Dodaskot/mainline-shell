@@ -61,16 +61,7 @@ static void desktop_file_dialog_action(App *a,Rect box,int id,const char *label,
 }
 
 static PangoLayout *desktop_file_review_layout(const char *path){
-    PangoLayout *layout=pango_layout_copy(desktop_single_line(path,DESKTOP_FONT_SECONDARY,-1)->layout);
-    PangoAttrList *attributes=pango_attr_list_new();
-    pango_attr_list_insert(attributes,pango_attr_insert_hyphens_new(FALSE));
-    pango_layout_set_attributes(layout,attributes);
-    pango_attr_list_unref(attributes);
-    pango_layout_set_single_paragraph_mode(layout,FALSE);
-    pango_layout_set_auto_dir(layout,FALSE);
-    pango_layout_set_width(layout,nx(DESKTOP_FILE_REVIEW_PATH_WIDTH)*PANGO_SCALE);
-    pango_layout_set_wrap(layout,PANGO_WRAP_CHAR);
-    return layout;
+    return desktop_literal_path_layout(path,DESKTOP_FONT_SECONDARY,DESKTOP_FILE_REVIEW_PATH_WIDTH);
 }
 
 static unsigned desktop_file_review_pages(const FileRequest *q){
