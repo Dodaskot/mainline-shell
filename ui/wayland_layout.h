@@ -556,6 +556,65 @@ static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wal
     return true;
 }
 
+/* Fixed controls are drawn in a 1.5x canvas. Sample their pixel centers when
+ * projecting them to the desktop buffer so fine strokes keep their coverage. */
+typedef struct { int low,high; unsigned weight; } ShellRasterSample;
+
+static ShellRasterSample layout_sample(int position,int offset,int size,int extent,int minimum,int maximum){
+    int64_t numerator=(int64_t)(2*position+1)*size*128;
+    int coordinate=offset*256+layout_floor_ratio(numerator,extent)-128;
+    coordinate=CLAMP(coordinate,minimum*256,maximum*256);
+    int a=coordinate/256;
+    return (ShellRasterSample){a,MIN(a+1,maximum),(unsigned)coordinate%256};
+}
+
+static inline uint32_t layout_lerp(uint32_t a,uint32_t b,unsigned weight){
+    const uint32_t red_blue=0xff00ffu, green=0x00ff00u, complement=256u-weight;
+    uint32_t rb=((a&red_blue)*complement+(b&red_blue)*weight+0x800080u)>>8;
+    uint32_t g=((a&green)*complement+(b&green)*weight+0x8000u)>>8;
+    return (rb&red_blue)|(g&green);
+}
+
+static void layout_compose_desktop_group(const uint32_t *source,const uint32_t *wall,size_t stride,
+                                         uint32_t *frame,int width,ShellGroup group,Rect d,
+                                         int left,int right,int first,int limit){
+    Rect s=group.source;
+    int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h);
+    int end_x=MIN(sx+sw-1,NW-1),start_y=MAX(0,sy-nx(group.paint_before));
+    int end_y=MIN(NH-1,sy+sh+nx(group.paint_after)-1);
+    ShellRasterSample columns[8192];
+    for(int x=left;x<right;x++)columns[x]=layout_sample(x-d.x,sx,sw,d.w,sx,end_x);
+    for(int y=first;y<limit;y++){
+        ShellRasterSample sample=layout_sample(y,sy,sh,d.h,start_y,end_y);
+        const uint32_t *upper=source+(size_t)sample.low*stride,*lower=source+(size_t)sample.high*stride;
+        const uint32_t *upper_wall=wall?wall+(size_t)sample.low*NW:NULL,*lower_wall=wall?wall+(size_t)sample.high*NW:NULL;
+        uint32_t *target=frame+(size_t)(d.y+y)*width;
+        for(int x=left;x<right;x++){
+            ShellRasterSample col=columns[x];
+            uint32_t top_left=upper[col.low],top_right=upper[col.high];
+            uint32_t bottom_left=lower[col.low],bottom_right=lower[col.high];
+            uint32_t wall_top_left=upper_wall?upper_wall[col.low]:BG,wall_top_right=upper_wall?upper_wall[col.high]:BG;
+            uint32_t wall_bottom_left=lower_wall?lower_wall[col.low]:BG,wall_bottom_right=lower_wall?lower_wall[col.high]:BG;
+            uint32_t changed=(top_left^wall_top_left)|(top_right^wall_top_right)|
+                             (bottom_left^wall_bottom_left)|(bottom_right^wall_bottom_right);
+            if(!(changed&0xffffffu))continue;
+            uint32_t spread=(top_left^top_right)|(top_left^bottom_left)|(top_left^bottom_right);
+            uint32_t wall_spread=(wall_top_left^wall_top_right)|(wall_top_left^wall_bottom_left)|
+                                 (wall_top_left^wall_bottom_right);
+            /* Nearby samples in a smooth gradient need no edge filtering. */
+            if(!((spread|wall_spread)&0xf8f8f8u)){
+                if(((top_left^wall_top_left)&0xffffffu)!=0)target[x]=top_left;
+                continue;
+            }
+            uint32_t top=layout_lerp(top_left,top_right,col.weight),bottom=layout_lerp(bottom_left,bottom_right,col.weight);
+            uint32_t wall_top=layout_lerp(wall_top_left,wall_top_right,col.weight);
+            uint32_t wall_bottom=layout_lerp(wall_bottom_left,wall_bottom_right,col.weight);
+            uint32_t color=layout_lerp(top,bottom,sample.weight),background=layout_lerp(wall_top,wall_bottom,sample.weight);
+            if(((color^background)&0xffffffu)!=0)target[x]=color;
+        }
+    }
+}
+
 static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t *source,const uint32_t *source_wall,
                            size_t stride,uint32_t *frame,const ShellRasterGrid *grid){
     const int width=grid->width,height=grid->height;
@@ -580,6 +639,10 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
         int sh=nx(s.h),sy0=nx(s.y);
         int first=-MIN(d.y,(int)((int64_t)nx(g.paint_before)*d.h/sh));
         int limit=MIN(height-d.y,d.h+(int)(((int64_t)nx(g.paint_after)*d.h+sh-1)/sh));
+        if(desktop_own_glass_frame&&s.w>0&&(d.w!=nx(s.w)||d.h!=sh)){
+            layout_compose_desktop_group(source,source_wall,stride,frame,width,g,d,left,right,first,limit);
+            continue;
+        }
         for(int x=left;x<right;x++)xmap[x]=nx(s.x)+(int)((int64_t)(x-d.x)*nx(s.w)/d.w);
         for(int y=first;y<limit;y++){
             int sy=sy0+layout_floor_ratio((int64_t)y*sh,d.h);

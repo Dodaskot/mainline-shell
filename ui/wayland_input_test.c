@@ -27,6 +27,18 @@ static void test_padded_composition(void){
     }
     free(padded);free(dense);
 }
+static void test_desktop_raster_projection(void){
+    ShellRasterSample first=layout_sample(0,0,3,2,0,2);
+    ShellRasterSample last=layout_sample(1,0,3,2,0,2);
+    assert(first.low==0&&first.high==1&&first.weight==64);
+    assert(last.low==1&&last.high==2&&last.weight==192);
+    assert(layout_lerp(0x000000u,0xffffffu,64)==0x404040u);
+    assert(layout_lerp(0xff0000u,0x0000ffu,128)==0x800080u);
+    ShellRasterSample shadow=layout_sample(-1,15,12,8,12,27);
+    assert(shadow.low==13&&shadow.high==14&&shadow.weight==192);
+    ShellRasterSample edge=layout_sample(7,15,12,8,12,25);
+    assert(edge.low==25&&edge.high==25&&edge.weight==0);
+}
 static void test_motion_outputs(void){
     ShellWayland w={0};
     ShellWlOutput *first=&w.outputs[0],*second=&w.outputs[1];
@@ -96,6 +108,7 @@ static void test_clipboard_receive(void){
 int main(void){
     test_motion_outputs();
     test_padded_composition();
+    test_desktop_raster_projection();
     test_clipboard_receive();
     App*a=calloc(1,sizeof(*a));assert(a);initialize(a);desktop_mode=true;
     shell_wl.app=a;shell_wl.width=540;shell_wl.height=1200;
@@ -119,7 +132,7 @@ int main(void){
     shell_wl_touch_cancel(NULL,NULL);assert(!a->pointer_down&&!a->pointer_requires_release&&!shell_wl.touch_count);
     shell_wl.configured=shell_wl.ready=true;a->dirty=false;
     for(int n=0;n<MS_WL_BUFFERS;n++)shell_wl.buffers[n].busy=true;
-    assert(shell_wl_present(a,false)&&a->dirty); /* no loss of a rendered-but-not-committed frame */
+    assert(shell_wl_present(a,false,false)&&a->dirty); /* no loss of a rendered-but-not-committed frame */
     for(int n=0;n<MS_WL_BUFFERS;n++)shell_wl.buffers[n].busy=false;
     shell_wl.repeat_at=123; shell_wl_keyboard_repeat(NULL,NULL,0,500);assert(!shell_wl.repeat_at);
     shell_wl.windows[0].handle=(void*)1;shell_wl.windows[0].id=14;
@@ -138,6 +151,6 @@ int main(void){
     shell_wl_toplevel_close(NULL,NULL);assert(!shell_wl.closed&&a->screen==FILE_EDIT&&a->fs_new_file);
     a->fs_new_file=false;shell_wl_toplevel_close(NULL,NULL);assert(shell_wl.closed);
     free(a->pixels);free(a);
-    puts("{\"ok\":true,\"checks\":[\"aspect_mapping\",\"resize_limits\",\"touch_tap\",\"multitouch_cancel\",\"touch_cancel\",\"busy_buffers_retain_redraw\",\"repeat_disabled\",\"stable_window_ids\",\"navigation_mode\",\"dirty_window_close\",\"desktop_navigation_tap\",\"clipboard_async_utf8_and_limits\"]}");
+    puts("{\"ok\":true,\"checks\":[\"aspect_mapping\",\"desktop_raster_projection\",\"resize_limits\",\"touch_tap\",\"multitouch_cancel\",\"touch_cancel\",\"busy_buffers_retain_redraw\",\"repeat_disabled\",\"stable_window_ids\",\"navigation_mode\",\"dirty_window_close\",\"desktop_navigation_tap\",\"clipboard_async_utf8_and_limits\"]}");
     return 0;
 }
