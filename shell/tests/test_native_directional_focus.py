@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise imported directional focus in a private three-output Wayland seat."""
+"""Exercise imported window and output focus in a private three-output Wayland seat."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -40,10 +40,20 @@ def exercise(compositor, artifacts):
             "--output", RIGHT, "--custom-mode", "1920x1080@60Hz", "--transform", "90", "--pos", "3640,0")
         config = runtime / "focus.conf"
         # Deliberately generated fixture. The test only applies these typed, non-exec commands.
-        config.write_text("set $mod Mod4\nbindsym $mod+Left focus left\nbindsym $mod+Right focus right\n")
+        config.write_text(f"""set $mod Mod4
+bindsym $mod+Left focus left
+bindsym $mod+Right focus right
+bindsym $mod+F1 focus output right
+bindsym $mod+F2 focus output {RIGHT}, move right 40 px
+bindsym $mod+F3 focus output {CENTER}
+bindsym $mod+F4 focus output {RIGHT}
+""")
+        source_bytes = config.read_bytes()
         profile = NativeImporter().import_files((("sway", config),))
-        assert not profile.diagnostics and len(profile.final) == 2, profile.diagnostics
+        assert not profile.diagnostics and len(profile.final) == 6, profile.diagnostics
+        apply_native(control, profile, apply=False)
         apply_native(control, profile)
+        assert config.read_bytes() == source_bytes
 
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
@@ -126,18 +136,48 @@ def exercise(compositor, artifacts):
         key(105, LOGO)
         returned_from_empty = focus()
 
+        source_keys = launch("Source", CENTER)
+        source_before = window("Source")["rect"]
+        key(59, LOGO)  # F1: explicitly select the empty right output.
+        explicit_right = focus()
+        key(46)        # The former client must not see a normal key there.
+        capture(CENTER, "04-after-focus-output-right")
+
+        action("Source", "focus")
+        key(60, LOGO, group=1)  # F2: named output, then move the focused window.
+        explicit_named = focus()
+        source_after = window("Source")["rect"]
+        key(61, LOGO)  # F3: named populated center.
+        explicit_back = focus()
+        key(30)
+        wait_for(lambda: "38" in source_keys.read_text().splitlines(), "client receives a key after refocus", server)
+        explicit_source_keys = source_keys.read_text().splitlines()
+        run(control, "workspace", RIGHT, "2")
+        action("Source", "focus")
+        key(62, LOGO)  # F4: now the named output contains the Right window.
+        explicit_populated = focus()
+
         checks = {"left_across_outputs": crossed_left == ("Left", LEFT), "delivered_key_to_left": received_left,
                   "no_output_wrapping": edge == ("Left", LEFT),
                   "right_from_ukrainian_group": crossed_right_to_center == ("Middle left", CENTER),
                   "right_across_outputs": crossed_right == ("Right", RIGHT), "empty_workspace_focused": entered_empty == (None, RIGHT),
                   "empty_workspace_did_not_send_key_to_old_window": not empty_leaked_previous,
-                  "left_from_empty_workspace": returned_from_empty == ("Middle right", CENTER)}
+                  "left_from_empty_workspace": returned_from_empty == ("Middle right", CENTER),
+                  "explicit_direction_clears_previous_client": explicit_right == (None, RIGHT),
+                  "explicit_empty_only_delivers_key_after_refocus": explicit_source_keys == ["38"],
+                  "explicit_name_clears_previous_client": explicit_named == (None, RIGHT),
+                  "chain_does_not_move_previous_client": source_after == source_before,
+                  "explicit_name_finds_center_client": explicit_back == ("Source", CENTER),
+                  "explicit_name_finds_right_client": explicit_populated == ("Right", RIGHT)}
         receipt = {"checks": checks, "outputs": layout, "focused_after_left": crossed_left,
                    "focused_after_right": crossed_right, "focused_on_empty": entered_empty,
-                   "focused_leaving_empty": returned_from_empty, "old_center_keys": middle_keys.read_text().splitlines()}
+                   "focused_leaving_empty": returned_from_empty, "old_center_keys": middle_keys.read_text().splitlines(),
+                   "explicit": {"direction": explicit_right, "named": explicit_named, "back": explicit_back,
+                                "populated": explicit_populated, "source_keys": explicit_source_keys,
+                                "source_before": source_before, "source_after": source_after}}
         (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
         assert all(checks.values()), checks
-        print("PASS imported directional focus, local priority, another output, EN/UA, empty-workspace routing")
+        print("PASS imported window and output focus, EN/UA, empty workspaces and input routing")
 
 
 if __name__ == "__main__":

@@ -21,9 +21,9 @@ static struct mainline_output *binding_output(struct mainline_server *server, co
 	return find_output(server, next);
 }
 
-static void binding_focus_adjacent(struct mainline_server *server, const char *direction,
+static void binding_focus_output(struct mainline_server *server, const char *target,
 		struct mainline_output *origin) {
-	struct mainline_output *output = binding_output(server, direction, origin);
+	struct mainline_output *output = binding_output(server, target, origin);
 	if (workspace_available(output)) {
 		workspace_focus_output(output);
 	}
@@ -37,7 +37,7 @@ static void binding_focus(struct mainline_server *server, const char *target) {
 	if (!workspace_window_visible(current)) {
 		struct mainline_output *origin = preferred_output(server);
 		if (direction < 4 && origin && !workspace_front_window(origin)) {
-			binding_focus_adjacent(server, target, origin);
+			binding_focus_output(server, target, origin);
 		} else {
 			focus_next(server);
 		}
@@ -81,7 +81,7 @@ static void binding_focus(struct mainline_server *server, const char *target) {
 		focus_toplevel(selected);
 	} else if (direction < 4) {
 		/* Keep local navigation first, then use the real layout at the output edge. */
-		binding_focus_adjacent(server, target, current->output);
+		binding_focus_output(server, target, current->output);
 	}
 }
 
@@ -146,25 +146,12 @@ static void binding_run(struct mainline_server *server, const struct native_bind
 	for (size_t n = 0; n < binding->count; n++) {
 		const struct binding_action *action = &binding->actions[n];
 		struct mainline_toplevel *window = server->focused;
-		struct mainline_output *output;
 		switch (action->op) {
 		case BIND_FOCUS:
 			binding_focus(server, action->target);
 			break;
 		case BIND_FOCUS_OUTPUT:
-			output = binding_output(server, action->target, preferred_output(server));
-			if (!output) {
-				break;
-			}
-			server->active_output = output;
-			struct mainline_toplevel *other;
-			wl_list_for_each(other, &server->toplevels, link) {
-				if (other->output == output && workspace_window_visible(other)) {
-					focus_toplevel(other);
-					break;
-				}
-			}
-			desktop_changed(server);
+			binding_focus_output(server, action->target, preferred_output(server));
 			break;
 		case BIND_MOVE_OUTPUT:
 			if (window) {
