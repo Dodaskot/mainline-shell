@@ -94,7 +94,7 @@ enum caption_target {
 struct caption_visual {
 	int width, scale;
 	bool focused, maximized;
-	enum caption_target hovered, pressed;
+	enum caption_target hovered, pressed, keyboard_focus;
 };
 
 struct caption_palette {
@@ -207,6 +207,7 @@ struct mainline_server {
 	int shell_status;
 	bool mobile, power_button_lock;
 	bool trace_input;
+	bool terminate_requested;
 };
 
 struct mainline_workspace {
@@ -305,6 +306,7 @@ struct mainline_keyboard {
 };
 
 static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimized);
+static void focus_toplevel(struct mainline_toplevel *toplevel);
 static void focus_next(struct mainline_server *server);
 static struct mainline_output *preferred_output(struct mainline_server *server);
 static bool workspace_available(const struct mainline_output *output);
@@ -356,12 +358,15 @@ static void window_geometry_tick(struct mainline_server *server, uint64_t now);
 static void window_geometry_reset(struct mainline_server *server);
 static struct wlr_scene_tree *window_visibility_snapshot(struct mainline_toplevel *window);
 static void window_decoration_draw_at(struct mainline_toplevel *window, bool refresh, int width);
+static void stop_compositor(struct mainline_server *server);
+static enum caption_target caption_accessibility_focused(const struct mainline_toplevel *window);
 
 #include "window-client.h"
 #include "window-transitions.h"
 #include "window-geometry-motion.h"
 #include "window-light.h"
 #include "window-decoration.h"
+#include "caption-accessibility.h"
 
 static bool window_is_placed(const struct mainline_toplevel *window) {
 	return window->maximized || window->fullscreen || window->snap != WINDOW_FLOATING;
@@ -546,8 +551,12 @@ static void keyboard_handle_key(
 
 	uint32_t keycode = event->keycode + 8;
 
-	bool handled = binding_key(keyboard, event);
 	uint32_t modifiers = wlr_keyboard_get_modifiers(keyboard->wlr_keyboard);
+	bool handled = event->state == WL_KEYBOARD_KEY_STATE_PRESSED &&
+		caption_accessibility_key(keyboard, event->keycode, modifiers);
+	if (!handled) {
+		handled = binding_key(keyboard, event);
+	}
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED && event->keycode < KEY_CNT) {
 		handled = keyboard->reserved[event->keycode];
 		keyboard->reserved[event->keycode] = false;
@@ -1202,20 +1211,8 @@ static bool caption_pointer_button(struct mainline_server *server,
 		}
 		if (window && under == window && event->button == BTN_RIGHT) {
 			send_window_menu(window, server->cursor->x, server->cursor->y);
-		} else if (window && under == window && pressed == target && workspace_window_visible(window)) {
-			switch (pressed) {
-			case CAPTION_TARGET_MINIMIZE:
-				set_window_minimized(window, true);
-				break;
-			case CAPTION_TARGET_MAXIMIZE:
-				window_state(window, !window->maximized, false, NULL);
-				break;
-			case CAPTION_TARGET_CLOSE:
-				request_window_close(window);
-				break;
-			default:
-				break;
-			}
+		} else if (window && under == window && pressed == target) {
+			caption_activate(window, pressed);
 		}
 		finish_cursor_interaction(server, event->time_msec);
 		return true;
@@ -1273,6 +1270,9 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
 	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		caption_accessibility_clear_focus(server);
+	}
 	if (caption_pointer_button(server, event)) {
 		return;
 	}
@@ -2613,9 +2613,14 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 #include "desktop-protocol.h"
 #include "bindings-input.h"
 
+static void stop_compositor(struct mainline_server *server) {
+	server->terminate_requested = true;
+	wl_display_terminate(server->wl_display);
+}
+
 static int terminate_display(int sig, void *data) {
 	(void)sig;
-	wl_display_terminate(data);
+	stop_compositor(data);
 	return 0;
 }
 
@@ -2628,7 +2633,7 @@ static int child_exit(int sig, void *data) {
 		if (exited == server->shell_pid) {
 			server->shell_pid = 0;
 			server->shell_status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-			wl_display_terminate(server->wl_display);
+			stop_compositor(server);
 		} else if (exited == server->locker_pid) {
 			server->locker_pid = 0;
 		} else if (exited == server->screenshot_pid) {
@@ -2850,8 +2855,8 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
-	wl_event_loop_add_signal(event_loop, SIGTERM, terminate_display, server.wl_display);
-	wl_event_loop_add_signal(event_loop, SIGINT, terminate_display, server.wl_display);
+	wl_event_loop_add_signal(event_loop, SIGTERM, terminate_display, &server);
+	wl_event_loop_add_signal(event_loop, SIGINT, terminate_display, &server);
 	wl_event_loop_add_signal(event_loop, SIGCHLD, child_exit, &server);
 	setenv("WAYLAND_DISPLAY", socket, true);
 	setenv("XDG_SESSION_TYPE", "wayland", true);
@@ -2877,7 +2882,9 @@ int main(int argc, char *argv[]) {
 	}
 
 	wlr_log(WLR_INFO, "Mainline compositor ready on WAYLAND_DISPLAY=%s", socket);
-	wl_display_run(server.wl_display);
+	if (!caption_accessibility_run(&server)) {
+		wl_display_run(server.wl_display);
+	}
 
 	cancel_screenshot(&server);
 	if (server.screenshot_pid) {

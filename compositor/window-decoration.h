@@ -175,6 +175,12 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 	cairo_set_source_rgba(cr, CAPTION_RGB(rim), hover ? .9 : .65);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
+	if (visual->keyboard_focus == target && w > 8) {
+		caption_rounded_rect(cr, x + 2.5, y + 2.5, w - 5, CAPTION_BUTTON_HEIGHT - 5, radius - 1);
+		cairo_set_source_rgb(cr, CAPTION_RGB(ink));
+		cairo_set_line_width(cr, 1.5);
+		cairo_stroke(cr);
+	}
 
 	cairo_move_to(cr, x + radius, y + 1.5);
 	cairo_line_to(cr, x + w - radius, y + 1.5);
@@ -281,6 +287,25 @@ static bool caption_accepts_input(struct wlr_scene_buffer *buffer, double *sx, d
 	return true;
 }
 
+static bool caption_activate(struct mainline_toplevel *window, enum caption_target target) {
+	if (window->server->locked || !workspace_window_visible(window)) {
+		return false;
+	}
+	switch (target) {
+	case CAPTION_TARGET_MINIMIZE:
+		set_window_minimized(window, true);
+		return true;
+	case CAPTION_TARGET_MAXIMIZE:
+		window_state(window, !window->maximized, false, NULL);
+		return true;
+	case CAPTION_TARGET_CLOSE:
+		request_window_close(window);
+		return true;
+	default:
+		return false;
+	}
+}
+
 static void window_decoration_draw_at(struct mainline_toplevel *window, bool refresh, int width) {
 	struct mainline_server *server = window->server;
 	if (!window_decoration_height(window) || window->fullscreen ||
@@ -305,11 +330,13 @@ static void window_decoration_draw_at(struct mainline_toplevel *window, bool ref
 		.maximized = window->maximized,
 		.hovered = server->caption_hover == window ? server->caption_hover_target : CAPTION_TARGET_NONE,
 		.pressed = server->caption_press == window ? server->caption_press_target : CAPTION_TARGET_NONE,
+		.keyboard_focus = caption_accessibility_focused(window),
 	};
 	const struct caption_visual *old = &window->caption_visual;
 	if (!window->caption || refresh ||
 			old->width != visual.width || old->scale != visual.scale || old->focused != visual.focused ||
-			old->maximized != visual.maximized || old->hovered != visual.hovered || old->pressed != visual.pressed) {
+			old->maximized != visual.maximized || old->hovered != visual.hovered || old->pressed != visual.pressed ||
+			old->keyboard_focus != visual.keyboard_focus) {
 		if (!window->geometry_motion || !window->caption || refresh) {
 			window->caption_colors = caption_palette();
 		}

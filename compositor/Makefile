@@ -5,6 +5,11 @@ CFLAGS ?= -O2 -g
 CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -I.protocols
 WAYLAND_SCANNER ?= wayland-scanner
 COMPOSITOR_PKGS = wlroots-0.20 wayland-server xkbcommon json-c libdrm libinput pangocairo
+COMPOSITOR_ACCESSIBILITY ?= $(shell $(PKG_CONFIG) --exists atk atk-bridge-2.0 && printf 1)
+ifeq ($(COMPOSITOR_ACCESSIBILITY),1)
+CPPFLAGS += -DMAINLINE_HAS_CAPTION_ACCESSIBILITY
+COMPOSITOR_PKGS += atk atk-bridge-2.0
+endif
 ifeq ($(shell $(PKG_CONFIG) --variable=have_xwayland wlroots-0.20),true)
 CPPFLAGS += -DMAINLINE_HAS_XWAYLAND
 COMPOSITOR_PKGS += xau
@@ -17,7 +22,7 @@ COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-wind
 all: mainline-compositor mainline-desktop-control
 
 mainline-compositor: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
-		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h $(COMPOSITOR_PROTOCOLS) \
+		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
 		.protocols/wlr-layer-shell-unstable-v1-protocol.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c $(COMPOSITOR_PROTOCOLS) $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)

@@ -49,7 +49,7 @@ static void arrange_lock(struct mainline_output *output) {
 		output->lock_background = wlr_scene_rect_create(server->lock_backgrounds, area.width, area.height, black);
 		if (!output->lock_background) {
 			// A lock cannot leave any desktop frame exposed on allocation failure.
-			wl_display_terminate(server->wl_display);
+			stop_compositor(server);
 			return;
 		}
 	}

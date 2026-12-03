@@ -25,7 +25,7 @@ make -C "$build/ui" -j "$jobs" wayland CC="${CC:-cc}" WAYLAND_PROTOCOLS="$protoc
 rm -rf -- "$build/compositor/.protocols"
 make -C "$build/compositor" clean >&2
 PKG_CONFIG_PATH="$private/usr/$triplet/pkgconfig:$private/usr/share/pkgconfig" \
-    make -C "$build/compositor" -j "$jobs" mainline-compositor CFLAGS=-O2 \
+    make -C "$build/compositor" -j "$jobs" mainline-compositor CFLAGS=-O2 COMPOSITOR_ACCESSIBILITY=0 \
     CC="${MOBILE_COMPOSITOR_CC:-${CC:-cc}}" PKG_CONFIG="${MOBILE_COMPOSITOR_PKG_CONFIG:-pkg-config}" \
     WAYLAND_SCANNER="${MOBILE_COMPOSITOR_SCANNER:-$private/usr/bin/wayland-scanner}" \
     LDFLAGS="-Wl,-rpath-link,$private/usr/$triplet -Wl,--disable-new-dtags,-z,origin,-rpath,'\$\$ORIGIN/compositor-libs'" >&2
