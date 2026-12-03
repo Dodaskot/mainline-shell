@@ -56,12 +56,14 @@ def heading_bounds(frame, back):
     return [box[0] + bounds[0], box[1] + bounds[1], box[0] + bounds[2], box[1] + bounds[3]]
 
 
-def balanced_favorite_edges(frame, cards):
+def balanced_card_edges(frame, cards):
     with Image.open(frame) as image:
         luminance = image.convert("L")
     pixel = luminance.load()
     result = {}
+    left = min(rect[0] for rect in cards.values())
     for name, (x, y, width, height) in cards.items():
+        assert height >= 70, (name, width, height)
         right, bottom = x + width - 1, y + height - 1
         jumps = []
         for offset in range(2, 8):
@@ -75,7 +77,7 @@ def balanced_favorite_edges(frame, cards):
 
         # Sample the side away from the adjacent card so its shadow cannot
         # contaminate the distant background measurement.
-        edge, direction = (x, -1) if name in ("Файли", "Термінал") else (right, 1)
+        edge, direction = (x, -1) if x == left else (right, 1)
         shadow = median(pixel[edge + 12 * direction, row] - pixel[edge + 2 * direction, row]
                         for row in range(y + height // 3, y + height * 2 // 3))
         result[name] = {"corner_luma_jump_p95": corner_jump, "outside_shadow_luma_drop": shadow}
@@ -106,6 +108,14 @@ def exercise(out, stage):
     prefs = config / "mainline-shell/settings.json"
     prefs.parent.mkdir(mode=0o700)
     prefs.write_text(json.dumps({"theme":"daylight", "effects":1, "animation":5, "language":1}))
+    fixture_name = "000 Mainline glass fixture"
+    if stage:
+        applications = Path(env["XDG_DATA_HOME"]) / "applications"
+        applications.mkdir(parents=True)
+        icon = applications / "mainline-glass-fixture.png"
+        Image.new("RGB", (32, 32), (224, 36, 152)).save(icon)
+        (applications / "mainline-glass-fixture.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName={fixture_name}\nExec=/usr/bin/true\nIcon={icon}\n")
     modes = ("Вимк.", "Збалансовано", "Максимально")
     receipt = {}
     with process(compositor_command, env, out / "compositor.log") as compositor:
@@ -160,11 +170,24 @@ def exercise(out, stage):
                         shader_log = out / (label + ".log")
                         wait_for(lambda: re.search(r"helper_us=[1-9]\d*", shader_log.read_text()),
                                  "presented Balanced GLES Home", shell, timeout=25)
-                        cards = {name: bounds(get(home, name, Atspi.Role.PUSH_BUTTON))
-                                 for name in ("Файли", "Браузер", "Термінал", "Плеєр")}
+                        names = ("Файли", "Браузер", "Термінал", "Плеєр")
+                        cards = {name: bounds(get(home, name, Atspi.Role.PUSH_BUTTON)) for name in names}
                         capture("balanced-favorites")
-                        receipt["balanced_favorite_edges"] = balanced_favorite_edges(
+                        receipt["balanced_favorite_edges"] = balanced_card_edges(
                             out / f"{label}-balanced-favorites.png", cards)
+                        tap(get(home, "Програми", Atspi.Role.PUSH_BUTTON))
+                        apps = get(app, "Програми", Atspi.Role.FRAME)
+                        cards = {name: bounds(get(apps, name, Atspi.Role.PUSH_BUTTON))
+                                 for name in names + ("Налаштування", "Вікна", fixture_name)}
+                        capture("balanced-apps")
+                        apps_frame = out / f"{label}-balanced-apps.png"
+                        receipt["balanced_app_edges"] = balanced_card_edges(apps_frame, cards)
+                        with Image.open(apps_frame) as image:
+                            x, y = cards[fixture_name][:2]
+                            red, green, blue = image.convert("RGB").getpixel((x + 28, y + 27))
+                            assert red > 180 and green < 80 and blue > 110, (red, green, blue)
+                        tap(get(apps, "Дім", Atspi.Role.PUSH_BUTTON))
+                        home = get(app, "Домівка", Atspi.Role.FRAME)
                     tap(get(home,"Панель",Atspi.Role.PUSH_BUTTON))
                     panel = get(app,"Панель",Atspi.Role.FRAME)
                     volume = get(panel,"Гучність",Atspi.Role.SLIDER)

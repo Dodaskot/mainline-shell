@@ -21,9 +21,9 @@
 #define A22X_GLASS_GPU_PROTO_H
 #include <stdint.h>
 /* A pane of glass as the interface hands it over: native pixels. */
-/* Both Daylight variants remain inlaid. The mobile Favorite is tagged only
-   for the readable pass. */
-enum{GG_ROOT,GG_BUTTON,GG_INLAID_BUTTON,GG_DESKTOP_DAYLIGHT_TILE,GG_MOBILE_DAYLIGHT_FAVORITE};
+/* Both Daylight variants remain inlaid. The mobile card is tagged only for
+   the readable pass. */
+enum{GG_ROOT,GG_BUTTON,GG_INLAID_BUTTON,GG_DESKTOP_DAYLIGHT_TILE,GG_MOBILE_DAYLIGHT_CARD};
 #define GG_READABLE_SHADOW_PAD 16
 #define GG_PANES 96
 typedef struct{
