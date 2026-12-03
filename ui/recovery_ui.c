@@ -3993,6 +3993,8 @@ static uint32_t accent_ink(void){
 }
 /* SOFT: the accent's container (a choice in a list, a badge, a disabled button): the gradient toward the panel,
    so the accent's own ink stays readable on it. */
+static bool desktop_pointer_over(const App*a,Rect r);
+static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed_down);
 static void accent_fill(App*a,Rect r,int radius,bool soft){
     if(fx_aero()){aero_accent(a,r,radius,soft);return;}
     uint32_t top,bottom,ink;accent_colors(&top,&bottom,&ink);(void)ink;
@@ -4000,11 +4002,14 @@ static void accent_fill(App*a,Rect r,int radius,bool soft){
     fx_over(a,r);
     if(soft){unsigned int keep=light?178u:150u;top=mix_rgb(top,PANEL,keep);bottom=mix_rgb(bottom,PANEL,keep);}
     Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
-    if(max&&!soft&&!a->clip_active&&r.h>=40)canvas_shadow(a->pixels,b,x0,y0,x1,y1,native,top,light?36u:58u);  /* a glow of its own colour */
+    bool pc=desktop_pc_glass(),over=pc&&!soft&&desktop_pointer_over(a,r);
+    if(over)desktop_pane_glow(a,r,radius,mix_rgb(top,0xffffffu,60u),a->pointer_down);
+    else if(max&&!soft&&!a->clip_active&&r.h>=40)canvas_shadow(a->pixels,b,x0,y0,x1,y1,native,top,light?36u:58u);  /* a glow of its own colour */
     canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,top,bottom,255);
+    if(over)canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,0xffffffu,0xffffffu,a->pointer_down?14u:36u);
     glass_sheen(a,r,radius,0xffffffu,max?(soft?22u:44u):(soft?12u:24u));
     glass_edge(a,r,radius,2,0,0xffffffu,soft?(light?210u:80u):(max?170u:120u),soft?0u:(max?30u:14u));
-    glass_edge(a,r,radius,2,0,0x000000u,0,light?18u:(soft?40u:56u));
+    if(!pc)glass_edge(a,r,radius,2,0,0x000000u,0,light?18u:(soft?40u:56u));  /* PC: no dark outline line */
 }
 /* The square behind an icon: with the effects on a glossy chip, lighter at its top and lit along its edge
    (2026-11-28, the owner: «livelier icons»). */
@@ -4068,6 +4073,17 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
         }
         if(color==ORANGE||color==ORANGE_DARK){accent_fill(a,r,radius,color!=ORANGE);return;}
         if(color==PANEL2&&r.w>=40&&r.h>=40){glass_button(a,r,radius);return;}
+    }
+    /* Minimal on the PC is Material (2026-12-03, the owner): solid tonal fills, no outline line,
+       the pointer shown as a state layer over the fill. */
+    if(ui_effects==FX_OFF&&desktop_window_page&&!desktop_mobile_session&&!fx_aero()){
+        uint32_t fill=color==PANEL?(fx_nested?PANEL2:mix_rgb(BG,PANEL2,fx_light()?70u:110u)):color;
+        fx_over(a,r);
+        Bounds mb=canvas_bounds(a);int mx0=nx(r.x),my0=nx(r.y),mx1=nx(r.x+r.w),my1=nx(r.y+r.h);float mr=(float)radius*1.5f;
+        canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,fill,fill,255);
+        if(r.w>=24&&r.h>=24&&r.w*r.h<CW*CH/4&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))
+            canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,ui_theme->accent,ui_theme->accent,a->pointer_down?40u:22u);
+        return;
     }
     /* Off: inside a container a panel is the theme's second surface, so it stands out from the group. */
     if(color==PANEL&&fx_nested&&ui_theme->surface_alpha==255)color=PANEL2;
