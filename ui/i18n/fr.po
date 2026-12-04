@@ -9543,3 +9543,15 @@ msgstr "Fond d'écran du thème"
 
 msgid "Choose a photo"
 msgstr "Choisir une photo"
+
+msgid "Ln %u, Col %u"
+msgstr "Ligne %u, col. %u"
+
+msgid "Mode"
+msgstr "Mode"
+
+msgid "Text"
+msgstr "Texte"
+
+msgid "Hold to move to Trash"
+msgstr "Maintenir pour mettre à la corbeille"

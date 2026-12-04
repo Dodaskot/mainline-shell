@@ -53,6 +53,15 @@ static void layout_file_row(ShellLayout *layout,int rail,int y,int height,int st
     layout->groups[layout->count-1].destination.w=right-tail;
 }
 
+/* A Files dialog or menu: its own raster, centred over the whole window. */
+static void layout_file_dialog_group(const App *a,ShellLayout *layout,int width,int height){
+    if(!desktop_file_fixed_dialog(a)&&!desktop_file_fixed_menu(a))return;
+    Rect form=desktop_file_fixed_menu(a)?desktop_file_menu_form(a):desktop_file_dialog_form(a);
+    form.y=DESKTOP_FILE_DIALOG_Y;
+    layout_box(layout,form,(width-form.w)/2,MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2),1.0,0,0);
+    layout->topmost_first=layout->file_dialog=true;
+}
+
 static ShellLayout layout_file_window(const App *a,int width,int height){
     ShellLayout layout={0};
     if(width<=18||height<=DESKTOP_FILE_MARGIN)return layout;
@@ -96,12 +105,40 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
         layout_box(&layout,(Rect){DESKTOP_FILE_PLACES_WIDTH,places_top,
                                   DESKTOP_FILE_PREVIEW_WIDTH,DESKTOP_FILE_PLACES_HEIGHT},
                    main_width+14,DESKTOP_FILE_BODY,scale,ox+extra,oy);
-    if(desktop_file_fixed_dialog(a)||desktop_file_fixed_menu(a)){
-        Rect form=desktop_file_fixed_menu(a)?desktop_file_menu_form(a):desktop_file_dialog_form(a);
-        form.y=DESKTOP_FILE_DIALOG_Y;
-        layout_box(&layout,form,(width-form.w)/2,MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2),1.0,0,0);
-        layout.topmost_first=layout.file_dialog=true;
+    layout_file_dialog_group(a,&layout,width,height);
+    return layout;
+}
+
+/* The PC text editor: one band of the page, its middle column stretched to the
+ * window's extra width (desktop_text_layout). The text is drawn afterwards. */
+static ShellLayout layout_file_text_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    DesktopTextLayout t=desktop_text_layout(a);
+    int band=MIN(height,CANVAS_MAX_HEIGHT*2/3-1);
+    if(t.page<=0||band<=0)return layout;
+    if(!t.extra)layout_box(&layout,(Rect){0,0,t.page,band},0,0,1.0,0,0);
+    else{
+        layout_box(&layout,(Rect){0,0,t.left,band},0,0,1.0,0,0);
+        layout_box(&layout,(Rect){t.left,0,t.right-t.left,band},t.left,0,1.0,0,0);
+        layout.groups[layout.count-1].destination.w=t.right-t.left+t.extra;
+        layout_box(&layout,(Rect){t.right,0,t.page-t.right,band},t.right+t.extra,0,1.0,0,0);
     }
+    layout_file_dialog_group(a,&layout,width,height);
+    return layout;
+}
+
+/* PC properties and volume pages: a column of at most CW logical units in the
+ * middle, the caption across the window with its controls at the right. */
+static ShellLayout layout_leaf_column_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    DesktopLeafColumn o=desktop_leaf_column_geometry();
+    int controls=o.page-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;
+    if(o.page<=0||controls<=0)return layout;
+    layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){controls,0,o.page-controls,DESKTOP_CAPTION_LP},width-o.page+controls,0,1.0,0,0);
+    int body=MIN(height,CANVAS_MAX_HEIGHT*2/3-1)-DESKTOP_CAPTION_LP;
+    if(body>0)layout_box(&layout,(Rect){0,DESKTOP_CAPTION_LP,o.page,body},o.left,DESKTOP_CAPTION_LP,1.0,0,0);
+    layout_file_dialog_group(a,&layout,width,height);
     return layout;
 }
 
@@ -188,8 +225,30 @@ static ShellLayout layout_apps_window(int width,int height){
     return layout;
 }
 
+/* A band of the canvas with room for its tiles' shadows, at a window position. */
+static void layout_photo_band(ShellLayout *layout,Rect band,Rect place){
+    const int margin=8;
+    if(band.w<=0||band.h<=0)return;
+    layout_box(layout,(Rect){band.x-margin,band.y-margin,band.w+2*margin,band.h+2*margin},place.x-margin,place.y-margin,1.,0,0);
+}
+
+static ShellLayout layout_photo_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    (void)height;
+    DesktopPhotoWide o=desktop_photo_wide_layout(a);
+    layout_box(&layout,(Rect){0,0,o.controls,DESKTOP_CAPTION_LP},0,0,1.,0,0);
+    layout_box(&layout,(Rect){o.controls,0,o.page-o.controls,DESKTOP_CAPTION_LP},width-o.page+o.controls,0,1.,0,0);
+    layout.groups[layout.count++]=(ShellGroup){.source=o.band_picture,.destination=o.picture};
+    if(o.columns)layout_photo_band(&layout,o.band_side,o.side);
+    layout_photo_band(&layout,o.band_toolbar,o.toolbar);
+    if(o.band_details.w)layout_photo_band(&layout,o.band_details,o.details);
+    if(o.band_toast.w)layout_photo_band(&layout,o.band_toast,o.toast);
+    return layout;
+}
+
 static ShellLayout layout_media_window(const App *a,int width,int height){
     ShellLayout layout={0};
+    if(desktop_photo_wide(a))return layout_photo_window(a,width,height);
     if(a->screen==PHOTO_VIEW&&desktop_photo_expanded){
         layout.topmost_first=true;
         Rect picture=desktop_photo_area(a),toolbar=desktop_photo_full_toolbar(a),info=desktop_photo_full_info(a);
@@ -348,6 +407,9 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
         return layout;
     }
     if(desktop_media_fixed(a))return layout_media_window(a,width,height);
+    if(desktop_text_page(a))return layout_file_text_window(a,width,height);
+    if(desktop_leaf_column(a)||(desktop_leaf_dialog(a)&&desktop_leaf_origin(a)!=LEAF_BROWSER))
+        return layout_leaf_column_window(a,width,height);
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     if(desktop_settings_window_fixed(a))
         return layout_settings_window(a,width,height);
@@ -473,6 +535,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
 }
 
 static bool layout_position(const ShellLayout *layout,double x,double y,int *sx,int *sy){
+    desktop_logical_pointer_x=x;desktop_logical_pointer_y=y;
     for(unsigned n=0;n<layout->count;n++){
         unsigned i=layout->topmost_first?layout->count-1-n:n;
         ShellGroup g=layout->groups[i];Rect d=g.destination;

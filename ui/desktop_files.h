@@ -228,8 +228,11 @@ static const char *desktop_file_mkdir_error(const App *a){
     return name&&!strcmp(name+1,a->fs_prompt)?T("This name is already in use. Choose another name."):NULL;
 }
 
+static bool desktop_leaf_browser_dialog(const App *a);
+static bool desktop_leaf_dialog(const App *a);
 static bool desktop_file_workspace(const App *a){
-    return desktop_files_window()&&(a->screen==FILE_BROWSER||desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&
+    return desktop_files_window()&&(a->screen==FILE_BROWSER||desktop_file_prompt_window(a)||desktop_file_rename_review(a)||
+                                    desktop_leaf_browser_dialog(a))&&
         !files_picking(a)&&!w7_on()&&!a->locked&&!a->qs.visible&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
         !a->mu.device_sheet&&!task_shown(a);
 }
@@ -240,7 +243,8 @@ static bool desktop_file_has_sidebar(const App *a){
 
 static bool desktop_file_fixed_dialog(const App *a){
     return desktop_files_own_frame&&!desktop_mobile_session&&
-           (desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&desktop_file_workspace(a);
+           (((desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&desktop_file_workspace(a))||
+            desktop_leaf_dialog(a));
 }
 
 /* Wide desktop Files keeps its fixed-lp table under an open menu. The sheet is
@@ -546,6 +550,9 @@ static void desktop_file_hide(App *a){
     if(a->job.pid&&a->job.kind==J_FS_INVENTORY&&a->fs_request.folder_change)a->job_orphan=true;
 }
 
+/* --wallpaper-pick: Settings opens a Files window to choose the desktop wallpaper. */
+static bool desktop_files_wallpaper_pick;
+
 static void desktop_file_open(App *a,bool resume){
     a->qs.visible=false;
     if(a->fs_dirty||a->fs_new_file){screen(a,FILE_EDIT);return;}
@@ -554,6 +561,19 @@ static void desktop_file_open(App *a,bool resume){
     resume=resume&&desktop_file_resume_name();
     copy(q.volume,sizeof(q.volume),resume?desktop_files.last_volume:"home");
     copy(q.path,sizeof(q.path),resume?desktop_files.last_path:"/");
+    if(desktop_files_wallpaper_pick&&desktop_files_window()){
+        /* Start in Pictures; a photo's Set as background then sets the desktop's wallpaper. */
+        desktop_files_wallpaper_pick=false;
+        a->bg_pick=true;
+        a->desktop_wallpaper_pick=desktop_independent_wallpaper();
+        char *pictures=desktop_file_place_path(3);
+        const char *home=g_get_home_dir();
+        size_t length=strlen(home);
+        if(!resume&&!strncmp(pictures,home,length)&&pictures[length]=='/'&&g_file_test(pictures,G_FILE_TEST_IS_DIR))
+            copy(q.path,sizeof(q.path),pictures+length);
+        g_free(pictures);
+        toast(a,"Open a photo and choose Set as background");
+    }
     if(resume)copy(q.volume_token,sizeof(q.volume_token),desktop_files.last_token);
     a->volume_scroll=0;
     a->fs_inventory_destination=FILE_VOLUMES;
@@ -1008,6 +1028,8 @@ static void desktop_file_menu(App *a){
 
 #include "mobile_files.h"
 #include "desktop_file_dialog.h"
+#include "mobile_text.h"
+#include "desktop_file_leaf.h"
 
 static void desktop_file_path_prompt(App *a){
     bool creating=a->fs_prompt_kind==J_FS_MKDIR;

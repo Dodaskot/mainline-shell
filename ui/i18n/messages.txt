@@ -3220,3 +3220,7 @@ The picture behind the desktop
 Your photo
 Theme wallpaper
 Choose a photo
+Ln %u, Col %u
+Mode
+Text
+Hold to move to Trash

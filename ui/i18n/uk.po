@@ -9654,3 +9654,15 @@ msgstr "Шпалери теми"
 
 msgid "Choose a photo"
 msgstr "Вибрати фото"
+
+msgid "Ln %u, Col %u"
+msgstr "Рядок %u, стовпець %u"
+
+msgid "Mode"
+msgstr "Права"
+
+msgid "Text"
+msgstr "Текст"
+
+msgid "Hold to move to Trash"
+msgstr "Утримуйте, щоб перемістити в смітник"

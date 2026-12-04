@@ -9543,3 +9543,15 @@ msgstr "Tapeta motywu"
 
 msgid "Choose a photo"
 msgstr "Wybierz zdjęcie"
+
+msgid "Ln %u, Col %u"
+msgstr "Wiersz %u, kol. %u"
+
+msgid "Mode"
+msgstr "Tryb"
+
+msgid "Text"
+msgstr "Tekst"
+
+msgid "Hold to move to Trash"
+msgstr "Przytrzymaj, aby przenieść do kosza"

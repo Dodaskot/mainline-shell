@@ -9588,3 +9588,15 @@ msgstr "Hintergrund des Themas"
 
 msgid "Choose a photo"
 msgstr "Foto wählen"
+
+msgid "Ln %u, Col %u"
+msgstr "Zeile %u, Spalte %u"
+
+msgid "Mode"
+msgstr "Modus"
+
+msgid "Text"
+msgstr "Text"
+
+msgid "Hold to move to Trash"
+msgstr "Halten, um in den Papierkorb zu verschieben"

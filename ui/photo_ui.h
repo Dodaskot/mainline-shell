@@ -489,7 +489,80 @@ static int desktop_photo_toolbar_height(int width){
     return ((DESKTOP_PHOTO_ACTIONS+columns-1)/columns)*DESKTOP_PHOTO_ROW;
 }
 
+/* The Files window's viewer: the picture is painted at the output's own
+ * resolution over the composed window (desktop_photo_paint_foreground) and
+ * fits whatever room the window gives it. The caption, details and toolbar
+ * keep fixed logical sizes; each is drawn in its own band of the tall canvas. */
+typedef struct {
+    Rect picture, side, toolbar, details;
+    Rect band_picture, band_side, band_toolbar, band_details, band_toast, toast;
+    int page, controls;
+    double k;
+    bool columns;
+} DesktopPhotoWide;
+
+static bool desktop_photo_wide(const App *a){
+    return desktop_files_own_frame&&!desktop_mobile_session&&a->screen==PHOTO_VIEW&&!desktop_photo_expanded&&
+           desktop_media_fixed(a);
+}
+
+static DesktopPhotoWide desktop_photo_wide_layout(const App *a){
+    DesktopPhotoWide o={0};
+    const int width=desktop_file_output_width,height=desktop_file_output_height;
+    const int pad=DESKTOP_CONTENT_MARGIN_LP,gap=DESKTOP_GRID_GAP_LP,top=DESKTOP_CAPTION_LP+8;
+    o.page=MIN(width,CW);
+    o.controls=o.page-pad-3*DESKTOP_CONTROL_LP-8;
+    o.columns=width>=680;
+    int side_w=o.columns?CLAMP(width/4,240,300):0,side_h=a->ph.info?194:120;
+    int right=width-pad-(o.columns?side_w+gap:0);
+    bool details=!o.columns&&(a->ph.info||a->bg_pick);
+    int tool_w=MIN(DESKTOP_PHOTO_ACTIONS*DESKTOP_PHOTO_ACTION_STEP-4,MAX(DESKTOP_CONTROL_LP,right-pad));
+    int tool_h=desktop_photo_toolbar_height(tool_w);
+    int bottom=height-pad-tool_h;
+    o.toolbar=(Rect){pad+MAX(0,(right-pad-tool_w)/2),bottom,tool_w,tool_h};
+    int picture_bottom=bottom-gap-(details?78:0);
+    o.picture=(Rect){pad,top,MAX(1,right-pad),MAX(1,picture_bottom-top)};
+    if(details)o.details=(Rect){pad,picture_bottom+8,o.picture.w,70};
+    if(o.columns)o.side=(Rect){width-pad-side_w,top,side_w,side_h};
+    if(a->toast_until){
+        /* Beside the picture, never over it: the picture is painted after the groups. */
+        int room=o.columns?side_w:o.picture.w;
+        int w=MIN(room,(desktop_single_line(tr(a->toast),DESKTOP_FONT_BODY,-1)->measured*2+2)/3+60);
+        if(o.columns)o.toast=(Rect){o.side.x,o.side.y+o.side.h+gap,w,DESKTOP_CONTROL_LP};
+        else{
+            o.picture.h=MAX(1,o.picture.h-DESKTOP_CONTROL_LP-8);
+            o.toast=(Rect){o.picture.x+(o.picture.w-w)/2,o.picture.y+o.picture.h+8,w,DESKTOP_CONTROL_LP};
+        }
+    }
+    /* Bands below the page; the picture's band only takes the pointer. */
+    int y=height+24;
+    o.k=fmin(1.,(double)(CW-16)/o.picture.w);
+    o.k=fmin(o.k,(double)MAX(64,CANVAS_MAX_HEIGHT*2/3-y-side_h-tool_h-200)/o.picture.h);
+    o.band_picture=(Rect){8,y,MAX(1,(int)lround(o.picture.w*o.k)),MAX(1,(int)lround(o.picture.h*o.k))};
+    y+=o.band_picture.h+24;
+    if(o.columns){o.band_side=(Rect){8,y,side_w,side_h};y+=side_h+24;}
+    o.band_toolbar=(Rect){8,y,tool_w,tool_h};y+=tool_h+24;
+    if(details){o.band_details=(Rect){8,y,o.details.w,o.details.h};y+=o.details.h+24;}
+    if(o.toast.w)o.band_toast=(Rect){8,y,o.toast.w,DESKTOP_CONTROL_LP};
+    return o;
+}
+
+static Rect desktop_photo_toast_band(const App *a){
+    return desktop_photo_wide(a)?desktop_photo_wide_layout(a).band_toast:(Rect){0};
+}
+
+/* The picture's own rectangle in logical units: fitted, or the whole area when zoomed. */
+static Rect desktop_photo_fitted(const App *a,Rect area){
+    int w,h;
+    photo_turned(a,&w,&h);
+    if(!a->ph.pixels||w<1||h<1||a->ph.zoom>1.01f)return area;
+    double s=fmin((double)area.w/w,(double)area.h/h);
+    int fw=MAX(1,(int)lround(w*s)),fh=MAX(1,(int)lround(h*s));
+    return (Rect){area.x+(area.w-fw)/2,area.y+(area.h-fh)/2,fw,fh};
+}
+
 static Rect desktop_photo_area(const App *a){
+    if(desktop_photo_wide(a))return desktop_photo_wide_layout(a).band_picture;
     if(desktop_photo_expanded){
         const int width=desktop_file_output_width,height=desktop_file_output_height;
         /* Reserve the rest of the canvas for controls which keep their own scale. */
@@ -613,9 +686,97 @@ static void desktop_photo_controls(App *a,Rect toolbar){
     }
 }
 
+static void render_desktop_photo_wide(App *a){
+    DesktopPhotoWide o=desktop_photo_wide_layout(a);
+    const PhotoItem *item=photo_item(a);
+    bool loaded=item&&a->ph.pixels&&a->ph.shown[0];
+    desktop_fixed_caption(a,item?item->name:tr("Photos"),ICON_IMAGE,o.controls,false);
+    Rect band=o.band_picture;
+    if(loaded){
+        Rect fitted=desktop_photo_fitted(a,o.picture);
+        /* One unit inside the picture, so the window body beside it keeps its translucency. */
+        desktop_media_pixels=(Rect){band.x+(int)ceil((fitted.x-o.picture.x)*o.k)+1,band.y+(int)ceil((fitted.y-o.picture.y)*o.k)+1,
+                                    MAX(1,(int)floor(fitted.w*o.k)-2),MAX(1,(int)floor(fitted.h*o.k)-2)};
+    }else{
+        rounded(a,band,16,PANEL2);
+        icon(a,ICON_IMAGE,band.x+(band.w-22)/2,band.y+(band.h-22)/2,22,MUTED);
+    }
+    if(a->ph.loading[0]&&band.h>=64)
+        desktop_settings_label(a,(Rect){band.x+8,band.y+8,band.w-16,24},DESKTOP_FONT_SECONDARY,1,TEXT,tr("Loading photo…"));
+    if(a->ph.error[0])
+        desktop_settings_label(a,(Rect){band.x+8,band.y+8,band.w-16,42},DESKTOP_FONT_BODY,2,RED,a->ph.error);
+    if(o.columns)desktop_photo_details(a,o.band_side,true);
+    if(o.band_details.w)desktop_photo_details(a,o.band_details,false);
+    desktop_photo_controls(a,o.band_toolbar);
+    register_labeled_button(a,band,A_PH_TAP,true,0,item?item->name:tr("Photo"));
+}
+
+/* Paint the fitted picture into the composed frame. SCALE is output pixels per logical unit. */
+static void desktop_photo_paint_foreground(App *a,uint32_t *frame,int width,int height,double scale){
+    static uint32_t *view;
+    static int view_w,view_h;
+    static uint64_t view_key;
+    if(!desktop_photo_wide(a)||!a->ph.pixels||!a->ph.shown[0]||scale<=0.)return;
+    DesktopPhotoWide o=desktop_photo_wide_layout(a);
+    Rect fitted=desktop_photo_fitted(a,o.picture);
+    int x0=(int)lround(fitted.x*scale),y0=(int)lround(fitted.y*scale);
+    int aw=(int)lround((fitted.x+fitted.w)*scale)-x0,ah=(int)lround((fitted.y+fitted.h)*scale)-y0;
+    if(aw<2||ah<2||aw>8192||ah>8192)return;
+    photo_clamp(a,aw,ah);
+    int w,h;photo_turned(a,&w,&h);
+    float s=photo_fit_scale(a,aw,ah)*a->ph.zoom;
+    bool fast=a->ph.dragging;
+    uint64_t key=((uint64_t)(uint32_t)lroundf(a->ph.cx*8.f)<<40)^((uint64_t)(uint32_t)lroundf(a->ph.cy*8.f)<<20)^
+                 (uint64_t)(uint32_t)lroundf(a->ph.zoom*1000.f)^((uint64_t)a->ph.rot<<62)^((uint64_t)(uint32_t)aw<<32)^
+                 ((uint64_t)(uint32_t)ah<<12)^((uint64_t)fast<<61)^(uint64_t)(uintptr_t)a->ph.pixels;
+    if(!view||view_w!=aw||view_h!=ah){
+        free(view);view=malloc((size_t)aw*(size_t)ah*4u);view_w=aw;view_h=ah;view_key=0;
+        if(!view)return;
+    }
+    if(view_key!=key){
+        const uint32_t matte=mix_rgb(PANEL2,0x000000u,24);
+        float inv=1.f/s,ox=a->ph.cx-(float)aw/2.f*inv,oy=a->ph.cy-(float)ah/2.f*inv;
+        for(int y=0;y<ah;y++){
+            uint32_t *row=view+(size_t)y*(size_t)aw;
+            float fy=oy+((float)y+.5f)*inv-.5f;
+            for(int x=0;x<aw;x++){
+                float fx=ox+((float)x+.5f)*inv-.5f;
+                if(fx<-.5f||fy<-.5f||fx>(float)w-.5f||fy>(float)h-.5f){row[x]=matte;continue;}
+                if(fast||s>=2.f){row[x]=photo_at(a,(int)lroundf(fx),(int)lroundf(fy));continue;}
+                int ix=(int)floorf(fx),iy=(int)floorf(fy);
+                unsigned tx=(unsigned)((fx-(float)ix)*256.f),ty=(unsigned)((fy-(float)iy)*256.f);
+                uint32_t top=photo_mix(photo_at(a,ix,iy),photo_at(a,ix+1,iy),tx);
+                uint32_t bottom=photo_mix(photo_at(a,ix,iy+1),photo_at(a,ix+1,iy+1),tx);
+                row[x]=photo_mix(top,bottom,ty);
+            }
+        }
+        view_key=key;
+    }
+    int radius=MIN((int)lround(14*scale),MIN(aw,ah)/2);
+    for(int y=0;y<ah;y++){
+        int py=y0+y;
+        if(py<0||py>=height)continue;
+        int edge_y=MIN(y,ah-1-y);
+        for(int x=0;x<aw;x++){
+            int px=x0+x;
+            if(px<0||px>=width)continue;
+            int edge_x=MIN(x,aw-1-x);
+            uint32_t color=view[(size_t)y*aw+x];
+            uint32_t *target=&frame[(size_t)py*width+px];
+            if(edge_x<radius&&edge_y<radius){
+                float coverage=canvas_corner_coverage((float)radius,edge_y,edge_x);
+                if(coverage<=0.f)continue;
+                if(coverage<1.f){*target=canvas_mix(*target,color,coverage);continue;}
+            }
+            *target=color;
+        }
+    }
+}
+
 static void render_desktop_photo(App *a){
     photo_load(a);
     desktop_media_pixels=(Rect){0};
+    if(desktop_photo_wide(a)){render_desktop_photo_wide(a);return;}
     Rect image=desktop_photo_area(a);
     const PhotoItem *item=photo_item(a);
     if(desktop_photo_expanded){
@@ -782,7 +943,12 @@ static bool photo_desktop_wallpaper(App *a){
     if(!saved)return false;
     photo_close(a);
     toast(a,"Background set");
-    if(!desktop_settings_wallpaper_done(a))screen(a,HOME);
+    if(desktop_files_window()){
+        /* A Files window opened to choose the wallpaper returns to its folder. */
+        a->bg_pick=a->desktop_wallpaper_pick=false;
+        desktop_photo_expanded=false;
+        screen(a,(enum Screen)a->ph.back);
+    }else if(!desktop_settings_wallpaper_done(a))screen(a,HOME);
     return true;
 }
 #endif

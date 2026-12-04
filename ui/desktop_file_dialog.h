@@ -12,11 +12,21 @@ enum {
     DESKTOP_FILE_DIALOG_FOLDER_HEIGHT=228,
     DESKTOP_FILE_DIALOG_TARGET_HEIGHT=282,
     DESKTOP_FILE_REVIEW_PATH_LINES=3,
-    DESKTOP_FILE_DIALOG_PIXELS=DESKTOP_FILE_REVIEW_HEIGHT*3/2,
+    DESKTOP_FILE_DIALOG_MAX_HEIGHT=460,
+    DESKTOP_FILE_DIALOG_PIXELS=MAX(DESKTOP_FILE_REVIEW_HEIGHT,DESKTOP_FILE_DIALOG_MAX_HEIGHT)*3/2,
 };
+/* The PC leaf dialogs (desktop_file_leaf.h): reviews, prompts, discard and results. */
+static bool desktop_leaf_dialog(const App *a);
+static int desktop_leaf_dialog_height(App *a,int width);
+static int desktop_leaf_dialog_draw(App *a,Rect form,bool draw);
+static void desktop_leaf_dialog_background(App *a);
 static uint32_t desktop_file_dialog_pixels[NW*DESKTOP_FILE_DIALOG_PIXELS];
 
 static Rect desktop_file_dialog_form(const App *a){
+    if(desktop_leaf_dialog(a)){
+        int width=CLAMP(desktop_file_output_width-DESKTOP_FILE_DIALOG_MARGIN,1,DESKTOP_FILE_DIALOG_WIDTH);
+        return (Rect){0,0,width,desktop_leaf_dialog_height((App *)a,width)};
+    }
     int height=desktop_file_rename_review(a)?DESKTOP_FILE_REVIEW_HEIGHT:
                a->fs_prompt_kind==J_FS_QUERY?DESKTOP_FILE_DIALOG_SEARCH_HEIGHT:
                a->fs_prompt_kind==J_FS_MKDIR?DESKTOP_FILE_DIALOG_FOLDER_HEIGHT:
@@ -312,7 +322,9 @@ static void desktop_file_menu_overlay(App *a){
 
 static void desktop_file_dialog_render(App *a){
     int modal_focus=a->focus;
-    desktop_file_browser(a);
+    bool leaf=desktop_leaf_dialog(a);
+    if(leaf)desktop_leaf_dialog_background(a);
+    else desktop_file_browser(a);
     fx_flush(a);
     a->button_count=0;
     a->focus=modal_focus;
@@ -334,6 +346,12 @@ static void desktop_file_dialog_render(App *a){
         desktop_file_review_draw(a,form);
         goto finish;
     }
+    if(leaf){
+        (void)desktop_leaf_dialog_draw(a,form,true);
+        /* Only a prompt has a field to take the first keyboard focus. */
+        review=a->screen!=FILE_PROMPT;
+        goto finish;
+    }
     const char *title=search?"Search and filters":folder?"New folder":"Folder path";
     const char *field=search?"Search in folder":folder?"Folder name":"Folder path";
     const char *action=search?"Apply":folder?"Create folder":"Open folder";
@@ -343,6 +361,11 @@ static void desktop_file_dialog_render(App *a){
         action=rename?"Review":"Write text";
     }
     icon(a,search?ICON_SEARCH:target?ICON_DOCUMENT:A_FILES,16,16,24,ORANGE);
+    if(folder){
+        /* A folder with a plus, as the design's New folder. */
+        flat_fill(a,(Rect){31,30,10,10},5,mix_rgb(PANEL2,0xffffffu,40));
+        line(a,33,35,39,35,2,ORANGE);line(a,36,32,36,38,2,ORANGE);
+    }
     desktop_settings_label(a,(Rect){50,11,form.w-66,34},DESKTOP_FONT_TITLE,1,TEXT,tr(title));
     desktop_file_dialog_entry(a,desktop_file_dialog_field(a),field);
     if(search){
@@ -367,7 +390,17 @@ static void desktop_file_dialog_render(App *a){
         FileVolume *volume=current_volume(a);
         const char *root=volume&&!strcmp(volume->id,"home")?tr("Home folder"):
                          volume&&volume->label[0]?volume->label:tr("Volume");
-        char path[PATH_LEN];snprintf(path,sizeof(path),"%s%s",root,!strcmp(a->fs_path,"/")?"":a->fs_path);
+        /* The folder as a breadcrumb: Home folder › Documents › … */
+        char path[PATH_LEN+256];snprintf(path,sizeof(path),"%s",root);
+        for(const char *part=a->fs_path;*part;){
+            while(*part=='/')part++;
+            if(!*part)break;
+            const char *end=strchr(part,'/');
+            size_t length=end?(size_t)(end-part):strlen(part);
+            size_t used=strlen(path);
+            snprintf(path+used,sizeof(path)-used,"  ›  %.*s",(int)length,part);
+            part+=length;
+        }
         icon(a,A_FILES,16,127,20,ORANGE);
         desktop_settings_label(a,(Rect){44,120,form.w-60,34},DESKTOP_FONT_SECONDARY,1,MUTED,path);
         const char *error=desktop_file_mkdir_error(a);

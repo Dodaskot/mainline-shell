@@ -571,7 +571,8 @@ typedef struct {
 #endif
     uint32_t text_rows[TEXT_LIMIT+2];unsigned int text_row_count;
     uint64_t text_cache_hash;size_t text_cache_length;int text_cache_width;
-    bool text_cache_prompt,text_cache_mobile,fs_caret_follow,prompt_caret_follow;
+    bool text_cache_prompt,fs_caret_follow,prompt_caret_follow;
+    int text_cache_mode;
     bool fs_truncated,fs_dirty,fs_new_file,kb_shift,kb_uk,kb_symbols;
     /* Several entries of one folder chosen by a long press (2026-11-13): with fs_select_all the names
        are the ones left out, else the ones chosen. */
@@ -836,6 +837,20 @@ static void mobile_text_reset(void);
 static bool mobile_text_search_key(App *a,uint32_t cp);
 static void render_mobile_text(App *a,bool editing);
 static void render_mobile_text_discard(App *a);
+static bool desktop_text_fixed(const App *a);
+static Rect desktop_text_box(const App *a);
+static void render_desktop_text(App *a);
+static bool desktop_text_pointer(App *a,bool down,int x,int y);
+static bool desktop_leaf_window(const App *a);
+static int desktop_text_tap_x(const App *a,int *y);
+static bool desktop_leaf_dialog(const App *a);
+static bool desktop_text_page(const App *a);
+static bool desktop_leaf_toast(App *a);
+static bool desktop_leaf_column(const App *a);
+static Rect desktop_leaf_viewport(const App *a);
+static bool render_desktop_leaf_column(App *a);
+static Rect desktop_leaf_volumes_view(const App *a);
+static int64_t desktop_leaf_volumes_max_scroll(const App *a);
 static bool mobile_notices_history_fixed(const App *a);
 static Rect mobile_notices_history_view(const App *a);
 static bool mobile_panel_fixed(const App *a);
@@ -1100,6 +1115,7 @@ static int page_height_base(const App*a){
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a)&&a->screen!=FILE_VOLUMES)return desktop_leaf_viewport(a).h;
     if(mobile_link_info_fixed(a))return mobile_link_info_viewport(a).h;
     if(mobile_system_fixed(a))return mobile_system_viewport(a).h;
     if(mobile_player_fixed(a))return mobile_player_viewport().h;
@@ -1115,6 +1131,7 @@ static int page_height(const App*a){
 }
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a)&&a->screen!=FILE_VOLUMES)return desktop_leaf_viewport(a);
     if(mobile_link_info_fixed(a))return mobile_link_info_viewport(a);
     if(mobile_system_fixed(a))return mobile_system_viewport(a);
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
@@ -1131,6 +1148,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a)&&a->screen!=FILE_VOLUMES)return true;
     if(mobile_link_info_fixed(a))return true;
     if(mobile_system_fixed(a)&&a->screen!=POWER_CONFIRM)return true;
     if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
@@ -5402,6 +5420,9 @@ static void render_linux_import_progress(App*a,unsigned int step,const char*elap
 }
 static void render_job_details(App*a,int y);
 static void render_progress(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
+#endif
     heading(a,a->job.pid?job_title(a->job.kind):"Working",NULL,false);
     char elapsed[32];progress_elapsed(a,elapsed,sizeof(elapsed));
     {int step=first_boot_step(a);if(step>=0){render_first_boot_progress(a,(unsigned int)step,elapsed);return;}}
@@ -5484,6 +5505,7 @@ static bool usb_session_open(const App*a);
 static void render_result(App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_text_dialog_fixed(a)){render_mobile_text_write_error(a);return;}
+    if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
 #endif
     /* In tiles (2026-11-11): what happened beside its sign, then the message, its first paragraph
        apart from the details that follow it. The text is translated whole before it is split. */
@@ -6515,6 +6537,7 @@ static int volume_shift(const App*a){int shift=1414-shell_bottom(a);return shift
 static bool w7_on(void);static Rect w7_volumes_viewport(const App*a);static int64_t w7_volumes_content(const App*a);
 static Rect volume_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a))return desktop_leaf_volumes_view(a);
     if(mobile_file_volumes_fixed(a))return mobile_file_volumes_view(a);
 #endif
     if(w7_on())return w7_volumes_viewport(a);
@@ -6522,6 +6545,7 @@ static Rect volume_viewport(const App*a){
 }
 static int64_t volume_max_scroll(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a))return desktop_leaf_volumes_max_scroll(a);
     if(mobile_file_volumes_fixed(a))return MAX(0,mobile_file_volumes_extent(a)-volume_viewport(a).h);
 #endif
     if(w7_on()){int64_t e=w7_volumes_content(a)-w7_volumes_viewport(a).h;return e>0?e:0;}  /* Explorer's groups (aero_ui.h) */
@@ -6640,6 +6664,7 @@ static void render_file_volumes(App*a){
     const char*sub=a->theme_pick?"Choose where the theme file is stored.":a->flash_pick?(a->zip_pick?"Choose where the ZIP is stored.":"Choose where the image is stored."):a->install.pick_source?"Select writable ext4 microSD. The source remains unchanged.":(a->systems_pick_manifest?(a->systems_pick_script?"Choose where the script is stored.":"Choose the microSD card or USB stick with the image; one that is not mounted opens read-only."):"Swipe to browse volumes. Open read-only by default.");
 #ifdef MAINLINE_SHELL
     if(mobile_file_volumes_fixed(a)){render_mobile_file_volumes(a,title,sub);return;}
+    if(render_desktop_leaf_column(a))return;
 #endif
     if(w7_on()){w7_render_file_volumes(a,title,sub);return;}  /* Windows 7's look: Explorer (aero_ui.h) */
     int shift=volume_shift(a),list_bottom=VOLUME_LIST_BOTTOM-shift;
@@ -6690,6 +6715,9 @@ static void render_file_volumes(App*a){
     files_note(a,1444);
 }
 static void render_file_volume(App*a){
+#ifdef MAINLINE_SHELL
+    if(render_desktop_leaf_column(a))return;
+#endif
     FileVolume*v=current_volume(a);heading(a,"Volume",v?NULL:"Volume unavailable",true);
     if(v){raw_text(true);wrapped(a,104,164,CW-134,0,MUTED,v->label[0]?v->label:v->id,2);raw_text(false);}
     if(!v){wrapped(a,48,290,624,1,MUTED,"This volume is no longer available. Return to Files and refresh the list.",5);return;}
@@ -6976,6 +7004,7 @@ static void render_file_info(App*a){
     if(a->systems_pick_manifest){if(a->systems_pick_script)render_systems_script(a);else render_systems_manifest(a);return;}
 #ifdef MAINLINE_SHELL
     if(mobile_link_info_fixed(a)){render_mobile_link_info(a);return;}
+    if(render_desktop_leaf_column(a))return;
 #endif
     heading(a,"File actions",file_type_label(&a->fs_selected),true);rounded(a,(Rect){28,242,664,354},24,PANEL);
     raw_text(true);wrapped(a,52,264,608,1,TEXT,a->fs_selected.name,2);wrapped(a,52,354,608,0,MUTED,a->fs_selected.path,3);raw_text(false);
@@ -7066,22 +7095,24 @@ static int text_drop(App*a){int d=foot_drop(a);return a->fs_truncated||!files_wr
 static Rect text_box(const App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_text_fixed(a)&&a->screen!=FILE_DISCARD)return mobile_text_box(a);
+    if(desktop_text_fixed(a))return desktop_text_box(a);
 #endif
     return a->screen==FILE_PROMPT?(Rect){28,448,664,198}:(a->screen==FILE_EDIT?(Rect){28,232,664,586+foot_drop(a)}:(Rect){28,232,664,936+text_drop((App*)a)});}
 static Rect text_content(Rect box){return(Rect){box.x+18,box.y+14,box.w-36,box.h-28};}
 static void text_layout(App*a,bool prompt,int width){
     const char*s=prompt?a->fs_prompt:a->fs_text;uint64_t hash=UINT64_C(14695981039346656037);size_t length=0;
     while(s[length]){hash^=(unsigned char)s[length++];hash*=UINT64_C(1099511628211);}
-    bool mobile=false;
+    int mode=0;
 #ifdef MAINLINE_SHELL
-    mobile=!prompt&&mobile_text_fixed(a);
+    mode=prompt?DESKTOP_EDITOR_ATLAS:mobile_text_fixed(a)?DESKTOP_EDITOR_MOBILE:
+         desktop_text_page(a)?DESKTOP_EDITOR_PC:DESKTOP_EDITOR_ATLAS;
 #endif
-    if(a->text_row_count&&a->text_cache_prompt==prompt&&a->text_cache_mobile==mobile&&
+    if(a->text_row_count&&a->text_cache_prompt==prompt&&a->text_cache_mode==mode&&
        a->text_cache_width==width&&a->text_cache_length==length&&a->text_cache_hash==hash)return;
-    a->text_cache_prompt=prompt;a->text_cache_mobile=mobile;a->text_cache_width=width;
+    a->text_cache_prompt=prompt;a->text_cache_mode=mode;a->text_cache_width=width;
     a->text_cache_length=length;a->text_cache_hash=hash;a->text_row_count=0;
 #ifdef MAINLINE_SHELL
-    if(desktop_editor_prepare(a,s,width,mobile))return;
+    if(desktop_editor_prepare(a,s,width,mode))return;
 #endif
     size_t row=0;
     while(a->text_row_count<TEXT_LIMIT+1){
@@ -7229,6 +7260,7 @@ static void cursor_buttons(App*a,int y){
 static void render_file_text(App*a,bool editing){
 #ifdef MAINLINE_SHELL
     if(mobile_text_fixed(a)){render_mobile_text(a,editing);return;}
+    if(desktop_text_fixed(a)){render_desktop_text(a);return;}
 #endif
     heading(a,editing?"Edit text":"Text file",a->fs_file,true);
     /* Editing: the keyboard lies on the gesture handle, Cancel and Review save above it and the text grows into the
@@ -7582,7 +7614,8 @@ static unsigned int confirmation_pages(const FileRequest*q){
 }
 static unsigned file_review_pages(const App *a){
 #ifdef MAINLINE_SHELL
-    if(desktop_file_rename_review(a))return desktop_file_review_pages(&a->fs_pending);
+    if(desktop_file_rename_review(a)||(a->screen==FILE_CONFIRM&&desktop_leaf_dialog(a)))
+        return desktop_file_review_pages(&a->fs_pending);
     if(a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a))return mobile_text_review_pages(a);
 #endif
     return confirmation_pages(&a->fs_pending);
@@ -7664,6 +7697,9 @@ static bool job_cancellable(int kind){return kind==J_IMAGES_DOWNLOAD||kind==J_BA
 static void render_job_banner(App*a){
     /* Its page offers Collapse whatever the work is (2026-11-22, the owner): not only long work. */
     if(!a->job.pid||(!job_long(a->job.kind)&&a->screen!=PROGRESS))return;
+#ifdef MAINLINE_SHELL
+    if(a->screen==PROGRESS&&desktop_leaf_dialog(a))return;  /* the PC dialog has its own Cancel and Collapse */
+#endif
     bool can=job_cancellable(a->job.kind);int h=can?(a->job_cancel_asked?300:250):190,y=1470-h;
     if(a->screen==PROGRESS){
         /* The page above shows the work itself (2026-11-11): the share and the phase were here twice. */
@@ -7710,6 +7746,7 @@ static void render_toast(App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_files_fixed(a)){render_mobile_files_toast(a);return;}
     if(desktop_settings_window_fixed(a)){desktop_settings_toast(a);return;}
+    if(desktop_leaf_toast(a))return;
 #endif
     int width=text_width(a->toast,0)+96;if(width>CW-40)width=CW-40;int x=(CW-width)/2;
     /* above the tabs and an operation's indicator, where they show (shell_ui.h) */
@@ -7894,7 +7931,7 @@ static void render(App*a){
     }
     bool media_window=false;
 #ifdef MAINLINE_SHELL
-    media_window=desktop_media_fixed(a)||mobile_player_fixed(a);
+    media_window=desktop_media_fixed(a)||mobile_player_fixed(a)||desktop_leaf_window(a);
 #endif
     a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
     gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
@@ -7968,6 +8005,7 @@ static void render(App*a){
     case FILE_DISCARD:
 #ifdef MAINLINE_SHELL
         if(mobile_text_fixed(a)){render_mobile_text_discard(a);break;}
+        if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);break;}
 #endif
         heading(a,"Discard edits?","The file on storage has not been changed.",true);wrapped(a,40,360,640,2,TEXT,"Leave without saving these edits?",4);button(a,(Rect){28,1200,664,100},"Keep editing",A_BACK,true,true,0);button(a,(Rect){28,1330,664,100},"Hold 1 second to discard",A_FS_DISCARD,true,false,1000);break;
     }
@@ -8071,7 +8109,7 @@ static void android_cancel_schedule(App*a){if(a->android_pending&&!a->android_di
 static void screen(App*a,enum Screen s){
 #ifdef MAINLINE_SHELL
     if(desktop_mode&&a->screen==FILE_EDIT&&s!=FILE_EDIT)clipboard_leave_editor();
-    if(desktop_mobile_session&&((s==FILE_TEXT&&a->screen!=FILE_EDIT)||
+    if((desktop_mobile_session||desktop_files_own_frame)&&((s==FILE_TEXT&&a->screen!=FILE_EDIT)||
        (s==FILE_BROWSER&&(a->screen==FILE_EDIT||a->screen==FILE_DISCARD||a->screen==FILE_TEXT))))mobile_text_reset();
 #endif
     if(a->screen==WINDOW_COLOR&&s!=WINDOW_COLOR){a->w7.pal_open=false;a->w7.pal_drag=false;}  /* what was not saved is gone */
@@ -10372,10 +10410,14 @@ static void move_text_cursor(App*a,int action_id){
 static void tap_text_cursor(App*a){
     size_t*cursor=NULL,*scroll=NULL,capacity=0;char*s=editable_text(a,&cursor,&scroll,&capacity);(void)capacity;if(!s)return;
     Rect content=text_content(text_box(a));bool prompt=a->screen==FILE_PROMPT;text_layout(a,prompt,content.w);
-    int64_t y=(int64_t)a->pointer_y-content.y+(int64_t)*scroll;if(y<0)y=0;
+    int tap_x=a->pointer_x,tap_y=a->pointer_y;
+#ifdef MAINLINE_SHELL
+    if(!prompt&&desktop_text_fixed(a))tap_x=desktop_text_tap_x(a,&tap_y);
+#endif
+    int64_t y=(int64_t)tap_y-content.y+(int64_t)*scroll;if(y<0)y=0;
     unsigned int row=(unsigned int)(y/TEXT_ROW_HEIGHT);if(row>=a->text_row_count)row=a->text_row_count-1;
 #ifdef MAINLINE_SHELL
-    if(a->desktop_editor)*cursor=desktop_editor_position(a,s,(int)row,a->pointer_x-content.x);
+    if(a->desktop_editor)*cursor=desktop_editor_position(a,s,(int)row,tap_x-content.x);
     else
 #endif
     *cursor=position_at_x(s,a->text_rows[row],a->pointer_x-content.x,content.w);
@@ -11934,6 +11976,9 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     if(!a->bt.pairing_kind&&web_float_pointer(a,down,x,y)){touch_note(a,fresh,"the browser's window");return;}
     if(a->screen!=LOCKSCREEN&&status_double_tap(a,down,x,y,now)){a->pointer_down=false;return;}
     if(a->screen==THEME_EDITOR&&editor_touch(a,down,x,y))return;
+#ifdef MAINLINE_SHELL
+    if(desktop_text_pointer(a,down,x,y))return;
+#endif
     if(w7_pointer(a,down,x,y,now))return;  /* Windows 7's window moved by its glass */
     if(photo_pointer(a,down,x,y,now))return;
     if(a->display_brightness_drag){
@@ -12920,7 +12965,8 @@ static bool hw_key(App*a,unsigned code,int value){
     }
     if(!a->kb_drawn&&!(a->screen==WEB_BROWSER&&a->web_mode)
 #ifdef MAINLINE_SHELL
-       &&!desktop_file_prompt_window(a)&&!mobile_text_input(a)&&!mobile_text_dialog_input(a)
+       &&!desktop_file_prompt_window(a)&&!(desktop_file_fixed_dialog(a)&&a->screen==FILE_PROMPT)&&
+       !mobile_text_input(a)&&!mobile_text_dialog_input(a)
 #endif
     )return false;
     if(code==KEY_ENTER){action(a,A_KB_ENTER);a->dirty=true;return true;}
@@ -16979,7 +17025,7 @@ static void sample_system(App*a){
 }
 static void usage(FILE*f){
 #ifdef MAINLINE_SHELL
-    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings|settings-displays|settings-wallpaper\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
+    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings|settings-displays|settings-wallpaper [--wallpaper-pick]\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
 #endif
     fputs("A22x native recovery UI\n  --device | --fixture-root DIR\n  --repository DIR (repeat up to 6) --backend FILE --python FILE\n  --workdir PRIVATE_DIR --fb /dev/fb0 --input /dev/input/eventN\n  --storage-helper FILE (device mode; Python helper inventory|mount|umount)\n  --filesystem-helper FILE (mount/browser/editor backend)\n  --management-helper FILE (USB SSH status and diagnostic export)\n  --display-helper FILE (reported panel refresh status and 60/90 Hz selection)\n  --usb-files-helper FILE (explicit mounted-volume MTP sharing)\n  --terminal-helper FILE (explicit local PTY shell)\n  --distro-helper FILE (reviewed ARM64 bundle install and system switch)\n  --install-helper FILE (reviewed BOOT / fixed stock image installer)\n  --profile-render (log aggregate kinetic frame costs)\n  --allow-power-actions (exit 200=system, 201=off, 202=recovery, 203=Download)\n  --preview home|backup|plan|device-restore|restore|storage|system|files|file-browser|file-editor|file-confirm|file-locked|file-info|file-symlink|file-permissions|power|download-confirm|tools|tools-export|display|display-unavailable|file-scroll|volume-scroll|editor-scroll|text-scroll|linux-prepare|linux-plan|linux-space-blocked|linux-wipe|linux-restore|usb-files|usb-active|usb-unavailable|terminal|terminal-unicode|terminal-scroll|terminal-ready|terminal-close|systems|systems-scroll|systems-unmounted|systems-pending|systems-import|systems-switch|systems-resume|systems-manifest\n  --press ACTION (with --preview: that control's action held down)\n"
         "  --light AZIMUTH[,HEIGHT[,POWER]] (with --preview: where the glass's light stands, degrees; as the phone's turn would put it)\n  --gpu HELPER [--gpu-libs DIR] (with --preview: the maximum's glass by the GPU helper, gpu/glass_gpu)\n     --render OUTPUT.ppm (720x1600) | --render-native OUTPUT.ppm (1080x2408)\n  --workflow inventory|backup-linux|backup-android|verify-first|restore-first|files-scroll|files-roundtrip|files-stale-write|files-large-read|files-metadata|files-stale-metadata|files-link|files-link-escape|files-copy-tree|files-stale-tree|tools-status|tools-export|tools-stale-export|tools-no-volume|display-roundtrip|display-unsupported|display-no-service|display-not-applied|display-set-error|volumes-motion|files-fling-60|files-fling-90|files-editor-motion|linux-backup|linux-wipe|linux-restore|linux-prep-stale|usb-roundtrip|usb-stale-start|usb-stale-stop\n     (regular-file fixtures only; uses the real backend and confirmation flow)\n  --self-test\n",f);}
@@ -17013,6 +17059,7 @@ int main(int argc,char**argv){
             }
             desktop_window_page=argv[++n];desktop_mode=true;continue;
         }
+        if(!strcmp(arg,"--wallpaper-pick")){desktop_files_wallpaper_pick=true;continue;}
         if(!strcmp(arg,"--shell-helper")||!strcmp(arg,"--smoke-frames")){
             if(n+1>=argc){fprintf(stderr,"Missing Wayland argument value\n");return 2;}
             const char*v=argv[++n];

@@ -1323,6 +1323,12 @@ static bool desktop_settings_action(App *a,int id){
     }
     if(id==D_SETTINGS_WALLPAPER){
         desktop_settings.keyboard=false;
+        if(desktop_own_glass_frame&&desktop_independent_wallpaper()){
+            /* The PC chooses the photo in its own Files window, opened in Pictures. */
+            char *argv[]={"mainline-shell","--desktop-page","files","--wallpaper-pick",NULL};
+            if(!g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))toast(a,"Files is unavailable");
+            return true;
+        }
         screen(a,THEME);tap_action(a,A_THEME_PHOTO);
         a->desktop_wallpaper_pick=desktop_independent_wallpaper();
         return true;
