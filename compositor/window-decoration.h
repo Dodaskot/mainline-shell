@@ -462,7 +462,13 @@ static void caption_title(cairo_t *cr, const char *title, double width, uint32_t
 	pango_layout_get_pixel_size(layout, NULL, &height);
 	cairo_move_to(cr, 13, (CAPTION_HEIGHT - height) / 2.0);
 	cairo_set_source_rgba(cr, CAPTION_RGB(ink), focused ? 1 : .85);
-	pango_cairo_show_layout(cr, layout);
+	/* The renders' window titles are bold (about 700) and Luma stops at Semibold: its outline is
+	 * filled and stroked round at 3.5% of the size, as the renderer's headings (ui/desktop_text.h). */
+	pango_cairo_layout_path(cr, layout);
+	cairo_set_line_width(cr, .035 * 13);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_fill_preserve(cr);
+	cairo_stroke(cr);
 	pango_font_description_free(font);
 	g_object_unref(layout);
 	g_free(text);

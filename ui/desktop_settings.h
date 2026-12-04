@@ -400,7 +400,10 @@ static void desktop_settings_row_fixed(App *a,Rect row,int id,int glyph,const ch
     desktop_settings_group_icon(a,glyph,row.x+16,row.y+(row.h-22)/2,22,enabled?ORANGE:MUTED);
     Rect title={row.x+48,row.y,row.w-82,row.h};
     if(detail)title.h=34;
+    /* A category tile's name is bold, as on the render 05 (desktop_text.h). */
+    bool strong=desktop_text_strong_use(tone>=0);
     desktop_settings_label(a,title,DESKTOP_FONT_BODY,detail?1:2,enabled?TEXT:MUTED,tr(label));
+    desktop_text_strong_use(strong);
     if(detail){
         Rect line={title.x,row.y+27,title.w,24};
         desktop_settings_label(a,line,DESKTOP_FONT_SECONDARY,1,MUTED,tr(detail));

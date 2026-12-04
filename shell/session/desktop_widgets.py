@@ -123,6 +123,12 @@ TILE_GLOWS = {
 }
 
 
+# Headings: the renders draw them bold (about 700) and Mainline Luma stops at Semibold, with no
+# synthetic bold from Fontconfig. A third of a point of the text's own colour either side widens
+# its stems by about 3.5% of a 17 pt heading, as the renderer's round outline (ui/desktop_text.h).
+STRONG_TEXT = ".35px 0 currentColor, -.35px 0 currentColor, 0 .25px currentColor"
+
+
 def palette(settings):
     theme = settings.get("theme")
     if isinstance(theme, str):
@@ -356,7 +362,8 @@ def style(settings):
         .ml-top label, .ml-glass label, .ml-caption label {{ color: inherit; }}
         .ml-top .ml-accent, .ml-glass .ml-accent, .ml-caption .ml-accent {{ color: {accent}; }}
         .ml-top .ml-muted, .ml-glass .ml-muted, .ml-caption .ml-muted {{ color: {muted}; }}
-        .ml-heading {{ font-weight: bold; font-size: 1.16em; }}
+        .ml-heading {{ font-weight: bold; font-size: 1.16em;
+          text-shadow: {STRONG_TEXT}; }}
         .ml-clock {{ font-weight: 600; }}
         .ml-compact {{ font-size: .9em; }}
         .ml-large {{ font-size: 1.1em; }}

@@ -28,6 +28,8 @@ typedef struct {
     char *text;
     int font, width, max_lines, spacing;
     int material, semantic, baseline;
+    double heavy;  /* the round outline's width in native pixels, 0 for the face as drawn */
+    bool strong;
     uint32_t hash;
     bool center;
     PangoLayout *layout;
@@ -41,19 +43,47 @@ enum { DESKTOP_FONT_BODY = 6, DESKTOP_FONT_SECONDARY, DESKTOP_FONT_TITLE,
           headings, a favourite's name and the navigation's labels, all bold */
        MOBILE_FONT_HERO, MOBILE_FONT_HERO_DATE, MOBILE_FONT_SECTION, MOBILE_FONT_TILE, MOBILE_FONT_LABEL_BOLD };
 
+/* The phone Home's bold roles (the owner's reference is heavier than Luma's Semibold, its heaviest face): the
+   outline is filled and stroked round, a native-pixel width about 3.5% of the size, so the face's shapes stay. */
+static double desktop_text_heavy(int font)
+{
+    switch (font) {
+    case MOBILE_FONT_HERO: return 5.0;
+    case MOBILE_FONT_HERO_DATE: return 1.2;
+    case MOBILE_FONT_SECTION: return 1.4;
+    case MOBILE_FONT_TILE: return 1.1;
+    case MOBILE_FONT_LABEL_BOLD: return 0.7;
+    default: return 0;
+    }
+}
+
+/* The PC renders' headings are bold (about 700: window titles, page and section headings, the Settings
+   tiles' names) and Luma stops at Semibold. A PC window strengthens them as the phone Home does: the
+   title role always, other labels while desktop_text_strong is set. The outline is 3.5% of the face's
+   pixel size on the canvas, so it follows the canvas density; body text keeps the face as drawn. */
+static bool desktop_text_strong;
+static bool desktop_text_strong_use(bool on){bool old=desktop_text_strong;desktop_text_strong=on;return old;}
+static bool desktop_text_pc_strong(int font, bool material)
+{
+    return material && desktop_pc_window() && (font == DESKTOP_FONT_TITLE || desktop_text_strong);
+}
+
 static DesktopText *desktop_layout(const char *s, int font, int width, int max_lines, int spacing, bool center)
 {
     /* With Mainline Luma every label of a frame comes here: keep a frame's worth. */
     const char *family = mainline_material_font();
     const int material = family && font != 4 && font != 5;
     const int semantic = material ? text_font_selected(font) : -1;
-    const uint32_t hash = g_str_hash(s) ^ (uint32_t)(font * 131 + max_lines * 31 + width * 7 + spacing * 3 + center + semantic * 977);
+    const bool strong = desktop_text_pc_strong(font, material);
+    const uint32_t hash = g_str_hash(s) ^ (uint32_t)(font * 131 + max_lines * 31 + width * 7 + spacing * 3 + center + semantic * 977 +
+                                                     strong * 7919);
     static DesktopText cache[512];
     static unsigned cursor;
     static PangoContext *context;
     for (size_t i = 0; i < G_N_ELEMENTS(cache); i++) {
         DesktopText *item = &cache[i];
         if (item->text && item->hash == hash && item->material == material && item->semantic == semantic &&
+            item->strong == strong &&
             item->font == font && item->width == width && item->max_lines == max_lines &&
             item->spacing == spacing && item->center == center && strcmp(item->text, s) == 0) return item;
     }
@@ -81,6 +111,8 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     item->baseline = semantic >= 0 ? glass_font_baseline[semantic] : baseline[font];
     if (canvas_half != 3) item->baseline = (int)lround(item->baseline * (double)canvas_ratio);
     pango_font_description_set_family(desc, font == 4 || font == 5 ? "monospace" : material ? family : "sans-serif");
+    item->strong = strong;
+    item->heavy = strong ? .035 * pixels * (double)canvas_ratio : desktop_text_heavy(font);
     int font_weight = semantic >= 0 ? glass_font_weight[semantic] : weight[font];
     /* Luma has Regular and Semibold. Its Regular draws 14-17% less ink than the Adwaita Sans it
        replaces, and under 40 canvas px its stems alias away when a window projects the canvas
@@ -105,20 +137,6 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     return item;
 }
 
-/* The phone Home's bold roles (the owner's reference is heavier than Luma's Semibold, its heaviest face): the
-   outline is filled and stroked round, a native-pixel width about 3.5% of the size, so the face's shapes stay. */
-static double desktop_text_heavy(int font)
-{
-    switch (font) {
-    case MOBILE_FONT_HERO: return 5.0;
-    case MOBILE_FONT_HERO_DATE: return 1.2;
-    case MOBILE_FONT_SECTION: return 1.4;
-    case MOBILE_FONT_TILE: return 1.1;
-    case MOBILE_FONT_LABEL_BOLD: return 0.7;
-    default: return 0;
-    }
-}
-
 static void desktop_paint_layout(App *a, int px, int py, uint32_t color, DesktopText *item)
 {
     /* The raster uses the same native-pixel baselines and line spacing as the
@@ -135,7 +153,7 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
             PangoRectangle logical;
             pango_layout_iter_get_line_extents(iter, NULL, &logical);
             cairo_move_to(cr, (double)logical.x / PANGO_SCALE, item->baseline + line * item->spacing);
-            double heavy = desktop_text_heavy(item->font);
+            double heavy = item->heavy;
             if (heavy > 0) {
                 pango_cairo_layout_line_path(cr, pango_layout_iter_get_line_readonly(iter));
                 cairo_set_line_width(cr, heavy);

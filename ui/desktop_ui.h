@@ -1157,7 +1157,9 @@ static void desktop_caption(App *a)
     const char *hint = NULL;
     shell_glass(a, (Rect){8,4,CW-16,desktop_files_own_frame?DESKTOP_FILES_CAPTION_CANVAS-4:82}, 24);
     icon(a, title_icon, 26, 25, 38, ORANGE);
+    bool strong = desktop_text_strong_use(true);  /* the window's name is bold, as on the renders (desktop_text.h) */
     text(a, 78, 26, 1, TEXT, title);
+    desktop_text_strong_use(strong);
     for (int n = 0; n < 3; n++) {
         int action = D_CAPTION_MIN + n;
         Rect key = desktop_files_own_frame ? (Rect){CW-230+72*n,10,70,70} : (Rect){CW-230+72*n,13,64,62};

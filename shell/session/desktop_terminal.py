@@ -13,7 +13,7 @@ import sys
 import gi
 
 gi.require_version("Vte", "2.91")
-from desktop_widgets import Gdk, Gtk, Pango, caption_button, icon, label, mark, style
+from desktop_widgets import STRONG_TEXT, Gdk, Gtk, Pango, caption_button, icon, label, mark, style
 from gi.repository import Gio, GLib, Vte
 
 source_dir = Path(__file__).resolve().parent
@@ -154,7 +154,8 @@ class Terminal(Gtk.Application):
         if self.rgba_visual:
             self.window.set_visual(visual)
         provider = Gtk.CssProvider()
-        provider.load_from_data(TERMINAL_FRAME)
+        # The window's name is bold, as on the renders: Luma's Semibold widened (desktop_widgets.STRONG_TEXT).
+        provider.load_from_data(TERMINAL_FRAME + b".ml-terminal-title { text-shadow: %s; }\n" % STRONG_TEXT.encode())
         Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         self.window.set_default_size(710, 440)
         caption = mark(Gtk.HeaderBar(show_close_button=False, has_subtitle=False, spacing=8), "ml-caption")

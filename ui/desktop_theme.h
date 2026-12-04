@@ -63,7 +63,9 @@ static void desktop_theme_card(App *a,Rect card,const Theme *theme,int id,int to
         desktop_settings_tile(a,card,id,16,tone);
         desktop_theme_sample(a,(Rect){card.x+10,card.y+10,card.w-20,card.h-51},theme,file);
         Rect label={card.x+38,card.y+card.h-38,card.w-(file?88:48),38};
+        bool strong=desktop_text_strong_use(true);  /* the theme's name is bold, as on the render 14 */
         desktop_settings_label(a,label,DESKTOP_FONT_BODY,1,TEXT,theme->name);
+        desktop_text_strong_use(strong);
         if(active){
             vector_circle(a,card.x+22,label.y+19,11,11,ORANGE);
             icon(a,ICON_CHECK,card.x+15,label.y+12,14,ON_ORANGE);
