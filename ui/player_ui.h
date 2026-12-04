@@ -169,6 +169,12 @@ static void desktop_media_button(App *a, Rect box, int action, int glyph, int to
     register_labeled_button(a,box,action,enabled,0,label);
 }
 
+/* The width a labelled media button needs for its icon and LABEL in the body font, in layout points. */
+static int desktop_media_label_width(const char *label){
+    DesktopText *layout=desktop_layout(label,DESKTOP_FONT_BODY,-1,1,nx(18),false);
+    return 42+(int)lround((double)layout->measured/nx(100)*100)+14;
+}
+
 static void desktop_media_track(App *a, Rect row, bool seek, bool enabled){
     const int action=seek?A_PL_SEEK:A_PL_VOLUME;
     int x0=row.x+(seek?49:38),x1=row.x+row.w-(seek?49:39),y=row.y+row.h/2;
@@ -203,11 +209,25 @@ static void desktop_media_track(App *a, Rect row, bool seek, bool enabled){
     register_labeled_button(a,target,action,enabled&&maximum,0,tr(seek?"Playback position":"Player volume"));
 }
 
+#define DESKTOP_PLAYER_TRANSPORT_LARGE_H 48
+#define DESKTOP_PLAYER_TRANSPORT_LARGE_W 344
 static void desktop_player_transport(App *a, Rect row, bool current){
     static const int actions[]={A_PL_SHUFFLE,A_PL_PREV,A_PL_PLAY,A_PL_NEXT,A_PL_REPEAT};
     const int icons[]={ICON_SHUFFLE,ICON_PREV,a->mu.local.playing?ICON_PAUSE:ICON_PLAY,ICON_NEXT,ICON_REPEAT};
     const char *labels[]={"Shuffle","Previous",a->mu.local.playing?"Pause":"Play","Next","Repeat"};
     const int tones[]={0,3,2,3,4};
+    if(row.h>=DESKTOP_PLAYER_TRANSPORT_LARGE_H){
+        /* A wide window: the approved player's row of 48 point pills, Play the widest in the middle. */
+        int x=row.x+(row.w-(4*56+72+4*12))/2;
+        for(int n=0;n<5;n++){
+            int w=n==2?72:56;
+            bool enabled=current||n==0||n==4;
+            bool selected=n==0?a->mu.shuffle:n==4?a->mu.repeat:n==2&&a->mu.local.playing;
+            desktop_media_button(a,(Rect){x,row.y,w,row.h},actions[n],icons[n],tones[n],tr(labels[n]),enabled,selected,false);
+            x+=w+12;
+        }
+        return;
+    }
     int pitch=row.w>=232?48:44;
     int columns=MAX(1,MIN(5,(row.w+pitch-40)/pitch));
     for(int n=0;n<5;n++){
@@ -228,9 +248,12 @@ static void desktop_player_queue(App *a, DesktopMedia layout){
     rounded(a,(Rect){4,panel.y+1,panel.w-8,panel.h-4},16,PANEL);
     char heading[80];
     snprintf(heading,sizeof(heading),T("Queue (%d)"),shown);
-    desktop_settings_label(a,(Rect){12,panel.y+8,panel.w-140,40},DESKTOP_FONT_TITLE,1,TEXT,heading);
-    Rect add={panel.w-116,panel.y+8,104,40};
-    desktop_media_button(a,add,A_PL_ADD,A_FILES,1,tr("Add files"),true,false,true);
+    /* Add files keeps its whole label; the heading takes what is left (the queue count stays short). */
+    const char *add_label=tr("Add files");
+    int add_w=CLAMP(desktop_media_label_width(add_label),104,MAX(104,panel.w-24-72));
+    desktop_settings_label(a,(Rect){12,panel.y+8,panel.w-add_w-36,40},DESKTOP_FONT_TITLE,1,TEXT,heading);
+    Rect add={panel.w-12-add_w,panel.y+8,add_w,40};
+    desktop_media_button(a,add,A_PL_ADD,A_FILES,1,add_label,true,false,true);
     Rect list=desktop_player_queue_view(a);
     a->mu.list_top=list.y;a->mu.list_h=list.h;
     const int row_height=40,gap=6;
@@ -295,7 +318,9 @@ static void render_desktop_player(App *a){
     const int left=body.x+12,inner=MAX(0,body.w-24);
     const int tight=body.h<246;
     const int transport_rows=inner>=216?1:inner>=128?2:3;
-    const int reserved=44+40+transport_rows*44+64;
+    const bool large_transport=inner>=DESKTOP_PLAYER_TRANSPORT_LARGE_W;
+    const int transport_h=large_transport?DESKTOP_PLAYER_TRANSPORT_LARGE_H+8:transport_rows*44;
+    const int reserved=44+40+transport_h+64;
     int art_h=CLAMP(body.h-reserved,24,video?520:160);
     if(tight&&!video)art_h=0;
     if(!layout.columns){
@@ -338,9 +363,11 @@ static void render_desktop_player(App *a){
     y+=video?44:MAX(44,art_h);
     desktop_media_track(a,(Rect){left,y,inner,40},true,current);
     y+=42;
-    desktop_player_transport(a,(Rect){left,y,inner,40},player_shown_count(a)>0);
-    y+=transport_rows*44+2;
-    int output_w=inner>=320?148:40;
+    desktop_player_transport(a,(Rect){left,y,inner,large_transport?DESKTOP_PLAYER_TRANSPORT_LARGE_H:40},
+                             player_shown_count(a)>0);
+    y+=transport_h+2;
+    /* The output keeps its device name readable: as wide as it needs, up to under half the row. */
+    int output_w=inner>=320?CLAMP(desktop_media_label_width(player_output_label(a)),148,inner*45/100):40;
     desktop_settings_label(a,(Rect){left,y-2,inner,16},DESKTOP_FONT_SECONDARY,1,MUTED,tr("Player volume"));
     Rect volume={left,y+14,inner-output_w-8,40};
     desktop_settings_tile(a,volume,A_PL_VOLUME,12,3);
