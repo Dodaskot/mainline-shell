@@ -4229,7 +4229,8 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
         Bounds mb=canvas_bounds(a);int mx0=nx(r.x),my0=nx(r.y),mx1=nx(r.x+r.w),my1=nx(r.y+r.h);float mr=(float)radius*canvas_unit;
         if(color!=BG)material_shadow(a,r,radius);
         canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,fill,fill,255);
-        if(r.w>=24&&r.h>=24&&r.w*r.h<CW*CH/4&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))
+        /* a card without an action (the clock, a group's ground) has no state to show under the pointer */
+        if(!desktop_pane_static&&r.w>=24&&r.h>=24&&r.w*r.h<CW*CH/4&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))
             canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,ui_theme->accent,ui_theme->accent,a->pointer_down?40u:22u);
         return;
     }
@@ -4746,7 +4747,10 @@ static void register_labeled_button(App *a,Rect r,int action,bool enabled,int ho
     (void)label;
 #endif
 }
-static bool pressed(const App*a,int action){return a->pointer_down&&a->pressed_action==action;}
+/* A press belongs to the control under the finger alone. A press that lands on no control leaves pressed_action at
+   0, and so does every card without an action: the clock, a group's ground, a static row (2026-12-04, the owner: a
+   tap beside the tiles made every one of them blink, and the clock card changed its tone). */
+static bool pressed(const App*a,int action){return action&&a->pointer_down&&a->pressed_action==action;}
 /* A press eases in over 90 ms (2026-11-28: with the effects on); the maximum adds a rim of the accent. */
 /* The GPU's pane of R is held down (OUTLINE_ALPHA of 170 as the press eases in): the glass sinks toward the page, so its
    shadow draws in and it bends what lies under it less, and it takes a little of the accent (2026-11-30: under the
