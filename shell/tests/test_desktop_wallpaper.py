@@ -55,7 +55,9 @@ def qualify(stage, output, report_only):
                     MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1", WLR_HEADLESS_OUTPUTS="1",
                     LC_ALL="C.UTF-8", LANGUAGE="en", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                     DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system", PIPEWIRE_RUNTIME_DIR=str(runtime),
-                    MAINLINE_SHELL_IIO_ROOT=str(runtime / "absent-iio"))
+                    MAINLINE_SHELL_IIO_ROOT=str(runtime / "absent-iio"),
+                    # Settings opens the picker as "mainline-shell --desktop-page files": the staged one.
+                    PATH=f"{stage / 'bin'}:{os.environ['PATH']}")
     base_env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
                     "--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"],
@@ -184,10 +186,18 @@ def qualify(stage, output, report_only):
                     results[prefix] = data
                     key(1)
                 return desktop, combined, panel
+            def spawned(kind):
+                """A Files window that Settings started itself: its pid stands in for a launched client."""
+                entry = wait_for(lambda: window(kind), f"{kind} window opened by Settings", compositor)
+                class Spawned:
+                    pid = entry["pid"]
+                    def poll(self):
+                        return None if any(item["pid"] == entry["pid"] for item in state()["windows"]) else 0
+                return Spawned()
             time.sleep(.9)
-            yield scene, launch, click_item, key, capture
+            yield scene, launch, click_item, key, capture, spawned
 
-    with session("first") as (scene, launch, pick, key, capture):
+    with session("first") as (scene, launch, pick, key, capture, spawned):
         initial = scene("a-default")
         initial_prefs = json.loads(settings.read_text())
         (output / "settings-before.json").write_text(json.dumps(initial_prefs, indent=2))
@@ -196,26 +206,26 @@ def qualify(stage, output, report_only):
             # Appearance → Wallpaper shows the picture; Choose a photo opens the picker.
             pick(client, "Settings", "Wallpaper")
             pick(client, "Settings", "Choose a photo")
-            wait_for(lambda: "Linux filesystem" in items(client.pid), "wallpaper volume inventory", client)
-            capture("picker-volumes")
-            print("wallpaper volumes", list(items(client.pid)), flush=True)
-            pick(client, "Settings", "Home")
-            time.sleep(.6)
-            print("wallpaper files", list(items(client.pid)), flush=True)
-            pick(client, "Settings", PHOTO)
+            # The PC picks the photo in its own Files window, opened in Pictures or else Home.
+            picker = spawned("Files")
+            wait_for(lambda: PHOTO in items(picker.pid), "photo in the picker's Files window", picker)
+            capture("picker-files")
+            print("wallpaper files", list(items(picker.pid)), flush=True)
+            pick(picker, "Files", PHOTO)
             time.sleep(.5)
-            if "Set as background" not in items(client.pid):
+            if "Set as background" not in items(picker.pid):
                 key(28)
+            wait_for(lambda: "Set as background" in items(picker.pid), "opened photo with Set as background", picker)
             time.sleep(.6)
-            print("photo items", list(items(client.pid)), flush=True)
+            print("photo items", list(items(picker.pid)), flush=True)
             capture("picker-opened")
-            pick(client, "Settings", "Set as background")
+            pick(picker, "Files", "Set as background")
             wait_for(lambda: (settings.parent / "wallpaper.png").exists() or json.loads(settings.read_text()).get("theme") != "daylight",
                      "persisted wallpaper save", client)
             time.sleep(1.3)
         changed = scene("b-reopened")
     wallpaper = settings.parent / "wallpaper.png"
-    with session("restart") as (scene, launch, pick, key, capture):
+    with session("restart") as (scene, launch, pick, key, capture, _):
         restarted = scene("c-restarted")
         final_prefs = json.loads(settings.read_text())
         (output / "settings-after.json").write_text(json.dumps(final_prefs, indent=2))
