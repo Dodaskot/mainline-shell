@@ -2376,11 +2376,12 @@ static bool shell_wl_frost_behind_dialog(uint32_t *pixels,int width,int height){
 static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid){
     if(!layout->file_dialog)return;
     int width=buffer->width,height=buffer->height;
-    /* Minimal (Material) keeps the plain scrim: no effects there. Frosted, a light theme lifts the window a little
-       toward white, a dark one sinks it a little, so the dialog stands in front. */
+    /* Minimal (Material) keeps the plain scrim: no effects there. Frosted, the window is dimmed only half as much,
+       so the dialog still stands in front and the frost reaches every side (a lift toward white was undone by
+       Daylight's frame, which tints whatever is near the ground back into it). */
     bool frosted=ui_effects!=FX_OFF&&shell_wl_frost_behind_dialog(buffer->pixels,width,height);
-    uint32_t scrim=frosted?(fx_light()?0xffffffu:0):(fx_light()?0x15152cu:0);
-    unsigned opacity=frosted?(fx_light()?28:60):(fx_light()?54:82);
+    uint32_t scrim=fx_light()?0x15152cu:0;
+    unsigned opacity=frosted?(fx_light()?26:60):(fx_light()?54:82);
     for(int y=0;y<height;y++)canvas_span(buffer->pixels+(size_t)y*width,0,width,scrim,opacity);
 
     ShellGroup group=layout->groups[layout->count-1];
