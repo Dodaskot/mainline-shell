@@ -9285,3 +9285,261 @@ msgstr "Saisissez 8 à 63 caractères ou 64 chiffres hexadécimaux."
 
 msgid "Allow this device to pair?"
 msgstr "Autoriser cet appareil à s'associer ?"
+
+msgid "Apply mode"
+msgstr "Appliquer le mode"
+
+msgid "Audio output unavailable"
+msgstr "Sortie audio indisponible"
+
+msgid "Available"
+msgstr "Disponible"
+
+msgid "Available networks"
+msgstr "Réseaux disponibles"
+
+msgid "Background, text and palette"
+msgstr "Fond, texte et palette"
+
+msgid "Bluetooth needs an adapter and the BlueZ service."
+msgstr "Bluetooth nécessite un adaptateur et le service BlueZ."
+
+msgid "Choose a photo in Files"
+msgstr "Choisir une photo dans Fichiers"
+
+msgid "Code:"
+msgstr "Code :"
+
+msgid "Colors of the desktop and its windows"
+msgstr "Couleurs du bureau et de ses fenêtres"
+
+msgid "Configure panel"
+msgstr "Configurer le panneau"
+
+msgid "Configure the panel from its context menu in this session"
+msgstr "Dans cette session, configurez le panneau depuis son menu contextuel"
+
+msgid "Connected to"
+msgstr "Connecté à"
+
+msgid "Displays"
+msgstr "Écrans"
+
+msgid "Display settings"
+msgstr "Paramètres d'affichage"
+
+msgid "Hardware, session and storage"
+msgstr "Matériel, session et stockage"
+
+msgid "Headphones, keyboards and mice"
+msgstr "Casques, claviers et souris"
+
+msgid "Hide password"
+msgstr "Masquer le mot de passe"
+
+msgid "Join"
+msgstr "Rejoindre"
+
+msgid "Join a hidden network"
+msgstr "Rejoindre un réseau masqué"
+
+msgid "Keep change"
+msgstr "Conserver la modification"
+
+msgid "Keep these settings?"
+msgstr "Conserver ces paramètres ?"
+
+msgid "Key bindings and i3 or Sway import"
+msgstr "Raccourcis clavier et import depuis i3 ou Sway"
+
+msgid "Keyboard shortcuts"
+msgstr "Raccourcis clavier"
+
+msgid "Keyboard shortcuts open from the panel in this session"
+msgstr "Dans cette session, les raccourcis clavier s'ouvrent depuis le panneau"
+
+msgid "Larger scale"
+msgstr "Échelle plus grande"
+
+msgid "Logical size"
+msgstr "Taille logique"
+
+msgid "Motion between pages and windows"
+msgstr "Mouvement entre pages et fenêtres"
+
+msgid "Mute"
+msgstr "Muet"
+
+msgid "Muted"
+msgstr "Muet"
+
+msgid "Network name"
+msgstr "Nom du réseau"
+
+msgid "Next color group"
+msgstr "Groupe de couleurs suivant"
+
+msgid "Next mode"
+msgstr "Mode suivant"
+
+msgid "Next output"
+msgstr "Sortie suivante"
+
+msgid "No adjustable backlight"
+msgstr "Aucun rétroéclairage réglable"
+
+msgid "No Bluetooth adapter"
+msgstr "Aucun adaptateur Bluetooth"
+
+msgid "No managed Wi-Fi adapter"
+msgstr "Aucun adaptateur Wi-Fi géré"
+
+msgid "No networks found. Search again, or join a hidden network."
+msgstr "Aucun réseau trouvé. Recherchez à nouveau ou rejoignez un réseau masqué."
+
+msgid "No on-screen keyboard installed"
+msgstr "Aucun clavier visuel installé"
+
+msgid "No orientation sensor"
+msgstr "Aucun capteur d'orientation"
+
+msgid "No screen locker in this session"
+msgstr "Aucun verrouillage d'écran dans cette session"
+
+msgid "On  ·  searching for devices"
+msgstr "Activé  ·  recherche d'appareils"
+
+msgid "Output"
+msgstr "Sortie"
+
+msgid "Output devices and the volume of each application"
+msgstr "Périphériques de sortie et volume de chaque application"
+
+msgid "Output volume"
+msgstr "Volume de sortie"
+
+msgid "Pages and windows change at once"
+msgstr "Les pages et fenêtres changent aussitôt"
+
+msgid "Paired"
+msgstr "Appairé"
+
+msgid "Pair with"
+msgstr "Appairer avec"
+
+msgid "Panels, dock and their items"
+msgstr "Panneaux, dock et leurs éléments"
+
+msgid "Performance"
+msgstr "Performances"
+
+msgid "Previous color group"
+msgstr "Groupe de couleurs précédent"
+
+msgid "Previous mode"
+msgstr "Mode précédent"
+
+msgid "Previous output"
+msgstr "Sortie précédente"
+
+msgid "Quality, light and reflections"
+msgstr "Qualité, lumière et reflets"
+
+msgid "Rainbow amount"
+msgstr "Intensité de l'arc-en-ciel"
+
+msgid "Reading active displays…"
+msgstr "Lecture des écrans actifs…"
+
+msgid "Requires a motion sensor"
+msgstr "Nécessite un capteur de mouvement"
+
+msgid "Resolution, refresh rate and scale"
+msgstr "Résolution, fréquence et échelle"
+
+msgid "Revert"
+msgstr "Rétablir"
+
+msgid "Reverting in"
+msgstr "Retour dans"
+
+msgid "Scale"
+msgstr "Échelle"
+
+msgid "Search again"
+msgstr "Rechercher à nouveau"
+
+msgid "Search, and put a device into pairing mode."
+msgstr "Lancez la recherche et mettez un appareil en mode d'appairage."
+
+msgid "Search for devices"
+msgstr "Rechercher des appareils"
+
+msgid "Searching…"
+msgstr "Recherche…"
+
+msgid "Search results"
+msgstr "Résultats de recherche"
+
+msgid "Show or hide the keyboard"
+msgstr "Afficher ou masquer le clavier"
+
+msgid "Show password"
+msgstr "Afficher le mot de passe"
+
+msgid "Silence every output"
+msgstr "Couper toutes les sorties"
+
+msgid "Smaller scale"
+msgstr "Échelle plus petite"
+
+msgid "Sound mixer"
+msgstr "Mélangeur audio"
+
+msgid "Stop scanning"
+msgstr "Arrêter la recherche"
+
+msgid "Suspend, log out, restart or power off"
+msgstr "Veille, déconnexion, redémarrage ou arrêt"
+
+msgid "The settings application of the system"
+msgstr "L'application de paramètres du système"
+
+msgid "This compositor does not advertise switchable modes."
+msgstr "Ce compositeur n'annonce aucun mode commutable."
+
+msgid "Turn on"
+msgstr "Activer"
+
+msgid "Turn Wi-Fi on to see networks."
+msgstr "Activez le Wi-Fi pour voir les réseaux."
+
+msgid "Type on the keyboard:"
+msgstr "Tapez sur le clavier :"
+
+msgid "Use preferred mode"
+msgstr "Utiliser le mode préféré"
+
+msgid "Visual quality of light and glass"
+msgstr "Qualité visuelle de la lumière et du verre"
+
+msgid "Wi-Fi needs a wireless adapter managed by NetworkManager."
+msgstr "Le Wi-Fi nécessite un adaptateur sans fil géré par NetworkManager."
+
+msgid "preferred"
+msgstr "préféré"
+
+msgid "this device"
+msgstr "cet appareil"
+
+msgid "The picture behind the desktop"
+msgstr "L'image derrière le bureau"
+
+msgid "Your photo"
+msgstr "Votre photo"
+
+msgid "Theme wallpaper"
+msgstr "Fond d'écran du thème"
+
+msgid "Choose a photo"
+msgstr "Choisir une photo"

@@ -1007,7 +1007,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         :shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
     if(button==BTN_LEFT){
         bool caption=inside&&y<84&&x<CW-240;
-        if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)){
+        if(desktop_settings_window_fixed(a)){
             int controls=w->width-desktop_settings_width()+desktop_settings_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
@@ -1373,7 +1373,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
         return;
     }
-    if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||
+    if(((desktop_settings_window_fixed(a)&&a->screen!=TOOLS&&!desktop_settings_prompt_page(a))||mobile_settings_leaf_fixed(a)||
         ((desktop_settings_fixed(a)||mobile_settings_fixed(a))&&!desktop_settings.keyboard))&&
        !(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
@@ -1384,7 +1384,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             if(pressed){
                 cancel_pointer(a);
                 int step=key==KEY_PAGEUP?-1:1;
-                if(desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)){
+                if((desktop_settings_window_fixed(a)&&a->screen!=TOOLS)||mobile_settings_leaf_fixed(a)){
                     int control=mobile_settings_leaf_fixed(a)?MOBILE_CONTROL_LP:DESKTOP_CONTROL_LP;
                     int page=MAX(control,page_viewport(a).h-control);
                     page_scroll_to(a,a->page_scroll+step*page);
@@ -1576,7 +1576,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         while(*part)hw_type_character(a,utf8_next(&part));
         return;
     }
-    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(a->screen==WEB_BROWSER&&a->web_mode))){
+    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(desktop_settings_prompt_page(a)&&desktop_settings_window_fixed(a))||
+                             (a->screen==WEB_BROWSER&&a->web_mode))){
         hw_type_character(a,cp);a->dirty=true;return;
     }
     if(!ctrl&&!alt&&cp>=32&&a->screen==WEB_BROWSER&&web_page_shown(a)){
@@ -1780,6 +1781,16 @@ static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,i
         if(width<=0&&w->bounds_width>0)width=MIN(w->width,w->bounds_width);
         if(height<=0&&w->bounds_height>0)height=MIN(w->height,w->bounds_height);
     }
+    if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
+        bool floating=true;
+        uint32_t *each;
+        wl_array_for_each(each,states){
+            if(desktop_resize_state_blocks(*each)||*each==XDG_TOPLEVEL_STATE_RESIZING)floating=false;
+            /* The user chose a size by hand: Settings stops fitting its pages. */
+            if(*each==XDG_TOPLEVEL_STATE_RESIZING)desktop_settings_motion_user_sized();
+        }
+        if(desktop_settings_motion_keeps(width,height,floating))width=height=0;
+    }
     if(!shell_wl_size(width,height))w->closed=true;
     if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
         uint32_t *state;
@@ -1810,6 +1821,10 @@ static void shell_wl_toplevel_close(void*data,struct xdg_toplevel*toplevel){
 }
 static bool desktop_caption_action(App*a,int id){
     if(id==D_CAPTION_CLOSE){shell_wl_toplevel_close(NULL,shell_wl.xdg_toplevel);return true;}
+    if(id==D_DESKTOP_PANELS&&getenv("MAINLINE_SHELL_DESKTOP")){
+        desktop_settings_chrome_panel(a,"editor","Configure the panel from its context menu in this session");
+        return true;
+    }
     if(id!=D_CAPTION_MIN&&id!=D_CAPTION_MAX&&id!=D_DESKTOP_PANELS)return false;
     if(getenv("MAINLINE_SHELL_DIRECT")){
         if(id==D_DESKTOP_PANELS){
@@ -1911,7 +1926,7 @@ static const struct { const char *name,*title,*id; int action,width,height; } de
     {"files","Files","org.dodaskot.MainlineShell.Files",D_OPEN_FILES,1040,712},
     {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
     {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
-    {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,680,400},
+    {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,DSETTINGS_OVERVIEW_W,DSETTINGS_OVERVIEW_H},
     {"home","Home","org.dodaskot.MainlineShell",D_HOME,496,598},
 };
 
@@ -1934,6 +1949,7 @@ static bool shell_wl_open(App*a,bool layer){
     w->native_cursor=!layer&&page&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
     if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
     if(size&&sscanf(size,"%dx%d",&sw,&sh)==2&&!shell_wl_size(sw,sh))return false;
+    if(size&&page)desktop_settings_motion_user_sized();  /* a size given by hand stays */
     if(!shell_wl_size(w->width,w->height))return false;
     w->xkb=xkb_context_new(XKB_CONTEXT_NO_FLAGS);if(!w->xkb)return false;
     const char*locale=setlocale(LC_CTYPE,"");if(!locale)locale="C";
@@ -1957,7 +1973,9 @@ static bool shell_wl_open(App*a,bool layer){
         xdg_toplevel_set_title(w->xdg_toplevel,tr(desktop_windows[page].title));
         xdg_toplevel_set_app_id(w->xdg_toplevel,desktop_windows[page].id);
         int minimum=desktop_files_own_frame?(int)ceil(CW*DESKTOP_FILES_CANVAS_SCALE)+18:240;
-        xdg_toplevel_set_min_size(w->xdg_toplevel,minimum,400);
+        /* Settings opens as the small category grid (reference 05) and grows with its pages. */
+        bool settings=desktop_own_glass_frame&&!g_strcmp0(desktop_window_page,"settings");
+        xdg_toplevel_set_min_size(w->xdg_toplevel,settings?360:minimum,settings?DSETTINGS_OVERVIEW_H:400);
         wl_surface_commit(w->surface);
     }
     wl_display_flush(w->display);
@@ -2568,6 +2586,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         a->animate=false;
         if(action==D_OPEN_FILES)a->screen=FILE_BROWSER;
         tap_action(a,action);
+        desktop_settings_follow_link(a);
         a->animate=animate;
     }
     uint64_t began=a->now;int rc=0;
@@ -2646,6 +2665,14 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         if(gpu_deadline)gpu_deadline=shell_wl_gpu_warm_up(a,gpu_deadline);
         if(smoke_frames&&w->submitted<smoke_frames)a->dirty=true;
+        if(w->xdg_toplevel&&w->configured){
+            int fit_w,fit_h;
+            if(desktop_settings_window_motion(a,w->width,w->height,w->bounds_width,w->bounds_height,w->resize_blocked,&fit_w,&fit_h)&&
+               shell_wl_size(fit_w,fit_h)){
+                a->dirty=true;
+                if(shell_profile.enabled)fprintf(stderr,"shell-profile settings-size %dx%d at=%" PRIu64 "\n",fit_w,fit_h,a->now);
+            }
+        }
         if(w->window_light.manager)desktop_window_light_tick(a,&w->window_light);
         else shell_wl_motion(a);
         if(w->configured&&w->ready&&!w->frame&&(a->dirty||gg_light_dirty)){
@@ -2670,7 +2697,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         if(smoke_frames&&w->callbacks>=smoke_frames)break;
         int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||
-            recents_animating(a)||animation_demo_active(a)?16:(a->job.pid||terminal_session_open(a)?40:100);
+            recents_animating(a)||animation_demo_active(a)||desktop_settings_motion_busy()?16:(a->job.pid||terminal_session_open(a)?40:100);
         if(!shell_wl_wait(timeout)){fprintf(stderr,"mainline-shell: Wayland connection ended: %s\n",strerror(errno));rc=1;break;}
     }
     if(smoke_frames)printf("{\"ok\":%s,\"backend\":\"%s\",\"submitted\":%u,\"frame_callbacks\":%u,\"buffer_releases\":%u,\"buffer_scale\":%d,\"windows\":%d,\"gpu\":%s}\n",

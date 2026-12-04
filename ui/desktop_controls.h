@@ -19,6 +19,7 @@ static struct {
 } controls = {.fd = -1};
 
 static bool desktop_sound_muted(void) { return controls.muted; }
+static bool desktop_controls_watched(const App *a);
 
 static const char *desktop_light_model(void){return controls.light_model;}
 static void desktop_light_grab(void){
@@ -198,48 +199,48 @@ static const char *desktop_power_question(int id){
 }
 
 static bool desktop_power_fixed(const App *a){
-    return desktop_own_glass_frame&&g_strcmp0(desktop_window_page,"settings")==0&&
-           (a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM)&&
-           !a->locked&&!a->qs.visible&&!a->mu.output_sheet&&!a->bt.pairing_kind;
+    return desktop_settings_window_fixed(a)&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM);
 }
 
 static Rect desktop_power_viewport(const App *a){
-    (void)a;
-    int total=desktop_settings_width(),pad=DESKTOP_CONTENT_MARGIN_LP;
-    int width=CLAMP(total-2*pad,0,500),y=DESKTOP_CAPTION_LP+DESKTOP_GRID_GAP_LP;
-    return (Rect){(total-width)/2,y,width,MAX(0,MIN(CH,desktop_file_output_height)-y-pad)};
+    return desktop_settings_column(desktop_settings_body(a),desktop_settings_page_width(a));
 }
 
+/* A session action as in reference 23: a tinted tile with its sign, name and an arrow. */
 static void desktop_power_key(App *a,Rect row,int id,int glyph,const char *label,int tone,bool can_use,int offset){
     uint32_t ink=can_use?TEXT:MUTED;
-    desktop_settings_tile(a,row,can_use?id:0,12,can_use?tone:-1);
-    icon(a,glyph,row.x+10,row.y+9,22,can_use?ORANGE:MUTED);
-    desktop_settings_label(a,(Rect){row.x+42,row.y,row.w-61,row.h},DESKTOP_FONT_BODY,1,ink,tr(label));
+    if(row.y+row.h>a->clip.y&&row.y<a->clip.y+a->clip.h){
+        desktop_settings_tile(a,row,can_use?id:0,14,can_use?tone:-1);
+        icon(a,glyph,row.x+14,row.y+(row.h-22)/2,22,can_use?ORANGE:MUTED);
+        desktop_settings_label(a,(Rect){row.x+50,row.y,row.w-86,row.h},DESKTOP_FONT_BODY,1,ink,tr(label));
+        if(row.h>DESKTOP_CONTROL_LP)icon(a,ICON_CHEVRON,row.x+row.w-30,row.y+(row.h-18)/2,18,can_use?MUTED:LINE);
+    }
     desktop_settings_control(a,row,id,can_use,label,offset);
 }
 
 static void desktop_power_draw_fixed(App *a){
-    const Rect view=desktop_power_viewport(a);
     const bool confirm=a->screen==POWER_CONFIRM;
-    const int size=DESKTOP_CONTROL_LP,stride=size+8;
-    desktop_settings.focus_count=0;
-    a->page_content=confirm?3*stride:(controls.switch_user_available?8:7)*stride;
+    Rect body=desktop_settings_page_begin(a,confirm?"Power action":"Power",A_POWER);
+    const Rect view=desktop_power_viewport(a);
+    const int size=DESKTOP_CONTROL_LP+8,stride=size+8;
+    int count=controls.switch_user_available?7:6;
+    a->page_content=confirm?2*stride+DESKTOP_CONTROL_LP+8:count*stride+32;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     const int top=view.y-(int)a->page_scroll;
-    a->clip=view;a->clip_active=true;
+    Rect previous=a->clip;bool clipped=a->clip_active;
+    desktop_settings_clip(a,body);
     if(confirm){
         Rect card={view.x,top,view.w,2*stride-8};
         desktop_settings_tile(a,card,0,16,5);
-        icon(a,A_POWER,card.x+12,card.y+14,22,ORANGE);
-        desktop_settings_label(a,(Rect){card.x+42,card.y,card.w-53,45},DESKTOP_FONT_TITLE,1,TEXT,
+        icon(a,A_POWER,card.x+14,card.y+14,22,ORANGE);
+        desktop_settings_label(a,(Rect){card.x+46,card.y+2,card.w-58,44},DESKTOP_FONT_TITLE,1,TEXT,
                                tr(desktop_power_question(a->power_intent)));
-        desktop_settings_label(a,(Rect){card.x+12,card.y+45,card.w-24,31},DESKTOP_FONT_SECONDARY,2,MUTED,
+        desktop_settings_label(a,(Rect){card.x+46,card.y+44,card.w-58,40},DESKTOP_FONT_SECONDARY,2,MUTED,
                                tr(desktop_power_warning));
-        int width=(view.w-DESKTOP_GRID_GAP_LP)/2;
-        Rect key={view.x,top+2*stride,width,size};
-        desktop_power_key(a,key,A_BACK,ICON_BACK,"Cancel",2,true,key.y-top);
+        int width=MIN(180,(view.w-DESKTOP_GRID_GAP_LP)/2);
+        Rect key={view.x+view.w-2*width-DESKTOP_GRID_GAP_LP,top+2*stride,width,DESKTOP_CONTROL_LP};
+        desktop_power_key(a,key,A_BACK,ICON_CLOSE,"Cancel",2,true,key.y-top);
         key.x+=width+DESKTOP_GRID_GAP_LP;
-        key.w=view.x+view.w-key.x;
         desktop_power_key(a,key,A_POWER_CONFIRM,ICON_CHECK,"Confirm",5,desktop_power_available(a->power_intent),key.y-top);
     }else{
         const struct {int id,glyph,tone;const char *label;bool available;} actions[]={
@@ -248,19 +249,25 @@ static void desktop_power_draw_fixed(App *a){
             {D_LOGOUT,ICON_BACK,1,"Log out",desktop_power_available(D_LOGOUT)},
             {A_REBOOT,ICON_ROTATE,4,"Restart",desktop_power_available(A_REBOOT)},
             {A_SHUTDOWN,A_POWER,5,"Power off",desktop_power_available(A_SHUTDOWN)},
-            {A_SYSTEM,ICON_INFO,0,"System information",true},
-            {A_BACK,ICON_CLOSE,2,"Cancel",true},
             {D_SWITCH_USER,ICON_OVERVIEW,3,"Switch user",controls.switch_user_available},
+            {A_BACK,ICON_CLOSE,2,"Cancel",true},
         };
+        int row=0;
         for(unsigned n=0;n<G_N_ELEMENTS(actions);n++){
             if(actions[n].id==D_SWITCH_USER&&!actions[n].available)continue;
-            Rect key={view.x,top+(int)n*stride,view.w,size};
+            Rect key={view.x,top+row*stride,view.w,size};
             desktop_power_key(a,key,actions[n].id,actions[n].glyph,actions[n].label,
                               actions[n].tone,actions[n].available,key.y-top);
+            row++;
+        }
+        int y=top+row*stride;
+        if(y<a->clip.y+a->clip.h){
+            line(a,view.x+4,y,view.x+view.w-4,y,1,LINE);
+            desktop_settings_label(a,(Rect){view.x+6,y+4,view.w-12,24},DESKTOP_FONT_SECONDARY,1,MUTED,"Mainline Shell");
         }
     }
-    a->clip_active=false;
-    scroll_indicator(a,(Rect){view.x+view.w+5,view.y,3,view.h},a->page_scroll,a->page_content,ORANGE);
+    a->clip=previous;a->clip_active=clipped;
+    desktop_settings_scrollbar(a,view,a->page_scroll,a->page_content);
 }
 
 static void desktop_power_render(App *a){
@@ -369,7 +376,8 @@ static void controls_tick(App *a) {
     desktop_radio_tick(a);
     if (a->qs.visible && !controls.visible) controls.read_at = 0;
     controls.visible = a->qs.visible;
-    if (!controls.requests && (!controls.read_at || a->now - controls.read_at >= (desktop_radio_visible(a) ? 2500u : controls.visible ? 5000u : 60000u))) {
+    if (!controls.requests && (!controls.read_at || a->now - controls.read_at >= (desktop_radio_visible(a) ? 2500u :
+                               controls.visible || desktop_controls_watched(a) ? 5000u : 60000u))) {
         if (controls_send(a, "read")) controls.read_at = a->now;
     }
 }
@@ -421,8 +429,45 @@ static int desktop_panel_level(const App *a,int action) {
     return action==A_QS_BRIGHTNESS?(int)display_shown_percent(a):a->sound_volume;
 }
 
+/* The Sound and Screen categories of the PC Settings window: a level shown at once and sent on release. */
+static void desktop_controls_level(App *a,int action,int level,bool done) {
+    char request[256];
+    if (action == A_QS_VOLUME) {
+        if (!a->sound_available) {toast(a, "Audio output unavailable"); return;}
+        a->sound_volume = CLAMP(level, 0, 100);
+        a->qs.slider = done ? QS_SLIDER_NONE : QS_SLIDER_VOLUME;
+        snprintf(request, sizeof(request), "volume %d", a->sound_volume);
+    } else if (action == A_QS_BRIGHTNESS) {
+        if (!display_slider_ready(a) || !controls.backlight[0]) {toast(a, "No adjustable backlight"); return;}
+        unsigned percent = (unsigned)CLAMP(level, 1, 100);
+        a->display_brightness_drag = !done;
+        a->display_preview_percent = percent;
+        if (done) a->display_wanted_percent = a->display_requested_percent = percent;
+        snprintf(request, sizeof(request), "brightness %u %s", percent, controls.backlight);
+    } else return;
+    if (done) controls_send(a, request);
+    a->dirty = true;
+}
+
+static void desktop_controls_mute(App *a) {
+    if (!a->sound_available) {toast(a, "Audio output unavailable"); return;}
+    if (controls_send(a, controls.muted ? "mute off" : "mute on")) controls.muted = !controls.muted;
+    a->dirty = true;
+}
+
+/* Rows of the PC Settings window that show live levels refresh as quickly as an open panel. */
+static bool desktop_controls_watched(const App *a) {
+    return desktop_settings_window_fixed(a) && a->screen == TOOLS &&
+           (desktop_settings.group == SETTINGS_SOUND || desktop_settings.group == SETTINGS_DISPLAY);
+}
+
 static bool desktop_panel_adjust(App *a,int action,int percent) {
-    if(!a->qs.visible||a->pointer_down)return false;
+    if(a->pointer_down)return false;
+    if(!a->qs.visible){
+        if(!desktop_controls_watched(a))return false;
+        desktop_controls_level(a,action,percent,true);
+        return true;
+    }
     unsigned bounded=(unsigned)CLAMP(percent,0,100);
     if(action==A_QS_BRIGHTNESS&&display_slider_ready(a)){
         desktop_light_grab();

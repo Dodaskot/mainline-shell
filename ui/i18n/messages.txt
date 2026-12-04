@@ -3134,3 +3134,89 @@ Hold to save
 Media playback
 Use 8 to 63 characters or 64 hexadecimal digits.
 Allow this device to pair?
+Apply mode
+Audio output unavailable
+Available
+Available networks
+Background, text and palette
+Bluetooth needs an adapter and the BlueZ service.
+Choose a photo in Files
+Code:
+Colors of the desktop and its windows
+Configure panel
+Configure the panel from its context menu in this session
+Connected to
+Displays
+Display settings
+Hardware, session and storage
+Headphones, keyboards and mice
+Hide password
+Join
+Join a hidden network
+Keep change
+Keep these settings?
+Key bindings and i3 or Sway import
+Keyboard shortcuts
+Keyboard shortcuts open from the panel in this session
+Larger scale
+Logical size
+Motion between pages and windows
+Mute
+Muted
+Network name
+Next color group
+Next mode
+Next output
+No adjustable backlight
+No Bluetooth adapter
+No managed Wi-Fi adapter
+No networks found. Search again, or join a hidden network.
+No on-screen keyboard installed
+No orientation sensor
+No screen locker in this session
+On  ·  searching for devices
+Output
+Output devices and the volume of each application
+Output volume
+Pages and windows change at once
+Paired
+Pair with
+Panels, dock and their items
+Performance
+Previous color group
+Previous mode
+Previous output
+Quality, light and reflections
+Rainbow amount
+Reading active displays…
+Requires a motion sensor
+Resolution, refresh rate and scale
+Revert
+Reverting in
+Scale
+Search again
+Search, and put a device into pairing mode.
+Search for devices
+Searching…
+Search results
+Show or hide the keyboard
+Show password
+Silence every output
+Smaller scale
+Sound mixer
+Stop scanning
+Suspend, log out, restart or power off
+The settings application of the system
+This compositor does not advertise switchable modes.
+Turn on
+Turn Wi-Fi on to see networks.
+Type on the keyboard:
+Use preferred mode
+Visual quality of light and glass
+Wi-Fi needs a wireless adapter managed by NetworkManager.
+preferred
+this device
+The picture behind the desktop
+Your photo
+Theme wallpaper
+Choose a photo

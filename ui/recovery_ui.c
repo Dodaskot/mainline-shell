@@ -773,6 +773,14 @@ static bool desktop_theme_fixed(const App *a);
 static bool mobile_theme_fixed(const App *a);
 static Rect mobile_theme_viewport(const App *a);
 static Rect mobile_theme_editor_control(const App *a,int kind);
+static bool desktop_theme_editor_view(const App *a);
+static Rect desktop_theme_editor_control(const App *a,int kind);
+static bool desktop_settings_window_fixed(const App *a);
+static void render_desktop_settings_page(App *a);
+static bool desktop_settings_slider_pointer(App *a,bool down,int x,int y);
+static Rect desktop_settings_body(const App *a);
+static void desktop_settings_toast(App *a);
+static bool desktop_settings_wallpaper_done(App *a);
 static void render_mobile_theme_gallery(App *a);
 static void render_mobile_theme_editor(App *a);
 static bool desktop_glass_fixed(const App *a);
@@ -1098,10 +1106,7 @@ static int page_height(const App*a){
     if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a).h;
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a).h;
-    if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
-    if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
-    if(desktop_system_fixed(a))return desktop_system_viewport(a).h;
-    if(desktop_power_fixed(a))return desktop_power_viewport(a).h;
+    if(desktop_settings_window_fixed(a)&&a->screen!=TOOLS)return desktop_settings_body(a).h;
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
     if(mobile_browser_scrolls(a))return mobile_browser_scroll_view(a).h;
@@ -1114,10 +1119,7 @@ static Rect page_viewport(const App*a){
     if(mobile_system_fixed(a))return mobile_system_viewport(a);
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a);
-    if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
-    if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
-    if(desktop_system_fixed(a))return desktop_system_viewport(a);
-    if(desktop_power_fixed(a))return desktop_power_viewport(a);
+    if(desktop_settings_window_fixed(a)&&a->screen!=TOOLS)return desktop_settings_body(a);
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a);
     if(mobile_player_fixed(a))return mobile_player_viewport();
     if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a);
@@ -1132,7 +1134,7 @@ static bool page_scrolls(const App*a){
     if(mobile_link_info_fixed(a))return true;
     if(mobile_system_fixed(a)&&a->screen!=POWER_CONFIRM)return true;
     if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
-    if(desktop_browser_start_scrolls(a)||mobile_browser_scrolls(a)||desktop_glass_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
+    if(desktop_browser_start_scrolls(a)||mobile_browser_scrolls(a)||(desktop_settings_window_fixed(a)&&a->screen!=TOOLS)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
@@ -7705,6 +7707,7 @@ static void render_toast(App*a){
     if(!a->toast_until)return;
 #ifdef MAINLINE_SHELL
     if(mobile_files_fixed(a)){render_mobile_files_toast(a);return;}
+    if(desktop_settings_window_fixed(a)){desktop_settings_toast(a);return;}
 #endif
     int width=text_width(a->toast,0)+96;if(width>CW-40)width=CW-40;int x=(CW-width)/2;
     /* above the tabs and an operation's indicator, where they show (shell_ui.h) */
@@ -7930,7 +7933,8 @@ static void render(App*a){
         a->dirty=false;
         return;
     }
-    if(mobile_system_fixed(a))render_mobile_system(a);
+    if(desktop_settings_window_fixed(a))render_desktop_settings_page(a);
+    else if(mobile_system_fixed(a))render_mobile_system(a);
     else if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
     else
 #endif
@@ -7971,7 +7975,8 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
+        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a)&&
+           !desktop_settings_window_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);
@@ -11337,7 +11342,7 @@ static void action_run(App*a,int id){
         if(id==A_BACK){screen(a,THEME);return;}
         if(id==A_TE_PAGE){a->editor_page=(a->editor_page+1)%EDITOR_PAGES;a->dirty=true;return;}
 #ifdef MAINLINE_SHELL
-        if(id==D_THEME_PREVIOUS&&mobile_theme_fixed(a)){
+        if(id==D_THEME_PREVIOUS&&(mobile_theme_fixed(a)||desktop_theme_editor_view(a))){
             a->editor_page=(a->editor_page+EDITOR_PAGES-1)%EDITOR_PAGES;a->dirty=true;return;
         }
 #endif
@@ -12003,6 +12008,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     if(web_pointer(a,down,x,y))return;
 #ifdef MAINLINE_SHELL
     if(mobile_glass_slider_pointer(a,down,x,y))return;
+    if(desktop_settings_slider_pointer(a,down,x,y))return;
 #endif
     if(down&&!a->pointer_down){
         enum ScrollSurface moving=a->kinetic.active?a->motion_surface:SCROLL_NONE;stop_inertia(a,"touch");
@@ -16971,7 +16977,7 @@ static void sample_system(App*a){
 }
 static void usage(FILE*f){
 #ifdef MAINLINE_SHELL
-    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
+    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings|settings-displays|settings-wallpaper\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
 #endif
     fputs("A22x native recovery UI\n  --device | --fixture-root DIR\n  --repository DIR (repeat up to 6) --backend FILE --python FILE\n  --workdir PRIVATE_DIR --fb /dev/fb0 --input /dev/input/eventN\n  --storage-helper FILE (device mode; Python helper inventory|mount|umount)\n  --filesystem-helper FILE (mount/browser/editor backend)\n  --management-helper FILE (USB SSH status and diagnostic export)\n  --display-helper FILE (reported panel refresh status and 60/90 Hz selection)\n  --usb-files-helper FILE (explicit mounted-volume MTP sharing)\n  --terminal-helper FILE (explicit local PTY shell)\n  --distro-helper FILE (reviewed ARM64 bundle install and system switch)\n  --install-helper FILE (reviewed BOOT / fixed stock image installer)\n  --profile-render (log aggregate kinetic frame costs)\n  --allow-power-actions (exit 200=system, 201=off, 202=recovery, 203=Download)\n  --preview home|backup|plan|device-restore|restore|storage|system|files|file-browser|file-editor|file-confirm|file-locked|file-info|file-symlink|file-permissions|power|download-confirm|tools|tools-export|display|display-unavailable|file-scroll|volume-scroll|editor-scroll|text-scroll|linux-prepare|linux-plan|linux-space-blocked|linux-wipe|linux-restore|usb-files|usb-active|usb-unavailable|terminal|terminal-unicode|terminal-scroll|terminal-ready|terminal-close|systems|systems-scroll|systems-unmounted|systems-pending|systems-import|systems-switch|systems-resume|systems-manifest\n  --press ACTION (with --preview: that control's action held down)\n"
         "  --light AZIMUTH[,HEIGHT[,POWER]] (with --preview: where the glass's light stands, degrees; as the phone's turn would put it)\n  --gpu HELPER [--gpu-libs DIR] (with --preview: the maximum's glass by the GPU helper, gpu/glass_gpu)\n     --render OUTPUT.ppm (720x1600) | --render-native OUTPUT.ppm (1080x2408)\n  --workflow inventory|backup-linux|backup-android|verify-first|restore-first|files-scroll|files-roundtrip|files-stale-write|files-large-read|files-metadata|files-stale-metadata|files-link|files-link-escape|files-copy-tree|files-stale-tree|tools-status|tools-export|tools-stale-export|tools-no-volume|display-roundtrip|display-unsupported|display-no-service|display-not-applied|display-set-error|volumes-motion|files-fling-60|files-fling-90|files-editor-motion|linux-backup|linux-wipe|linux-restore|linux-prep-stale|usb-roundtrip|usb-stale-start|usb-stale-stop\n     (regular-file fixtures only; uses the real backend and confirmation flow)\n  --self-test\n",f);}
@@ -16998,6 +17004,8 @@ int main(int argc,char**argv){
         if(!strcmp(arg,"--shell")){desktop_mode=true;shell_layer=true;continue;}
         if(!strcmp(arg,"--wayland")){desktop_mode=true;shell_layer=false;continue;}
         if(!strcmp(arg,"--desktop-page")){
+            /* Settings' own pages for the desktop menu: settings-displays, settings-wallpaper. */
+            if(n+1<argc&&desktop_settings_deep_link(argv[n+1])){desktop_window_page="settings";n++;desktop_mode=true;continue;}
             if(n+1>=argc||!desktop_window_index(argv[n+1])){
                 fprintf(stderr,"Choose home, files, browser, player or settings for --desktop-page\n");return 2;
             }

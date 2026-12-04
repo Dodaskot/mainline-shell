@@ -782,7 +782,7 @@ static bool photo_desktop_wallpaper(App *a){
     if(!saved)return false;
     photo_close(a);
     toast(a,"Background set");
-    screen(a,HOME);
+    if(!desktop_settings_wallpaper_done(a))screen(a,HOME);
     return true;
 }
 #endif

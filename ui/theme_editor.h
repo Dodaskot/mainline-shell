@@ -233,6 +233,7 @@ static void editor_adjust(App *a,int i,float u){
 static Rect editor_control(const App *a,int kind){
 #ifdef MAINLINE_SHELL
     if(mobile_theme_fixed(a))return mobile_theme_editor_control(a,kind);
+    if(desktop_theme_editor_view(a))return desktop_theme_editor_control(a,kind);
 #else
     (void)a;
 #endif
