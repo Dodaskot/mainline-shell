@@ -2321,11 +2321,66 @@ static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layou
     }
 }
 
+/* One soft pass along a line of a halved channel: a running sum of 2*RADIUS+1 samples. */
+static void shell_wl_frost_line(uint16_t *line,int count,int stride,uint16_t *copy){
+    enum {RADIUS=2};
+    for(int n=0;n<count;n++)copy[n]=line[(size_t)n*stride];
+    uint32_t sum=0;
+    for(int n=-RADIUS;n<=RADIUS;n++)sum+=copy[CLAMP(n,0,count-1)];
+    for(int n=0;n<count;n++){
+        line[(size_t)n*stride]=(uint16_t)(sum/(2*RADIUS+1));
+        sum+=copy[MIN(n+RADIUS+1,count-1)];sum-=copy[MAX(n-RADIUS,0)];
+    }
+}
+
+/* Behind a Files dialog the window is frosted, not greyed (renders 20 and 24): halved, softened once each way and
+   laid back, so the window stays itself, only out of focus. The returned false: no memory, the old scrim instead. */
+static bool shell_wl_frost_behind_dialog(uint32_t *pixels,int width,int height){
+    int w=(width+1)/2,h=(height+1)/2;
+    uint16_t *plane=malloc((size_t)w*(size_t)h*3*sizeof(uint16_t)),*copy=malloc((size_t)MAX(w,h)*sizeof(uint16_t));
+    if(!plane||!copy){free(plane);free(copy);return false;}
+    for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+        unsigned sum[3]={0,0,0};
+        for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++){
+            uint32_t p=pixels[(size_t)MIN(2*y+dy,height-1)*width+(size_t)MIN(2*x+dx,width-1)];
+            sum[0]+=p>>16&255u;sum[1]+=p>>8&255u;sum[2]+=p&255u;
+        }
+        for(int c=0;c<3;c++)plane[((size_t)c*h+(size_t)y)*w+(size_t)x]=(uint16_t)sum[c];
+    }
+    for(int c=0;c<3;c++){
+        uint16_t *channel=plane+(size_t)c*h*w;
+        for(int y=0;y<h;y++)shell_wl_frost_line(channel+(size_t)y*w,w,1,copy);
+        for(int x=0;x<w;x++)shell_wl_frost_line(channel+x,h,w,copy);
+    }
+    for(int y=0;y<height;y++){
+        /* bilinear from the halved picture: sample centres at 2k+0.5 */
+        float fy=fmaxf(0.f,((float)y-.5f)*.5f);int y0=MIN((int)fy,h-1),y1=MIN(y0+1,h-1);float wy=fy-(float)y0;
+        uint32_t *row=pixels+(size_t)y*width;
+        for(int x=0;x<width;x++){
+            float fx=fmaxf(0.f,((float)x-.5f)*.5f);int x0=MIN((int)fx,w-1),x1=MIN(x0+1,w-1);float wx=fx-(float)x0;
+            uint32_t out=row[x]&0xff000000u;
+            for(int c=0;c<3;c++){
+                const uint16_t *channel=plane+(size_t)c*h*w;
+                float top=channel[(size_t)y0*w+x0]*(1.f-wx)+channel[(size_t)y0*w+x1]*wx;
+                float bottom=channel[(size_t)y1*w+x0]*(1.f-wx)+channel[(size_t)y1*w+x1]*wx;
+                unsigned value=(unsigned)CLAMP((int)((top*(1.f-wy)+bottom*wy)*.25f+.5f),0,255);
+                out|=value<<(16-8*c);
+            }
+            row[x]=out;
+        }
+    }
+    free(plane);free(copy);
+    return true;
+}
+
 static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid){
     if(!layout->file_dialog)return;
     int width=buffer->width,height=buffer->height;
-    uint32_t scrim=fx_light()?0x15152cu:0;
-    unsigned opacity=fx_light()?54:82;
+    /* Minimal (Material) keeps the plain scrim: no effects there. Frosted, a light theme lifts the window a little
+       toward white, a dark one sinks it a little, so the dialog stands in front. */
+    bool frosted=ui_effects!=FX_OFF&&shell_wl_frost_behind_dialog(buffer->pixels,width,height);
+    uint32_t scrim=frosted?(fx_light()?0xffffffu:0):(fx_light()?0x15152cu:0);
+    unsigned opacity=frosted?(fx_light()?28:60):(fx_light()?54:82);
     for(int y=0;y<height;y++)canvas_span(buffer->pixels+(size_t)y*width,0,width,scrim,opacity);
 
     ShellGroup group=layout->groups[layout->count-1];
