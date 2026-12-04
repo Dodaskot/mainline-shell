@@ -9396,3 +9396,249 @@ msgstr "Введіть від 8 до 63 символів або 64 шістна�
 
 msgid "Allow this device to pair?"
 msgstr "Дозволити цьому пристрою створити пару?"
+
+msgid "Apply mode"
+msgstr "Застосувати режим"
+
+msgid "Audio output unavailable"
+msgstr "Аудіовихід недоступний"
+
+msgid "Available"
+msgstr "Доступний"
+
+msgid "Available networks"
+msgstr "Доступні мережі"
+
+msgid "Background, text and palette"
+msgstr "Тло, текст і палітра"
+
+msgid "Bluetooth needs an adapter and the BlueZ service."
+msgstr "Для Bluetooth потрібні адаптер і служба BlueZ."
+
+msgid "Choose a photo in Files"
+msgstr "Виберіть фото у Файлах"
+
+msgid "Code:"
+msgstr "Код:"
+
+msgid "Colors of the desktop and its windows"
+msgstr "Кольори стільниці та її вікон"
+
+msgid "Configure panel"
+msgstr "Налаштувати панель"
+
+msgid "Configure the panel from its context menu in this session"
+msgstr "У цьому сеансі панель налаштовують з її контекстного меню"
+
+msgid "Connected to"
+msgstr "Підключено до"
+
+msgid "Displays"
+msgstr "Дисплеї"
+
+msgid "Display settings"
+msgstr "Налаштування дисплея"
+
+msgid "Hardware, session and storage"
+msgstr "Обладнання, сеанс і сховище"
+
+msgid "Headphones, keyboards and mice"
+msgstr "Навушники, клавіатури й миші"
+
+msgid "Hide password"
+msgstr "Сховати пароль"
+
+msgid "Join"
+msgstr "Приєднатися"
+
+msgid "Join a hidden network"
+msgstr "Приєднатися до прихованої мережі"
+
+msgid "Keep change"
+msgstr "Залишити зміну"
+
+msgid "Keep these settings?"
+msgstr "Залишити ці налаштування?"
+
+msgid "Key bindings and i3 or Sway import"
+msgstr "Комбінації клавіш та імпорт з i3 або Sway"
+
+msgid "Keyboard shortcuts"
+msgstr "Клавіатурні скорочення"
+
+msgid "Keyboard shortcuts open from the panel in this session"
+msgstr "У цьому сеансі клавіатурні скорочення відкривають з панелі"
+
+msgid "Larger scale"
+msgstr "Більший масштаб"
+
+msgid "Logical size"
+msgstr "Логічний розмір"
+
+msgid "Motion between pages and windows"
+msgstr "Рух між сторінками й вікнами"
+
+msgid "Mute"
+msgstr "Без звуку"
+
+msgid "Muted"
+msgstr "Звук вимкнено"
+
+msgid "Network name"
+msgstr "Назва мережі"
+
+msgid "Next color group"
+msgstr "Наступна група кольорів"
+
+msgid "Next mode"
+msgstr "Наступний режим"
+
+msgid "Next output"
+msgstr "Наступний вихід"
+
+msgid "No adjustable backlight"
+msgstr "Немає регульованого підсвічування"
+
+msgid "No Bluetooth adapter"
+msgstr "Немає адаптера Bluetooth"
+
+msgid "No managed Wi-Fi adapter"
+msgstr "Немає керованого адаптера Wi-Fi"
+
+msgid "No networks found. Search again, or join a hidden network."
+msgstr "Мереж не знайдено. Пошукайте ще раз або приєднайтеся до прихованої."
+
+msgid "No on-screen keyboard installed"
+msgstr "Екранну клавіатуру не встановлено"
+
+msgid "No orientation sensor"
+msgstr "Немає датчика орієнтації"
+
+msgid "No screen locker in this session"
+msgstr "У цьому сеансі немає блокувальника екрана"
+
+msgid "On  ·  searching for devices"
+msgstr "Увімкнено  ·  пошук пристроїв"
+
+msgid "Output"
+msgstr "Вихід"
+
+msgid "Output devices and the volume of each application"
+msgstr "Пристрої виведення й гучність кожного застосунку"
+
+msgid "Output volume"
+msgstr "Гучність виведення"
+
+msgid "Pages and windows change at once"
+msgstr "Сторінки й вікна змінюються одразу"
+
+msgid "Paired"
+msgstr "Спарено"
+
+msgid "Pair with"
+msgstr "Створити пару з"
+
+msgid "Panels, dock and their items"
+msgstr "Панелі, док та їхні елементи"
+
+msgid "Performance"
+msgstr "Продуктивність"
+
+msgid "Previous color group"
+msgstr "Попередня група кольорів"
+
+msgid "Previous mode"
+msgstr "Попередній режим"
+
+msgid "Previous output"
+msgstr "Попередній вихід"
+
+msgid "Quality, light and reflections"
+msgstr "Якість, світло й відблиски"
+
+msgid "Rainbow amount"
+msgstr "Сила веселки"
+
+msgid "Reading active displays…"
+msgstr "Читання активних дисплеїв…"
+
+msgid "Requires a motion sensor"
+msgstr "Потрібен датчик руху"
+
+msgid "Resolution, refresh rate and scale"
+msgstr "Роздільність, частота й масштаб"
+
+msgid "Revert"
+msgstr "Повернути"
+
+msgid "Reverting in"
+msgstr "Повернення через"
+
+msgid "Scale"
+msgstr "Масштаб"
+
+msgid "Search again"
+msgstr "Шукати ще раз"
+
+msgid "Search, and put a device into pairing mode."
+msgstr "Почніть пошук і переведіть пристрій у режим спарювання."
+
+msgid "Search for devices"
+msgstr "Шукати пристрої"
+
+msgid "Searching…"
+msgstr "Пошук…"
+
+msgid "Search results"
+msgstr "Результати пошуку"
+
+msgid "Show or hide the keyboard"
+msgstr "Показати або сховати клавіатуру"
+
+msgid "Show password"
+msgstr "Показати пароль"
+
+msgid "Silence every output"
+msgstr "Вимкнути звук на всіх виходах"
+
+msgid "Smaller scale"
+msgstr "Менший масштаб"
+
+msgid "Sound mixer"
+msgstr "Мікшер звуку"
+
+msgid "Stop scanning"
+msgstr "Зупинити пошук"
+
+msgid "Suspend, log out, restart or power off"
+msgstr "Сон, вихід, перезапуск або вимкнення"
+
+msgid "The settings application of the system"
+msgstr "Застосунок налаштувань системи"
+
+msgid "This compositor does not advertise switchable modes."
+msgstr "Цей композитор не повідомляє режимів, які можна перемикати."
+
+msgid "Turn on"
+msgstr "Увімкнути"
+
+msgid "Turn Wi-Fi on to see networks."
+msgstr "Увімкніть Wi-Fi, щоб побачити мережі."
+
+msgid "Type on the keyboard:"
+msgstr "Введіть на клавіатурі:"
+
+msgid "Use preferred mode"
+msgstr "Використати рекомендований режим"
+
+msgid "Visual quality of light and glass"
+msgstr "Якість світла й скла"
+
+msgid "Wi-Fi needs a wireless adapter managed by NetworkManager."
+msgstr "Для Wi-Fi потрібен бездротовий адаптер під керуванням NetworkManager."
+
+msgid "preferred"
+msgstr "рекомендований"
+
+msgid "this device"
+msgstr "цим пристроєм"

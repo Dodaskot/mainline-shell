@@ -9285,3 +9285,249 @@ msgstr "Introduce de 8 a 63 caracteres o 64 dígitos hexadecimales."
 
 msgid "Allow this device to pair?"
 msgstr "¿Permitir que este dispositivo se empareje?"
+
+msgid "Apply mode"
+msgstr "Aplicar modo"
+
+msgid "Audio output unavailable"
+msgstr "Salida de audio no disponible"
+
+msgid "Available"
+msgstr "Disponible"
+
+msgid "Available networks"
+msgstr "Redes disponibles"
+
+msgid "Background, text and palette"
+msgstr "Fondo, texto y paleta"
+
+msgid "Bluetooth needs an adapter and the BlueZ service."
+msgstr "Bluetooth necesita un adaptador y el servicio BlueZ."
+
+msgid "Choose a photo in Files"
+msgstr "Elige una foto en Archivos"
+
+msgid "Code:"
+msgstr "Código:"
+
+msgid "Colors of the desktop and its windows"
+msgstr "Colores del escritorio y sus ventanas"
+
+msgid "Configure panel"
+msgstr "Configurar el panel"
+
+msgid "Configure the panel from its context menu in this session"
+msgstr "En esta sesión, configura el panel desde su menú contextual"
+
+msgid "Connected to"
+msgstr "Conectado a"
+
+msgid "Displays"
+msgstr "Pantallas"
+
+msgid "Display settings"
+msgstr "Ajustes de pantalla"
+
+msgid "Hardware, session and storage"
+msgstr "Hardware, sesión y almacenamiento"
+
+msgid "Headphones, keyboards and mice"
+msgstr "Auriculares, teclados y ratones"
+
+msgid "Hide password"
+msgstr "Ocultar contraseña"
+
+msgid "Join"
+msgstr "Unirse"
+
+msgid "Join a hidden network"
+msgstr "Unirse a una red oculta"
+
+msgid "Keep change"
+msgstr "Mantener el cambio"
+
+msgid "Keep these settings?"
+msgstr "¿Mantener estos ajustes?"
+
+msgid "Key bindings and i3 or Sway import"
+msgstr "Atajos de teclado e importación de i3 o Sway"
+
+msgid "Keyboard shortcuts"
+msgstr "Atajos de teclado"
+
+msgid "Keyboard shortcuts open from the panel in this session"
+msgstr "En esta sesión, los atajos de teclado se abren desde el panel"
+
+msgid "Larger scale"
+msgstr "Escala mayor"
+
+msgid "Logical size"
+msgstr "Tamaño lógico"
+
+msgid "Motion between pages and windows"
+msgstr "Movimiento entre páginas y ventanas"
+
+msgid "Mute"
+msgstr "Silenciar"
+
+msgid "Muted"
+msgstr "Silenciado"
+
+msgid "Network name"
+msgstr "Nombre de la red"
+
+msgid "Next color group"
+msgstr "Siguiente grupo de colores"
+
+msgid "Next mode"
+msgstr "Modo siguiente"
+
+msgid "Next output"
+msgstr "Salida siguiente"
+
+msgid "No adjustable backlight"
+msgstr "Sin retroiluminación ajustable"
+
+msgid "No Bluetooth adapter"
+msgstr "Sin adaptador Bluetooth"
+
+msgid "No managed Wi-Fi adapter"
+msgstr "Sin adaptador Wi-Fi gestionado"
+
+msgid "No networks found. Search again, or join a hidden network."
+msgstr "No se encontraron redes. Busca de nuevo o únete a una oculta."
+
+msgid "No on-screen keyboard installed"
+msgstr "No hay teclado en pantalla instalado"
+
+msgid "No orientation sensor"
+msgstr "Sin sensor de orientación"
+
+msgid "No screen locker in this session"
+msgstr "No hay bloqueo de pantalla en esta sesión"
+
+msgid "On  ·  searching for devices"
+msgstr "Activado  ·  buscando dispositivos"
+
+msgid "Output"
+msgstr "Salida"
+
+msgid "Output devices and the volume of each application"
+msgstr "Dispositivos de salida y el volumen de cada aplicación"
+
+msgid "Output volume"
+msgstr "Volumen de salida"
+
+msgid "Pages and windows change at once"
+msgstr "Las páginas y ventanas cambian al instante"
+
+msgid "Paired"
+msgstr "Emparejado"
+
+msgid "Pair with"
+msgstr "Emparejar con"
+
+msgid "Panels, dock and their items"
+msgstr "Paneles, dock y sus elementos"
+
+msgid "Performance"
+msgstr "Rendimiento"
+
+msgid "Previous color group"
+msgstr "Grupo de colores anterior"
+
+msgid "Previous mode"
+msgstr "Modo anterior"
+
+msgid "Previous output"
+msgstr "Salida anterior"
+
+msgid "Quality, light and reflections"
+msgstr "Calidad, luz y reflejos"
+
+msgid "Rainbow amount"
+msgstr "Cantidad de arcoíris"
+
+msgid "Reading active displays…"
+msgstr "Leyendo las pantallas activas…"
+
+msgid "Requires a motion sensor"
+msgstr "Requiere un sensor de movimiento"
+
+msgid "Resolution, refresh rate and scale"
+msgstr "Resolución, frecuencia y escala"
+
+msgid "Revert"
+msgstr "Revertir"
+
+msgid "Reverting in"
+msgstr "Se revierte en"
+
+msgid "Scale"
+msgstr "Escala"
+
+msgid "Search again"
+msgstr "Buscar de nuevo"
+
+msgid "Search, and put a device into pairing mode."
+msgstr "Busca y pon un dispositivo en modo de emparejamiento."
+
+msgid "Search for devices"
+msgstr "Buscar dispositivos"
+
+msgid "Searching…"
+msgstr "Buscando…"
+
+msgid "Search results"
+msgstr "Resultados de búsqueda"
+
+msgid "Show or hide the keyboard"
+msgstr "Mostrar u ocultar el teclado"
+
+msgid "Show password"
+msgstr "Mostrar contraseña"
+
+msgid "Silence every output"
+msgstr "Silenciar todas las salidas"
+
+msgid "Smaller scale"
+msgstr "Escala menor"
+
+msgid "Sound mixer"
+msgstr "Mezclador de sonido"
+
+msgid "Stop scanning"
+msgstr "Detener búsqueda"
+
+msgid "Suspend, log out, restart or power off"
+msgstr "Suspender, cerrar sesión, reiniciar o apagar"
+
+msgid "The settings application of the system"
+msgstr "La aplicación de ajustes del sistema"
+
+msgid "This compositor does not advertise switchable modes."
+msgstr "Este compositor no anuncia modos conmutables."
+
+msgid "Turn on"
+msgstr "Activar"
+
+msgid "Turn Wi-Fi on to see networks."
+msgstr "Activa el Wi-Fi para ver las redes."
+
+msgid "Type on the keyboard:"
+msgstr "Escribe en el teclado:"
+
+msgid "Use preferred mode"
+msgstr "Usar el modo preferido"
+
+msgid "Visual quality of light and glass"
+msgstr "Calidad visual de la luz y el cristal"
+
+msgid "Wi-Fi needs a wireless adapter managed by NetworkManager."
+msgstr "El Wi-Fi necesita un adaptador inalámbrico gestionado por NetworkManager."
+
+msgid "preferred"
+msgstr "preferido"
+
+msgid "this device"
+msgstr "este dispositivo"
