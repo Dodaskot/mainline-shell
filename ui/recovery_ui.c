@@ -3940,13 +3940,15 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     bool over=desktop_pointer_over(a,r),down=over&&a->pointer_down;
     /* The phone's three looks (2026-12-04, the owner): Balanced is frost, its pane the backdrop blurred under its
        tone; Maximum is glass, clearer, with an iridescent rim and a brighter gloss. The PC keeps one material. */
-    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u,glass=frosted&&ui_effects==FX_MAX;
+    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u,glass=ui_effects==FX_MAX&&alpha<255u;
+    /* the PC's window is frosted by the compositor already: its Maximum panes take the glass's rim and gloss */
     const uint32_t *frost=frosted?pane_frost(a):NULL;
     fx_over(a,r);
     /* the shadow: soft, a little below, in the pane's tone on a light ground; it fades out within 8 lp */
     uint32_t shade=light?mix_rgb(ui_theme->shadow,glow?glow:bottom,120u):0u;
     if(over)desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
     else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+3,y0+3,x1-3,y1-3,native,0,nx(glass?4:3),nx(glass?9:7),shade,light?(glass?84u:72u):140u);
+    if(glass&&!frost)top=mix_rgb(top,bottom,120u);
     if(frost){
         frost_fill(a,r,radius,frost);
         /* frost shows a little through the tone; glass keeps the tone saturated, toward its colour at the top too */
