@@ -119,9 +119,13 @@ static int mobile_notices_list_height(int width,bool shade){
     return height;
 }
 
-static void mobile_notices_list(App *a,Rect view,int offset,bool shade){
+/* VISIBLE bounds what of VIEW is drawn: the part of the Panel's sheet that is in while it slides. */
+static void mobile_notices_list(App *a,Rect view,Rect visible,int offset,bool shade){
     if(view.h<=0)return;
-    a->clip=view;a->clip_active=true;
+    int x0=MAX(view.x,visible.x),y0=MAX(view.y,visible.y);
+    int x1=MIN(view.x+view.w,visible.x+visible.w),y1=MIN(view.y+view.h,visible.y+visible.h);
+    if(x1<=x0||y1<=y0)return;
+    a->clip=(Rect){x0,y0,x1-x0,y1-y0};a->clip_active=true;
     int y=view.y-offset;
     if(!notices.ready){
         mobile_home_label(a,(Rect){view.x,y,view.w,MOBILE_ROW_MIN_LP},MOBILE_FONT_SECONDARY,
@@ -165,17 +169,19 @@ static void mobile_notices_list(App *a,Rect view,int offset,bool shade){
                      mobile_notices_list_height(view.w,shade),ORANGE);
 }
 
-static void mobile_notices_shade(App *a,Rect body,int offset){
+static void mobile_notices_shade(App *a,Rect body,Rect visible,int offset){
     Rect view=body;
     view.h=MIN(MAX(0,view.h-MOBILE_NOTICE_TOOLS_LP),mobile_notices_list_height(view.w,true));
-    mobile_notices_list(a,view,offset,true);
-    if(body.h<MOBILE_CONTROL_LP)return;
+    mobile_notices_list(a,view,visible,offset,true);
+    if(body.h<MOBILE_CONTROL_LP||visible.h<=0)return;
     const int gap=MOBILE_GRID_GAP_LP,half=(body.w-gap)/2;
     int y=MIN(body.y+body.h-MOBILE_CONTROL_LP,view.y+view.h+MOBILE_GRID_GAP_LP);
+    a->clip=visible;a->clip_active=true;
     mobile_notice_key(a,(Rect){body.x,y,half,MOBILE_CONTROL_LP},
                       NOTICE_CLEAR,tr("Clear history"),1,notices.ready&&notices.total>0);
     mobile_notice_key(a,(Rect){body.x+half+gap,y,body.w-half-gap,MOBILE_CONTROL_LP},
                       D_NOTIFICATIONS,tr("History"),0,true);
+    a->clip_active=false;
 }
 
 static void render_mobile_notices_history(App *a){
@@ -194,7 +200,7 @@ static void render_mobile_notices_history(App *a){
                        D_SETTINGS,ICON_TUNE,tr("Settings"),true);
     a->home_content=mobile_notices_list_height(view.w,false);
     a->home_scroll=MIN(a->home_scroll,home_max_scroll(a));
-    mobile_notices_list(a,view,(int)a->home_scroll,false);
+    mobile_notices_list(a,view,view,(int)a->home_scroll,false);
     mobile_home_nav(a);
 }
 

@@ -276,11 +276,16 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
 
     click(*center(page("Panel"), "Close"))
     page("Home")
+    # The Panel is a shade that comes down from the top edge and settles compact: its header under the status bar,
+    # the brightness its last row and the handle under that. A swipe up from the handle folds it back.
     drag(width // 2, 6, height // 2)
     panel = page("Panel")
     time.sleep(.4)
     _, y, _, _ = box(panel, "Close")
-    drag(width // 2, y - 4, height - 33)
+    assert y < 80, ("the shade hangs from the top", y)
+    _, y, _, h = box(panel, "Brightness", Atspi.Role.SLIDER)
+    assert y + h < height // 2 + 140 and named(panel, "Volume") is None, ("a top swipe opens it compact", y, h)
+    drag(width // 2, y + h + 10, 6)
     page("Home")
     return {"controls": controls, "notifications_controls": notices_controls, "landscape_lp": landscape,
             "portrait_lp": portrait, "wheel_reveals_outputs": True, "top_swipe_and_handle_dismiss": True,

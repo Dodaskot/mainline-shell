@@ -31,13 +31,14 @@ static void render_desktop_shade(App *a);
 static int desktop_panel_height(const App *a);
 static bool desktop_panel_notices;
 
-static bool shade_contains(const App *a, int y) {
-    if(mobile_panel_fixed(a))return y>=mobile_panel_top(a);
+static bool shade_contains(const App *a, int x, int y) {
+    /* the phone's shade hangs from the top: its sheet and the navigation it draws beside it */
+    if(mobile_panel_fixed(a))return mobile_panel_contains(a,x,y);
     if (desktop_mode) return y >= tab_top(a) - 12 - (int)a->qs.height && y < CH;
     return y < a->qs.height;
 }
 #else
-static bool shade_contains(const App *a, int y) { return y < a->qs.height; }
+static bool shade_contains(const App *a, int x, int y) { (void)x; return y < a->qs.height; }
 #endif
 
 static bool shade_media(const App*a){return media_card_shown(a);}
@@ -47,6 +48,7 @@ static int qs_row_brightness(void){return QS_TOP+148+144;}
 static bool w7_on(void);static int w7_qs_full(App*a);static void w7_render_shade(App*a);
 static int qs_compact_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_panel_fixed(a))return mobile_panel_compact_height(a);
     if(desktop_mode)return desktop_panel_height(a);
 #endif
     if(w7_on())return w7_qs_full((App*)a);
@@ -62,6 +64,7 @@ static int qs_expanded_height(const App*a){
 }
 static int qs_height_max(const App*a){
 #ifdef MAINLINE_SHELL
+    if(mobile_panel_fixed(a))return mobile_panel_full_height(a);
     if(desktop_mode)return qs_compact_height(a);
 #endif
     if(w7_on())return w7_qs_full((App*)a);
@@ -83,8 +86,10 @@ static bool qs_capture(App*a){
     web_sync_pixels(a);
 #ifdef MAINLINE_SHELL
     if(desktop_mode){
-        /* Wayland sends the glass frame to the compositor without keeping a dense copy. */
-        memcpy(a->qs.backdrop,frame_shown(a),(size_t)NW*NH*sizeof(uint32_t));
+        /* Wayland sends the glass frame to the compositor without keeping a dense copy. The phone's shade shows
+           the page frosted under it. */
+        if(desktop_mobile_session)mobile_panel_capture(a,frame_shown(a));
+        else memcpy(a->qs.backdrop,frame_shown(a),(size_t)NW*NH*sizeof(uint32_t));
         return true;
     }
 #endif
@@ -107,10 +112,17 @@ static void __attribute__((unused)) qs_open(App*a,bool expanded){
     }
     a->qs.expanded=expanded;qs_settle(a,(float)(expanded?qs_height_max(a):qs_compact_height(a)));
 }
-/* One frame of settling: an ease-out over QS_SETTLE_MS. Returns whether it still moves. */
+/* How long a settle takes: QS_SETTLE_MS; the phone's shade glides on at a released finger's speed. */
+static unsigned qs_settle_ms(const App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_panel_fixed(a))return mobile_panel_settle_duration(a);
+#endif
+    (void)a;return QS_SETTLE_MS;
+}
+/* One frame of settling: an ease-out over qs_settle_ms. Returns whether it still moves. */
 static bool qs_tick(App*a){
     if(!a->qs.visible||a->qs.dragging||!a->qs.settle_at)return false;
-    float t=(float)(a->now-a->qs.settle_at)/(float)QS_SETTLE_MS;if(t>1.f)t=1.f;
+    float t=(float)(a->now-a->qs.settle_at)/(float)qs_settle_ms(a);if(t>1.f)t=1.f;
     float e=1.f-(1.f-t)*(1.f-t)*(1.f-t);
     a->qs.height=a->qs.settle_from+(a->qs.target-a->qs.settle_from)*e;a->dirty=true;
     if(t>=1.f){a->qs.settle_at=0;a->qs.height=a->qs.target;if(a->qs.target<=0){a->qs.visible=false;a->qs.expanded=false;}return false;}
@@ -118,6 +130,9 @@ static bool qs_tick(App*a){
 }
 /* Where a finger let go decides where the shade settles: its speed first, then how far it came. */
 static void qs_release(App*a){
+#ifdef MAINLINE_SHELL
+    if(mobile_panel_fixed(a)){mobile_panel_release(a);return;}
+#endif
     float h=a->qs.height,v=a->qs.velocity,compact=(float)qs_compact_height(a),full=(float)qs_height_max(a);
     if(v<-0.6f){qs_settle(a,h>compact+40&&a->qs.expanded?compact:0);if(h>compact+40&&a->qs.expanded)a->qs.expanded=false;return;}
     if(v>0.6f){bool more=h>compact*0.6f;a->qs.expanded=more;qs_settle(a,more?full:compact);return;}
@@ -401,7 +416,7 @@ static bool shade_pointer(App*a,bool down,int x,int y){
     if(down&&!a->pointer_down){
         a->pointer_down=true;s->down_x=x;s->down_y=y;s->down_at=a->now;s->down_height=s->height;s->moved=false;s->held=false;
         s->last_y=y;s->last_at=a->now;s->velocity=0;s->slider=QS_SLIDER_NONE;s->settle_at=0;s->target=s->height;
-        s->press=shade_contains(a,y)?qs_button_at(a,x,y):0;a->pressed_action=s->press;
+        s->press=shade_contains(a,x,y)?qs_button_at(a,x,y):0;a->pressed_action=s->press;
 #ifdef MAINLINE_SHELL
         if(mobile_panel_fixed(a))mobile_panel_begin_touch(a,x,y);
 #endif
@@ -420,7 +435,8 @@ static bool shade_pointer(App*a,bool down,int x,int y){
     if(down){
         int direction=1;
 #ifdef MAINLINE_SHELL
-        if(desktop_mode&&s->down_height>0)direction=-1;
+        /* the PC's panel rises from its bar; the phone's shade comes down from the top */
+        if(desktop_mode&&s->down_height>0&&!mobile_panel_fixed(a))direction=-1;
 #endif
         if(a->now>s->last_at){float v=direction*(float)(y-s->last_y)/(float)(a->now-s->last_at);s->velocity=s->velocity*0.4f+v*0.6f;s->last_y=y;s->last_at=a->now;}
         if(s->slider){qs_slide(a,x,false);return true;}
@@ -444,7 +460,7 @@ static bool shade_pointer(App*a,bool down,int x,int y){
     if(s->dragging){qs_release(a);return true;}
     if(s->held){s->held=false;return true;}
     if(!s->moved){
-        if(!shade_contains(a,s->down_y))qs_close(a);  /* beside the panel */
+        if(!shade_contains(a,s->down_x,s->down_y))qs_close(a);  /* beside the panel */
         else{
             int id=qs_button_at(a,x,y);
             if(id&&id==s->press)qs_tap(a,id);
