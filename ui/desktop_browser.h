@@ -390,20 +390,21 @@ static void desktop_browser_start(App *a){
     int field_width=MIN(488,view.w-2*pad);
     int grid_width=cols*tile_width+(cols-1)*gap,grid_x=(view.w-grid_width)/2;
     int rows=(4+cols-1)/cols;
-    int content=170+rows*(tile_height+gap);
+    int content=190+rows*(tile_height+gap);
     int lead=MAX(16,(view.h-content)/2);
     a->page_content=lead+content;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int y=view.y+lead-(int)a->page_scroll;
     a->clip_active=true;a->clip=view;
     icon(a,ICON_BROWSER,(view.w-48)/2,y,48,ORANGE);
-    DesktopText *title=desktop_layout(tr("Browser"),DESKTOP_FONT_TITLE,view.w,1,nx(21),true);
-    desktop_paint_layout(a,0,nx(y+49),TEXT,title);
-    Rect field={(view.w-field_width)/2,y+84,field_width,DESKTOP_CONTROL_LP};
+    /* The start page's hero title, display-sized like the approved Browser (font 2: 34 lp semibold). */
+    DesktopText *title=desktop_layout(tr("Browser"),2,view.w,1,nx(40),true);
+    desktop_paint_layout(a,0,nx(y+54),TEXT,title);
+    Rect field={(view.w-field_width)/2,y+104,field_width,DESKTOP_CONTROL_LP};
     desktop_browser_address(a,field,field.y-view.y+(int)a->page_scroll);
     static const int tones[]={0,1,2,5};
     for(int n=0;n<4;n++){
-        Rect tile={grid_x+(n%cols)*(tile_width+gap),y+146+(n/cols)*(tile_height+gap),tile_width,tile_height};
+        Rect tile={grid_x+(n%cols)*(tile_width+gap),y+166+(n/cols)*(tile_height+gap),tile_width,tile_height};
         desktop_settings_tile(a,tile,A_WEB_SHORTCUT+n,22,tones[n]);
         desktop_browser_shortcut_icon(a,n,tile.x+(tile.w-24)/2,tile.y+21,24,ORANGE);
         const char *name=tr(web_shortcuts[n].name);
