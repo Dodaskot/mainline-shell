@@ -18,6 +18,7 @@ import io
 import json
 import os
 from pathlib import Path
+import statistics
 import subprocess
 import time
 import unicodedata
@@ -80,7 +81,7 @@ def sha256(path):
 DARK_TEXT = 120
 
 
-def ocr_lines(image_path, language, crop=None, psm="11", env=None, mode=None):
+def ocr_lines(image_path, language, crop=None, psm="11", env=None, mode=None, scale=OCR_SCALE):
     """Return OCR text lines with their bounding boxes in frame pixels."""
     with Image.open(image_path) as image:
         frame = image.convert("RGB").crop(crop) if crop else image.convert("RGB")
@@ -91,7 +92,7 @@ def ocr_lines(image_path, language, crop=None, psm="11", env=None, mode=None):
             # Keep only dark foreground text. Rows dimmed behind a translucent sheet are lighter
             # and would otherwise merge with the sheet labels drawn over them.
             frame = frame.convert("L").point(lambda value: 0 if value < DARK_TEXT else 255).convert("RGB")
-        enlarged = frame.resize((frame.width * OCR_SCALE, frame.height * OCR_SCALE), Image.Resampling.BICUBIC)
+        enlarged = frame.resize((frame.width * scale, frame.height * scale), Image.Resampling.BICUBIC)
         buffer = io.BytesIO()
         enlarged.save(buffer, format="PNG")
     tsv = subprocess.run(["tesseract", "stdin", "stdout", "-l", language, "--psm", psm, "tsv"],
@@ -104,8 +105,8 @@ def ocr_lines(image_path, language, crop=None, psm="11", env=None, mode=None):
         if row.get("level") != "5" or not text:
             continue
         key = (row["block_num"], row["par_num"], row["line_num"])
-        x, y = int(row["left"]) / OCR_SCALE + left, int(row["top"]) / OCR_SCALE + top
-        w, h = int(row["width"]) / OCR_SCALE, int(row["height"]) / OCR_SCALE
+        x, y = int(row["left"]) / scale + left, int(row["top"]) / scale + top
+        w, h = int(row["width"]) / scale, int(row["height"]) / scale
         lines.setdefault(key, []).append({"text": text, "box": [x, y, w, h], "conf": float(row["conf"])})
     result = []
     for words in lines.values():
@@ -225,6 +226,7 @@ def exercise(stage, output, language, expect, receipt):
                 if menu:
                     lines += [dict(line, mode="dark") for line in
                               ocr_lines(path, expected.ocr, crop=window_crop(), psm=psm, env=env, mode="dark")]
+                    lines += sheet_title(path, lines)
                     lines += option_bands(path, lines)
                 found = check(lines)
                 if not found:
@@ -236,6 +238,51 @@ def exercise(stage, output, language, expect, receipt):
                 path.with_suffix(".ocr.json").write_text(json.dumps(lines, indent=1, ensure_ascii=False) + "\n")
                 return path, lines, found
             return wait_for(attempt, description, client, timeout=timeout)
+
+        def sheet_title(path, lines):
+            """Read the sort sheet's title as one line cropped to the sheet itself.
+
+            The title shares its row with a file row that stays readable behind the
+            modal scrim, and sparse OCR joins both into one line ("B Byname ¢;ivieren
+            nach"). The painted options give the sheet's centre column and row pitch;
+            the sheet's own fill, which differs from the dimmed page around it, gives
+            its left and right edges. The band from the sheet top to the first option is
+            then read alone as a single line. It is still OCR of the composited frame."""
+            boxes = [box for option in expected.sort_options for box in find_all(lines, option)]
+            if len(boxes) < 2:
+                return []
+            # A literal filename may equal an option ("By name"); it is not on the sheet's centre column.
+            column = statistics.median(box[0] + box[2] / 2 for box in boxes)
+            centers = sorted({round(box[1] + box[3] / 2) for box in boxes
+                              if abs(box[0] + box[2] / 2 - column) < 40})
+            steps = [b - a for a, b in zip(centers, centers[1:]) if b - a > 8]
+            if not steps:
+                return []
+            pitch, first = min(steps), centers[0]
+            gap = round(first - .6 * pitch)  # sheet fill between the title and the first option
+            with Image.open(path) as image:
+                frame = image.convert("RGB")
+                x0 = round(column)
+                if not (0 < gap < frame.height and 0 < x0 < frame.width):
+                    return []
+                fill = tuple(statistics.median(frame.getpixel((x, gap))[c] for x in range(x0 - 8, x0 + 9))
+                             for c in range(3))
+
+                def edge(direction):
+                    run = 0
+                    for x in range(x0, 0 if direction < 0 else frame.width - 1, direction):
+                        pixel = frame.getpixel((x, gap))
+                        run = run + 1 if sum((a - b) ** 2 for a, b in zip(pixel, fill)) ** .5 > 18 else 0
+                        if run == 3:
+                            return x - 2 * direction
+                    return None
+
+                left, right = edge(-1), edge(1)
+            if left is None or right is None or right - left < 4 * pitch:
+                return []
+            band = (left + 3, round(first - 1.5 * pitch), right - 3, round(first - .55 * pitch))
+            return [dict(line, band=list(band), mode="sheet-title")
+                    for line in ocr_lines(path, expected.ocr, crop=band, psm="7", env=env, scale=3)]
 
         def option_bands(path, lines):
             """Read menu rows that sparse OCR skipped, such as light text on the selected accent pill.
@@ -320,22 +367,41 @@ def exercise(stage, output, language, expect, receipt):
         # (b) Click the sort button. Its visible text is the current option, possibly truncated.
         current_word = normalized(expected.sort_options[0]).split()[0]
 
-        def sort_button(lines):
+        def toolbar_row(box):
+            x, y, w, h = box
+            return abs((y + h / 2) - (search[1] + search[3] / 2)) < 14 and x > search[0] + search[2]
+
+        def sort_button(lines, frame):
+            def match(lines):
+                for line in lines:
+                    for word in line["words"]:
+                        shown = normalized(word["text"])
+                        # The button shows the current order, often ellipsized ("Nach N…", "Neuest…").
+                        # Compare its first word with the same-length prefix of the expected word.
+                        prefix = current_word[:max(len(shown), 1)]
+                        alike = len(shown) >= min(3, len(current_word)) and \
+                            similar(shown[:len(prefix)], prefix) >= .6
+                        if toolbar_row(word["box"]) and alike:
+                            return list(word["box"]), word["text"]
+                return None
+
+            found = match(lines)
+            if found:
+                return found
+            # A two-letter first word can lose both glyphs to the face in a whole-window read
+            # ("За назв…" as "30 назв…"). Read each toolbar line right of the search field again
+            # on its own, as one line in the UI language only, and apply the same rule.
             for line in lines:
-                for word in line["words"]:
-                    wx, wy, ww, wh = word["box"]
-                    same_row = abs((wy + wh / 2) - (search[1] + search[3] / 2)) < 14
-                    shown = normalized(word["text"])
-                    # The button shows the current order, often ellipsized ("Nach N…", "Neuest…").
-                    # Compare its first word with the same-length prefix of the expected word.
-                    prefix = current_word[:max(len(shown), 1)]
-                    alike = len(shown) >= min(3, len(current_word)) and \
-                        similar(shown[:len(prefix)], prefix) >= .6
-                    if same_row and wx > search[0] + search[2] and alike:
-                        return [wx, wy, ww, wh], word["text"]
+                if toolbar_row(line["box"]):
+                    x, y, w, h = line["box"]
+                    band = (round(x - 6), round(y - 6), round(x + w + 6), round(y + h + 6))
+                    found = match(ocr_lines(frame, ui_language, crop=band, psm="7", env=env, scale=3))
+                    if found:
+                        return found
             return None
 
-        button, button_text = sort_button(lines) or (None, None)
+        ui_language = expected.ocr.split("+")[0]
+        button, button_text = sort_button(lines, frame) or (None, None)
         assert button, f"no visible sort button text starting with {current_word!r} right of {expected.search!r}"
         step("locate", target="sort button", ocr_text=button_text, ocr_box=[round(v, 1) for v in button])
         menu_check = lambda lines: (find_phrase(lines, expected.sort_title)
@@ -378,7 +444,7 @@ def exercise(stage, output, language, expect, receipt):
 
             frame, lines, (shown, _) = read(f"sorted-{index}", reordered, f"literal rows ordered by {choice!r}",
                                             rows=True)
-            label = sort_button(lines)
+            label = sort_button(lines, frame)
             step("frame", png=frame.name, sha256=sha256(frame), choice=choice, rows=shown,
                  sort_button_text=label[1] if label else None)
             for name in NAMES:
