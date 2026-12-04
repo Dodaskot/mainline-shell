@@ -495,7 +495,7 @@ static int desktop_photo_toolbar_height(int width){
  * keep fixed logical sizes; each is drawn in its own band of the tall canvas. */
 typedef struct {
     Rect picture, side, toolbar, details;
-    Rect band_picture, band_side, band_toolbar, band_details;
+    Rect band_picture, band_side, band_toolbar, band_details, band_toast, toast;
     int page, controls;
     double k;
     bool columns;
@@ -524,6 +524,16 @@ static DesktopPhotoWide desktop_photo_wide_layout(const App *a){
     o.picture=(Rect){pad,top,MAX(1,right-pad),MAX(1,picture_bottom-top)};
     if(details)o.details=(Rect){pad,picture_bottom+8,o.picture.w,70};
     if(o.columns)o.side=(Rect){width-pad-side_w,top,side_w,side_h};
+    if(a->toast_until){
+        /* Beside the picture, never over it: the picture is painted after the groups. */
+        int room=o.columns?side_w:o.picture.w;
+        int w=MIN(room,(desktop_single_line(tr(a->toast),DESKTOP_FONT_BODY,-1)->measured*2+2)/3+60);
+        if(o.columns)o.toast=(Rect){o.side.x,o.side.y+o.side.h+gap,w,DESKTOP_CONTROL_LP};
+        else{
+            o.picture.h=MAX(1,o.picture.h-DESKTOP_CONTROL_LP-8);
+            o.toast=(Rect){o.picture.x+(o.picture.w-w)/2,o.picture.y+o.picture.h+8,w,DESKTOP_CONTROL_LP};
+        }
+    }
     /* Bands below the page; the picture's band only takes the pointer. */
     int y=height+24;
     o.k=fmin(1.,(double)(CW-16)/o.picture.w);
@@ -532,8 +542,13 @@ static DesktopPhotoWide desktop_photo_wide_layout(const App *a){
     y+=o.band_picture.h+24;
     if(o.columns){o.band_side=(Rect){8,y,side_w,side_h};y+=side_h+24;}
     o.band_toolbar=(Rect){8,y,tool_w,tool_h};y+=tool_h+24;
-    if(details)o.band_details=(Rect){8,y,o.details.w,o.details.h};
+    if(details){o.band_details=(Rect){8,y,o.details.w,o.details.h};y+=o.details.h+24;}
+    if(o.toast.w)o.band_toast=(Rect){8,y,o.toast.w,DESKTOP_CONTROL_LP};
     return o;
+}
+
+static Rect desktop_photo_toast_band(const App *a){
+    return desktop_photo_wide(a)?desktop_photo_wide_layout(a).band_toast:(Rect){0};
 }
 
 /* The picture's own rectangle in logical units: fitted, or the whole area when zoomed. */

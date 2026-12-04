@@ -318,7 +318,8 @@ static void desktop_text_status(App *a,const DesktopTextLayout *o){
     size_t start,end;
     mobile_text_range(a,&start,&end);
     uint32_t left_color=MUTED;
-    if(mobile_text.finding&&mobile_text.not_found)snprintf(left,sizeof(left),"%s",tr("No results"));
+    if(a->toast_until){snprintf(left,sizeof(left),"%s",tr(a->toast));left_color=ORANGE;}
+    else if(mobile_text.finding&&mobile_text.not_found)snprintf(left,sizeof(left),"%s",tr("No results"));
     else if(start!=end)snprintf(left,sizeof(left),tr("%u selected"),(unsigned)g_utf8_strlen(a->fs_text+start,(gssize)(end-start)));
     else if(!o->editing&&a->fs_truncated){
         snprintf(left,sizeof(left),"%s",tr("Editing disabled: file exceeds the 64 KiB UI limit."));left_color=ORANGE;
@@ -849,6 +850,35 @@ static bool render_desktop_leaf_column(App *a){
     else if(a->screen==FILE_VOLUME)render_desktop_volume(a);
     else render_desktop_volumes(a);
     return true;
+}
+
+
+/* A short message on a PC leaf page, in place of the phone's toast near the
+ * bottom of its canvas. The editor shows it in its status bar. */
+static void desktop_leaf_toast_pill(App *a,Rect r){
+    desktop_settings_tile(a,r,0,r.h/2,-1);
+    icon(a,a->toast_icon?a->toast_icon:ICON_INFO,r.x+12,r.y+(r.h-20)/2,20,ORANGE);
+    desktop_settings_label(a,(Rect){r.x+40,r.y,r.w-52,r.h},DESKTOP_FONT_BODY,1,TEXT,tr(a->toast));
+}
+
+static int desktop_leaf_toast_width(const App *a,int room){
+    return MIN(room,(desktop_single_line(tr(a->toast),DESKTOP_FONT_BODY,-1)->measured*2+2)/3+60);
+}
+
+static Rect desktop_photo_toast_band(const App *a);
+static bool desktop_leaf_toast(App *a){
+    if(!a->toast_until)return false;
+    if(desktop_text_page(a))return true;
+    if(desktop_leaf_column(a)){
+        DesktopLeafColumn o=desktop_leaf_column_geometry();
+        int w=desktop_leaf_toast_width(a,o.page-48);
+        a->clip_active=false;
+        desktop_leaf_toast_pill(a,(Rect){(o.page-w)/2,o.view.y+o.view.h-DESKTOP_CONTROL_LP-12,w,DESKTOP_CONTROL_LP});
+        return true;
+    }
+    Rect band=desktop_photo_toast_band(a);
+    if(band.w>0){desktop_leaf_toast_pill(a,band);return true;}
+    return false;
 }
 
 /* ---- Dialogs: review, prompt, discard and result ------------------------------------------- */

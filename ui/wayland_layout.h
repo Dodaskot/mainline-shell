@@ -239,6 +239,7 @@ static ShellLayout layout_photo_window(const App *a,int width,int height){
     if(o.columns)layout_photo_band(&layout,o.band_side,o.side);
     layout_photo_band(&layout,o.band_toolbar,o.toolbar);
     if(o.band_details.w)layout_photo_band(&layout,o.band_details,o.details);
+    if(o.band_toast.w)layout_photo_band(&layout,o.band_toast,o.toast);
     return layout;
 }
 

@@ -837,6 +837,7 @@ static bool desktop_leaf_window(const App *a);
 static int desktop_text_tap_x(const App *a,int *y);
 static bool desktop_leaf_dialog(const App *a);
 static bool desktop_text_page(const App *a);
+static bool desktop_leaf_toast(App *a);
 static bool desktop_leaf_column(const App *a);
 static Rect desktop_leaf_viewport(const App *a);
 static bool render_desktop_leaf_column(App *a);
@@ -7732,6 +7733,7 @@ static void render_toast(App*a){
     if(!a->toast_until)return;
 #ifdef MAINLINE_SHELL
     if(mobile_files_fixed(a)){render_mobile_files_toast(a);return;}
+    if(desktop_leaf_toast(a))return;
 #endif
     int width=text_width(a->toast,0)+96;if(width>CW-40)width=CW-40;int x=(CW-width)/2;
     /* above the tabs and an operation's indicator, where they show (shell_ui.h) */
@@ -17007,7 +17009,7 @@ static void sample_system(App*a){
 }
 static void usage(FILE*f){
 #ifdef MAINLINE_SHELL
-    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
+    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings [--wallpaper-pick]\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
 #endif
     fputs("A22x native recovery UI\n  --device | --fixture-root DIR\n  --repository DIR (repeat up to 6) --backend FILE --python FILE\n  --workdir PRIVATE_DIR --fb /dev/fb0 --input /dev/input/eventN\n  --storage-helper FILE (device mode; Python helper inventory|mount|umount)\n  --filesystem-helper FILE (mount/browser/editor backend)\n  --management-helper FILE (USB SSH status and diagnostic export)\n  --display-helper FILE (reported panel refresh status and 60/90 Hz selection)\n  --usb-files-helper FILE (explicit mounted-volume MTP sharing)\n  --terminal-helper FILE (explicit local PTY shell)\n  --distro-helper FILE (reviewed ARM64 bundle install and system switch)\n  --install-helper FILE (reviewed BOOT / fixed stock image installer)\n  --profile-render (log aggregate kinetic frame costs)\n  --allow-power-actions (exit 200=system, 201=off, 202=recovery, 203=Download)\n  --preview home|backup|plan|device-restore|restore|storage|system|files|file-browser|file-editor|file-confirm|file-locked|file-info|file-symlink|file-permissions|power|download-confirm|tools|tools-export|display|display-unavailable|file-scroll|volume-scroll|editor-scroll|text-scroll|linux-prepare|linux-plan|linux-space-blocked|linux-wipe|linux-restore|usb-files|usb-active|usb-unavailable|terminal|terminal-unicode|terminal-scroll|terminal-ready|terminal-close|systems|systems-scroll|systems-unmounted|systems-pending|systems-import|systems-switch|systems-resume|systems-manifest\n  --press ACTION (with --preview: that control's action held down)\n"
         "  --light AZIMUTH[,HEIGHT[,POWER]] (with --preview: where the glass's light stands, degrees; as the phone's turn would put it)\n  --gpu HELPER [--gpu-libs DIR] (with --preview: the maximum's glass by the GPU helper, gpu/glass_gpu)\n     --render OUTPUT.ppm (720x1600) | --render-native OUTPUT.ppm (1080x2408)\n  --workflow inventory|backup-linux|backup-android|verify-first|restore-first|files-scroll|files-roundtrip|files-stale-write|files-large-read|files-metadata|files-stale-metadata|files-link|files-link-escape|files-copy-tree|files-stale-tree|tools-status|tools-export|tools-stale-export|tools-no-volume|display-roundtrip|display-unsupported|display-no-service|display-not-applied|display-set-error|volumes-motion|files-fling-60|files-fling-90|files-editor-motion|linux-backup|linux-wipe|linux-restore|linux-prep-stale|usb-roundtrip|usb-stale-start|usb-stale-stop\n     (regular-file fixtures only; uses the real backend and confirmation flow)\n  --self-test\n",f);}
@@ -17039,6 +17041,7 @@ int main(int argc,char**argv){
             }
             desktop_window_page=argv[++n];desktop_mode=true;continue;
         }
+        if(!strcmp(arg,"--wallpaper-pick")){desktop_files_wallpaper_pick=true;continue;}
         if(!strcmp(arg,"--shell-helper")||!strcmp(arg,"--smoke-frames")){
             if(n+1>=argc){fprintf(stderr,"Missing Wayland argument value\n");return 2;}
             const char*v=argv[++n];

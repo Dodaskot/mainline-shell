@@ -550,6 +550,9 @@ static void desktop_file_hide(App *a){
     if(a->job.pid&&a->job.kind==J_FS_INVENTORY&&a->fs_request.folder_change)a->job_orphan=true;
 }
 
+/* --wallpaper-pick: Settings opens a Files window to choose the desktop wallpaper. */
+static bool desktop_files_wallpaper_pick;
+
 static void desktop_file_open(App *a,bool resume){
     a->qs.visible=false;
     if(a->fs_dirty||a->fs_new_file){screen(a,FILE_EDIT);return;}
@@ -558,6 +561,19 @@ static void desktop_file_open(App *a,bool resume){
     resume=resume&&desktop_file_resume_name();
     copy(q.volume,sizeof(q.volume),resume?desktop_files.last_volume:"home");
     copy(q.path,sizeof(q.path),resume?desktop_files.last_path:"/");
+    if(desktop_files_wallpaper_pick&&desktop_files_window()){
+        /* Start in Pictures; a photo's Set as background then sets the desktop's wallpaper. */
+        desktop_files_wallpaper_pick=false;
+        a->bg_pick=true;
+        a->desktop_wallpaper_pick=desktop_independent_wallpaper();
+        char *pictures=desktop_file_place_path(3);
+        const char *home=g_get_home_dir();
+        size_t length=strlen(home);
+        if(!resume&&!strncmp(pictures,home,length)&&pictures[length]=='/'&&g_file_test(pictures,G_FILE_TEST_IS_DIR))
+            copy(q.path,sizeof(q.path),pictures+length);
+        g_free(pictures);
+        toast(a,"Open a photo and choose Set as background");
+    }
     if(resume)copy(q.volume_token,sizeof(q.volume_token),desktop_files.last_token);
     a->volume_scroll=0;
     a->fs_inventory_destination=FILE_VOLUMES;
