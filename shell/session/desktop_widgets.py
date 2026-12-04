@@ -183,6 +183,11 @@ def style(settings):
     daylight = theme == "daylight"
     motion = settings.get("animation") not in (5, "off")
     red = "#e5484d"
+    # Close glows in one even red tint, as the Shell's own windows and the compositor's captions draw it
+    # (recovery_ui.c desktop_close_glow, window-decoration.h): a rose body, a red cross, a red light around.
+    close_body, close_body_down = ("#ffd7dc", "#ffbfc6") if light else ("#6e2431", "#8a2a38")
+    close_ink, close_ink_down = ("#c4192f", "#a00f25") if light else ("#ffdfe3", "#ffdfe3")
+    close_glow = "#ff4b5e"
     faces = tile_faces(light, flat, shade)
     selection = f"mix({shade}, {accent}, .36)"
     transition = ("transition: background-color 160ms ease-out, background-image 160ms ease-out, "
@@ -387,12 +392,14 @@ def style(settings):
           box-shadow: {'none' if flat else f'inset 0 1px alpha(white, .40), inset 0 0 12px 1px alpha(white, .30), 0 0 12px 1px alpha({accent}, .40)'}; }}
         .ml-button.ml-close:hover, .ml-button.ml-close:active,
         .ml-caption .ml-caption-button.ml-close:hover, .ml-caption .ml-caption-button.ml-close:active {{
-          color: white; background-color: {red}; background-image: none; border-color: {'transparent' if flat else 'alpha(white, .45)'};
-          box-shadow: {'none' if flat else f'inset 0 1px alpha(white, .30), inset 0 0 0 0 alpha(white, 0), 0 0 10px alpha({red}, .42)'};
+          color: {close_ink}; background-color: {close_body}; background-image: none;
+          border-color: {'transparent' if flat else 'alpha(white, .45)'};
+          box-shadow: {'none' if flat else f'inset 0 1px alpha(white, .30), inset 0 0 0 0 alpha(white, 0), 0 0 10px alpha({close_glow}, .55)'};
         }}
-        .ml-button.ml-close:active, .ml-caption .ml-caption-button.ml-close:active {{ background-color: mix({red}, black, .14); }}
-        .ml-button.ml-close:hover .ml-vector-icon, .ml-button.ml-close:active .ml-vector-icon,
-        .ml-caption-button.ml-close:hover .ml-vector-icon {{ color: white; }}
+        .ml-button.ml-close:active, .ml-caption .ml-caption-button.ml-close:active {{
+          color: {close_ink_down}; background-color: {close_body_down}; }}
+        .ml-button.ml-close:hover .ml-vector-icon, .ml-caption-button.ml-close:hover .ml-vector-icon {{ color: {close_ink}; }}
+        .ml-button.ml-close:active .ml-vector-icon, .ml-caption-button.ml-close:active .ml-vector-icon {{ color: {close_ink_down}; }}
 
         .ml-top .ml-button {{ background: transparent; border-color: transparent; box-shadow: none; border-radius: 14px; }}
         .ml-top .ml-button:hover {{ {top_hover} }}
@@ -501,6 +508,8 @@ def style(settings):
         .ml-window-menu {{ border-radius: 16px; }}
         .ml-chrome-glyph, .ml-chrome-tile .ml-vector-icon, .ml-dock-search .ml-vector-icon,
         .ml-context .ml-vector-icon, .ml-power-sheet .ml-vector-icon {{ color: {accent}; }}
+        /* Close is a dark cross at rest everywhere, as on the renders; it turns red only in its hover glow. */
+        .ml-close:not(:hover):not(:active) .ml-vector-icon {{ color: {text}; }}
         .ml-dock-item.ml-button {{ padding: 2px; border-radius: 16px; }}
         .ml-dock-item label, .ml-dock-search label {{ font-size: 13px; }}
         .ml-dock-search.ml-button {{ border-radius: 22px; padding: 0 14px; }}

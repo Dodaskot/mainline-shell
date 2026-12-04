@@ -86,18 +86,22 @@ TERMINAL_FRAME = b"""
       background-image: linear-gradient(164deg, alpha(white, .43), alpha(#eedbff, .25));
       box-shadow: inset 0 1px alpha(white, .58), 0 2px 4px alpha(#3a2f7a, .22);
     }
+    /* Hovered keys glow, never a line (the owner, 2026-12-03): the chrome's own hover light. */
     .ml-terminal-glass .ml-caption .ml-caption-button:hover {
       background-image: linear-gradient(164deg, alpha(#dbe3ff, .80), alpha(#cde7ff, .35));
-      border-color: alpha(#4a41e4, .58);
+      border-color: alpha(white, .70);
+      box-shadow: inset 0 0 10px 1px alpha(#4a41e4, .22), 0 0 8px alpha(#4a41e4, .20);
     }
     .ml-terminal-glass .ml-caption .ml-caption-button:active {
       background-image: linear-gradient(164deg, alpha(#dbe3ff, .90), alpha(#4a41e4, .23));
     }
-    .ml-terminal-glass .ml-caption .ml-close:hover {
-      color: #1c1c2e;
-      background-image: linear-gradient(164deg, alpha(#ffd6d9, .92), alpha(#ffd6d9, .50));
-      border-color: alpha(#c51d28, .58);
+    /* Close glows in one even red tint, no gradient and no red line, as the chrome's and the Shell's own windows. */
+    .ml-terminal-glass .ml-caption .ml-close:hover, .ml-terminal-glass .ml-caption .ml-close:active {
+      color: #c4192f; background-color: #ffd7dc; background-image: none;
+      border-color: alpha(white, .45);
+      box-shadow: inset 0 1px alpha(white, .30), 0 0 10px alpha(#ff4b5e, .55);
     }
+    .ml-terminal-glass .ml-caption .ml-close:active { color: #a00f25; background-color: #ffbfc6; }
     .ml-terminal-glass scrollbar, .ml-terminal-glass scrollbar trough { background: transparent; }
     .ml-terminal-glass scrollbar slider { background-color: alpha(#58586e, .34); border-color: transparent; }
     .ml-terminal-glass scrollbar slider:hover { background-color: alpha(#58586e, .72); }
