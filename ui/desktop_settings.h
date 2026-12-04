@@ -339,7 +339,7 @@ static void desktop_setting_row(App *a,Rect row,int id,int glyph,const char *lab
 }
 
 static void desktop_settings_label(App *a,Rect box,int font,int lines,uint32_t color,const char *s){
-    int step=font==DESKTOP_FONT_SECONDARY?16:font==DESKTOP_FONT_TITLE?21:18;
+    int step=font==DESKTOP_FONT_SECONDARY?16:font==DESKTOP_FONT_TITLE?21:font==DESKTOP_FONT_CAPTION?25:18;
     DesktopText *layout=desktop_layout(s,font,box.w,lines,nx(step),false);
     int top=box.y+(box.h-layout->lines*step)/2;
     desktop_paint_layout(a,nx(box.x),nx(top),color,layout);
@@ -397,8 +397,11 @@ static void desktop_settings_row_fixed(App *a,Rect row,int id,int glyph,const ch
     if(tone>=0&&!desktop_mobile_session&&ui_theme->material==MATERIAL_DAYLIGHT&&
        gg_mode&&gg_count==panes_before+1&&gg.panes[panes_before].kind==GG_INLAID_BUTTON)
         gg.panes[panes_before].kind=GG_DESKTOP_DAYLIGHT_TILE;
-    desktop_settings_group_icon(a,glyph,row.x+16,row.y+(row.h-22)/2,22,enabled?ORANGE:MUTED);
-    Rect title={row.x+48,row.y,row.w-82,row.h};
+    /* A category's glyph as large as on the render 05, where it spans 2.5 times its name's capitals: 32 lp in a
+       60 lp tile (the glyph fills about 80% of its box). */
+    const int glyph_size=32;
+    desktop_settings_group_icon(a,glyph,row.x+16,row.y+(row.h-glyph_size)/2,glyph_size,enabled?ORANGE:MUTED);
+    Rect title={row.x+60,row.y,row.w-94,row.h};
     if(detail)title.h=34;
     /* A category tile's name is bold, as on the render 05 (desktop_text.h). */
     bool strong=desktop_text_strong_use(tone>=0);
@@ -555,8 +558,10 @@ static void desktop_settings_rail(App *a){
            on lavender it stays close to the accent's indigo, as on the renders 14/16. */
         if(chosen)veil(a,row,14,desktop_settings_tone_light(group),fx_light()?64u:52u);
         int glyph=group==SETTINGS_DISPLAY?ICON_SUN:settings_groups[group].icon;
-        desktop_settings_group_icon(a,glyph,row.x+12,row.y+(row.h-22)/2,22,ORANGE);
-        desktop_settings_label(a,(Rect){row.x+46,row.y,row.w-(chosen?54:80),row.h},DESKTOP_FONT_BODY,1,TEXT,
+        /* The column's glyphs follow the overview's (render 16): 26 lp in a 44 lp row. */
+        const int glyph_size=26;
+        desktop_settings_group_icon(a,glyph,row.x+12,row.y+(row.h-glyph_size)/2,glyph_size,ORANGE);
+        desktop_settings_label(a,(Rect){row.x+50,row.y,row.w-(chosen?58:84),row.h},DESKTOP_FONT_BODY,1,TEXT,
                                tr(settings_groups[group].label));
         if(!chosen)icon(a,ICON_CHEVRON,row.x+row.w-28,row.y+(row.h-18)/2,18,MUTED);
         desktop_settings_control(a,row,id,true,settings_groups[group].label,-1);

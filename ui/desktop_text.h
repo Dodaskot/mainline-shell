@@ -41,7 +41,10 @@ enum { DESKTOP_FONT_BODY = 6, DESKTOP_FONT_SECONDARY, DESKTOP_FONT_TITLE,
        MOBILE_FONT_BODY, MOBILE_FONT_SECONDARY,
        /* the phone's Home (2026-12-04, the owner's reference): the clock card's time and date, section
           headings, a favourite's name and the navigation's labels, all bold */
-       MOBILE_FONT_HERO, MOBILE_FONT_HERO_DATE, MOBILE_FONT_SECTION, MOBILE_FONT_TILE, MOBILE_FONT_LABEL_BOLD };
+       MOBILE_FONT_HERO, MOBILE_FONT_HERO_DATE, MOBILE_FONT_SECTION, MOBILE_FONT_TILE, MOBILE_FONT_LABEL_BOLD,
+       /* a PC window's name in its caption: the renders' display title, about 1.3 times the body (20 lp against
+          15; render 05 measures 1.4, render 01 1.3), bold as the title role */
+       DESKTOP_FONT_CAPTION };
 
 /* The phone Home's bold roles (the owner's reference is heavier than Luma's Semibold, its heaviest face): the
    outline is filled and stroked round, a native-pixel width about 3.5% of the size, so the face's shapes stay. */
@@ -66,7 +69,7 @@ static bool desktop_text_strong;
 static bool desktop_text_strong_use(bool on){bool old=desktop_text_strong;desktop_text_strong=on;return old;}
 static bool desktop_text_pc_strong(int font, bool material)
 {
-    return material && desktop_pc_window() && (font == DESKTOP_FONT_TITLE || desktop_text_strong);
+    return material && desktop_pc_window() && (font == DESKTOP_FONT_TITLE || font == DESKTOP_FONT_CAPTION || desktop_text_strong);
 }
 
 static DesktopText *desktop_layout(const char *s, int font, int width, int max_lines, int spacing, bool center)
@@ -103,9 +106,9 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     if (!context) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
     item->layout = pango_layout_new(context);
     PangoFontDescription *desc = pango_font_description_new();
-    static const double size[] = {30, 39, 51, 75, 32, 32, 22.5, 19.5, 25.5, 24, 21, 141, 33, 39, 33, 24};
-    static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600, 500, 400, 700, 700, 700, 700, 600};
-    static const int baseline[] = {29, 38, 48, 71, 29, 29, 22, 19, 25, 23, 20, 132, 31, 37, 31, 23};
+    static const double size[] = {30, 39, 51, 75, 32, 32, 22.5, 19.5, 25.5, 24, 21, 141, 33, 39, 33, 24, 30};
+    static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600, 500, 400, 700, 700, 700, 700, 600, 600};
+    static const int baseline[] = {29, 38, 48, 71, 29, 29, 22, 19, 25, 23, 20, 132, 31, 37, 31, 23, 29};
     /* A scoped glass role keeps its own size, weight and baseline in Luma. */
     /* Sizes and baselines are 1.5x canvas pixels; a denser canvas scales them (native_canvas.h). */
     double pixels = semantic >= 0 ? glass_font_size_eighths[semantic] / 8.0 : size[font];
@@ -114,7 +117,7 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     pango_font_description_set_family(desc, font == 4 || font == 5 ? "monospace" : material ? family : "sans-serif");
     item->strong = strong;
     /* Body-sized names take a lighter outline: at 3.5% their counters closed (OCR read Screen as Seresn). */
-    item->heavy = strong ? (font == DESKTOP_FONT_TITLE || pixels >= 25 ? .035 : .024) * pixels * (double)canvas_ratio :
+    item->heavy = strong ? (font == DESKTOP_FONT_TITLE || font == DESKTOP_FONT_CAPTION || pixels >= 25 ? .035 : .024) * pixels * (double)canvas_ratio :
                   desktop_text_heavy(font);
     int font_weight = semantic >= 0 ? glass_font_weight[semantic] : weight[font];
     /* Luma has Regular and Semibold. Its Regular draws 14-17% less ink than the Adwaita Sans it

@@ -1102,11 +1102,16 @@ static bool desktop_caption_key(App *a,Rect key,int radius){
 
 static void desktop_fixed_caption(App *a,const char *title,int glyph,int controls,bool home){
     const char *labels[]={"Minimize",desktop_caption_maximized?"Restore size":"Maximize","Close window"};
-    const int icon_top=(DESKTOP_CAPTION_LP-22)/2;
-    if(home)desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,22,ORANGE);
-    else icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,22,ORANGE);
-    desktop_settings_label(a,(Rect){48,0,controls-56,DESKTOP_CAPTION_LP},
-                           DESKTOP_FONT_TITLE,1,TEXT,tr(title));
+    /* The renders' display title (01/05): the name about 1.3 times the body, its glyph about 1.6 times the name's
+       capitals (28 lp). */
+    const int glyph_size=28,icon_top=(DESKTOP_CAPTION_LP-glyph_size)/2;
+    if(home)desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    else icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    /* The wide Browser's toolbar begins in the caption (DESKTOP_BROWSER_TITLE_END): a name too long for that room
+       keeps the title size rather than run under Home or end in an ellipsis. */
+    int room=(desktop_browser_fixed(a)&&!desktop_browser_compact()?DESKTOP_BROWSER_TITLE_END-4:controls-8)-56;
+    int font=desktop_text_measure(tr(title),DESKTOP_FONT_CAPTION)<=room?DESKTOP_FONT_CAPTION:DESKTOP_FONT_TITLE;
+    desktop_settings_label(a,(Rect){56,0,controls-64,DESKTOP_CAPTION_LP},font,1,TEXT,tr(title));
     const int size=home||desktop_apps_fixed(a)?home_touch_target_lp:DESKTOP_CONTROL_LP;
     for(int n=0;n<3;n++){
         int id=D_CAPTION_MIN+n;
@@ -1156,9 +1161,11 @@ static void desktop_caption(App *a)
     const char *labels[] = {"Minimize", desktop_caption_maximized ? "Restore size" : "Maximize", "Close window"};
     const char *hint = NULL;
     shell_glass(a, (Rect){8,4,CW-16,desktop_files_own_frame?DESKTOP_FILES_CAPTION_CANVAS-4:82}, 24);
-    icon(a, title_icon, 26, 25, 38, ORANGE);
+    /* The renders' display title (01): the name about 1.3 times the places' labels (font 2 against their 1), its
+       glyph about 1.6 times the name's capitals. */
+    icon(a, title_icon, 26, 21, 46, ORANGE);
     bool strong = desktop_text_strong_use(true);  /* the window's name is bold, as on the renders (desktop_text.h) */
-    text(a, 78, 26, 1, TEXT, title);
+    text(a, 86, 20, 2, TEXT, title);
     desktop_text_strong_use(strong);
     for (int n = 0; n < 3; n++) {
         int action = D_CAPTION_MIN + n;
