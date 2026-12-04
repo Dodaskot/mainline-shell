@@ -65,9 +65,11 @@ static int serve(int sock,int mem,int card){
         if(n!=(ssize_t)sizeof(m)||m.magic!=GG_MAGIC)break;
         if(m.flags&GG_QUIT)break;
         GgReply r;memset(&r,0,sizeof(r));r.magic=GG_MAGIC;r.serial=m.serial;
-        g.out_rows=0;
-        if(card<0&&!g.shared&&(m.flags&GG_OUT)&&sh->view_serial==m.serial&&sh->out_rows<(uint32_t)g.h)
-            g.out_rows=(int)sh->out_rows;
+        g.out_rows=g.out_cols=0;
+        /* The rows the client composes (the shared OUT too: rows below them are never read from this frame). */
+        if(card<0&&(m.flags&GG_OUT)&&sh->view_serial==m.serial&&sh->out_rows<(uint32_t)g.h)
+        {   g.out_rows=(int)sh->out_rows;
+            if(sh->out_rows&&sh->out_cols&&sh->out_cols<(uint32_t)g.w)g.out_cols=(int)sh->out_cols;}
         uint64_t t0=now_us(),cpu0=thread_cpu_us();
         gg_view_pose(&g,sh,m.serial);
         if(!g.shared&&(uploaded_frame_rows||(m.flags&GG_UPLOAD_FRAME))){

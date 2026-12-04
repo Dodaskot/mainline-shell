@@ -76,13 +76,17 @@ typedef struct{
     /* Top rows of OUT consumed by a reflowed client. Zero means all rows.
        Older helpers draw the full OUT, which also satisfies the request. */
     uint32_t out_rows;
+    /* With OUT_ROWS, the left columns consumed (a 2x canvas is wider than a
+       phone's page). Zero means all columns. */
+    uint32_t out_cols;
 }GgShared;
 _Static_assert(sizeof(GgPane)==112,"a pane is seven vec4");
 #define GG_SHARED_HEAD 65536u      /* the header's room; the frames follow, each in a slot of whole 64 KiB pages */
 _Static_assert(sizeof(GgShared)<=65536u,"the header fits its room");
 /* A frame's slot: whole pages, so the helper can hand it to the GPU as a dma-buf (udmabuf) and nothing is uploaded. */
-/* A row of a shared frame, pixels: the width rounded up to 16 (rows of a multiple of 64 bytes are what the GPU imports). */
-static inline uint32_t gg_stride(uint32_t w){return (w+15u)&~15u;}
+/* A row of a shared frame, pixels: the width rounded up to 64, rows of a multiple of 256 bytes, which every GPU here
+   imports (radeonsi refuses the 2x canvas's 1440-pixel rows, 64-byte aligned, with EGL_BAD_ALLOC; 1080 stays 1088). */
+static inline uint32_t gg_stride(uint32_t w){return (w+63u)&~63u;}
 static inline uint64_t gg_frame_slot(uint32_t w,uint32_t h){return (((uint64_t)gg_stride(w)*h*4u)+65535u)&~(uint64_t)65535u;}
 #define GG_ROOM_SLOT 5u            /* full page below typeset glyphs, stable until the full redraw completes */
 #define GG_SLOTS 6u                /* FRAME, UNDER 0, OUT 0, OUT 1, UNDER 1 */

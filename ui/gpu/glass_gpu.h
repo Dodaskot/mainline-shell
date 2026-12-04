@@ -155,7 +155,7 @@ typedef struct{
     GgGLuint out_tex[2],out_fbo[2];int out;                    /* the two OUTs as what is drawn into, and which this frame goes to */
     float view_shift[2],eye_delta[3];
     int stride;float flip;        /* a row of the shared frames, pixels; -1: drawn top down, straight into OUT */
-    int out_rows;
+    int out_rows,out_cols;
     uint8_t *readback;
     size_t readback_size;
     int w,h;bool timer_ready;unsigned int timer_zero_results;GgGLuint timer_query;GgGLint timer_disjoint;GgGLenum timer_error,timer_setup_prior_error;
@@ -1808,9 +1808,10 @@ static void gg_draw_target(Gg*g,const GgLook*look,float azimuth,float height,flo
 }
 static void gg_draw(Gg*g,const GgLook*look,float azimuth,float height,float power){
     if(g->out_rows){
-        /* This fallback renders into a normal GL texture. Its top rows are
-           at the high end of the framebuffer. Keep the viewport unchanged. */
-        gg_glScissor(0,g->h-g->out_rows,g->w,g->out_rows);
+        /* The fallback renders into a normal GL texture: its top rows are at
+           the high end of the framebuffer. A shared OUT is drawn turned over
+           (flip), its top rows at the low end. Keep the viewport unchanged. */
+        gg_glScissor(0,g->shared?0:g->h-g->out_rows,g->out_cols?g->out_cols:g->w,g->out_rows);
         gg_glEnable(GG_GL_SCISSOR_TEST);
     }
     gg_draw_target(g,look,azimuth,height,power,g->shared?g->out_fbo[g->out]:g->back_fbo,0);

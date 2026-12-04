@@ -3296,8 +3296,13 @@ static void gg_client_stop(bool failed){
 }
 static bool gg_reply(GgReply*r,int timeout_ms){return gg_cpu_reply(gg.sock,r,timeout_ms,NULL);}
 /* Start the helper on CARD, or use readback when CARD is -1. */
+/* The rows of OUT the last frame drew (0: all): the helper leaves the rest of a shared OUT as an older frame had it. */
+static unsigned int gg_out_rows;
+/* How much of the canvas the helper's FRAME and ROOM hold (gg_hand_part); reset with each helper's shared frames. */
+static int gg_frame_rows,gg_frame_cols,gg_room_rows,gg_room_cols;static bool gg_room_primed;
 static bool gg_client_spawn(const char*helper,const char*libs,int card){
     if(gg.failed||!helper||access(helper,X_OK))return false;
+    gg_out_rows=0;gg_frame_rows=gg_frame_cols=gg_room_rows=gg_room_cols=0;gg_room_primed=false;
     gg.scanout_protocol=gg_start_scanout_protocol;
     gg.size=(size_t)gg_shared_size(NW,NH);gg.mem=memfd_create("a22x-glass",MFD_ALLOW_SEALING);
     if(gg.mem<0||ftruncate(gg.mem,(off_t)gg.size)<0){gg_client_stop(true);return false;}
@@ -3548,7 +3553,8 @@ static bool gg_answered(void){
 /* A frame handed to the helper: FLAGS of GG_*; the light as the glass is lit now. The page, its panes and what lies under
    them go with GG_UPLOAD_FRAME, GG_NEW_PANES and GG_UPLOAD_UNDER. An answer still awaited is taken first (that frame is
    not shown: the caller that wants it shown takes it itself before). False: the helper failed and is ended. */
-static bool gg_hand_rows(const App*a,unsigned int flags,unsigned int out_rows){
+/* OUT_ROWS (0: all) and OUT_COLS (0: all) are the top left part of OUT the caller composes. */
+static bool gg_hand_part(const App*a,unsigned int flags,unsigned int out_rows,unsigned int out_cols){
     if(!gg.ready||gg.pending)return false;
     if(gg_readable()){flags&=~GG_UPLOAD_UNDER;if(flags&GG_NEW_PANES)flags|=GG_READABLE;}
     bool moving=a->glass_light_at&&a->now>=a->glass_light_at&&a->now-a->glass_light_at<200;
@@ -3563,14 +3569,32 @@ static bool gg_hand_rows(const App*a,unsigned int flags,unsigned int out_rows){
     /* COPY retains its own CPU read lease. External OUT is never CPU mapped. */
     if(!external&&(flags&GG_OUT)){gg.cur=1-gg.cur;gg.out=gg.outs[gg.cur];if(gg.cur)flags|=GG_OUT_SECOND;gg_out_free(gg.out);if(gg.published==gg.out)gg.published=NULL;
         if(!gg_cpu_end(&gg.cpu,2u+(unsigned int)gg.cur)){gg_client_stop(true);return false;}}
-    if(flags&GG_UPLOAD_FRAME){
+    /* FRAME is sampled only where a fragment is drawn (the helper's comment): the part composed and 4 pixels more.
+       The rest of the canvas follows when a draw asks for it, from the same canvas (FRAME holds gg_frame_rows rows of
+       gg_frame_cols columns of it). */
+    if(!out_rows)out_cols=0;
+    int need_rows=out_rows&&(int)out_rows+4<NH?(int)out_rows+4:NH,need_cols=out_cols&&(int)out_cols+4<NW?(int)out_cols+4:NW;
+    int frame_from=gg_frame_rows;
+    if((flags&GG_UPLOAD_FRAME)||need_cols>gg_frame_cols){frame_from=0;gg_frame_rows=0;gg_frame_cols=need_cols;}
+    if(frame_from<need_rows){
         if(!gg_cpu_begin(&gg.cpu,0,true)){gg_client_stop(true);return false;}
-        for(int y=0;y<NH;y++)memcpy(gg.frame+(size_t)y*GG_STRIDE,a->pixels+(size_t)y*NW,(size_t)NW*sizeof(uint32_t));
-        if(!gg_cpu_end(&gg.cpu,0)){gg_client_stop(true);return false;}}
-    if((flags&GG_NEW_PANES)&&!(flags&GG_READABLE)){
-        if(!gg_cpu_begin(&gg.cpu,GG_ROOM_SLOT,true)){gg_client_stop(true);return false;}
-        for(int y=0;y<NH;y++)optical_room_row(gg.room+(size_t)y*GG_STRIDE,a->pixels+(size_t)y*NW,y,0,NW);
-        if(!gg_cpu_end(&gg.cpu,GG_ROOM_SLOT)){gg_client_stop(true);return false;}
+        for(int y=frame_from;y<need_rows;y++)memcpy(gg.frame+(size_t)y*GG_STRIDE,a->pixels+(size_t)y*NW,(size_t)gg_frame_cols*sizeof(uint32_t));
+        if(!gg_cpu_end(&gg.cpu,0)){gg_client_stop(true);return false;}
+        gg_frame_rows=need_rows;}
+    /* ROOM is sampled around the drawn fragments too, by the optics: keep a margin past the composed part. Beyond it
+       a 2x phone canvas holds the bare wallpaper, under no pane. It follows on demand as FRAME does. */
+    if(!(flags&GG_READABLE)&&((flags&GG_NEW_PANES)||gg_room_rows)){
+        const int margin=nx(48);
+        int room_rows=out_rows&&(int)out_rows+margin<NH?(int)out_rows+margin:NH,room_cols=out_cols&&(int)out_cols+margin<NW?(int)out_cols+margin:NW;
+        if(!gg_room_primed){room_rows=NH;room_cols=NW;gg_room_primed=true;}  /* the first ROOM of a helper is whole */
+        int room_from=gg_room_rows;
+        if((flags&GG_NEW_PANES)||room_cols>gg_room_cols){room_from=0;gg_room_rows=0;gg_room_cols=room_cols;}
+        if(room_from<room_rows){
+            if(!gg_cpu_begin(&gg.cpu,GG_ROOM_SLOT,true)){gg_client_stop(true);return false;}
+            for(int y=room_from;y<room_rows;y++)optical_room_row(gg.room+(size_t)y*GG_STRIDE,a->pixels+(size_t)y*NW,y,0,gg_room_cols);
+            if(!gg_cpu_end(&gg.cpu,GG_ROOM_SLOT)){gg_client_stop(true);return false;}
+            gg_room_rows=room_rows;
+        }
     }
     if(flags&GG_NEW_PANES){memcpy(gg.sh->panes,gg.panes,(size_t)gg_count*sizeof(GgPane));gg.sh->pane_count=(uint32_t)gg_count;gg.sh->look=gg_theme()->look;}
     if(flags&GG_UPLOAD_UNDER){gg.under_sent=gg.under==gg.unders[1];
@@ -3584,7 +3608,7 @@ static bool gg_hand_rows(const App*a,unsigned int flags,unsigned int out_rows){
     gg.sh->view_slope[0]=sample.source?.58f*sample.up[0]:0.f;
     gg.sh->view_slope[1]=sample.source?-.58f*sample.up[1]:0.f;
     gg.sh->view_serial=m.serial;
-    gg.sh->out_rows=out_rows;
+    gg.sh->out_rows=out_rows;gg.sh->out_cols=out_cols;if(flags&GG_OUT)gg_out_rows=out_rows;
     gg.pending_frame=glass_trace_freeze(m.serial,GLASS_FRAME_GPU,!(flags&GG_UPLOAD_FRAME),m.azimuth,m.height,m.power,sample,gg_sweep_active,gg_handed.cpu);
     if(gg.pending_frame.run)gg.pending_frame.submit_ns=glass_trace_ns();
     memset(&gg_handed,0,sizeof(gg_handed));
@@ -3607,13 +3631,15 @@ static bool gg_hand_rows(const App*a,unsigned int flags,unsigned int out_rows){
     gg.obsolete=false;gg.pending=true;gg.pending_serial=m.serial;gg.pending_out=!external&&(flags&GG_OUT)?gg.out:NULL;gg.pending_at=milliseconds();
     return true;
 }
+static bool gg_hand_rows(const App*a,unsigned int flags,unsigned int out_rows){return gg_hand_part(a,flags,out_rows,0);}
 static bool gg_hand(const App*a,unsigned int flags){return gg_hand_rows(a,flags,0);}
 /* A frame to the helper and its answer. False: the helper failed and is ended; the caller draws the frame again with the
    CPU's glass. */
-static bool gg_client_frame_rows(const App*a,unsigned int flags,unsigned int out_rows){
+static bool gg_client_frame_part(const App*a,unsigned int flags,unsigned int out_rows,unsigned int out_cols){
     bool previous=scanout.force_copy;scanout.force_copy=true;
-    bool ok=(!gg.pending||gg_take(2000))&&gg_hand_rows(a,flags,out_rows)&&gg_take(2000);scanout.force_copy=previous;return ok;
+    bool ok=(!gg.pending||gg_take(2000))&&gg_hand_part(a,flags,out_rows,out_cols)&&gg_take(2000);scanout.force_copy=previous;return ok;
 }
+static bool gg_client_frame_rows(const App*a,unsigned int flags,unsigned int out_rows){return gg_client_frame_part(a,flags,out_rows,0);}
 static bool gg_client_frame(const App*a,unsigned int flags){
     return gg_client_frame_rows(a,flags,0);
 }
@@ -3643,6 +3669,8 @@ static const uint32_t*transition_source(App*a){
     /* Wayland copies its completed helper output to an SHM buffer, so it
        doesn't publish that slot through the recovery scanout presenter. */
     if(desktop_mode&&!a->tr.active&&gg_mode&&gg.ready&&gg_synced){
+        /* An OUT drawn for the composed rows only is drawn again whole first. */
+        if(gg_out_rows)return frame_shown(a);
         if(!gg.dense)gg.dense=malloc((size_t)NW*NH*sizeof(*gg.dense));
         if(gg.dense){gg_copy_dense(gg.dense,gg.out);return gg.dense;}
     }

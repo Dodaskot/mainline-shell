@@ -2085,6 +2085,14 @@ static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     }
     return rows<NH?(unsigned)rows:0;
 }
+/* The canvas columns the same groups compose (0: all), so the GPU helper draws only that part of OUT. */
+static unsigned shell_wl_glass_cols(const ShellLayout *layout,unsigned rows){
+    if(!rows)return 0;
+    int cols=0;
+    for(unsigned i=0;i<layout->count-(unsigned)layout->file_dialog;i++)
+        cols=MAX(cols,nx(layout->groups[i].source.x+layout->groups[i].source.w));
+    return cols<NW?(unsigned)cols:0;
+}
 
 static uint64_t shell_wl_gpu_warm_up(App *a, uint64_t deadline){
     if(!gg.warming)return 0;
@@ -2098,7 +2106,7 @@ static uint64_t shell_wl_gpu_warm_up(App *a, uint64_t deadline){
         ShellWayland *w=&shell_wl;
         ShellLayout layout=layout_home(a,w->width,w->height,a->frame_uses_home_gutter);
         unsigned rows=shell_wl_glass_rows(a,&layout);
-        if(!gg_mode||!gg_hand_rows(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT,rows))return 0;
+        if(!gg_mode||!gg_hand_part(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT,rows,shell_wl_glass_cols(&layout,rows)))return 0;
         /* Warm the shader using this page while the live UI keeps drawing on the CPU. */
         gg_mode=false;
         gg.warming=true;
@@ -2402,7 +2410,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
        pane list here would paint the destination glass over moving content. */
     if(gg_mode&&gg.ready&&!transition){
         unsigned flags=light_only?GG_OUT:GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT;
-        if(gg_client_frame_rows(a,flags,rows)){
+        if(gg_client_frame_part(a,flags,rows,shell_wl_glass_cols(&w->layout,rows))){
             if(start_ns)read_ns=profile_now(CLOCK_MONOTONIC);
             pixels=gg.out;stride=GG_STRIDE;gg_synced=true;
         }else{
