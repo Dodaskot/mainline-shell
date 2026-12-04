@@ -439,19 +439,22 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
                                            text=True, timeout=20).split()
 
         def current_line(path, words):
-            """Read the painted 'Current theme: NAME' status line as one text line."""
+            """Read the painted 'Current theme: NAME' status line as one text line.
+
+            The line starts at the top-most painted 'Current' word ("Edit current theme"
+            is a command below the cards). Cropping from there leaves the category column
+            out of the line: beside the page it is a second text block, and single-line
+            OCR across both dropped the theme name ("curent theme: o0'" for AMOLED)."""
             left, top, width, _ = window_box()
-            # ui/desktop_theme.h paints the 40 lp status tile as the first row of
-            # the page body, under the 48 lp caption and the 40 lp page header.
-            text = read_line(path, (left + 16, top + 108, width - 40, 48))
-            if any(similar(token, "theme") for token in text):
-                return text
-            # "Edit current theme" is a command below the cards.
             for anchor in sorted((word for word in words if similar(word["text"], "Current")),
                                  key=lambda word: word["box"][1])[:1]:
                 x, y, w, h = anchor["box"]
-                return read_line(path, (x - 14, y - 8, min(left + width - 24, x + 420) - x + 14, h + 16))
-            return text
+                text = read_line(path, (x - 14, y - 8, min(left + width - 24, x + 420) - x + 14, h + 16))
+                if any(similar(token, "theme") for token in text):
+                    return text
+            # ui/desktop_theme.h paints the 40 lp status tile as the first row of
+            # the page body, under the 48 lp caption and the 40 lp page header.
+            return read_line(path, (left + 16, top + 108, width - 40, 48))
 
         def back_from_page(path, words, title):
             """Click the 40 lp Back tile that ui/desktop_settings.h paints left of the page title.
