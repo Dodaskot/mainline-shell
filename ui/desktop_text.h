@@ -59,8 +59,9 @@ static double desktop_text_heavy(int font)
 
 /* The PC renders' headings are bold (about 700: window titles, page and section headings, the Settings
    tiles' names) and Luma stops at Semibold. A PC window strengthens them as the phone Home does: the
-   title role always, other labels while desktop_text_strong is set. The outline is 3.5% of the face's
-   pixel size on the canvas, so it follows the canvas density; body text keeps the face as drawn. */
+   title role always, other labels while desktop_text_strong is set. The outline is 3.5% of a heading's
+   pixel size on the canvas (2.4% of a body-sized name's), so it follows the canvas density; body text keeps
+   the face as drawn. */
 static bool desktop_text_strong;
 static bool desktop_text_strong_use(bool on){bool old=desktop_text_strong;desktop_text_strong=on;return old;}
 static bool desktop_text_pc_strong(int font, bool material)
@@ -112,7 +113,9 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     if (canvas_half != 3) item->baseline = (int)lround(item->baseline * (double)canvas_ratio);
     pango_font_description_set_family(desc, font == 4 || font == 5 ? "monospace" : material ? family : "sans-serif");
     item->strong = strong;
-    item->heavy = strong ? .035 * pixels * (double)canvas_ratio : desktop_text_heavy(font);
+    /* Body-sized names take a lighter outline: at 3.5% their counters closed (OCR read Screen as Seresn). */
+    item->heavy = strong ? (font == DESKTOP_FONT_TITLE || pixels >= 25 ? .035 : .024) * pixels * (double)canvas_ratio :
+                  desktop_text_heavy(font);
     int font_weight = semantic >= 0 ? glass_font_weight[semantic] : weight[font];
     /* Luma has Regular and Semibold. Its Regular draws 14-17% less ink than the Adwaita Sans it
        replaces, and under 40 canvas px its stems alias away when a window projects the canvas
