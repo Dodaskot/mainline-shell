@@ -162,8 +162,10 @@ static void mobile_panel_slider(App *a,Rect row,int glyph,int id,const char *lab
     if(outputs){
         Rect output={row.x+row.w-102,row.y+2,98,touch};
         unsigned opacity=pressed(a,A_QS_OUTPUT)?230u:174u;
+        if(pressed(a,A_QS_OUTPUT))mobile_touch_glow(a,output,14,tone,true);
         veil(a,output,14,PANEL2,opacity);
-        tile_outline(a,output,14,1,EDGE,160);
+        /* a light rim, as on every glass control; the dark edge line read as an outline */
+        if(ui_effects!=FX_OFF)glass_edge(a,output,14,1,0,0xffffffu,fx_light()?210u:90u,fx_light()?90u:30u);
         mobile_home_label(a,(Rect){output.x+6,output.y,output.w-12,output.h},MOBILE_FONT_SECONDARY,
                           1,available?TEXT:MUTED,tr("Outputs"),true);
         register_labeled_button(a,output,A_QS_OUTPUT,available,0,tr("Outputs"));
@@ -190,7 +192,7 @@ static void mobile_panel_quick(App *a,Rect body,int y){
         Rect key={body.x+(int)n*(w+gap),y,w,MOBILE_PANEL_QUICK_LP};
         bool available=quick[n].available;
         desktop_settings_tile(a,key,quick[n].id,16,quick[n].tone);
-        if(quick[n].on)tile_outline(a,key,16,1,ORANGE,220);
+        if(quick[n].on)mobile_state_glow(a,key,16,quick[n].tone);
         icon(a,quick[n].glyph,key.x+(key.w-MOBILE_ICON_LP)/2,key.y+5,MOBILE_ICON_LP,available?ORANGE:MUTED);
         mobile_home_label(a,(Rect){key.x+5,key.y+25,key.w-10,36},MOBILE_FONT_SECONDARY,2,
                           available?TEXT:MUTED,tr(quick[n].name),true);

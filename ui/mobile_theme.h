@@ -32,7 +32,7 @@ static Rect mobile_theme_viewport(const App *a){
 
 static void mobile_theme_key(App *a,Rect key,int id,const char *label,int glyph,int tone,bool active,bool enabled){
     desktop_settings_tile(a,key,id,14,tone);
-    if(active)tile_outline(a,key,14,2,ORANGE,200);
+    if(active)mobile_state_glow(a,key,14,tone>=0?tone:3);
     uint32_t ink=enabled?TEXT:MUTED;
     int inset=10;
     if(glyph){
@@ -96,7 +96,7 @@ static void mobile_theme_card(App *a,Rect card,const Theme *theme,int id,const T
     bool selected=theme==ui_theme;
     int foot=card.y+card.h-MOBILE_CONTROL_LP;
     mobile_theme_sample(a,(Rect){card.x+8,card.y+8,card.w-16,card.h-MOBILE_CONTROL_LP-10},theme,file);
-    if(selected)tile_outline(a,card,16,2,ORANGE,225);
+    if(selected)mobile_state_glow(a,card,16,tone>=0?tone:3);
     uint32_t marker=selected?ORANGE:MUTED;
     vector_circle(a,card.x+18,foot+MOBILE_CONTROL_LP/2,8,2,marker);
     if(selected)vector_circle(a,card.x+18,foot+MOBILE_CONTROL_LP/2,5,5,marker);

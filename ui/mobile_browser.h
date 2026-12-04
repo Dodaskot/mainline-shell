@@ -261,7 +261,7 @@ static void mobile_browser_grid(App *a,MobileBrowserLayout page){
         if(card.y>=view.y+view.h||card.y+card.h<=view.y)continue;
         int id=n==a->web_tab_count?A_WEB_NEW_TAB:A_WEB_TAB+n;
         mobile_browser_plate(a,card,18);
-        if(n==a->web_tab)tile_outline(a,card,18,1,ORANGE,180);
+        if(n==a->web_tab)mobile_state_glow(a,card,18,3);
         if(id==A_WEB_NEW_TAB){
             Rect key={card.x+(card.w-touch)/2,card.y+49,touch,touch};
             mobile_browser_key(a,key,id,0,tr("New tab"),true);

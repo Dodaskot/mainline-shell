@@ -94,7 +94,8 @@ static void mobile_system_information(App *a,Rect view){
     a->page_content=card_height+MOBILE_CONTROL_LP+gap;
     a->page_scroll=MIN(MAX(0,a->page_scroll),page_max_scroll(a));
     veil(a,body,20,PANEL,140);
-    tile_outline(a,body,20,1,LINE,160);
+    if(ui_effects!=FX_OFF)glass_edge(a,body,20,1,0,0xffffffu,fx_light()?200u:80u,fx_light()?70u:24u);
+    else tile_outline(a,body,20,1,LINE,160);
     a->clip=body;a->clip_active=true;
     int width=(body.w-2*inset-(columns-1)*gap)/columns;
     for(int n=0;n<count;n++){
