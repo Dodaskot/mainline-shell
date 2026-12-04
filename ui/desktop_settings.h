@@ -1004,7 +1004,7 @@ static int desktop_settings_page_width(const App *a){
     case GLASS_SETTINGS: case DISPLAY_SETTINGS: case SYSTEM: return 620;
     case POWER: case POWER_MENU: case POWER_CONFIRM: return 480;
     case FILE_PROMPT: return 480;
-    case TOOLS: return desktop_settings.subpage?DSETTINGS_PAGE_W:DSETTINGS_PAGE_W+80;
+    case TOOLS: return DSETTINGS_PAGE_W;
     default: return DSETTINGS_PAGE_W;
     }
 }
