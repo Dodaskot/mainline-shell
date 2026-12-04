@@ -104,7 +104,8 @@ BUS_INTERFACE = Gio.DBusNodeInfo.new_for_xml("""
     <method name="Open"><arg name="panel" type="s" direction="in"/></method>
   </interface>
 </node>""").interfaces[0]
-BUS_PANELS = ("editor", "bindings", "quick", "power", "launcher", "overview", "notifications", "updates")
+# "audio" is Settings' Sound mixer: outputs and each application's volume in the chrome's own glass.
+BUS_PANELS = ("editor", "bindings", "quick", "power", "launcher", "overview", "notifications", "updates", "audio")
 
 
 def quoted(value):
@@ -212,7 +213,7 @@ class Desktop:
         if bar is None:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "No desktop output")
             return
-        GLib.idle_add(lambda: bar.open(panel) and False)
+        GLib.idle_add(lambda: bar.open(panel, standalone=panel in DETAILS) and False)
         invocation.return_value(None)
 
     def tr(self, english, ukrainian, german=None):
@@ -417,8 +418,8 @@ class Desktop:
             self.launch(bar, "terminal")
         elif action == "settings":
             bar.open("editor")
-        elif action == "bindings":
-            bar.open("bindings")
+        elif action in ("bindings", "audio"):
+            bar.open(action, standalone=action == "audio")
         elif action == "dock" and bar.fixed_dock:
             if bar.fullscreen:
                 bar.open("launcher", toggle=True)
@@ -1167,7 +1168,7 @@ class Output:
         elif self.popup_kind == "overview":
             self.fill_overview()
 
-    def open(self, kind, *, toggle=False, preview=False, menu=None, anchor=None, back=False):
+    def open(self, kind, *, toggle=False, preview=False, menu=None, anchor=None, back=False, standalone=False):
         active = self.desktop.active_popup
         if active and active != self:
             active.cancel_gesture(immediate=True)
@@ -1232,7 +1233,7 @@ class Output:
                   "bindings": self.bindings, "window-menu": self.build_window_menu, "updates": self.updates,
                   "power": self.power_sheet, "desktop-menu": self.desktop_menu, "dock-menu": self.dock_menu}
         if kind in DETAILS:
-            self.details = QuickDetails(self, kind)
+            self.details = QuickDetails(self, kind, standalone)
             self.desktop.change_control(["radio-page", kind], self.details.error_text)
         else:
             builds[kind]()

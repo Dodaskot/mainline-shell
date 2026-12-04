@@ -22,7 +22,7 @@ def detail_action(text, activate, symbol=None, *, show_label=True):
 
 
 class QuickDetails:
-    def __init__(self, bar, kind):
+    def __init__(self, bar, kind, standalone=False):
         self.bar = bar
         self.kind = kind
         self.tr = bar.tr
@@ -42,17 +42,21 @@ class QuickDetails:
         self.device_rows = []
         self.no_matching_devices = None
         mark(bar.popup_body, "ml-detail")
-        back = detail_action(self.tr("Quick settings", "Швидкі налаштування"), lambda: bar.open("quick"),
-                             "go-previous-symbolic", show_label=False)
+        # Opened on its own (Settings' Sound mixer), the panel has no way back to Quick settings.
+        back = None if standalone else detail_action(self.tr("Quick settings", "Швидкі налаштування"),
+                                                     lambda: bar.open("quick"), "go-previous-symbolic",
+                                                     show_label=False)
         heading = bar.heading(self.tr(*DETAILS[kind]), back)
         mark(heading, "ml-detail-heading")
-        heading.reorder_child(back, 0)
+        if back:
+            heading.reorder_child(back, 0)
         glyph = mark(icon(DETAIL_GLYPHS[kind], 22), "ml-chrome-glyph")
         heading.pack_start(glyph, False, False, 0)
-        heading.reorder_child(glyph, 1)
+        heading.reorder_child(glyph, 1 if back else 0)
         mark(heading.get_children()[-1], "ml-detail-control")
         for control in (back, heading.get_children()[-1]):
-            control.set_valign(Gtk.Align.CENTER)
+            if control:
+                control.set_valign(Gtk.Align.CENTER)
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_start=2,
                             margin_end=2, margin_bottom=4)
         self.scroller = mark(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,

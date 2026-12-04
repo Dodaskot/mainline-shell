@@ -959,16 +959,16 @@ static void desktop_settings_prompt(App *a){
 
 /* Panels belong to the GTK chrome. Sway passes a tick; the native compositor needs its shell request. */
 static void desktop_settings_chrome_done(GPid pid,gint status,gpointer data){
-    g_spawn_close_pid(pid);
+    if(pid)g_spawn_close_pid(pid);
     if(!g_spawn_check_wait_status(status,NULL)&&desktop_settings.app){
         toast(desktop_settings.app,(const char*)data);
         desktop_settings.app->dirty=true;
     }
 }
 
-/* The chrome owns org.dodaskot.MainlineShell.Desktop on the session bus: Open("editor"), Open("bindings").
- * A Sway session hears the panel through a tick instead. */
-static void desktop_settings_chrome_panel(App *a,const char *panel,const char *unavailable){
+/* The chrome owns org.dodaskot.MainlineShell.Desktop on the session bus: Open("editor"), Open("bindings"),
+ * Open("audio"). A Sway session hears the panel through a tick instead. done hears whether it opened. */
+static void desktop_settings_chrome_open(App *a,const char *panel,GChildWatchFunc done,gpointer data){
     GPid pid;
     char tick[96];
     snprintf(tick,sizeof(tick),"mainline-desktop-%s",!strcmp(panel,"editor")?"settings":panel);
@@ -980,8 +980,28 @@ static void desktop_settings_chrome_panel(App *a,const char *panel,const char *u
     desktop_settings.app=a;
     if(g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH|G_SPAWN_DO_NOT_REAP_CHILD|G_SPAWN_STDOUT_TO_DEV_NULL|
                      G_SPAWN_STDERR_TO_DEV_NULL,NULL,NULL,&pid,NULL))
-        g_child_watch_add(pid,desktop_settings_chrome_done,(gpointer)unavailable);
-    else toast(a,unavailable);
+        g_child_watch_add(pid,done,data);
+    else done(0,1<<8,data);
+}
+
+static void desktop_settings_chrome_panel(App *a,const char *panel,const char *unavailable){
+    desktop_settings_chrome_open(a,panel,desktop_settings_chrome_done,(gpointer)unavailable);
+}
+
+/* Sound mixer: the chrome's own Audio panel, outputs and each application's volume (render 13), drawn in the
+ * shell's glass. Only a session without that chrome falls back to the system's mixer, as before (2026-12-04,
+ * render review 13: the row started the host's pavucontrol, an unstyled GTK window). */
+static void desktop_settings_audio_done(GPid pid,gint status,gpointer data){
+    (void)data;
+    if(pid)g_spawn_close_pid(pid);
+    if(!g_spawn_check_wait_status(status,NULL)&&desktop_settings.app){
+        (void)desktop_spawn(desktop_settings.app,"role","sound",NULL,NULL);
+        desktop_settings.app->dirty=true;
+    }
+}
+
+static void desktop_settings_sound_mixer(App *a){
+    desktop_settings_chrome_open(a,"audio",desktop_settings_audio_done,NULL);
 }
 
 /* A press or a drag on an inline slider's track sets the level; the service hears it on release. */

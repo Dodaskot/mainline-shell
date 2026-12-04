@@ -1332,6 +1332,8 @@ static bool desktop_action(App*a,int id){
         if(id==A_WEB_CLEAR_DATA&&a->web_fd<0&&!web_open_page(a)){toast(a,"Web engine unavailable");return true;}
         if(id!=A_WEB_CATALOG&&id!=A_WEB_SHORTCUT+4&&id!=A_WEB_FLOAT&&web_action(a,id))return true;
     }
+    /* The PC's sound mixer is the chrome's Audio panel; the phone keeps its own output sheet. */
+    if(id==D_SOUND&&!desktop_mobile_session){a->qs.visible=false;desktop_settings_sound_mixer(a);return true;}
     const char*role=id==A_QS_MEDIA_OPEN?"media":(id==D_SOUND||id==A_QS_SOUND?"sound":(id==D_SYSTEM_SETTINGS?"settings":NULL));
     if(role){a->qs.visible=false;(void)desktop_spawn(a,"role",role,NULL,NULL);return true;}
     if(id==D_LOCK){(void)desktop_spawn(a,"lock",NULL,NULL,NULL);return true;}
