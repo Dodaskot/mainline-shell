@@ -98,7 +98,8 @@ def exercise(stage, artifacts):
                 assert sum(max(color) < 150 for color in edge.getdata()) > 120, 'gesture handle left the bottom edge'
                 return {'sha256': hashlib.sha256(image.read_bytes()).hexdigest(), 'physical_size': frame.size}
 
-        press('Home', 'Settings')
+        press('Home', 'Apps')  # Home has no Settings key: Settings opens from its tile in Apps.
+        press('Applications', 'Settings')
         press('Settings', 'Screen')
         press('Screen', 'Display settings')
         reading = description('200.00%')

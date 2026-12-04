@@ -35,7 +35,10 @@ typedef struct {
 } DesktopText;
 
 enum { DESKTOP_FONT_BODY = 6, DESKTOP_FONT_SECONDARY, DESKTOP_FONT_TITLE,
-       MOBILE_FONT_BODY, MOBILE_FONT_SECONDARY };
+       MOBILE_FONT_BODY, MOBILE_FONT_SECONDARY,
+       /* the phone's Home (2026-12-04, the owner's reference): the clock card's time and date, section
+          headings, a favourite's name and the navigation's labels, all bold */
+       MOBILE_FONT_HERO, MOBILE_FONT_HERO_DATE, MOBILE_FONT_SECTION, MOBILE_FONT_TILE, MOBILE_FONT_LABEL_BOLD };
 
 static DesktopText *desktop_layout(const char *s, int font, int width, int max_lines, int spacing, bool center)
 {
@@ -68,9 +71,9 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     if (!context) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
     item->layout = pango_layout_new(context);
     PangoFontDescription *desc = pango_font_description_new();
-    static const double size[] = {30, 39, 51, 75, 32, 32, 22.5, 19.5, 25.5, 24, 21};
-    static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600, 500, 400};
-    static const int baseline[] = {29, 38, 48, 71, 29, 29, 22, 19, 25, 23, 20};
+    static const double size[] = {30, 39, 51, 75, 32, 32, 22.5, 19.5, 25.5, 24, 21, 141, 33, 39, 33, 24};
+    static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600, 500, 400, 700, 700, 700, 700, 600};
+    static const int baseline[] = {29, 38, 48, 71, 29, 29, 22, 19, 25, 23, 20, 132, 31, 37, 31, 23};
     /* A scoped glass role keeps its own size, weight and baseline in Luma. */
     double pixels = semantic >= 0 ? glass_font_size_eighths[semantic] / 8.0 : size[font];
     item->baseline = semantic >= 0 ? glass_font_baseline[semantic] : baseline[font];
@@ -99,6 +102,20 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     return item;
 }
 
+/* The phone Home's bold roles (the owner's reference is heavier than Luma's Semibold, its heaviest face): the
+   outline is filled and stroked round, a native-pixel width about 3.5% of the size, so the face's shapes stay. */
+static double desktop_text_heavy(int font)
+{
+    switch (font) {
+    case MOBILE_FONT_HERO: return 5.0;
+    case MOBILE_FONT_HERO_DATE: return 1.2;
+    case MOBILE_FONT_SECTION: return 1.4;
+    case MOBILE_FONT_TILE: return 1.1;
+    case MOBILE_FONT_LABEL_BOLD: return 0.7;
+    default: return 0;
+    }
+}
+
 static void desktop_paint_layout(App *a, int px, int py, uint32_t color, DesktopText *item)
 {
     /* The raster uses the same native-pixel baselines and line spacing as the
@@ -115,7 +132,14 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
             PangoRectangle logical;
             pango_layout_iter_get_line_extents(iter, NULL, &logical);
             cairo_move_to(cr, (double)logical.x / PANGO_SCALE, item->baseline + line * item->spacing);
-            pango_cairo_show_layout_line(cr, pango_layout_iter_get_line_readonly(iter));
+            double heavy = desktop_text_heavy(item->font);
+            if (heavy > 0) {
+                pango_cairo_layout_line_path(cr, pango_layout_iter_get_line_readonly(iter));
+                cairo_set_line_width(cr, heavy);
+                cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+                cairo_fill_preserve(cr);
+                cairo_stroke(cr);
+            } else pango_cairo_show_layout_line(cr, pango_layout_iter_get_line_readonly(iter));
             if (!pango_layout_iter_next_line(iter)) break;
         }
         pango_layout_iter_free(iter);

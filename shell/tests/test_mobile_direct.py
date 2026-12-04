@@ -348,10 +348,13 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         click(*wait_for(center, f"visible bounds for {name}", session))
 
     home = frame("Home")
+    # Home's full-width favourites (the owner's reference): two columns across 360 lp, 3:2 but at least 140 lp tall.
     favorites = {name: box(element(home, name)) for name in ("Files", "Browser", "Terminal", "Player")}
-    assert {extent[2:] for extent in favorites.values()} == {(158, 105)}, favorites
-    settings = box(element(home, "Settings"))
-    assert settings[2:] == (48, 48), settings
+    assert {extent[2:] for extent in favorites.values()} == {(158, 140)}, favorites
+    # No page title or Settings key at the top: the clock card and the search lead the page.
+    assert named(home, "Settings") is None
+    home_search = box(element(home, "Search applications"))
+    assert home_search[2] == 328 and home_search[3] >= 48, home_search
     screenshot("home-logical-portrait")
     tap(home, "Edit favorites")
     element(home, "Done")
@@ -403,10 +406,11 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     language_matrix = {}
     short_search = {}
     if resize:
+        # Favourites span the canvas: one column under 292 lp of content, two across a phone, 3:2 within 140-176 lp.
         for width, height, columns, card_width, card_height in (
-                (320, 800, 1, 192, 128), (360, 800, 2, 158, 105),
-                (412, 915, 2, 184, 123), (540, 1204, 2, 192, 128),
-                (636, 1386, 2, 192, 128), (540, 500, 3, 161, 107), (800, 1280, 4, 163, 109)):
+                (320, 800, 1, 288, 176), (360, 800, 2, 158, 140),
+                (412, 915, 2, 184, 140), (540, 1204, 2, 248, 165),
+                (636, 1386, 2, 296, 176), (540, 500, 2, 248, 165), (800, 1280, 2, 338, 176)):
             resize(width, height)
             home = frame("Home")
             phone_portrait = (width, height) in ((540, 1204), (636, 1386))
@@ -424,7 +428,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
                 second_row = bounds[columns:]
                 assert [item[0] for item in second_row] == [item[0] for item in first_row], bounds
                 assert second_row[0][1] == second_row[1][1] > first_row[0][1], bounds
-            assert box(element(home, "Settings"))[2:] == (48, 48)
+            assert named(home, "Settings") is None and box(element(home, "Search applications"))[3] >= 48
             screenshot(f"home-logical-{width}x{height}")
             tap(home, "Apps")
             apps = frame("Applications")
@@ -473,7 +477,9 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         tap(apps, "Home")
 
         def language_route(settings, group, title):
-            tap(frame("Home"), settings)
+            # Home has no Settings key: Settings opens from its tile in Apps.
+            tap(frame("Home"), "Apps")
+            tap(frame("Applications"), settings)
             tap(frame(settings), group)
             tap(frame(group), title)
             return frame(title)
@@ -538,7 +544,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         tap(frame("Input and navigation"), "Home")
         resize(640, 360)
         rotate("90")
-    return {"favorites": favorites, "apps": apps_before, "settings": settings, "search": portrait_search,
+    return {"favorites": favorites, "apps": apps_before, "home_search": home_search, "search": portrait_search,
             "landscape_search": landscape_search, "landscape_enter": ime_action, "query_survived_rotation": True,
             "continued_input_after_rotate": True, "viewport_matrix": matrix, "language_matrix": language_matrix,
             "short_search": short_search}
@@ -755,7 +761,8 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                     if button is None:
                         return None
                     area = button.get_extents(Atspi.CoordType.WINDOW)
-                    if area.height == 48 and 0 <= area.x < area.x + area.width <= width:
+                    # The window's card in the overview carousel: whole, on screen, at least a touch target tall.
+                    if area.height >= 48 and area.width >= 48 and 0 <= area.x < area.x + area.width <= width:
                         return area
                 except GLib.Error:
                     return None

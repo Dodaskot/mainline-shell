@@ -289,7 +289,8 @@ def run(stage, result, volume_picker=False):
             tap(volumes,"Home",48)
             bounds(page("Files"),"fixture-liquid.a22xtheme",64,enabled=True)
             tap(page("Files"),"Home")
-            tap(page("Home"),"Settings",48)
+            tap(page("Home"),"Apps")  # Home has no Settings key: Settings opens from its tile in Apps.
+            tap(page("Applications"),"Settings")
             tap(page("Settings"),"Appearance")
             tap(page("Appearance"),"Theme")
             rotate("normal")
@@ -316,7 +317,8 @@ def run(stage, result, volume_picker=False):
             return verify_volume_picker()
 
         rotate("90")
-        tap(page("Home"), "Settings", 48)
+        tap(page("Home"), "Apps")  # Home has no Settings key: Settings opens from its tile in Apps.
+        tap(page("Applications"), "Settings")
         tap(page("Settings"), "Appearance")
         tap(page("Appearance"), "Theme")
         themes = page("Theme")

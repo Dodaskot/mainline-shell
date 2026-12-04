@@ -212,9 +212,10 @@ def exercise(stage, result):
             return text if f"{width} × {height}" in text else None
 
         pose("90", (360, 640), "1280x720")
-        wait_for(lambda: (entry := button("Home", "Settings")) and entry[:4] == (296, 45, 48, 48),
-                 "portrait Home settings geometry", server)
-        click("Home", "Settings")
+        # Home has no Settings key: Settings opens from its tile in Apps.
+        wait_for(lambda: (entry := button("Home", "Apps")) and entry[3] >= 48, "portrait Home navigation", server)
+        click("Home", "Apps")
+        click("Applications", "Settings")
         target("Settings", "Connections")
         move(142, 480)
         pointer.send("scroll 15")
@@ -250,9 +251,9 @@ def exercise(stage, result):
         capture("storage")
         os.kill(pid, signal.SIGUSR2)
         pose("90", (360, 640))
-        wait_for(lambda: (entry := button("Home", "Settings")) and entry[:4] == (296, 45, 48, 48),
-                 "restored portrait Home geometry", server)
-        click("Home", "Settings")
+        wait_for(lambda: (entry := button("Home", "Apps")) and entry[3] >= 48, "restored portrait Home navigation", server)
+        click("Home", "Apps")
+        click("Applications", "Settings")
         target("Settings", "Connections")
         move(142, 480)
         pointer.send("scroll 15")
