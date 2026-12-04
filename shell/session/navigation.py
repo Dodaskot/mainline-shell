@@ -194,22 +194,40 @@ class Navigation:
         css = Gtk.CssProvider()
         css.load_from_data(b"""
             #mainline-edge { background: transparent; }
+            /* The direct session reserves this strip: nothing lies beneath it, so
+               it paints its own calm ground instead of the compositor's black. */
+            #mainline-edge.direct { background: linear-gradient(to bottom, #171b26, #10131b); }
+            #mainline-edge.direct.light { background: linear-gradient(to bottom, #e9eef9, #dfe7f6); }
+            /* Glass: a light rim and a soft shadow, never a dark outline. */
             #mainline-pages {
-                background: rgba(25, 30, 43, 0.94); color: #f0f3f8;
-                border: 1px solid rgba(226, 235, 253, 0.46); border-radius: 23px;
+                background: rgba(34, 40, 57, 0.92); color: #f0f3f8;
+                border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 23px;
+                box-shadow: 0 2px 9px rgba(0, 0, 0, 0.34);
                 padding: 2px; margin-bottom: 5px;
             }
             #mainline-pages.light {
-                background: rgba(232, 241, 252, 0.95); color: #182235;
-                border-color: rgba(90, 110, 150, 0.55);
+                background: rgba(247, 249, 255, 0.90); color: #182235;
+                border-color: rgba(255, 255, 255, 0.96);
+                box-shadow: 0 2px 9px rgba(74, 65, 228, 0.16);
             }
             #mainline-pages button {
                 background: transparent; border: 0; color: inherit;
                 border-radius: 18px; box-shadow: none; padding: 1px 5px;
                 min-width: 0; min-height: 47px; font-size: 13px;
             }
-            #mainline-pages button:hover { background: rgba(149, 169, 210, 0.20); }
-            #mainline-pages button:active { background: rgba(149, 169, 210, 0.30); }
+            /* Hover and press glow with the accent's light. */
+            #mainline-pages button:hover {
+                background: rgba(255, 255, 255, 0.10); box-shadow: 0 0 9px rgba(150, 140, 255, 0.34);
+            }
+            #mainline-pages button:active {
+                background: rgba(255, 255, 255, 0.18); box-shadow: 0 0 13px rgba(150, 140, 255, 0.55);
+            }
+            #mainline-pages.light button:hover {
+                background: rgba(255, 255, 255, 0.70); box-shadow: 0 0 9px rgba(74, 65, 228, 0.22);
+            }
+            #mainline-pages.light button:active {
+                background: rgba(255, 255, 255, 0.95); box-shadow: 0 0 13px rgba(74, 65, 228, 0.36);
+            }
             #mainline-pages.keyboard { padding: 0; margin-bottom: 0; border-radius: 11px; }
             #mainline-pages.keyboard button {
                 padding: 0; min-height: 22px; border-radius: 10px;
@@ -218,6 +236,7 @@ class Navigation:
         touch = HandleTouch(self)
         window.connect("unmap", touch.reset)
         if self.direct:
+            window.get_style_context().add_class("direct")
             # The native lower edge includes the padding around the buttons.
             # A button consumes its own touch before it reaches this fallback.
             window.add_events(Gdk.EventMask.TOUCH_MASK)
@@ -260,6 +279,8 @@ class Navigation:
             style = window.navigation_row.get_style_context()
             for name, enabled in (("light", light), ("keyboard", compact)):
                 (style.add_class if enabled else style.remove_class)(name)
+            edge = window.get_style_context()
+            (edge.add_class if light else edge.remove_class)("light")
             for (button, icon, label, _), text in zip(window.navigation_widgets, labels):
                 button.get_accessible().set_name(text)
                 label.set_text(text)
