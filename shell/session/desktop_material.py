@@ -123,18 +123,25 @@ def register_fonts():
 FONT = register_fonts()
 
 
+# Luma's Regular draws 14-17% less ink than the Adwaita Sans Regular it replaces and its
+# Semibold matches it (measured), so the Semibold is the base weight, as in the renderer;
+# Regular and Semibold have the same advances, so layout does not move.
+WEIGHT = 600
+
+
 def css():
     """The chrome's face, with the system faces after it; terminals stay monospace."""
     if not FONT:
         return ""
     return (f'window.mainline-layer, window.ml-window, menu, popover, tooltip '
-            f'{{ font-family: "{FAMILY}", "Adwaita Sans", Cantarell, sans-serif; }}\n'
-            "vte-terminal { font-family: monospace; }\n")
+            f'{{ font-family: "{FAMILY}", "Adwaita Sans", Cantarell, sans-serif; font-weight: {WEIGHT}; }}\n'
+            "vte-terminal { font-family: monospace; font-weight: normal; }\n")
 
 
 def family_css(selector):
     """The Luma family for SELECTOR, for GTK windows outside the chrome's classes."""
-    return f'{selector} {{ font-family: "{FAMILY}", "Adwaita Sans", Cantarell, sans-serif; }}\n' if FONT else ""
+    return (f'{selector} {{ font-family: "{FAMILY}", "Adwaita Sans", Cantarell, sans-serif; '
+            f'font-weight: {WEIGHT}; }}\n') if FONT else ""
 
 
 def set_light(light):
