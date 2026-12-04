@@ -48,8 +48,8 @@ MODES = {
     "portrait": ("1920x1080", "90", "1.25"),
 }
 # Floating windows large enough to paint all four cards and the Apply row
-# without scrolling. The portrait width is below 620 lp, so the Theme page
-# uses its Back tile instead of the navigation rail.
+# without scrolling. The QHD window shows the category column beside the
+# page; the portrait width is below 760 lp, so its pages stand alone.
 SIZES = {"qhd": "1120x760", "portrait": "600x1100"}
 OCR_TIMEOUT = 40
 
@@ -282,6 +282,11 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
             pointer.send("release")
             actions.append({"click": [x, y], "target": why, "located_in": path.name})
 
+        def park_pointer():
+            """Rest the pointer on the caption: a hovered row glows and blurs OCR of its text."""
+            left, top, _, _ = window_box()
+            pointer.send(f"move {round(left + 120)} {round(top + 24)} {layout[0]} {layout[1]}")
+
         def click_word(words, path, text, **where):
             word = find(words, text, **where)
             assert word, (text, path.name)
@@ -414,6 +419,7 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
         click_word(overview, overview_path, "Appearance")
         appearance_path, appearance = screen("daylight-appearance", "Theme", "Glass")
         click_word(appearance, appearance_path, "Theme")
+        park_pointer()
         themes_path, themes = screen("daylight-themes", *THEMES, "Apply")
         receipt["initial"]["themes_frame"] = themes_path.name
         receipt["initial"]["themes_palette"] = palette(themes_path, "daylight")
@@ -435,9 +441,9 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
         def current_line(path, words):
             """Read the painted 'Current theme: NAME' status line as one text line."""
             left, top, width, _ = window_box()
-            # ui/desktop_theme.h paints the 40 lp status tile as the first row
-            # under the 48 lp caption (beside the Back tile or the rail).
-            text = read_line(path, (left + 16, top + 56, width - 40, 56))
+            # ui/desktop_theme.h paints the 40 lp status tile as the first row of
+            # the page body, under the 48 lp caption and the 40 lp page header.
+            text = read_line(path, (left + 16, top + 108, width - 40, 48))
             if any(similar(token, "theme") for token in text):
                 return text
             # "Edit current theme" is a command below the cards.
@@ -447,35 +453,24 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
                 return read_line(path, (x - 14, y - 8, min(left + width - 24, x + 420) - x + 14, h + 16))
             return text
 
-        def to_overview(path, words):
-            # The navigation rail repeats "Settings" below the caption title.
-            caption_bottom = window_box()[1] + 60
-            if find(words, "Settings", below=caption_bottom):
-                click_word(words, path, "Settings", below=caption_bottom)
-            else:
-                # Without the rail, ui/desktop_theme.h paints Back as the first
-                # 40 lp tile of the status row: margin 16 lp, caption 48 lp.
-                left, top, _, _ = window_box()
-                click_at(left + 16 + 20, top + 48 + 16 + 20, "Back tile of the Theme status row", path)
-                group_path, group = screen("back-to-appearance", "Glass", "Theme")
-                back_from_group(group_path, group, "Theme")
-            # Keyboard focus may outline the tile just left; require only the next target.
-            return screen("overview", "Connections", "Screen")
+        def back_from_page(path, words, title):
+            """Click the 40 lp Back tile that ui/desktop_settings.h paints left of the page title.
 
-        def back_from_group(path, words, first_row):
-            """Click the 40 lp Back tile that ui/desktop_settings.h paints left of the search field."""
-            search = find(words, "Search")
-            if search:
-                x, y, w, h = search["box"]
-                click_at(x - 44 - 28, y + h / 2, "painted Back tile left of 'Search settings'", path)
-                return
-            # The muted placeholder may not be read on dark glass. Back shares
-            # the left edge of the row column (label inset 47 lp) and sits at
-            # SETTINGS_SEARCH_Y = caption 48 + gap 12 below the window top.
-            label = find(words, first_row)
-            assert label, (path.name, first_row)
-            click_at(label["box"][0] - 47 + 20, window_box()[1] + 60 + 20,
-                     f"painted Back tile beside the first row {first_row!r}", path)
+            The header row lies 60..100 lp below the window top: Back 40 lp, a 12 lp gap, the
+            title's 22 lp sign in 34 lp, then the title itself."""
+            top = window_box()[1]
+            hits = [word for word in words if similar(word["text"], title) and top + 52 < word["box"][1] < top + 104]
+            assert hits, (path.name, title)
+            x, y, w, h = max(hits, key=lambda word: word["conf"])["box"]
+            click_at(x - 34 - 12 - 20, y + h / 2, f"painted Back tile left of the {title!r} title", path)
+
+        def to_overview(path, words):
+            back_from_page(path, words, "Theme")
+            group_path, group = screen("back-to-appearance", "Glass", "Theme")
+            back_from_page(group_path, group, "Appearance")
+            # The category column also lists Connections and Screen: wait for the grid itself.
+            # Keyboard focus may outline the tile just left; require only the next target.
+            return screen("overview", "Connections", "Screen", absent=("Theme",))
 
         for name in ("Graphite", "Aurora", "AMOLED", "Daylight"):
             code = THEMES[name]
@@ -516,15 +511,17 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
                                   "contrast": text_contrast(overview_path, overview, GROUPS),
                                   "corners": corner_profile(overview_path)}
             click_word(overview, overview_path, "Screen")
-            screen_path, screen_words = screen(f"{code}-screen", "Display", "settings")
+            screen_path, screen_words = screen(f"{code}-screen", "Displays")
             record["screen_frame"] = screen_path.name
             record["screen_palette"] = palette(screen_path, code)
-            back_from_group(screen_path, screen_words, "Display")
-            overview_path, overview = screen(f"{code}-overview-return", "Connections", "Appearance")
+            back_from_page(screen_path, screen_words, "Screen")
+            overview_path, overview = screen(f"{code}-overview-return", "Connections", "Appearance",
+                                             absent=("Displays",))
             record["overview_return_frame"] = overview_path.name
             click_word(overview, overview_path, "Appearance")
             appearance_path, appearance = screen(f"{code}-appearance-return", "Theme", "Glass")
             click_word(appearance, appearance_path, "Theme")
+            park_pointer()
 
             def returned():
                 path, words = screen(f"{code}-themes-return", "Current", name)
