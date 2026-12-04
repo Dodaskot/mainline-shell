@@ -30,6 +30,66 @@ static struct {
     bool down, dragging, sideways;
 } mobile_carousel = {.card = -1, .focused = -1};
 
+/* The overview grows out of the navigation (2026-12-04, the owner, from the phone): a swipe up from the bar or the
+   bottom strip lifts the cards out of it under the finger, and on release they finish rising or sink back with
+   the finger's momentum; the Windows key plays the same motion. FROM is the page under the rising cards. */
+enum { MOBILE_REVEAL_MS = 260 };
+static struct {
+    bool active, dragging, armed;
+    int from, x0, y0, last_y;
+    uint64_t last_t, anim_at;
+    float progress, anim_from, anim_to, velocity;
+} mobile_reveal = {.from = -1};
+
+static void desktop_show(App *a,int view);
+
+static float mobile_reveal_progress(const App *a){
+    if(!mobile_reveal.active)return 1.f;
+    if(mobile_reveal.dragging)return mobile_reveal.progress;
+    float t=a->now>mobile_reveal.anim_at?(float)(a->now-mobile_reveal.anim_at)/(float)MOBILE_REVEAL_MS:0.f;
+    if(t>1.f)t=1.f;
+    float u=1.f-t,e=1.f-u*u*u;
+    return mobile_reveal.anim_from+(mobile_reveal.anim_to-mobile_reveal.anim_from)*e;
+}
+
+static void mobile_reveal_settle(App *a,float to){
+    mobile_reveal.anim_from=mobile_reveal_progress(a);
+    mobile_reveal.anim_to=to;mobile_reveal.anim_at=a->now?a->now:1;mobile_reveal.dragging=false;
+    a->dirty=true;
+}
+
+/* The overview shown at once, the page it rose from kept to draw under it while the cards are on their way. */
+static void mobile_reveal_enter(App *a,int from){
+    desktop_state.search_keyboard=false;desktop_state.edit_pins=false;desktop_state.selected_pin=0;
+    desktop_state.view=2;a->home_scroll=0;a->shell.tab=desktop_selected_tab(a);a->focus=-1;a->dirty=true;
+    mobile_reveal.active=true;mobile_reveal.from=from;mobile_reveal.progress=0.f;
+}
+
+/* The Windows key and the navigation's Windows route: the same rise, played. */
+static bool mobile_overview_reveal_open(App *a){
+    if(!desktop_mobile_session||(mobile_home_fixed(a)&&desktop_state.view==2))return false;
+    if(mobile_home_fixed(a))mobile_reveal_enter(a,desktop_state.view);
+    else{desktop_show(a,2);mobile_reveal.active=true;mobile_reveal.from=-1;mobile_reveal.progress=0.f;}
+    mobile_reveal.anim_at=0;mobile_reveal.anim_from=mobile_reveal.anim_to=0.f;
+    mobile_reveal_settle(a,1.f);
+    return true;
+}
+
+static bool mobile_reveal_animating(const App *a){
+    (void)a;
+    return mobile_reveal.active&&!mobile_reveal.dragging;
+}
+
+/* A finished motion: risen, the overview stays; sunk back, the page it rose from returns. */
+static void mobile_reveal_finish(App *a){
+    if(!mobile_reveal.active||mobile_reveal.dragging||a->now<mobile_reveal.anim_at+MOBILE_REVEAL_MS)return;
+    mobile_reveal.active=false;
+    if(mobile_reveal.anim_to<.5f&&mobile_reveal.from>=0){
+        desktop_state.view=mobile_reveal.from;a->shell.tab=desktop_selected_tab(a);a->focus=-1;
+    }
+    a->dirty=true;
+}
+
 static void mobile_overview_summary(char *label,size_t size){
     if(!wayland_has_window_management()){
         copy(label,size,tr("Window management is unavailable in this session"));
@@ -89,7 +149,38 @@ static int64_t mobile_overview_offset(const App *a){
 }
 
 static bool mobile_overview_animating(const App *a){
-    return mobile_carousel.snap_at&&a->now<mobile_carousel.snap_at+MOBILE_OVERVIEW_SNAP_MS;
+    return (mobile_carousel.snap_at&&a->now<mobile_carousel.snap_at+MOBILE_OVERVIEW_SNAP_MS)||mobile_reveal_animating(a);
+}
+
+/* On the way up a card grows out of the navigation: at P=0 it is a third of its size, resting on the bar; at 1
+   it stands where the carousel keeps it. */
+static Rect mobile_reveal_rect(const App *a,const MobileOverview *o,Rect r,float p){
+    if(p>=1.f)return r;
+    float s=.32f+.68f*p;
+    int base=mobile_home_nav_top(a)+8;
+    int cx=o->width/2+(int)lroundf((float)(r.x+r.w/2-o->width/2)*s);
+    int bottom=base+(int)lroundf((float)(r.y+r.h-base)*p);
+    int w=(int)lroundf((float)r.w*s),h=(int)lroundf((float)r.h*s);
+    return (Rect){cx-w/2,bottom-h,w,h};
+}
+
+/* The page the cards rise from, still under them, washed out as they rise; its controls are not offered. */
+static void mobile_home_draw(App *a,const char *clock,const char *date);
+static void mobile_apps_draw(App *a,MobileAppsLayout layout);
+static void mobile_reveal_underlay(App *a,float p){
+    int buttons=a->button_count,view=desktop_state.view;
+    int64_t scroll=a->home_scroll,content=a->home_content;
+    Rect clip=a->clip;bool clipped=a->clip_active;
+    desktop_state.view=mobile_reveal.from;
+    if(mobile_reveal.from==1)mobile_apps_draw(a,mobile_apps_layout(a));
+    else{
+        char clock[24],date[128];
+        clock_text(a,clock,sizeof(clock),date,sizeof(date));
+        mobile_home_draw(a,clock,date);
+    }
+    desktop_state.view=view;a->button_count=buttons;
+    a->home_scroll=scroll;a->home_content=content;a->clip=clip;a->clip_active=clipped;
+    veil(a,(Rect){0,0,mobile_home_width(),mobile_home_height()},0,BG,(unsigned)lroundf(p*205.f));
 }
 
 static Rect mobile_overview_card(const App *a,const MobileOverview *o,int slot){
@@ -138,12 +229,12 @@ static void mobile_overview_identity(int index,int *glyph,int *tone,const char *
     else if(!strcmp(app,"org.dodaskot.MainlineShell.Browser")){*glyph=ICON_BROWSER;*tone=3;}
 }
 
-static void mobile_overview_window(App *a,const MobileOverview *o,int slot){
+static void mobile_overview_window(App *a,const MobileOverview *o,int slot,float p){
     int index=o->order[slot],glyph,tone;
     const char *title=wayland_window_title(index),*detail;
     mobile_overview_identity(index,&glyph,&tone,&detail);
     desktop_state.task_ids[slot]=wayland_window_id(index);
-    Rect card=mobile_overview_card(a,o,slot);
+    Rect card=mobile_reveal_rect(a,o,mobile_overview_card(a,o,slot),p);
     Rect head={card.x,card.y-MOBILE_OVERVIEW_HEAD+2,card.w,MOBILE_CONTROL_LP};
     Rect close={head.x+head.w-MOBILE_CONTROL_LP,head.y,MOBILE_CONTROL_LP,MOBILE_CONTROL_LP};
     char focus_name[320],close_name[320];
@@ -154,7 +245,15 @@ static void mobile_overview_window(App *a,const MobileOverview *o,int slot){
     bool visible=card.x+card.w>0&&card.x<o->width&&
                  (o->width>=desktop_file_output_width||(card.x>=0&&card.x+card.w<=o->width));
     /* a card cut by the screen's edge shows its glass only: its heading and Close key belong to a whole card */
-    bool whole=card.x>=0&&card.x+card.w<=o->width;
+    bool whole=card.x>=0&&card.x+card.w<=o->width,risen=p>=1.f;
+    if(!risen){  /* on the way up: the glass and its icon only, nothing to press yet */
+        if(visible){
+            int radius=MAX(8,(int)lroundf(28.f*(.32f+.68f*p))),size=p>.6f?MOBILE_OVERVIEW_ICON_LP:32;
+            desktop_settings_tile(a,card,0,radius,tone);
+            if(card.h>size+16)desktop_home_card_icon(a,glyph,card.x+(card.w-size)/2,card.y+card.h*30/100-size/2,size,ORANGE);
+        }
+        return;
+    }
     if(whole){
         desktop_home_card_icon(a,glyph,head.x+2,head.y+8,32,ORANGE);
         raw_text(true);
@@ -181,6 +280,9 @@ static void mobile_overview_window(App *a,const MobileOverview *o,int slot){
 static void mobile_overview_draw(App *a){
     MobileOverview o=mobile_overview_layout(a);
     int focus_slot=mobile_overview_focus_slot(a);  /* read before this frame registers its buttons */
+    mobile_reveal_finish(a);
+    float p=o.count?mobile_reveal_progress(a):1.f;
+    if(mobile_reveal.active&&mobile_reveal.from>=0&&p<1.f)mobile_reveal_underlay(a,p);
     a->home_content=0;a->home_scroll=0;  /* the cards move sideways; the page does not scroll */
     int64_t most=mobile_overview_max(&o);
     if(mobile_carousel.scroll>most){mobile_carousel.scroll=most;mobile_carousel.snap_at=0;}
@@ -199,8 +301,8 @@ static void mobile_overview_draw(App *a){
         mobile_overview_snap(a,&o,(int64_t)focus_slot*o.step);
     mobile_carousel.focused=focus_slot;
     /* Left to right, oldest first: the reading and Tab order follow what is seen. */
-    for(int slot=o.count-1;slot>=0;slot--)mobile_overview_window(a,&o,slot);
-    mobile_home_button(a,o.clear,MOBILE_OVERVIEW_CLEAR,0,tr("Clear all"),true);
+    for(int slot=o.count-1;slot>=0;slot--)mobile_overview_window(a,&o,slot,p);
+    if(p>=1.f)mobile_home_button(a,o.clear,MOBILE_OVERVIEW_CLEAR,0,tr("Clear all"),true);
 }
 
 /* A finger on the cards: sideways moves them, up closes the card's window, a tap returns to it. The heading,
@@ -247,6 +349,46 @@ static bool mobile_overview_pointer(App *a,bool down,int x,int y){
     mobile_carousel.dragging=false;mobile_carousel.dy=0;mobile_carousel.card=-1;
     a->dirty=true;
     return true;
+}
+
+/* A swipe up that starts on the navigation or the bottom strip of Home or Apps: until it moves up the bar keeps
+   the touch (a tap still opens its page); once it does, the overview follows the finger. */
+static bool mobile_overview_reveal_pointer(App *a,bool down,int x,int y){
+    if(mobile_reveal.dragging){
+        int height=mobile_home_height(),distance=MAX(160,height*45/100);
+        if(down){
+            uint64_t now=a->now;
+            if(now>mobile_reveal.last_t)
+                mobile_reveal.velocity=(float)(y-mobile_reveal.last_y)/(float)(now-mobile_reveal.last_t);
+            mobile_reveal.last_y=y;mobile_reveal.last_t=now;
+            mobile_reveal.progress=CLAMP((float)(mobile_reveal.y0-y)/(float)distance,0.f,1.f);
+            a->dirty=true;
+            return true;
+        }
+        a->pointer_down=false;
+        /* the finger's momentum decides: a quick flick up finishes, a quick drop down sinks back */
+        bool open=mobile_reveal.velocity<-.5f||(mobile_reveal.velocity<.5f&&mobile_reveal.progress>.33f);
+        mobile_reveal_settle(a,open?1.f:0.f);
+        return true;
+    }
+    if(down&&!a->pointer_down){
+        mobile_reveal.armed=desktop_mobile_session&&mobile_home_fixed(a)&&desktop_state.view!=2&&!a->qs.visible&&
+                            !mobile_reveal.active&&y>=mobile_home_nav_top(a)-4;
+        if(mobile_reveal.armed){mobile_reveal.x0=x;mobile_reveal.y0=mobile_reveal.last_y=y;mobile_reveal.last_t=a->now;}
+        return false;
+    }
+    if(!down){mobile_reveal.armed=false;return false;}
+    if(!mobile_reveal.armed||!a->pointer_down)return false;
+    int rise=mobile_reveal.y0-y,aside=abs(x-mobile_reveal.x0);
+    if(rise>MOBILE_OVERVIEW_SLOP&&rise>aside){
+        mobile_reveal.armed=false;a->pressed_action=0;
+        mobile_reveal_enter(a,desktop_state.view);
+        mobile_reveal.dragging=true;mobile_reveal.velocity=0.f;
+        mobile_reveal.last_y=y;mobile_reveal.last_t=a->now;
+        return true;
+    }
+    if(aside>2*MOBILE_OVERVIEW_SLOP)mobile_reveal.armed=false;
+    return false;
 }
 
 static bool mobile_overview_wheel(App *a,int notches){

@@ -861,6 +861,7 @@ static void mobile_panel_begin_touch(const App *a,int x,int y);
 static bool mobile_panel_scroll_drag(App *a,int x,int y);
 static Rect mobile_home_viewport(const App *a);
 static bool mobile_overview_pointer(App *a,bool down,int x,int y);
+static bool mobile_overview_reveal_pointer(App *a,bool down,int x,int y);
 static bool desktop_media_fixed(const App *a);
 static bool mobile_player_fixed(const App *a);
 static Rect mobile_player_viewport(void);
@@ -12141,6 +12142,9 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
         if(a->android_pattern_drag){if(down)pattern_add(a,pattern_hit(x,y));else{pattern_add(a,pattern_hit(x,y));a->pointer_down=false;a->android_pattern_drag=false;if(a->android_pattern_len<4){pattern_wipe(a);a->android_pattern_short=true;}}a->dirty=true;return;}
     }
     if(sound_pointer(a,down,x,y))return;
+#ifdef MAINLINE_SHELL
+    if(mobile_overview_reveal_pointer(a,down,x,y))return;
+#endif
     if(nav_gesture(a,down,x,y,now))return;
     if(recents_pointer(a,down,x,y))return;
     if(web_pointer(a,down,x,y))return;

@@ -1173,6 +1173,7 @@ static bool desktop_action(App*a,int id){
        desktop_radio_action(a,id)||desktop_power_action(a,id)||desktop_system_action(a,id))return true;
     if(id==A_TAB+TAB_OVERVIEW||id==A_NAV_HOME||id==D_HOME){desktop_show(a,0);return true;}
     if(id==D_APPS||id==A_TAB+TAB_SYSTEMS){desktop_show(a,1);return true;}
+    if((id==A_NAV_TERMINAL||id==A_TAB+TAB_FILES)&&mobile_overview_reveal_open(a))return true;  /* the phone's rise */
     if(id==D_TASKS||id==A_NAV_TERMINAL||id==A_TAB+TAB_FILES){desktop_show(a,2);return true;}
     if(id==A_TAB+TAB_TOOLS){if(a->qs.visible)qs_close(a);else qs_open(a,true);return true;}
     if(id==D_PANEL_CONTROLS||id==D_PANEL_NOTICES){

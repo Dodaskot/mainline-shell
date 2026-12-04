@@ -265,7 +265,23 @@ def exercise(stage, artifacts, gpu, ukrainian):
         key(1)  # Escape follows the mobile Back route.
         page(home_label)
 
-        frame = overview()
+        # The overview rises out of the navigation under a swipe up; a finger that comes back down sinks it back.
+        home = page(home_label)
+        key_box = box(window_button(home, windows_label))
+        start = (key_box[0] + key_box[2] // 2, key_box[1] + key_box[3] // 2)
+        pointer.send(f"move {start[0]} {start[1]} 360 800")
+        pointer.send("press")
+        for y in (start[1] - 30, start[1] - 90, start[1] - 150, start[1] - 100, start[1] - 40, start[1] - 10):
+            pointer.send(f"move {start[0]} {y} 360 800")
+            time.sleep(.06)
+        pointer.send("release")
+        time.sleep(.5)
+        assert named(app, home_label) is not None, "a swipe that came back down left Home"
+        swipe(start, (start[0], start[1] - 420))
+        frame = page(windows_label)
+        wait_for(lambda: frame.get_description() == count_label.format(5), "the overview risen by a swipe", shell)
+        wait_for(lambda: named(frame, clear_label), "the risen overview's Clear all", shell)
+        capture("risen-by-swipe", (360, 800))
         tap(window_button(frame, clear_label), (360, 800))
         wait_for(lambda: frame.get_description() == empty_label, "Clear all closed every window", shell)
         wait_for(lambda: not state()["windows"], "no windows remain", shell)
