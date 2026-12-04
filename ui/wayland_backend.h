@@ -2408,6 +2408,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         if(desktop_file_reflow_list(a))
             layout_file_foreground(a,&w->layout,b->pixels,&grid);
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
+        desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         shell_wl_file_dialog_frame(b,&w->layout,&grid);
     }else{
         Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});

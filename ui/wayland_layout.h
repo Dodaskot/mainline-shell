@@ -222,8 +222,29 @@ static ShellLayout layout_apps_window(int width,int height){
     return layout;
 }
 
+/* A band of the canvas with room for its tiles' shadows, at a window position. */
+static void layout_photo_band(ShellLayout *layout,Rect band,Rect place){
+    const int margin=8;
+    if(band.w<=0||band.h<=0)return;
+    layout_box(layout,(Rect){band.x-margin,band.y-margin,band.w+2*margin,band.h+2*margin},place.x-margin,place.y-margin,1.,0,0);
+}
+
+static ShellLayout layout_photo_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    (void)height;
+    DesktopPhotoWide o=desktop_photo_wide_layout(a);
+    layout_box(&layout,(Rect){0,0,o.controls,DESKTOP_CAPTION_LP},0,0,1.,0,0);
+    layout_box(&layout,(Rect){o.controls,0,o.page-o.controls,DESKTOP_CAPTION_LP},width-o.page+o.controls,0,1.,0,0);
+    layout.groups[layout.count++]=(ShellGroup){.source=o.band_picture,.destination=o.picture};
+    if(o.columns)layout_photo_band(&layout,o.band_side,o.side);
+    layout_photo_band(&layout,o.band_toolbar,o.toolbar);
+    if(o.band_details.w)layout_photo_band(&layout,o.band_details,o.details);
+    return layout;
+}
+
 static ShellLayout layout_media_window(const App *a,int width,int height){
     ShellLayout layout={0};
+    if(desktop_photo_wide(a))return layout_photo_window(a,width,height);
     if(a->screen==PHOTO_VIEW&&desktop_photo_expanded){
         layout.topmost_first=true;
         Rect picture=desktop_photo_area(a),toolbar=desktop_photo_full_toolbar(a),info=desktop_photo_full_info(a);
