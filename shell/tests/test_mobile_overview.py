@@ -218,6 +218,11 @@ def exercise(stage, artifacts, gpu, ukrainian):
                  "keyboard activation of the oldest window", shell)
 
         frame = overview()
+        # The activated window kept the keyboard: a touch on the overview's status row returns it to the shell.
+        pointer.send("move 180 14 360 800")
+        pointer.send("press")
+        pointer.send("release")
+        time.sleep(.2)
         key(107)  # End: the newest card (the window just activated is now the most recent), focused
         def rightmost():
             found = cards(frame, (360, 800))[0]

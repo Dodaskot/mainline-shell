@@ -349,8 +349,12 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
 
     home = frame("Home")
     # Home's full-width favourites (the owner's reference): two columns across 360 lp, 3:2 but at least 140 lp tall.
+    # The page scrolls below the first row at 360x640, so the second row may be cut by the viewport.
     favorites = {name: box(element(home, name)) for name in ("Files", "Browser", "Terminal", "Player")}
-    assert {extent[2:] for extent in favorites.values()} == {(158, 140)}, favorites
+    assert favorites["Files"][2:] == favorites["Browser"][2:] == (158, 140), favorites
+    assert favorites["Files"][1] == favorites["Browser"][1] < favorites["Terminal"][1] == favorites["Player"][1]
+    assert [favorites[n][0] for n in ("Terminal", "Player")] == [favorites[n][0] for n in ("Files", "Browser")]
+    assert all(favorites[n][2] == 158 for n in ("Terminal", "Player")), favorites
     # No page title or Settings key at the top: the clock card and the search lead the page.
     assert named(home, "Settings") is None
     home_search = box(element(home, "Search applications"))
@@ -420,7 +424,10 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
                 if not all(cards):
                     return None
                 bounds = [box(card) for card in cards]
-                return bounds if all(item[2:] == (card_width, card_height) for item in bounds) else None
+                # On a short viewport the tiles below the clock and search are cut by the page's fold.
+                def sized(item):
+                    return item[2] == card_width and (item[3] == card_height or 0 < item[3] < card_height and height < 700)
+                return bounds if all(sized(item) for item in bounds) else None
             bounds = wait_for(reflowed, f"{columns} Home columns at {width} lp", session)
             first_row = bounds[:columns]
             assert len({item[0] for item in first_row}) == columns and len({item[1] for item in first_row}) == 1
@@ -761,9 +768,14 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                     if button is None:
                         return None
                     area = button.get_extents(Atspi.CoordType.WINDOW)
-                    # The window's card in the overview carousel: whole, on screen, at least a touch target tall.
-                    if area.height >= 48 and area.width >= 48 and 0 <= area.x < area.x + area.width <= width:
+                    # The window's card in the overview carousel. An older card peeks in at the left edge, where
+                    # touches belong to the Back gesture: the wheel brings it to the middle first.
+                    if area.height >= 48 and area.width >= 48 and 0 < area.x and area.x + area.width < width:
                         return area
+                    if area.width > 0 and area.x <= 0:
+                        move(width // 2, area.y + area.height // 2)
+                        pointer.send("scroll 10")
+                        time.sleep(.3)
                 except GLib.Error:
                     return None
 
@@ -776,7 +788,7 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
             assert windows()[0]["id"] == window["id"] and windows()[0]["fullscreen"]
 
         pages = ((45, "home", "Favorites"), (135, "apps", "Applications"),
-                 (225, "windows", "Focus"), (315, "panel", "Notifications"))
+                 (225, "windows", "Clear all"), (315, "panel", "Notifications"))
         for x, name, text in pages:
             click(x, 610)
             wait_for(lambda: screenshot(f"external-{name}", text), f"{name} from fullscreen", session)

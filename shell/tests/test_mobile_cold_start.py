@@ -193,7 +193,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             command('wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', '1080x2408@60Hz', '--scale', '2')
             sample = result / 'capture.png'
             pending = result / 'capture-pending.png'
-            home_labels = ('Startseite', 'Favoriten', 'Dateien')
+            home_labels = ('Favoriten', 'Dateien')  # Home has no page title (the owner's reference)
             visible = None
             while child.poll() is None and time.monotonic() < deadline:
                 remaining = max(.01, deadline - time.monotonic())
@@ -335,10 +335,10 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
 
             tap(206, 1150)
             await_frame('02-apps', (1080, 2408), ('Anwendungen', 'Anwendungen suchen'),
-                        header='Apps', forbidden=('Startseite', 'Favoriten'))
+                        header='Apps', forbidden=('Favoriten',))
             tap(80, 1150)
-            await_frame('03-home-return', (1080, 2408), ('Startseite', 'Favoriten'))
-            tap(95, 315)
+            await_frame('03-home-return', (1080, 2408), ('Favoriten', 'Dateien'))
+            tap(95, 450)  # the full-width Files tile below the clock card, the search and the Favorites heading
             files = ('Dateien', 'Persönlicher Ordner', 'Im Ordner suchen', 'Nach Name',
                      'Documents')
             await_frame('04-files', (1080, 2408), files)

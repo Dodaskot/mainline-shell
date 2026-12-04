@@ -266,7 +266,16 @@ def exercise(stage, control, result):
         wait_for(lambda: state()["outputs"][0]["transform"] == "90", "portrait output", session)
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
-        click(wait_for(lambda: word("01-home", "Terminal"), "Home Terminal tile", session))
+        def home_terminal():
+            # Home's full-width tiles reach below a 640 lp portrait: the wheel brings the second row up.
+            hit = word("01-home", "Terminal")
+            if hit is None:
+                bounds = state()["outputs"][0]["rect"]
+                pointer.send(f"move {bounds['width'] // 2} {bounds['height'] // 2} {bounds['width']} {bounds['height']}")
+                pointer.send("scroll 30")
+            return hit
+
+        click(wait_for(home_terminal, "Home Terminal tile", session))
         window = wait_for(terminal, "mapped Mobile Terminal from Home", session)
         assert window["focused"] and window["maximized"], window
         assert wait_for(lambda: word("02-terminal", "Keyboard"), "Mobile Terminal controls", session)
@@ -384,12 +393,25 @@ def exercise(stage, control, result):
         screen("09-unicode-selection")
         os.kill(renderer, signal.SIGUSR2)
         wait_for(lambda: word("10-home-resume", "Favorites"), "Home visibly opened", session)
-        continue_label = word("10-home-resume", "Continue")
-        terminal_label = word("10-home-resume", "Terminal")
         favorites_label = word("10-home-resume", "Favorites")
-        assert continue_label and terminal_label and favorites_label and (
-            continue_label[1] < terminal_label[1] < favorites_label[1]), (
-            "Home Continue must give the terminal a labeled resume row", continue_label, terminal_label, favorites_label)
+
+        def resume_row():
+            # Continue follows Favorites (the owner's reference) and may lie below a 640 lp fold: scroll to it,
+            # then the Terminal row is the "Terminal" painted below the "Continue" heading.
+            hits = list(ocr(screen("10-home-resume")))
+            heading = next((point for text, point in hits if ocr_text.matches(text, "Continue")), None)
+            rows = [point for text, point in hits if ocr_text.matches(text, "Terminal")]
+            row = next((point for point in rows if heading and point[1] > heading[1]), None)
+            if heading is None or row is None:
+                bounds = state()["outputs"][0]["rect"]
+                pointer.send(f"move {bounds['width'] // 2} {bounds['height'] // 2} {bounds['width']} {bounds['height']}")
+                pointer.send("scroll 30")
+                return None
+            return heading, row
+
+        continue_label, terminal_label = wait_for(resume_row, "Home Continue gives the terminal a labeled resume row",
+                                                  session)
+        assert favorites_label, "Home visibly opened with Favorites"
         click(terminal_label)
         wait_for(lambda: word("11-resumed-terminal", "Keyboard"), "original terminal visibly resumed", session)
         assert terminal()["id"] == window["id"] and terminal()["pid"] == window["pid"]
