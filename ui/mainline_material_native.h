@@ -135,9 +135,11 @@ static bool mainline_material_draw_named(App *a, const char *name, int x, int y,
     if (!level || !root || !name || w7_on()) return false;
     static MlMaterialCache cache;
     const int box = nx(size);
+    /* The 1.5x canvas keeps the sizes it was tuned with (up to 66 px); 72 and 80 px are for the 2x canvas. */
+    const int largest = canvas_half == 3 ? 66 : ML_MATERIAL_MAX_PX;
     bool compact = mainline_material_compact(size);
-    int fit = ml_material_fit(root, compact, box);
-    if (!fit && !compact) fit = ml_material_fit(root, compact = true, box);
+    int fit = ml_material_fit_max(root, compact, box, largest);
+    if (!fit && !compact) fit = ml_material_fit_max(root, compact = true, box, largest);
     const MlMaterialIcon *asset = fit ? ml_material_icon_variant(&cache, root, name, fit, compact) : NULL;
     FILE *trace = mainline_material_trace();
     if (trace) fprintf(trace, "%s %d %d %s %s\n", name, box, fit, compact ? "compact" : "clear", asset ? "hit" : "miss");

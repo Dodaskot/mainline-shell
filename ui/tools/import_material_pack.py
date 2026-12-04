@@ -2,10 +2,11 @@
 """Import the runtime subset of the Mainline Soft Glass + Mainline Luma pack into ui/materials.
 
 The pack (0.1, 15 136 PNGs in 43 sizes, two optical variants, 140 MiB) is far
-larger than the Shell needs. The renderer paints icons on its 1.5x native
-canvas at nx(lp) pixels, the GTK chrome at lp x 1 or 2 and the compositor
-captions at 22 lp x 1..3. A box takes the largest shipped size that fills 90%
-of it, centred and never scaled, so a sparse set of sizes covers 16..73 px.
+larger than the Shell needs. The renderer paints icons on its native canvas
+at nx(lp) pixels (1.5x, or 2x on a 2x mobile output), the GTK chrome at lp x 1
+or 2 and the compositor captions at 22 lp x 1..3. A box takes the largest
+shipped size that fills 90% of it, centred and never scaled, so a sparse set of
+sizes covers 16..88 px: every icon up to 44 lp at either canvas density.
 This keeps:
 
 * every artwork the Shell's hooks can draw (brand shortcuts, the sign-in
@@ -30,8 +31,8 @@ import shutil
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "materials"
 OWN_IDENTITIES = ("shortcut-", "greeter-", "mainline-shell-logo")
-# Each size covers itself up to 10% larger boxes: 16..17, 18..19, ... 66..73 px.
-COMPACT = (16, 18, 20, 22, 24, 27, 30, 33, 36, 40, 44, 48, 54, 60, 66)
+# Each size covers itself up to 10% larger boxes: 16..17, 18..19, ... 66..73, 72..79, 80..88 px.
+COMPACT = (16, 18, 20, 22, 24, 27, 30, 33, 36, 40, 44, 48, 54, 60, 66, 72, 80)
 CLEAR = ()
 FONTS = ("MainlineLuma-Regular.ttf", "MainlineLuma-Semibold.ttf")
 

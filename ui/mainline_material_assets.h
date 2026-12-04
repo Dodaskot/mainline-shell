@@ -216,7 +216,13 @@ static inline const MlMaterialIcon *ml_material_icon_variant(MlMaterialCache *ca
 /* The largest shipped size of a variant that fits PHYSICAL_PX without scaling
  * and fills at least 90% of it (the artwork is then centred), or 0. The
  * installed subset carries fewer sizes than the 43 of the full pack. */
+/* As ml_material_fit, using no shipped size above MAX_PX. */
+static inline int ml_material_fit_max(const char *root, bool compact, int physical_px, int max_px);
 static inline int ml_material_fit(const char *root, bool compact, int physical_px)
+{
+    return ml_material_fit_max(root, compact, physical_px, ML_MATERIAL_MAX_PX);
+}
+static inline int ml_material_fit_max(const char *root, bool compact, int physical_px, int max_px)
 {
     static bool scanned[2];
     static uint8_t sizes[2][ML_MATERIAL_MAX_PX + 1];
@@ -234,7 +240,8 @@ static inline int ml_material_fit(const char *root, bool compact, int physical_p
             if (directory) closedir(directory);
         }
     }
-    for (int size = physical_px < ML_MATERIAL_MAX_PX ? physical_px : ML_MATERIAL_MAX_PX;
+    if (max_px > ML_MATERIAL_MAX_PX) max_px = ML_MATERIAL_MAX_PX;
+    for (int size = physical_px < max_px ? physical_px : max_px;
          size > 0 && size * 10 >= physical_px * 9; --size)
         if (sizes[variant][size]) return size;
     return 0;
