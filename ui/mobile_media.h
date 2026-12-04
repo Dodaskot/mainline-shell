@@ -26,8 +26,8 @@ static void mobile_media_button(App *a,Rect r,int action,int glyph,int tone,
                                 const char *label,bool enabled,bool selected,bool named){
     desktop_settings_tile(a,r,action,selected?18:14,tone);
     if(selected){
+        mobile_state_glow(a,r,14,tone);
         veil(a,r,14,ORANGE,26);
-        tile_outline(a,r,14,1,ORANGE,165);
     }
     if(glyph){
         int x=named?r.x+10:r.x+(r.w-MOBILE_ICON_LP)/2;

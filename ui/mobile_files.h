@@ -2,7 +2,8 @@
 #ifndef MAINLINE_MOBILE_FILES_H
 #define MAINLINE_MOBILE_FILES_H
 
-enum { MOBILE_FILES_ROW_LP=64, MOBILE_FILES_ROW_GAP_LP=8, MOBILE_FILES_SCRIM_ALPHA=94 };
+/* a light modal dim: the sheet stands out without turning the pastel rows to a muddy grey (2026-12-04) */
+enum { MOBILE_FILES_ROW_LP=64, MOBILE_FILES_ROW_GAP_LP=8, MOBILE_FILES_SCRIM_ALPHA=60 };
 enum { MOBILE_VOLUME_ROW_STEP=MOBILE_CONTROL_LP+MOBILE_FILES_ROW_GAP_LP };
 
 static bool mobile_files_fixed(const App *a){
@@ -243,7 +244,7 @@ static void mobile_files_row(App *a,Rect row,const FileEntry *entry,int index,un
     bool selecting=a->fs_select,chosen=selecting&&entry_selected(a,entry);
     int id=A_FS_ENTRY+index,tone=(int)(ordinal%6),touch=MOBILE_CONTROL_LP;
     desktop_settings_tile(a,row,id,16,chosen?0:tone);
-    if(chosen)tile_outline(a,row,16,1,ORANGE,210);
+    if(chosen)mobile_state_glow(a,row,16,0);
     int glyph_left=row.x+12+(selecting?31:0),title_left=glyph_left+37;
     icon(a,mobile_files_icon(entry),glyph_left,row.y+(row.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
     if(selecting){

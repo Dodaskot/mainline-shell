@@ -49,7 +49,7 @@ static bool mobile_glass_slider_pointer(App *a,bool down,int x,int y){
 
 static void mobile_glass_option(App *a,Rect row,int id,const char *label,bool selected,int tone,int offset){
     desktop_settings_tile(a,row,id,16,selected?tone:-1);
-    if(selected)tile_outline(a,row,16,1,ORANGE,135);
+    if(selected)mobile_state_glow(a,row,16,tone);
     mobile_home_label(a,(Rect){row.x+4,row.y,row.w-8,row.h},MOBILE_FONT_BODY,2,TEXT,tr(label),true);
     desktop_settings_control(a,row,id,true,label,offset);
 }

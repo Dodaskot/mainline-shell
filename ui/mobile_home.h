@@ -98,21 +98,71 @@ static void mobile_home_label(App *a,Rect r,int font,int lines,uint32_t color,co
     desktop_paint_layout(a,nx(r.x),nx(r.y+(r.h-layout->lines*step)/2),color,layout);
 }
 
+/* A page's title in its caption bar: the pages' title face, as Home, Apps, Files and the Player have it, when it
+   fits one line. A longer (localized) title keeps every word in two lines of the caption face, not an ellipsis. */
+static void mobile_caption_title(App *a,Rect r,const char *label){
+    if(desktop_layout(label,MOBILE_HOME_TITLE_FONT,-1,1,nx(30),false)->measured<=nx(r.w))
+        mobile_home_label(a,r,MOBILE_HOME_TITLE_FONT,1,TEXT,label,false);
+    else mobile_home_label(a,r,DESKTOP_FONT_TITLE,2,TEXT,label,false);
+}
+
+/* State without a thin line (2026-12-04, the owner: "hover and press glow, without a thin outline"): what is
+   chosen, on or active glows in its tone round its tile. Minimal has no light: a tonal state layer marks it. */
+/* A light glow round R in its tone: on a pastel page the halo must be lighter than the ground or it reads as a
+   shadow (the PC's formula, made for white windows, gave a mid-tone band here). */
+static void mobile_glow(App *a,Rect r,int radius,int tone,int blur,unsigned strength,unsigned lift){
+    bool light=fx_light();
+    uint32_t glow=tone>=0&&tone<6?mix_rgb(ui_theme->tile_fill[tone],ui_theme->tile_ink[tone],light?90u:60u):
+                                   mix_rgb(ui_theme->accent,0xffffffu,120u);
+    uint32_t halo=mix_rgb(glow,0xffffffu,light?lift:120u);
+    fx_over(a,(Rect){r.x-14,r.y-14,r.w+28,r.h+28});
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,
+                       0,0,nx(blur),halo,light?strength:strength*2u/3u);
+}
+
+static void mobile_state_glow(App *a,Rect r,int radius,int tone){
+    if(ui_effects==FX_OFF){veil(a,r,radius,ORANGE,44u);return;}
+    mobile_glow(a,r,radius,tone,9,225u,150u);
+}
+
+/* Touch feedback: a pressed (or, with a mouse, hovered) tile glows in its own tone and its face lightens. An
+   accent veil darkened the pastel body to a muddy tint. The halo is light, the tone lifted toward white as the PC
+   panes have it (desktop_pane_glass), and is laid before the glass so the pane rests on it; Minimal keeps a flat
+   state layer of the ink. */
+static void mobile_touch_halo(App *a,Rect r,int radius,int tone,bool down){
+    /* The GPU's glass owns the band round its pane (its shadow pad): a halo laid there on the CPU was cut to a
+       square-cornered box. On the GPU the lifted face alone answers the touch until its shader can glow. */
+    if(ui_effects==FX_OFF||gg_mode)return;
+    mobile_glow(a,r,radius,tone,down?11:9,down?240u:215u,down?140u:175u);
+}
+
+static void mobile_touch_face(App *a,Rect r,int radius,bool down){
+    if(ui_effects==FX_OFF){veil(a,r,radius,TEXT,down?31u:20u);return;}
+    bool light=fx_light();
+    veil(a,r,radius,0xffffffu,light?(down?64u:40u):(down?30u:18u));
+}
+
+static void mobile_touch_glow(App *a,Rect r,int radius,int tone,bool down){
+    mobile_touch_halo(a,r,radius,tone,down);
+    mobile_touch_face(a,r,radius,down);
+}
+
 static void mobile_home_neutral_tile(App *a,Rect r,int id,int radius){
     if(ui_theme->material!=MATERIAL_DAYLIGHT||ui_effects==FX_OFF||fx_aero()){
         desktop_settings_tile(a,r,id,radius,-1);
         return;
     }
+    bool touched=id&&(pressed(a,id)||(a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y)));
     /* The readable shader has no lens. Draw the neutral rim in the base
        frame in that mode, while Maximum can render the full pane on the GPU. */
     bool gpu=gg_mode;
     if(gpu&&gg_readable())gg_mode=false;
+    if(touched)mobile_touch_halo(a,r,radius,-1,pressed(a,id));
     glass_inlay=true;
     liquid_glass(a,r,radius,true,0,0,0);
     glass_close_inlay(a,r,(Rect){0});
     gg_mode=gpu;
-    if(id&&(pressed(a,id)||(a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))))
-        veil(a,r,radius,ORANGE,pressed(a,id)?58u:24u);
+    if(touched)mobile_touch_face(a,r,radius,pressed(a,id));
 }
 
 static void mobile_home_foreground_tile(App *a,Rect r,int id,int radius){
@@ -162,15 +212,17 @@ static void mobile_home_status(App *a,const char *clock){
 static void mobile_home_nav(App *a){
     Rect bar={MOBILE_PAGE_MARGIN_LP,mobile_home_nav_top(a),mobile_home_width()-2*MOBILE_PAGE_MARGIN_LP,MOBILE_BAR_LP};
     desktop_settings_tile(a,bar,0,20,-1);
-    static const int glyphs[]={ICON_HOME,ICON_LAYERS,ICON_OVERVIEW,ICON_TUNE},tones[]={0,3,4,5};
+    static const int glyphs[]={ICON_HOME,ICON_LAYERS,ICON_OVERVIEW,ICON_TUNE};
     for(int n=0;n<TAB_COUNT;n++){
         int left=bar.x+n*bar.w/TAB_COUNT,right=bar.x+(n+1)*bar.w/TAB_COUNT;
         Rect key={left+2,bar.y+2,right-left-4,bar.h-4};
         bool selected=n==desktop_selected_tab(a);
+        /* the destination shown: one lavender pill that glows, as in every reference, without an edge line */
         if(selected){
-            veil(a,key,16,ui_theme->tile_fill[tones[n]],145);
-            tile_outline(a,key,16,1,ui_theme->edge,170);
-        }
+            if(ui_effects!=FX_OFF)desktop_settings_glow(a,key,16,3);
+            veil(a,key,16,ui_theme->tile_fill[3],ui_effects==FX_OFF?255u:170u);
+        }else if(pressed(a,A_TAB+n)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y)))
+            mobile_touch_glow(a,key,16,3,pressed(a,A_TAB+n));
         icon(a,glyphs[n],key.x+(key.w-MOBILE_ICON_LP)/2,key.y+5,MOBILE_ICON_LP,selected?ORANGE:MUTED);
         const char *label=desktop_tab_label(n);
         mobile_home_label(a,(Rect){key.x+3,key.y+30,key.w-6,26},MOBILE_FONT_SECONDARY,1,selected?TEXT:MUTED,label,true);

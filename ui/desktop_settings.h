@@ -354,10 +354,17 @@ static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,ui
     }else icon(a,glyph,x,y,size,c);
 }
 
+static void mobile_touch_halo(App *a,Rect r,int radius,int tone,bool down);
+static void mobile_touch_face(App *a,Rect r,int radius,bool down);
 static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
     /* A card without an action (id 0) does not glow under the pointer. */
     bool was_static=desktop_pane_static;
     desktop_pane_static=id==0;
+    /* PC panes glow under the pointer in their own material (desktop_pane_glass); a phone's tile glows under the
+       finger: its light halo first, the glass on it, then its lifted face. */
+    bool touched=pressed(a,id)||(a->mouse_shown&&inside(row,a->mouse_x,a->mouse_y));
+    bool glowing=desktop_mobile_session&&id&&touched;
+    if(glowing)mobile_touch_halo(a,row,radius,tone,pressed(a,id));
     if(tone>=0){
         uint32_t color=ui_theme->tile_fill[tone];
         if(ui_effects==FX_OFF){
@@ -366,7 +373,7 @@ static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
             int previous_tone=fx_tone;
             fx_tone=tone;
             glass_inlay=true;
-            if(!gg_mode)float_shadow(a,row,radius,42);
+            if(!gg_mode&&!glowing)float_shadow(a,row,radius,42);
             liquid_glass(a,row,radius,true,mix_rgb(color,0xffffffu,28),color,fx_light()?210u:156u);
             /* The material takes the pigment; the icon and text stay crisp in front. */
             glass_close_inlay(a,row,(Rect){0});
@@ -377,8 +384,8 @@ static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
         glass_close_inlay(a,row,(Rect){0});
     }
     desktop_pane_static=was_static;
-    /* PC panes glow under the pointer in their own material (desktop_pane_glass). */
-    if(id&&!desktop_pc_glass()&&(pressed(a,id)|| (a->mouse_shown&&inside(row,a->mouse_x,a->mouse_y))))
+    if(glowing)mobile_touch_face(a,row,radius,pressed(a,id));
+    else if(id&&!desktop_mobile_session&&!desktop_pc_glass()&&touched)
         veil(a,row,radius,ORANGE,pressed(a,id)?58u:24u);
 }
 

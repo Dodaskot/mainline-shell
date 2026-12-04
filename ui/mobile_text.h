@@ -376,8 +376,7 @@ static void render_mobile_text(App *a,bool editing){
             mobile_home_button(a,(Rect){title_end,head.y,key,key},D_TEXT_KEYBOARD,ICON_KEYBOARD,tr("Keyboard"),true);
         }
         const char *name=strrchr(a->fs_file,'/');
-        mobile_home_label(a,(Rect){head.x+key+8,head.y,title_end-head.x-key-14,key},MOBILE_FONT_BODY,1,TEXT,
-                          name?name+1:a->fs_file,false);
+        mobile_caption_title(a,(Rect){head.x+key+8,head.y,title_end-head.x-key-14,key},name?name+1:a->fs_file);
     }
     if(!mobile_text.menu&&layout.find.w){
         Rect field=mobile_text_find_field(layout);

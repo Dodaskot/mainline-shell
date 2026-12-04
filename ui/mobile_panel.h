@@ -37,7 +37,9 @@ static int mobile_panel_content_height(const App *a){
 }
 
 static int mobile_panel_height(const App *a){
-    if(desktop_panel_notices)return mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT;
+    /* Portrait: one full page for both tabs, as the Panel reference draws it; a sheet that changed its height with
+       the tab jumped and left the page above it bare. The landscape side sheet keeps its content's height. */
+    if(desktop_panel_notices||!mobile_panel_side())return mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT;
     return MIN(MOBILE_PANEL_HEADER_LP+mobile_panel_content_height(a)+MOBILE_GRID_GAP_LP,
                mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT);
 }
@@ -127,6 +129,15 @@ static void mobile_panel_left_nav(App *a){
     }
 }
 
+/* The shown tab is lavender glass that glows, its ink full; the other a plain glass key. The shown tab's pale tone
+   read weaker than the white key beside it (2026-12-04). */
+static void mobile_panel_tab(App *a,Rect tab,int id,const char *label,bool shown){
+    desktop_settings_tile(a,tab,id,14,shown?3:-1);
+    if(shown)mobile_state_glow(a,tab,14,3);
+    mobile_home_label(a,(Rect){tab.x+6,tab.y,tab.w-12,tab.h},MOBILE_FONT_BODY,1,shown?TEXT:MUTED,label,true);
+    register_labeled_button(a,tab,id,true,0,label);
+}
+
 static void mobile_panel_radio(App *a,Rect tile,int glyph,int toggle,int details,const char *label,
                                const char *detail,bool available,bool on,int tone){
     desktop_settings_tile(a,tile,toggle,18,tone);
@@ -162,8 +173,10 @@ static void mobile_panel_slider(App *a,Rect row,int glyph,int id,const char *lab
     if(outputs){
         Rect output={row.x+row.w-102,row.y+2,98,touch};
         unsigned opacity=pressed(a,A_QS_OUTPUT)?230u:174u;
+        if(pressed(a,A_QS_OUTPUT))mobile_touch_glow(a,output,14,tone,true);
         veil(a,output,14,PANEL2,opacity);
-        tile_outline(a,output,14,1,EDGE,160);
+        /* a light rim, as on every glass control; the dark edge line read as an outline */
+        if(ui_effects!=FX_OFF)glass_edge(a,output,14,1,0,0xffffffu,fx_light()?210u:90u,fx_light()?90u:30u);
         mobile_home_label(a,(Rect){output.x+6,output.y,output.w-12,output.h},MOBILE_FONT_SECONDARY,
                           1,available?TEXT:MUTED,tr("Outputs"),true);
         register_labeled_button(a,output,A_QS_OUTPUT,available,0,tr("Outputs"));
@@ -190,7 +203,7 @@ static void mobile_panel_quick(App *a,Rect body,int y){
         Rect key={body.x+(int)n*(w+gap),y,w,MOBILE_PANEL_QUICK_LP};
         bool available=quick[n].available;
         desktop_settings_tile(a,key,quick[n].id,16,quick[n].tone);
-        if(quick[n].on)tile_outline(a,key,16,1,ORANGE,220);
+        if(quick[n].on)mobile_state_glow(a,key,16,quick[n].tone);
         icon(a,quick[n].glyph,key.x+(key.w-MOBILE_ICON_LP)/2,key.y+5,MOBILE_ICON_LP,available?ORANGE:MUTED);
         mobile_home_label(a,(Rect){key.x+5,key.y+25,key.w-10,36},MOBILE_FONT_SECONDARY,2,
                           available?TEXT:MUTED,tr(quick[n].name),true);
@@ -242,15 +255,9 @@ static void render_mobile_panel(App *a){
         mobile_home_button(a,close,A_NAV_BACK,ICON_CLOSE,tr("Close"),true);
         int tab_width=(sheet.w-30)/2;
         Rect tab={sheet.x+12,sheet.y+60,tab_width,MOBILE_CONTROL_LP};
-        if(desktop_panel_notices)mobile_home_button(a,tab,D_PANEL_CONTROLS,0,tr("Controls"),true);
-        else{
-            desktop_settings_tile(a,tab,D_PANEL_CONTROLS,14,0);
-            mobile_home_label(a,tab,MOBILE_FONT_BODY,1,TEXT,tr("Controls"),true);
-            register_labeled_button(a,tab,D_PANEL_CONTROLS,true,0,tr("Controls"));
-        }
+        mobile_panel_tab(a,tab,D_PANEL_CONTROLS,tr("Controls"),!desktop_panel_notices);
         tab.x+=tab.w+6;
-        if(desktop_panel_notices)mobile_notice_key(a,tab,D_PANEL_NOTICES,tr("Notifications"),1,true);
-        else mobile_home_button(a,tab,D_PANEL_NOTICES,0,tr("Notifications"),true);
+        mobile_panel_tab(a,tab,D_PANEL_NOTICES,tr("Notifications"),desktop_panel_notices);
         a->clip_active=false;
     }
     mobile_panel_scroll_to(a,mobile_panel_scroll.offset);
