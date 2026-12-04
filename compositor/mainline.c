@@ -318,8 +318,10 @@ struct mainline_toplevel {
 };
 
 struct mainline_popup {
+	struct mainline_server *server;
 	struct wlr_xdg_popup *xdg_popup;
 	struct wl_listener commit;
+	struct wl_listener reposition;
 	struct wl_listener destroy;
 };
 
@@ -2885,6 +2887,55 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_toplevel->events.set_app_id, &toplevel->set_app_id);
 }
 
+/* Keep menus and tooltips on the output of the surface they belong to. Without it a
+ * popup anchored near the bottom or right edge (the dock's menus and tooltips) opened
+ * beyond the output. The box is in the root surface's space: a toplevel's window
+ * geometry or a layer surface. */
+static void popup_unconstrain(struct mainline_popup *popup) {
+	struct wlr_xdg_popup *xdg_popup = popup->xdg_popup;
+	struct wlr_surface *root = xdg_popup->parent;
+	while (root) {
+		struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(root);
+		if (!xdg || xdg->role != WLR_XDG_SURFACE_ROLE_POPUP || !xdg->popup || !xdg->popup->parent) {
+			break;
+		}
+		root = xdg->popup->parent;
+	}
+	if (!root) {
+		return;
+	}
+	struct wlr_xdg_surface *xdg_root = wlr_xdg_surface_try_from_wlr_surface(root);
+	struct wlr_layer_surface_v1 *layer_root = wlr_layer_surface_v1_try_from_wlr_surface(root);
+	struct mainline_layer *layer = layer_root ? layer_root->data : NULL;
+	struct wlr_scene_tree *tree = xdg_root ? xdg_root->data : layer ? layer->scene->tree : NULL;
+	int lx, ly;
+	if (!tree || !wlr_scene_node_coords(&tree->node, &lx, &ly)) {
+		return;
+	}
+	int px = lx, py = ly;
+	struct wlr_xdg_surface *xdg_parent = xdg_popup->parent ? wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent) : NULL;
+	if (xdg_parent && xdg_parent->data) {
+		wlr_scene_node_coords(&((struct wlr_scene_tree *)xdg_parent->data)->node, &px, &py);
+	}
+	struct wlr_output_layout *layout = popup->server->output_layout;
+	struct wlr_output *output = wlr_output_layout_output_at(layout, px, py);
+	if (!output && layer_root) {
+		output = layer_root->output;
+	}
+	if (!output) {
+		return;
+	}
+	struct wlr_box area;
+	wlr_output_layout_get_box(layout, output, &area);
+	struct wlr_box box = {area.x - lx, area.y - ly, area.width, area.height};
+	wlr_xdg_popup_unconstrain_from_box(xdg_popup, &box);
+}
+
+static void xdg_popup_reposition(struct wl_listener *listener, void *data) {
+	struct mainline_popup *popup = wl_container_of(listener, popup, reposition);
+	popup_unconstrain(popup);
+}
+
 static void xdg_popup_commit(struct wl_listener *listener, void *data) {
 	struct mainline_popup *popup = wl_container_of(listener, popup, commit);
 	struct wlr_xdg_popup *xdg_popup = popup->xdg_popup;
@@ -2892,6 +2943,7 @@ static void xdg_popup_commit(struct wl_listener *listener, void *data) {
 		return;
 	}
 	if (xdg_popup->base->data) {
+		popup_unconstrain(popup);
 		wlr_xdg_surface_schedule_configure(xdg_popup->base);
 		return;
 	}
@@ -2913,6 +2965,7 @@ static void xdg_popup_commit(struct wl_listener *listener, void *data) {
 		wl_resource_post_no_memory(xdg_popup->resource);
 		return;
 	}
+	popup_unconstrain(popup);
 	wlr_xdg_surface_schedule_configure(xdg_popup->base);
 }
 
@@ -2921,6 +2974,7 @@ static void xdg_popup_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_popup *popup = wl_container_of(listener, popup, destroy);
 
 	wl_list_remove(&popup->commit.link);
+	wl_list_remove(&popup->reposition.link);
 	wl_list_remove(&popup->destroy.link);
 
 	free(popup);
@@ -2934,10 +2988,13 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 		return;
 	}
 	popup->xdg_popup = xdg_popup;
+	popup->server = wl_container_of(listener, popup->server, new_xdg_popup);
 
 	popup->commit.notify = xdg_popup_commit;
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);
 
+	popup->reposition.notify = xdg_popup_reposition;
+	wl_signal_add(&xdg_popup->events.reposition, &popup->reposition);
 	popup->destroy.notify = xdg_popup_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
