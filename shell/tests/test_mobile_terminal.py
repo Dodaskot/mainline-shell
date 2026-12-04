@@ -16,6 +16,7 @@ import time
 
 from PIL import Image
 
+import ocr_text
 from test_motion_wayland import process
 from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
@@ -76,57 +77,64 @@ finally:
 '''
 
 
-def find_up_button(renderer, client, session):
-    import gi
-    gi.require_version("Atspi", "2.0")
-    from gi.repository import Atspi, GLib
+class TerminalAccessibility:
+    """AT-SPI view of the terminal client on the bus the mobile launcher gave its renderer."""
 
-    prefix = b"DBUS_SESSION_BUS_ADDRESS="
-    address = next(value[len(prefix):] for value in Path(f"/proc/{renderer}/environ").read_bytes().split(b"\0")
-                   if value.startswith(prefix))
-    bus_variables = ("DBUS_SESSION_BUS_ADDRESS", "AT_SPI_BUS_ADDRESS")
-    previous = {key: os.environ.pop(key) for key in bus_variables if key in os.environ}
-    os.environ["DBUS_SESSION_BUS_ADDRESS"] = os.fsdecode(address)
-    Atspi.init()
+    BUS_VARIABLES = ("DBUS_SESSION_BUS_ADDRESS", "AT_SPI_BUS_ADDRESS")
 
-    def children(node):
+    def __init__(self, renderer, client, session):
+        import gi
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi, GLib
+
+        self.Atspi, self.GLib, self.client, self.session = Atspi, GLib, client, session
+        prefix = b"DBUS_SESSION_BUS_ADDRESS="
+        address = next(value[len(prefix):] for value in Path(f"/proc/{renderer}/environ").read_bytes().split(b"\0")
+                       if value.startswith(prefix))
+        self.previous = {key: os.environ.pop(key) for key in self.BUS_VARIABLES if key in os.environ}
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = os.fsdecode(address)
+        Atspi.init()
+
+    def close(self):
+        self.Atspi.exit()
+        for key in self.BUS_VARIABLES:
+            os.environ.pop(key, None)
+        os.environ.update(self.previous)
+
+    def _children(self, node):
         node.clear_cache()
         for index in range(node.get_child_count()):
             child = node.get_child_at_index(index)
             if child is not None:
                 yield child
 
-    def button(node):
-        if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == "Up":
+    def _button(self, node, name):
+        if node.get_role() == self.Atspi.Role.PUSH_BUTTON and node.get_name() == name:
             return node
-        for child in children(node):
-            if found := button(child):
+        for child in self._children(node):
+            if found := self._button(child, name):
                 return found
         return None
 
-    def up_bounds():
-        while GLib.MainContext.default().iteration(False):
-            pass
-        try:
-            for app in children(Atspi.get_desktop(0)):
-                if app.get_process_id() != client:
-                    continue
-                target = button(app)
-                if target and target.get_state_set().contains(Atspi.StateType.SHOWING):
-                    rect = target.get_extents(Atspi.CoordType.WINDOW)
-                    if rect.width >= 48 and rect.height >= 48:
-                        return rect.x, rect.y, rect.width, rect.height
-        except GLib.Error:
+    def button(self, name, minimum=1):
+        """Wait for the showing push button called name; return its extents in window coordinates."""
+        def bounds():
+            while self.GLib.MainContext.default().iteration(False):
+                pass
+            try:
+                for app in self._children(self.Atspi.get_desktop(0)):
+                    if app.get_process_id() != self.client:
+                        continue
+                    target = self._button(app, name)
+                    if target and target.get_state_set().contains(self.Atspi.StateType.SHOWING):
+                        rect = target.get_extents(self.Atspi.CoordType.WINDOW)
+                        if rect.width >= minimum and rect.height >= minimum:
+                            return rect.x, rect.y, rect.width, rect.height
+            except self.GLib.Error:
+                return None
             return None
-        return None
 
-    try:
-        return wait_for(up_bounds, "visible accessible Up touch control", session)
-    finally:
-        Atspi.exit()
-        for key in bus_variables:
-            os.environ.pop(key, None)
-        os.environ.update(previous)
+        return wait_for(bounds, f"visible accessible {name} touch control", self.session)
 
 
 def exercise(stage, control, result):
@@ -174,18 +182,71 @@ def exercise(stage, control, result):
                 (result / (label + ".pty.json")).write_text(trace.read_text())
             return path
 
-        def word(label, expected):
-            path = screen(label)
-            tsv = subprocess.check_output(["tesseract", path, "stdout", "--psm", "11", "tsv"], text=True,
-                                          env=dict(env, OMP_THREAD_LIMIT="1"), stderr=subprocess.DEVNULL, timeout=10)
-            rows = csv.DictReader(io.StringIO(tsv), delimiter="\t")
-            hit = next((row for row in rows if row["text"].casefold() == expected.casefold()), None)
-            if hit is None:
-                return None
+        def ocr(path, crop=None, psm="11"):
+            """Tesseract words of a frame, or of a 2x crop of it, with centres in layout coordinates."""
+            factor = 2 if crop else 1
+            source = path
             with Image.open(path) as frame:
                 full = state()["outputs"][0]["rect"]
-                return tuple(round((int(hit[offset]) + int(hit[size]) / 2) * full[size] / dimension)
-                             for offset, size, dimension in zip(("left", "top"), ("width", "height"), frame.size))
+                scale = (full["width"] / frame.width, full["height"] / frame.height)
+                if crop:
+                    source = path.with_name(path.stem + "-crop.png")
+                    part = frame.convert("RGB").crop(crop)
+                    part.resize((part.width * factor, part.height * factor), Image.Resampling.LANCZOS).save(source)
+            tsv = subprocess.check_output(["tesseract", source, "stdout", "--psm", psm, "tsv"], text=True,
+                                          env=dict(env, OMP_THREAD_LIMIT="1"), stderr=subprocess.DEVNULL, timeout=10)
+            origin = crop[:2] if crop else (0, 0)
+            return [((row.get("text") or "").strip(),
+                     tuple(round((origin[axis] + (int(row[offset]) + int(row[size]) / 2) / factor) * scale[axis])
+                           for axis, (offset, size) in enumerate((("left", "width"), ("top", "height")))))
+                    for row in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE)
+                    if (row.get("text") or "").strip()]
+
+        def word(label, expected):
+            """Centre of the painted word expected, in layout coordinates, or None."""
+            path = screen(label)
+            hit = next((point for text, point in ocr(path) if ocr_text.matches(text, expected)), None)
+            toplevel = terminal()
+            if hit is None and toplevel:
+                # The keyboard grid and the navigation bar below the terminal disturb sparse
+                # segmentation of the whole frame; read the terminal toplevel on its own as well.
+                with Image.open(path) as frame:
+                    full = state()["outputs"][0]["rect"]
+                    sx, sy = frame.width / full["width"], frame.height / full["height"]
+                rect = toplevel["rect"]
+                crop = (round(rect["x"] * sx), round(rect["y"] * sy),
+                        round((rect["x"] + rect["width"]) * sx), round((rect["y"] + rect["height"]) * sy))
+                hit = next((point for text, point in ocr(path, crop) if ocr_text.matches(text, expected)), None)
+            return hit
+
+        accessible = None
+
+        def accessibility():
+            nonlocal accessible
+            if accessible is None:
+                accessible = TerminalAccessibility(renderer, window["pid"], session)
+                stack.callback(accessible.close)
+            return accessible
+
+        def painted_button(label, name, text):
+            """Click target of a terminal button whose label is painted inside it.
+
+            AT-SPI gives the button's place; OCR of exactly that rectangle in the
+            composited frame proves its label is visible there, in this orientation."""
+            def ready():
+                x, y, width, height = accessibility().button(name)
+                bounds = terminal()["rect"]
+                left, top = bounds["x"] + x, bounds["y"] + y
+                path = screen(label)
+                with Image.open(path) as frame:
+                    full = state()["outputs"][0]["rect"]
+                    sx, sy = frame.width / full["width"], frame.height / full["height"]
+                crop = (round(left * sx), round(top * sy), round((left + width) * sx), round((top + height) * sy))
+                read = " ".join(text for text, _ in ocr(path, crop, "7"))
+                (result / (label + ".button.txt")).write_text(f"{name}: {(left, top, width, height)}: {read}\n")
+                return (left + width // 2, top + height // 2) if ocr_text.contains(read, text) else None
+
+            return wait_for(ready, f"painted {text!r} on the accessible {name!r} button", session)
 
         def click(point):
             bounds = state()["outputs"][0]["rect"]
@@ -238,7 +299,7 @@ def exercise(stage, control, result):
         portrait_output = state()["outputs"][0]["rect"]["height"]
         assert closed_height <= portrait_output - 48, terminal()
         screen("03-pty-before-ime")
-        click(wait_for(lambda: word("04-keyboard-action", "Keyboard"), "Keyboard action", session))
+        click(painted_button("04-keyboard-action", "Keyboard", "Keyboard"))
         try:
             wait_for(lambda: terminal()["rect"]["height"] < closed_height - 48, "committed portrait OSK area", session)
             portrait = wait_for(lambda: pty() if pty()["sizes"][-1]["rows"] < start["sizes"][-1]["rows"] else None,
@@ -267,7 +328,7 @@ def exercise(stage, control, result):
         assert landscape["sizes"][-1]["rows"] >= 2, landscape
         assert terminal()["id"] == window["id"] and terminal()["pid"] == window["pid"]
         screen("06-landscape-ime")
-        click(wait_for(lambda: word("07-keyboard-action", "Keyboard"), "Keyboard action in landscape", session))
+        click(painted_button("07-keyboard-action", "Keyboard", "Keyboard"))
         expected = landscape_output["height"] - (portrait_output - closed_height)
         wait_for(lambda: abs(terminal()["rect"]["height"] - expected) <= 1,
                  f"committed restored area of {expected} lp", session)
@@ -281,7 +342,7 @@ def exercise(stage, control, result):
                             "SIGWINCH on return to portrait", session)
         assert returned["pid"] == start["pid"] and returned["sizes"][-1]["rows"] == start["sizes"][-1]["rows"]
         screen("08-portrait-restored")
-        x, y, width, height = find_up_button(renderer, window["pid"], session)
+        x, y, width, height = accessibility().button("Up", 48)
         bounds = terminal()["rect"]
         assert x >= 0 and y >= 0 and x + width <= bounds["width"] and y + height <= bounds["height"], (
             "Up touch target outside the committed terminal", (x, y, width, height), bounds)
@@ -333,7 +394,7 @@ def exercise(stage, control, result):
         wait_for(lambda: word("11-resumed-terminal", "Keyboard"), "original terminal visibly resumed", session)
         assert terminal()["id"] == window["id"] and terminal()["pid"] == window["pid"]
         screen("11-resumed-terminal")
-        click(wait_for(lambda: word("12-exit-action", "Exit"), "Exit terminal action", session))
+        click(painted_button("12-exit-action", "Exit terminal", "Exit"))
         wait_for(lambda: terminal() is None, "mobile terminal closed", session)
         return {"window": window, "before": start, "portrait_ime": portrait, "landscape_ime": landscape,
                 "landscape_after_hide": restored, "returned": returned, "unicode_clipboard": MARKER,
