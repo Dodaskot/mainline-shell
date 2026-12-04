@@ -144,6 +144,37 @@ def exercise(module, expect_status, desktop=False, ukrainian=False, size=None, d
     window.destroy()
 
 
+def exercise_pin_pad(window, builder, entry, toggle, ukrainian):
+    """Recovery's digit pad: keys type into the masked entry, Cancel becomes Delete, Keyboard swaps in the keys."""
+    pad = find(window, "lock-pin-pad")
+    side = find(window, "lock-pin-side")
+    cancel, title = ("Скасувати", "Введіть пароль") if ukrainian else ("Cancel", "Enter password")
+    assert pad.get_mapped() and not toggle.get_visible()
+    assert find(window, "mobile-lock-title").get_text() == title
+    assert side.get_label() == cancel and side.get_accessible().get_name() == cancel
+    assert find(window, "lock-pin-keyboard").get_accessible().get_name() == toggle.get_label()
+    assert find(window, "mobile-lock-back").get_accessible().get_name() == ("Назад" if ukrainian else "Back")
+    keys = {child.get_label(): child for child in pad.get_children() if child.get_label()}
+    assert set("0123456789") <= set(keys)
+    unlock = builder.get_object("unlock-button")
+    assert not unlock.get_style_context().has_class("ready")
+    for digit in "205":
+        keys[digit].clicked()
+    assert entry.get_text() == "205" and not entry.get_visibility() and entry.is_focus()
+    assert unlock.get_style_context().has_class("ready")
+    assert side.get_label() == "⌫" and side.get_accessible().get_name() == "Backspace"
+    side.clicked()
+    assert entry.get_text() == "20"
+    entry.set_text("")
+    assert side.get_label() == cancel and not unlock.get_style_context().has_class("ready")
+    find(window, "lock-pin-keyboard").clicked()
+    wait_for(lambda: toggle.get_active() and toggle.get_visible() and not pad.get_visible())
+    assert toggle.get_label() == "123"
+    toggle.set_active(False)
+    wait_for(lambda: pad.get_visible() and not toggle.get_visible())
+    assert toggle.get_label() == ("Клавіатура" if ukrainian else "Keyboard")
+
+
 def exercise_mobile_keyboard_rotation(module, ukrainian):
     layout = Path(__file__).resolve().parents[1] / "session/lock.ui"
     builder = Gtk.Builder.new_from_file(str(layout))
@@ -163,6 +194,7 @@ def exercise_mobile_keyboard_rotation(module, ukrainian):
     find(window, "mobile-lock-open").clicked()
     wait_for(entry.get_mapped)
     assert entry.is_focus() and not entry.get_visibility()
+    exercise_pin_pad(window, builder, entry, toggle, ukrainian)
 
     submitted = []
     entry.connect("activate", lambda *_: submitted.append(True))
@@ -178,7 +210,9 @@ def exercise_mobile_keyboard_rotation(module, ukrainian):
     def fully_visible(widget):
         position = widget.translate_coordinates(scroll, 0, 0)
         height = widget.get_allocated_height()
-        return position and height == 48 and 0 <= position[1] <= scroll.get_allocated_height() - height
+        # Touch targets: the pills are 48 px; Recovery's password field is taller, never shorter.
+        size_ok = height >= 48 if widget is entry else height == 48
+        return position and size_ok and 0 <= position[1] <= scroll.get_allocated_height() - height
 
     def geometry_details():
         controls = "; ".join(f"{widget.get_name()}={widget.translate_coordinates(scroll, 0, 0)} "
@@ -188,12 +222,18 @@ def exercise_mobile_keyboard_rotation(module, ukrainian):
         scroll_offset = scroll.get_vadjustment().get_value()
         return (f"requested={width}×{height}, allocated={window.get_size()}, scale={window.get_scale_factor()}, "
                 f"language={'uk' if ukrainian else 'en'}, module={module.name}, "
-                f"viewport={scroll_height}, scroll={scroll_offset}, keypad={panel.get_allocated_height()}, {controls}")
+                f"viewport={scroll_height}, scroll={scroll_offset}, keypad={panel.get_allocated_height()}, {controls}, "
+                f"classes={window.get_style_context().list_classes()}, min={window.get_preferred_height()}")
 
     for width, height in ((320, 640), (640, 320), (320, 640)):
-        window.resize(width, height)
-        wait_for(lambda: window.get_size() == (width, height) and all(fully_visible(widget)
-                  for widget in (entry, unlock, toggle)), details=geometry_details)
+        # A session-lock surface always takes the output's size. This decorated test window keeps a
+        # size forced by the previous orientation's minimum, so ask again, as each configure would.
+        def rotated():
+            if window.get_size() != (width, height):
+                window.resize(width, height)
+                return False
+            return all(fully_visible(widget) for widget in (entry, unlock, toggle))
+        wait_for(rotated, details=geometry_details)
         assert entry.get_text() == "fixtureЖ" and entry.get_selection_bounds() == (2, 5)
         assert toggle.get_active() and entry.is_focus() and not entry.get_visibility()
 

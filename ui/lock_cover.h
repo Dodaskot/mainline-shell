@@ -59,7 +59,11 @@ static gboolean draw_cover_symbol(GtkWidget *widget, cairo_t *cr, gpointer data)
     cairo_set_line_width(cr, 2.8);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    if (data) {
+    if (GPOINTER_TO_INT(data) == 2) {
+        cairo_move_to(cr, 29, 12);
+        cairo_line_to(cr, 17, 24);
+        cairo_line_to(cr, 29, 36);
+    } else if (data) {
         cairo_move_to(cr, 9, 31);
         cairo_line_to(cr, 24, 16);
         cairo_line_to(cr, 39, 31);
@@ -83,6 +87,14 @@ static gboolean cover_moves(GtkWidget *widget) {
 static gboolean daylight_desktop_lock(void) {
     return g_strcmp0(g_getenv("MAINLINE_SHELL_DAYLIGHT_LOCK"), "1") == 0 &&
            g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") == 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") != 0 &&
+           g_strcmp0(g_getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") != 0;
+}
+
+/* The PC session's lock in either theme: an account card over the backdrop. */
+static gboolean desktop_lock(void) {
+    return g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") == 0 &&
            g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0 &&
            g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") != 0 &&
            g_strcmp0(g_getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") != 0;
@@ -151,17 +163,9 @@ static void lock_cover_drag(GtkGestureDrag *drag, double x, double y, gpointer d
         open_lock_entry(NULL, data);
 }
 
-static gboolean lock_cover_key(GtkWidget *window, GdkEventKey *event, gpointer data) {
-    (void)window;
-    LockCover *cover = g_object_get_data(G_OBJECT(data), "mainline-lock-cover");
-    if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(cover->pages)), "authentication")) {
-        if (event->keyval != GDK_KEY_Return && event->keyval != GDK_KEY_KP_Enter &&
-            event->keyval != GDK_KEY_space && event->keyval != GDK_KEY_Up)
-            return FALSE;
-        open_lock_entry(NULL, cover);
-        return TRUE;
-    }
-    if (event->keyval != GDK_KEY_Escape || !gtk_widget_is_sensitive(cover->entry))
+/* Back to the clock: whatever was typed is dropped, never kept for the next visit. */
+static gboolean close_lock_entry(LockCover *cover) {
+    if (!gtk_widget_is_sensitive(cover->entry))
         return FALSE;
     GtkEntry *entry = GTK_ENTRY(cover->entry);
     gtk_entry_set_text(entry, "");
@@ -176,10 +180,31 @@ static gboolean lock_cover_key(GtkWidget *window, GdkEventKey *event, gpointer d
     return TRUE;
 }
 
+static void close_lock_entry_clicked(GtkButton *button, gpointer data) {
+    (void)button;
+    close_lock_entry(data);
+}
+
+static gboolean lock_cover_key(GtkWidget *window, GdkEventKey *event, gpointer data) {
+    (void)window;
+    LockCover *cover = g_object_get_data(G_OBJECT(data), "mainline-lock-cover");
+    if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(cover->pages)), "authentication")) {
+        if (event->keyval != GDK_KEY_Return && event->keyval != GDK_KEY_KP_Enter &&
+            event->keyval != GDK_KEY_space && event->keyval != GDK_KEY_Up)
+            return FALSE;
+        open_lock_entry(NULL, cover);
+        return TRUE;
+    }
+    return event->keyval == GDK_KEY_Escape && close_lock_entry(cover);
+}
+
 static void lock_cover_size(GtkWidget *widget, GtkAllocation *size, gpointer data) {
     position_cover(data, size->height);
     GtkStyleContext *style = gtk_widget_get_style_context(widget);
-    gboolean compact = size->width < 400 || size->height < 470;
+    LockCover *cover = data;
+    /* A turned phone keeps the cover inside its short side: an oversized lock surface is fatal. */
+    gboolean compact = size->width < 400 || size->height < 470 ||
+                       (cover->mobile && size->width > size->height && size->height < 640);
     if (compact == gtk_style_context_has_class(style, "compact-cover"))
         return;
     if (compact) gtk_style_context_add_class(style, "compact-cover");
@@ -238,15 +263,15 @@ static void reveal_mobile_lock_field(GtkWidget *scroll, GtkAllocation *allocatio
     gtk_adjustment_clamp_page(vertical, top, bottom);
 }
 
-static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
-                           GtkWidget *keyboard_toggle, GtkWidget *keys,
-                           const struct LockLabels *labels) {
+static LockCover *add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
+                                 GtkWidget *keyboard_toggle, GtkWidget *keys,
+                                 const struct LockLabels *labels) {
     gboolean mobile = g_strcmp0(g_getenv("MAINLINE_SHELL_SESSION_PROFILE"), "mobile") == 0;
     gboolean desktop = g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0;
     if (g_strcmp0(g_getenv("MAINLINE_SHELL_DIRECT"), "1") != 0 ||
         (!mobile && !desktop) ||
         g_strcmp0(g_getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") == 0)
-        return;
+        return NULL;
     GtkWidget *root = named_child(window, "window-box");
     GtkWidget *scroll = named_child(window, "lock-scroll");
     GtkWidget *info = named_child(window, "info-box");
@@ -254,7 +279,7 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     GtkWidget *body = gtk_widget_get_parent(grid);
     if (!GTK_IS_BOX(root) || !GTK_IS_SCROLLED_WINDOW(scroll) || gtk_widget_get_parent(scroll) != root ||
         !GTK_IS_BOX(info) || !GTK_IS_LABEL(clock) || !GTK_IS_REVEALER(body))
-        return;
+        return NULL;
 
     LockCover *cover = g_new0(LockCover, 1);
     cover->mobile = mobile;
@@ -274,6 +299,21 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
         gtk_style_context_add_class(style, "mainline-mobile-lock");
         if (mobile_daylight) gtk_style_context_add_class(style, "mainline-mobile-daylight-lock");
         GtkWidget *authentication = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        /* As on the Recovery password page: a round back button returns to the clock. */
+        GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_name(header, "mobile-lock-header");
+        GtkWidget *back = gtk_button_new();
+        gtk_widget_set_name(back, "mobile-lock-back");
+        atk_object_set_name(gtk_widget_get_accessible(back), labels->back);
+        gtk_widget_set_tooltip_text(back, labels->back);
+        GtkWidget *arrow = gtk_drawing_area_new();
+        gtk_widget_set_size_request(arrow, 26, 26);
+        g_signal_connect(arrow, "draw", G_CALLBACK(draw_cover_symbol), GINT_TO_POINTER(2));
+        gtk_container_add(GTK_CONTAINER(back), arrow);
+        g_signal_connect(back, "clicked", G_CALLBACK(close_lock_entry_clicked), cover);
+        gtk_box_pack_start(GTK_BOX(header), back, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(authentication), header, FALSE, FALSE, 0);
+        gtk_widget_show_all(header);
         /* The previous output's centering margins must not become the lock
          * surface's minimum width while the compositor rotates a display. */
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
@@ -298,16 +338,15 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     gtk_widget_set_no_show_all(info, TRUE);
     gtk_widget_hide(info);
     gboolean daylight = daylight_desktop_lock();
-    if (daylight) {
+    if (desktop_lock()) {
         GtkStyleContext *style = gtk_widget_get_style_context(window);
-        gtk_style_context_add_class(style, "mainline-daylight-lock");
+        gtk_style_context_add_class(style, "mainline-desktop-lock");
+        if (daylight) gtk_style_context_add_class(style, "mainline-daylight-lock");
         GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(window));
         if (seat && (gdk_seat_get_capabilities(seat) & GDK_SEAT_CAPABILITY_TOUCH))
             gtk_style_context_add_class(style, "desktop-lock-touch");
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         add_desktop_lock_heading(info, clock, labels);
-    } else if (!mobile) {
-        gtk_style_context_add_class(gtk_widget_get_style_context(gtk_widget_get_parent(info)), "mainline-lock-auth");
     }
 
     GtkWidget *status = lock_status_bar(clock, &cover->status_clock);
@@ -323,11 +362,6 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     cover->summary = summary;
     gtk_widget_set_hexpand(summary, TRUE);
     gtk_widget_set_valign(summary, mobile ? GTK_ALIGN_START : GTK_ALIGN_CENTER);
-    if (mobile_daylight) {
-        gtk_widget_set_halign(summary, GTK_ALIGN_CENTER);
-        gtk_widget_set_size_request(summary, 260, -1);
-        gtk_style_context_add_class(gtk_widget_get_style_context(summary), "mobile-lock-clock-card");
-    }
     gtk_grid_attach(GTK_GRID(view), summary, 0, 0, 1, 2);
 
     GtkWidget *icon = gtk_drawing_area_new();
@@ -339,12 +373,22 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     gtk_widget_set_name(digits, "mobile-lock-clock");
     g_object_bind_property(clock, "label", digits, "label", G_BINDING_SYNC_CREATE);
     if (!daylight) g_signal_connect(digits, "draw", G_CALLBACK(draw_lock_clock), NULL);
-    gtk_box_pack_start(GTK_BOX(summary), digits, FALSE, FALSE, 0);
+    if (mobile) {
+        /* Recovery's cover: the time rests on a soft, blurred tint below the lock. */
+        GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_name(card, "mobile-lock-clock-card");
+        gtk_style_context_add_class(gtk_widget_get_style_context(card), "mobile-lock-clock-card");
+        gtk_widget_set_halign(card, GTK_ALIGN_FILL);
+        gtk_box_pack_start(GTK_BOX(card), digits, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(summary), card, FALSE, FALSE, 0);
+    } else {
+        gtk_box_pack_start(GTK_BOX(summary), digits, FALSE, FALSE, 0);
+    }
     GtkWidget *calendar = gtk_label_new(NULL);
     gtk_widget_set_name(calendar, "mobile-lock-date");
     gtk_label_set_line_wrap(GTK_LABEL(calendar), TRUE);
     gtk_label_set_justify(GTK_LABEL(calendar), GTK_JUSTIFY_CENTER);
-    if (mobile_daylight) gtk_label_set_max_width_chars(GTK_LABEL(calendar), 26);
+    if (mobile) gtk_label_set_max_width_chars(GTK_LABEL(calendar), 30);
     g_object_set_data(G_OBJECT(calendar), "lock-calendar-labels", (gpointer)labels);
     g_signal_connect_object(clock, "notify::label", G_CALLBACK(update_cover_date), calendar, 0);
     update_cover_date(GTK_LABEL(clock), NULL, calendar);
@@ -385,4 +429,5 @@ static void add_lock_cover(GtkWidget *window, GtkWidget *entry, GtkWidget *grid,
     gtk_widget_show(cover_input);
     gtk_stack_set_visible_child(GTK_STACK(cover->pages), cover_input);
     gtk_widget_set_can_focus(entry, FALSE);
+    return cover;
 }

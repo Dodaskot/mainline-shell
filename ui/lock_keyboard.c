@@ -13,6 +13,9 @@ typedef struct {
     GtkWidget *rows;
     const struct LockLabels *labels;
     gboolean shift, symbols, ukrainian;
+    /* The phone's Recovery-style digit pad and the controls it trades places with. */
+    GtkWidget *pad, *pad_side, *toggle, *unlock;
+    gpointer cover;
 } LockKeyboard;
 
 static const struct LockLabels *current_labels(void) {
@@ -138,12 +141,16 @@ static void toggle_keys(GtkToggleButton *toggle, gpointer data) {
 static gboolean apply_layout(gpointer data) {
     GtkWidget *box = data;
     GtkWidget *window = gtk_widget_get_toplevel(box);
-    int width = gtk_widget_get_allocated_width(window), height = gtk_widget_get_allocated_height(window);
-    gboolean daylight = daylight_desktop_lock();
+    /* Measure the content, not the toplevel: a decorated test window adds its shadow margins. */
+    GtkWidget *content = GTK_IS_BIN(window) && gtk_bin_get_child(GTK_BIN(window)) ? gtk_bin_get_child(GTK_BIN(window)) : window;
+    int width = gtk_widget_get_allocated_width(content), height = gtk_widget_get_allocated_height(content);
+    gboolean card = desktop_lock();
     gboolean mobile = direct_mobile_lock();
-    gboolean compact = !daylight && !mobile && height <= 600 && width > height;
+    gboolean compact = !card && !mobile && height <= 600 && width > height;
     gboolean desktop = g_strcmp0(g_getenv("MAINLINE_SHELL_DESKTOP"), "1") == 0;
-    int ideal_width = mobile ? 460 : daylight ? 420 : desktop ? 540 : 820;
+    /* A turned phone puts the digit pad beside the form instead of shrinking either. */
+    gboolean landscape = mobile && width > height && width >= 560;
+    int ideal_width = mobile ? (landscape ? 760 : 460) : card ? 420 : desktop ? 540 : 820;
     int margin = MAX(12, (width - ideal_width) / 2);
     g_object_set_data(G_OBJECT(box), "layout-pending", NULL);
     if (gtk_widget_get_margin_start(box) != margin) {
@@ -152,8 +159,28 @@ static gboolean apply_layout(gpointer data) {
     }
     if (mobile) {
         GtkStyleContext *window_style = gtk_widget_get_style_context(window);
-        if (height < 400 && width > height) gtk_style_context_add_class(window_style, "mobile-lock-compact");
+        gboolean short_landscape = height < 400 && width > height;
+        if (short_landscape) gtk_style_context_add_class(window_style, "mobile-lock-compact");
         else gtk_style_context_remove_class(window_style, "mobile-lock-compact");
+        /* A short landscape screen keeps its rows for the form; Cancel and Escape still go back. */
+        GtkWidget *header = named_child(window, "mobile-lock-header");
+        if (header && gtk_widget_get_visible(header) == short_landscape)
+            gtk_widget_set_visible(header, !short_landscape);
+        if (height < 700) gtk_style_context_add_class(window_style, "mobile-lock-short");
+        else gtk_style_context_remove_class(window_style, "mobile-lock-short");
+        GtkWidget *entry = named_child(box, "input-field");
+        GtkWidget *grid = entry ? gtk_widget_get_parent(entry) : NULL;
+        GtkWidget *pad = grid ? named_child(grid, "lock-pin-pad") : NULL;
+        int column = -1;
+        if (pad) gtk_container_child_get(GTK_CONTAINER(grid), pad, "left-attach", &column, NULL);
+        /* Reattach only on a change: a child property set queues another allocation. */
+        if (pad && column != (landscape ? 2 : 0)) {
+            gtk_container_child_set(GTK_CONTAINER(grid), pad, "left-attach", landscape ? 2 : 0,
+                                    "top-attach", landscape ? -2 : 5, "width", landscape ? 1 : 2,
+                                    "height", landscape ? 9 : 1, NULL);
+            gtk_grid_set_column_spacing(GTK_GRID(grid), landscape ? 36 : 8);
+            gtk_widget_set_valign(pad, landscape ? GTK_ALIGN_CENTER : GTK_ALIGN_START);
+        }
     }
     GtkStyleContext *style = gtk_widget_get_style_context(box);
     if (gtk_style_context_has_class(style, "compact-lock") == compact) return G_SOURCE_REMOVE;
@@ -253,27 +280,143 @@ static gboolean draw_mobile_lock_keys(GtkWidget *widget, cairo_t *cr, gpointer d
     return FALSE;
 }
 
-static void style_mobile_lock_form(GtkWidget *grid, GtkWidget *entry, GtkWidget *unlock,
-                                   GtkWidget *keyboard_toggle) {
+static void style_mobile_lock_form(GtkWidget *grid, GtkWidget *entry, GtkWidget *label, GtkWidget *unlock,
+                                   GtkWidget *keyboard_toggle, const struct LockLabels *labels) {
     gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
-    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
     for (int row = 0; row <= 4; row++) {
         GtkWidget *child = gtk_grid_get_child_at(GTK_GRID(grid), 0, row);
         if (child) gtk_container_child_set(GTK_CONTAINER(grid), child, "width", 2, NULL);
     }
+    /* Recovery's heading: what to do, then whose session it is, in place of a field label. */
+    GtkWidget *title = gtk_label_new(labels->enter_password);
+    gtk_widget_set_name(title, "mobile-lock-title");
+    /* One line: a wrapping title would ask for its narrowest, tallest size on a turned phone. */
+    gtk_label_set_ellipsize(GTK_LABEL(title), PANGO_ELLIPSIZE_END);
+    gtk_grid_attach(GTK_GRID(grid), title, 0, -2, 2, 1);
     GtkWidget *account = gtk_label_new(g_get_user_name());
     gtk_widget_set_name(account, "mobile-lock-account");
     gtk_label_set_ellipsize(GTK_LABEL(account), PANGO_ELLIPSIZE_END);
     gtk_grid_attach(GTK_GRID(grid), account, 0, -1, 2, 1);
+    if (GTK_IS_LABEL(label)) {
+        gtk_widget_set_no_show_all(label, TRUE);
+        gtk_widget_hide(label);
+    }
+    atk_object_set_name(gtk_widget_get_accessible(entry), labels->password);
     gtk_entry_set_width_chars(GTK_ENTRY(entry), 10);
+    gtk_entry_set_alignment(GTK_ENTRY(entry), .5);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), labels->password);
+    gtk_container_child_set(GTK_CONTAINER(grid), unlock, "top-attach", 6, NULL);
+    gtk_container_child_set(GTK_CONTAINER(grid), keyboard_toggle, "top-attach", 6, "left-attach", 0, NULL);
     gtk_widget_set_hexpand(unlock, TRUE);
     gtk_widget_set_focus_on_click(keyboard_toggle, FALSE);
+}
+
+/* Recovery's password page on the phone (ui/recovery_ui.c render_lock_prompt): round digit
+ * keys first, the full keyboard one tap away, Cancel turning into Delete once something is typed. */
+static void update_pin_side(GtkEditable *editable, gpointer data) {
+    LockKeyboard *keyboard = data;
+    gboolean typed = *gtk_entry_get_text(GTK_ENTRY(editable)) != '\0';
+    if (keyboard->unlock) {
+        GtkStyleContext *style = gtk_widget_get_style_context(keyboard->unlock);
+        if (typed) gtk_style_context_add_class(style, "ready");
+        else gtk_style_context_remove_class(style, "ready");
+    }
+    if (!keyboard->pad_side) return;
+    gtk_button_set_label(GTK_BUTTON(keyboard->pad_side), typed ? "⌫" : keyboard->labels->cancel);
+    atk_object_set_name(gtk_widget_get_accessible(keyboard->pad_side),
+                        typed ? keyboard->labels->backspace : keyboard->labels->cancel);
+    GtkStyleContext *style = gtk_widget_get_style_context(keyboard->pad_side);
+    if (typed) gtk_style_context_add_class(style, "erase");
+    else gtk_style_context_remove_class(style, "erase");
+}
+
+static void press_pin_side(GtkButton *button, gpointer data) {
+    (void)button;
+    LockKeyboard *keyboard = data;
+    if (!gtk_editable_get_editable(keyboard->entry)) return;
+    gint start, end;
+    if (gtk_editable_get_selection_bounds(keyboard->entry, &start, &end)) {
+        gtk_editable_delete_text(keyboard->entry, start, end);
+    } else if (*gtk_entry_get_text(GTK_ENTRY(keyboard->entry))) {
+        gint pos = gtk_editable_get_position(keyboard->entry);
+        if (pos > 0) gtk_editable_delete_text(keyboard->entry, pos - 1, pos);
+    } else if (keyboard->cover) {
+        close_lock_entry(keyboard->cover);
+        return;
+    }
+    gtk_entry_grab_focus_without_selecting(GTK_ENTRY(keyboard->entry));
+}
+
+static void show_full_keyboard(GtkButton *button, gpointer data) {
+    (void)button;
+    LockKeyboard *keyboard = data;
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(keyboard->toggle), TRUE);
+    gtk_entry_grab_focus_without_selecting(GTK_ENTRY(keyboard->entry));
+}
+
+static void trade_pad_for_keyboard(GtkToggleButton *toggle, gpointer data) {
+    LockKeyboard *keyboard = data;
+    gboolean keys = gtk_toggle_button_get_active(toggle);
+    gtk_widget_set_visible(keyboard->pad, !keys);
+    gtk_widget_set_visible(GTK_WIDGET(toggle), keys);
+    gtk_button_set_label(GTK_BUTTON(toggle), keys ? "123" : keyboard->labels->keyboard);
+    GtkWidget *grid = gtk_widget_get_parent(keyboard->unlock);
+    gtk_container_child_set(GTK_CONTAINER(grid), keyboard->unlock, "left-attach", keys ? 1 : 0,
+                            "width", keys ? 1 : 2, NULL);
+}
+
+static GtkWidget *pin_key(GtkWidget *pad, const char *label, int column, int row) {
+    GtkWidget *key = gtk_button_new_with_label(label);
+    gtk_style_context_add_class(gtk_widget_get_style_context(key), "pin-key");
+    gtk_widget_set_halign(key, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(key, GTK_ALIGN_CENTER);
+    gtk_widget_set_focus_on_click(key, FALSE);
+    gtk_grid_attach(GTK_GRID(pad), key, column, row, 1, 1);
+    return key;
+}
+
+static void add_pin_pad(GtkWidget *grid, LockKeyboard *keyboard) {
+    GtkWidget *pad = gtk_grid_new();
+    keyboard->pad = pad;
+    gtk_widget_set_name(pad, "lock-pin-pad");
+    gtk_widget_set_halign(pad, GTK_ALIGN_CENTER);
+    gtk_grid_set_column_homogeneous(GTK_GRID(pad), TRUE);
+    gtk_grid_set_row_homogeneous(GTK_GRID(pad), TRUE);
+    for (int digit = 1; digit <= 10; digit++) {
+        char label[3];
+        g_snprintf(label, sizeof(label), "%d", digit % 10);
+        GtkWidget *key = pin_key(pad, label, digit == 10 ? 1 : (digit - 1) % 3, (digit - 1) / 3);
+        if (digit == 10) gtk_widget_set_name(key, "lock-pin-0");
+        g_signal_connect(key, "clicked", G_CALLBACK(press_key), keyboard);
+    }
+    GtkWidget *letters = gtk_button_new();
+    gtk_widget_set_name(letters, "lock-pin-keyboard");
+    gtk_style_context_add_class(gtk_widget_get_style_context(letters), "pin-side");
+    atk_object_set_name(gtk_widget_get_accessible(letters), keyboard->labels->keyboard);
+    GtkWidget *letters_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_set_valign(letters_box, GTK_ALIGN_CENTER);
     GtkWidget *icon = gtk_drawing_area_new();
     gtk_widget_set_name(icon, "mobile-lock-keyboard-icon");
     gtk_widget_set_size_request(icon, 24, 24);
     g_signal_connect(icon, "draw", G_CALLBACK(draw_mobile_lock_keys), NULL);
-    gtk_button_set_image(GTK_BUTTON(keyboard_toggle), icon);
-    gtk_button_set_always_show_image(GTK_BUTTON(keyboard_toggle), TRUE);
+    gtk_box_pack_start(GTK_BOX(letters_box), icon, FALSE, FALSE, 0);
+    GtkWidget *caption = gtk_label_new(keyboard->labels->keyboard);
+    gtk_label_set_ellipsize(GTK_LABEL(caption), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(letters_box), caption, FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(letters), letters_box);
+    gtk_widget_set_focus_on_click(letters, FALSE);
+    gtk_grid_attach(GTK_GRID(pad), letters, 0, 3, 1, 1);
+    g_signal_connect(letters, "clicked", G_CALLBACK(show_full_keyboard), keyboard);
+    keyboard->pad_side = gtk_button_new_with_label(keyboard->labels->cancel);
+    gtk_widget_set_name(keyboard->pad_side, "lock-pin-side");
+    gtk_style_context_add_class(gtk_widget_get_style_context(keyboard->pad_side), "pin-side");
+    gtk_widget_set_focus_on_click(keyboard->pad_side, FALSE);
+    gtk_grid_attach(GTK_GRID(pad), keyboard->pad_side, 2, 3, 1, 1);
+    g_signal_connect(keyboard->pad_side, "clicked", G_CALLBACK(press_pin_side), keyboard);
+    gtk_grid_attach(GTK_GRID(grid), pad, 0, 5, 2, 1);
+    gtk_widget_show_all(pad);
+    update_pin_side(keyboard->entry, keyboard);
 }
 
 /* The module interface passes two opaque handles. Use public GTK widgets
@@ -309,9 +452,9 @@ G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) 
         g_object_set_data_full(G_OBJECT(entry), "mainline-keys", keyboard, g_free);
         GtkWidget *toggle = gtk_toggle_button_new_with_label(keyboard->labels->keyboard);
         gtk_widget_set_name(toggle, "keyboard-toggle");
-        gboolean daylight = daylight_desktop_lock();
+        gboolean card = desktop_lock();
         gboolean mobile = direct_mobile_lock();
-        gboolean buttons_share_row = daylight || mobile;
+        gboolean buttons_share_row = card || mobile;
         gtk_widget_set_can_focus(toggle, buttons_share_row);
         gtk_grid_attach(GTK_GRID(grid), toggle, buttons_share_row ? 1 : 0,
                         buttons_share_row ? 5 : 6, 1, 1);
@@ -325,9 +468,22 @@ G_MODULE_EXPORT void on_window_create(gpointer locker, gpointer window_context) 
         gtk_container_add(GTK_CONTAINER(revealer), keyboard->rows);
         build_rows(keyboard);
         g_signal_connect(toggle, "toggled", G_CALLBACK(toggle_keys), revealer);
-        if (daylight) style_desktop_lock_form(grid, entry, label, toggle, keyboard->labels);
-        if (mobile && GTK_IS_BUTTON(unlock)) style_mobile_lock_form(grid, entry, unlock, toggle);
-        add_lock_cover(item->data, entry, grid, toggle, revealer, keyboard->labels);
+        if (card) style_desktop_lock_form(grid, entry, label, toggle, keyboard->labels);
+        if (GTK_IS_BUTTON(unlock)) {
+            keyboard->unlock = unlock;
+            g_signal_connect(entry, "changed", G_CALLBACK(update_pin_side), keyboard);
+        }
+        keyboard->cover = add_lock_cover(item->data, entry, grid, toggle, revealer, keyboard->labels);
+        if (mobile && GTK_IS_BUTTON(unlock) && keyboard->cover) {
+            style_mobile_lock_form(grid, entry, label, unlock, toggle, keyboard->labels);
+            keyboard->toggle = toggle;
+            add_pin_pad(grid, keyboard);
+            gtk_widget_set_no_show_all(toggle, TRUE);
+            gtk_widget_hide(toggle);
+            g_signal_connect(toggle, "toggled", G_CALLBACK(trade_pad_for_keyboard), keyboard);
+            trade_pad_for_keyboard(GTK_TOGGLE_BUTTON(toggle), keyboard);
+        }
+        update_pin_side(GTK_EDITABLE(entry), keyboard);
     }
     g_list_free(windows);
 }
