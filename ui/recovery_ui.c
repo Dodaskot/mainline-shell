@@ -3887,7 +3887,9 @@ static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,u
             uint32_t tone=ui_theme->tile_fill[fx_tone];
             desktop_pane_glass(a,r,radius,mix_rgb(tone,white,light?96u:34u),tone,light?236u:214u,
                                mix_rgb(tone,ui_theme->tile_ink[fx_tone],light?90u:60u));
-        }else if(fx_glow&&tint_alpha>=200u)desktop_pane_glass(a,r,radius,tint_top,tint_bottom,255u,tint_bottom);
+        }else if(fx_glow&&(tint_top!=PANEL2||tint_bottom!=PANEL2)&&tint_alpha)
+            /* an accent (a primary or chosen control): its own colours, opaque, so its ink reads */
+            desktop_pane_glass(a,r,radius,tint_top,tint_bottom,255u,tint_bottom);
         else desktop_pane_glass(a,r,radius,light?mix_rgb(PANEL2,white,70u):mix_rgb(PANEL2,white,24u),PANEL2,light?214u:200u,0u);
         return;
     }
