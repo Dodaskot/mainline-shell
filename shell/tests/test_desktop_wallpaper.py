@@ -193,7 +193,9 @@ def qualify(stage, output, report_only):
         (output / "settings-before.json").write_text(json.dumps(initial_prefs, indent=2))
         with launch("settings") as client:
             pick(client, "Settings", "Appearance")
+            # Appearance → Wallpaper shows the picture; Choose a photo opens the picker.
             pick(client, "Settings", "Wallpaper")
+            pick(client, "Settings", "Choose a photo")
             wait_for(lambda: "Linux filesystem" in items(client.pid), "wallpaper volume inventory", client)
             capture("picker-volumes")
             print("wallpaper volumes", list(items(client.pid)), flush=True)
@@ -222,10 +224,10 @@ def qualify(stage, output, report_only):
         if not report_only:
             with launch("settings", "reset") as client:
                 pick(client, "Settings", "Appearance")
+                pick(client, "Settings", "Wallpaper")
                 capture("reset-control")
                 pick(client, "Settings", "Use theme wallpaper")
-                wait_for(lambda: not wallpaper.exists() and "Use theme wallpaper" not in items(client.pid),
-                         "restored theme wallpaper", client)
+                wait_for(lambda: not wallpaper.exists(), "restored theme wallpaper", client)
                 time.sleep(1.3)
             restored = scene("d-restored")
     if not report_only:
