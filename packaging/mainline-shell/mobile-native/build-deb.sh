@@ -50,7 +50,12 @@ install -m644 "$root"/shell/*.py "$root"/archive_members.py "$root"/file_types.p
     "$root"/theme_codec.py "$root"/terminal.py "$root"/operation_lock.py "$lib/"
 install -m644 "$root/shell/session/lock.ui" "$root/shell/session/keyboard.py" "$root/shell/session/navigation.py" "$lib/"
 install -m644 "$root/shell/session/desktop_terminal.py" "$root/shell/session/desktop_widgets.py" \
-    "$root/shell/session/desktop_state.py" "$lib/"
+    "$root/shell/session/desktop_state.py" "$root/shell/session/desktop_material.py" "$lib/"
+# Mainline Soft Glass icons and Mainline Luma: found in materials/ beside the Shell's library.
+install -d "$lib/materials"
+cp -R "$root/ui/materials/." "$lib/materials/"
+find "$lib/materials" -type d -exec chmod 755 {} +
+find "$lib/materials" -type f -exec chmod 644 {} +
 python3 "$root/shell/session/build_theme_assets.py" --terminal-only "$root/ui" "$lib"
 install -d "$stage/usr/bin" "$stage/usr/share/wayland-sessions"
 sed -e "s|/usr/lib/mainline-shell|/usr/lib/$package|g" -e "s/mainline-shell-mobile \[/$package [/g" \
@@ -101,6 +106,9 @@ install -m644 "$root/LICENSE" "$doc/copyright"
 install -m644 "$root/ui/LICENSE" "$licenses/LICENSE.ui"
 install -m644 "$root/ui/LICENSE.fonts" "$licenses/LICENSE.fonts"
 install -m644 "$root/compositor/LICENSE.tinywl" "$licenses/LICENSE.tinywl"
+install -m644 "$root/ui/materials/LICENSE.icons" "$licenses/LICENSE.mainline-soft-glass"
+install -m644 "$root/ui/materials/fonts/LICENSE.txt" "$licenses/LICENSE.mainline-luma"
+install -m644 "$root/ui/materials/material-provenance.json" "$licenses/material-provenance.json"
 install -m644 "$here/sources.sha256" "$licenses/"
 sed '/^System libraries, Mesa and Sway /,$d' "$here/../THIRD_PARTY.md" > "$licenses/THIRD_PARTY.md"
 sed -n '/^This software is available under 2 licenses/,$p' "$root/ui/stb_image.h" > "$licenses/LICENSE.stb_image"
