@@ -4,7 +4,7 @@
 
 enum {
     MOBILE_HOME_GESTURE = 20,
-    MOBILE_HOME_STATUS_HEIGHT = 42, MOBILE_APPS_TOP = 158, MOBILE_OVERVIEW_TOP = 126,
+    MOBILE_HOME_STATUS_HEIGHT = 42, MOBILE_APPS_TOP = 146, MOBILE_OVERVIEW_TOP = 126,
     MOBILE_KEY_ROW = 36, MOBILE_KEY_GAP = 4,
     MOBILE_HOME_TITLE_FONT = 1, MOBILE_HOME_CLOCK_FONT = 2,
     MOBILE_TABLET_WIDTH = 720, MOBILE_APPS_SIDE_KEYBOARD = 314,
@@ -566,9 +566,8 @@ static void mobile_apps_draw(App *a,MobileAppsLayout layout){
     mobile_home_search(a,search,D_SEARCH,query?desktop_state.query:NULL);
     if(query)mobile_home_button(a,(Rect){search.x+search.w+6,search.y,touch,touch},D_CLEAR_SEARCH,
                                ICON_CLOSE,tr("Clear"),true);
-    if(!layout.compact)
-        mobile_home_label(a,(Rect){pad,view.y-24,w,24},MOBILE_FONT_SECONDARY,1,MUTED,tr("Applications"),false);
-
+    /* the page's title names it once (2026-12-04, the owner: «why is the word Apps there twice»): no second
+       "Applications" caption between the search and its results */
     int builtins[MOBILE_APPS_BUILTIN_COUNT],local=mobile_apps_builtins(builtins),count=local+desktop_state.matched;
     a->home_content=(int64_t)((count+grid.columns-1)/grid.columns)*grid.step;
     /* Preserve the first visible result when the keyboard changes the grid. */
