@@ -678,6 +678,18 @@ static void desktop_wallpaper_load(int w,int h){
     free(desktop_wallpaper_thumb.rgba);desktop_wallpaper_thumb.rgba=NULL;
 }
 
+/* A photo chosen from Wallpaper in the Settings window brings the window back to that page. */
+static bool desktop_settings_wallpaper_done(App *a){
+    if(!desktop_own_glass_frame||g_strcmp0(desktop_window_page,"settings"))return false;
+    screen(a,TOOLS);
+    desktop_settings.group=SETTINGS_APPEARANCE;
+    desktop_settings.subpage=DSETTINGS_SUB_WALLPAPER;
+    desktop_settings.query[0]=0;
+    a->tools_scroll=0;
+    a->dirty=true;
+    return true;
+}
+
 static void desktop_settings_wallpaper(App *a){
     Rect body=desktop_settings_page_begin(a,"Wallpaper",ICON_IMAGE);
     Rect view=desktop_settings_column(body,DSETTINGS_PAGE_W);

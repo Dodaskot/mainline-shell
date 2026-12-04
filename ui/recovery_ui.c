@@ -780,6 +780,7 @@ static void render_desktop_settings_page(App *a);
 static bool desktop_settings_slider_pointer(App *a,bool down,int x,int y);
 static Rect desktop_settings_body(const App *a);
 static void desktop_settings_toast(App *a);
+static bool desktop_settings_wallpaper_done(App *a);
 static void render_mobile_theme_gallery(App *a);
 static void render_mobile_theme_editor(App *a);
 static bool desktop_glass_fixed(const App *a);
