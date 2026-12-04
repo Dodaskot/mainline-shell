@@ -773,6 +773,13 @@ static bool desktop_theme_fixed(const App *a);
 static bool mobile_theme_fixed(const App *a);
 static Rect mobile_theme_viewport(const App *a);
 static Rect mobile_theme_editor_control(const App *a,int kind);
+static bool desktop_theme_editor_view(const App *a);
+static Rect desktop_theme_editor_control(const App *a,int kind);
+static bool desktop_settings_window_fixed(const App *a);
+static void render_desktop_settings_page(App *a);
+static bool desktop_settings_slider_pointer(App *a,bool down,int x,int y);
+static Rect desktop_settings_body(const App *a);
+static void desktop_settings_toast(App *a);
 static void render_mobile_theme_gallery(App *a);
 static void render_mobile_theme_editor(App *a);
 static bool desktop_glass_fixed(const App *a);
@@ -1098,10 +1105,7 @@ static int page_height(const App*a){
     if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a).h;
     if(mobile_display_fixed(a))return mobile_display_viewport(a).h;
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a).h;
-    if(desktop_theme_fixed(a))return desktop_theme_viewport(a).h;
-    if(desktop_glass_fixed(a))return desktop_glass_viewport(a).h;
-    if(desktop_system_fixed(a))return desktop_system_viewport(a).h;
-    if(desktop_power_fixed(a))return desktop_power_viewport(a).h;
+    if(desktop_settings_window_fixed(a)&&a->screen!=TOOLS)return desktop_settings_body(a).h;
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a).h;
     if(desktop_browser_start_scrolls(a))return desktop_browser_start_viewport().h;
     if(mobile_browser_scrolls(a))return mobile_browser_scroll_view(a).h;
@@ -1114,10 +1118,7 @@ static Rect page_viewport(const App*a){
     if(mobile_system_fixed(a))return mobile_system_viewport(a);
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
     if(mobile_theme_fixed(a))return mobile_theme_viewport(a);
-    if(desktop_theme_fixed(a))return desktop_theme_viewport(a);
-    if(desktop_glass_fixed(a))return desktop_glass_viewport(a);
-    if(desktop_system_fixed(a))return desktop_system_viewport(a);
-    if(desktop_power_fixed(a))return desktop_power_viewport(a);
+    if(desktop_settings_window_fixed(a)&&a->screen!=TOOLS)return desktop_settings_body(a);
     if(mobile_settings_leaf_fixed(a))return mobile_settings_leaf_viewport(a);
     if(mobile_player_fixed(a))return mobile_player_viewport();
     if(mobile_photo_fixed(a)&&a->ph.info)return mobile_photo_info_viewport(a);
@@ -1132,7 +1133,7 @@ static bool page_scrolls(const App*a){
     if(mobile_link_info_fixed(a))return true;
     if(mobile_system_fixed(a)&&a->screen!=POWER_CONFIRM)return true;
     if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
-    if(desktop_browser_start_scrolls(a)||mobile_browser_scrolls(a)||desktop_glass_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
+    if(desktop_browser_start_scrolls(a)||mobile_browser_scrolls(a)||(desktop_settings_window_fixed(a)&&a->screen!=TOOLS)||mobile_settings_leaf_fixed(a)||mobile_display_fixed(a)||mobile_theme_fixed(a))return true;
 #endif
     return (a->screen==WEB_BROWSER&&(a->web_grid||a->web_page)&&!a->web_menu)||(a->screen==LIST&&a->list_category==1&&!a->install.pick_backup)||a->screen==ANDROID_MENU||a->screen==ANDROID_COMPAT||a->screen==ANDROID_MODULES||a->screen==ANDROID_MODULE_DETAIL||a->screen==ANDROID_MODULE_CONFIRM||a->screen==ROOT_PAGE||a->screen==SAMSUNG_REVIEW||a->screen==ANDROID_IMAGE||a->screen==THEME||a->screen==TERMINAL_THEME||a->screen==SYSTEM||a->screen==USB_FILES||a->screen==STORAGE||a->screen==SYSTEMS_CATALOG||a->screen==SYSTEMS_SEARCH||a->screen==SYSTEMS_TIMEZONE||a->screen==WIPE_VOLUMES||a->screen==AUTOMOUNT_SETTINGS
     /* the player's page and Bluetooth's (2026-11-27, on the phone: a queue of three songs went on below the panel and no finger could reach it) */
@@ -7633,6 +7634,7 @@ static void render_toast(App*a){
     if(!a->toast_until)return;
 #ifdef MAINLINE_SHELL
     if(mobile_files_fixed(a)){render_mobile_files_toast(a);return;}
+    if(desktop_settings_window_fixed(a)){desktop_settings_toast(a);return;}
 #endif
     int width=text_width(a->toast,0)+96;if(width>CW-40)width=CW-40;int x=(CW-width)/2;
     /* above the tabs and an operation's indicator, where they show (shell_ui.h) */
@@ -7858,7 +7860,8 @@ static void render(App*a){
         a->dirty=false;
         return;
     }
-    if(mobile_system_fixed(a))render_mobile_system(a);
+    if(desktop_settings_window_fixed(a))render_desktop_settings_page(a);
+    else if(mobile_system_fixed(a))render_mobile_system(a);
     else if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
     else
 #endif
@@ -7899,7 +7902,8 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a))
+        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a)&&
+           !desktop_settings_window_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
         w7_start_menu(a);fx_flush(a);
@@ -11265,7 +11269,7 @@ static void action_run(App*a,int id){
         if(id==A_BACK){screen(a,THEME);return;}
         if(id==A_TE_PAGE){a->editor_page=(a->editor_page+1)%EDITOR_PAGES;a->dirty=true;return;}
 #ifdef MAINLINE_SHELL
-        if(id==D_THEME_PREVIOUS&&mobile_theme_fixed(a)){
+        if(id==D_THEME_PREVIOUS&&(mobile_theme_fixed(a)||desktop_theme_editor_view(a))){
             a->editor_page=(a->editor_page+EDITOR_PAGES-1)%EDITOR_PAGES;a->dirty=true;return;
         }
 #endif
@@ -11931,6 +11935,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     if(web_pointer(a,down,x,y))return;
 #ifdef MAINLINE_SHELL
     if(mobile_glass_slider_pointer(a,down,x,y))return;
+    if(desktop_settings_slider_pointer(a,down,x,y))return;
 #endif
     if(down&&!a->pointer_down){
         enum ScrollSurface moving=a->kinetic.active?a->motion_surface:SCROLL_NONE;stop_inertia(a,"touch");

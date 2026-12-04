@@ -652,6 +652,7 @@ static int accessible_toggle(const App *a, int action)
     case A_QS_WIFI: return a->wifi_on;
     case A_QS_BT: return a->bt.powered;
     case D_ROTATION: return desktop_rotation_enabled();
+    case D_SETTINGS_MUTE: return desktop_sound_muted();
     case NOTICE_DND: return notices.dnd;
     default: return -1;
     }
@@ -670,11 +671,11 @@ static void accessible_sync(App *a)
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ?
                             (desktop_mobile_session ? "Windows" : "Running applications") :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
-        a->screen == DISPLAY_SETTINGS ? "Display settings" : a->screen == SYSTEM ? "System information" : a->screen == POWER_CONFIRM ? "Power action" :
+        a->screen == DISPLAY_SETTINGS ? (desktop_settings_window_fixed(a) ? "Displays" : "Display settings") : a->screen == SYSTEM ? "System information" : a->screen == POWER_CONFIRM ? "Power action" :
         a->screen == POWER || a->screen == POWER_MENU ? "Power" :
         a->screen == TOOLS ? (desktop_settings.group>=0&&!desktop_settings.query[0]?settings_groups[desktop_settings.group].label:"Settings") :
         a->screen == LANGUAGE ? "Language" :
-        a->screen == GLASS_SETTINGS ? "Glass" : a->screen == THEME ? "Theme" : a->screen == ANIMATIONS ? "Animations" :
+        a->screen == GLASS_SETTINGS ? (desktop_settings_window_fixed(a) ? "Light and glass" : "Glass") : a->screen == THEME ? "Theme" : a->screen == ANIMATIONS ? "Animations" :
         a->screen == THEME_EDITOR ? te_label("Theme editor","Редактор теми","Themeneditor") :
         a->screen == WIFI ? "Wi-Fi" : a->screen == BT_PAGE ? "Bluetooth" :
         mobile_link_info_fixed(a) ? "Properties" :

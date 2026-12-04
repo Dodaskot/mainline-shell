@@ -9,17 +9,11 @@ enum { D_SYSTEM_STORAGE=53742,D_SYSTEM_TOP,D_SYSTEM_FILES,D_SYSTEM_STORAGE_REFRE
 enum { SYSTEM_ROW_LP=40,SYSTEM_ROW_SPACING_LP=6,SYSTEM_STORAGE_HEADER_LP=34 };
 
 static bool desktop_system_fixed(const App *a){
-    return desktop_own_glass_frame&&g_strcmp0(desktop_window_page,"settings")==0&&
-        a->screen==SYSTEM&&!a->locked&&!a->qs.visible&&!a->mu.output_sheet&&!a->bt.pairing_kind;
+    return desktop_settings_window_fixed(a)&&a->screen==SYSTEM;
 }
 
 static Rect desktop_system_viewport(const App *a){
-    (void)a;
-    int width=desktop_settings_width(),pad=DESKTOP_CONTENT_MARGIN_LP;
-    int left=width>=640?pad+138+DESKTOP_GRID_GAP_LP:pad;
-    int top=DESKTOP_CAPTION_LP+DESKTOP_GRID_GAP_LP;
-    if(left==pad)top+=SYSTEM_ROW_LP+DESKTOP_GRID_GAP_LP;
-    return (Rect){left,top,width-left-pad,MAX(0,MIN(CH,desktop_file_output_height)-top-pad)};
+    return desktop_settings_column(desktop_settings_body(a),desktop_settings_page_width(a));
 }
 
 static void desktop_system_row(App *a,const char *label,const char *value){
@@ -118,9 +112,11 @@ static void desktop_system_read(App *a){
 }
 
 static void desktop_system_button(App *a,Rect row,int id,int glyph,const char *label,int tone,int offset){
-    desktop_settings_tile(a,row,id,12,tone);
-    icon(a,glyph,row.x+10,row.y+10,20,ORANGE);
-    desktop_settings_label(a,(Rect){row.x+38,row.y,row.w-44,row.h},DESKTOP_FONT_BODY,1,TEXT,tr(label));
+    if(row.y+row.h>a->clip.y&&row.y<a->clip.y+a->clip.h){
+        desktop_settings_tile(a,row,id,12,tone);
+        icon(a,glyph,row.x+12,row.y+10,20,ORANGE);
+        desktop_settings_label(a,(Rect){row.x+42,row.y,row.w-50,row.h},DESKTOP_FONT_BODY,1,TEXT,tr(label));
+    }
     desktop_settings_control(a,row,id,true,label,offset);
 }
 
@@ -128,28 +124,28 @@ static int desktop_system_storage_top(const App *a){
     return (int)a->sys_row_count*(SYSTEM_ROW_LP+SYSTEM_ROW_SPACING_LP)+SYSTEM_ROW_LP+2*DESKTOP_GRID_GAP_LP;
 }
 
+/* One fact: a tinted 40 lp row with the name on the left and the reading on the right (reference 22). */
+static void desktop_system_fact(App *a,Rect row,int glyph,int tone,const char *label,const char *value){
+    if(row.y+row.h<=a->clip.y||row.y>=a->clip.y+a->clip.h)return;
+    int left=CLAMP(row.w*42/100,120,230),icon_width=row.w>=360?44:12;
+    desktop_settings_tile(a,row,0,12,tone);
+    if(icon_width>12)icon(a,glyph,row.x+12,row.y+9,22,ORANGE);
+    desktop_settings_label(a,(Rect){row.x+icon_width,row.y,left-icon_width,row.h},DESKTOP_FONT_BODY,1,TEXT,tr(label));
+    raw_text(true);
+    desktop_settings_label(a,(Rect){row.x+left+8,row.y,row.w-left-20,row.h},DESKTOP_FONT_BODY,1,TEXT,value);
+    raw_text(false);
+}
+
 static void desktop_system_draw_fixed(App *a){
+    Rect body=desktop_settings_page_begin(a,"System information",ICON_INFO);
     Rect view=desktop_system_viewport(a);
     const int gap=DESKTOP_GRID_GAP_LP,row_height=SYSTEM_ROW_LP,stride=row_height+SYSTEM_ROW_SPACING_LP;
-    a->page_content=desktop_system_storage_top(a)+SYSTEM_STORAGE_HEADER_LP+3*stride;
+    a->page_content=desktop_system_storage_top(a)+SYSTEM_STORAGE_HEADER_LP+3*stride+8;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
-    desktop_settings.focus_count=0;
-    if(view.x>DESKTOP_CONTENT_MARGIN_LP){
-        Rect rail={DESKTOP_CONTENT_MARGIN_LP,view.y,138,3*stride+12};
-        desktop_settings_tile(a,rail,0,17,-1);
-        Rect item={rail.x+6,rail.y+6,rail.w-12,row_height};
-        desktop_system_button(a,item,A_BACK,ICON_BACK,"Settings",-1,-1);
-        item.y+=stride;
-        desktop_system_button(a,item,D_SYSTEM_TOP,ICON_INFO,"Overview",0,-1);
-        item.y+=stride;
-        desktop_system_button(a,item,D_SYSTEM_STORAGE,A_STORAGE,"Storage",3,-1);
-    }else{
-        Rect back={view.x,DESKTOP_CAPTION_LP+gap,MIN(160,view.w),row_height};
-        desktop_system_button(a,back,A_BACK,ICON_BACK,"Settings",-1,-1);
-    }
     desktop_system_update_output(a);
     const int origin=view.y-(int)a->page_scroll;
-    a->clip=view;a->clip_active=true;
+    Rect previous=a->clip;bool clipped=a->clip_active;
+    desktop_settings_clip(a,body);
     static const struct {const char *name;int glyph,tone;} facts[]={
         {"Operating system",ICON_LINUX,0},{"Session",ICON_MONITOR,3},{"Architecture",ICON_CPU,2},
         {"Display",ICON_MONITOR,1},{"Processor",ICON_CPU,5},{"Memory",ICON_RAM,4},
@@ -158,47 +154,37 @@ static void desktop_system_draw_fixed(App *a){
     };
     for(unsigned n=0;n<a->sys_row_count;n++){
         const SysRow *info=&a->sys_rows[n];
-        Rect row={view.x,origin+(int)n*stride,view.w,row_height};
-        if(row.y+row.h<=view.y||row.y>=view.y+view.h)continue;
-        int left=CLAMP(row.w*44/100,105,205),icon_width=row.w>=350?40:8;
-        int glyph=ICON_INFO,tone=0;
+        int glyph=ICON_INFO,tone=(int)n%6;
         for(unsigned f=0;f<G_N_ELEMENTS(facts);f++)if(!strcmp(info->label,facts[f].name)){
             glyph=facts[f].glyph;tone=facts[f].tone;
             break;
         }
-        desktop_settings_tile(a,row,0,12,tone);
-        if(icon_width>8)icon(a,glyph,row.x+10,row.y+9,22,ORANGE);
-        desktop_settings_label(a,(Rect){row.x+icon_width,row.y,left-icon_width,row.h},DESKTOP_FONT_BODY,1,TEXT,tr(info->label));
-        desktop_settings_label(a,(Rect){row.x+left+4,row.y,row.w-left-14,row.h},DESKTOP_FONT_BODY,1,TEXT,info->value);
+        desktop_system_fact(a,(Rect){view.x,origin+(int)n*stride,view.w,row_height},glyph,tone,info->label,info->value);
     }
-    Rect button={view.x,origin+(int)a->sys_row_count*stride,MIN(160,(view.w-gap)/2),row_height};
+    Rect button={view.x,origin+(int)a->sys_row_count*stride+4,MIN(180,(view.w-gap)/2),row_height};
     desktop_system_button(a,button,A_REFRESH,ICON_ROTATE,"Refresh",-1,button.y-origin);
-    if(view.x==DESKTOP_CONTENT_MARGIN_LP){
-        button.x+=button.w+gap;
-        desktop_system_button(a,button,D_SYSTEM_STORAGE,A_STORAGE,"Storage",1,button.y-origin);
-    }
+    button.x+=button.w+gap;
+    desktop_system_button(a,button,D_SYSTEM_STORAGE,A_STORAGE,"Storage",1,button.y-origin);
 
     int y=origin+desktop_system_storage_top(a);
-    Rect section={view.x,y,view.w,SYSTEM_STORAGE_HEADER_LP+3*stride-4};
-    desktop_settings_tile(a,section,0,16,-1);
-    icon(a,A_STORAGE,section.x+12,y+7,20,ORANGE);
-    desktop_settings_label(a,(Rect){section.x+39,y,section.w-48,SYSTEM_STORAGE_HEADER_LP},DESKTOP_FONT_TITLE,1,TEXT,tr("Storage"));
-    Rect home={section.x+7,y+SYSTEM_STORAGE_HEADER_LP,section.w-14,row_height};
-    desktop_settings_tile(a,home,0,12,0);
-    icon(a,ICON_HOME,home.x+9,home.y+10,20,ORANGE);
-    desktop_settings_label(a,(Rect){home.x+36,home.y,82,home.h},DESKTOP_FONT_BODY,1,TEXT,tr("Home folder"));
-    desktop_settings_label(a,(Rect){home.x+120,home.y,home.w-128,home.h},DESKTOP_FONT_SECONDARY,1,TEXT,
-                           desktop_system_storage.home[0]?desktop_system_storage.home:tr("Unavailable"));
-    home.y+=stride;
-    desktop_settings_label(a,(Rect){home.x+10,home.y,104,home.h},DESKTOP_FONT_SECONDARY,1,MUTED,tr("Free space"));
-    desktop_settings_label(a,(Rect){home.x+120,home.y,home.w-128,home.h},DESKTOP_FONT_SECONDARY,1,TEXT,
-                           desktop_system_storage.free_space[0]?desktop_system_storage.free_space:tr("Unavailable"));
-    button=(Rect){home.x,home.y+stride,MIN(195,(home.w-gap)/2),row_height};
+    Rect section={view.x,y,view.w,SYSTEM_STORAGE_HEADER_LP+3*stride+4};
+    if(section.y+section.h>a->clip.y&&section.y<a->clip.y+a->clip.h){
+        desktop_settings_tile(a,section,0,16,-1);
+        icon(a,A_STORAGE,section.x+14,y+9,22,ORANGE);
+        desktop_settings_label(a,(Rect){section.x+46,y+2,section.w-56,SYSTEM_STORAGE_HEADER_LP},DESKTOP_FONT_TITLE,1,TEXT,tr("Storage"));
+    }
+    Rect inner={section.x+10,y+SYSTEM_STORAGE_HEADER_LP+4,section.w-20,row_height};
+    desktop_system_fact(a,inner,ICON_HOME,0,"Home folder",
+                        desktop_system_storage.home[0]?desktop_system_storage.home:tr("Unavailable"));
+    inner.y+=stride;
+    desktop_system_fact(a,inner,A_STORAGE,3,"Free space",
+                        desktop_system_storage.free_space[0]?desktop_system_storage.free_space:tr("Unavailable"));
+    button=(Rect){inner.x,inner.y+stride,MIN(200,(inner.w-gap)/2),row_height};
     desktop_system_button(a,button,D_SYSTEM_FILES,A_FILES,"Open in Files",-1,button.y-origin);
     button.x+=button.w+gap;
     desktop_system_button(a,button,D_SYSTEM_STORAGE_REFRESH,ICON_ROTATE,"Refresh volumes",1,button.y-origin);
-    a->clip_active=false;
-    scroll_indicator(a,(Rect){view.x+view.w+5,view.y,3,view.h},a->page_scroll,a->page_content,ORANGE);
+    a->clip=previous;a->clip_active=clipped;
+    desktop_settings_scrollbar(a,view,a->page_scroll,a->page_content);
 }
 
 static void desktop_system_render(App *a){

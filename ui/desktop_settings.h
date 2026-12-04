@@ -12,6 +12,35 @@ enum {
     SETTINGS_KEYBOARD_HEIGHT = 432,
 };
 
+/* The PC window (2026-12-03, the owner: «tiles of the settings on the left, the chosen window on the
+ * right, as in Plasma»). A small window shows the six categories as the reference grid. A category or
+ * a page opens beside a column of the categories. The column has its own band of the canvas below the
+ * page band, so a page keeps the whole 720 lp of the canvas width. */
+enum {
+    DSETTINGS_OVERVIEW_W = SETTINGS_TWO_COLUMNS_LP + 2*DESKTOP_CONTENT_MARGIN_LP,
+    DSETTINGS_OVERVIEW_H = SETTINGS_VIEW_Y + 4 + 3*DESKTOP_SETTINGS_TILE_HEIGHT_LP + 2*DESKTOP_GRID_GAP_LP + 24,
+    DSETTINGS_RAIL_W = 240,
+    DSETTINGS_RAIL_ROW = 44,
+    DSETTINGS_RAIL_STEP = DSETTINGS_RAIL_ROW + 8,
+    DSETTINGS_RAIL_PAD = 12,
+    DSETTINGS_RAIL_X = DESKTOP_CONTENT_MARGIN_LP,
+    DSETTINGS_RAIL_H = DESKTOP_CONTROL_LP + DESKTOP_GRID_GAP_LP + 6*DSETTINGS_RAIL_ROW + 5*8,
+    DSETTINGS_RAIL_CANVAS_Y = 1180,
+    DSETTINGS_PANE_GAP = 24,
+    DSETTINGS_PANE_X = DSETTINGS_RAIL_X + DSETTINGS_RAIL_W,
+    DSETTINGS_SPLIT_MIN_W = 760,
+    DSETTINGS_SPLIT_MIN_H = SETTINGS_SEARCH_Y + DSETTINGS_RAIL_H + DESKTOP_CONTENT_MARGIN_LP,
+    DSETTINGS_BODY_Y = SETTINGS_SEARCH_Y + DESKTOP_CONTROL_LP + DESKTOP_GRID_GAP_LP,
+    DSETTINGS_ROW_H = 56,
+    DSETTINGS_ROW_STEP = DSETTINGS_ROW_H + 8,
+    DSETTINGS_PAGE_W = 560,
+};
+
+/* Inline controls of the category pages and the per-device actions of Bluetooth. */
+enum { D_SETTINGS_VOLUME_DOWN=53760, D_SETTINGS_VOLUME_UP, D_SETTINGS_LIGHT_DOWN, D_SETTINGS_LIGHT_UP,
+       D_SETTINGS_MUTE, D_SETTINGS_SHORTCUTS, D_SETTINGS_RAIL_CLEAR,
+       D_BT_CONNECT=53800 /* ..53823 */, D_BT_FORGET=53830 /* ..53853 */ };
+
 enum SettingsGroup {
     SETTINGS_CONNECTIONS, SETTINGS_DISPLAY, SETTINGS_SOUND, SETTINGS_APPEARANCE,
     SETTINGS_INPUT, SETTINGS_SESSION, SETTINGS_GROUPS
@@ -26,35 +55,52 @@ static const struct { const char *label; int icon; } settings_groups[SETTINGS_GR
     {"System and session",ICON_TUNE},
 };
 
+/* What a row of a category does: open a page, switch, slide or start something. */
+enum { DSETTING_PAGE, DSETTING_TOGGLE, DSETTING_SLIDER, DSETTING_ACTION };
+/* Touch rows stay in the phone and recovery layouts; PC rows only in the PC window. */
+enum { DSETTING_ALL, DSETTING_PC, DSETTING_TOUCH };
+
 typedef struct DesktopSetting {
     int group,id,icon;
     const char *label, *hint;
+    int kind, scope;
+    const char *detail;
 } DesktopSetting;
 
 typedef struct { int action, top, height; } SettingsFocusable;
 
 static const DesktopSetting desktop_setting_items[]={
-    {SETTINGS_CONNECTIONS,D_NETWORK,ICON_WIFI,"Wi-Fi","Wireless networks"},
-    {SETTINGS_CONNECTIONS,D_BLUETOOTH,ICON_PHONE_BT,"Bluetooth","Connected devices"},
-    {SETTINGS_DISPLAY,A_DISPLAY,ICON_DISPLAY,"Display settings","Resolution, scale and refresh rate"},
-    {SETTINGS_DISPLAY,D_ROTATION,ICON_DISPLAY,"Auto-rotate","Display orientation"},
-    {SETTINGS_SOUND,D_SOUND,ICON_SPEAKER,"Sound settings","Volume and audio output"},
-    {SETTINGS_APPEARANCE,A_THEME,ICON_THEME,"Theme",NULL},
-    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER,ICON_IMAGE,"Wallpaper",NULL},
-    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER_RESET,ICON_IMAGE,"Use theme wallpaper",NULL},
-    {SETTINGS_APPEARANCE,A_GLASS,ICON_SUN,"Glass",NULL},
-    {SETTINGS_APPEARANCE,A_ANIMATIONS,ICON_ANIMATION,"Animations",NULL},
-    {SETTINGS_APPEARANCE,D_DESKTOP_PANELS,ICON_TUNE,"Configure panel",NULL},
-    {SETTINGS_APPEARANCE,A_TERMINAL_THEME,ICON_TERM_COLORS,"Terminal colors",NULL},
-    {SETTINGS_INPUT,A_NAV_MODE,ICON_NAV,"Gestures","Navigation"},
-    {SETTINGS_INPUT,A_NAV_MODE+1,ICON_NAV,"Buttons","Navigation"},
-    {SETTINGS_INPUT,A_NAV_MODE+2,ICON_NAV,"Hidden","Navigation"},
-    {SETTINGS_INPUT,D_PANEL_KEYBOARD,ICON_TERMINAL,"On-screen keyboard",NULL},
-    {SETTINGS_INPUT,A_LANGUAGE,ICON_LANGUAGE,"Language",NULL},
-    {SETTINGS_SESSION,A_SYSTEM,ICON_INFO,"System information",NULL},
-    {SETTINGS_SESSION,A_POWER,A_POWER,"Power",NULL},
-    {SETTINGS_SESSION,D_LOCK,ICON_LOCK,"Lock session",NULL},
-    {SETTINGS_SESSION,D_SYSTEM_SETTINGS,ICON_TUNE,"System settings",NULL},
+    {SETTINGS_CONNECTIONS,D_NETWORK,ICON_WIFI,"Wi-Fi","Wireless networks",DSETTING_PAGE,DSETTING_ALL,NULL},
+    {SETTINGS_CONNECTIONS,D_BLUETOOTH,ICON_BLUETOOTH,"Bluetooth","Connected devices",DSETTING_PAGE,DSETTING_ALL,
+     "Headphones, keyboards and mice"},
+    {SETTINGS_DISPLAY,A_DISPLAY,ICON_MONITOR,"Displays","Resolution, refresh rate and scale",DSETTING_PAGE,DSETTING_PC,NULL},
+    {SETTINGS_DISPLAY,A_DISPLAY,ICON_DISPLAY,"Display settings","Resolution, scale and refresh rate",DSETTING_PAGE,DSETTING_TOUCH,NULL},
+    {SETTINGS_DISPLAY,A_QS_BRIGHTNESS,ICON_SUN,"Brightness",NULL,DSETTING_SLIDER,DSETTING_PC,NULL},
+    {SETTINGS_DISPLAY,D_ROTATION,ICON_ROTATE,"Auto-rotate","Display orientation",DSETTING_TOGGLE,DSETTING_ALL,NULL},
+    {SETTINGS_SOUND,A_QS_VOLUME,ICON_SPEAKER,"Output volume",NULL,DSETTING_SLIDER,DSETTING_PC,NULL},
+    {SETTINGS_SOUND,D_SETTINGS_MUTE,ICON_MUTE,"Mute",NULL,DSETTING_TOGGLE,DSETTING_PC,"Silence every output"},
+    {SETTINGS_SOUND,D_SOUND,ICON_SPEAKER_BOX,"Sound mixer",NULL,DSETTING_ACTION,DSETTING_PC,"Output devices and the volume of each application"},
+    {SETTINGS_SOUND,D_SOUND,ICON_SPEAKER,"Sound settings","Volume and audio output",DSETTING_PAGE,DSETTING_TOUCH,NULL},
+    {SETTINGS_APPEARANCE,A_THEME,ICON_THEME,"Theme",NULL,DSETTING_PAGE,DSETTING_ALL,"Colors of the desktop and its windows"},
+    {SETTINGS_APPEARANCE,A_GLASS,ICON_LAYERS,"Light and glass",NULL,DSETTING_PAGE,DSETTING_PC,"Quality, light and reflections"},
+    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER,ICON_IMAGE,"Wallpaper",NULL,DSETTING_ACTION,DSETTING_ALL,"Choose a photo in Files"},
+    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER_RESET,ICON_IMAGE,"Use theme wallpaper",NULL,DSETTING_ACTION,DSETTING_ALL,NULL},
+    {SETTINGS_APPEARANCE,A_GLASS,ICON_SUN,"Glass",NULL,DSETTING_PAGE,DSETTING_TOUCH,NULL},
+    {SETTINGS_APPEARANCE,A_ANIMATIONS,ICON_ANIMATION,"Animations",NULL,DSETTING_PAGE,DSETTING_ALL,"Motion between pages and windows"},
+    {SETTINGS_APPEARANCE,D_DESKTOP_PANELS,ICON_TUNE,"Configure panel",NULL,DSETTING_ACTION,DSETTING_ALL,"Panels, dock and their items"},
+    {SETTINGS_APPEARANCE,A_TERMINAL_THEME,ICON_TERM_COLORS,"Terminal colors",NULL,DSETTING_PAGE,DSETTING_ALL,"Background, text and palette"},
+    {SETTINGS_INPUT,A_NAV_MODE,ICON_NAV,"Gestures","Navigation",DSETTING_PAGE,DSETTING_TOUCH,NULL},
+    {SETTINGS_INPUT,A_NAV_MODE+1,ICON_NAV,"Buttons","Navigation",DSETTING_PAGE,DSETTING_TOUCH,NULL},
+    {SETTINGS_INPUT,A_NAV_MODE+2,ICON_NAV,"Hidden","Navigation",DSETTING_PAGE,DSETTING_TOUCH,NULL},
+    {SETTINGS_INPUT,D_SETTINGS_SHORTCUTS,ICON_KEYBOARD,"Keyboard shortcuts",NULL,DSETTING_ACTION,DSETTING_PC,
+     "Key bindings and i3 or Sway import"},
+    {SETTINGS_INPUT,D_PANEL_KEYBOARD,ICON_TERMINAL,"On-screen keyboard",NULL,DSETTING_ACTION,DSETTING_ALL,"Show or hide the keyboard"},
+    {SETTINGS_INPUT,A_LANGUAGE,ICON_LANGUAGE,"Language",NULL,DSETTING_PAGE,DSETTING_ALL,NULL},
+    {SETTINGS_SESSION,A_SYSTEM,ICON_INFO,"System information",NULL,DSETTING_PAGE,DSETTING_ALL,"Hardware, session and storage"},
+    {SETTINGS_SESSION,A_POWER,A_POWER,"Power",NULL,DSETTING_PAGE,DSETTING_ALL,"Suspend, log out, restart or power off"},
+    {SETTINGS_SESSION,D_LOCK,ICON_LOCK,"Lock session",NULL,DSETTING_ACTION,DSETTING_ALL,NULL},
+    {SETTINGS_SESSION,D_SYSTEM_SETTINGS,ICON_TUNE,"System settings",NULL,DSETTING_ACTION,DSETTING_ALL,
+     "The settings application of the system"},
 };
 
 static struct {
@@ -62,18 +108,39 @@ static struct {
     int64_t overview_scroll;
     bool keyboard,touch_action;
     char query[192];
-    SettingsFocusable focus_order[G_N_ELEMENTS(desktop_setting_items)+8];
+    SettingsFocusable focus_order[G_N_ELEMENTS(desktop_setting_items)+96];
     size_t focus_count;
     int focus_action;
+    App *app;
+    /* One drag of an inline slider: its action, the drawn track and the level it shows. */
+    int slider_action, slider_level;
 } desktop_settings={.group=-1};
 
 static bool desktop_settings_visible(const App *a){
     return desktop_mode&&a->screen==TOOLS&&!a->qs.visible;
 }
 
+static bool desktop_settings_prompt_page(const App *a){
+    return a->screen==FILE_PROMPT&&(a->fs_prompt_kind==J_WIFI_SSID||a->fs_prompt_kind==J_WIFI_PASS||
+                                    a->fs_prompt_kind==J_THEME_NAME);
+}
+
+/* Every page of the PC Settings window: drawn at fixed logical sizes beside the category column. */
+static bool desktop_settings_window_fixed(const App *a){
+    if(!desktop_mode||!desktop_own_glass_frame||g_strcmp0(desktop_window_page,"settings")||
+       a->locked||a->qs.visible||a->mu.output_sheet)return false;
+    switch(a->screen){
+    case TOOLS: case THEME: case THEME_EDITOR: case GLASS_SETTINGS: case SYSTEM: case POWER: case POWER_MENU:
+    case POWER_CONFIRM: case DISPLAY_SETTINGS: case WIFI: case ANIMATIONS: case LANGUAGE: case TERMINAL_THEME:
+        return !a->bt.pairing_kind;
+    case BT_PAGE: return true;
+    case FILE_PROMPT: return desktop_settings_prompt_page(a)&&!a->bt.pairing_kind;
+    default: return false;
+    }
+}
+
 static bool desktop_settings_fixed(const App *a){
-    return desktop_own_glass_frame&&desktop_window_page&&!strcmp(desktop_window_page,"settings")&&
-        desktop_settings_visible(a)&&!a->locked&&!a->mu.output_sheet&&!a->bt.pairing_kind;
+    return desktop_settings_window_fixed(a)&&a->screen==TOOLS&&!a->bt.pairing_kind;
 }
 
 static int desktop_settings_width(void){
@@ -82,6 +149,65 @@ static int desktop_settings_width(void){
 
 static int desktop_settings_caption_controls(void){
     return desktop_settings_width()-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;
+}
+
+/* The overview: the six categories, or what the search found, before a category is chosen. */
+static bool desktop_settings_overview(const App *a){
+    return a->screen==TOOLS&&desktop_settings.group<0;
+}
+
+static bool desktop_settings_split(const App *a){
+    return desktop_settings_window_fixed(a)&&!desktop_settings_overview(a)&&
+        desktop_file_output_width>=DSETTINGS_SPLIT_MIN_W&&desktop_file_output_height>=DSETTINGS_SPLIT_MIN_H;
+}
+
+/* The category a page belongs to: it stays lit in the column while the page is open. */
+static int desktop_settings_screen_group(const App *a){
+    switch(a->screen){
+    case WIFI: case BT_PAGE: return SETTINGS_CONNECTIONS;
+    case DISPLAY_SETTINGS: return SETTINGS_DISPLAY;
+    case THEME: case THEME_EDITOR: case GLASS_SETTINGS: case ANIMATIONS: case TERMINAL_THEME: return SETTINGS_APPEARANCE;
+    case LANGUAGE: return SETTINGS_INPUT;
+    case SYSTEM: case POWER: case POWER_MENU: case POWER_CONFIRM: return SETTINGS_SESSION;
+    case FILE_PROMPT: return a->fs_prompt_kind==J_THEME_NAME?SETTINGS_APPEARANCE:SETTINGS_CONNECTIONS;
+    default: return desktop_settings.group;
+    }
+}
+
+typedef struct { bool split; int band_x, band_w, bottom; Rect pane; } DesktopSettingsFrame;
+
+/* The page band: canvas x 0..band_w maps to the window at band_x. Below the 48 lp caption the pane
+ * starts with its header row; the column band (split only) lies below DSETTINGS_RAIL_CANVAS_Y. */
+static DesktopSettingsFrame desktop_settings_frame(const App *a){
+    DesktopSettingsFrame f={0};
+    int width=desktop_file_output_width,height=desktop_file_output_height,pad=DESKTOP_CONTENT_MARGIN_LP;
+    f.split=desktop_settings_split(a);
+    f.bottom=MIN(height,f.split?DSETTINGS_RAIL_CANVAS_Y-pad:CH)-pad;
+    if(f.split){
+        int room=MAX(0,width-DSETTINGS_PANE_X);
+        f.band_w=MIN(room,CW);
+        f.band_x=DSETTINGS_PANE_X+(room-f.band_w)/2;
+        f.pane=(Rect){DSETTINGS_PANE_GAP,SETTINGS_SEARCH_Y,MAX(0,f.band_w-2*DSETTINGS_PANE_GAP),0};
+    }else{
+        f.band_w=MIN(width,CW);
+        f.band_x=(width-f.band_w)/2;
+        f.pane=(Rect){pad,SETTINGS_SEARCH_Y,MAX(0,f.band_w-2*pad),0};
+    }
+    f.pane.h=MAX(0,f.bottom-f.pane.y);
+    return f;
+}
+
+/* Below the pane's header: what a page scrolls. */
+static Rect desktop_settings_body(const App *a){
+    Rect pane=desktop_settings_frame(a).pane;
+    int top=DSETTINGS_BODY_Y;
+    return (Rect){pane.x,top,pane.w,MAX(0,pane.y+pane.h-top)};
+}
+
+/* A page's own column: at most WIDTH, centred in the pane. */
+static Rect desktop_settings_column(Rect body,int width){
+    int w=MIN(body.w,width);
+    return (Rect){body.x+(body.w-w)/2,body.y,w,body.h};
 }
 
 /* Only the inherited touch keyboard uses its own canvas units. The search,
@@ -93,7 +219,7 @@ static double desktop_settings_keyboard_scale(void){
 }
 
 static Rect desktop_settings_viewport(const App *a){
-    (void)a;
+    if(!desktop_settings_overview(a))return desktop_settings_body(a);
     int bottom=MIN(desktop_file_output_height-DESKTOP_CONTENT_MARGIN_LP,
                    desktop_settings.keyboard?SETTINGS_KEYBOARD_Y:CH);
     if(desktop_settings.keyboard)
@@ -114,6 +240,9 @@ static void desktop_settings_control(App *a,Rect r,int id,bool enabled,const cha
 
 static void desktop_settings_focus_search(App *a){
     cancel_pointer(a);
+    /* A narrow window has no column: its search field is the overview's. */
+    if(desktop_settings_window_fixed(a)&&a->screen==TOOLS&&!desktop_settings_split(a)&&!desktop_settings.query[0])
+        desktop_settings.group=-1;
     a->tools_scroll=0;
     a->focus=-1;
     desktop_settings.focus_action=D_SETTINGS_SEARCH;
@@ -129,7 +258,7 @@ static void desktop_settings_step_focus(App *a,int step){
     if(n==count)n=step>0?0:count-1;
     else n=step>0?(n+1)%count:(n+count-1)%count;
     SettingsFocusable focus=desktop_settings.focus_order[n];
-    bool page=desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a);
+    bool page=(desktop_settings_window_fixed(a)&&a->screen!=TOOLS)||mobile_settings_leaf_fixed(a);
     int64_t scroll=page?a->page_scroll:a->tools_scroll;
     if(focus.top>=0){
         int height=page?page_viewport(a).h:tools_viewport(a).h;
@@ -166,6 +295,7 @@ static void desktop_settings_append(App *a,uint32_t cp){
 }
 
 static void desktop_settings_open(App *a){
+    desktop_settings.app=a;
     desktop_settings.group=-1;
     desktop_settings.overview_scroll=0;
     desktop_settings.keyboard=false;
@@ -179,8 +309,8 @@ static void desktop_settings_open(App *a){
 
 static bool desktop_setting_matches(const DesktopSetting *item,char **words){
     char label[512];
-    snprintf(label,sizeof(label),"%s %s %s",tr(item->label),tr(settings_groups[item->group].label),
-             item->hint?tr(item->hint):"");
+    snprintf(label,sizeof(label),"%s %s %s %s",tr(item->label),tr(settings_groups[item->group].label),
+             item->hint?tr(item->hint):"",item->detail&&item->scope==DSETTING_PC?tr(item->detail):"");
     char *folded=g_utf8_casefold(label,-1);
     bool matches=true;
     for(char **word=words;*word;word++)
@@ -268,68 +398,509 @@ static bool desktop_setting_selected(const App *a,const DesktopSetting *item,boo
         (item->id==D_ROTATION&&enabled&&desktop_rotation_enabled());
 }
 
-static void desktop_tools_fixed(App *a,const DesktopSetting *const *shown,int count,bool overview,bool searching){
-    desktop_settings.focus_count=0;
-    Rect view=desktop_settings_viewport(a);
-    int available=view.w-2*DESKTOP_CONTENT_MARGIN_LP;
-    int columns=overview&&available>=SETTINGS_TWO_COLUMNS_LP?2:1;
-    int gap=DESKTOP_GRID_GAP_LP;
-    int max_width=2*DESKTOP_SETTINGS_TILE_WIDTH_LP+gap;
-    int width=MIN(available,overview?DESKTOP_SETTINGS_TILE_WIDTH_LP:max_width);
-    int grid_width=columns*width+(columns-1)*gap;
-    int left=(view.w-grid_width)/2;
-    int field_width=MIN(available,max_width);
-    Rect search={(view.w-field_width)/2,SETTINGS_SEARCH_Y,field_width,DESKTOP_CONTROL_LP};
-    if(desktop_settings.group>=0){
-        Rect back={search.x,search.y,DESKTOP_CONTROL_LP,search.h};
-        desktop_settings_tile(a,back,A_BACK,12,-1);
-        icon(a,ICON_BACK,back.x+10,back.y+9,22,ORANGE);
-        desktop_settings_control(a,back,A_BACK,true,"Back",-1);
-        search.x+=back.w+8;
-        search.w-=back.w+8;
+/* What a PC row can do now. A row whose service is missing stays, muted, with the reason. */
+static bool desktop_setting_available(const App *a,const DesktopSetting *item){
+    switch(item->id){
+    case A_QS_VOLUME: case D_SETTINGS_MUTE: return a->sound_available;
+    case A_QS_BRIGHTNESS: return display_slider_ready(a);
+    default: return desktop_setting_enabled(item);
     }
+}
+
+static const char *desktop_setting_reason(const App *a,const DesktopSetting *item){
+    if(desktop_setting_available(a,item))return item->detail?item->detail:item->hint;
+    switch(item->id){
+    case A_QS_VOLUME: case D_SETTINGS_MUTE: return "Audio output unavailable";
+    case A_QS_BRIGHTNESS: return "No adjustable backlight";
+    case D_ROTATION: return "No orientation sensor";
+    case D_LOCK: return "No screen locker in this session";
+    case D_PANEL_KEYBOARD: return "No on-screen keyboard installed";
+    default: return "Unavailable";
+    }
+}
+
+/* Light around the body, never a line (2026-12-03, the owner): the chosen category glows in its
+ * own tone. The halo fades within 8 lp, inside the column band's margin. */
+static void desktop_settings_glow(App *a,Rect r,int radius,int tone){
+    if(ui_effects==FX_OFF)return;
+    uint32_t base=tone>=0&&tone<6?ui_theme->tile_ink[tone]:ORANGE;
+    uint32_t halo=fx_light()?mix_rgb(base,0xffffffu,90u):mix_rgb(base,0xffffffu,40u);
+    fx_over(a,(Rect){r.x-10,r.y-10,r.w+20,r.h+20});
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,
+                       0,0,nx(8),halo,fx_light()?230u:170u);
+}
+
+static void desktop_settings_switch(App *a,Rect track,bool on,bool enabled){
+    flat_fill(a,track,track.h/2,on&&enabled?ORANGE:LINE);
+    int knob=track.h/2-3;
+    vector_circle(a,on&&enabled?track.x+track.w-track.h/2:track.x+track.h/2,track.y+track.h/2,knob,knob,ui_theme->knob);
+}
+
+/* − track + of a 40 lp slider. The track is one control: a press or a drag sets the level
+ * (desktop_settings_slider_pointer), and assistive clients see it as a slider. */
+static Rect desktop_settings_slider_track(Rect hit){
+    return (Rect){hit.x+10,hit.y+hit.h/2-3,MAX(1,hit.w-20),6};
+}
+
+static void desktop_settings_slider(App *a,Rect area,int track_action,int down_action,int up_action,int level,
+                                    int low,int high,bool wraps,bool enabled,const char *name,const char *keys,int offset){
+    char label[160];
+    Rect minus={area.x,area.y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+    Rect plus={area.x+area.w-DESKTOP_CONTROL_LP,area.y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+    Rect hit={minus.x+minus.w+4,area.y,MAX(1,plus.x-4-(minus.x+minus.w+4)),DESKTOP_CONTROL_LP};
+    if(desktop_settings.slider_action==track_action&&a->pointer_down)level=desktop_settings.slider_level;
+    level=CLAMP(level,low,high);
+    Rect track=desktop_settings_slider_track(hit);
+    int knob=track.x+(int)((int64_t)track.w*(level-low)/MAX(1,high-low));
+    flat_fill(a,track,3,LINE);
+    if(enabled&&knob>track.x)flat_fill(a,(Rect){track.x,track.y,knob-track.x,track.h},3,ORANGE);
+    if(enabled){
+        vector_circle(a,knob,track.y+3,9,9,mix_rgb(LINE,TEXT,40u));
+        vector_circle(a,knob,track.y+3,8,8,ui_theme->knob);
+    }
+    /* Tab reaches − and +; the track answers the pointer and assistive clients. */
+    register_labeled_button(a,hit,track_action,enabled,0,tr(name));
+    Rect sides[]={minus,plus};
+    for(int up=0;up<2;up++){
+        Rect key=sides[up];
+        int id=up?up_action:down_action,cx=key.x+key.w/2,cy=key.y+key.h/2;
+        bool usable=enabled&&(wraps||(up?level<high:level>low));
+        desktop_settings_tile(a,key,id,12,-1);
+        line(a,cx-7,cy,cx+7,cy,2,usable?TEXT:MUTED);
+        if(up)line(a,cx,cy-7,cx,cy+7,2,usable?TEXT:MUTED);
+        snprintf(label,sizeof(label),"%s %s",tr(keys),up?"+":"−");
+        desktop_settings_control(a,key,id,usable,label,offset);
+    }
+}
+
+/* The page header: Back, the page's sign and its name. Back and Escape go one level up. */
+static void desktop_settings_header(App *a,const char *title,int glyph){
+    Rect pane=desktop_settings_frame(a).pane;
+    Rect back={pane.x,pane.y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+    desktop_settings_tile(a,back,A_BACK,12,-1);
+    icon(a,ICON_BACK,back.x+9,back.y+9,22,ORANGE);
+    desktop_settings_control(a,back,A_BACK,true,"Back",-1);
+    int x=back.x+back.w+DESKTOP_GRID_GAP_LP;
+    if(glyph){desktop_settings_group_icon(a,glyph,x,pane.y+9,22,ORANGE);x+=34;}
+    desktop_settings_label(a,(Rect){x,pane.y,pane.x+pane.w-x,DESKTOP_CONTROL_LP},DESKTOP_FONT_TITLE,1,TEXT,tr(title));
+}
+
+static void desktop_settings_search_field(App *a,Rect search){
+    bool searching=desktop_settings.query[0];
     Rect field=search;
-    if(searching)field.w-=DESKTOP_CONTROL_LP;
-    desktop_settings_tile(a,search,D_SETTINGS_SEARCH,12,-1);
+    if(searching)field.w-=DESKTOP_CONTROL_LP+8;
+    desktop_settings_tile(a,field,D_SETTINGS_SEARCH,12,-1);
     icon(a,ICON_SEARCH,field.x+12,field.y+9,22,ORANGE);
     desktop_settings_label(a,(Rect){field.x+44,field.y,field.w-52,field.h},DESKTOP_FONT_BODY,1,
         searching?TEXT:MUTED,searching?desktop_settings.query:tr("Search settings"));
     desktop_settings_control(a,field,D_SETTINGS_SEARCH,true,"Search settings",-1);
     if(searching){
-        Rect clear={field.x+field.w,field.y,DESKTOP_CONTROL_LP,field.h};
+        Rect clear={field.x+field.w+8,field.y,DESKTOP_CONTROL_LP,field.h};
         desktop_settings_tile(a,clear,D_SETTINGS_CLEAR,12,-1);
         icon(a,ICON_CLOSE,clear.x+9,clear.y+9,22,ORANGE);
         desktop_settings_control(a,clear,D_SETTINGS_CLEAR,true,"Clear search",-1);
     }
+}
 
-    int stride=DESKTOP_SETTINGS_TILE_HEIGHT_LP+gap;
-    int rows=(count+columns-1)/columns;
+/* The category column, drawn in its own canvas band (layout_settings_window places it). */
+static void desktop_settings_rail(App *a){
+    const int x=DSETTINGS_RAIL_X,top=DSETTINGS_RAIL_CANVAS_Y+DSETTINGS_RAIL_PAD;
+    bool previous=a->clip_active;
+    a->clip_active=false;
+    desktop_settings_search_field(a,(Rect){x,top,DSETTINGS_RAIL_W,DESKTOP_CONTROL_LP});
+    int current=a->screen==TOOLS&&desktop_settings.query[0]?-1:desktop_settings_screen_group(a);
+    for(int group=0;group<SETTINGS_GROUPS;group++){
+        Rect row={x,top+DESKTOP_CONTROL_LP+DESKTOP_GRID_GAP_LP+group*DSETTINGS_RAIL_STEP,DSETTINGS_RAIL_W,DSETTINGS_RAIL_ROW};
+        bool chosen=group==current;
+        int id=D_SETTINGS_GROUP+group;
+        if(chosen)desktop_settings_glow(a,row,14,group);
+        desktop_settings_tile(a,row,id,14,group);
+        if(chosen)veil(a,row,14,ORANGE,fx_light()?40u:56u);
+        int glyph=group==SETTINGS_DISPLAY?ICON_SUN:settings_groups[group].icon;
+        desktop_settings_group_icon(a,glyph,row.x+12,row.y+(row.h-22)/2,22,ORANGE);
+        desktop_settings_label(a,(Rect){row.x+46,row.y,row.w-(chosen?54:80),row.h},DESKTOP_FONT_BODY,1,TEXT,
+                               tr(settings_groups[group].label));
+        if(!chosen)icon(a,ICON_CHEVRON,row.x+row.w-28,row.y+(row.h-18)/2,18,MUTED);
+        desktop_settings_control(a,row,id,true,settings_groups[group].label,-1);
+    }
+    a->clip_active=previous;
+}
+
+/* The frame of every page in the split window: the column, the header, and the body to draw in. */
+static Rect desktop_settings_page_begin(App *a,const char *title,int glyph){
+    desktop_settings.focus_count=0;
+    if(desktop_settings_split(a))desktop_settings_rail(a);
+    desktop_settings_header(a,title,glyph);
+    return desktop_settings_body(a);
+}
+
+/* Shadows and glows reach past a control. A page clips only its scroll edges, at the band's width. */
+static void desktop_settings_clip(App *a,Rect body){
+    DesktopSettingsFrame f=desktop_settings_frame(a);
+    a->clip=(Rect){0,body.y,f.band_w,body.h};
+    a->clip_active=true;
+}
+
+static void desktop_settings_scrollbar(App *a,Rect body,int64_t scroll,int64_t content){
+    if(content<=body.h||body.h<=0)return;
+    DesktopSettingsFrame f=desktop_settings_frame(a);
+    int x=MIN(body.x+body.w+6,f.band_w-6);
+    scroll_indicator(a,(Rect){x,body.y,3,body.h},scroll,content,ORANGE);
+}
+
+/* One row of a category or of the search: its sign, name and note, and its control on the right. */
+static void desktop_settings_item(App *a,Rect row,const DesktopSetting *item,int tone,int offset,bool searching){
+    bool enabled=desktop_setting_available(a,item);
+    const char *note=searching?settings_groups[item->group].label:desktop_setting_reason(a,item);
+    char amount[48]="";
+    bool slider=item->kind==DSETTING_SLIDER;
+    int level=0;
+    if(item->id==A_QS_VOLUME)level=a->sound_volume;
+    else if(item->id==A_QS_BRIGHTNESS)level=(int)display_shown_percent(a);
+    if(slider&&enabled){
+        if(desktop_settings.slider_action==item->id&&a->pointer_down)level=desktop_settings.slider_level;
+        snprintf(amount,sizeof(amount),"%d%%",level);
+        if(item->id==A_QS_VOLUME&&desktop_sound_muted())snprintf(amount,sizeof(amount),"%d%% · %s",level,tr("Muted"));
+        note=amount;
+    }
+    bool visible=row.y+row.h>a->clip.y&&row.y<a->clip.y+a->clip.h;
+    int control_w=slider?MIN(260,row.w*45/100):item->kind==DSETTING_TOGGLE?62:34;
+    if(visible){
+        desktop_settings_tile(a,row,slider?0:item->id,16,enabled?tone:-1);
+        desktop_settings_group_icon(a,item->icon,row.x+16,row.y+(row.h-22)/2,22,enabled?ORANGE:MUTED);
+        Rect title={row.x+52,row.y+8,row.w-64-control_w,22};
+        if(!note||!*note)title=(Rect){row.x+52,row.y,row.w-64-control_w,row.h};
+        desktop_settings_label(a,title,DESKTOP_FONT_BODY,1,enabled?TEXT:MUTED,tr(item->label));
+        if(note&&*note)desktop_settings_label(a,(Rect){title.x,row.y+30,title.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,
+                                              note==amount?note:tr(note));
+        if(item->kind==DSETTING_TOGGLE){
+            bool on=item->id==D_ROTATION?desktop_rotation_enabled():item->id==D_SETTINGS_MUTE?desktop_sound_muted():false;
+            desktop_settings_switch(a,(Rect){row.x+row.w-62,row.y+(row.h-24)/2,46,24},on,enabled);
+        }else if(!slider)icon(a,ICON_CHEVRON,row.x+row.w-30,row.y+(row.h-18)/2,18,enabled?MUTED:LINE);
+    }
+    if(slider){
+        Rect area={row.x+row.w-12-control_w,row.y+(row.h-DESKTOP_CONTROL_LP)/2,control_w,DESKTOP_CONTROL_LP};
+        bool volume=item->id==A_QS_VOLUME;
+        desktop_settings_slider(a,area,item->id,volume?D_SETTINGS_VOLUME_DOWN:D_SETTINGS_LIGHT_DOWN,
+                                volume?D_SETTINGS_VOLUME_UP:D_SETTINGS_LIGHT_UP,level,volume?0:1,100,false,enabled,
+                                item->label,item->label,offset+(row.h-DESKTOP_CONTROL_LP)/2);
+    }else desktop_settings_control(a,row,item->id,enabled,item->label,offset);
+}
+
+/* The six categories as the reference grid: 288 x 60 lp tiles, two columns when they fit. */
+static void desktop_settings_overview_grid(App *a,Rect view){
+    int available=view.w-2*DESKTOP_CONTENT_MARGIN_LP;
+    int columns=available>=SETTINGS_TWO_COLUMNS_LP?2:1;
+    int gap=DESKTOP_GRID_GAP_LP,width=MIN(available,DESKTOP_SETTINGS_TILE_WIDTH_LP);
+    int grid_width=columns*width+(columns-1)*gap,left=(view.w-grid_width)/2;
+    int stride=DESKTOP_SETTINGS_TILE_HEIGHT_LP+gap,rows=(SETTINGS_GROUPS+columns-1)/columns;
     a->tools_content=MAX(1,rows*stride-gap+8);
-    int64_t limit=tools_max_scroll(a);
-    a->tools_scroll=MIN(a->tools_scroll,limit);
-    a->clip_active=true;a->clip=view;
-    for(int n=0;n<count;n++){
+    a->tools_scroll=MIN(a->tools_scroll,tools_max_scroll(a));
+    for(int n=0;n<SETTINGS_GROUPS;n++){
         /* Three paired rows reproduce the reference's two columns. The
          * same reading order survives on a single narrow column. */
         int group=(n%2)*3+n/2;
         int offset=4+(n/columns)*stride;
         Rect row={left+(n%columns)*(width+gap),view.y+offset-(int)a->tools_scroll,width,DESKTOP_SETTINGS_TILE_HEIGHT_LP};
-        const DesktopSetting *item=overview?NULL:shown[n];
-        bool enabled=!item||desktop_setting_enabled(item);
-        int action=item?item->id:D_SETTINGS_GROUP+group;
-        int glyph=item?item->icon:group==SETTINGS_DISPLAY?ICON_SUN:settings_groups[group].icon;
-        const char *label=item?item->label:settings_groups[group].label;
-        const char *detail=item?(searching?settings_groups[item->group].label:item->hint):NULL;
+        int action=D_SETTINGS_GROUP+group,glyph=group==SETTINGS_DISPLAY?ICON_SUN:settings_groups[group].icon;
         if(row.y+row.h>view.y&&row.y<view.y+view.h)
-            desktop_settings_row_fixed(a,row,action,glyph,label,detail,enabled,
-                item&&desktop_setting_selected(a,item,enabled),overview?group:-1);
-        desktop_settings_control(a,row,action,enabled,label,offset);
+            desktop_settings_row_fixed(a,row,action,glyph,settings_groups[group].label,NULL,true,false,group);
+        desktop_settings_control(a,row,action,true,settings_groups[group].label,offset);
     }
-    if(!count)desktop_settings_label(a,(Rect){search.x,view.y+8,search.w,32},DESKTOP_FONT_BODY,1,
-        MUTED,tr("No settings found"));
-    a->clip_active=false;
-    scroll_indicator(a,(Rect){view.w-8,view.y,3,view.h},a->tools_scroll,a->tools_content,ORANGE);
+}
+
+static void desktop_tools_fixed(App *a,const DesktopSetting *const *shown,int count,bool overview,bool searching){
+    desktop_settings.focus_count=0;
+    if(desktop_settings_overview(a)){
+        Rect view=desktop_settings_viewport(a);
+        int available=view.w-2*DESKTOP_CONTENT_MARGIN_LP;
+        int field_width=MIN(available,2*DESKTOP_SETTINGS_TILE_WIDTH_LP+DESKTOP_GRID_GAP_LP);
+        desktop_settings_search_field(a,(Rect){(view.w-field_width)/2,SETTINGS_SEARCH_Y,field_width,DESKTOP_CONTROL_LP});
+        Rect previous=a->clip;bool clipped=a->clip_active;
+        a->clip=(Rect){0,view.y,view.w,view.h};a->clip_active=true;
+        if(overview)desktop_settings_overview_grid(a,view);
+        else{
+            Rect list={(view.w-field_width)/2,view.y+4,field_width,view.h};
+            a->tools_content=MAX(1,count*DSETTINGS_ROW_STEP);
+            a->tools_scroll=MIN(a->tools_scroll,tools_max_scroll(a));
+            for(int n=0;n<count;n++){
+                int offset=4+n*DSETTINGS_ROW_STEP;
+                Rect row={list.x,view.y+offset-(int)a->tools_scroll,list.w,DSETTINGS_ROW_H};
+                desktop_settings_item(a,row,shown[n],(shown[n]->group+n)%6,offset,true);
+            }
+            if(!count)desktop_settings_label(a,(Rect){list.x,view.y+8,list.w,32},DESKTOP_FONT_BODY,1,MUTED,
+                                            tr("No settings found"));
+        }
+        a->clip=previous;a->clip_active=clipped;
+        scroll_indicator(a,(Rect){view.w-8,view.y,3,view.h},a->tools_scroll,a->tools_content,ORANGE);
+        if(desktop_settings.keyboard)render_keyboard(a);
+        return;
+    }
+    int group=desktop_settings.group;
+    Rect body=desktop_settings_page_begin(a,searching?"Search results":settings_groups[group].label,
+                                          searching?ICON_SEARCH:group==SETTINGS_DISPLAY?ICON_SUN:settings_groups[group].icon);
+    Rect list=desktop_settings_column(body,DSETTINGS_PAGE_W+80);
+    a->tools_content=MAX(1,count*DSETTINGS_ROW_STEP);
+    a->tools_scroll=MIN(a->tools_scroll,tools_max_scroll(a));
+    Rect previous=a->clip;bool clipped=a->clip_active;
+    desktop_settings_clip(a,body);
+    for(int n=0;n<count;n++){
+        int offset=n*DSETTINGS_ROW_STEP;
+        Rect row={list.x,body.y+offset-(int)a->tools_scroll,list.w,DSETTINGS_ROW_H};
+        desktop_settings_item(a,row,shown[n],(shown[n]->group+n)%6,offset,searching);
+    }
+    if(!count)desktop_settings_label(a,(Rect){list.x,body.y,list.w,32},DESKTOP_FONT_BODY,1,MUTED,tr("No settings found"));
+    a->clip=previous;a->clip_active=clipped;
+    desktop_settings_scrollbar(a,list,a->tools_scroll,a->tools_content);
     if(desktop_settings.keyboard)render_keyboard(a);
+}
+
+/* A list of choices with one chosen: Animations, Language and Terminal colors. The choice glows. */
+static void desktop_settings_choice(App *a,Rect row,int id,const char *label,const char *note,bool chosen,int tone,
+                                    int offset,bool raw){
+    if(row.y+row.h>a->clip.y&&row.y<a->clip.y+a->clip.h){
+        if(chosen)desktop_settings_glow(a,row,16,tone);
+        desktop_settings_tile(a,row,id,16,chosen?tone:-1);
+        Rect title={row.x+16,row.y+(note?8:0),row.w-72,note?22:row.h};
+        raw_text(raw);desktop_settings_label(a,title,DESKTOP_FONT_BODY,1,TEXT,raw?label:tr(label));raw_text(false);
+        if(note)desktop_settings_label(a,(Rect){title.x,row.y+30,title.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr(note));
+        int cx=row.x+row.w-30,cy=row.y+row.h/2;
+        if(chosen){
+            vector_circle(a,cx,cy,11,11,ORANGE);
+            icon(a,ICON_CHECK,cx-7,cy-7,14,ON_ORANGE);
+        }else vector_circle(a,cx,cy,10,2,MUTED);
+    }
+    desktop_settings_control(a,row,id,ui_free(a),label,offset);
+}
+
+static const char *const desktop_animation_notes[ANIMATION_COUNT]={
+    "The page grows out of the tile, with its icon","The page grows while the one behind goes soft",
+    "Pages slide sideways, without blur","Pages melt into each other, without blur",
+    "The old page blurs away and the new one sharpens","Pages and windows change at once",
+};
+
+static void desktop_settings_choices_page(App *a){
+    bool animations=a->screen==ANIMATIONS,language=a->screen==LANGUAGE;
+    Rect body=desktop_settings_page_begin(a,animations?"Animations":language?"Language":"Terminal colors",
+                                          animations?ICON_ANIMATION:language?ICON_LANGUAGE:ICON_TERM_COLORS);
+    Rect list=desktop_settings_column(body,DSETTINGS_PAGE_W);
+    int row_h=animations?DSETTINGS_ROW_H:language?DESKTOP_CONTROL_LP+8:DSETTINGS_ROW_H,step=row_h+8;
+    int count=animations?(int)ANIMATION_COUNT:language?LANGUAGE_COUNT:TERMINAL_SCHEME_COUNT;
+    int extra=0;
+    if(!animations&&!language)for(unsigned n=0;n<theme_file_count;n++)if(theme_file_terminal(&theme_files[n]))extra++;
+    a->page_content=(count+extra)*step+(animations||language?0:DESKTOP_CONTROL_LP+8);
+    a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
+    Rect previous=a->clip;bool clipped=a->clip_active;
+    desktop_settings_clip(a,body);
+    int y=body.y-(int)a->page_scroll;
+    for(int n=0;n<count;n++,y+=step){
+        Rect row={list.x,y,list.w,row_h};
+        if(animations){
+            static const char *const names[ANIMATION_COUNT]={"Zoom","Zoom with blur","Slide","Fade","Blur dissolve","Off"};
+            desktop_settings_choice(a,row,A_ANIMATION_ITEM+n,names[n],desktop_animation_notes[n],(int)a->animation==n,
+                                    (SETTINGS_APPEARANCE+n)%6,y-body.y+(int)a->page_scroll,false);
+        }else if(language){
+            desktop_settings_choice(a,row,A_LANGUAGE_ITEM+n,language_names[n],NULL,(int)ui_language==n,
+                                    (SETTINGS_INPUT+n)%6,y-body.y+(int)a->page_scroll,true);
+        }else{
+            const TerminalScheme *t=&terminal_schemes[n];
+            desktop_settings_choice(a,row,A_TERMINAL_THEME_ITEM+n,t->name,NULL,t==ui_terminal,(SETTINGS_APPEARANCE+n)%6,
+                                    y-body.y+(int)a->page_scroll,false);
+            const uint32_t *palette=t->follow_theme?ui_theme->terminal_palette:t->palette;
+            static const uint32_t model[16]=TM_ANSI_PALETTE;
+            if(!palette)palette=model;
+            uint32_t bg=t->follow_theme?ui_theme->terminal_bg:t->bg;
+            if(row.y+row.h>a->clip.y&&row.y<a->clip.y+a->clip.h){
+                Rect sample={row.x+row.w-60-6*18-14,row.y+(row.h-24)/2,6*18+12,24};
+                flat_fill(a,sample,12,bg);
+                for(int c=0;c<6;c++)vector_circle(a,sample.x+15+c*18,sample.y+12,6,6,palette[c+1]);
+            }
+        }
+    }
+    if(!animations&&!language){
+        for(unsigned n=0;n<theme_file_count;n++){
+            const ThemeFile *f=&theme_files[n];
+            if(!theme_file_terminal(f))continue;
+            Rect row={list.x,y,list.w,row_h};
+            desktop_settings_choice(a,row,A_TERMINAL_THEME_ITEM+TERMINAL_SCHEME_COUNT+(int)n,f->scheme.name,NULL,
+                                    &f->scheme==ui_terminal,4,y-body.y+(int)a->page_scroll,true);
+            y+=step;
+        }
+        Rect add={list.x,y,MIN(list.w,280),DESKTOP_CONTROL_LP};
+        if(add.y+add.h>a->clip.y&&add.y<a->clip.y+a->clip.h){
+            desktop_settings_tile(a,add,A_TERMINAL_ADD,12,-1);
+            icon(a,ICON_DOWNLOAD,add.x+10,add.y+10,20,ORANGE);
+            desktop_settings_label(a,(Rect){add.x+40,add.y,add.w-48,add.h},DESKTOP_FONT_BODY,1,TEXT,tr("Add colors from a file"));
+        }
+        desktop_settings_control(a,add,A_TERMINAL_ADD,ui_free(a),"Add colors from a file",y-body.y+(int)a->page_scroll);
+    }
+    a->clip=previous;a->clip_active=clipped;
+    desktop_settings_scrollbar(a,list,a->page_scroll,a->page_content);
+}
+
+/* Join a network or name a theme: fields typed on the PC keyboard, no touch keyboard. */
+static void desktop_settings_field(App *a,Rect field,int id,const char *title,const char *value,bool secret,bool active){
+    desktop_settings_label(a,(Rect){field.x,field.y-24,field.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr(title));
+    if(active)desktop_settings_glow(a,field,12,4);
+    desktop_settings_tile(a,field,id,12,active?4:-1);
+    char shown[256];
+    if(secret&&!a->secret_show){
+        size_t n=MIN(g_utf8_strlen(value,-1),(glong)sizeof(shown)/3-1);
+        for(size_t i=0;i<n;i++)memcpy(shown+i*3,"•",3);
+        shown[n*3]=0;
+    }else copy(shown,sizeof(shown),value);
+    if(active&&strlen(shown)+2<sizeof(shown))append(shown,sizeof(shown),"|");
+    raw_text(true);
+    desktop_settings_label(a,(Rect){field.x+14,field.y,field.w-28,field.h},DESKTOP_FONT_BODY,1,TEXT,shown);
+    raw_text(false);
+    desktop_settings_control(a,field,id,true,title,-1);
+}
+
+static void desktop_settings_prompt(App *a){
+    bool theme=a->fs_prompt_kind==J_THEME_NAME,naming=a->fs_prompt_kind==J_WIFI_SSID;
+    Rect body=desktop_settings_page_begin(a,theme?"Theme name":"Join a network",theme?ICON_THEME:ICON_WIFI);
+    Rect card=desktop_settings_column(body,480);
+    card.h=theme?100:200;
+    desktop_settings_tile(a,card,0,16,theme?3:0);
+    Rect field={card.x+20,card.y+40,card.w-40,DESKTOP_CONTROL_LP};
+    bool ready;
+    const char *problem=NULL;
+    if(theme){
+        desktop_settings_field(a,field,A_TE_NAME,"Name",a->fs_prompt,false,true);
+        ready=editor_name_valid(a->fs_prompt);
+    }else{
+        const char *name=naming?a->fs_prompt:a->wifi_edit_ssid,*secret=naming?a->wifi_edit_password:a->fs_prompt;
+        if(a->wifi_edit_fixed){
+            desktop_settings_label(a,(Rect){field.x,field.y-24,field.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr("Network name"));
+            raw_text(true);desktop_settings_label(a,field,DESKTOP_FONT_BODY,1,TEXT,name);raw_text(false);
+        }else desktop_settings_field(a,field,A_WIFI_FIELD_SSID,"Network name",name,false,naming);
+        Rect pass={field.x,field.y+80,field.w-DESKTOP_CONTROL_LP-8,DESKTOP_CONTROL_LP};
+        desktop_settings_field(a,pass,A_WIFI_FIELD_PASS,"Password",secret,true,!naming);
+        Rect show={pass.x+pass.w+8,pass.y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+        desktop_settings_tile(a,show,A_SECRET_SHOW,12,-1);
+        icon(a,a->secret_show?ICON_LOCK:ICON_ZOOM,show.x+10,show.y+10,20,ORANGE);
+        desktop_settings_control(a,show,A_SECRET_SHOW,true,a->secret_show?"Hide password":"Show password",-1);
+        bool long_name=!a->wifi_edit_fixed&&strlen(name)>32,bad=!systems_wifi_password_ok(secret);
+        problem=long_name?"A network name has at most 32 bytes.":bad&&!naming?"A Wi-Fi password has 8 to 63 characters.":NULL;
+        ready=naming?a->fs_prompt[0]&&!long_name:!bad&&name[0]&&!long_name;
+        desktop_settings_label(a,(Rect){field.x,pass.y+48,field.w,20},DESKTOP_FONT_SECONDARY,1,problem?RED:MUTED,
+            tr(problem?problem:"Leave the password empty for an open network."));
+    }
+    int y=card.y+card.h+DESKTOP_GRID_GAP_LP,w=MIN(160,(card.w-8)/2);
+    Rect cancel={card.x+card.w-2*w-8,y,w,DESKTOP_CONTROL_LP},next={card.x+card.w-w,y,w,DESKTOP_CONTROL_LP};
+    desktop_settings_tile(a,cancel,A_BACK,12,-1);
+    desktop_settings_label(a,(Rect){cancel.x+12,cancel.y,cancel.w-24,cancel.h},DESKTOP_FONT_BODY,1,TEXT,tr("Cancel"));
+    desktop_settings_control(a,cancel,A_BACK,ui_free(a),"Cancel",-1);
+    const char *go=theme?"Save":naming?"Next":"Connect";
+    bool usable=ui_free(a)&&ready;
+    desktop_settings_tile(a,next,A_FS_PROMPT_NEXT,12,usable?0:-1);
+    if(usable)veil(a,next,12,ORANGE,190);
+    desktop_settings_label(a,(Rect){next.x+12,next.y,next.w-24,next.h},DESKTOP_FONT_BODY,1,usable?ON_ORANGE:MUTED,tr(go));
+    desktop_settings_control(a,next,A_FS_PROMPT_NEXT,usable,go,-1);
+}
+
+/* Panels belong to the GTK chrome. Sway passes a tick; the native compositor needs its shell request. */
+static void desktop_settings_chrome_done(GPid pid,gint status,gpointer data){
+    g_spawn_close_pid(pid);
+    if(!g_spawn_check_wait_status(status,NULL)&&desktop_settings.app){
+        toast(desktop_settings.app,(const char*)data);
+        desktop_settings.app->dirty=true;
+    }
+}
+
+static void desktop_settings_chrome_panel(App *a,const char *panel,const char *unavailable){
+    GPid pid;
+    char tick[96];
+    snprintf(tick,sizeof(tick),"mainline-desktop-%s",panel);
+    char *direct[]={"mainline-desktop-control","shell",(char*)panel,NULL};
+    char *sway[]={"swaymsg","-q","-t","send_tick",tick,NULL};
+    char **argv=getenv("MAINLINE_SHELL_DIRECT")?direct:sway;
+    desktop_settings.app=a;
+    if(g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH|G_SPAWN_DO_NOT_REAP_CHILD|G_SPAWN_STDOUT_TO_DEV_NULL|
+                     G_SPAWN_STDERR_TO_DEV_NULL,NULL,NULL,&pid,NULL))
+        g_child_watch_add(pid,desktop_settings_chrome_done,(gpointer)unavailable);
+    else toast(a,unavailable);
+}
+
+/* A press or a drag on an inline slider's track sets the level; the service hears it on release. */
+static void desktop_controls_level(App *a,int action,int level,bool done);
+static bool mobile_glass_set(App *a,int field,int value);
+static bool desktop_settings_slider_action(int action){
+    return action==A_QS_VOLUME||action==A_QS_BRIGHTNESS||(action>=D_GLASS_SLIDER&&action<D_GLASS_SLIDER+GLASS_SETTING_COUNT);
+}
+
+static bool desktop_settings_slider_pointer(App *a,bool down,int x,int y){
+    (void)y;
+    if(!a->pointer_down||!desktop_settings_window_fixed(a)||!desktop_settings_slider_action(a->pressed_action))return false;
+    int action=a->pressed_action;
+    Rect track=desktop_settings_slider_track(a->pressed_rect);
+    double fraction=(double)CLAMP(x-track.x,0,track.w)/MAX(1,track.w);
+    int low=0,high=100;
+    if(action>=D_GLASS_SLIDER){
+        int field=action-D_GLASS_SLIDER;
+        low=glass_ranges[field].low;high=glass_ranges[field].high;
+    }else if(action==A_QS_BRIGHTNESS)low=1;
+    int level=low+(int)lround(fraction*(high-low));
+    a->scroll_touch=false;a->scroll_surface=SCROLL_NONE;
+    desktop_settings.slider_action=action;
+    desktop_settings.slider_level=level;
+    if(action>=D_GLASS_SLIDER)mobile_glass_set(a,action-D_GLASS_SLIDER,level);
+    else desktop_controls_level(a,action,level,!down);
+    if(!down){a->pressed_action=0;a->pointer_down=false;desktop_settings.slider_action=0;}
+    a->dirty=true;
+    return true;
+}
+
+static int desktop_settings_page_width(const App *a){
+    switch(a->screen){
+    case THEME: return 560;
+    case THEME_EDITOR: return 680;
+    case GLASS_SETTINGS: case DISPLAY_SETTINGS: case SYSTEM: return 620;
+    case POWER: case POWER_MENU: case POWER_CONFIRM: return 480;
+    case FILE_PROMPT: return 480;
+    default: return DSETTINGS_PAGE_W;
+    }
+}
+
+/* A message of the window, inside its page band: the phone's toast lies outside the mapped bands. */
+static void desktop_settings_toast(App *a){
+    DesktopSettingsFrame f=desktop_settings_frame(a);
+    DesktopText *layout=desktop_layout(tr(a->toast),DESKTOP_FONT_BODY,-1,1,0,false);
+    int text_w=(int)lround((double)layout->measured/nx(100)*100);
+    int w=MIN(f.band_w-32,text_w+64);
+    Rect r={(f.band_w-w)/2,f.bottom-DESKTOP_CONTROL_LP-4,w,DESKTOP_CONTROL_LP};
+    if(r.y<DSETTINGS_BODY_Y)return;
+    a->clip_active=false;
+    fx_over(a,r);
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),30.f,0,nx(2),nx(6),
+                       ui_theme->shadow,fx_light()?70u:140u);
+    flat_fill(a,r,20,TOAST_FILL);
+    icon(a,a->toast_icon,r.x+14,r.y+9,22,ORANGE);
+    desktop_settings_label(a,(Rect){r.x+44,r.y,r.w-56,r.h},DESKTOP_FONT_BODY,1,TOAST_TEXT,tr(a->toast));
+}
+
+static void desktop_display_fixed(App *a);
+static void desktop_wifi_fixed(App *a);
+static void desktop_bluetooth_fixed(App *a);
+static void desktop_theme_editor_fixed(App *a);
+static void desktop_tools(App *a);
+
+/* Every page of the PC Settings window goes through here (render). */
+static void render_desktop_settings_page(App *a){
+    switch(a->screen){
+    case TOOLS: desktop_tools(a); break;
+    case THEME: render_desktop_theme_fixed(a); break;
+    case THEME_EDITOR: desktop_theme_editor_fixed(a); break;
+    case GLASS_SETTINGS: render_desktop_glass_settings(a); break;
+    case SYSTEM: desktop_system_render(a); break;
+    case POWER: case POWER_MENU: case POWER_CONFIRM: desktop_power_render(a); break;
+    case DISPLAY_SETTINGS: desktop_display_fixed(a); break;
+    case WIFI: desktop_wifi_fixed(a); break;
+    case BT_PAGE: desktop_bluetooth_fixed(a); break;
+    case ANIMATIONS: case LANGUAGE: case TERMINAL_THEME: desktop_settings_choices_page(a); break;
+    case FILE_PROMPT: desktop_settings_prompt(a); break;
+    default: break;
+    }
 }
 
 static void desktop_tools_legacy(App *a,const DesktopSetting *const *shown,int count,bool overview,bool searching){
@@ -390,8 +961,10 @@ static void desktop_tools(App *a){
     else{
         char *folded=searching?g_utf8_casefold(desktop_settings.query,-1):NULL;
         char **words=searching?g_strsplit_set(folded," \t\r\n",-1):NULL;
+        bool pc=desktop_settings_fixed(a);
         for(size_t n=0;n<G_N_ELEMENTS(desktop_setting_items);n++){
             const DesktopSetting *item=&desktop_setting_items[n];
+            if(item->scope==(pc?DSETTING_TOUCH:DSETTING_PC))continue;
             if(item->id==D_DESKTOP_PANELS&&!desktop_window_page)continue;
             if(item->id==D_SETTINGS_WALLPAPER_RESET&&(!desktop_independent_wallpaper()||!desktop_has_wallpaper()))continue;
             if(searching?desktop_setting_matches(item,words):item->group==desktop_settings.group)shown[count++]=item;
@@ -472,6 +1045,65 @@ static bool desktop_settings_action(App *a,int id){
         case A_KB_SHIFT:a->kb_shift=!a->kb_shift;a->dirty=true;return true;
         case A_KB_LANG:a->kb_uk=!a->kb_uk;a->dirty=true;return true;
         case A_KB_SYMBOLS:a->kb_symbols=!a->kb_symbols;a->dirty=true;return true;
+        }
+    }
+    return false;
+}
+
+static void desktop_controls_mute(App *a);
+static void wifi_forget_edit(App *a);
+
+/* Actions of the PC window that any of its pages can take: the column, the search, and the inline
+ * controls of a category. A row that opens a page lights its category in the column. */
+static bool desktop_settings_window_action(App *a,int id){
+    if(!desktop_settings_window_fixed(a))return false;
+    bool column=id==D_SETTINGS_SEARCH||id==D_SETTINGS_CLEAR||(id>=D_SETTINGS_GROUP&&id<D_SETTINGS_GROUP+SETTINGS_GROUPS);
+    if(column&&a->screen!=TOOLS){
+        if(desktop_settings_prompt_page(a)){
+            if(a->fs_prompt_kind==J_THEME_NAME){memset(a->fs_prompt,0,sizeof(a->fs_prompt));a->prompt_cursor=0;a->fs_prompt_kind=0;}
+            else wifi_forget_edit(a);
+        }
+        a->page_scroll=0;
+        screen(a,TOOLS);
+        if(id>=D_SETTINGS_GROUP&&id<D_SETTINGS_GROUP+SETTINGS_GROUPS&&desktop_settings.query[0]){
+            desktop_settings.query[0]=0;
+            desktop_settings_changed(a);
+        }
+        return desktop_settings_action(a,id);
+    }
+    if(column&&id>=D_SETTINGS_GROUP&&desktop_settings.group>=0&&desktop_settings.query[0]){
+        desktop_settings.query[0]=0;
+        desktop_settings_changed(a);
+    }
+    if(column&&id>=D_SETTINGS_GROUP&&desktop_settings.group>=0){
+        /* The column switches categories in place; Back still leads to the overview. */
+        int64_t kept=desktop_settings.overview_scroll;
+        bool done=desktop_settings_action(a,id);
+        desktop_settings.overview_scroll=kept;
+        return done;
+    }
+    if(id==A_QS_WIFI&&a->screen==WIFI){desktop_shade_tap(a,A_QS_WIFI);return true;}
+    if(a->screen!=TOOLS)return false;
+    switch(id){
+    case D_SETTINGS_VOLUME_DOWN: case D_SETTINGS_VOLUME_UP:
+        desktop_controls_level(a,A_QS_VOLUME,a->sound_volume+(id==D_SETTINGS_VOLUME_UP?5:-5),true);
+        return true;
+    case D_SETTINGS_LIGHT_DOWN: case D_SETTINGS_LIGHT_UP:
+        desktop_controls_level(a,A_QS_BRIGHTNESS,(int)display_shown_percent(a)+(id==D_SETTINGS_LIGHT_UP?5:-5),true);
+        return true;
+    case D_SETTINGS_MUTE: desktop_controls_mute(a); return true;
+    case D_SETTINGS_SHORTCUTS:
+        desktop_settings_chrome_panel(a,"bindings","Keyboard shortcuts open from the panel in this session");
+        return true;
+    case A_QS_VOLUME: case A_QS_BRIGHTNESS: return true;
+    default: break;
+    }
+    for(size_t n=0;n<G_N_ELEMENTS(desktop_setting_items);n++){
+        const DesktopSetting *item=&desktop_setting_items[n];
+        if(item->id==id&&item->scope!=DSETTING_TOUCH&&item->kind==DSETTING_PAGE){
+            if(desktop_settings.group<0)desktop_settings.overview_scroll=a->tools_scroll;
+            desktop_settings.group=item->group;
+            break;
         }
     }
     return false;

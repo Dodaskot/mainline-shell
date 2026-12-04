@@ -98,6 +98,9 @@ static void render_bt_sheet(App*a){
 /* A device asks: a number to compare, or to type on a keyboard (the reference's "Connect a keyboard?"). */
 static void render_bt_pairing(App*a){
     if(!a->bt.pairing_kind)return;
+#ifdef MAINLINE_SHELL
+    if(a->screen==BT_PAGE&&desktop_settings_window_fixed(a))return;  /* the PC page asks in its own card */
+#endif
     for(int n=0;n<a->button_count;n++)a->buttons[n].enabled=false;
     if(!a->qs.backdrop)a->qs.backdrop=malloc((size_t)NW*NH*sizeof(uint32_t));
     fx_flush(a);  /* the page with its glass, as it is blurred under the sheet */

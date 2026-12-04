@@ -106,6 +106,166 @@ static bool desktop_display_action(App *a,int id){
     a->dirty=true;return true;
 }
 #include "mobile_display.h"
+
+/* Displays of the PC Settings window (reference 17), drawn by desktop_settings.h's frame. The worker
+ * reports one output at a time; its real modes and scale steps are the only choices shown. */
+static Rect desktop_settings_page_begin(App *a,const char *title,int glyph);
+static Rect desktop_settings_column(Rect body,int width);
+static int desktop_settings_page_width(const App *a);
+static void desktop_settings_clip(App *a,Rect body);
+static void desktop_settings_scrollbar(App *a,Rect body,int64_t scroll,int64_t content);
+static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone);
+static void desktop_settings_label(App *a,Rect box,int font,int lines,uint32_t color,const char *s);
+static void desktop_settings_glow(App *a,Rect r,int radius,int tone);
+
+static void desktop_display_key(App *a,Rect key,int id,int glyph,const char *name,bool usable,int offset){
+    if(key.y+key.h>a->clip.y&&key.y<a->clip.y+a->clip.h){
+        desktop_settings_tile(a,key,id,12,-1);
+        int cx=key.x+key.w/2,cy=key.y+key.h/2;
+        if(glyph==ICON_BACK)icon(a,ICON_BACK,key.x+9,key.y+9,22,usable?ORANGE:MUTED);
+        else if(glyph==ICON_CHEVRON)icon(a,ICON_CHEVRON,key.x+11,key.y+11,18,usable?ORANGE:MUTED);
+        else{line(a,cx-7,cy,cx+7,cy,2,usable?TEXT:MUTED);if(glyph>0)line(a,cx,cy-7,cx,cy+7,2,usable?TEXT:MUTED);}
+    }
+    desktop_settings_control(a,key,id,usable,name,offset);
+}
+
+/* A setting row: its name on the left, the reading and its stepper on the right. */
+static void desktop_display_row(App *a,Rect row,int tone,int glyph,const char *label,const char *value,
+                                int down,int up,const char *down_name,const char *up_name,bool usable,bool arrows,int offset,
+                                bool can_down,bool can_up){
+    if(row.y+row.h>a->clip.y&&row.y<a->clip.y+a->clip.h){
+        desktop_settings_tile(a,row,0,16,tone);
+        icon(a,glyph,row.x+14,row.y+(row.h-22)/2,22,ORANGE);
+        int label_w=MIN(200,row.w*36/100);
+        desktop_settings_label(a,(Rect){row.x+48,row.y,label_w-40,row.h},DESKTOP_FONT_BODY,1,TEXT,tr(label));
+        Rect field={row.x+label_w+12+(down?DESKTOP_CONTROL_LP+6:0),row.y+(row.h-DESKTOP_CONTROL_LP)/2,
+                    row.w-label_w-24-(down?2*(DESKTOP_CONTROL_LP+6):0),DESKTOP_CONTROL_LP};
+        desktop_settings_tile(a,field,0,12,-1);
+        raw_text(true);
+        desktop_settings_label(a,(Rect){field.x+14,field.y,field.w-28,field.h},DESKTOP_FONT_BODY,1,TEXT,value);
+        raw_text(false);
+    }
+    if(!down)return;
+    int y=row.y+(row.h-DESKTOP_CONTROL_LP)/2,label_w=MIN(200,row.w*36/100);
+    desktop_display_key(a,(Rect){row.x+label_w+12,y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP},down,arrows?ICON_BACK:0,
+                        down_name,usable&&can_down,offset);
+    desktop_display_key(a,(Rect){row.x+row.w-12-DESKTOP_CONTROL_LP,y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP},up,
+                        arrows?ICON_CHEVRON:1,up_name,usable&&can_up,offset);
+}
+
+static void desktop_display_button(App *a,Rect r,int id,const char *label,bool usable,bool accent,int offset){
+    if(r.y+r.h>a->clip.y&&r.y<a->clip.y+a->clip.h){
+        desktop_settings_tile(a,r,id,12,usable&&accent?3:-1);
+        if(usable&&accent)veil(a,r,12,ORANGE,200);
+        DesktopText *layout=desktop_layout(tr(label),DESKTOP_FONT_BODY,-1,1,0,false);
+        int text_w=(int)lround((double)layout->measured/nx(100)*100);
+        int inset=MAX(12,(r.w-text_w)/2);
+        desktop_settings_label(a,(Rect){r.x+inset,r.y,r.w-inset-8,r.h},DESKTOP_FONT_BODY,1,
+                               !usable?MUTED:accent?ON_ORANGE:TEXT,tr(label));
+    }
+    desktop_settings_control(a,r,id,usable,label,offset);
+}
+
+static void desktop_display_fixed(App *a){
+    Rect body=desktop_settings_page_begin(a,"Displays",ICON_MONITOR);
+    Rect view=desktop_settings_column(body,desktop_settings_page_width(a));
+    const int gap=DESKTOP_GRID_GAP_LP,row_h=56,step=row_h+8;
+    bool ready=!desktop_display.busy&&!desktop_display.seconds;
+    char s[192];
+    Rect previous=a->clip;bool clipped=a->clip_active;
+    desktop_settings_clip(a,body);
+    int origin=view.y-(int)a->page_scroll,y=origin;
+    if(!desktop_display.count){
+        Rect card={view.x,y,view.w,96};
+        desktop_settings_tile(a,card,0,16,1);
+        icon(a,ICON_MONITOR,card.x+14,card.y+16,22,ORANGE);
+        desktop_settings_label(a,(Rect){card.x+48,card.y+6,card.w-60,34},DESKTOP_FONT_TITLE,1,TEXT,
+                               tr(desktop_display.notice[0]?"Display unavailable":"Reading active displays…"));
+        if(desktop_display.notice[0])
+            desktop_settings_label(a,(Rect){card.x+48,card.y+40,card.w-60,44},DESKTOP_FONT_SECONDARY,2,MUTED,
+                                   tr(desktop_display.notice));
+        a->page_content=96;
+        a->clip=previous;a->clip_active=clipped;
+        return;
+    }
+    /* The output: name and model, with the outputs on either side when there are several. */
+    Rect output={view.x,y,view.w,64};
+    if(output.y+output.h>a->clip.y){
+        desktop_settings_glow(a,output,16,3);
+        desktop_settings_tile(a,output,0,16,3);
+        icon(a,ICON_MONITOR,output.x+14,output.y+21,22,ORANGE);
+        int text_x=output.x+48,text_w=output.w-60-(desktop_display.count>1?2*(DESKTOP_CONTROL_LP+6):0);
+        raw_text(true);
+        desktop_settings_label(a,(Rect){text_x,output.y+8,text_w,26},DESKTOP_FONT_BODY,1,TEXT,desktop_display.name);
+        raw_text(false);
+        snprintf(s,sizeof(s),"%s %u / %u%s%s",tr("Output"),desktop_display.index,desktop_display.count,
+                 desktop_display.model[0]?"  ·  ":"",desktop_display.model);
+        raw_text(true);
+        desktop_settings_label(a,(Rect){text_x,output.y+34,text_w,22},DESKTOP_FONT_SECONDARY,1,MUTED,s);
+        raw_text(false);
+    }
+    if(desktop_display.count>1){
+        int ky=output.y+(output.h-DESKTOP_CONTROL_LP)/2;
+        desktop_display_key(a,(Rect){output.x+output.w-2*DESKTOP_CONTROL_LP-18,ky,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP},
+                            D_DISPLAY_PREV,ICON_BACK,"Previous output",ready,y-origin);
+        desktop_display_key(a,(Rect){output.x+output.w-DESKTOP_CONTROL_LP-12,ky,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP},
+                            D_DISPLAY_NEXT,ICON_CHEVRON,"Next output",ready,y-origin);
+    }
+    y+=output.h+gap;
+    bool modes=desktop_display.mode_count>0;
+    if(modes){
+        snprintf(s,sizeof(s),"%s%s%s",desktop_display.choice,desktop_display.preferred?"  ·  ":"",desktop_display.preferred?tr("preferred"):"");
+        desktop_display_row(a,(Rect){view.x,y,view.w,row_h},0,ICON_MONITOR,"Resolution",s,
+                            D_DISPLAY_PREV_MODE,D_DISPLAY_NEXT_MODE,"Previous mode","Next mode",
+                            ready&&desktop_display.can_mode&&desktop_display.mode_count>1,true,y-origin,true,true);
+    }else desktop_display_row(a,(Rect){view.x,y,view.w,row_h},0,ICON_MONITOR,"Resolution",
+                              desktop_display.mode,0,0,NULL,NULL,false,false,y-origin,false,false);
+    y+=step;
+    snprintf(s,sizeof(s),"%.0f%%",desktop_display.scale/100.);
+    if(desktop_display.scale%100)snprintf(s,sizeof(s),"%.2f%%",desktop_display.scale/100.);
+    desktop_display_row(a,(Rect){view.x,y,view.w,row_h},2,ICON_ZOOM,"Scale",s,D_DISPLAY_SMALLER,D_DISPLAY_LARGER,
+                        "Smaller scale","Larger scale",ready,false,y-origin,desktop_display.scale>5000,desktop_display.scale<40000);
+    y+=step;
+    desktop_display_row(a,(Rect){view.x,y,view.w,row_h},4,ICON_EXPAND,"Logical size",desktop_display.logical,
+                        0,0,NULL,NULL,false,false,y-origin,false,false);
+    y+=step;
+    if(desktop_display.seconds){
+        Rect card={view.x,y,view.w,96};
+        if(card.y+card.h>a->clip.y&&card.y<a->clip.y+a->clip.h){
+            desktop_settings_tile(a,card,0,16,5);
+            icon(a,ICON_INFO,card.x+14,card.y+16,22,ORANGE);
+            desktop_settings_label(a,(Rect){card.x+48,card.y+6,card.w-250,30},DESKTOP_FONT_TITLE,1,TEXT,tr("Keep these settings?"));
+            snprintf(s,sizeof(s),"%s %u s",tr("Reverting in"),desktop_display.seconds);
+            desktop_settings_label(a,(Rect){card.x+48,card.y+36,card.w-250,24},DESKTOP_FONT_SECONDARY,1,MUTED,s);
+        }
+        int w=MIN(140,(view.w-60)/3);
+        Rect keep={card.x+card.w-2*w-20,card.y+card.h-DESKTOP_CONTROL_LP-12,w,DESKTOP_CONTROL_LP};
+        desktop_display_button(a,keep,D_DISPLAY_KEEP,"Keep change",!desktop_display.busy,true,y-origin);
+        keep.x+=w+8;
+        desktop_display_button(a,keep,D_DISPLAY_REVERT,"Revert",!desktop_display.busy,false,y-origin);
+        y+=card.h+gap;
+    }else if(desktop_display.notice[0]){
+        desktop_settings_label(a,(Rect){view.x+6,y,view.w-12,40},DESKTOP_FONT_SECONDARY,2,MUTED,tr(desktop_display.notice));
+        y+=44;
+    }
+    if(modes){
+        int w=MIN(200,(view.w-gap)/2);
+        bool pick=ready&&desktop_display.can_mode&&strcmp(desktop_display.mode_pick,desktop_display.mode_current);
+        desktop_display_button(a,(Rect){view.x,y,w,DESKTOP_CONTROL_LP},D_DISPLAY_APPLY_MODE,"Apply mode",
+                               ready&&desktop_display.can_mode,pick,y-origin);
+        desktop_display_button(a,(Rect){view.x+w+gap,y,w,DESKTOP_CONTROL_LP},D_DISPLAY_PREFERRED,"Use preferred mode",
+                               ready&&desktop_display.can_prefer,false,y-origin);
+        y+=DESKTOP_CONTROL_LP+gap;
+    }else{
+        desktop_settings_label(a,(Rect){view.x+6,y,view.w-12,40},DESKTOP_FONT_SECONDARY,2,MUTED,
+                               tr("This compositor does not advertise switchable modes."));
+        y+=44;
+    }
+    a->page_content=y-origin;
+    a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
+    a->clip=previous;a->clip_active=clipped;
+    desktop_settings_scrollbar(a,view,a->page_scroll,a->page_content);
+}
 static void desktop_display_render(App *a){
     if(mobile_display_fixed(a)){render_mobile_display(a);return;}
     heading(a,"Display settings",NULL,true);

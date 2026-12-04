@@ -1007,7 +1007,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         :shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
     if(button==BTN_LEFT){
         bool caption=inside&&y<84&&x<CW-240;
-        if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)){
+        if(desktop_settings_window_fixed(a)){
             int controls=w->width-desktop_settings_width()+desktop_settings_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
@@ -1373,7 +1373,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         }
         return;
     }
-    if((desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)||
+    if(((desktop_settings_window_fixed(a)&&a->screen!=TOOLS&&!desktop_settings_prompt_page(a))||mobile_settings_leaf_fixed(a)||
         ((desktop_settings_fixed(a)||mobile_settings_fixed(a))&&!desktop_settings.keyboard))&&
        !(a->hw_mods&(HW_CTRL|HW_ALT))){
         if(key==KEY_TAB){
@@ -1384,7 +1384,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             if(pressed){
                 cancel_pointer(a);
                 int step=key==KEY_PAGEUP?-1:1;
-                if(desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a)||mobile_settings_leaf_fixed(a)){
+                if((desktop_settings_window_fixed(a)&&a->screen!=TOOLS)||mobile_settings_leaf_fixed(a)){
                     int control=mobile_settings_leaf_fixed(a)?MOBILE_CONTROL_LP:DESKTOP_CONTROL_LP;
                     int page=MAX(control,page_viewport(a).h-control);
                     page_scroll_to(a,a->page_scroll+step*page);
@@ -1576,7 +1576,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         while(*part)hw_type_character(a,utf8_next(&part));
         return;
     }
-    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(a->screen==WEB_BROWSER&&a->web_mode))){
+    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(desktop_settings_prompt_page(a)&&desktop_settings_window_fixed(a))||
+                             (a->screen==WEB_BROWSER&&a->web_mode))){
         hw_type_character(a,cp);a->dirty=true;return;
     }
     if(!ctrl&&!alt&&cp>=32&&a->screen==WEB_BROWSER&&web_page_shown(a)){
@@ -1810,6 +1811,10 @@ static void shell_wl_toplevel_close(void*data,struct xdg_toplevel*toplevel){
 }
 static bool desktop_caption_action(App*a,int id){
     if(id==D_CAPTION_CLOSE){shell_wl_toplevel_close(NULL,shell_wl.xdg_toplevel);return true;}
+    if(id==D_DESKTOP_PANELS&&getenv("MAINLINE_SHELL_DESKTOP")){
+        desktop_settings_chrome_panel(a,"settings","Configure the panel from its context menu in this session");
+        return true;
+    }
     if(id!=D_CAPTION_MIN&&id!=D_CAPTION_MAX&&id!=D_DESKTOP_PANELS)return false;
     if(getenv("MAINLINE_SHELL_DIRECT")){
         if(id==D_CAPTION_MIN)xdg_toplevel_set_minimized(shell_wl.xdg_toplevel);
@@ -1901,7 +1906,7 @@ static const struct { const char *name,*title,*id; int action,width,height; } de
     {"files","Files","org.dodaskot.MainlineShell.Files",D_OPEN_FILES,1040,712},
     {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
     {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
-    {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,680,400},
+    {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,DSETTINGS_OVERVIEW_W,DSETTINGS_OVERVIEW_H},
     {"home","Home","org.dodaskot.MainlineShell",D_HOME,496,598},
 };
 
@@ -1947,7 +1952,9 @@ static bool shell_wl_open(App*a,bool layer){
         xdg_toplevel_set_title(w->xdg_toplevel,tr(desktop_windows[page].title));
         xdg_toplevel_set_app_id(w->xdg_toplevel,desktop_windows[page].id);
         int minimum=desktop_files_own_frame?(int)ceil(CW*DESKTOP_FILES_CANVAS_SCALE)+18:240;
-        xdg_toplevel_set_min_size(w->xdg_toplevel,minimum,400);
+        /* Settings opens as the small category grid (reference 05) and grows with its pages. */
+        bool settings=desktop_own_glass_frame&&!g_strcmp0(desktop_window_page,"settings");
+        xdg_toplevel_set_min_size(w->xdg_toplevel,settings?360:minimum,settings?DSETTINGS_OVERVIEW_H:400);
         wl_surface_commit(w->surface);
     }
     wl_display_flush(w->display);

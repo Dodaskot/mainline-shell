@@ -132,12 +132,7 @@ static bool mobile_file_toast_row(const App *a){
 static ShellLayout layout_settings_window(const App *a,int width,int height){
     ShellLayout layout={0};
     int content_width=desktop_settings_width(),controls=desktop_settings_caption_controls();
-    bool theme=desktop_theme_fixed(a);
-    bool glass=desktop_glass_fixed(a);
-    bool system=desktop_system_fixed(a);
-    bool power=desktop_power_fixed(a);
-    Rect view=theme?desktop_theme_viewport(a):glass?desktop_glass_viewport(a):
-        system?desktop_system_viewport(a):power?desktop_power_viewport(a):desktop_settings_viewport(a);
+    DesktopSettingsFrame frame=desktop_settings_frame(a);
     /* Keep the rounded button's shadow with the right slice. A caption
        button has zero lift, so the GPU penumbra extends 20 atlas pixels. */
     const int shadow_pad=14;
@@ -146,11 +141,19 @@ static ShellLayout layout_settings_window(const App *a,int width,int height){
     layout_box(&layout,(Rect){split,0,content_width-split,DESKTOP_CAPTION_LP},
                width-content_width+split,0,1.0,0,0);
     int y=DESKTOP_CAPTION_LP;
-    int content_height=view.y+view.h-y;
+    int content_height=MAX(0,MIN(height,frame.split?DSETTINGS_RAIL_CANVAS_Y:CH)-y);
     if(content_height>0)
-        layout_box(&layout,(Rect){0,y,content_width,content_height},
-                   (width-content_width)/2,y,1.0,0,0);
-    if(!theme&&!glass&&!system&&!power&&desktop_settings.keyboard){
+        layout_box(&layout,(Rect){0,y,frame.band_w,content_height},frame.band_x,y,1.0,0,0);
+    if(frame.split){
+        /* The category column, from its own band below the page band. Drawn last, its glow
+           stays whole where it meets the page's margin. */
+        int rail_band=DSETTINGS_RAIL_X+DSETTINGS_RAIL_W+DSETTINGS_RAIL_PAD;
+        int rail_height=MIN(DSETTINGS_RAIL_H+2*DSETTINGS_RAIL_PAD,MAX(0,height-(SETTINGS_SEARCH_Y-DSETTINGS_RAIL_PAD)));
+        if(rail_height>0)
+            layout_box(&layout,(Rect){0,DSETTINGS_RAIL_CANVAS_Y,rail_band,rail_height},0,
+                       SETTINGS_SEARCH_Y-DSETTINGS_RAIL_PAD,1.0,0,0);
+    }
+    if(a->screen==TOOLS&&desktop_settings_overview(a)&&desktop_settings.keyboard){
         double scale=desktop_settings_keyboard_scale();
         if(scale>0.)layout_group(&layout,SETTINGS_KEYBOARD_Y,SETTINGS_KEYBOARD_HEIGHT,0,0,scale,
                                  (width-(int)lround(CW*scale))/2,height-(int)lround(SETTINGS_KEYBOARD_HEIGHT*scale));
@@ -346,7 +349,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
     }
     if(desktop_media_fixed(a))return layout_media_window(a,width,height);
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
-    if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a))
+    if(desktop_settings_window_fixed(a))
         return layout_settings_window(a,width,height);
     if(desktop_home_fixed(a))return layout_home_window(width,height);
     if(desktop_apps_fixed(a))return layout_apps_window(width,height);
