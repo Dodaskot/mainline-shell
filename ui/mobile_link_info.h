@@ -83,6 +83,7 @@ static void mobile_link_info_action(App *a,Rect r,int action,int tone,const char
 static void mobile_link_glyph(App *a,int x,int y){
     int size=MOBILE_ICON_LP;
     uint32_t c=ORANGE;
+    if(mainline_material_draw_named(a,"link",x,y,size,c))return;
     icon_ring(a,x,y,size,c,16,16,9);
     icon_ring(a,x,y,size,c,32,32,9);
     ICON_PATH(18,18,30,30);

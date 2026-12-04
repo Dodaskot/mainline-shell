@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS ?= -O2 -g
 CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -I.protocols
 WAYLAND_SCANNER ?= wayland-scanner
-COMPOSITOR_PKGS = wlroots-0.20 wayland-server xkbcommon json-c libdrm libinput pangocairo
+COMPOSITOR_PKGS = wlroots-0.20 wayland-server xkbcommon json-c libdrm libinput pangocairo fontconfig
 COMPOSITOR_ACCESSIBILITY ?= $(shell $(PKG_CONFIG) --exists atk atk-bridge-2.0 && printf 1)
 ifeq ($(COMPOSITOR_ACCESSIBILITY),1)
 CPPFLAGS += -DMAINLINE_HAS_CAPTION_ACCESSIBILITY

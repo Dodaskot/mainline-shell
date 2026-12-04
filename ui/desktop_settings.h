@@ -347,6 +347,7 @@ static void desktop_settings_label(App *a,Rect box,int font,int lines,uint32_t c
 
 static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
     if(glyph==ICON_THEME){
+        if(mainline_material_draw_named(a,"appearance-cube",x,y,size,c))return;
         ICON_PATH(24,5,41,15,41,34,24,44,7,34,7,15,24,5);
         ICON_PATH(7,15,24,25,41,15);
         ICON_PATH(24,25,24,44);
@@ -478,8 +479,10 @@ static void desktop_settings_slider(App *a,Rect area,int track_action,int down_a
         int id=up?up_action:down_action,cx=key.x+key.w/2,cy=key.y+key.h/2;
         bool usable=enabled&&(wraps||(up?level<high:level>low));
         desktop_settings_tile(a,key,id,12,-1);
-        line(a,cx-7,cy,cx+7,cy,2,usable?TEXT:MUTED);
-        if(up)line(a,cx,cy-7,cx,cy+7,2,usable?TEXT:MUTED);
+        if(!mainline_material_draw_named(a,up?"plus":"minus",cx-11,cy-11,22,usable?TEXT:MUTED)){
+            line(a,cx-7,cy,cx+7,cy,2,usable?TEXT:MUTED);
+            if(up)line(a,cx,cy-7,cx,cy+7,2,usable?TEXT:MUTED);
+        }
         snprintf(label,sizeof(label),"%s %s",tr(keys),up?"+":"−");
         desktop_settings_control(a,key,id,usable,label,offset);
     }

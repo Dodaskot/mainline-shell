@@ -67,6 +67,8 @@ def main():
             run([binary, '--glass', helper])
             return 0
         run([binary, '--typography'])
+        # The same shaping with the Mainline Luma face the stage installs.
+        run([binary, '--typography'], env=dict(os.environ, MAINLINE_MATERIAL_ASSETS=str(UI / 'materials')))
         if '--typography' in sys.argv:
             return 0
         run([sys.executable, '-B', ROOT / 'shell/tests/test_browser_policy.py', binary])

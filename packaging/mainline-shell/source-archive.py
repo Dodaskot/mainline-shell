@@ -63,8 +63,12 @@ def selected(name: str) -> bool:
         return p.name not in ('font_w7.h', 'app_icons_data.h') and (p.suffix in ('.c', '.h') or p.name in ('Makefile', 'LICENSE', 'LICENSE.fonts', 'wayland_smoke.py') or p.name.endswith('provenance.json'))
     if len(p.parts) == 3 and p.parts[:2] == ('ui', 'gpu'):
         return p.suffix in ('.c', '.h')
+    # The Mainline Soft Glass icons and Mainline Luma faces the stage installs, with their licences.
+    if p.parts[:2] == ('ui', 'materials'):
+        return p.suffix in ('.png', '.ttf', '.json', '.txt') or p.name == 'LICENSE.icons'
     # Preserve the font/icon provenance generators, without importing their host assets.
-    return name in ('ui/tools/generate_app_icons.py', 'ui/tools/generate_native_fonts.py', 'ui/tools/generate_glass_fonts.py', 'ui/tools/generate_i18n.py')
+    return name in ('ui/tools/generate_app_icons.py', 'ui/tools/generate_native_fonts.py', 'ui/tools/generate_glass_fonts.py', 'ui/tools/generate_i18n.py',
+                    'ui/tools/make_material_icon_map.py', 'ui/tools/import_material_pack.py')
 
 def git(*args: str) -> bytes:
     return subprocess.check_output(['git', *args], cwd=ROOT)
@@ -88,6 +92,9 @@ def archive(output: Path) -> Path:
                    'shell/desktop.py', 'terminal.py', 'operation_lock.py',
                    'shell/tests/test_desktop_decoration.py', 'shell/tests/desktop-decoration-client.c',
                    'shell/tests/test_desktop_session_logout.py',
+                   'ui/materials/icon-manifest.json', 'ui/materials/material-provenance.json',
+                   'ui/materials/fonts/MainlineLuma-Regular.ttf', 'ui/materials/fonts/LICENSE.txt',
+                   'ui/materials/LICENSE.icons', 'shell/session/desktop_material.py',
                    'shell/tests/test_xwayland_geometry_motion.py', 'shell/tests/xwayland-geometry-client.c'):
         if needed not in entries:
             raise SystemExit('Missing required desktop source: ' + needed)

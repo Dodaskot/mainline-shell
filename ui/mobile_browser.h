@@ -158,7 +158,10 @@ static void mobile_browser_key(App *a,Rect rect,int action,int glyph,const char 
     desktop_settings_tile(a,rect,action,14,-1);
     int x=rect.x+rect.w/2,y=rect.y+rect.h/2;
     uint32_t ink=enabled?ORANGE:MUTED;
-    if(action==A_WEB_NEW_TAB)web_glyph_plus(a,x,y,10,ink);
+    const char *glass=action==A_WEB_NEW_TAB?"plus":action==A_WEB_RELOAD?"reload":action==A_WEB_FORWARD?"arrow-right":
+        action==A_WEB_HISTORY?"arrow-left":action==A_WEB_MENU?"more-horizontal":NULL;
+    if(glass&&mainline_material_draw_named(a,glass,x-MOBILE_ICON_LP/2,y-MOBILE_ICON_LP/2,MOBILE_ICON_LP,ink));
+    else if(action==A_WEB_NEW_TAB)web_glyph_plus(a,x,y,10,ink);
     else if(action==A_WEB_RELOAD)web_glyph_reload(a,x,y,ink);
     else if(action==A_WEB_FORWARD||action==A_WEB_HISTORY){
         int direction=action==A_WEB_FORWARD?1:-1;

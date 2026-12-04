@@ -428,7 +428,22 @@ static void clipboard_test(App*a,const char*operation){
 }
 static void desktop_typography_test(App *a)
 {
-    assert(!desktop_system_text("Програми • Applications"));
+    if(mainline_material_font()){
+        /* Mainline Luma (MAINLINE_MATERIAL_ASSETS): every label is one Pango layout in Luma, Ukrainian included. */
+        assert(desktop_system_text("Програми • Applications")&&desktop_system_text("Files"));
+        DesktopText *label=desktop_single_line("Ґанок Її Єє Files 0O Il1",DESKTOP_FONT_BODY,-1);
+        assert(label->measured>0&&pango_layout_get_unknown_glyphs_count(label->layout)==0);
+        PangoLayoutIter *run_iter=pango_layout_get_iter(label->layout);
+        PangoLayoutRun *run=pango_layout_iter_get_run_readonly(run_iter);
+        assert(run);
+        PangoFontDescription *face=pango_font_describe(run->item->analysis.font);
+        assert(!strcmp(pango_font_description_get_family(face),"Mainline Luma")&&
+               pango_font_description_get_weight(face)==PANGO_WEIGHT_SEMIBOLD);
+        pango_font_description_free(face);
+        pango_layout_iter_free(run_iter);
+        int terminal=desktop_single_line("ls -la",4,-1)->measured,wide=desktop_single_line("WWWWWW",4,-1)->measured;
+        assert(terminal==wide); /* the terminal routes keep a monospace face */
+    }else assert(!desktop_system_text("Програми • Applications"));
     const char *arabic="مكتبة";
     assert(desktop_system_text(arabic)&&desktop_system_text("Cafe\xcc\x81"));
     DesktopText *item=desktop_single_line(arabic,1,-1);
@@ -471,7 +486,8 @@ static void desktop_typography_test(App *a)
     assert(!strcmp(a->fs_text,"مرحبا بالعالم\nCaf")&&a->fs_cursor==strlen(a->fs_text));
     copy(a->fs_text,sizeof(a->fs_text),"Latin");
     text_layout(a,false,content.w);
-    assert(!a->desktop_editor);
+    /* Luma shapes Latin too, so its caret and selection come from the same Pango layout. */
+    assert(mainline_material_font()?a->desktop_editor&&a->text_row_count==1:!a->desktop_editor);
     puts("PASS system fonts, bidi, wrapped ellipsis, editor RTL hit testing, grapheme deletion, Tab and Space");
 }
 static const GgPane *desktop_pane_at(Rect r){

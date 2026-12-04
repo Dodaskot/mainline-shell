@@ -30,6 +30,13 @@ install -m644 "$root/archive_members.py" "$root/file_types.py" "$lib/"
 install -m644 "$root/theme_codec.py" "$lib/theme_codec.py"
 install -m644 "$root/terminal.py" "$lib/terminal.py"
 install -m644 "$root/operation_lock.py" "$lib/operation_lock.py"
+# Mainline Soft Glass icons and the Mainline Luma face: the renderer, the GTK chrome and
+# the compositor find them in materials/ beside themselves and register the face per process.
+install -d "$lib/materials"
+cp -R "$root/ui/materials/." "$lib/materials/"
+find "$lib/materials" -type d -exec chmod 755 {} +
+find "$lib/materials" -type f -exec chmod 644 {} +
+install -m644 "$root/shell/session/desktop_material.py" "$lib/desktop_material.py"
 install -Dm755 "$root/shell/session/mainline-shell" "$dest$prefix/bin/mainline-shell"
 if [ "$profile" != mobile-direct ]; then
     install -Dm755 "$root/shell/session/mainline-shell-session" "$dest$prefix/bin/mainline-shell-session"
@@ -87,6 +94,9 @@ licenses="$share/licenses/mainline-shell"
 install -Dm644 "$root/LICENSE" "$licenses/LICENSE"
 install -m644 "$root/ui/LICENSE" "$licenses/LICENSE.ui"
 install -m644 "$root/ui/LICENSE.fonts" "$licenses/LICENSE.fonts"
+install -m644 "$root/ui/materials/LICENSE.icons" "$licenses/LICENSE.mainline-soft-glass"
+install -m644 "$root/ui/materials/fonts/LICENSE.txt" "$licenses/LICENSE.mainline-luma"
+install -m644 "$root/ui/materials/material-provenance.json" "$licenses/material-provenance.json"
 # Preserve the complete two alternative notices from the bundled stb_image header.
 sed -n '/^This software is available under 2 licenses/,$p' "$root/ui/stb_image.h" > "$licenses/LICENSE.stb_image"
 install -m644 "$here/THIRD_PARTY.md" "$licenses/THIRD_PARTY.md"

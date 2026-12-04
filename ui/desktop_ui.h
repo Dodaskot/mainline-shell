@@ -1027,6 +1027,9 @@ static void desktop_show(App*a,int view){
 static void desktop_caption_icon(App *a, Rect button, int action, int size, uint32_t c)
 {
     int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
+    /* the glass caption artwork, Restore while maximized; a hot Close keeps its vector on the red glow */
+    if(mainline_material_draw_named(a,action==D_CAPTION_MIN?"gtk-caption-minimize":action==D_CAPTION_CLOSE?"gtk-caption-close":
+                                     desktop_caption_maximized?"gtk-caption-restore":"gtk-caption-maximize",x,y,size,c))return;
     switch (action) {
     case D_CAPTION_MIN:
         ICON_PATH(24,10,24,28);
@@ -1054,6 +1057,7 @@ static void desktop_caption_icon(App *a, Rect button, int action, int size, uint
 }
 
 static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){
+    if(mainline_material_draw_named(a,"home-grid-caption",x,y,size,c))return;
     ICON_PATH(5,5,19,5,19,19,5,19,5,5);
     ICON_PATH(29,5,43,5,43,19,29,19,29,5);
     ICON_PATH(5,29,19,29,19,43,5,43,5,29);

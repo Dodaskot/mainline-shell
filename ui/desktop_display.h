@@ -124,7 +124,8 @@ static void desktop_display_key(App *a,Rect key,int id,int glyph,const char *nam
         int cx=key.x+key.w/2,cy=key.y+key.h/2;
         if(glyph==ICON_BACK)icon(a,ICON_BACK,key.x+9,key.y+9,22,usable?ORANGE:MUTED);
         else if(glyph==ICON_CHEVRON)icon(a,ICON_CHEVRON,key.x+11,key.y+11,18,usable?ORANGE:MUTED);
-        else{line(a,cx-7,cy,cx+7,cy,2,usable?TEXT:MUTED);if(glyph>0)line(a,cx,cy-7,cx,cy+7,2,usable?TEXT:MUTED);}
+        else if(!mainline_material_draw_named(a,glyph>0?"plus":"minus",cx-11,cy-11,22,usable?TEXT:MUTED)){
+            line(a,cx-7,cy,cx+7,cy,2,usable?TEXT:MUTED);if(glyph>0)line(a,cx,cy-7,cx,cy+7,2,usable?TEXT:MUTED);}
     }
     desktop_settings_control(a,key,id,usable,name,offset);
 }
