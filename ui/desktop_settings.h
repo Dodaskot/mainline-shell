@@ -1380,7 +1380,16 @@ static bool desktop_settings_action(App *a,int id){
             if(!g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))toast(a,"Files is unavailable");
             return true;
         }
+        /* The Theme page is only the door to its photo picker here: it does not join the trail, so Back from the
+           picker returns to the page Wallpaper was chosen on (2026-12-04, the owner: it went to Theme, a page not
+           visited). */
+        int depth=a->nav_depth;
+        bool passed=false;
+        for(int n=0;n<depth;n++)passed=passed||a->nav_trail[n]==THEME;
         screen(a,THEME);tap_action(a,A_THEME_PHOTO);
+        if(!passed&&a->screen==FILE_VOLUMES&&a->nav_depth>=2&&a->nav_trail[a->nav_depth-2]==THEME){
+            a->nav_trail[a->nav_depth-2]=FILE_VOLUMES;a->nav_depth--;
+        }
         a->desktop_wallpaper_pick=desktop_independent_wallpaper();
         return true;
     }

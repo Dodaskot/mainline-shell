@@ -9847,7 +9847,19 @@ static void complete_theme_job(App*a,const Json*j,int kind,bool ok){
     if(interface&&!from_terminal&&!low)(void)theme_select(a,code);
     if(terminal&&(from_terminal||!interface))(void)terminal_select(code);
     settings_changed(a);
-    if(photo){photo_close(a);a->bg_pick=false;toast(a,!kept?"Added until restart: no writable storage":"Background set");screen(a,HOME);return;}
+    if(photo){
+        photo_close(a);a->bg_pick=false;toast(a,!kept?"Added until restart: no writable storage":"Background set");
+        enum Screen back=HOME;
+#ifdef MAINLINE_SHELL
+        /* The phone returns to the page the photo was asked on (2026-12-04, the owner: Back and a finished choice
+           return where they were entered from); the Recovery shows Home with its new background. */
+        if(desktop_mobile_session)for(int n=a->nav_depth-1;n>=0;n--){
+            enum Screen s=a->nav_trail[n];
+            if(!files_screen(s)&&s!=PHOTO_VIEW&&nav_stays(s)){back=s;break;}
+        }
+#endif
+        reopen(a,back);return;
+    }
     toast(a,!kept?"Added until restart: no writable storage":low?te_label("Saved to the theme list","Збережено в списку тем","In der Themenliste gespeichert"):(from_terminal&&!terminal?"This file has no terminal colors":(!interface?"Terminal colors added":"Theme added")));
     screen(a,!interface&&!from_terminal?TERMINAL_THEME:back);
 }
@@ -10688,6 +10700,11 @@ static bool files_action(App*a,int id){
             else{
                 a->fs_open_root[0]=0;enum Screen from=came_from(a,FILE_VOLUME);
                 if(a->fs_back_to_web||from==WEB_BROWSER){a->fs_back_to_web=false;a->web_page=1;a->page_scroll=0;a->web_file_sheet=-1;web_scan_downloads(a);screen(a,WEB_BROWSER);}
+#ifdef MAINLINE_SHELL
+                /* The phone's folder opened from a page that is not Files' has no volume page behind it: the list of
+                   volumes, whence another one is chosen (the page it was opened from is mobile_files_back_out's). */
+                else if(desktop_mobile_session&&!files_screen(from))screen(a,FILE_VOLUMES);
+#endif
                 else screen(a,from==FILE_VOLUMES?FILE_VOLUMES:FILE_VOLUME);
             }
         }

@@ -609,6 +609,31 @@ static void desktop_file_open(App *a,bool resume){
     (void)start_files_request(a,&q);
 }
 
+/* Where this visit to Files began on the phone (2026-12-04, the owner, twice: «Back, when you came into Files from
+   the main menu, must return to the menu»; «Back always returns to the menu you came into this one from»): Home's
+   Files, Continue and Apps open a folder directly, from a page that is not Files'. Back in that very folder returns
+   to that page, not up through a parent folder, the volume's page and the list of volumes nobody passed on the way
+   in; a folder opened deeper steps back to it first. */
+static struct {
+    bool set;
+    enum Screen origin;
+    char volume[128],path[PATH_LEN];
+} mobile_files_entry;
+
+static bool mobile_files_back_out(App *a){
+    if(!desktop_mobile_session||!mobile_files_entry.set||a->screen!=FILE_BROWSER||a->fs_select||
+       desktop_files.menu!=FILE_MENU_NONE||browser_filtered(a)||a->job.pid)return false;
+    const FileVolume *volume=current_volume(a);
+    if(!volume||strcmp(volume->id,mobile_files_entry.volume)||strcmp(a->fs_path,mobile_files_entry.path))return false;
+    /* still the folder that page opened: nothing of Files' lies between them on the trail */
+    if(a->nav_depth<2||a->nav_trail[a->nav_depth-1]!=FILE_BROWSER||
+       a->nav_trail[a->nav_depth-2]!=mobile_files_entry.origin)return false;
+    mobile_files_entry.set=false;
+    desktop_file_hide(a);
+    reopen(a,mobile_files_entry.origin);
+    return true;
+}
+
 static int desktop_file_open_inventory(App *a){
     const FileRequest *requested=&a->fs_request;
     int home=-1, index=-1;
@@ -622,6 +647,12 @@ static int desktop_file_open_inventory(App *a){
     if(index<0&&home<0){screen(a,FILE_VOLUMES);return J_NONE;}
     select_volume_state(a,index>=0?index:home);
     FileRequest q=desktop_file_request(a,index>=0?requested->path:"/");
+    mobile_files_entry.set=desktop_mobile_session&&!files_screen(a->screen)&&nav_stays(a->screen);
+    if(mobile_files_entry.set){
+        mobile_files_entry.origin=a->screen;
+        copy(mobile_files_entry.volume,sizeof(mobile_files_entry.volume),a->volumes[index>=0?index:home].id);
+        copy(mobile_files_entry.path,sizeof(mobile_files_entry.path),q.path);
+    }
     screen(a,FILE_BROWSER);
     (void)start_files_request(a,&q);
     return J_NONE;

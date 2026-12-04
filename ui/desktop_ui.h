@@ -1028,7 +1028,9 @@ static void desktop_apps_draw_fixed(App *a){
 #include "mobile_settings.h"
 #include "mobile_glass_settings.h"
 #include "mobile_animations.h"
+static int desktop_view_from;  /* Home's view the window overview was opened over */
 static void desktop_show(App*a,int view){
+    desktop_view_from=view==2&&a->screen==HOME&&!a->qs.visible?(desktop_state.view==2?desktop_view_from:desktop_state.view):0;
     desktop_file_hide(a);
     desktop_state.search_keyboard=false;
     desktop_state.edit_pins=false;desktop_state.selected_pin=0;
@@ -1213,6 +1215,7 @@ static bool desktop_action(App*a,int id){
     if(id==D_SUSPEND){desktop_suspend(a);return true;}
     if(id==D_ROTATION){desktop_rotation_switch(a);return true;}
     if(mobile_text_action(a,id)||mobile_text_dialog_action(a,id))return true;
+    if(id==A_BACK&&mobile_files_back_out(a))return true;
     if(id==D_COPY_TEXT||id==D_PASTE_TEXT){clipboard_start(a,id==D_PASTE_TEXT);return true;}
     if(id>=A_NAV_MODE&&id<A_NAV_MODE+3){a->nav_mode=(unsigned)(id-A_NAV_MODE);a->dirty=true;return true;}
     if(!desktop_mode)return false;
@@ -1373,7 +1376,11 @@ static bool desktop_action(App*a,int id){
         return true;
     }
     if(id==A_QS_TERMINAL){a->qs.visible=false;action_run(a,A_TERMINAL);return true;}
-    if(id==A_BACK&&a->screen==HOME&&desktop_state.view){desktop_show(a,0);return true;}
+    if(id==A_BACK&&a->screen==HOME&&desktop_state.view){
+        /* the overview risen over Apps sinks back to Apps: Back returns where it was opened from */
+        int from=desktop_state.view==2&&desktop_view_from==1?1:0;
+        desktop_show(a,from);return true;
+    }
     if(id==A_GLASS_GPU){
         if(desktop_gpu_available()){
             a->glass_gpu=!gg.ready;
