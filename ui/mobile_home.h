@@ -360,7 +360,8 @@ static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const c
     /* every tile sets its name at the same height: the room the longest note needs */
     int note_y=r.y+r.h-14-note_lines*19,title_y=note_y-29;
     mobile_home_label(a,(Rect){r.x+16,title_y,r.w-32,28},MOBILE_FONT_TILE,1,TEXT,title,false);
-    mobile_home_label(a,(Rect){r.x+16,note_y,r.w-32,note_lines*19},DESKTOP_FONT_BODY,2,MUTED,detail,false);
+    int own=desktop_layout(detail,DESKTOP_FONT_BODY,r.w-32,2,nx(19),false)->lines;  /* set from the top of its room */
+    mobile_home_label(a,(Rect){r.x+16,note_y,r.w-32,own*19},DESKTOP_FONT_BODY,2,MUTED,detail,false);
     register_labeled_button(a,r,id,true,0,title);
 }
 
