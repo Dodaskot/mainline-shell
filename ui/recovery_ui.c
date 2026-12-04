@@ -837,6 +837,11 @@ static bool desktop_leaf_window(const App *a);
 static int desktop_text_tap_x(const App *a,int *y);
 static bool desktop_leaf_dialog(const App *a);
 static bool desktop_text_page(const App *a);
+static bool desktop_leaf_column(const App *a);
+static Rect desktop_leaf_viewport(const App *a);
+static bool render_desktop_leaf_column(App *a);
+static Rect desktop_leaf_volumes_view(const App *a);
+static int64_t desktop_leaf_volumes_max_scroll(const App *a);
 static bool mobile_notices_history_fixed(const App *a);
 static Rect mobile_notices_history_view(const App *a);
 static bool mobile_panel_fixed(const App *a);
@@ -1101,6 +1106,7 @@ static int page_height_base(const App*a){
 static int foot_drop(const App*a){return shell_bottom(a)<1484?0:(a->nav_mode==1?58:96);}  /* above the three buttons' bar (NAV_BUTTONS) there */
 static int page_height(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a)&&a->screen!=FILE_VOLUMES)return desktop_leaf_viewport(a).h;
     if(mobile_link_info_fixed(a))return mobile_link_info_viewport(a).h;
     if(mobile_system_fixed(a))return mobile_system_viewport(a).h;
     if(mobile_player_fixed(a))return mobile_player_viewport().h;
@@ -1119,6 +1125,7 @@ static int page_height(const App*a){
 }
 static Rect page_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a)&&a->screen!=FILE_VOLUMES)return desktop_leaf_viewport(a);
     if(mobile_link_info_fixed(a))return mobile_link_info_viewport(a);
     if(mobile_system_fixed(a))return mobile_system_viewport(a);
     if(mobile_display_fixed(a))return mobile_display_viewport(a);
@@ -1138,6 +1145,7 @@ static Rect page_viewport(const App*a){
 }
 static bool page_scrolls(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a)&&a->screen!=FILE_VOLUMES)return true;
     if(mobile_link_info_fixed(a))return true;
     if(mobile_system_fixed(a)&&a->screen!=POWER_CONFIRM)return true;
     if(mobile_photo_fixed(a)&&a->ph.bars&&a->ph.info)return true;
@@ -6519,6 +6527,7 @@ static int volume_shift(const App*a){int shift=1414-shell_bottom(a);return shift
 static bool w7_on(void);static Rect w7_volumes_viewport(const App*a);static int64_t w7_volumes_content(const App*a);
 static Rect volume_viewport(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a))return desktop_leaf_volumes_view(a);
     if(mobile_file_volumes_fixed(a))return mobile_file_volumes_view(a);
 #endif
     if(w7_on())return w7_volumes_viewport(a);
@@ -6526,6 +6535,7 @@ static Rect volume_viewport(const App*a){
 }
 static int64_t volume_max_scroll(const App*a){
 #ifdef MAINLINE_SHELL
+    if(desktop_leaf_column(a))return desktop_leaf_volumes_max_scroll(a);
     if(mobile_file_volumes_fixed(a))return MAX(0,mobile_file_volumes_extent(a)-volume_viewport(a).h);
 #endif
     if(w7_on()){int64_t e=w7_volumes_content(a)-w7_volumes_viewport(a).h;return e>0?e:0;}  /* Explorer's groups (aero_ui.h) */
@@ -6644,6 +6654,7 @@ static void render_file_volumes(App*a){
     const char*sub=a->theme_pick?"Choose where the theme file is stored.":a->flash_pick?(a->zip_pick?"Choose where the ZIP is stored.":"Choose where the image is stored."):a->install.pick_source?"Select writable ext4 microSD. The source remains unchanged.":(a->systems_pick_manifest?(a->systems_pick_script?"Choose where the script is stored.":"Choose the microSD card or USB stick with the image; one that is not mounted opens read-only."):"Swipe to browse volumes. Open read-only by default.");
 #ifdef MAINLINE_SHELL
     if(mobile_file_volumes_fixed(a)){render_mobile_file_volumes(a,title,sub);return;}
+    if(render_desktop_leaf_column(a))return;
 #endif
     if(w7_on()){w7_render_file_volumes(a,title,sub);return;}  /* Windows 7's look: Explorer (aero_ui.h) */
     int shift=volume_shift(a),list_bottom=VOLUME_LIST_BOTTOM-shift;
@@ -6694,6 +6705,9 @@ static void render_file_volumes(App*a){
     files_note(a,1444);
 }
 static void render_file_volume(App*a){
+#ifdef MAINLINE_SHELL
+    if(render_desktop_leaf_column(a))return;
+#endif
     FileVolume*v=current_volume(a);heading(a,"Volume",v?NULL:"Volume unavailable",true);
     if(v){raw_text(true);wrapped(a,104,164,CW-134,0,MUTED,v->label[0]?v->label:v->id,2);raw_text(false);}
     if(!v){wrapped(a,48,290,624,1,MUTED,"This volume is no longer available. Return to Files and refresh the list.",5);return;}
@@ -6980,6 +6994,7 @@ static void render_file_info(App*a){
     if(a->systems_pick_manifest){if(a->systems_pick_script)render_systems_script(a);else render_systems_manifest(a);return;}
 #ifdef MAINLINE_SHELL
     if(mobile_link_info_fixed(a)){render_mobile_link_info(a);return;}
+    if(render_desktop_leaf_column(a))return;
 #endif
     heading(a,"File actions",file_type_label(&a->fs_selected),true);rounded(a,(Rect){28,242,664,354},24,PANEL);
     raw_text(true);wrapped(a,52,264,608,1,TEXT,a->fs_selected.name,2);wrapped(a,52,354,608,0,MUTED,a->fs_selected.path,3);raw_text(false);

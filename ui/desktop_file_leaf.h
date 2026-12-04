@@ -29,6 +29,7 @@ static bool desktop_text_fixed(const App *a){
     return desktop_leaf_frame(a)&&(a->screen==FILE_TEXT||a->screen==FILE_EDIT);
 }
 
+static bool desktop_leaf_volume_simple(const FileVolume *v);
 /* Dialogs keep the page they were opened from behind them. */
 enum DesktopLeafOrigin { LEAF_BROWSER, LEAF_TEXT, LEAF_INFO, LEAF_VOLUME, LEAF_VOLUMES };
 
@@ -75,7 +76,7 @@ static int desktop_leaf_screen_origin(const App *a,enum Screen s){
     switch(s){
     case FILE_TEXT:case FILE_EDIT:case FILE_DISCARD:return LEAF_TEXT;
     case FILE_INFO:return LEAF_INFO;
-    case FILE_VOLUME:return LEAF_VOLUME;
+    case FILE_VOLUME:return desktop_leaf_volume_simple(current_volume((App *)a))?LEAF_VOLUME:LEAF_BROWSER;
     case FILE_VOLUMES:return LEAF_VOLUMES;
     case FILE_PROMPT:return desktop_leaf_prompt_origin(a->fs_prompt_kind);
     default:return LEAF_BROWSER;
@@ -174,8 +175,9 @@ static void desktop_text_pointer_position(const App *a,const DesktopTextLayout *
 
 /* Pages drawn entirely by this file: the footer, tab bar and Files caption of
  * the phone canvas stay off them. */
+static bool desktop_leaf_column(const App *a);
 static bool desktop_leaf_window(const App *a){
-    return desktop_text_page(a);
+    return desktop_text_page(a)||desktop_leaf_column(a)||(desktop_leaf_dialog(a)&&desktop_leaf_origin(a)!=LEAF_BROWSER);
 }
 
 static int desktop_text_tap_x(const App *a,int *y){
@@ -558,6 +560,297 @@ static bool desktop_text_action(App *a,int id){
     }
 }
 
+
+/* ---- Column pages: properties, a volume and the storage volumes --------------------------- */
+
+static bool desktop_leaf_volume_simple(const FileVolume *v){
+    /* Android data and the phone's own partitions keep the recovery's page and its formats. */
+    return v&&strcmp(v->id,"userdata")&&strcmp(v->id,"cache")&&strncmp(v->id,"sdcard",6)&&strncmp(v->id,"usb-",4);
+}
+
+static bool desktop_leaf_column(const App *a){
+    if(!desktop_leaf_frame(a))return false;
+    if(a->screen==FILE_INFO)return !a->install.pick_source&&!a->mi_review&&!a->aq_review&&!a->systems_pick_manifest&&
+                                   !a->fs_install_sheet;
+    if(a->screen==FILE_VOLUME)return desktop_leaf_volume_simple(current_volume((App *)a));
+    return a->screen==FILE_VOLUMES;
+}
+
+typedef struct { int width, height, page, left; Rect view; } DesktopLeafColumn;
+
+static DesktopLeafColumn desktop_leaf_column_geometry(void){
+    DesktopLeafColumn o={0};
+    o.width=desktop_file_output_width;o.height=desktop_file_output_height;
+    o.page=MIN(o.width,CW);o.left=(o.width-o.page)/2;
+    int top=DESKTOP_CAPTION_LP+4;
+    o.view=(Rect){0,top,o.page,MAX(0,o.height-top-DESKTOP_CONTENT_MARGIN_LP/2)};
+    return o;
+}
+
+static Rect desktop_leaf_viewport(const App *a){
+    (void)a;
+    return desktop_leaf_column_geometry().view;
+}
+
+typedef struct { int id, glyph, tone; const char *label; bool enabled; } DesktopLeafAction;
+
+static int desktop_leaf_info_actions(App *a,DesktopLeafAction *out){
+    int n=0;
+    const FileEntry *e=&a->fs_selected;
+    bool free=ui_free(a),regular=file_is_regular(e),directory=file_is_directory(e),ordinary=regular||directory;
+    bool there=current_volume(a)&&current_volume(a)->mounted,migration=false;
+    int options[FO_COUNT]={-1},installable=file_options(a,options);
+#define LEAF_ACTION(i,g,t,l,en) (out[n++]=(DesktopLeafAction){(i),(g),(t),(l),(en)})
+    if(!strcmp(e->type,"symlink")){
+        LEAF_ACTION(A_FS_RESOLVE,ICON_SEARCH,-1,"Resolve link",free&&e->token[0]);
+        LEAF_ACTION(A_FS_FOLLOW,ICON_CHEVRON,1,"Open resolved target",free&&a->fs_link_resolved&&
+                    (file_is_regular(&a->fs_resolved)||file_is_directory(&a->fs_resolved)));
+        LEAF_ACTION(A_FS_VOLUME,ICON_USB,-1,"Volume settings",free);
+        return n;
+    }
+    if(theme_file_name(e->name)&&regular){
+        LEAF_ACTION(A_THEME_USE,ICON_THEME,1,"Use this theme",free);
+        LEAF_ACTION(A_FS_READ,ICON_DOCUMENT,-1,"Open as text",free);
+    }else if(ad_twrp_file(a)){
+        LEAF_ACTION(A_AD_TWRP_REVIEW,ICON_SHIELD,1,ad_l("Check TWRP / OrangeFox backup","Перевірити копію TWRP / OrangeFox","TWRP- / OrangeFox-Sicherung prüfen"),free);
+    }else if(ad_media_file(a)&&ad_encrypted_media(e->name)){
+        LEAF_ACTION(A_AD_APP_INSPECT,ICON_ANDROID,1,ad_l("App data","Дані застосунків","App-Daten"),free);
+        LEAF_ACTION(A_AD_MEDIA_INSPECT,A_FILES,-1,ad_l("Shared files","Спільні файли","Gemeinsame Dateien"),free);
+        LEAF_ACTION(A_AD_FIRST_BOOT,ICON_ANDROID,-1,ad_l("New system: root, adb, apps","Нова система: root, adb, програми","Neues System: Root, adb, Apps"),free);
+        migration=true;
+    }else if(regular&&tar_archive_name(e->name)){
+        if(ad_media_file(a)){
+            LEAF_ACTION(A_AD_MEDIA_INSPECT,ICON_ANDROID,1,ad_l("Restore to Android","На Android","Auf Android"),free);
+            LEAF_ACTION(A_FS_EXTRACT,ICON_LAYERS,-1,"Extract here",free&&files_writable(a));
+        }else if(installable){
+            LEAF_ACTION(A_FS_INSTALL,ICON_DOWNLOAD,1,"Install...",free);
+            LEAF_ACTION(A_FS_EXTRACT,ICON_LAYERS,-1,"Extract here",free&&files_writable(a));
+        }else LEAF_ACTION(A_FS_EXTRACT,ICON_LAYERS,1,"Extract here",free&&files_writable(a));
+    }else if(regular&&image_file_name(e->name)){
+        LEAF_ACTION(A_FS_FLASH,ICON_FLASH,1,"Flash to a partition",free);
+        if(installable>1)LEAF_ACTION(A_FS_INSTALL,ICON_DOWNLOAD,-1,"Install...",free);
+    }else if(regular&&options[0]==FO_SCRIPT&&installable==1){
+        LEAF_ACTION(A_FS_RUN_SCRIPT,ICON_TERMINAL,1,"Run in the terminal",free&&there);
+        LEAF_ACTION(A_FS_READ,ICON_DOCUMENT,-1,"Open as text",free);
+    }else if(regular&&picture_file_name(e->name)){
+        LEAF_ACTION(A_PH_VIEW,ICON_IMAGE,1,"View",there);
+        LEAF_ACTION(A_PH_QUEUE,ICON_QUEUE,-1,"Add to the player",there);
+    }else if(regular&&media_name(e->name,&(bool){false})){
+        LEAF_ACTION(A_FS_PLAY,ICON_PLAY,1,"Play",there);
+        LEAF_ACTION(A_FS_ENQUEUE,ICON_QUEUE,-1,"Add to queue",there);
+    }else if(installable)LEAF_ACTION(A_FS_INSTALL,ICON_DOWNLOAD,1,"Install...",free);
+    else LEAF_ACTION(A_FS_READ,directory?A_FILES:ICON_DOCUMENT,1,directory?"Open folder":"Open as text",free&&ordinary);
+    LEAF_ACTION(A_FS_RENAME,ICON_DOCUMENT,-1,"Rename",free&&ordinary&&files_writable(a));
+    LEAF_ACTION(A_FS_COPY,ICON_LAYERS,-1,directory?"Copy folder":"Copy file",
+                free&&(regular||(directory&&a->fs_copy_directories))&&e->token[0]);
+    bool metadata=free&&files_writable(a)&&e->metadata_supported&&e->token[0];
+    if(!migration){
+        LEAF_ACTION(A_FS_CHMOD,ICON_LOCK,-1,"Permissions",metadata);
+        LEAF_ACTION(A_FS_CHOWN,ICON_SHIELD,-1,"Owner / group",metadata);
+    }
+    LEAF_ACTION(A_FS_DELETE,ICON_TRASH,5,"Delete",free&&ordinary&&files_writable(a));
+    LEAF_ACTION(A_FS_VOLUME,ICON_USB,-1,"Volume settings",free);
+#undef LEAF_ACTION
+    return n;
+}
+
+/* Buttons in as many 40 lp columns as fit; returns the next y. */
+static int desktop_leaf_action_grid(App *a,const DesktopLeafAction *items,int count,int x,int y,int width){
+    const int gap=DESKTOP_LEAF_ROW_GAP;
+    int columns=width>=600?3:width>=380?2:1;
+    int cell=(width-(columns-1)*gap)/columns;
+    for(int i=0;i<count;i++){
+        Rect r={x+(i%columns)*(cell+gap),y+(i/columns)*(DESKTOP_CONTROL_LP+gap),cell,DESKTOP_CONTROL_LP};
+        desktop_media_button(a,r,items[i].id,items[i].glyph,items[i].tone,tr(items[i].label),items[i].enabled,false,true);
+    }
+    int rows=(count+columns-1)/columns;
+    return y+rows*(DESKTOP_CONTROL_LP+gap);
+}
+
+static void desktop_leaf_column_begin(App *a,DesktopLeafColumn *o,const char *title,int glyph){
+    *o=desktop_leaf_column_geometry();
+    desktop_fixed_caption(a,title,glyph,o->page-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8,false);
+    a->clip_active=true;a->clip=o->view;
+}
+
+/* Back sits left of the page's first card, as in the editor's toolbar. */
+static int desktop_leaf_back(App *a,int y){
+    desktop_media_button(a,(Rect){DESKTOP_CONTENT_MARGIN_LP,y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP},A_BACK,ICON_BACK,-1,
+                         tr("Back"),true,false,false);
+    return DESKTOP_CONTENT_MARGIN_LP+DESKTOP_CONTROL_LP+DESKTOP_LEAF_ROW_GAP;
+}
+
+static void desktop_leaf_column_end(App *a,const DesktopLeafColumn *o,int y,int64_t scroll){
+    a->clip_active=false;
+    a->page_content=(int)(y+scroll-o->view.y+DESKTOP_CONTENT_MARGIN_LP);
+}
+
+static int desktop_leaf_note(App *a,int x,int y,int width,uint32_t color,const char *note,int lines){
+    if(!note||!note[0])return y;
+    DesktopText *t=desktop_layout(tr(note),DESKTOP_FONT_SECONDARY,MAX(1,width),lines,nx(16),false);
+    int height=MAX(1,t->lines)*16;
+    desktop_settings_label(a,(Rect){x,y,width,height+4},DESKTOP_FONT_SECONDARY,lines,color,tr(note));
+    return y+height+10;
+}
+
+static void render_desktop_info(App *a){
+    DesktopLeafColumn o;
+    desktop_leaf_column_begin(a,&o,"Properties",ICON_INFO);
+    a->page_scroll=(int64_t)scroll_clamp((double)a->page_scroll,(double)page_max_scroll(a));
+    const FileEntry *e=&a->fs_selected;
+    const int pad=DESKTOP_CONTENT_MARGIN_LP,inner=o.page-2*pad;
+    int y=o.view.y+4-(int)a->page_scroll;
+    int x=desktop_leaf_back(a,y);
+    Rect card={x,y,o.page-pad-x,128};
+    desktop_settings_tile(a,card,0,16,-1);
+    file_icon(a,e,card.x+16,card.y+16);
+    desktop_settings_label(a,(Rect){card.x+66,card.y+12,card.w-82,26},DESKTOP_FONT_TITLE,1,TEXT,e->name);
+    desktop_settings_label(a,(Rect){card.x+66,card.y+38,card.w-82,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr(file_type_label(e)));
+    desktop_settings_label(a,(Rect){card.x+16,card.y+64,card.w-32,36},DESKTOP_FONT_BODY,2,MUTED,e->path);
+    char bytes[64],metadata[256],date[32];
+    human_bytes(e->size,bytes,sizeof(bytes));file_row_date(a,e,date,sizeof(date));
+    snprintf(metadata,sizeof(metadata),"%s  ·  %s %s  ·  UID %llu  ·  GID %llu%s%s",bytes,tr("Mode"),
+             e->mode[0]?e->mode:tr("unknown"),(unsigned long long)e->uid,(unsigned long long)e->gid,date[0]?"  ·  ":"",date);
+    desktop_settings_label(a,(Rect){card.x+16,card.y+100,card.w-32,20},DESKTOP_FONT_SECONDARY,1,TEXT,metadata);
+    y=card.y+card.h+12;
+    if(!strcmp(e->type,"symlink")){
+        Rect link={pad,y,inner,104};
+        desktop_settings_tile(a,link,0,16,-1);
+        desktop_settings_label(a,(Rect){link.x+16,link.y+8,link.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("LINK TEXT"));
+        desktop_settings_label(a,(Rect){link.x+16,link.y+27,link.w-32,20},DESKTOP_FONT_BODY,1,TEXT,
+                               e->link_target[0]?e->link_target:tr("No link text returned"));
+        desktop_settings_label(a,(Rect){link.x+16,link.y+54,link.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("RESOLVED INSIDE THIS VOLUME"));
+        desktop_settings_label(a,(Rect){link.x+16,link.y+73,link.w-32,20},DESKTOP_FONT_BODY,1,TEXT,
+                               a->fs_link_resolved?a->fs_resolved.path:tr("Resolve before opening the target."));
+        y+=link.h+12;
+    }
+    DesktopLeafAction items[16];
+    int count=desktop_leaf_info_actions(a,items);
+    y=desktop_leaf_action_grid(a,items,count,pad,y,inner)+4;
+    if(strcmp(e->type,"symlink")){
+        y=desktop_leaf_note(a,pad+4,y,inner-8,MUTED,e->metadata_reason[0]?e->metadata_reason:
+            "Copy and rename require a new destination. Delete removes a regular file or an empty folder.",3);
+        if(!files_writable(a))
+            y=desktop_leaf_note(a,pad+4,y,inner-8,ORANGE,current_volume(a)&&current_volume(a)->write_supported?
+                "Read-only volume. Enable writes in Volume.":"This volume is available for reading only.",2);
+    }
+    if(a->fs_status[0])y=desktop_leaf_note(a,pad+4,y,inner-8,MUTED,a->fs_status,2);
+    desktop_leaf_column_end(a,&o,y,a->page_scroll);
+}
+
+static const char *desktop_leaf_volume_state(const FileVolume *v){
+    if(v->mounted)return v->mount_mode_unconfirmed?"Mount mode unconfirmed":v->read_only?"Mounted read-only":"Write access enabled";
+    return v->mountable?"Not mounted":v->reason[0]?v->reason:"File browsing unavailable";
+}
+
+static void render_desktop_volume(App *a){
+    DesktopLeafColumn o;
+    desktop_leaf_column_begin(a,&o,"Volume",ICON_DRIVE);
+    a->page_scroll=(int64_t)scroll_clamp((double)a->page_scroll,(double)page_max_scroll(a));
+    FileVolume *v=current_volume(a);
+    const int pad=DESKTOP_CONTENT_MARGIN_LP,inner=o.page-2*pad;
+    int y=o.view.y+4-(int)a->page_scroll;
+    int x=desktop_leaf_back(a,y);
+    Rect card={x,y,o.page-pad-x,132};
+    desktop_settings_tile(a,card,0,16,-1);
+    volume_icon(a,v,card.x+16,card.y+16);
+    desktop_settings_label(a,(Rect){card.x+70,card.y+10,card.w-86,26},DESKTOP_FONT_TITLE,1,TEXT,v->label[0]?v->label:v->id);
+    char bytes[64],detail[256];
+    human_bytes(v->bytes,bytes,sizeof(bytes));
+    snprintf(detail,sizeof(detail),"%s  ·  %s  ·  %s",tr(volume_type_label(v)),v->fs_type[0]?v->fs_type:tr("Not identified"),
+             v->bytes?bytes:tr("size unknown"));
+    desktop_settings_label(a,(Rect){card.x+70,card.y+36,card.w-86,20},DESKTOP_FONT_SECONDARY,1,MUTED,detail);
+    desktop_settings_label(a,(Rect){card.x+16,card.y+70,card.w-32,20},DESKTOP_FONT_BODY,1,
+                           v->mounted?GREEN:MUTED,tr(desktop_leaf_volume_state(v)));
+    desktop_settings_label(a,(Rect){card.x+16,card.y+94,card.w-32,34},DESKTOP_FONT_SECONDARY,2,MUTED,
+                           v->mountpoint[0]?v->mountpoint:v->id);
+    y=card.y+card.h+12;
+    bool free=!a->job.pid&&!a->android_format_cancel_grant[0]&&!a->android_cancel_requested;
+    DesktopLeafAction items[4];
+    int count=0;
+    if(v->mounted){
+        items[count++]=(DesktopLeafAction){A_FS_OPEN,A_FILES,1,"Open files",free};
+        if(!strcmp(v->mount_owner,"udisks2"))items[count++]=(DesktopLeafAction){A_FS_UNMOUNT,ICON_USB,-1,"Unmount",free};
+    }else{
+        items[count++]=(DesktopLeafAction){A_FS_MOUNT_RO,ICON_USB,1,"Mount read-only",free&&v->mountable};
+        items[count++]=(DesktopLeafAction){A_FS_MOUNT_RW,ICON_USB,-1,"Mount with write access",
+                                           free&&v->mountable&&v->write_supported};
+    }
+    y=desktop_leaf_action_grid(a,items,count,pad,y,inner)+4;
+    const char *reason=v->reason[0]?v->reason:(!v->write_supported&&v->read_only_reason[0]?v->read_only_reason:
+        "Open read-only to inspect files. Enable writes only when you want to make changes.");
+    if(v->mount_mode_unconfirmed)reason="Mount mode was not confirmed. Refresh the volume before making changes.";
+    y=desktop_leaf_note(a,pad+4,y,inner-8,v->mountable||v->mounted?MUTED:ORANGE,reason,4);
+    if(a->fs_status[0])y=desktop_leaf_note(a,pad+4,y,inner-8,MUTED,a->fs_status,2);
+    desktop_leaf_column_end(a,&o,y,a->page_scroll);
+}
+
+enum { DESKTOP_LEAF_VOLUME_ROW = DESKTOP_SETTINGS_TILE_HEIGHT_LP+8 };
+
+static void render_desktop_volumes(App *a){
+    DesktopLeafColumn o;
+    desktop_leaf_column_begin(a,&o,"Storage",ICON_DRIVE);
+    const int pad=DESKTOP_CONTENT_MARGIN_LP,inner=o.page-2*pad,key=DESKTOP_CONTROL_LP;
+    /* The list scrolls between the caption and the actions at the bottom. */
+    Rect actions={pad,o.view.y+o.view.h-key-DESKTOP_LEAF_ROW_GAP,inner,key};
+    Rect list=desktop_leaf_volumes_view(a);
+    int top=list.y,view_h=list.h,x=desktop_leaf_back(a,top);
+    a->volume_scroll=(int64_t)scroll_clamp((double)a->volume_scroll,(double)desktop_leaf_volumes_max_scroll(a));
+    a->clip=(Rect){0,top,o.page,view_h};
+    for(int i=0;i<a->volume_count;i++){
+        int y=top+(int)((int64_t)i*DESKTOP_LEAF_VOLUME_ROW-a->volume_scroll);
+        if(y+DESKTOP_LEAF_VOLUME_ROW<top)continue;
+        if(y>=top+view_h)break;
+        FileVolume *v=&a->volumes[i];
+        Rect row={x,y,o.page-pad-x,DESKTOP_SETTINGS_TILE_HEIGHT_LP};
+        desktop_settings_tile(a,row,A_FS_VOLUME_ITEM+i,14,-1);
+        int glyph=!strcmp(v->id,"home")?ICON_HOME:!strcmp(v->id,"root")?ICON_MONITOR:ICON_DRIVE;
+        icon(a,glyph,row.x+16,row.y+(row.h-22)/2,22,volume_enabled(a,v)?ORANGE:MUTED);
+        char bytes[64],detail[256];
+        human_bytes(v->bytes,bytes,sizeof(bytes));
+        snprintf(detail,sizeof(detail),"%s  ·  %s  ·  %s",tr(volume_type_label(v)),v->fs_type[0]?v->fs_type:tr("raw"),
+                 v->bytes?bytes:tr("size unknown"));
+        desktop_settings_label(a,(Rect){row.x+50,row.y+6,row.w*3/5-50,24},DESKTOP_FONT_BODY,1,TEXT,v->label[0]?v->label:v->id);
+        desktop_settings_label(a,(Rect){row.x+50,row.y+30,row.w*3/5-50,22},DESKTOP_FONT_SECONDARY,1,MUTED,detail);
+        desktop_settings_label(a,(Rect){row.x+row.w*3/5,row.y,row.w*2/5-40,row.h},DESKTOP_FONT_SECONDARY,2,
+                               v->mounted?GREEN:v->mountable?MUTED:ORANGE,tr(desktop_leaf_volume_state(v)));
+        icon(a,ICON_CHEVRON,row.x+row.w-30,row.y+(row.h-18)/2,18,MUTED);
+        register_labeled_button(a,row,A_FS_VOLUME_ITEM+i,volume_enabled(a,v),0,v->label[0]?v->label:v->id);
+    }
+    a->clip=o.view;
+    if(!a->volume_count)
+        desktop_leaf_note(a,pad+4,top+8,inner-8,MUTED,files_reading(a,J_FS_INVENTORY)?"Reading storage volumes...":
+                          a->fs_beside_busy?BESIDE_BUSY_LONG:"No volume inventory received. Tap Refresh to try again.",3);
+    int data=-1;
+    for(int i=0;i<a->volume_count;i++)if(!strcmp(a->volumes[i].id,"userdata")){data=i;break;}
+    DesktopLeafAction items[2];
+    int count=0;
+    if(data>=0)items[count++]=(DesktopLeafAction){A_FS_INTERNAL,A_FILES,1,"Internal storage",
+                                                  ui_free(a)||(files_beside(a)&&a->volumes[data].mounted)};
+    items[count++]=(DesktopLeafAction){A_FS_REFRESH,ICON_ROTATE,-1,data>=0?"Refresh":"Refresh volumes",files_browse(a)};
+    desktop_leaf_action_grid(a,items,count,actions.x,actions.y,actions.w);
+    a->clip_active=false;
+}
+
+static Rect desktop_leaf_volumes_view(const App *a){
+    (void)a;
+    DesktopLeafColumn o=desktop_leaf_column_geometry();
+    int top=o.view.y+4,bottom=o.view.y+o.view.h-DESKTOP_CONTROL_LP-DESKTOP_LEAF_ROW_GAP-12;
+    return (Rect){0,top,o.page,MAX(0,bottom-top)};
+}
+
+static int64_t desktop_leaf_volumes_max_scroll(const App *a){
+    return MAX(0,(int64_t)a->volume_count*DESKTOP_LEAF_VOLUME_ROW-desktop_leaf_volumes_view(a).h);
+}
+
+static bool render_desktop_leaf_column(App *a){
+    if(!desktop_leaf_column(a))return false;
+    if(a->screen==FILE_INFO)render_desktop_info(a);
+    else if(a->screen==FILE_VOLUME)render_desktop_volume(a);
+    else render_desktop_volumes(a);
+    return true;
+}
+
 /* ---- Dialogs: review, prompt, discard and result ------------------------------------------- */
 
 static const char *desktop_leaf_dialog_title(const App *a){
@@ -854,8 +1147,15 @@ static int desktop_leaf_dialog_height(App *a,int width){
 
 /* The page under a leaf dialog, drawn as it was before the dialog opened. */
 static void desktop_leaf_dialog_background(App *a){
+    enum Screen shown=a->screen;
     switch(desktop_leaf_origin(a)){
     case LEAF_TEXT:render_desktop_text(a);break;
+    case LEAF_INFO:a->screen=FILE_INFO;render_desktop_info(a);a->screen=shown;break;
+    case LEAF_VOLUME:
+        if(desktop_leaf_volume_simple(current_volume(a))){a->screen=FILE_VOLUME;render_desktop_volume(a);a->screen=shown;}
+        else desktop_file_browser(a);
+        break;
+    case LEAF_VOLUMES:a->screen=FILE_VOLUMES;render_desktop_volumes(a);a->screen=shown;break;
     default:desktop_file_browser(a);break;
     }
 }

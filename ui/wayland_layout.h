@@ -127,6 +127,21 @@ static ShellLayout layout_file_text_window(const App *a,int width,int height){
     return layout;
 }
 
+/* PC properties and volume pages: a column of at most CW logical units in the
+ * middle, the caption across the window with its controls at the right. */
+static ShellLayout layout_leaf_column_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    DesktopLeafColumn o=desktop_leaf_column_geometry();
+    int controls=o.page-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;
+    if(o.page<=0||controls<=0)return layout;
+    layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){controls,0,o.page-controls,DESKTOP_CAPTION_LP},width-o.page+controls,0,1.0,0,0);
+    int body=MIN(height,CANVAS_MAX_HEIGHT*2/3-1)-DESKTOP_CAPTION_LP;
+    if(body>0)layout_box(&layout,(Rect){0,DESKTOP_CAPTION_LP,o.page,body},o.left,DESKTOP_CAPTION_LP,1.0,0,0);
+    layout_file_dialog_group(a,&layout,width,height);
+    return layout;
+}
+
 static int layout_list_height(Rect view,int64_t remaining,int minimum){
     return (int)MIN(view.h,MAX(remaining,minimum));
 }
@@ -368,6 +383,8 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
     }
     if(desktop_media_fixed(a))return layout_media_window(a,width,height);
     if(desktop_text_page(a))return layout_file_text_window(a,width,height);
+    if(desktop_leaf_column(a)||(desktop_leaf_dialog(a)&&desktop_leaf_origin(a)!=LEAF_BROWSER))
+        return layout_leaf_column_window(a,width,height);
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a))
         return layout_settings_window(a,width,height);
