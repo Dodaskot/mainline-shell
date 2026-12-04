@@ -197,10 +197,12 @@ def style(settings):
         top_hover = f"background-color: alpha({accent}, .14); box-shadow: none;"
     else:
         if daylight:
+            # The approved popups read lavender-pink over the dark wallpaper, like the windows' glass:
+            # a denser, warmer body than the old blue-grey, with a diagonal pastel sheen.
             panel_css = (
-                "background-color: alpha(#e8eefb, .62);"
-                "background-image: linear-gradient(180deg, alpha(white, .34), alpha(white, .06) 32%, "
-                "alpha(#efe6ff, .10) 70%, alpha(#e3f6fb, .16));"
+                "background-color: alpha(#ebe7fb, .74);"
+                "background-image: linear-gradient(135deg, alpha(#f7ebff, .40), alpha(white, .10) 38%, "
+                "alpha(#efe6ff, .16) 66%, alpha(#e1f3fb, .30));"
                 "border: 1px solid alpha(white, .88);"
                 "box-shadow: inset 0 1px 1px alpha(white, .92), inset 0 -1px 1px alpha(white, .32);")
             top_css = (
