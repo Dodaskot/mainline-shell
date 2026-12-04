@@ -79,6 +79,39 @@ Canvas {
             ctx.lineTo(12, 15)
             ctx.lineTo(18, 9)
             break
+        case "up":
+            ctx.moveTo(5, 15)
+            ctx.lineTo(12, 8)
+            ctx.lineTo(19, 15)
+            break
+        case "back":
+            ctx.moveTo(15, 5)
+            ctx.lineTo(8, 12)
+            ctx.lineTo(15, 19)
+            break
+        case "erase":
+            ctx.moveTo(8, 5)
+            ctx.lineTo(21, 5)
+            ctx.lineTo(21, 19)
+            ctx.lineTo(8, 19)
+            ctx.lineTo(2, 12)
+            ctx.closePath()
+            ctx.moveTo(11, 9)
+            ctx.lineTo(17, 15)
+            ctx.moveTo(17, 9)
+            ctx.lineTo(11, 15)
+            break
+        case "restart":
+            ctx.arc(12, 12, 8, -Math.PI * 0.35, Math.PI * 1.45)
+            ctx.moveTo(16.5, 2.5)
+            ctx.lineTo(18.5, 5.4)
+            ctx.lineTo(15.2, 6.6)
+            break
+        case "suspend":
+            ctx.moveTo(15.5, 3.5)
+            ctx.arc(12, 12, 8.6, -1.17, 2.74, true)
+            ctx.bezierCurveTo(9.5, 15, 16, 9, 15.5, 3.5)
+            break
         }
         ctx.stroke()
     }

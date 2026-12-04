@@ -10,6 +10,7 @@ Column {
     property bool ukrainian: Qt.locale().name.startsWith("uk")
     property bool ukrainianLabels: false
     property int keyHeight: 46
+    property Tones tones: Tones { }
     spacing: 5
 
     readonly property var rows: symbols
@@ -48,7 +49,10 @@ Column {
             spacing: 4
             Repeater {
                 model: row.modelData.split("")
-                delegate: GlassButton {
+                delegate: LoginButton {
+                    tones: keys.tones
+                    fill: keys.tones.dark ? keys.tones.key : "#ffffff"
+                    corner: 10
                     required property string modelData
                     objectName: "key-" + modelData
                     text: keys.shifted && !keys.symbols ? modelData.toUpperCase() : modelData
@@ -67,15 +71,20 @@ Column {
         width: keys.width
         height: keys.keyHeight + 4
         spacing: 5
-        GlassButton {
+        LoginButton {
+            tones: keys.tones
+            corner: 12
             width: (parent.width - 20) / 5
             height: actions.height
-            text: keys.symbols ? (keys.ukrainianLabels ? "Літери" : qsTr("Letters"))
-                               : (keys.ukrainianLabels ? "Символи" : qsTr("Symbols"))
+            text: keys.symbols ? "abc" : "#+="
+            Accessible.name: keys.symbols ? (keys.ukrainianLabels ? "Літери" : qsTr("Letters"))
+                                          : (keys.ukrainianLabels ? "Символи" : qsTr("Symbols"))
             focusPolicy: Qt.NoFocus
             onClicked: { keys.symbols = !keys.symbols; keys.shifted = false }
         }
-        GlassButton {
+        LoginButton {
+            tones: keys.tones
+            corner: 12
             width: (parent.width - 20) / 5
             height: actions.height
             text: keys.ukrainian ? "UK" : "EN"
@@ -84,7 +93,9 @@ Column {
             focusPolicy: Qt.NoFocus
             onClicked: { keys.ukrainian = !keys.ukrainian; keys.symbols = false }
         }
-        GlassButton {
+        LoginButton {
+            tones: keys.tones
+            corner: 12
             width: (parent.width - 20) / 5
             height: actions.height
             text: keys.ukrainianLabels ? "Регістр" : qsTr("Shift")
@@ -93,14 +104,18 @@ Column {
             focusPolicy: Qt.NoFocus
             onClicked: keys.shifted = !keys.shifted
         }
-        GlassButton {
+        LoginButton {
+            tones: keys.tones
+            corner: 12
             width: (parent.width - 20) / 5
             height: actions.height
             text: keys.ukrainianLabels ? "Пробіл" : qsTr("Space")
             focusPolicy: Qt.NoFocus
             onClicked: keys.insertText(" ")
         }
-        GlassButton {
+        LoginButton {
+            tones: keys.tones
+            corner: 12
             width: (parent.width - 20) / 5
             height: actions.height
             text: "⌫"

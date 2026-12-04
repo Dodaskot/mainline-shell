@@ -23,6 +23,9 @@ Item {
     }
     QtObject {
         id: manager
+        property bool canSuspend: true
+        property bool canReboot: true
+        property bool canPowerOff: true
         property int requests: 0
         property string requestedAccount: ""
         property int requestedSession: -1
@@ -206,6 +209,56 @@ Item {
             manager.loginSucceeded()
             compare(greeter.resultText, "")
             compare(password.text, "")
+        }
+
+        function test_pin_pad_types_erases_and_cancels() {
+            openSignIn()
+            const password = findChild(greeter, "password")
+            const side = findChild(greeter, "pinSide")
+            compare(side.Accessible.name, "Cancel")
+            mouseClick(findChild(greeter, "pin-1"))
+            mouseClick(findChild(greeter, "pin-0"))
+            compare(password.text, "10")
+            compare(password.echoMode, TextInput.Password)
+            compare(side.Accessible.name, "Backspace")
+            mouseClick(side)
+            compare(password.text, "1")
+            mouseClick(side)
+            compare(password.text, "")
+            compare(side.Accessible.name, "Cancel")
+            mouseClick(side)
+            tryVerify(() => findChild(greeter, "lockCover").visible)
+            compare(manager.requests, 0)
+        }
+
+        function test_full_keyboard_trades_places_with_the_pad() {
+            openSignIn()
+            const digit = findChild(greeter, "pin-5")
+            const keyboard = findChild(greeter, "touchKeyboard")
+            verify(digit.visible && !keyboard.visible)
+            mouseClick(findChild(greeter, "showKeyboard"))
+            tryVerify(() => keyboard.visible && greeter.showKeys)
+            verify(!digit.visible)
+            const digits = findChild(greeter, "showDigits")
+            verify(digits.visible)
+            wait(50)
+            mouseClick(digits)
+            tryVerify(() => !keyboard.visible && digit.visible)
+        }
+
+        function test_power_sheet_and_dark_theme() {
+            openSignIn()
+            const power = findChild(greeter, "powerOptions")
+            const menu = findChild(greeter, "powerMenu")
+            verify(power.visible)
+            mouseClick(power)
+            tryVerify(() => menu.opened)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !menu.visible)
+            const title = findChild(greeter, "signInTitle")
+            compare(title.color, Qt.color("#1c1c2e"))
+            greeter.themeName = "dark"
+            compare(title.color, Qt.color("#f4f5f7"))
         }
 
         function test_indicators_follow_provider_availability() {

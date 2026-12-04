@@ -11,8 +11,8 @@ Item {
     required property bool ukrainianLabels
     property bool showIdentity: true
     property var hardware: ({})
-    readonly property color foreground: "#f4f5f7"
-    readonly property color accent: "#fca65c"
+    property color foreground: "#f4f5f7"
+    property color accent: "#fca65c"
 
     Row {
         anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }

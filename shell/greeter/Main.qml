@@ -11,21 +11,26 @@ Item {
     property var users: typeof userModel === "undefined" ? null : userModel
     property var sessions: typeof sessionModel === "undefined" ? null : sessionModel
     property string profile: typeof config === "undefined" ? "auto" : config.stringValue("Profile")
+    // Theme=daylight (Recovery's Daylight) or dark (Graphite); the greeter runs before any user setting.
+    property string themeName: typeof config === "undefined" ? "daylight" : (config.stringValue("Theme") || "daylight")
     readonly property bool portraitPhone: width < 600 && width < height
     property bool seenPortraitPhone: false
     onPortraitPhoneChanged: if (portraitPhone) seenPortraitPhone = true
     readonly property bool mobileProfile: profile === "mobile" ||
                                           (profile !== "desktop" && (portraitPhone || seenPortraitPhone))
-    readonly property bool daylight: !mobileProfile
-    onDaylightChanged: if (!daylight) revealPassword = false
-    readonly property color ink: daylight ? "#1c1c2e" : "#f4f5f7"
-    readonly property color muted: daylight ? "#58586e" : "#aeb7c5"
+    onMobileProfileChanged: if (mobileProfile) revealPassword = false
+    readonly property bool landscapePhone: mobileProfile && width > height && width >= 560
+    Tones { id: tones; dark: root.themeName === "dark" }
+    readonly property color ink: tones.ink
+    readonly property color muted: tones.muted
     property bool signInOpen: false
     readonly property bool showingCover: mobileProfile && !signInOpen
     onShowingCoverChanged: Qt.callLater(updateFocus)
     readonly property bool ukrainianLabels: Qt.locale().name.startsWith("uk")
     readonly property bool compact: width >= 480 && height < 520
     readonly property int pageMargin: compact ? 12 : 16
+    // Fixed logical sizes per height class: a turned phone reflows, nothing is scaled.
+    readonly property int keySize: height < 420 ? 48 : height < 760 ? 64 : 76
     property var keyboardField: password
     property bool useSystemStatus: typeof config !== "undefined" && config.boolValue("SystemStatus")
     property var systemStatus: statusProvider.item ? statusProvider.item.snapshot : ({})
@@ -34,60 +39,73 @@ Item {
         id: selector
         property bool centered: false
         property string glyph
-        height: root.daylight ? 40 : 50
-        font.pixelSize: root.daylight ? (centered ? 22 : 15) : 17
-        font.weight: root.daylight && centered ? Font.DemiBold : Font.Normal
-        leftPadding: root.daylight && glyph.length ? 40 : 12
-        rightPadding: root.daylight ? 34 : 32
-        palette.button: root.daylight ? "#d9e8f4" : "#252b34"
-        palette.buttonText: root.ink
-        palette.window: root.daylight ? "#ece9f8" : "#1d232c"
-        palette.base: root.daylight ? "#ece9f8" : "#262c34"
-        palette.text: root.ink
-        palette.highlight: root.daylight ? "#4a41e4" : "#fca65c"
-        palette.highlightedText: root.daylight ? "#ffffff" : "#231407"
-        background: Loader {
-            sourceComponent: root.daylight ? selectGlass : selectDark
-        }
-        Component {
-            id: selectDark
+        height: 44
+        font.pixelSize: centered ? (root.mobileProfile ? 17 : 22) : 15
+        font.weight: centered ? Font.DemiBold : Font.Normal
+        leftPadding: glyph.length ? 42 : 14
+        rightPadding: 36
+        palette.button: tones.container
+        palette.buttonText: tones.ink
+        palette.window: tones.dark ? "#191c21" : "#fefdff"
+        palette.base: tones.dark ? "#191c21" : "#fefdff"
+        palette.text: tones.ink
+        palette.windowText: tones.ink
+        palette.highlight: tones.accent
+        palette.highlightedText: tones.accentInk
+        background: Item {
             Rectangle {
-                radius: 11
-                color: selector.down ? "#343b45" : "#1d232c"
-                border.width: selector.visualFocus ? 2 : 1
-                border.color: selector.visualFocus ? "#fca65c" : "#58616e"
+                anchors.fill: parent
+                anchors.margins: -4
+                radius: height / 2
+                color: "transparent"
+                border.width: 4
+                border.color: Qt.rgba(tones.accent.r, tones.accent.g, tones.accent.b, 0.16)
+                visible: selector.hovered && selector.enabled
+            }
+            Surface {
+                anchors.fill: parent
+                visible: !selector.centered || selector.down || selector.hovered || selector.visualFocus
+                radius: height / 2
+                elevation: selector.centered ? 0 : 0.6
+                shadow: tones.shadow
+                fill: selector.centered ? Qt.rgba(tones.accent.r, tones.accent.g, tones.accent.b, 0.12) : tones.container
+                edge: selector.centered ? "transparent" : tones.containerEdge
+                focusBorder: selector.visualFocus ? tones.accent : "transparent"
             }
         }
-        Component {
-            id: selectGlass
-            DaylightGlass {
-                opacity: !selector.centered || selector.down || selector.hovered || selector.visualFocus ? 1 : 0
+        popup.background: Surface {
+            radius: 16
+            elevation: 1
+            shadow: tones.shadow
+            fill: tones.dark ? "#191c21" : "#fefdff"
+            edge: tones.line
+        }
+        delegate: ItemDelegate {
+            required property var model
+            required property int index
+            width: selector.width
+            height: 44
+            text: model[selector.textRole]
+            highlighted: selector.highlightedIndex === index
+            contentItem: Text {
+                text: parent.text
+                color: parent.highlighted ? tones.accentInk : tones.ink
+                font.pixelSize: 15
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+            background: Rectangle {
                 radius: 12
-                topTint: selector.centered ? "#dce9f7ff" : "#efdbf6fd"
-                bottomTint: selector.centered ? "#dbcedef3" : "#dfbaf0f6"
-                focusBorder: selector.visualFocus ? "#4a41e4" : "transparent"
+                anchors.fill: parent
+                anchors.margins: 3
+                color: parent.highlighted ? tones.accent : "transparent"
             }
-        }
-        popup.background: Loader {
-            sourceComponent: root.daylight ? daylightOptions : darkOptions
-        }
-        Component {
-            id: daylightOptions
-            DaylightGlass {
-                radius: 12
-                topTint: "#f6f0eafa"
-                bottomTint: "#f4d0e7f2"
-            }
-        }
-        Component {
-            id: darkOptions
-            Rectangle { color: selector.palette.window }
         }
         contentItem: Text {
             text: selector.displayText
-            color: root.ink
+            color: tones.ink
             font: selector.font
-            horizontalAlignment: root.daylight && selector.centered ? Text.AlignHCenter : Text.AlignLeft
+            horizontalAlignment: selector.centered ? Text.AlignHCenter : Text.AlignLeft
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
@@ -97,43 +115,44 @@ Item {
             width: 20
             height: 20
             glyph: "chevron"
-            ink: root.daylight ? "#4a41e4" : "#d3d8e0"
+            ink: tones.accent
         }
         SignInIcon {
-            x: 11
+            x: 13
             anchors.verticalCenter: selector.verticalCenter
-            visible: root.daylight && selector.glyph.length > 0
+            visible: selector.glyph.length > 0
             glyph: selector.glyph
+            ink: tones.accent
         }
     }
 
     component LoginField: TextField {
         id: field
-        height: root.daylight ? 40 : 52
-        color: root.ink
-        placeholderTextColor: root.muted
-        selectionColor: root.daylight ? "#4a41e4" : "#fca65c"
-        selectedTextColor: root.daylight ? "#ffffff" : "#231407"
-        font.pixelSize: root.daylight ? 15 : 17
-        background: Loader {
-            sourceComponent: root.daylight ? fieldGlass : fieldDark
-        }
-        Component {
-            id: fieldDark
+        property bool large: false
+        height: large ? 60 : 44
+        color: tones.ink
+        placeholderTextColor: tones.muted
+        selectionColor: tones.accent
+        selectedTextColor: tones.accentInk
+        font.pixelSize: large && echoMode === TextInput.Password && text.length ? 26 : 15
+        background: Item {
+            // Recovery's password field: a soft tint in place of an outlined box.
             Rectangle {
-                radius: 11
-                color: "#1d232c"
-                border.width: field.activeFocus ? 2 : 1
-                border.color: field.activeFocus ? "#fca65c" : "#58616e"
+                anchors.fill: parent
+                visible: field.large
+                radius: 26
+                color: Qt.rgba(tones.tint.r, tones.tint.g, tones.tint.b, tones.dark ? 0.12 : 0.34)
+                border.width: field.activeFocus ? 2 : 0
+                border.color: Qt.rgba(tones.accent.r, tones.accent.g, tones.accent.b, 0.55)
             }
-        }
-        Component {
-            id: fieldGlass
-            DaylightGlass {
-                radius: 15
-                topTint: "#f1f1eafd"
-                bottomTint: "#dfcbd6f3"
-                focusBorder: field.activeFocus ? "#4a41e4" : "transparent"
+            Surface {
+                anchors.fill: parent
+                visible: !field.large
+                radius: 14
+                elevation: 0
+                fill: tones.field
+                edge: tones.line
+                focusBorder: field.activeFocus ? tones.accent : "transparent"
             }
         }
     }
@@ -180,6 +199,21 @@ Item {
         password.clear()
     }
 
+    function typeDigit(value) {
+        if (submitting) return
+        password.insert(password.cursorPosition, value)
+        password.forceActiveFocus()
+    }
+
+    function eraseDigit() {
+        if (submitting) return
+        if (password.selectionStart < password.selectionEnd)
+            password.remove(password.selectionStart, password.selectionEnd)
+        else if (password.cursorPosition > 0)
+            password.remove(password.cursorPosition - 1, password.cursorPosition)
+        password.forceActiveFocus()
+    }
+
     function signIn() {
         if (!canSignIn) return
         submitting = true
@@ -219,18 +253,9 @@ Item {
         source: "providers/HardwareStatus.qml"
     }
 
-    Rectangle {
+    Backdrop {
         anchors.fill: parent
-        visible: !root.daylight
-        gradient: Gradient {
-            GradientStop { position: 0; color: "#222832" }
-            GradientStop { position: 0.56; color: "#11151b" }
-            GradientStop { position: 1; color: "#080a0e" }
-        }
-    }
-    DaylightBackdrop {
-        anchors.fill: parent
-        visible: root.daylight
+        dark: tones.dark
     }
     StatusRow {
         id: statusRow
@@ -238,10 +263,12 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         now: root.now
-        showClock: !root.daylight && !root.showingCover
-        showIdentity: !root.daylight
+        showClock: root.mobileProfile && !root.showingCover
+        showIdentity: root.mobileProfile
         ukrainianLabels: root.ukrainianLabels
         hardware: root.systemStatus
+        foreground: tones.ink
+        accent: tones.accent
     }
 
     LockCover {
@@ -249,19 +276,43 @@ Item {
         objectName: "lockCover"
         anchors { top: statusRow.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
         now: root.now
+        tones: tones
         ukrainianLabels: root.ukrainianLabels
         visible: root.showingCover
         onSignInRequested: root.signInOpen = true
     }
 
+    // The phone's header, as on Recovery's password page: back to the clock, power at the side.
+    Item {
+        id: phoneHeader
+        anchors.top: statusRow.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.mobileProfile ? (root.height < 420 ? 44 : 56) : 0
+        visible: root.mobileProfile && !root.showingCover
+        LoginButton {
+            objectName: "backToClock"
+            x: 14
+            anchors.verticalCenter: parent.verticalCenter
+            width: 44
+            height: 44
+            tones: tones
+            enabled: !root.submitting
+            glyph: "back"
+            text: ""
+            Accessible.name: root.ukrainianLabels ? "Назад до годинника" : qsTr("Back to clock")
+            onClicked: root.closeSignIn()
+        }
+    }
+
     Flickable {
         id: page
         objectName: "scrollPage"
-        anchors.top: root.daylight && !root.useSystemStatus ? parent.top : statusRow.bottom
+        anchors.top: root.mobileProfile ? phoneHeader.bottom : (root.useSystemStatus ? statusRow.bottom : parent.top)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.daylight && power.visible && root.width < 600 && root.height < 520 ? 56 : 0
+        anchors.bottomMargin: !root.mobileProfile && power.visible && root.width < 600 && root.height < 520 ? 56 : 0
         contentWidth: width
         contentHeight: Math.max(height, stack.height + 2 * root.pageMargin)
         clip: true
@@ -270,7 +321,7 @@ Item {
         onHeightChanged: if (root.showKeys) bringKeysIntoView.restart()
         onContentHeightChanged: if (root.showKeys) bringKeysIntoView.restart()
         function revealFocus(item) {
-            if (!root.daylight || root.showKeys || !item)
+            if (root.showKeys || !item)
                 return
 
             let ancestor = item
@@ -306,119 +357,114 @@ Item {
         }
         ScrollBar.vertical: ScrollBar { }
 
-        Column {
+        // The phone turned sideways: the form on the left, the pad or keyboard on the right.
+        Row {
             id: stack
-            width: Math.max(0, Math.min(page.width - 32, root.daylight || root.showKeys ? 520 : 448))
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.max(root.pageMargin, (page.height - height) / 2 -
-                        (desktopTime.visible ? Math.min(42, (page.height - height) * 0.1) : 0))
-            spacing: root.daylight ? 18 : (root.compact ? 8 : 12)
+            y: Math.max(root.mobileProfile ? 4 : root.pageMargin,
+                        (page.height - height) / 2 - (desktopTime.visible ? Math.min(42, (page.height - height) * 0.1) : 0))
+            spacing: root.landscapePhone ? 40 : 0
 
             Column {
-                id: desktopTime
-                width: parent.width
-                visible: root.daylight && page.height >= 440 && !root.showKeys
-                spacing: 4
-                Label {
-                    objectName: "desktopClock"
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: Qt.formatTime(root.now, "HH:mm")
-                    color: root.ink
-                    font.pixelSize: 64
-                    font.weight: Font.Light
-                }
-                Label {
-                    objectName: "desktopDate"
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: root.now.toLocaleDateString(Qt.locale(), Locale.LongFormat)
-                    color: root.muted
-                    font.pixelSize: 16
-                    wrapMode: Text.Wrap
-                }
-            }
-
-            Rectangle {
-                id: card
-                objectName: "loginCard"
-                readonly property int formInset: root.daylight && width >= 416 ? 24 : 16
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: root.daylight ? Math.min(448, parent.width) : parent.width
-                height: form.height + 2 * root.pageMargin
-                radius: root.daylight ? 26 : 24
-                gradient: Gradient {
-                    GradientStop { position: 0; color: root.daylight ? "transparent" : "#323a46" }
-                    GradientStop { position: 1; color: root.daylight ? "transparent" : "#181d24" }
-                }
-                border.color: root.daylight ? "transparent" : "#58616e"
-
-                DaylightGlass {
-                    anchors.fill: parent
-                    visible: root.daylight
-                    radius: card.radius
-                    deepRim: true
-                    topTint: "#e7eadbf9"
-                    bottomTint: "#dfc4e7ef"
-                }
+                id: formColumn
+                width: root.landscapePhone ? Math.min(420, (page.width - 32 - stack.spacing) / 2)
+                                           : Math.max(0, Math.min(page.width - 32, root.mobileProfile ? 420 : 520))
+                spacing: root.mobileProfile ? (root.height < 420 ? 8 : 14) : 18
 
                 Column {
-                    id: form
-                    x: card.formInset
-                    y: root.pageMargin
-                    width: card.width - 2 * card.formInset
-                    spacing: root.daylight ? 12 : 8
-
-                    GlassButton {
-                        objectName: "backToClock"
-                        width: 44
-                        height: 38
-                        visible: root.mobileProfile
-                        enabled: !root.submitting
-                        text: "←"
-                        Accessible.name: root.ukrainianLabels ? "Назад до годинника" : qsTr("Back to clock")
-                        onClicked: root.closeSignIn()
-                    }
-
-                    Item {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 76
-                        height: 76
-                        visible: root.daylight && page.height >= 440 && !root.compact
-                        DaylightGlass {
-                            anchors.fill: parent
-                            radius: width / 2
-                            deepRim: true
-                            topTint: "#e8eadcfa"
-                            bottomTint: "#dfbfe2f5"
-                        }
-                        SignInIcon {
-                            anchors.centerIn: parent
-                            width: 42
-                            height: 42
-                            glyph: "account"
-                        }
-                    }
-
-                    Grid {
-                        id: selectors
+                    id: desktopTime
+                    width: parent.width
+                    visible: !root.mobileProfile && page.height >= 440 && !root.showKeys
+                    spacing: 4
+                    Label {
+                        objectName: "desktopClock"
                         width: parent.width
-                        columns: !root.daylight && root.compact ? 2 : 1
-                        spacing: 8
-                        readonly property real columnWidth: (width - spacing * (columns - 1)) / columns
+                        horizontalAlignment: Text.AlignHCenter
+                        text: Qt.formatTime(root.now, "HH:mm")
+                        color: root.ink
+                        font.pixelSize: 64
+                        font.weight: Font.Light
+                    }
+                    Label {
+                        objectName: "desktopDate"
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: root.now.toLocaleDateString(Qt.locale(), Locale.LongFormat)
+                        color: root.muted
+                        font.pixelSize: 16
+                        wrapMode: Text.Wrap
+                    }
+                }
+
+                Item {
+                    id: card
+                    objectName: "loginCard"
+                    readonly property int formInset: !root.mobileProfile && width >= 416 ? 24 : (root.mobileProfile ? 0 : 16)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: root.mobileProfile ? parent.width : Math.min(448, parent.width)
+                    height: form.height + (root.mobileProfile ? 0 : 2 * root.pageMargin + 8)
+
+                    // On the PC a Recovery tile carries the form; the phone's page needs none.
+                    Surface {
+                        anchors.fill: parent
+                        visible: !root.mobileProfile
+                        radius: 26
+                        elevation: 2
+                        shadow: tones.shadow
+                        fill: tones.panel
+                        edge: tones.dark ? tones.line : "#e6ffffff"
+                    }
+
+                    Column {
+                        id: form
+                        x: card.formInset
+                        y: root.mobileProfile ? 0 : root.pageMargin + 4
+                        width: card.width - 2 * card.formInset
+                        spacing: root.mobileProfile ? (root.height < 420 ? 6 : 10) : 12
+
+                        Label {
+                            objectName: "signInTitle"
+                            width: parent.width
+                            visible: root.mobileProfile
+                            horizontalAlignment: Text.AlignHCenter
+                            text: root.ukrainianLabels ? "Введіть пароль" : qsTr("Enter password")
+                            color: root.ink
+                            font.pixelSize: root.height < 420 ? 20 : 26
+                            font.weight: Font.Bold
+                            wrapMode: Text.Wrap
+                        }
+
+                        Item {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: 76
+                            height: 76
+                            visible: !root.mobileProfile && page.height >= 440 && !root.compact
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: width / 2
+                                color: tones.iconTile
+                                border.width: 1
+                                border.color: tones.dark ? tones.line : "#ffffff"
+                            }
+                            SignInIcon {
+                                anchors.centerIn: parent
+                                width: 40
+                                height: 40
+                                glyph: "account"
+                                ink: tones.accent
+                            }
+                        }
 
                         Column {
-                            width: selectors.columnWidth
-                            spacing: 8
-                            Label {
-                                text: root.ukrainianLabels ? "Користувач" : qsTr("User")
-                                color: root.ink
-                                visible: !root.daylight
-                            }
+                            id: accountColumn
+                            width: parent.width
+                            spacing: root.mobileProfile ? 4 : 8
                             LoginSelect {
                                 id: account
                                 objectName: "account"
-                                width: parent.width
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: root.mobileProfile ? Math.min(parent.width, Math.max(160, implicitContentWidth + 84))
+                                                          : parent.width
                                 visible: !root.manualUser
                                 enabled: !root.submitting
                                 model: root.users
@@ -426,6 +472,7 @@ Item {
                                 valueRole: "name"
                                 currentIndex: root.savedIndex(root.users, count)
                                 centered: true
+                                glyph: root.mobileProfile ? "account" : ""
                                 Accessible.name: root.ukrainianLabels ? "Користувач" : qsTr("User")
                                 onActivated: { root.clearPassword(); root.resultText = "" }
                             }
@@ -433,25 +480,28 @@ Item {
                                 id: userName
                                 objectName: "userName"
                                 width: parent.width
-                                height: root.daylight ? 40 : 50
                                 visible: root.manualUser
                                 enabled: !root.submitting
+                                horizontalAlignment: root.mobileProfile ? TextInput.AlignHCenter : TextInput.AlignLeft
                                 placeholderText: root.ukrainianLabels ? "Ім’я користувача" : qsTr("User name")
                                 Accessible.name: placeholderText
                                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                                 onActiveFocusChanged: if (activeFocus) root.keyboardField = userName
                                 onAccepted: password.forceActiveFocus()
                             }
-                            GlassButton {
+                            LoginButton {
+                                objectName: "otherUser"
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: root.daylight ? Math.min(188, parent.width) : parent.width
-                                daylight: root.daylight
+                                width: Math.min(parent.width, implicitWidth + 24)
+                                height: root.mobileProfile ? 34 : 38
+                                tones: tones
+                                flat: true
+                                font.pixelSize: 14
                                 text: root.manualUser
                                       ? (root.ukrainianLabels ? "Список користувачів" : qsTr("Account list"))
                                       : (root.ukrainianLabels ? "Інший користувач" : qsTr("Other user"))
                                 visible: account.count > 0
                                 enabled: !root.submitting
-                                objectName: "otherUser"
                                 onClicked: {
                                     root.preferManualUser = !root.manualUser
                                     root.resultText = ""
@@ -460,176 +510,189 @@ Item {
                                 }
                             }
                         }
-                        Column {
-                            parent: root.daylight ? desktopSessionSlot : selectors
-                            width: root.daylight ? desktopSessionSlot.width : selectors.columnWidth
-                            spacing: 8
-                            Label {
-                                text: root.ukrainianLabels ? "Сеанс" : qsTr("Session")
-                                color: root.ink
-                                visible: !root.daylight
+
+                        LoginField {
+                            id: password
+                            objectName: "password"
+                            width: parent.width
+                            large: root.mobileProfile
+                            enabled: !root.submitting
+                            horizontalAlignment: root.mobileProfile ? TextInput.AlignHCenter : TextInput.AlignLeft
+                            leftPadding: root.mobileProfile ? 16 : 42
+                            rightPadding: root.mobileProfile ? 16 : 48
+                            echoMode: !root.mobileProfile && root.revealPassword ? TextInput.Normal : TextInput.Password
+                            passwordCharacter: "●"
+                            passwordMaskDelay: 0
+                            placeholderText: root.ukrainianLabels ? "Пароль" : qsTr("Password")
+                            Accessible.name: placeholderText
+                            inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                            onActiveFocusChanged: if (activeFocus) root.keyboardField = password
+                            onAccepted: root.signIn()
+
+                            SignInIcon {
+                                x: 13
+                                anchors.verticalCenter: password.verticalCenter
+                                visible: !root.mobileProfile
+                                glyph: "lock"
+                                ink: tones.accent
                             }
-                            LoginSelect {
-                                id: session
-                                objectName: "session"
-                                width: parent.width
-                                enabled: !root.submitting
-                                model: root.sessions
-                                textRole: "name"
-                                currentIndex: root.savedIndex(root.sessions, count)
-                                Accessible.name: root.ukrainianLabels ? "Сеанс" : qsTr("Session")
-                                glyph: "session"
-                                onActivated: { root.clearPassword(); root.resultText = "" }
+                            LoginButton {
+                                id: visibilityToggle
+                                objectName: "revealPassword"
+                                anchors.right: parent.right
+                                anchors.rightMargin: 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 40
+                                height: 40
+                                tones: tones
+                                flat: true
+                                glyph: root.revealPassword ? "eyeHidden" : "eye"
+                                text: ""
+                                visible: !root.mobileProfile
+                                Accessible.name: root.revealPassword
+                                                 ? (root.ukrainianLabels ? "Приховати пароль" : qsTr("Hide password"))
+                                                 : (root.ukrainianLabels ? "Показати пароль" : qsTr("Show password"))
+                                onClicked: {
+                                    root.revealPassword = !root.revealPassword
+                                    password.forceActiveFocus()
+                                }
                             }
                         }
-                    }
+                        Label {
+                            width: parent.width
+                            text: root.resultText
+                            visible: text.length > 0
+                            horizontalAlignment: root.mobileProfile ? Text.AlignHCenter : Text.AlignLeft
+                            color: tones.danger
+                            wrapMode: Text.Wrap
+                            Accessible.role: Accessible.AlertMessage
+                            Accessible.name: text
+                        }
 
-                    Grid {
-                        id: credentials
-                        width: parent.width
-                        columns: !root.daylight && root.compact && root.showKeys ? 2 : 1
-                        spacing: 8
-                        readonly property real columnWidth: (width - spacing * (columns - 1)) / columns
+                        Item {
+                            id: portraitKeysSlot
+                            width: parent.width
+                            height: root.mobileProfile && !root.landscapePhone ? keysArea.height : 0
+                            visible: height > 0
+                        }
 
-                        Column {
-                            width: credentials.columnWidth
-                            spacing: 8
-                            LoginField {
-                                id: password
-                                objectName: "password"
-                                width: parent.width
-                                enabled: !root.submitting
-                                leftPadding: root.daylight ? 42 : padding
-                                rightPadding: root.daylight ? 48 : padding
-                                echoMode: root.daylight && root.revealPassword ? TextInput.Normal : TextInput.Password
-                                passwordMaskDelay: 0
-                                placeholderText: root.ukrainianLabels ? "Пароль" : qsTr("Password")
-                                Accessible.name: placeholderText
-                                inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-                                onActiveFocusChanged: if (activeFocus) root.keyboardField = password
-                                onAccepted: root.signIn()
-
-                                SignInIcon {
-                                    x: 12
-                                    anchors.verticalCenter: password.verticalCenter
-                                    visible: root.daylight
-                                    glyph: "lock"
-                                }
-                                GlassButton {
-                                    id: visibilityToggle
-                                    objectName: "revealPassword"
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 40
-                                    height: 40
-                                    daylight: true
-                                    glyph: root.revealPassword ? "eyeHidden" : "eye"
-                                    text: ""
-                                    visible: root.daylight
-                                    Accessible.name: root.revealPassword
-                                                     ? (root.ukrainianLabels ? "Приховати пароль" : qsTr("Hide password"))
-                                                     : (root.ukrainianLabels ? "Показати пароль" : qsTr("Show password"))
-                                    background: Rectangle {
-                                        radius: 12
-                                        color: visibilityToggle.hovered ? "#184a41e4" : "transparent"
-                                        border.color: visibilityToggle.visualFocus ? "#4a41e4" : "transparent"
-                                    }
-                                    onClicked: {
-                                        root.revealPassword = !root.revealPassword
-                                        password.forceActiveFocus()
-                                    }
-                                }
-                            }
-                            Label {
-                                width: parent.width
-                                text: root.resultText
-                                visible: text.length > 0
-                                color: root.daylight ? "#941e39" : "#ffb79c"
-                                wrapMode: Text.Wrap
-                                Accessible.role: Accessible.AlertMessage
-                            }
+                        LoginSelect {
+                            id: session
+                            objectName: "session"
+                            parent: root.mobileProfile ? form : desktopSessionSlot
+                            width: root.mobileProfile ? form.width : desktopSessionSlot.width
+                            enabled: !root.submitting
+                            model: root.sessions
+                            textRole: "name"
+                            currentIndex: root.savedIndex(root.sessions, count)
+                            Accessible.name: root.ukrainianLabels ? "Сеанс" : qsTr("Session")
+                            glyph: "session"
+                            onActivated: { root.clearPassword(); root.resultText = "" }
                         }
 
                         Row {
-                            id: mobileActions
-                            width: credentials.columnWidth
-                            visible: !root.daylight
+                            id: submitRow
+                            width: parent.width
                             spacing: 8
-                            GlassButton {
-                                objectName: "showKeyboard"
-                                parent: root.daylight ? desktopKeyboardSlot : mobileActions
-                                width: root.daylight ? desktopKeyboardSlot.width : (mobileActions.width - mobileActions.spacing) / 2
-                                daylight: root.daylight
+                            LoginButton {
+                                objectName: "showDigits"
+                                width: 84
+                                height: root.mobileProfile ? 50 : 44
+                                tones: tones
+                                visible: root.mobileProfile && root.showKeys
+                                text: "123"
+                                Accessible.name: root.ukrainianLabels ? "Цифри" : qsTr("Digits")
+                                onClicked: { root.showKeys = false; password.forceActiveFocus() }
+                            }
+                            LoginButton {
+                                objectName: "signIn"
+                                width: parent.width - (root.mobileProfile && root.showKeys ? 84 + submitRow.spacing : 0)
+                                height: root.mobileProfile ? 50 : 44
+                                tones: tones
+                                text: root.submitting
+                                      ? (root.ukrainianLabels ? "Вхід…" : qsTr("Signing in…"))
+                                      : (root.ukrainianLabels ? "Увійти" : qsTr("Sign in"))
+                                prominent: password.text.length > 0 || root.submitting
+                                enabled: root.canSignIn
+                                onClicked: root.signIn()
+                            }
+                        }
+
+                        Item {
+                            id: desktopActions
+                            width: parent.width
+                            height: inlineControls ? 44 : 100
+                            visible: !root.mobileProfile
+                            readonly property bool inlineControls: width >= 320
+                            Item {
+                                id: desktopSessionSlot
+                                width: desktopActions.inlineControls
+                                       ? desktopActions.width - desktopKeyboard.width - 12 : desktopActions.width
+                                height: 44
+                            }
+                            LoginButton {
+                                id: desktopKeyboard
+                                objectName: root.mobileProfile ? "" : "showKeyboard"
+                                anchors.right: parent.right
+                                y: desktopActions.inlineControls ? 0 : 56
+                                width: desktopActions.inlineControls ? 136 : desktopActions.width
+                                height: 44
+                                tones: tones
                                 glyph: "keyboard"
-                                text: {
-                                    if (!root.showKeys)
-                                        return root.ukrainianLabels ? "Клавіатура" : qsTr("Keyboard")
-                                    if (root.daylight || root.compact || root.width < 380)
-                                        return root.ukrainianLabels ? "Сховати" : qsTr("Hide")
-                                    return root.ukrainianLabels ? "Сховати клавіатуру" : qsTr("Hide keyboard")
-                                }
+                                text: root.showKeys ? (root.ukrainianLabels ? "Сховати" : qsTr("Hide"))
+                                                    : (root.ukrainianLabels ? "Клавіатура" : qsTr("Keyboard"))
                                 Accessible.name: root.showKeys
                                                  ? (root.ukrainianLabels ? "Сховати клавіатуру" : qsTr("Hide keyboard"))
-                                                 : text
+                                                 : (root.ukrainianLabels ? "Клавіатура" : qsTr("Keyboard"))
                                 enabled: !root.submitting
                                 onClicked: {
                                     root.showKeys = !root.showKeys
                                     if (root.showKeys) root.keyboardField.forceActiveFocus()
                                 }
                             }
-                            GlassButton {
-                                objectName: "signIn"
-                                parent: root.daylight ? desktopSubmitSlot : mobileActions
-                                width: root.daylight ? desktopSubmitSlot.width : (mobileActions.width - mobileActions.spacing) / 2
-                                daylight: root.daylight
-                                text: root.submitting
-                                      ? (root.ukrainianLabels ? "Вхід…" : qsTr("Signing in…"))
-                                      : (root.ukrainianLabels ? "Увійти" : qsTr("Sign in"))
-                                prominent: true
-                                enabled: root.canSignIn
-                                onClicked: root.signIn()
-                            }
-                        }
-                    }
-
-                    Item {
-                        id: desktopSubmitSlot
-                        width: parent.width
-                        height: 40
-                        visible: root.daylight
-                    }
-
-                    Item {
-                        id: desktopActions
-                        width: parent.width
-                        height: inlineControls ? 40 : 92
-                        visible: root.daylight
-                        readonly property bool inlineControls: width >= 320
-                        Item {
-                            id: desktopSessionSlot
-                            width: desktopActions.inlineControls
-                                   ? desktopActions.width - desktopKeyboardSlot.width - 12 : desktopActions.width
-                            height: 40
-                        }
-                        Item {
-                            id: desktopKeyboardSlot
-                            anchors.right: parent.right
-                            y: desktopActions.inlineControls ? 0 : 52
-                            width: desktopActions.inlineControls ? 128 : desktopActions.width
-                            height: 40
                         }
                     }
                 }
+
+                TouchKeyboard {
+                    id: touchKeys
+                    objectName: "touchKeyboard"
+                    parent: root.mobileProfile ? keysArea : formColumn
+                    width: root.mobileProfile ? keysArea.width : formColumn.width
+                    visible: root.showKeys
+                    enabled: !root.submitting
+                    field: root.keyboardField
+                    tones: tones
+                    ukrainianLabels: root.ukrainianLabels
+                    keyHeight: root.compact || root.height < 420 ? 39 : 46
+                }
             }
 
-            TouchKeyboard {
-                objectName: "touchKeyboard"
-                width: stack.width
-                visible: root.showKeys
-                enabled: !root.submitting
-                field: root.keyboardField
-                ukrainianLabels: root.ukrainianLabels
-                keyHeight: root.compact ? 39 : 46
+            // The phone's pad or keyboard: under the field upright, beside the form when turned.
+            Item {
+                id: keysArea
+                parent: root.landscapePhone ? stack : portraitKeysSlot
+                visible: root.mobileProfile
+                width: root.landscapePhone ? Math.min(460, (page.width - 32 - stack.spacing) / 2) : portraitKeysSlot.width
+                height: root.showKeys ? touchKeys.height : pinPad.height
+                PinPad {
+                    id: pinPad
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: root.mobileProfile && !root.showKeys
+                    enabled: !root.submitting
+                    tones: tones
+                    keySize: root.keySize
+                    typed: password.text.length > 0
+                    ukrainianLabels: root.ukrainianLabels
+                    keyboardObjectName: root.mobileProfile ? "showKeyboard" : ""
+                    onDigit: value => root.typeDigit(value)
+                    onErase: root.eraseDigit()
+                    onCancel: root.closeSignIn()
+                    onKeyboard: {
+                        root.showKeys = true
+                        root.keyboardField.forceActiveFocus()
+                    }
+                }
             }
         }
         Timer {
@@ -639,54 +702,116 @@ Item {
         }
     }
 
-    GlassButton {
+    LoginButton {
         id: power
         objectName: "powerOptions"
         anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: root.pageMargin
-        width: 40
-        height: 40
-        corner: 20
-        daylight: true
+        anchors.rightMargin: root.mobileProfile ? 14 : root.pageMargin
+        y: root.mobileProfile ? phoneHeader.y + (phoneHeader.height - height) / 2
+                              : parent.height - height - root.pageMargin
+        width: 44
+        height: 44
+        tones: tones
         glyph: "power"
-        glassTint: "#d8edf8"
-        visible: root.daylight && (root.canSuspend || root.canRestart || root.canPowerOff)
+        text: ""
+        visible: !root.showingCover && (root.canSuspend || root.canRestart || root.canPowerOff)
         enabled: !root.submitting
         Accessible.name: root.ukrainianLabels ? "Живлення" : qsTr("Power options")
-        onClicked: powerMenu.popup(power, 40 - powerMenu.width, -powerMenu.height - 8)
+        onClicked: powerMenu.open()
+    }
 
-        Menu {
-            id: powerMenu
-            objectName: "powerMenu"
-            width: 176
-            padding: 6
-            palette.window: "#ece9f8"
-            palette.text: "#1c1c2e"
-            palette.highlight: "#4a41e4"
-            palette.highlightedText: "#ffffff"
-            background: DaylightGlass {
-                radius: 15
-                topTint: "#f3eee8fc"
-                bottomTint: "#edc9e6f4"
+    // Recovery's power sheet: one tile per action over a veiled page, closed by a tap outside.
+    Popup {
+        id: powerMenu
+        objectName: "powerMenu"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(360, root.width - 48)
+        modal: true
+        dim: true
+        focus: true
+        padding: 0
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle { color: tones.dark ? "#e00b0d10" : "#e6efedfa" }
+        background: Item { }
+        contentItem: Column {
+            spacing: 12
+            Repeater {
+                model: [
+                    { glyph: "power", tile: tones.dark ? "#4a2328" : "#ffd6d9", ink: tones.dark ? "#ffadb3" : "#c81f40",
+                      label: root.ukrainianLabels ? "Вимкнути" : qsTr("Shut down"), action: "powerOff", allowed: root.canPowerOff },
+                    { glyph: "restart", tile: tones.dark ? "#23436c" : "#cde7ff", ink: tones.dark ? "#a6d1ff" : "#085dc7",
+                      label: root.ukrainianLabels ? "Перезавантажити" : qsTr("Restart"), action: "reboot", allowed: root.canRestart },
+                    { glyph: "suspend", tile: tones.dark ? "#4e3468" : "#eedbff", ink: tones.dark ? "#dbb8ff" : "#7a31ca",
+                      label: root.ukrainianLabels ? "Призупинити" : qsTr("Suspend"), action: "suspend", allowed: root.canSuspend }
+                ]
+                delegate: AbstractButton {
+                    id: powerItem
+                    required property var modelData
+                    width: powerMenu.width
+                    height: 64
+                    visible: modelData.allowed
+                    text: modelData.label
+                    Accessible.role: Accessible.MenuItem
+                    Accessible.name: text
+                    focusPolicy: Qt.StrongFocus
+                    onClicked: {
+                        powerMenu.close()
+                        root.displayManager[modelData.action]()
+                    }
+                    Keys.onReturnPressed: clicked()
+                    background: Item {
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            radius: 24
+                            color: "transparent"
+                            border.width: 4
+                            border.color: Qt.rgba(tones.accent.r, tones.accent.g, tones.accent.b, 0.16)
+                            visible: powerItem.hovered
+                        }
+                        Surface {
+                            anchors.fill: parent
+                            radius: 20
+                            elevation: 1.2
+                            shadow: tones.shadow
+                            fill: powerItem.down ? tones.container : (tones.dark ? "#191c21" : "#fefdff")
+                            edge: tones.dark ? tones.line : "#ffffff"
+                            focusBorder: powerItem.visualFocus ? tones.accent : "transparent"
+                        }
+                    }
+                    contentItem: Row {
+                        leftPadding: 14
+                        spacing: 16
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 40
+                            height: 40
+                            radius: 13
+                            color: powerItem.modelData.tile
+                            SignInIcon {
+                                anchors.centerIn: parent
+                                glyph: powerItem.modelData.glyph
+                                ink: powerItem.modelData.ink
+                            }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: powerItem.text
+                            color: tones.ink
+                            font.pixelSize: 17
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
             }
-            MenuItem {
-                text: root.ukrainianLabels ? "Призупинити" : qsTr("Suspend")
-                height: 40
-                enabled: root.canSuspend
-                onTriggered: root.displayManager.suspend()
-            }
-            MenuItem {
-                text: root.ukrainianLabels ? "Перезавантажити" : qsTr("Restart")
-                height: 40
-                enabled: root.canRestart
-                onTriggered: root.displayManager.reboot()
-            }
-            MenuItem {
-                text: root.ukrainianLabels ? "Вимкнути" : qsTr("Shut down")
-                height: 40
-                enabled: root.canPowerOff
-                onTriggered: root.displayManager.powerOff()
+            Text {
+                width: powerMenu.width
+                horizontalAlignment: Text.AlignHCenter
+                text: root.ukrainianLabels ? "Торкніться поза меню, щоб закрити" : qsTr("Touch outside the menu to close it")
+                color: tones.muted
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
             }
         }
     }

@@ -37,7 +37,7 @@ def selected(name: str) -> bool:
         return True
     if p.parts[:2] == ('shell', 'greeter'):
         return name.removeprefix('shell/greeter/') in {
-            'Main.qml', 'GlassButton.qml', 'DaylightBackdrop.qml', 'DaylightGlass.qml',
+            'Main.qml', 'Tones.qml', 'Surface.qml', 'LoginButton.qml', 'Backdrop.qml', 'PinPad.qml',
             'SignInIcon.qml', 'LockCover.qml', 'StatusRow.qml',
             'TouchKeyboard.qml', 'metadata.desktop', 'theme.conf',
             'providers/CMakeLists.txt', 'providers/HardwareStatus.qml',
