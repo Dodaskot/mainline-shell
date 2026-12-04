@@ -1354,7 +1354,19 @@ static void backdrop_again(App*a,Rect r){fx_flush(a);
 }
 /* A colour exactly as it is, never the accent's gradient: the theme editor's samples (2026-11-28). */
 static int aero_corner(int radius);
-static void flat_fill(App*a,Rect r,int radius,uint32_t color){radius=aero_corner(radius);fx_over(a,r);canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,color,color,255);}
+static bool fx_light(void);
+static void canvas_drop_shadow(uint32_t*pixels,Bounds b,int l,int t,int r,int bt,float rad,int dx,int dy,int blur,uint32_t color,unsigned int strength);
+/* Material's elevation: a small soft shadow under a pane at least 24 lp each way (2026-12-04, the owner: Minimal
+   «needs a small shadow so the ground does not merge with the tiles»). */
+static void material_shadow(App*a,Rect r,int radius){
+    if(r.w<24||r.h<24)return;
+    bool light=fx_light();
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x)+2,nx(r.y)+2,nx(r.x+r.w)-2,nx(r.y+r.h)-2,(float)radius*1.5f,
+                       0,nx(2),nx(5),light?ui_theme->shadow:0u,light?64u:130u);
+}
+static void flat_fill(App*a,Rect r,int radius,uint32_t color){radius=aero_corner(radius);fx_over(a,r);
+    if(ui_effects==FX_OFF&&(desktop_window_page||desktop_mobile_session))material_shadow(a,r,radius);
+    canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,color,color,255);}
 static void accent_fill(App*a,Rect r,int radius,bool soft);
 static void gradient(App*a,Rect r,int radius,uint32_t top,uint32_t bottom){
     radius=aero_corner(radius);
@@ -3888,18 +3900,69 @@ static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     if(ui_effects!=FX_OFF)glass_edge(a,key,radius,2,0,0xffffffu,light?200u:80u,light?110u:30u);
     return light?(down?0xa00f25u:0xc4192fu):0xffdfe3u;
 }
+/* The theme's backdrop blurred, once per theme: the frost the phone's panes lie on. */
+static const uint32_t *pane_frost(App*a){
+    static uint32_t *frost;static const void *frost_theme;static const uint32_t *frost_wall;
+    const uint32_t *wall=theme_frame_backdrop(a);
+    if(!wall)return NULL;
+    if(!frost&&!(frost=malloc((size_t)NW*NH*sizeof(uint32_t))))return NULL;
+    if(frost_theme!=(const void*)ui_theme||frost_wall!=wall){canvas_blur(frost,wall);frost_theme=ui_theme;frost_wall=wall;}
+    return frost;
+}
+/* Glass's iridescent rim (the owner's render of the phone's home page): rose at the top left, lavender at the top
+   right, mint down the left and apricot at the bottom right, brightest at the top. */
+static void glass_iris_rim(App*a,Rect r,int radius,int width,unsigned strength){
+    Bounds b=canvas_bounds(a);bool light=fx_light();
+    int l=nx(r.x),tp=nx(r.y),w=nx(r.x+r.w)-l,h=nx(r.y+r.h)-tp;
+    if(w<=2*width||h<=2*width||!strength)return;
+    float rad=fmaxf(0.f,fminf(radius*1.5f,fminf(w,h)*.5f));
+    const uint32_t tl=light?0xf9c3e6u:0xd98ac4u,tr=light?0xc7c0ffu:0x9b8cf2u,bl=light?0xb5f0d8u:0x6fcfae,br=light?0xffe2a8u:0xe6b56au;
+    for(int y=0;y<h;y++){
+        int py=tp+y;if(py<b.y0||py>=b.y1)continue;
+        float fy=(float)y/(float)(h>1?h-1:1);
+        unsigned alpha=(unsigned)((float)strength*(1.f-.45f*fy)+.5f);
+        uint32_t left=canvas_mix(tl,bl,fy),right=canvas_mix(tr,br,fy);
+        int row=y<h-1-y?y:h-1-y,outer=rim_inset(rad,row);
+        int inner=row<width?(w+1)/2:width+rim_inset(fmaxf(0.f,rad-width),row-width);
+        uint32_t *line=a->pixels+(size_t)py*NW;
+        int spans[2][2]={{l+outer,l+inner},{l+w-inner,l+w-outer}};
+        if(row<width){spans[0][1]=l+w-outer;spans[1][0]=spans[1][1];}
+        for(int k=0;k<2;k++)for(int x=spans[k][0];x<spans[k][1];x++){
+            if(x<b.x0||x>=b.x1)continue;
+            uint32_t ink=canvas_mix(left,right,(float)(x-l)/(float)(w>1?w-1:1));
+            canvas_span(line,x,x+1,ink,alpha);
+        }
+    }
+}
 static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,uint32_t glow){
     bool light=fx_light();Bounds b=canvas_bounds(a);uint32_t white=0xffffffu;
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
     bool over=desktop_pointer_over(a,r),down=over&&a->pointer_down;
+    /* The phone's three looks (2026-12-04, the owner): Balanced is frost, its pane the backdrop blurred under its
+       tone; Maximum is glass, clearer, with an iridescent rim and a brighter gloss. The PC keeps one material. */
+    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u,glass=frosted&&ui_effects==FX_MAX;
+    const uint32_t *frost=frosted?pane_frost(a):NULL;
     fx_over(a,r);
     /* the shadow: soft, a little below, in the pane's tone on a light ground; it fades out within 8 lp */
     uint32_t shade=light?mix_rgb(ui_theme->shadow,glow?glow:bottom,120u):0u;
     if(over)desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
-    else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+3,y0+3,x1-3,y1-3,native,0,nx(3),nx(7),shade,light?72u:140u);
+    else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+3,y0+3,x1-3,y1-3,native,0,nx(glass?4:3),nx(glass?9:7),shade,light?(glass?84u:72u):140u);
+    if(frost){
+        frost_fill(a,r,radius,frost);
+        /* frost shows a little through the tone; glass keeps the tone saturated, toward its colour at the top too */
+        alpha=glass?alpha*212u/255u:alpha*228u/255u;
+        if(glass)top=mix_rgb(top,bottom,120u);
+    }
     canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,top,bottom,alpha);
     if(over)canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,white,white,down?(light?20u:14u):(light?46u:22u));
-    glass_sheen(a,r,radius,white,light?44u:18u);
+    glass_sheen(a,r,radius,white,glass?(light?80u:30u):(light?44u:18u));
+    if(glass){
+        /* a thick bevel: the iridescent rim outside, a broad band of light inside it, brightest at the top */
+        glass_iris_rim(a,r,radius,4,light?255u:170u);
+        glass_edge(a,r,radius,5,4,white,light?150u:60u,light?70u:16u);
+        glass_edge(a,r,radius,2,4,white,light?235u:110u,light?110u:30u);
+        return;
+    }
     /* the rim: light all round, brightest at the top, never a dark line */
     glass_edge(a,r,radius,2,0,white,light?(over?255u:225u):(over?150u:100u),light?(over?170u:120u):(over?70u:34u));
 }
@@ -4101,12 +4164,13 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
         if(color==ORANGE||color==ORANGE_DARK){accent_fill(a,r,radius,color!=ORANGE);return;}
         if(color==PANEL2&&r.w>=40&&r.h>=40){glass_button(a,r,radius);return;}
     }
-    /* Minimal on the PC is Material (2026-12-03, the owner): solid tonal fills, no outline line,
-       the pointer shown as a state layer over the fill. */
-    if(ui_effects==FX_OFF&&desktop_window_page&&!desktop_mobile_session&&!fx_aero()){
+    /* Minimal is Material on the PC and on the phone (2026-12-03/04, the owner): solid tonal fills, no outline line,
+       a small soft shadow so a pane never merges with the ground, the pointer shown as a state layer over the fill. */
+    if(ui_effects==FX_OFF&&(desktop_window_page||desktop_mobile_session)&&!fx_aero()){
         uint32_t fill=color==PANEL?(fx_nested?PANEL2:mix_rgb(BG,PANEL2,fx_light()?70u:110u)):color;
         fx_over(a,r);
         Bounds mb=canvas_bounds(a);int mx0=nx(r.x),my0=nx(r.y),mx1=nx(r.x+r.w),my1=nx(r.y+r.h);float mr=(float)radius*1.5f;
+        if(color!=BG)material_shadow(a,r,radius);
         canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,fill,fill,255);
         if(r.w>=24&&r.h>=24&&r.w*r.h<CW*CH/4&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))
             canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,ui_theme->accent,ui_theme->accent,a->pointer_down?40u:22u);
