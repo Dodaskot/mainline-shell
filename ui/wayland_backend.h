@@ -1822,7 +1822,7 @@ static void shell_wl_toplevel_close(void*data,struct xdg_toplevel*toplevel){
 static bool desktop_caption_action(App*a,int id){
     if(id==D_CAPTION_CLOSE){shell_wl_toplevel_close(NULL,shell_wl.xdg_toplevel);return true;}
     if(id==D_DESKTOP_PANELS&&getenv("MAINLINE_SHELL_DESKTOP")){
-        desktop_settings_chrome_panel(a,"settings","Configure the panel from its context menu in this session");
+        desktop_settings_chrome_panel(a,"editor","Configure the panel from its context menu in this session");
         return true;
     }
     if(id!=D_CAPTION_MIN&&id!=D_CAPTION_MAX&&id!=D_DESKTOP_PANELS)return false;
