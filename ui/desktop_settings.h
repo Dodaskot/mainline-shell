@@ -354,6 +354,9 @@ static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,ui
 }
 
 static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
+    /* A card without an action (id 0) does not glow under the pointer. */
+    bool was_static=desktop_pane_static;
+    desktop_pane_static=id==0;
     if(tone>=0){
         uint32_t color=ui_theme->tile_fill[tone];
         if(ui_effects==FX_OFF){
@@ -372,8 +375,9 @@ static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
         desktop_tile_surface(a,row,radius,id);
         glass_close_inlay(a,row,(Rect){0});
     }
+    desktop_pane_static=was_static;
     /* PC panes glow under the pointer in their own material (desktop_pane_glass). */
-    if(!desktop_pc_glass()&&(pressed(a,id)|| (a->mouse_shown&&inside(row,a->mouse_x,a->mouse_y))))
+    if(id&&!desktop_pc_glass()&&(pressed(a,id)|| (a->mouse_shown&&inside(row,a->mouse_x,a->mouse_y))))
         veil(a,row,radius,ORANGE,pressed(a,id)?58u:24u);
 }
 

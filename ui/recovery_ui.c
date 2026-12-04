@@ -1395,6 +1395,8 @@ static int aero_corner(int radius){return fx_aero()&&radius>AERO_CORNER?AERO_COR
    its shadow was made for corners of 24 points under corners of 44, so the ends stood unshaded with a hard line
    around them. Other floating shapes had the same mismatch). */
 static bool desktop_pc_glass(void);
+/* Set while a pane without an action is drawn: it never glows under the pointer. */
+static bool desktop_pane_static;
 static void float_shadow(App*a,Rect r,int radius,unsigned int strength){
     if(desktop_pc_glass())return;  /* PC panes cast their own short shadow (desktop_pane_glass) */
     radius=aero_corner(radius);
@@ -3846,7 +3848,7 @@ static void glass_close_inlay(App*a,Rect tile,Rect art){
    short enough never to reach a scroll clip. No lens, no dispersion and no dark outline line. A pane under the
    pointer glows in its own tone; held down it glows deeper. Mobile keeps the liquid glass. */
 static bool desktop_pc_glass(void){return desktop_window_page&&!desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
-static bool desktop_pointer_over(const App*a,Rect r){return a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y);}
+static bool desktop_pointer_over(const App*a,Rect r){return !desktop_pane_static&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y);}
 static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed_down){
     bool light=fx_light();Bounds b=canvas_bounds(a);
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
