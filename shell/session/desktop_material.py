@@ -200,13 +200,12 @@ def _surface(name, pixels, compact):
 
 
 def _vector_state(widget):
-    """A hovered or pressed Close keeps its white vector glyph on the red glow."""
+    """Close always draws its vector cross: dark at rest like the Shell's own windows, its
+    red only in the hover glow (the pack's pink glass cross read as a red button at rest)."""
     parent = widget.get_parent()
     while parent is not None and not isinstance(parent, Gtk.Button):
         parent = parent.get_parent()
-    if parent is None or not parent.get_style_context().has_class("ml-close"):
-        return False
-    return bool(parent.get_state_flags() & (Gtk.StateFlags.PRELIGHT | Gtk.StateFlags.ACTIVE))
+    return parent is not None and parent.get_style_context().has_class("ml-close")
 
 
 def paint(widget, cr, name, size):
