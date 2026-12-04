@@ -440,6 +440,17 @@ static void desktop_file_sidebar_card(App *a,Rect r){
     desktop_solid_pane(r,24);
 }
 
+/* A place or a list row lights under the pointer, as every PC control does (2026-12-03, the owner: a hovered control
+   glows, never a thin line): the accent's light inside its body, quieter than the chosen row's veil. Daylight's frame
+   would draw that light back to the ground's tint, so the row is kept as drawn (desktop_solid_pane). */
+static void desktop_file_row_glow(App *a,Rect row,int radius){
+    if(!desktop_pointer_over(a,row)||a->pointer_down)return;
+    bool light=fx_light();
+    veil(a,row,radius,0xffffffu,light?120u:26u);
+    veil(a,row,radius,ORANGE,light?26u:40u);
+    if(desktop_pc_glass())desktop_solid_pane(row,radius);
+}
+
 static void desktop_file_sidebar(App *a){
     const int top=desktop_file_places_top(a);
     desktop_file_sidebar_card(a,(Rect){12,top+2,DESKTOP_FILE_PLACES_WIDTH-22,DESKTOP_FILE_PLACES_HEIGHT-4});
@@ -457,6 +468,7 @@ static void desktop_file_sidebar(App *a){
         Rect row=desktop_files_own_frame?(Rect){24,top+8+(int)n*70,DESKTOP_FILE_PLACES_WIDTH-46,70}:
             (Rect){24,top+12+(int)n*68,DESKTOP_FILE_PLACES_WIDTH-46,62};
         if(selected||pressed(a,id))veil(a,row,16,ORANGE,42);
+        else desktop_file_row_glow(a,row,16);
         icon(a,devices?ICON_DRIVE:file_places[n].icon,row.x+12,row.y+14,34,ORANGE);
         ellipsis(a,row.x+62,row.y+19,row.w-74,desktop_files_own_frame?1:0,TEXT,label);
         register_labeled_button(a,row,id,ui_free(a)&&!a->fs_select,0,tr(label));
@@ -907,6 +919,7 @@ static void desktop_file_browser(App *a){
             row=desktop_files_own_frame?(Rect){38,y,a->fs_select?644:565,stride}:
                 (Rect){38,y+3,a->fs_select?644:596,stride-7};
             if(pressed(a,action)||n==selected||entry_selected(a,entry))veil(a,row,12,ORANGE,n==selected?62:34);
+            else desktop_file_row_glow(a,row,12);
             file_icon(a,entry,45,y+15);
             char date[64];file_row_date(a,entry,date,sizeof(date));
             raw_text(true);
@@ -919,6 +932,7 @@ static void desktop_file_browser(App *a){
         }else{
             row=(Rect){38,y+3,a->fs_select?644:544,stride-8};
             if(pressed(a,action)||entry_selected(a,entry))veil(a,row,14,ORANGE,34);
+            else desktop_file_row_glow(a,row,14);
             file_icon(a,entry,55,y+34);
             raw_text(true);
             ellipsis(a,116,y+17,444,1,TEXT,entry->name);

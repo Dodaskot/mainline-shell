@@ -3995,7 +3995,12 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     fx_over(a,r);
     /* the shadow: soft, a little below, in the pane's tone on a light ground; it fades out within 8 lp */
     uint32_t shade=light?mix_rgb(ui_theme->shadow,glow?glow:bottom,120u):0u;
-    if(over)desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
+    if(over){
+        desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
+        /* Daylight's frame draws every pixel near its ground toward the body's tint, and the hover's light is near
+           the ground: a lit pane is kept as drawn, as the caption keys are (desktop_solid_pane), or it never shows. */
+        if(desktop_pc_glass())desktop_solid_pane(r,radius);
+    }
     else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+canvas_px(3),y0+canvas_px(3),x1-canvas_px(3),y1-canvas_px(3),native,0,nx(glass?4:3),nx(glass?9:7),shade,light?(glass?84u:72u):140u);
     if(glass&&!frost)top=mix_rgb(top,bottom,120u);
     if(frost){
