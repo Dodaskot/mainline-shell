@@ -38,7 +38,7 @@ enum {
 
 /* Inline controls of the category pages and the per-device actions of Bluetooth. */
 enum { D_SETTINGS_VOLUME_DOWN=53760, D_SETTINGS_VOLUME_UP, D_SETTINGS_LIGHT_DOWN, D_SETTINGS_LIGHT_UP,
-       D_SETTINGS_MUTE, D_SETTINGS_SHORTCUTS, D_SETTINGS_RAIL_CLEAR,
+       D_SETTINGS_MUTE, D_SETTINGS_SHORTCUTS, D_SETTINGS_RAIL_CLEAR, D_SETTINGS_WALLPAPER_PAGE,
        D_BT_CONNECT=53800 /* ..53823 */, D_BT_FORGET=53830 /* ..53853 */ };
 
 enum SettingsGroup {
@@ -83,8 +83,9 @@ static const DesktopSetting desktop_setting_items[]={
     {SETTINGS_SOUND,D_SOUND,ICON_SPEAKER,"Sound settings","Volume and audio output",DSETTING_PAGE,DSETTING_TOUCH,NULL},
     {SETTINGS_APPEARANCE,A_THEME,ICON_THEME,"Theme",NULL,DSETTING_PAGE,DSETTING_ALL,"Colors of the desktop and its windows"},
     {SETTINGS_APPEARANCE,A_GLASS,ICON_LAYERS,"Light and glass",NULL,DSETTING_PAGE,DSETTING_PC,"Quality, light and reflections"},
-    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER,ICON_IMAGE,"Wallpaper",NULL,DSETTING_ACTION,DSETTING_ALL,"Choose a photo in Files"},
-    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER_RESET,ICON_IMAGE,"Use theme wallpaper",NULL,DSETTING_ACTION,DSETTING_ALL,NULL},
+    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER_PAGE,ICON_IMAGE,"Wallpaper",NULL,DSETTING_PAGE,DSETTING_PC,"The picture behind the desktop"},
+    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER,ICON_IMAGE,"Wallpaper",NULL,DSETTING_ACTION,DSETTING_TOUCH,NULL},
+    {SETTINGS_APPEARANCE,D_SETTINGS_WALLPAPER_RESET,ICON_IMAGE,"Use theme wallpaper",NULL,DSETTING_ACTION,DSETTING_TOUCH,NULL},
     {SETTINGS_APPEARANCE,A_GLASS,ICON_SUN,"Glass",NULL,DSETTING_PAGE,DSETTING_TOUCH,NULL},
     {SETTINGS_APPEARANCE,A_ANIMATIONS,ICON_ANIMATION,"Animations",NULL,DSETTING_PAGE,DSETTING_ALL,"Motion between pages and windows"},
     {SETTINGS_APPEARANCE,D_DESKTOP_PANELS,ICON_TUNE,"Configure panel",NULL,DSETTING_ACTION,DSETTING_ALL,"Panels, dock and their items"},
@@ -114,7 +115,12 @@ static struct {
     App *app;
     /* One drag of an inline slider: its action, the drawn track and the level it shows. */
     int slider_action, slider_level;
+    /* A page of a category drawn in place (Wallpaper), and a page asked for on the command line. */
+    int subpage;
+    const char *link;
 } desktop_settings={.group=-1};
+
+enum { DSETTINGS_SUB_NONE, DSETTINGS_SUB_WALLPAPER };
 
 static bool desktop_settings_visible(const App *a){
     return desktop_mode&&a->screen==TOOLS&&!a->qs.visible;
@@ -153,7 +159,7 @@ static int desktop_settings_caption_controls(void){
 
 /* The overview: the six categories, or what the search found, before a category is chosen. */
 static bool desktop_settings_overview(const App *a){
-    return a->screen==TOOLS&&desktop_settings.group<0;
+    return a->screen==TOOLS&&desktop_settings.group<0&&!desktop_settings.subpage;
 }
 
 static bool desktop_settings_split(const App *a){
@@ -297,6 +303,7 @@ static void desktop_settings_append(App *a,uint32_t cp){
 static void desktop_settings_open(App *a){
     desktop_settings.app=a;
     desktop_settings.group=-1;
+    desktop_settings.subpage=DSETTINGS_SUB_NONE;
     desktop_settings.overview_scroll=0;
     desktop_settings.keyboard=false;
     desktop_settings.query[0]=0;
@@ -609,8 +616,116 @@ static void desktop_settings_overview_grid(App *a,Rect view){
     }
 }
 
+/* ---- Wallpaper: the picture behind the desktop, the photo chosen in Files or the theme's own. */
+static struct {
+    bool custom, loaded;
+    time_t mtime; off_t size;
+    const Theme *theme;
+    int w, h;
+    uint8_t *rgba;
+} desktop_wallpaper_thumb;
+
+static void desktop_wallpaper_cover(const uint8_t *rgb,int iw,int ih,int w,int h,int radius){
+    for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+        /* Cover: the shorter side fills the box, the longer one is cut evenly. */
+        double scale=fmax((double)w/iw,(double)h/ih);
+        int sx=CLAMP((int)((x-(w-iw*scale)/2)/scale),0,iw-1),sy=CLAMP((int)((y-(h-ih*scale)/2)/scale),0,ih-1);
+        const uint8_t *in=rgb+((size_t)sy*iw+sx)*3;
+        uint8_t *out=desktop_wallpaper_thumb.rgba+((size_t)y*w+x)*4;
+        out[0]=in[0];out[1]=in[1];out[2]=in[2];
+        int cx=x<radius?radius-x:x>=w-radius?x-(w-radius-1):0,cy=y<radius?radius-y:y>=h-radius?y-(h-radius-1):0;
+        double d=sqrt((double)cx*cx+(double)cy*cy)-radius;
+        out[3]=cx&&cy?(uint8_t)CLAMP((int)lround((.5-d)*255),0,255):255;
+    }
+}
+
+static void desktop_wallpaper_load(int w,int h){
+    char path[PATH_LEN];
+    struct stat status;
+    bool custom=desktop_independent_wallpaper()&&desktop_wallpaper_path(path,sizeof(path))&&stat(path,&status)==0;
+    /* The chrome paints these themes' own pictures (desktop_chrome.py refresh_wallpaper). */
+    bool themed=false;
+    if(!custom&&(!strcmp(ui_theme->code,"daylight")||!strcmp(ui_theme->code,"aurora"))){
+        const char *lib=getenv("MAINLINE_SHELL_LIBDIR");
+        snprintf(path,sizeof(path),"%s/wallpaper-%s.png",lib?lib:"/usr/lib/mainline-shell",ui_theme->code);
+        themed=stat(path,&status)==0;
+    }
+    if(desktop_wallpaper_thumb.loaded&&desktop_wallpaper_thumb.custom==custom&&desktop_wallpaper_thumb.w==w&&
+       desktop_wallpaper_thumb.h==h&&(custom?desktop_wallpaper_thumb.mtime==status.st_mtime&&
+       desktop_wallpaper_thumb.size==status.st_size:desktop_wallpaper_thumb.theme==ui_theme))return;
+    free(desktop_wallpaper_thumb.rgba);
+    memset(&desktop_wallpaper_thumb,0,sizeof(desktop_wallpaper_thumb));
+    desktop_wallpaper_thumb.custom=custom;desktop_wallpaper_thumb.loaded=true;desktop_wallpaper_thumb.theme=ui_theme;
+    desktop_wallpaper_thumb.w=w;desktop_wallpaper_thumb.h=h;
+    if(custom){desktop_wallpaper_thumb.mtime=status.st_mtime;desktop_wallpaper_thumb.size=status.st_size;}
+    if(w<=0||h<=0||!(desktop_wallpaper_thumb.rgba=malloc((size_t)w*h*4)))return;
+    int radius=nx(14);
+    if(custom||themed){
+        int iw=0,ih=0,channels;
+        gchar *data=NULL;gsize length=0;
+        uint8_t *image=NULL;
+        if(status.st_size>0&&status.st_size<64*1024*1024&&g_file_get_contents(path,&data,&length,NULL)&&length<INT_MAX)
+            image=stbi_load_from_memory((const stbi_uc*)data,(int)length,&iw,&ih,&channels,3);
+        g_free(data);
+        if(image&&iw>0&&ih>0){desktop_wallpaper_cover(image,iw,ih,w,h,radius);stbi_image_free(image);return;}
+        if(image)stbi_image_free(image);
+    }
+    const ThemeFile *file=NULL;
+    for(unsigned n=0;n<theme_file_count;n++)if(&theme_files[n].theme==ui_theme)file=&theme_files[n];
+    unsigned iw=0,ih=0;
+    const uint8_t *preview=theme_preview_image(ui_theme,file,&iw,&ih);
+    if(preview&&iw&&ih){desktop_wallpaper_cover(preview,(int)iw,(int)ih,w,h,radius);return;}
+    free(desktop_wallpaper_thumb.rgba);desktop_wallpaper_thumb.rgba=NULL;
+}
+
+static void desktop_settings_wallpaper(App *a){
+    Rect body=desktop_settings_page_begin(a,"Wallpaper",ICON_IMAGE);
+    Rect view=desktop_settings_column(body,DSETTINGS_PAGE_W);
+    const int gap=DESKTOP_GRID_GAP_LP;
+    int picture_w=MIN(view.w-32,448),picture_h=picture_w*9/16;
+    Rect card={view.x,body.y-(int)a->tools_scroll,view.w,picture_h+76};
+    a->tools_content=card.h+gap+DESKTOP_CONTROL_LP+gap+48;
+    a->tools_scroll=MIN(a->tools_scroll,tools_max_scroll(a));
+    card.y=body.y-(int)a->tools_scroll;
+    Rect previous=a->clip;bool clipped=a->clip_active;
+    desktop_settings_clip(a,body);
+    desktop_settings_tile(a,card,0,18,3);
+    Rect picture={card.x+(card.w-picture_w)/2,card.y+16,picture_w,picture_h};
+    desktop_wallpaper_load(nx(picture.x+picture.w)-nx(picture.x),nx(picture.y+picture.h)-nx(picture.y));
+    if(desktop_wallpaper_thumb.rgba){
+        fx_over(a,picture);
+        canvas_rgba(a->pixels,canvas_bounds(a),nx(picture.x),nx(picture.y),desktop_wallpaper_thumb.rgba,
+                    desktop_wallpaper_thumb.w,desktop_wallpaper_thumb.h);
+    }else flat_fill(a,picture,14,BG);
+    tile_outline(a,picture,14,1,0xffffffu,150);
+    char caption[160];
+    if(desktop_wallpaper_thumb.custom)copy(caption,sizeof(caption),tr("Your photo"));
+    else snprintf(caption,sizeof(caption),"%s: %s",tr("Theme wallpaper"),ui_theme->name);
+    desktop_settings_label(a,(Rect){card.x+16,picture.y+picture.h+12,card.w-32,26},DESKTOP_FONT_BODY,1,TEXT,caption);
+    desktop_settings_label(a,(Rect){card.x+16,picture.y+picture.h+36,card.w-32,22},DESKTOP_FONT_SECONDARY,1,MUTED,
+                           tr("Open a photo and choose Set as background"));
+    int y=card.y+card.h+gap,w=MIN(220,(view.w-gap)/2);
+    static const struct {int id;const char *label;int glyph;} keys[]={
+        {D_SETTINGS_WALLPAPER,"Choose a photo",ICON_IMAGE},{D_SETTINGS_WALLPAPER_RESET,"Use theme wallpaper",ICON_ROTATE},
+    };
+    for(int n=0;n<2;n++){
+        Rect key={view.x+n*(w+gap),y,w,DESKTOP_CONTROL_LP};
+        bool usable=ui_free(a)&&(n==0||(desktop_independent_wallpaper()&&desktop_has_wallpaper()));
+        if(key.y+key.h>a->clip.y&&key.y<a->clip.y+a->clip.h){
+            desktop_settings_tile(a,key,keys[n].id,12,usable&&n==0?3:-1);
+            if(usable&&n==0)veil(a,key,12,ORANGE,200);
+            icon(a,keys[n].glyph,key.x+12,key.y+10,20,!usable?MUTED:n==0?ON_ORANGE:ORANGE);
+            desktop_settings_label(a,(Rect){key.x+42,key.y,key.w-50,key.h},DESKTOP_FONT_BODY,1,
+                                   !usable?MUTED:n==0?ON_ORANGE:TEXT,tr(keys[n].label));
+        }
+        desktop_settings_control(a,key,keys[n].id,usable,keys[n].label,key.y-body.y+(int)a->tools_scroll);
+    }
+    a->clip=previous;a->clip_active=clipped;
+}
+
 static void desktop_tools_fixed(App *a,const DesktopSetting *const *shown,int count,bool overview,bool searching){
     desktop_settings.focus_count=0;
+    if(desktop_settings.subpage==DSETTINGS_SUB_WALLPAPER&&!searching){desktop_settings_wallpaper(a);return;}
     if(desktop_settings_overview(a)){
         Rect view=desktop_settings_viewport(a);
         int available=view.w-2*DESKTOP_CONTENT_MARGIN_LP;
@@ -808,11 +923,15 @@ static void desktop_settings_chrome_done(GPid pid,gint status,gpointer data){
     }
 }
 
+/* The chrome owns org.dodaskot.MainlineShell.Desktop on the session bus: Open("editor"), Open("bindings").
+ * A Sway session hears the panel through a tick instead. */
 static void desktop_settings_chrome_panel(App *a,const char *panel,const char *unavailable){
     GPid pid;
     char tick[96];
-    snprintf(tick,sizeof(tick),"mainline-desktop-%s",panel);
-    char *direct[]={"mainline-desktop-control","shell",(char*)panel,NULL};
+    snprintf(tick,sizeof(tick),"mainline-desktop-%s",!strcmp(panel,"editor")?"settings":panel);
+    char *direct[]={"gdbus","call","--session","--timeout","4","--dest","org.dodaskot.MainlineShell.Desktop",
+                    "--object-path","/org/dodaskot/MainlineShell/Desktop",
+                    "--method","org.dodaskot.MainlineShell.Desktop1.Open",(char*)panel,NULL};
     char *sway[]={"swaymsg","-q","-t","send_tick",tick,NULL};
     char **argv=getenv("MAINLINE_SHELL_DIRECT")?direct:sway;
     desktop_settings.app=a;
@@ -856,7 +975,7 @@ static bool desktop_settings_slider_pointer(App *a,bool down,int x,int y){
  * without overshoot carries it there and back. Maximized, snapped, full-screen or hand-resized windows
  * keep the compositor's size; reduced motion (Animations: Off) jumps. */
 static struct {
-    bool active, user_sized, client_sized, primed;
+    bool active, user_sized, client_sized, primed, jump;
     int key, settle, configure_w, configure_h;
     unsigned frames, seen;
     double x, y, vx, vy, tx, ty;
@@ -885,6 +1004,7 @@ static int desktop_settings_page_width(const App *a){
     case GLASS_SETTINGS: case DISPLAY_SETTINGS: case SYSTEM: return 620;
     case POWER: case POWER_MENU: case POWER_CONFIRM: return 480;
     case FILE_PROMPT: return 480;
+    case TOOLS: return desktop_settings.subpage?DSETTINGS_PAGE_W:DSETTINGS_PAGE_W+80;
     default: return DSETTINGS_PAGE_W;
     }
 }
@@ -892,7 +1012,7 @@ static int desktop_settings_page_width(const App *a){
 static int desktop_settings_view_key(const App *a){
     if(!desktop_settings_window_fixed(a))return -1;
     if(desktop_settings_overview(a))return 0;
-    return 1+a->screen*8+(a->screen==TOOLS?desktop_settings.group:0);
+    return 1+a->screen*64+(a->screen==TOOLS?desktop_settings.group+8*desktop_settings.subpage:0);
 }
 
 /* The size the current view asks for, in logical pixels. */
@@ -917,6 +1037,11 @@ static bool desktop_settings_window_motion(App *a,int width,int height,int bound
     }
     if(!desktop_settings_motion.primed){
         desktop_settings_motion.primed=true;desktop_settings_motion.key=key;
+        if(key==0)return false;
+        /* A window opened on a page (--desktop-page settings-displays) takes that page's size at once. */
+        desktop_settings_motion.settle=1;desktop_settings_motion.jump=true;
+        desktop_settings_motion.seen=desktop_settings_motion.frames;
+        a->dirty=true;
         return false;
     }
     if(key!=desktop_settings_motion.key){
@@ -942,8 +1067,8 @@ static bool desktop_settings_window_motion(App *a,int width,int height,int bound
         desktop_settings_motion.tx=w;desktop_settings_motion.ty=h;
         desktop_settings_motion.last=a->now;
         desktop_settings_motion.active=true;
-        if(a->animation==ANIM_OFF){
-            desktop_settings_motion.active=false;
+        if(a->animation==ANIM_OFF||desktop_settings_motion.jump){
+            desktop_settings_motion.active=desktop_settings_motion.jump=false;
             *next_w=w;*next_h=h;desktop_settings_motion.client_sized=true;
             return true;
         }
@@ -1011,6 +1136,29 @@ static void desktop_wifi_fixed(App *a);
 static void desktop_bluetooth_fixed(App *a);
 static void desktop_theme_editor_fixed(App *a);
 static void desktop_tools(App *a);
+
+/* --desktop-page settings-displays or settings-wallpaper: the chrome's desktop menu opens a page directly. */
+static bool desktop_settings_deep_link(const char *page){
+    if(!page)return false;
+    if(!strcmp(page,"settings-displays"))desktop_settings.link="displays";
+    else if(!strcmp(page,"settings-wallpaper"))desktop_settings.link="wallpaper";
+    else return false;
+    return true;
+}
+
+static void desktop_settings_follow_link(App *a){
+    const char *link=desktop_settings.link;
+    desktop_settings.link=NULL;
+    if(!link||a->screen!=TOOLS)return;
+    if(!strcmp(link,"displays")){
+        desktop_settings.group=SETTINGS_DISPLAY;
+        tap_action(a,A_DISPLAY);
+    }else if(!strcmp(link,"wallpaper")){
+        desktop_settings.group=SETTINGS_APPEARANCE;
+        desktop_settings.subpage=DSETTINGS_SUB_WALLPAPER;
+        a->dirty=true;
+    }
+}
 
 /* Every page of the PC Settings window goes through here (render). */
 static void render_desktop_settings_page(App *a){
@@ -1126,7 +1274,8 @@ static bool desktop_settings_action(App *a,int id){
         return true;
     }
     if(id>=D_SETTINGS_GROUP&&id<D_SETTINGS_GROUP+SETTINGS_GROUPS){
-        desktop_settings.overview_scroll=a->tools_scroll;
+        desktop_settings.subpage=DSETTINGS_SUB_NONE;
+        if(desktop_settings.group<0)desktop_settings.overview_scroll=a->tools_scroll;
         desktop_settings.group=id-D_SETTINGS_GROUP;
         desktop_settings_changed(a);
         if(desktop_settings_fixed(a)||mobile_settings_fixed(a)){a->focus=-1;desktop_settings.focus_action=A_BACK;}
@@ -1134,6 +1283,12 @@ static bool desktop_settings_action(App *a,int id){
     }
     if(id==A_BACK){
         if(desktop_settings.keyboard){desktop_settings.keyboard=false;a->dirty=true;return true;}
+        if(desktop_settings.subpage&&!desktop_settings.query[0]){
+            desktop_settings.subpage=DSETTINGS_SUB_NONE;
+            desktop_settings_changed(a);
+            if(desktop_settings_fixed(a)){a->focus=-1;desktop_settings.focus_action=D_SETTINGS_WALLPAPER_PAGE;}
+            return true;
+        }
         if(desktop_settings.query[0]){
             desktop_settings.query[0]=0;
             desktop_settings_changed(a);
@@ -1222,6 +1377,14 @@ static bool desktop_settings_window_action(App *a,int id){
     case D_SETTINGS_MUTE: desktop_controls_mute(a); return true;
     case D_SETTINGS_SHORTCUTS:
         desktop_settings_chrome_panel(a,"bindings","Keyboard shortcuts open from the panel in this session");
+        return true;
+    case D_SETTINGS_WALLPAPER_PAGE:
+        if(desktop_settings.group<0)desktop_settings.overview_scroll=a->tools_scroll;
+        desktop_settings.group=SETTINGS_APPEARANCE;
+        desktop_settings.subpage=DSETTINGS_SUB_WALLPAPER;
+        desktop_settings.query[0]=0;
+        desktop_settings_changed(a);
+        a->focus=-1;desktop_settings.focus_action=A_BACK;
         return true;
     case A_QS_VOLUME: case A_QS_BRIGHTNESS: return true;
     default: break;

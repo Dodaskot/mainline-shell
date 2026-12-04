@@ -9531,3 +9531,15 @@ msgstr "zalecany"
 
 msgid "this device"
 msgstr "tym urządzeniem"
+
+msgid "The picture behind the desktop"
+msgstr "Obraz za pulpitem"
+
+msgid "Your photo"
+msgstr "Twoje zdjęcie"
+
+msgid "Theme wallpaper"
+msgstr "Tapeta motywu"
+
+msgid "Choose a photo"
+msgstr "Wybierz zdjęcie"

@@ -9642,3 +9642,15 @@ msgstr "рекомендований"
 
 msgid "this device"
 msgstr "цим пристроєм"
+
+msgid "The picture behind the desktop"
+msgstr "Зображення за стільницею"
+
+msgid "Your photo"
+msgstr "Ваше фото"
+
+msgid "Theme wallpaper"
+msgstr "Шпалери теми"
+
+msgid "Choose a photo"
+msgstr "Вибрати фото"

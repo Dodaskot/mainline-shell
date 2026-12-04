@@ -3216,3 +3216,7 @@ Visual quality of light and glass
 Wi-Fi needs a wireless adapter managed by NetworkManager.
 preferred
 this device
+The picture behind the desktop
+Your photo
+Theme wallpaper
+Choose a photo

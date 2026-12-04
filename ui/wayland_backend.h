@@ -2547,6 +2547,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         a->animate=false;
         if(action==D_OPEN_FILES)a->screen=FILE_BROWSER;
         tap_action(a,action);
+        desktop_settings_follow_link(a);
         a->animate=animate;
     }
     uint64_t began=a->now;int rc=0;

@@ -9576,3 +9576,15 @@ msgstr "bevorzugt"
 
 msgid "this device"
 msgstr "diesem Gerät"
+
+msgid "The picture behind the desktop"
+msgstr "Das Bild hinter dem Desktop"
+
+msgid "Your photo"
+msgstr "Ihr Foto"
+
+msgid "Theme wallpaper"
+msgstr "Hintergrund des Themas"
+
+msgid "Choose a photo"
+msgstr "Foto wählen"
