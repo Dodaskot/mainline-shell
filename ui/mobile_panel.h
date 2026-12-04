@@ -37,7 +37,9 @@ static int mobile_panel_content_height(const App *a){
 }
 
 static int mobile_panel_height(const App *a){
-    if(desktop_panel_notices)return mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT;
+    /* Portrait: one full page for both tabs, as the Panel reference draws it; a sheet that changed its height with
+       the tab jumped and left the page above it bare. The landscape side sheet keeps its content's height. */
+    if(desktop_panel_notices||!mobile_panel_side())return mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT;
     return MIN(MOBILE_PANEL_HEADER_LP+mobile_panel_content_height(a)+MOBILE_GRID_GAP_LP,
                mobile_panel_bottom(a)-MOBILE_HOME_STATUS_HEIGHT);
 }
@@ -125,6 +127,15 @@ static void mobile_panel_left_nav(App *a){
         mobile_home_label(a,(Rect){key.x+40,key.y,key.w-46,key.h},MOBILE_FONT_SECONDARY,1,TEXT,label,false);
         register_labeled_button(a,key,A_TAB+n,true,0,label);
     }
+}
+
+/* The shown tab is lavender glass that glows, its ink full; the other a plain glass key. The shown tab's pale tone
+   read weaker than the white key beside it (2026-12-04). */
+static void mobile_panel_tab(App *a,Rect tab,int id,const char *label,bool shown){
+    desktop_settings_tile(a,tab,id,14,shown?3:-1);
+    if(shown)mobile_state_glow(a,tab,14,3);
+    mobile_home_label(a,(Rect){tab.x+6,tab.y,tab.w-12,tab.h},MOBILE_FONT_BODY,1,shown?TEXT:MUTED,label,true);
+    register_labeled_button(a,tab,id,true,0,label);
 }
 
 static void mobile_panel_radio(App *a,Rect tile,int glyph,int toggle,int details,const char *label,
@@ -244,15 +255,9 @@ static void render_mobile_panel(App *a){
         mobile_home_button(a,close,A_NAV_BACK,ICON_CLOSE,tr("Close"),true);
         int tab_width=(sheet.w-30)/2;
         Rect tab={sheet.x+12,sheet.y+60,tab_width,MOBILE_CONTROL_LP};
-        if(desktop_panel_notices)mobile_home_button(a,tab,D_PANEL_CONTROLS,0,tr("Controls"),true);
-        else{
-            desktop_settings_tile(a,tab,D_PANEL_CONTROLS,14,0);
-            mobile_home_label(a,tab,MOBILE_FONT_BODY,1,TEXT,tr("Controls"),true);
-            register_labeled_button(a,tab,D_PANEL_CONTROLS,true,0,tr("Controls"));
-        }
+        mobile_panel_tab(a,tab,D_PANEL_CONTROLS,tr("Controls"),!desktop_panel_notices);
         tab.x+=tab.w+6;
-        if(desktop_panel_notices)mobile_notice_key(a,tab,D_PANEL_NOTICES,tr("Notifications"),1,true);
-        else mobile_home_button(a,tab,D_PANEL_NOTICES,0,tr("Notifications"),true);
+        mobile_panel_tab(a,tab,D_PANEL_NOTICES,tr("Notifications"),desktop_panel_notices);
         a->clip_active=false;
     }
     mobile_panel_scroll_to(a,mobile_panel_scroll.offset);
