@@ -16,6 +16,7 @@ import time
 import gi
 from PIL import Image, ImageChops
 
+import ocr_text
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
@@ -98,9 +99,11 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12):
                 if child is not None:
                     yield child
 
-        def node(name, frame=None):
+        def nodes(name, frame=None):
+            """Every visible accessible item called name: [x, y, width, height, sensitive]."""
             while GLib.MainContext.default().iteration(False):
                 pass
+            found = []
             try:
                 for app in children(Atspi.get_desktop(0)):
                     if app.get_process_id() != renderer:
@@ -112,11 +115,14 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12):
                             if item.get_name() == name:
                                 rect = item.get_extents(Atspi.CoordType.WINDOW)
                                 if rect.width and rect.height:
-                                    return [rect.x, rect.y, rect.width, rect.height, item.get_state_set().contains(
-                                        Atspi.StateType.SENSITIVE)]
+                                    found.append([rect.x, rect.y, rect.width, rect.height, item.get_state_set().contains(
+                                        Atspi.StateType.SENSITIVE)])
             except GLib.Error:
-                return None
-            return None
+                return []
+            return found
+
+        def node(name, frame=None):
+            return next(iter(nodes(name, frame)), None)
 
         def target(name, frame=None):
             return wait_for(lambda: node(name, frame), f"visible {name}", session)
@@ -149,7 +155,7 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12):
             bounds = output()["rect"]
             with Image.open(path) as frame:
                 for box in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
-                    if box["text"].casefold() != name.casefold():
+                    if not ocr_text.matches(box["text"] or "", name):
                         continue
                     x = round((int(box["left"])+int(box["width"])/2)*bounds["width"]/frame.width)
                     y = round((int(box["top"])+int(box["height"])/2)*bounds["height"]/frame.height)
@@ -157,11 +163,21 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12):
                         return x, y
             return None
 
+        def home_volume():
+            # The Files volume list labels each row with the volume name. Home is also the name
+            # of the navigation button at the bottom; the volume row is the 48 lp one in the list.
+            for x, y, w, h, active in nodes("Home"):
+                if 105 <= y + h // 2 <= 440 and h == 48 and active:
+                    return x + w // 2, y + h // 2
+            return None
+
         def folder(name):
             try:
                 wait_for(lambda: node(name), name, session, timeout=3)
             except RuntimeError:
-                tap(*wait_for(lambda: word("files-volumes", "Home", (105, 440)), "Home volume", session))
+                volume = wait_for(home_volume, "Home volume", session)
+                screen("files-volumes")
+                tap(*volume)
             click(name)
 
         def fit(label, channel, mask_bands=True):
