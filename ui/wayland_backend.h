@@ -951,6 +951,11 @@ static void shell_wl_cancel_file_confirm_contact(ShellWayland *w){
     a->pointer_requires_release=false;
     w->file_confirm_contact=false;
 }
+/* A touch that ends without its release (the pointer left the surface, the compositor cancelled the touch)
+   settles a dragged shade where the finger left it; it stayed half open (2026-12-04, on the phone). */
+static void shell_wl_settle_shade(App*a){
+    if(a&&a->qs.visible&&a->qs.dragging){a->qs.velocity=0;a->pointer_down=false;qs_release(a);a->dirty=true;}
+}
 static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface){
     (void)data;(void)p;(void)serial;(void)surface;ShellWayland*w=&shell_wl;
     w->pointer_inside=w->pointer_pressed=false;w->cursor_serial=0;
@@ -958,6 +963,7 @@ static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial
     w->resize_press=XDG_TOPLEVEL_RESIZE_EDGE_NONE;
     App *a=w->app;
     a->mouse_down=false;a->mouse_shown=false;a->dirty=true;
+    shell_wl_settle_shade(a);
     if(!w->file_confirm_contact){cancel_pointer(a);a->pointer_requires_release=false;}
 }
 static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,wl_fixed_t x,wl_fixed_t y){
@@ -1134,6 +1140,7 @@ static void shell_wl_touch_frame(void*data,struct wl_touch*t){(void)data;(void)t
 static void shell_wl_touch_cancel(void*data,struct wl_touch*t){
     (void)data;(void)t;shell_wl.touch_id=-1;shell_wl.touch_count=0;shell_wl.touch_blocked=false;
     shell_wl.browser_touch=false;
+    shell_wl_settle_shade(shell_wl.app);
     cancel_pointer(shell_wl.app);shell_wl.app->pointer_requires_release=false;
 }
 static const struct wl_touch_listener shell_wl_touch_listener={
