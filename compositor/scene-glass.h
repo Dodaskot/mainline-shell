@@ -159,6 +159,9 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 		{"mainline-audio", 26, 1}, {"mainline-launcher", 26, 1},
 		{"mainline-overview", 26, 1}, {"mainline-window-menu", 16, 1},
 		{"mainline-notification-banner", 26, 1},
+		{"mainline-power", 26, 1}, {"mainline-updates", 26, 1},
+		{"mainline-editor", 26, 1}, {"mainline-bindings", 26, 1},
+		{"mainline-desktop-menu", 16, 1}, {"mainline-dock-menu", 16, 1},
 	};
 	const char *role = surface->namespace;
 	if (!role) {
@@ -218,8 +221,9 @@ static void scene_glass_refresh(struct mainline_server *server) {
 		json_object *config = window_motion_config("settings.json"), *theme, *effects;
 		dock_active = !json_object_object_get_ex(config, "effects", &effects) ||
 			!json_object_is_type(effects, json_type_int) || json_object_get_int(effects) != 0;
-		active = dock_active && json_object_object_get_ex(config, "theme", &theme) &&
-			json_object_is_type(theme, json_type_string) && !strcmp(json_object_get_string(theme), "daylight");
+		/* Balanced and Maximum frost the chrome in every theme; Minimal keeps it solid. */
+		(void)theme;
+		active = dock_active;
 		json_object_put(config);
 	}
 	if (active == server->glass_active && dock_active == server->dock_glass_active) {

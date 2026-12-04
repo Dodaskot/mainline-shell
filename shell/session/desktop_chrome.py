@@ -87,8 +87,6 @@ DIGITS = (0, 0, 0, 1, 1, 2, 0)
 TOP_POPUPS = ("quick", "notifications", "editor", "bindings", "power", "updates")
 # These popups reuse a compositor glass shape of the same radius until the
 # compositor names them itself. The role selects shape only.
-GLASS_ROLES = {"power": "quick", "updates": "quick", "editor": "quick", "bindings": "quick",
-               "desktop-menu": "window-menu", "dock-menu": "window-menu"}
 UI_ERRORS = (ValueError, OSError, ShellError, GLib.Error, subprocess.SubprocessError)
 # Native Settings and other session programs ask the desktop chrome to show one
 # of its own panels on the focused display. The XDG session bus belongs to
@@ -1192,7 +1190,7 @@ class Output:
         from_top = kind in DETAILS or kind in TOP_POPUPS
         anchors = ("TOP", "LEFT") if menu or anchor else ("TOP", "RIGHT") if from_top else ("BOTTOM",)
         keyboard = Layer.KeyboardMode.NONE if preview else Layer.KeyboardMode.EXCLUSIVE
-        self.popup = layer(f"mainline-{GLASS_ROLES.get(kind, kind)}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
+        self.popup = layer(f"mainline-{kind}", self.monitor, Layer.Layer.OVERLAY, anchors, -1, keyboard)
         self.popup.connect("key-press-event", self.popup_key_pressed)
         self.popup_edge = Layer.Edge.TOP if from_top else Layer.Edge.BOTTOM
         if not menu and not anchor:
