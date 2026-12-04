@@ -1367,7 +1367,7 @@ static void canvas_drop_shadow(uint32_t*pixels,Bounds b,int l,int t,int r,int bt
 static void material_shadow(App*a,Rect r,int radius){
     if(r.w<24||r.h<24)return;
     bool light=fx_light();
-    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x)+2,nx(r.y)+2,nx(r.x+r.w)-2,nx(r.y+r.h)-2,(float)radius*canvas_unit,
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x)+canvas_px(2),nx(r.y)+canvas_px(2),nx(r.x+r.w)-canvas_px(2),nx(r.y+r.h)-canvas_px(2),(float)radius*canvas_unit,
                        0,nx(2),nx(5),light?ui_theme->shadow:0u,light?64u:130u);
 }
 static void flat_fill(App*a,Rect r,int radius,uint32_t color){radius=aero_corner(radius);fx_over(a,r);
@@ -3983,7 +3983,7 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     /* the shadow: soft, a little below, in the pane's tone on a light ground; it fades out within 8 lp */
     uint32_t shade=light?mix_rgb(ui_theme->shadow,glow?glow:bottom,120u):0u;
     if(over)desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
-    else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+3,y0+3,x1-3,y1-3,native,0,nx(glass?4:3),nx(glass?9:7),shade,light?(glass?84u:72u):140u);
+    else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+canvas_px(3),y0+canvas_px(3),x1-canvas_px(3),y1-canvas_px(3),native,0,nx(glass?4:3),nx(glass?9:7),shade,light?(glass?84u:72u):140u);
     if(glass&&!frost)top=mix_rgb(top,bottom,120u);
     if(frost){
         frost_fill(a,r,radius,frost);
@@ -3997,13 +3997,13 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     if(glass){
         /* a thick bevel: the iridescent rim outside, a broad band of light inside it, brightest at the top */
         /* a dark ground keeps only a hint of the colours: bright rims there are neon outlines */
-        glass_iris_rim(a,r,radius,4,light?255u:64u);
-        glass_edge(a,r,radius,5,4,white,light?150u:26u,light?70u:6u);
-        glass_edge(a,r,radius,2,4,white,light?235u:60u,light?110u:14u);
+        glass_iris_rim(a,r,radius,canvas_px(4),light?255u:64u);
+        glass_edge(a,r,radius,canvas_px(5),canvas_px(4),white,light?150u:26u,light?70u:6u);
+        glass_edge(a,r,radius,canvas_px(2),canvas_px(4),white,light?235u:60u,light?110u:14u);
         return;
     }
     /* the rim: light all round, brightest at the top, never a dark line */
-    glass_edge(a,r,radius,2,0,white,light?(over?255u:225u):(over?150u:100u),light?(over?170u:120u):(over?70u:34u));
+    glass_edge(a,r,radius,canvas_px(2),0,white,light?(over?255u:225u):(over?150u:100u),light?(over?170u:120u):(over?70u:34u));
 }
 static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint32_t tint_bottom,unsigned int tint_alpha){
     if(fx_aero()){aero_pane(a,r,radius,nested,tint_top,tint_bottom,tint_alpha);return;}
