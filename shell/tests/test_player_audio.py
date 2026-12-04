@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import wave
+from private_bus import isolated_environ
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAYER = ROOT / "ui/mainline-shell-player"
@@ -111,7 +112,7 @@ if __name__ == "__main__":
         run(Path(sys.argv[1]))
     else:
         with tempfile.TemporaryDirectory(prefix="mainline-player-audio-") as name:
-            env = dict(os.environ, HOME=name, GIO_USE_VFS="local", XDG_RUNTIME_DIR=name, PIPEWIRE_RUNTIME_DIR=name, XDG_CACHE_HOME=name,
+            env = dict(isolated_environ(), HOME=name, GIO_USE_VFS="local", XDG_RUNTIME_DIR=name, PIPEWIRE_RUNTIME_DIR=name, XDG_CACHE_HOME=name,
                        XDG_CONFIG_HOME=name, XDG_DATA_HOME=name, XDG_STATE_HOME=name, ALSA_CONFIG_PATH=name + "/asound.conf",
                        DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + name + "/absent", PIPEWIRE_REMOTE="pipewire-0")
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):

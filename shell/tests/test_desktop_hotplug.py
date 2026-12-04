@@ -14,6 +14,7 @@ import time
 
 from test_motion_wayland import process
 from test_sway_session import wait_for
+from private_bus import isolated_environ
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,7 +65,7 @@ else:
 """)
         (runtime / "wlr-randr").chmod(0o700)
         lib = stage / "lib/mainline-shell"
-        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), HOME=str(runtime),
+        env = dict(isolated_environ(), XDG_RUNTIME_DIR=str(runtime), HOME=str(runtime),
                    XDG_CONFIG_HOME=str(config.parent), XDG_CACHE_HOME=str(runtime / "cache"),
                    XDG_DATA_HOME=str(runtime / "data"), XDG_DATA_DIRS=f"{stage}/share:/usr/share",
                    PATH=f"{runtime}:{os.environ['PATH']}",

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from private_bus import isolated_environ
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -290,7 +291,7 @@ def main():
         (entries / "org.mainline.LocaleFixture.desktop").write_text(
             "[Desktop Entry]\nType=Application\nName=Locale fixture\nName[uk]=Files\nKeywords=locale-parity-fixture;\n"
             f'Exec=/usr/bin/touch "{base / "locale-launched"}"\n')
-        env = dict(os.environ, **{k: str(v) for k, v in dirs.items()}, MAINLINE_SHELL_LIBDIR=str(ROOT / "shell"),
+        env = dict(isolated_environ(), **{k: str(v) for k, v in dirs.items()}, MAINLINE_SHELL_LIBDIR=str(ROOT / "shell"),
                    WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1",
                    GIO_USE_VFS="local", GSETTINGS_BACKEND="memory", LC_ALL="C.UTF-8")
         for key in ("SWAYSOCK", "DISPLAY", "WAYLAND_DISPLAY", "AT_SPI_BUS_ADDRESS", "NO_AT_BRIDGE",

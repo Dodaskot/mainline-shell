@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import wave
+from private_bus import isolated_environ
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -86,7 +87,7 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(prefix="mainline-mpris-") as name:
             work = Path(name)
-            env = dict(os.environ, HOME=name, XDG_RUNTIME_DIR=name, XDG_CONFIG_HOME=name,
+            env = dict(isolated_environ(), HOME=name, XDG_RUNTIME_DIR=name, XDG_CONFIG_HOME=name,
                        XDG_CACHE_HOME=name, XDG_DATA_HOME=name, DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + name + "/absent")
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
                 env.pop(key, None)

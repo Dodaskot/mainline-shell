@@ -8,6 +8,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from private_bus import isolated_environ
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,7 +57,7 @@ def run(options):
         home = base / "home"
         for folder in (runtime, home):
             folder.mkdir(mode=0o700)
-        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+        env = dict(isolated_environ(), HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                    XDG_DATA_HOME=str(home / ".local/share"), XDG_CACHE_HOME=str(home / ".cache"),
                    XDG_STATE_HOME=str(home / ".local/state"), XDG_CONFIG_DIRS="/etc/xdg",
                    XDG_RUNTIME_DIR=str(runtime), XDG_DATA_DIRS=f"{stage}/share:/usr/share",

@@ -14,6 +14,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 from test_greeter_status import register_providers
+from private_bus import isolated_environ
 
 
 def wait_for(predicate, seconds=4, *, details=None):
@@ -247,9 +248,32 @@ def exercise_mobile_keyboard_rotation(module, ukrainian):
 if __name__ == "__main__":
     if sys.argv[1:2] != ["--private"]:
         with tempfile.TemporaryDirectory(prefix="mainline-lock-status-") as runtime:
-            sys.exit(subprocess.call(["dbus-run-session", "--", sys.executable, "-B", __file__,
-                                      "--private", *sys.argv[1:]],
-                                     env=dict(os.environ, XDG_RUNTIME_DIR=runtime, GIO_USE_VFS="local")))
+            # GTK draws on a private headless compositor from the same stage, never on the
+            # display of the session the test was started from.
+            env = dict(isolated_environ(), XDG_RUNTIME_DIR=runtime, GIO_USE_VFS="local",
+                       WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="pixman")
+            compositor = Path(sys.argv[1]).resolve().parent / "mainline-compositor"
+            with open(Path(runtime) / "compositor.log", "wb") as log:
+                server = subprocess.Popen([compositor, "--headless-test"], env=env, stdout=log,
+                                          stderr=subprocess.STDOUT)
+            try:
+                socket = None
+                for _ in range(100):
+                    socket = next((p.name for p in Path(runtime).glob("wayland-*") if p.is_socket()), None)
+                    if socket or server.poll() is not None:
+                        break
+                    time.sleep(.1)
+                if not socket:
+                    sys.exit(f"private compositor did not start: {(Path(runtime) / 'compositor.log').read_text()}")
+                env.update(WAYLAND_DISPLAY=socket, GDK_BACKEND="wayland")
+                for key in ("WLR_BACKENDS", "WLR_HEADLESS_OUTPUTS", "WLR_RENDERER"):
+                    env.pop(key)
+                code = subprocess.call(["dbus-run-session", "--", sys.executable, "-B", __file__,
+                                        "--private", *sys.argv[1:]], env=env)
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+            sys.exit(code)
     os.environ.update(MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile",
                       MAINLINE_SHELL_ANDROID_PREVIEW="0", MAINLINE_SHELL_LOCK_LANGUAGE="0",
                       MAINLINE_SHELL_LOCK_REDUCED_MOTION="1",
