@@ -29,7 +29,7 @@ FONT_FILES = ("MainlineLuma-Regular.ttf", "MainlineLuma-Semibold.ttf")
 # Chrome glyph names drawn by desktop_widgets.icon() that are not GTK records of
 # the pack; their own pack artwork has the same meaning.
 CHROME_NAMES = {"arrow-up": "arrow-up", "arrow-down": "arrow-down", "check": "check", "clock": "clock",
-                "trash": "trash", "power": "power", "logout": "logout", "wallpaper": "image"}
+                "trash": "trash", "power": "power", "logout": "logout", "wallpaper": "image", "plus": "plus"}
 # Brand and application identities keep their own artwork.
 OWN_IDENTITIES = ("shortcut-", "greeter-", "mainline-shell-logo")
 

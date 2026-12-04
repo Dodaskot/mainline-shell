@@ -108,10 +108,14 @@ PATHS = {
               ((10, 11), (10, 16)), ((14, 11), (14, 16))),
     "battery": (((3, 7), (19, 7), (19, 17), (3, 17), (3, 7)), ((21, 10), (21, 14))),
     "panel": (((3, 4), (21, 4), (21, 20), (3, 20), (3, 4)), ((3, 8), (21, 8)), ((8, 16.5), (16, 16.5))),
+    "plus": (((12, 5), (12, 19)), ((5, 12), (19, 12))),
+    "copy": (((8, 8), (20, 8), (20, 20), (8, 20), (8, 8)), ((16, 8), (16, 4), (4, 4), (4, 16), (8, 16))),
+    "upload": (((12, 15), (12, 3)), ((7, 8), (12, 3), (17, 8)), ((4, 15), (4, 20), (20, 20), (20, 15))),
+    "warning": (((12, 7.5), (12, 13)), ((12, 16.2), (12, 16.6))),
 }
 CIRCLES = {"compass": ((12, 12, 8.5),), "search": ((10.5, 10.5, 6.5),), "brightness": ((12, 12, 4),),
            "wifi": ((12, 20, .5),), "eye": ((12, 12, 2.8),), "sliders": ((9, 8, 2), (15, 16, 2)),
-           "wallpaper": ((16, 9, 1.6),), "clock": ((12, 12, 8.5),)}
+           "wallpaper": ((16, 9, 1.6),), "clock": ((12, 12, 8.5),), "warning": ((12, 12, 9),)}
 DAYLIGHT_TILE_TINTS = {
     "sky": "#cde7ff", "apricot": "#ffe4b3", "mint": "#bdf3da",
     "lavender": "#eedbff", "aqua": "#baf0f6", "rose": "#ffd6d9",
@@ -552,6 +556,18 @@ def style(settings):
         .ml-segment .ml-button:checked {{ background-color: {workspace_on}; box-shadow: none; }}
         .ml-module-row {{ min-height: 44px; padding: 0 6px 0 10px; }}
         .ml-module-row .ml-header-action {{ min-width: 32px; min-height: 32px; }}
+        /* Keyboard shortcuts (render 19): pill tabs, the chosen one apricot; glass cards; text fields on glass. */
+        .ml-tabs .ml-tab {{ border-radius: 17px; padding: 0 20px; min-height: 34px; font-weight: 600; }}
+        .ml-tabs .ml-tab:checked {{ background-color: {faces['apricot']};
+          background-image: {'none' if flat else active_light};
+          box-shadow: {'none' if flat else f"inset 0 1px alpha(white, {'.92' if light else '.14'}), inset 0 0 10px 1px alpha({TILE_GLOWS['apricot']}, .40), 0 0 8px alpha({TILE_GLOWS['apricot']}, .30)"}; }}
+        .ml-shortcut-card {{ padding: 10px 12px; border-radius: 18px; }}
+        .ml-card-title {{ font-weight: bold; font-size: 16px; text-shadow: {STRONG_TEXT}; }}
+        .ml-shortcut-header {{ padding: 0 6px; }}
+        .ml-glass entry.ml-invalid {{ border-color: {red}; box-shadow: 0 0 6px alpha({red}, .45); }}
+        .ml-glass textview, .ml-glass textview text {{ color: {text}; background-color: transparent; }}
+        .ml-glass textview text selection {{ color: {text}; background-color: {selection}; }}
+        .ml-chrome-tile .ml-vector-icon.ml-shortcut-warning {{ color: {'#b86a00' if light else '#f5b04a'}; }}
         {desktop_material.css()}
         """.encode())
     return provider

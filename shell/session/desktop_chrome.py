@@ -35,6 +35,7 @@ from desktop_bindings import Importer, apply_config, profile_path
 from desktop_native_bindings import NativeImporter, SKIPPED, apply_native, native_profile_path, shortcut_labels
 from desktop_overview import OverviewPreview
 from desktop_quick_details import DETAILS, STATUS_DETAILS, QuickDetails
+import desktop_shortcuts as shortcuts
 from desktop_state import (DEFAULT_PANEL, MODULES, OUTPUT_NAME, PANEL_NUMBERS, ZONES, DockGesture, Profiles,
                            Sway, WaylandDesktop, panel_profile, read_settings)
 from desktop_state import mode_tuple, placement, windows_in
@@ -3362,40 +3363,300 @@ class Output:
             self.edit_message.set_text(str(error))
 
     def bindings(self):
-        self.popup_body.set_size_request(min(780, self.output["rect"]["width"] - 24), 540)
-        self.heading(self.tr("Keyboard shortcuts", "Клавіатурні скорочення"))
-        import_source = Gtk.Box(spacing=8)
+        """Keyboard shortcuts in the chrome's glass (render 19): Profile and Diagnostics pills, the profile's
+        Shortcut -> Action table, an Import preview card and Cancel / Apply. The profile text stays the one
+        source of truth: the table edits its bindsym lines in place, Diagnostics shows it whole."""
+        mark(self.popup_body, "ml-editor", "ml-shortcuts")
+        rect = self.output["rect"]
+        width = min(880, rect["width"] - 24)
+        self.popup_body.set_size_request(width, -1)
+        title = self.tr("Keyboard shortcuts", "Клавіатурні скорочення")
+        self.popup.get_accessible().set_name(title)
+        self.sheet_heading(title, "keyboard")
         path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         direct = self.desktop.direct
+        snap = bool(direct and direct.supports_snap)
         importer = NativeImporter if direct else Importer
-        imported_preview = None
-        blocked_draft = None
-        source_checks = {}
-        for dialect in ("i3", "sway"):
-            source = path / dialect / "config"
-            check = Gtk.CheckButton(label=dialect, active=source.exists())
-            check.set_tooltip_text(str(source))
-            import_source.add(check)
-            source_checks[dialect] = (check, source)
-        preview = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.NONE)
-        report = Gtk.TextView(monospace=True, editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        actions = shortcuts.catalog(bool(direct), snap)
+        state = {"imported": None, "blocked": None, "building": False, "current": None, "rows": []}
+        sources = {dialect: path / dialect / "config" for dialect in ("i3", "sway")}
+
+        # The pills and the importer.
+        bar = Gtk.Box(spacing=8)
+        tabs = mark(Gtk.Box(spacing=6, valign=Gtk.Align.CENTER), "ml-tabs")
+        stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120,
+                          vhomogeneous=False)
+        pills = {}
+        group = None
+        for page, text in (("profile", self.tr("Profile", "Профіль")), ("diagnostics", self.tr("Diagnostics", "Діагностика"))):
+            pill = mark(Gtk.RadioButton.new_with_label_from_widget(group, text), "ml-button", "ml-tab")
+            pill.set_mode(False)
+            group = group or pill
+            pill.connect("toggled", lambda widget, name=page: widget.get_active() and show_page(name))
+            pills[page] = pill
+            tabs.add(pill)
+        bar.pack_start(tabs, False, False, 0)
+        import_button = mark(button(self.tr("Import i3/Sway config", "Імпортувати конфігурацію i3/Sway"),
+                                    lambda: import_profiles(), "upload", show_label=True), "ml-detail-control")
+        import_button.set_sensitive(any(source.exists() for source in sources.values()))
+        if not import_button.get_sensitive():
+            import_button.set_tooltip_text(self.tr("No i3 or Sway configuration in ~/.config",
+                                                   "У ~/.config немає конфігурації i3 або Sway"))
+        bar.pack_end(import_button, False, False, 0)
+        self.popup_body.pack_start(bar, False, False, 0)
+
+        # Profile: the table card and the Import preview card.
+        profile_page = Gtk.Box(spacing=12)
+        table_card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "ml-chrome-tile",
+                          "ml-detail-tile", "ml-shortcut-card")
+        table_card.pack_start(mark(label(self.tr("Profile", "Профіль"), xalign=0), "ml-card-title"), False, False, 0)
+        chooser_row = Gtk.Box(spacing=8)
+        chooser = mark(Gtk.ComboBoxText(), "ml-shortcut-profile")
+        chooser.get_accessible().set_name(self.tr("Keyboard profile", "Профіль клавіш"))
+        chooser_row.pack_start(chooser, True, True, 0)
+        controls = {}
+        for key, glyph, en, uk in (("new", "plus", "New profile", "Новий профіль"),
+                                   ("copy", "copy", "Copy profile", "Копіювати профіль"),
+                                   ("delete", "trash", "Delete profile", "Видалити профіль")):
+            control = mark(button(self.tr(en, uk), lambda which=key: profile_action(which), glyph),
+                           "ml-detail-control", "ml-header-action")
+            control.set_valign(Gtk.Align.CENTER)
+            controls[key] = control
+            chooser_row.pack_start(control, False, False, 0)
+        table_card.pack_start(chooser_row, False, False, 0)
+        header = mark(Gtk.Box(spacing=10, homogeneous=False), "ml-shortcut-header")
+        header.pack_start(mark(label(self.tr("Shortcut", "Скорочення"), xalign=0, width_chars=16), "ml-muted"),
+                          False, False, 0)
+        header.pack_start(mark(label(self.tr("Action", "Дія"), xalign=0), "ml-muted"), True, True, 0)
+        table_card.pack_start(header, False, False, 0)
+        table = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        table_scroll = mark(Gtk.ScrolledWindow(), "ml-scroll")
+        table_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        reserved = (16 if self.fullscreen else self.top_reserve() + (self.bottom_size or (0, 0))[1] + 24) + 300
+        table_scroll.set_min_content_height(min(260, max(120, rect["height"] - reserved)))
+        table_scroll.set_max_content_height(max(120, rect["height"] - reserved))
+        table_scroll.set_propagate_natural_height(True)
+        table_scroll.add(table)
+        table_card.pack_start(table_scroll, True, True, 0)
+        profile_page.pack_start(table_card, True, True, 0)
+        preview_card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "ml-chrome-tile",
+                            "ml-detail-tile", "ml-shortcut-card")
+        preview_card.set_size_request(min(300, width // 3), -1)
+        preview_card.pack_start(mark(label(self.tr("Import preview", "Попередній перегляд імпорту"), xalign=0),
+                                     "ml-card-title"), False, False, 0)
+        preview_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        preview_card.pack_start(preview_body, True, True, 0)
+        profile_page.pack_start(preview_card, False, False, 0)
+        stack.add_named(profile_page, "profile")
+
+        # Diagnostics: the importer's report and the whole profile text.
+        diagnostics_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        preview = mark(Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.NONE), "ml-shortcut-text")
+        report = mark(Gtk.TextView(monospace=True, editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR), "ml-shortcut-text")
         preview.get_accessible().set_name(self.tr("Mainline keybindings profile", "Профіль клавіш Mainline"))
         report.get_accessible().set_name(self.tr("Import diagnostics", "Діагностика імпорту"))
-        notebook = Gtk.Notebook()
-        for view, title in ((preview, self.tr("Profile", "Профіль")), (report, self.tr("Diagnostics", "Діагностика"))):
-            scrolled = Gtk.ScrolledWindow()
+        for view, heading_text, height in ((report, self.tr("Import diagnostics", "Діагностика імпорту"), 90),
+                                           (preview, self.tr("Profile text", "Текст профілю"), 170)):
+            card = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "ml-chrome-tile", "ml-detail-tile",
+                        "ml-shortcut-card")
+            card.pack_start(mark(label(heading_text, xalign=0), "ml-card-title"), False, False, 0)
+            scrolled = mark(Gtk.ScrolledWindow(), "ml-scroll")
+            scrolled.set_min_content_height(height)
             scrolled.add(view)
-            notebook.append_page(scrolled, label(title))
-        message = label(wrap=True, xalign=0, max_width_chars=72)
+            card.pack_start(scrolled, True, True, 0)
+            diagnostics_page.pack_start(card, view is preview, True, 0)
+        stack.add_named(diagnostics_page, "diagnostics")
+        self.popup_body.pack_start(stack, True, True, 0)
+
+        # Footer: the message, Cancel and Apply.
+        footer = Gtk.Box(spacing=8, margin_top=2)
+        message = mark(label(wrap=True, xalign=0, max_width_chars=60), "ml-muted")
+        footer.pack_start(message, True, True, 0)
+        cancel = mark(button(self.tr("Cancel", "Скасувати"), self.dismiss), "ml-detail-control")
+        confirm = mark(button(self.tr("Apply", "Застосувати"), lambda: apply_profile()), "ml-detail-control", "ml-primary")
+        confirm.set_size_request(120, -1)
+        cancel.set_size_request(110, -1)
+        footer.pack_end(confirm, False, False, 0)
+        footer.pack_end(cancel, False, False, 0)
+        self.popup_body.pack_start(footer, False, False, 0)
+
+        # The profiles: named drafts beside the applied text.
+        applied = ""
         if direct:
             saved = read_settings(native_profile_path()).get("text", "")
-            if isinstance(saved, str):
-                preview.get_buffer().set_text(saved)
+            applied = saved if isinstance(saved, str) else ""
         else:
             try:
-                preview.get_buffer().set_text(profile_path().read_text(encoding="utf-8"))
-            except FileNotFoundError:
+                applied = profile_path().read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
                 pass
+        if not any(line.strip() and not line.lstrip().startswith("#") for line in applied.splitlines()):
+            # No profile yet: the table starts from the session's own shortcuts.
+            applied = shortcuts.default_text(bool(direct), snap)
+        default_name = self.tr("Default", "Типовий")
+        active, drafts = shortcuts.load_profiles()
+        if not drafts:
+            drafts = {default_name: applied}
+            active = default_name
+        elif active is None:
+            active = next(iter(drafts))
+        drafts[active] = applied  # the active profile is the one the session runs
+
+        def text():
+            buffer = preview.get_buffer()
+            return buffer.get_text(*buffer.get_bounds(), False)
+
+        def set_text(value):
+            state["building"] = True
+            preview.get_buffer().set_text(value)
+            state["building"] = False
+
+        def fill_chooser(selected):
+            state["building"] = True
+            chooser.remove_all()
+            for name in drafts:
+                chooser.append(name, name)
+            chooser.set_active_id(selected)
+            state["building"] = False
+            state["current"] = selected
+            controls["delete"].set_sensitive(len(drafts) > 1)
+
+        def action_label(key, command):
+            entry = next((item for item in actions if item[0] == key), None)
+            return self.tr(entry[1], entry[2]) if entry else command
+
+        def build_table():
+            replace_contents(table)
+            state["rows"] = shortcuts.rows(text())
+            if not state["rows"]:
+                table.add(mark(label(self.tr("This profile has no shortcuts of its own. Its text is under Diagnostics.",
+                                             "У цьому профілі немає власних скорочень. Його текст — у «Діагностиці»."),
+                                     xalign=0, wrap=True, max_width_chars=46), "ml-muted"))
+            for row in state["rows"]:
+                line = Gtk.Box(spacing=10)
+                chord = mark(Gtk.Entry(text=shortcuts.display_chord(row.key), width_chars=14), "ml-shortcut-key")
+                chosen = shortcuts.action_of(row.command, actions)
+                name = action_label(chosen, row.command)
+                chord.get_accessible().set_name(self.tr(f"Shortcut for {name}", f"Скорочення для «{name}»"))
+                choice = mark(Gtk.ComboBoxText(), "ml-shortcut-action")
+                for cell in choice.get_cells():
+                    cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+                for key, en, uk, _ in actions:
+                    choice.append(key, self.tr(en, uk))
+                if chosen is None:
+                    choice.append("custom", row.command[:60])
+                choice.set_active_id(chosen or "custom")
+                choice.get_accessible().set_name(self.tr(f"Action for {chord.get_text()}",
+                                                         f"Дія для {chord.get_text()}"))
+                chord.connect("changed", lambda entry, item=row: edit_row(item, chord=entry))
+                choice.connect("changed", lambda widget, item=row: edit_row(item, action=widget.get_active_id()))
+                line.pack_start(chord, False, False, 0)
+                line.pack_start(choice, True, True, 0)
+                table.add(line)
+            table.show_all()
+
+        def edit_row(row, chord=None, action=None):
+            if state["building"]:
+                return
+            if chord is not None:
+                typed = chord.get_text()
+                key = shortcuts.parse_chord(typed)
+                chord.get_style_context().remove_class("ml-invalid")
+                if typed.strip() and key is None:
+                    chord.get_style_context().add_class("ml-invalid")
+                    message.set_text(self.tr("Write a shortcut as Super+Space or Ctrl+Alt+T",
+                                             "Запишіть скорочення як Super+Space або Ctrl+Alt+T"))
+                    return
+                row.key = key or ""
+            if action is not None and action != "custom":
+                row.command = next(command for key, _, _, command in actions if key == action)
+            line = row.render() if row.key else ""
+            state["building"] = True
+            preview.get_buffer().set_text(shortcuts.replace_line(text(), row.line, line))
+            state["building"] = False
+            message.set_text("")
+
+        def show_preview(imported=None):
+            replace_contents(preview_body)
+            if imported is None:
+                found = [str(source).replace(str(Path.home()), "~", 1) for source in sources.values() if source.exists()]
+                note = (self.tr("Import reads these files as data and shows which shortcuts this session supports:",
+                                "Імпорт читає ці файли як дані й показує, які скорочення підтримує цей сеанс:")
+                        if found else self.tr("No i3 or Sway configuration was found in ~/.config.",
+                                              "У ~/.config не знайдено конфігурації i3 або Sway."))
+                preview_body.add(mark(label(note, xalign=0, wrap=True, max_width_chars=32), "ml-muted"))
+                for source in found:
+                    preview_body.add(mark(label(source, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "ml-compact"))
+                preview_body.show_all()
+                return
+            preview_body.add(mark(label(self.tr("Supported bindings", "Підтримувані прив’язки"), xalign=0), "ml-muted"))
+            final = list(imported.final.values())
+            for binding in final[:6]:
+                row = Gtk.Box(spacing=8)
+                row.pack_start(mark(icon("check", 16), "ml-chrome-glyph", "ml-shortcut-ok"), False, False, 0)
+                spoken = action_label(shortcuts.action_of(binding.command, actions), binding.command)
+                row.pack_start(mark(label(f"{shortcuts.display_chord(binding.key)}  →  {spoken}", xalign=0,
+                                          ellipsize=Pango.EllipsizeMode.END), "ml-compact"), True, True, 0)
+                preview_body.add(row)
+            if len(final) > 6:
+                preview_body.add(mark(label(self.tr(f"and {len(final) - 6} more", f"і ще {len(final) - 6}"), xalign=0),
+                                      "ml-muted", "ml-compact"))
+            if not final:
+                preview_body.add(mark(label(self.tr("None", "Немає"), xalign=0), "ml-compact"))
+            problems = [item for item in imported.diagnostics
+                        if item.code not in SKIPPED and item.code not in ("autostart_ignored", "non_binding_ignored")]
+            if problems:
+                preview_body.add(mark(label(self.tr("Unsupported entries", "Непідтримувані записи"), xalign=0,
+                                            margin_top=6), "ml-muted"))
+                for item in problems[:4]:
+                    row = Gtk.Box(spacing=8)
+                    row.pack_start(mark(icon("warning", 16), "ml-shortcut-warning"), False, False, 0)
+                    row.pack_start(mark(label(f"{item.detail or item.code} — {self.tr('skipped', 'пропущено')}",
+                                              xalign=0, wrap=True, max_width_chars=30), "ml-compact"), True, True, 0)
+                    preview_body.add(row)
+                if len(problems) > 4:
+                    preview_body.add(mark(label(self.tr(f"and {len(problems) - 4} more under Diagnostics",
+                                                        f"і ще {len(problems) - 4} у «Діагностиці»"), xalign=0),
+                                          "ml-muted", "ml-compact"))
+            preview_body.show_all()
+
+        def show_page(name):
+            if name == "profile":
+                build_table()
+            stack.set_visible_child_name(name)
+            if pills[name].get_active() is False:
+                pills[name].set_active(True)
+
+        def choose_profile(widget):
+            if state["building"] or not widget.get_active_id():
+                return
+            drafts[state["current"]] = text()
+            state["current"] = widget.get_active_id()
+            set_text(drafts[state["current"]])
+            state["imported"] = None
+            build_table()
+
+        def profile_action(which):
+            drafts[state["current"]] = text()
+            if which == "new":
+                name = shortcuts.new_name(drafts, self.tr("Profile", "Профіль"))
+                drafts[name] = shortcuts.default_text(bool(direct), snap)
+            elif which == "copy":
+                name = shortcuts.copy_name(drafts, state["current"], self.tr("copy", "копія"))
+                drafts[name] = text()
+            else:
+                if len(drafts) < 2:
+                    return
+                drafts.pop(state["current"])
+                name = next(iter(drafts))
+            if len(drafts) > shortcuts.MAX_PROFILES:
+                drafts.pop(name)
+                message.set_text(self.tr("At most 32 profiles", "Не більше 32 профілів"))
+                return
+            fill_chooser(name)
+            set_text(drafts[name])
+            state["imported"] = None
+            build_table()
 
         def display_report(imported):
             descriptions = {
@@ -3415,34 +3676,30 @@ class Output:
             message.set_text(self.tr(f"{len(imported.final)} shortcuts in preview", f"Скорочень у перегляді: {len(imported.final)}"))
 
         def block_import():
-            nonlocal blocked_draft
-            editor = preview.get_buffer()
-            blocked_draft = editor.get_text(*editor.get_bounds(), False)
-            notebook.set_current_page(1)
+            state["blocked"] = text()
+            show_page("diagnostics")
             message.set_text(self.tr("Import incomplete. Fix the source and preview again.",
                                      "Імпорт неповний. Виправте джерело та повторіть перегляд."))
 
         def import_profiles():
-            nonlocal imported_preview, blocked_draft
-            sources = [(dialect, source) for dialect, (check, source) in source_checks.items() if check.get_active()]
-            if not sources:
+            chosen = [(dialect, source) for dialect, source in sources.items() if source.exists()]
+            if not chosen:
                 message.set_text(self.tr("Choose an i3 or Sway configuration", "Виберіть конфігурацію i3 або Sway"))
                 return
             try:
-                candidate = importer().import_files(sources)
+                candidate = importer().import_files(chosen)
                 display_report(candidate)
+                show_preview(candidate)
                 if any(item.code == "source_unreadable" for item in candidate.diagnostics):
                     block_import()
                     return
-                imported_preview = candidate
-                blocked_draft = None
-                preview.get_buffer().set_text(candidate.render())
-                notebook.set_current_page(0)
+                state["imported"] = candidate
+                state["blocked"] = None
+                set_text(candidate.render())
+                show_page("profile")
             except UI_ERRORS as error:
                 report.get_buffer().set_text(str(error))
                 block_import()
-
-        confirm = button(self.tr("Apply profile", "Застосувати профіль"), lambda: apply_profile())
 
         def apply_profile():
             import tempfile
@@ -3452,20 +3709,20 @@ class Output:
                 message.set_text(self.tr("This compositor can preview the profile. Applying it is unavailable in this session.",
                                          "У цьому сеансі доступний перегляд профілю. Застосування поки недоступне."))
                 return
-            editor = preview.get_buffer()
-            text = editor.get_text(*editor.get_bounds(), False)
-            if text == blocked_draft:
+            current = text()
+            if current == state["blocked"]:
                 block_import()
                 return
+            imported_preview = state["imported"]
             try:
-                if direct and imported_preview is not None and text == imported_preview.render():
+                if direct and imported_preview is not None and current == imported_preview.render():
                     # Preserve original source locations for an unchanged generated preview.
                     imported = imported_preview
                 elif direct:
-                    imported = NativeImporter().from_text(text)
+                    imported = NativeImporter().from_text(current)
                 else:
                     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target, suffix=".conf") as candidate:
-                        candidate.write(text)
+                        candidate.write(current)
                         candidate.flush()
                         imported = Importer().import_files((("sway", Path(candidate.name)),))
             except UI_ERRORS as error:
@@ -3473,18 +3730,25 @@ class Output:
                 return
             display_report(imported)
             if imported is not imported_preview and any(item.code not in SKIPPED for item in imported.diagnostics):
-                notice = self.tr("Review unsupported configuration lines before applying", "Перевірте непідтримувані рядки перед застосуванням")
-                message.set_text(notice)
+                message.set_text(self.tr("Review unsupported configuration lines before applying",
+                                         "Перевірте непідтримувані рядки перед застосуванням"))
+                show_page("diagnostics")
                 return
             confirm.set_sensitive(False)
             if direct:
                 future = self.desktop.pool.submit(apply_native, direct.control, imported)
             else:
                 future = self.desktop.pool.submit(apply_config, self.desktop.sway, Path(base), Path(target), imported.render())
+            drafts[state["current"]] = current
+            chosen_profile = state["current"]
 
             def finish():
                 try:
                     future.result()
+                    try:
+                        shortcuts.save_profiles(chosen_profile, drafts)
+                    except UI_ERRORS as error:
+                        print(f"mainline-shell: keyboard profiles: {error}", file=sys.stderr)
                     if direct:
                         self.desktop.shortcuts = shortcut_labels(read_settings(native_profile_path()))
                         for bar in self.desktop.bars.values():
@@ -3494,7 +3758,7 @@ class Output:
                 except UI_ERRORS as error:
                     if self.popup_kind == "bindings":
                         report.get_buffer().set_text(str(error))
-                        notebook.set_current_page(1)
+                        show_page("diagnostics")
                         message.set_text(self.tr("The compositor rejected the profile", "Композитор відхилив профіль"))
                 finally:
                     if self.popup_kind == "bindings":
@@ -3503,21 +3767,13 @@ class Output:
 
             future.add_done_callback(lambda _: GLib.idle_add(finish))
 
-        import_button = button(self.tr("Import preview", "Попередній перегляд імпорту"), import_profiles)
-        import_source.add(import_button)
-        import_source.pack_end(confirm, False, False, 0)
-        self.popup_body.pack_start(import_source, False, False, 0)
-        self.popup_body.pack_start(notebook, True, True, 0)
-        if direct and direct.supports_snap:
-            snap_help = self.tr(
-                "Window placement uses mainline snap left, mainline snap right and mainline snap restore. "
-                "Their default shortcuts are Super+Left, Super+Right and Super+Down.",
-                "Для розміщення вікон використовуйте mainline snap left, mainline snap right і mainline snap restore. "
-                "Типові скорочення — Super+←, Super+→ і Super+↓.")
-            self.popup_body.pack_start(mark(label(snap_help, wrap=True, xalign=0, max_width_chars=72), "ml-muted"), False, False, 0)
-        self.popup_body.pack_start(message, False, False, 0)
-        self.popup_focus = import_button
-
+        fill_chooser(active)
+        set_text(drafts[active])
+        chooser.connect("changed", choose_profile)
+        show_preview()
+        build_table()
+        stack.set_visible_child_name("profile")
+        self.popup_focus = pills["profile"]
 
 def main():
     if os.environ.get("MAINLINE_SHELL_DESKTOP") != "1":
