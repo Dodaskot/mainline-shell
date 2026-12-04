@@ -160,13 +160,14 @@ static void render_desktop_theme_fixed(App *a){
 }
 
 /* ---- The theme editor (reference 15): colors or tiles on the left, the draft on the right. */
-enum { DESKTOP_EDITOR_SPLIT_LP = 600, DESKTOP_EDITOR_PREVIEW_LP = 236 };
+enum { DESKTOP_EDITOR_SPLIT_LP = 600, DESKTOP_EDITOR_PREVIEW_LP = 236, DESKTOP_EDITOR_FOOTER_MARGIN_LP = 16 };
 
 static bool desktop_theme_editor_view(const App *a){
     return desktop_settings_window_fixed(a)&&a->screen==THEME_EDITOR;
 }
 
-typedef struct { Rect left, right, tabs[2], name, group, prev, next, swatches, sv, hues, bars[7], layout, cancel, save; int origin; } DesktopThemeEditor;
+typedef struct { Rect left, right, tabs[2], name, group, prev, next, swatches, sv, hues, bars[7], layout, cancel, save, scroll;
+                 int origin, content; } DesktopThemeEditor;
 
 /* One geometry for drawing and for editor_touch (editor_control). */
 static DesktopThemeEditor desktop_theme_editor_geometry(const App *a){
@@ -209,10 +210,14 @@ static DesktopThemeEditor desktop_theme_editor_geometry(const App *a){
         e.right=(Rect){view.x,y+gap,lw,5*56+2*24};
         y=e.right.y+e.right.h+gap;
     }
-    y+=a->editor_warning[0]?28:0;
-    int w=MIN(150,(view.w-8)/2);
-    e.cancel=(Rect){view.x+view.w-2*w-8,y,w,c};
-    e.save=(Rect){view.x+view.w-w,y,w,c};
+    /* Cancel and Save stand in a footer of their own at the window's foot, clear of its edge, as in the render 15;
+       the colours and tiles scroll above it. The content counts the footer, so its end scrolls clear of it. */
+    int w=MIN(150,(view.w-8)/2),foot=view.y+view.h-DESKTOP_EDITOR_FOOTER_MARGIN_LP-c;
+    int reserved=c+DESKTOP_EDITOR_FOOTER_MARGIN_LP+gap+(a->editor_warning[0]?28:0);
+    e.cancel=(Rect){view.x+view.w-2*w-8,foot,w,c};
+    e.save=(Rect){view.x+view.w-w,foot,w,c};
+    e.scroll=(Rect){view.x,view.y,view.w,MAX(0,view.h-reserved)};
+    e.content=y-e.origin+reserved;
     return e;
 }
 
@@ -278,11 +283,11 @@ static void desktop_theme_editor_fixed(App *a){
     Rect body=desktop_settings_page_begin(a,te_label("Theme editor","Редактор теми","Themeneditor"),ICON_LAYERS);
     DesktopThemeEditor e=desktop_theme_editor_geometry(a);
     ThemeFileHeader *d=&a->editor;
-    a->page_content=e.save.y+e.save.h-e.origin+8;
+    a->page_content=e.content;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     e=desktop_theme_editor_geometry(a);
     Rect previous=a->clip;bool clipped=a->clip_active;
-    desktop_settings_clip(a,body);
+    desktop_settings_clip(a,(Rect){body.x,body.y,body.w,e.scroll.y+e.scroll.h-body.y});
     desktop_theme_editor_button(a,e.tabs[0],A_TE_COLORS_TAB,te_label("Colors","Кольори","Farben"),ICON_THEME,!a->editor_shape,3,true);
     desktop_theme_editor_button(a,e.tabs[1],A_TE_TILES_TAB,te_label("Tiles","Плитки","Kacheln"),ICON_OVERVIEW,a->editor_shape,0,true);
     desktop_settings_label(a,(Rect){e.name.x,e.name.y-24,e.name.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,
@@ -354,6 +359,8 @@ static void desktop_theme_editor_fixed(App *a){
         desktop_theme_editor_button(a,e.layout,A_TE_LAYOUT,editor_layout_label(d),ICON_OVERVIEW,false,-1,true);
     }
     desktop_theme_editor_preview(a,e.right);
+    /* the footer does not scroll: it is clipped to the whole body, below the scrolled band */
+    desktop_settings_clip(a,body);
     if(a->editor_warning[0])
         desktop_settings_label(a,(Rect){e.left.x,e.save.y-28,e.right.x+e.right.w-e.left.x,22},DESKTOP_FONT_SECONDARY,1,
                                ORANGE,a->editor_warning);
@@ -370,6 +377,7 @@ static void desktop_theme_editor_fixed(App *a){
     raw_text(false);
     desktop_settings_control(a,e.save,A_TE_SAVE,usable,save,e.save.y-e.origin);
     a->clip=previous;a->clip_active=clipped;
-    desktop_settings_scrollbar(a,body,a->page_scroll,a->page_content);
+    /* the band's own measure: the footer's room is in the page's content, not in what scrolls */
+    desktop_settings_scrollbar(a,e.scroll,a->page_scroll,a->page_content-(body.h-e.scroll.h));
 }
 #endif
