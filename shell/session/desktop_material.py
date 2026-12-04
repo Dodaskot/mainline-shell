@@ -132,6 +132,16 @@ def css():
             "vte-terminal { font-family: monospace; }\n")
 
 
+def family_css(selector):
+    """The Luma family for SELECTOR, for GTK windows outside the chrome's classes."""
+    return f'{selector} {{ font-family: "{FAMILY}", "Adwaita Sans", Cantarell, sans-serif; }}\n' if FONT else ""
+
+
+def set_light(light):
+    global LIGHT
+    LIGHT = bool(light)
+
+
 def set_theme(background):
     """Light themes take the compact glass at every size (it keeps 3:1 on pale glass)."""
     global LIGHT
@@ -239,14 +249,32 @@ def attach(drawing, name, size):
     return drawing
 
 
-def themed_icon(name, size, mark):
+class MaterialIcon(Gtk.DrawingArea):
+    """A theme icon drawn from the pack; set_pixel_size works as on a Gtk.Image."""
+
+    def __init__(self, size):
+        super().__init__()
+        self.pixel_size = size
+        self.set_size_request(size, size)
+
+    def set_pixel_size(self, size):
+        if size != self.pixel_size:
+            self.pixel_size = size
+            self.set_size_request(size, size)
+            self.queue_draw()
+
+
+def themed_icon(name, size, mark=None):
     """A DrawingArea for a GTK theme icon name the pack draws, else None."""
     if not asset(name):
         return None
-    drawing = mark(Gtk.DrawingArea(), "ml-vector-icon", "ml-material-icon")
-    drawing.set_size_request(size, size)
+    drawing = MaterialIcon(size)
+    context = drawing.get_style_context()
+    for style_class in ("ml-vector-icon", "ml-material-icon"):
+        context.add_class(style_class)
 
     def draw(widget, cr):
+        size = widget.pixel_size
         if paint(widget, cr, name, size):
             return True
         # No artwork of this device size: the theme's own icon, at that size.

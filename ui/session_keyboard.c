@@ -2,6 +2,7 @@
  * Touch keyboard for a focused application in the dedicated Wayland session.
  */
 #define _GNU_SOURCE
+#include <fontconfig/fontconfig.h>
 #include <gdk/gdkwayland.h>
 #include <gtk/gtk.h>
 #include <gtk-layer-shell.h>
@@ -163,7 +164,28 @@ static void build_rows(Keyboard *keyboard) {
     gtk_widget_show_all(keyboard->rows);
 }
 
+/* Mainline Luma for the key labels, registered for this process only from materials/ beside
+   the keyboard (or MAINLINE_MATERIAL_ASSETS; "off" keeps the system face). */
+static bool keyboard_luma(void) {
+    const char *forced = g_getenv("MAINLINE_MATERIAL_ASSETS");
+    g_autofree char *self = g_file_read_link("/proc/self/exe", NULL);
+    g_autofree char *folder = self ? g_path_get_dirname(self) : NULL;
+    g_autofree char *beside = folder ? g_build_filename(folder, "materials", NULL) : NULL;
+    const char *library = g_getenv("MAINLINE_SHELL_LIBDIR");
+    g_autofree char *installed = library && library[0] == '/' ? g_build_filename(library, "materials", NULL) : NULL;
+    const char *root = forced && *forced ? (forced[0] == '/' ? forced : NULL) :
+        installed && g_file_test(installed, G_FILE_TEST_IS_DIR) ? installed : beside;
+    bool added = false;
+    for (int i = 0; root && i < 2; i++) {
+        g_autofree char *path = g_build_filename(root, "fonts",
+            i ? "MainlineLuma-Semibold.ttf" : "MainlineLuma-Regular.ttf", NULL);
+        if (g_file_test(path, G_FILE_TEST_IS_REGULAR) && FcConfigAppFontAddFile(NULL, (const FcChar8 *)path)) added = true;
+    }
+    return added;
+}
+
 int main(int argc, char **argv) {
+    const bool luma = keyboard_luma();  /* before GTK creates its font map */
     gdk_set_allowed_backends("wayland");
     if (!gtk_init_check(&argc,&argv) || !gtk_layer_is_supported()) return 1;
     GdkDisplay *display = gdk_display_get_default();
@@ -202,6 +224,7 @@ int main(int argc, char **argv) {
     g_autofree char *css = g_strconcat(
         "#mainline-keyboard { background: @theme_bg_color; } "
         "#mainline-keyboard button { padding: 1px; min-width: 0; min-height: 0; border-radius: 6px; }",
+        luma ? "#mainline-keyboard button { font-family: \"Mainline Luma\", \"Adwaita Sans\", sans-serif; } " : "",
         direct ? "#mainline-keyboard button { min-height: 26px; } "
                  "#mainline-keyboard #mainline-keyboard-actions button { min-height: 46px; }" : "", NULL);
     gtk_css_provider_load_from_data(style, css, -1, NULL);

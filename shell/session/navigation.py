@@ -17,6 +17,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango
 
+import desktop_material  # Mainline Soft Glass icons and the Mainline Luma face
 
 from keyboard import Keyboard
 
@@ -214,7 +215,7 @@ class Navigation:
             #mainline-pages.keyboard button {
                 padding: 0; min-height: 22px; border-radius: 10px;
             }
-        """)
+        """ + desktop_material.family_css("#mainline-pages").encode())
         touch = HandleTouch(self)
         window.connect("unmap", touch.reset)
         if self.direct:
@@ -235,7 +236,7 @@ class Navigation:
             button.connect("touch-event", touch.event, page)
             column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1,
                              halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-            icon = Gtk.Image.new_from_icon_name(glyph, Gtk.IconSize.MENU)
+            icon = desktop_material.themed_icon(glyph, 23) or Gtk.Image.new_from_icon_name(glyph, Gtk.IconSize.MENU)
             label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END)
             label.set_no_show_all(True)
             column.pack_start(icon, False, False, 0)
@@ -255,6 +256,7 @@ class Navigation:
         if not hasattr(self, "windows"):
             return
         labels, light = self.preferences()
+        desktop_material.set_light(light)
         compact = self.keyboard.shown
         for window in self.windows.values():
             style = window.navigation_row.get_style_context()
