@@ -2179,13 +2179,15 @@ static uint32_t shell_wl_frame_coverage(uint32_t pixel,unsigned coverage){
     return (shell_wl_premultiply(pixel,coverage)&0xffffffu)|(alpha<<24);
 }
 
-static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body){
+static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body,bool frosted){
     int width=buffer->width,height=buffer->height;
     uint32_t *pixels=buffer->pixels;
     bool daylight=ui_theme->material==MATERIAL_DAYLIGHT&&ui_effects!=FX_OFF&&!fx_aero();
     int radius=square?0:MIN((int)shell_wl_scaled_extent(aero_corner(DESKTOP_FRAME_RADIUS_LP),scale),MIN(width,height)/2);
-    unsigned body_alpha=radius&&daylight&&glass_body?226u:255u;
-    if(body_alpha<255){
+    bool tinted=radius&&daylight&&glass_body;
+    /* Only the compositor's frost may show the stack behind; without it the body stays solid. */
+    unsigned body_alpha=tinted&&frosted?226u:255u;
+    if(tinted){
         /* The approved desktop's iridescent body (sampled from references/01-files.png):
            rose at the top left, lavender at the top right, aqua down the left, a blue
            lavender at the bottom right. */
@@ -2436,8 +2438,11 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a)||desktop_apps_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
         glass_body=glass_body||desktop_browser_fixed(a)||desktop_leaf_window(a);
+        /* A compositor without frost (a software renderer) exports MAINLINE_SCENE_GLASS=0. */
+        const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
+        bool frosted=!(scene_glass&&!strcmp(scene_glass,"0"));
         shell_wl_browser_footer(a,b,&grid);
-        shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body);
+        shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body,frosted);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,&grid);
     }
     if(!fullscreen_web)shell_wl_browser_frame(a,b,&grid);

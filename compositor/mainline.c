@@ -3316,6 +3316,10 @@ int main(int argc, char *argv[]) {
 		if (server.shell_pid == 0) {
 			reset_child_signals();
 			unsetenv("MAINLINE_SHELL_OVERVIEW_SOCKET");
+			if (!server.mobile && !scene_glass_available(&server)) {
+				/* Nothing frosts the stack behind a window: the Shell paints solid bodies. */
+				setenv("MAINLINE_SCENE_GLASS", "0", true);
+			}
 			if (overview_fd >= 0 && dup2(overview_fd, 9) == 9 && fcntl(9, F_SETFD, 0) == 0) {
 				setenv("MAINLINE_SHELL_OVERVIEW_SOCKET", "9", true);
 			}

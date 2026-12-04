@@ -279,6 +279,10 @@ static void scene_glass_finish(struct mainline_server *server) {
 	wlr_buffer_unlock(server->glass_marker_buffer);
 }
 
+static bool scene_glass_available(const struct mainline_server *server) {
+	return server->glass_marker_buffer != NULL;
+}
+
 static bool scene_glass_commit(struct mainline_output *output, struct wlr_scene_output *scene) {
 	struct mainline_server *server = output->server;
 	if (server->locked || !server->glass_marker_buffer || server->glass.unavailable) {
@@ -328,6 +332,7 @@ static struct wlr_scene *scene_glass_create(struct mainline_server *server) {
 	return wlr_scene_create();
 }
 static void scene_glass_finish(struct mainline_server *server) {}
+static bool scene_glass_available(const struct mainline_server *server) { return false; }
 static void scene_glass_window(struct mainline_toplevel *window) {}
 static void scene_glass_layer(struct mainline_layer *layer) {}
 static void scene_glass_remove(struct scene_glass_view *view) {}
