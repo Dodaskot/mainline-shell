@@ -1026,6 +1026,10 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
                 DESKTOP_BROWSER_TITLE_END;
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
+        if(desktop_leaf_window(a)){
+            int controls=w->width-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;
+            caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
+        }
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&caption&&desktop_window_page&&w->xdg_toplevel&&w->seat){
             xdg_toplevel_move(w->xdg_toplevel,w->seat,serial);return;
         }
@@ -1397,9 +1401,9 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
             return;
         }
     }
-    bool text_controls=(mobile_text_fixed(a)&&(mobile_text.menu||key==KEY_TAB))||
+    bool text_controls=(text_document_fixed(a)&&(mobile_text.menu||key==KEY_TAB))||
                        (mobile_text_dialog_input(a)&&key==KEY_TAB);
-    if(mobile_text_fixed(a)&&(key==KEY_ENTER||key==KEY_KPENTER)&&a->focus>=0&&a->focus<a->button_count){
+    if(text_document_fixed(a)&&(key==KEY_ENTER||key==KEY_KPENTER)&&a->focus>=0&&a->focus<a->button_count){
         int focused=a->buttons[a->focus].action;
         text_controls=focused!=A_FS_CARET&&focused!=D_TEXT_FIND;
     }
@@ -1492,8 +1496,9 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     bool alt=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_ALT,XKB_STATE_MODS_EFFECTIVE)>0;
     bool logo=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_LOGO,XKB_STATE_MODS_EFFECTIVE)>0;
     if(ctrl&&!alt&&!logo)key=shell_wl_edit_shortcut(key,raw_key);
-    if(mobile_text_fixed(a)&&a->screen!=FILE_DISCARD){
+    if(text_document_fixed(a)&&a->screen!=FILE_DISCARD){
         xkb_keysym_t shortcut=xkb_keysym_to_lower(symbol);
+        if(!alt&&!logo&&desktop_text_key(a,key,(a->hw_mods&HW_SHIFT)!=0,ctrl))return;
         if(ctrl&&!alt&&!logo){
             if(shortcut==XKB_KEY_f||shortcut==XKB_KEY_Cyrillic_a){action(a,D_TEXT_FIND);return;}
             if((shortcut==XKB_KEY_v||shortcut==XKB_KEY_Cyrillic_em)&&mobile_text.find_focus)return;
@@ -2052,7 +2057,7 @@ static void shell_wl_render(App *a){
 }
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
-    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&
+    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!desktop_leaf_window(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&
        !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&
        !mobile_photo_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&
        !mobile_browser_fullscreen(a)&&!mobile_bt_pairing_fixed(a))return 0;
@@ -2401,6 +2406,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
             layout_file_foreground(a,&w->layout,b->pixels,&grid);
+        desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         shell_wl_file_dialog_frame(b,&w->layout,&grid);
     }else{
         Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});
@@ -2410,7 +2416,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a)||desktop_apps_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
-        glass_body=glass_body||desktop_browser_fixed(a);
+        glass_body=glass_body||desktop_browser_fixed(a)||desktop_leaf_window(a);
         shell_wl_browser_footer(a,b,&grid);
         shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,&grid);

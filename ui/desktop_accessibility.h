@@ -236,8 +236,10 @@ static AtkStateSet *accessible_states(AtkObject *object)
     if (node->index >= 0) atk_state_set_add_state(states, ATK_STATE_FOCUSABLE);
     if (node->focused) atk_state_set_add_state(states, ATK_STATE_FOCUSED);
     if (atk_object_get_role(object) == ATK_ROLE_ENTRY) {
-        atk_state_set_add_state(states, ATK_STATE_EDITABLE);
-        atk_state_set_add_state(states, node->action==A_FS_CARET&&accessible_app&&accessible_app->screen==FILE_EDIT ?
+        bool viewer=node->action==A_FS_CARET&&accessible_app&&accessible_app->screen==FILE_TEXT;
+        if(!viewer)atk_state_set_add_state(states, ATK_STATE_EDITABLE);
+        atk_state_set_add_state(states, node->action==A_FS_CARET&&accessible_app&&
+                                 (accessible_app->screen==FILE_EDIT||viewer) ?
                                  ATK_STATE_MULTI_LINE : ATK_STATE_SINGLE_LINE);
     }
     return states;
@@ -428,8 +430,8 @@ static char *accessible_query(App *a,int action,size_t *capacity)
         *capacity=sizeof(a->editor.name);
         return a->fs_prompt;
     }
-    if (mobile_text_fixed(a)&&a->screen!=FILE_DISCARD) {
-        if(action==A_FS_CARET&&a->screen==FILE_EDIT){
+    if (text_document_fixed(a)&&a->screen!=FILE_DISCARD) {
+        if(action==A_FS_CARET&&(a->screen==FILE_EDIT||desktop_text_fixed(a))){
             *capacity=sizeof(a->fs_text);
             return a->fs_text;
         }
@@ -475,7 +477,7 @@ static App *entry_document(AtkText *object)
 {
     MainlineAccessible *node=(MainlineAccessible *)object;
     if(accessible_current(node)&&node->action==A_FS_CARET&&
-       mobile_text_fixed(accessible_app)&&accessible_app->screen==FILE_EDIT)return accessible_app;
+       text_document_fixed(accessible_app)&&accessible_app->screen==FILE_EDIT)return accessible_app;
     return NULL;
 }
 
@@ -579,6 +581,8 @@ static void entry_replace(AtkEditableText *object, const gchar *value)
     size_t capacity;
     char *query=accessible_query(accessible_app,node->action,&capacity);
     if(!query)return;
+    /* The PC viewer publishes its text read-only; Edit text makes it editable. */
+    if(node->action==A_FS_CARET&&accessible_app->screen==FILE_TEXT)return;
     size_t len = strnlen(value, capacity);
     if (len >= capacity || !g_utf8_validate(value, (gssize)len, NULL)) return;
     bool document=entry_document(ATK_TEXT(object))!=NULL;
@@ -680,7 +684,7 @@ static void accessible_sync(App *a)
         mobile_link_info_fixed(a) ? "Properties" :
         a->screen==RESULT&&mobile_text_dialog_fixed(a) ? "Not completed" :
         a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a) ? (a->fs_pending.save_as ? "Save as" : "Write text") :
-        mobile_text_fixed(a) ? (a->screen==FILE_EDIT ? "Edit text" : a->screen==FILE_DISCARD ? "Discard edits?" : "Text file") :
+        text_document_fixed(a) ? (a->screen==FILE_EDIT ? "Edit text" : a->screen==FILE_DISCARD ? "Discard edits?" : "Text file") :
         a->screen == FILE_VOLUMES ? "Storage volumes" : a->screen == FILE_BROWSER ? "Files" : a->screen == TERMINAL ? "Terminal" :
         a->screen == PLAYER ? "Media player" : a->screen == WEB_BROWSER ? (a->web_page == 1 ? "Downloads" :
             mobile_browser_leaf_fixed(a) && a->web_page == 2 ? "Browser settings" : "Web browser") : "Mainline Shell";

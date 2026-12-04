@@ -17,8 +17,13 @@ static bool mobile_text_fixed(const App *a){
         desktop_file_output_width>=320&&desktop_file_output_height>=320;
 }
 
+/* The PC editor (desktop_file_leaf.h) shares the selection, find and keys. */
+static bool desktop_text_fixed(const App *a);
+static bool desktop_text_action(App *a,int id);
+static bool text_document_fixed(const App *a){return mobile_text_fixed(a)||desktop_text_fixed(a);}
+
 static bool mobile_text_input(const App *a){
-    return mobile_text_fixed(a)&&!mobile_text.menu&&
+    return text_document_fixed(a)&&!mobile_text.menu&&
         (a->screen==FILE_EDIT||(a->screen==FILE_TEXT&&mobile_text.find_focus));
 }
 
@@ -28,7 +33,7 @@ static void mobile_text_reset(void){
 
 static void mobile_text_range(const App *a,size_t *start,size_t *end){
     *start=*end=MIN(a->fs_cursor,a->fs_length);
-    if(desktop_mobile_session&&mobile_text.select){
+    if((desktop_mobile_session||desktop_text_fixed(a))&&mobile_text.select){
         size_t anchor=MIN(a->fs_length,mobile_text.anchor);
         *start=MIN(anchor,*start);
         *end=MAX(anchor,*end);
@@ -38,7 +43,7 @@ static void mobile_text_range(const App *a,size_t *start,size_t *end){
 static void mobile_text_stop_selection(void){mobile_text.select=mobile_text.select_pending=false;}
 
 static bool mobile_text_delete_selection(App *a){
-    if(!desktop_mobile_session||a->screen!=FILE_EDIT)return false;
+    if((!desktop_mobile_session&&!desktop_text_fixed(a))||a->screen!=FILE_EDIT)return false;
     size_t start,end;
     mobile_text_range(a,&start,&end);
     mobile_text_stop_selection();
@@ -227,7 +232,8 @@ static void mobile_text_selection_mode(App *a){
 }
 
 static bool mobile_text_action(App *a,int id){
-    if(!mobile_text_fixed(a)||a->screen==FILE_DISCARD)return false;
+    if(desktop_text_action(a,id))return true;
+    if(!text_document_fixed(a)||a->screen==FILE_DISCARD)return false;
     if(id==A_BACK&&(mobile_text.menu||mobile_text.keyboard||mobile_text.finding)){
         if(mobile_text.menu)mobile_text.menu=false;
         else if(mobile_text.keyboard&&!mobile_text.finding){mobile_text.keyboard=false;a->fs_caret_follow=true;}

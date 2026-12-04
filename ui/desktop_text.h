@@ -128,6 +128,13 @@ static PangoLayout *desktop_literal_path_layout(const char *path, int font, int 
     return layout;
 }
 
+/* The last window-logical point a reflow layout mapped to the canvas. Pages
+ * that stretch a column of the canvas read exact positions from it. */
+static double desktop_logical_pointer_x=-1,desktop_logical_pointer_y=-1;
+
+/* Editor text: the canvas atlas, the phone's monospace or the PC's sans serif. */
+enum { DESKTOP_EDITOR_ATLAS, DESKTOP_EDITOR_MOBILE, DESKTOP_EDITOR_PC };
+
 typedef struct {
     PangoLayoutLine *line;
     int x;
@@ -141,14 +148,15 @@ typedef struct DesktopEditor {
 /* Preserve original UTF-8 byte offsets for clipboard, cursor and hit testing.
  * A single layout shapes the editable document when the text or width changes.
  */
-static bool desktop_editor_prepare(App *a, const char *s, int width,bool mobile)
+static bool desktop_editor_prepare(App *a, const char *s, int width,int mode)
 {
+    bool mobile=mode==DESKTOP_EDITOR_MOBILE;
     if (a->desktop_editor) {
         g_array_unref(a->desktop_editor->lines);
         g_object_unref(a->desktop_editor->layout);
         g_clear_pointer(&a->desktop_editor, g_free);
     }
-    if ((!mobile&&!desktop_system_text(s)) || !g_utf8_validate(s, -1, NULL)) return false;
+    if ((mode==DESKTOP_EDITOR_ATLAS&&!desktop_system_text(s)) || !g_utf8_validate(s, -1, NULL)) return false;
     DesktopEditor *editor = g_new0(DesktopEditor, 1);
     a->desktop_editor = editor;
     editor->layout = pango_layout_copy(desktop_single_line("", 0, -1)->layout);
@@ -156,6 +164,12 @@ static bool desktop_editor_prepare(App *a, const char *s, int width,bool mobile)
         PangoFontDescription *font=pango_font_description_new();
         pango_font_description_set_family(font,"monospace");
         pango_font_description_set_absolute_size(font,nx(16)*PANGO_SCALE);
+        pango_layout_set_font_description(editor->layout,font);
+        pango_font_description_free(font);
+    }else if(mode==DESKTOP_EDITOR_PC){
+        PangoFontDescription *font=pango_font_description_new();
+        pango_font_description_set_family(font,"sans-serif");
+        pango_font_description_set_absolute_size(font,nx(17)*PANGO_SCALE);
         pango_layout_set_font_description(editor->layout,font);
         pango_font_description_free(font);
     }

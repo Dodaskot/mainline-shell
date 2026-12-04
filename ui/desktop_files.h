@@ -1008,6 +1008,8 @@ static void desktop_file_menu(App *a){
 
 #include "mobile_files.h"
 #include "desktop_file_dialog.h"
+#include "mobile_text.h"
+#include "desktop_file_leaf.h"
 
 static void desktop_file_path_prompt(App *a){
     bool creating=a->fs_prompt_kind==J_FS_MKDIR;

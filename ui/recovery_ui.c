@@ -571,7 +571,8 @@ typedef struct {
 #endif
     uint32_t text_rows[TEXT_LIMIT+2];unsigned int text_row_count;
     uint64_t text_cache_hash;size_t text_cache_length;int text_cache_width;
-    bool text_cache_prompt,text_cache_mobile,fs_caret_follow,prompt_caret_follow;
+    bool text_cache_prompt,fs_caret_follow,prompt_caret_follow;
+    int text_cache_mode;
     bool fs_truncated,fs_dirty,fs_new_file,kb_shift,kb_uk,kb_symbols;
     /* Several entries of one folder chosen by a long press (2026-11-13): with fs_select_all the names
        are the ones left out, else the ones chosen. */
@@ -828,6 +829,12 @@ static void mobile_text_reset(void);
 static bool mobile_text_search_key(App *a,uint32_t cp);
 static void render_mobile_text(App *a,bool editing);
 static void render_mobile_text_discard(App *a);
+static bool desktop_text_fixed(const App *a);
+static Rect desktop_text_box(const App *a);
+static void render_desktop_text(App *a);
+static bool desktop_text_pointer(App *a,bool down,int x,int y);
+static bool desktop_leaf_window(const App *a);
+static int desktop_text_tap_x(const App *a,int *y);
 static bool mobile_notices_history_fixed(const App *a);
 static Rect mobile_notices_history_view(const App *a);
 static bool mobile_panel_fixed(const App *a);
@@ -7060,22 +7067,24 @@ static int text_drop(App*a){int d=foot_drop(a);return a->fs_truncated||!files_wr
 static Rect text_box(const App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_text_fixed(a)&&a->screen!=FILE_DISCARD)return mobile_text_box(a);
+    if(desktop_text_fixed(a))return desktop_text_box(a);
 #endif
     return a->screen==FILE_PROMPT?(Rect){28,448,664,198}:(a->screen==FILE_EDIT?(Rect){28,232,664,586+foot_drop(a)}:(Rect){28,232,664,936+text_drop((App*)a)});}
 static Rect text_content(Rect box){return(Rect){box.x+18,box.y+14,box.w-36,box.h-28};}
 static void text_layout(App*a,bool prompt,int width){
     const char*s=prompt?a->fs_prompt:a->fs_text;uint64_t hash=UINT64_C(14695981039346656037);size_t length=0;
     while(s[length]){hash^=(unsigned char)s[length++];hash*=UINT64_C(1099511628211);}
-    bool mobile=false;
+    int mode=0;
 #ifdef MAINLINE_SHELL
-    mobile=!prompt&&mobile_text_fixed(a);
+    mode=prompt?DESKTOP_EDITOR_ATLAS:mobile_text_fixed(a)?DESKTOP_EDITOR_MOBILE:
+         desktop_text_fixed(a)?DESKTOP_EDITOR_PC:DESKTOP_EDITOR_ATLAS;
 #endif
-    if(a->text_row_count&&a->text_cache_prompt==prompt&&a->text_cache_mobile==mobile&&
+    if(a->text_row_count&&a->text_cache_prompt==prompt&&a->text_cache_mode==mode&&
        a->text_cache_width==width&&a->text_cache_length==length&&a->text_cache_hash==hash)return;
-    a->text_cache_prompt=prompt;a->text_cache_mobile=mobile;a->text_cache_width=width;
+    a->text_cache_prompt=prompt;a->text_cache_mode=mode;a->text_cache_width=width;
     a->text_cache_length=length;a->text_cache_hash=hash;a->text_row_count=0;
 #ifdef MAINLINE_SHELL
-    if(desktop_editor_prepare(a,s,width,mobile))return;
+    if(desktop_editor_prepare(a,s,width,mode))return;
 #endif
     size_t row=0;
     while(a->text_row_count<TEXT_LIMIT+1){
@@ -7223,6 +7232,7 @@ static void cursor_buttons(App*a,int y){
 static void render_file_text(App*a,bool editing){
 #ifdef MAINLINE_SHELL
     if(mobile_text_fixed(a)){render_mobile_text(a,editing);return;}
+    if(desktop_text_fixed(a)){render_desktop_text(a);return;}
 #endif
     heading(a,editing?"Edit text":"Text file",a->fs_file,true);
     /* Editing: the keyboard lies on the gesture handle, Cancel and Review save above it and the text grows into the
@@ -7887,7 +7897,7 @@ static void render(App*a){
     }
     bool media_window=false;
 #ifdef MAINLINE_SHELL
-    media_window=desktop_media_fixed(a)||mobile_player_fixed(a);
+    media_window=desktop_media_fixed(a)||mobile_player_fixed(a)||desktop_leaf_window(a);
 #endif
     a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
     gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
@@ -8062,7 +8072,7 @@ static void android_cancel_schedule(App*a){if(a->android_pending&&!a->android_di
 static void screen(App*a,enum Screen s){
 #ifdef MAINLINE_SHELL
     if(desktop_mode&&a->screen==FILE_EDIT&&s!=FILE_EDIT)clipboard_leave_editor();
-    if(desktop_mobile_session&&((s==FILE_TEXT&&a->screen!=FILE_EDIT)||
+    if((desktop_mobile_session||desktop_files_own_frame)&&((s==FILE_TEXT&&a->screen!=FILE_EDIT)||
        (s==FILE_BROWSER&&(a->screen==FILE_EDIT||a->screen==FILE_DISCARD||a->screen==FILE_TEXT))))mobile_text_reset();
 #endif
     if(a->screen==WINDOW_COLOR&&s!=WINDOW_COLOR){a->w7.pal_open=false;a->w7.pal_drag=false;}  /* what was not saved is gone */
@@ -10363,10 +10373,14 @@ static void move_text_cursor(App*a,int action_id){
 static void tap_text_cursor(App*a){
     size_t*cursor=NULL,*scroll=NULL,capacity=0;char*s=editable_text(a,&cursor,&scroll,&capacity);(void)capacity;if(!s)return;
     Rect content=text_content(text_box(a));bool prompt=a->screen==FILE_PROMPT;text_layout(a,prompt,content.w);
-    int64_t y=(int64_t)a->pointer_y-content.y+(int64_t)*scroll;if(y<0)y=0;
+    int tap_x=a->pointer_x,tap_y=a->pointer_y;
+#ifdef MAINLINE_SHELL
+    if(!prompt&&desktop_text_fixed(a))tap_x=desktop_text_tap_x(a,&tap_y);
+#endif
+    int64_t y=(int64_t)tap_y-content.y+(int64_t)*scroll;if(y<0)y=0;
     unsigned int row=(unsigned int)(y/TEXT_ROW_HEIGHT);if(row>=a->text_row_count)row=a->text_row_count-1;
 #ifdef MAINLINE_SHELL
-    if(a->desktop_editor)*cursor=desktop_editor_position(a,s,(int)row,a->pointer_x-content.x);
+    if(a->desktop_editor)*cursor=desktop_editor_position(a,s,(int)row,tap_x-content.x);
     else
 #endif
     *cursor=position_at_x(s,a->text_rows[row],a->pointer_x-content.x,content.w);
@@ -11925,6 +11939,9 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     if(!a->bt.pairing_kind&&web_float_pointer(a,down,x,y)){touch_note(a,fresh,"the browser's window");return;}
     if(a->screen!=LOCKSCREEN&&status_double_tap(a,down,x,y,now)){a->pointer_down=false;return;}
     if(a->screen==THEME_EDITOR&&editor_touch(a,down,x,y))return;
+#ifdef MAINLINE_SHELL
+    if(desktop_text_pointer(a,down,x,y))return;
+#endif
     if(w7_pointer(a,down,x,y,now))return;  /* Windows 7's window moved by its glass */
     if(photo_pointer(a,down,x,y,now))return;
     if(a->display_brightness_drag){

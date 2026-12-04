@@ -105,6 +105,25 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
     return layout;
 }
 
+/* The PC text editor: one band of the page, its middle column stretched to the
+ * window's extra width (desktop_text_layout). The text is drawn afterwards. */
+static ShellLayout layout_file_text_window(const App *a,int width,int height){
+    ShellLayout layout={0};
+    (void)width;
+    DesktopTextLayout t=desktop_text_layout(a);
+    int band=MIN(height,CANVAS_MAX_HEIGHT*2/3-1);
+    if(t.page<=0||band<=0)return layout;
+    if(!t.extra){
+        layout_box(&layout,(Rect){0,0,t.page,band},0,0,1.0,0,0);
+        return layout;
+    }
+    layout_box(&layout,(Rect){0,0,t.left,band},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){t.left,0,t.right-t.left,band},t.left,0,1.0,0,0);
+    layout.groups[layout.count-1].destination.w=t.right-t.left+t.extra;
+    layout_box(&layout,(Rect){t.right,0,t.page-t.right,band},t.right+t.extra,0,1.0,0,0);
+    return layout;
+}
+
 static int layout_list_height(Rect view,int64_t remaining,int minimum){
     return (int)MIN(view.h,MAX(remaining,minimum));
 }
@@ -345,6 +364,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
         return layout;
     }
     if(desktop_media_fixed(a))return layout_media_window(a,width,height);
+    if(desktop_text_fixed(a))return layout_file_text_window(a,width,height);
     if(desktop_file_workspace(a))return layout_file_window(a,width,height);
     if(desktop_settings_fixed(a)||desktop_theme_fixed(a)||desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a))
         return layout_settings_window(a,width,height);
@@ -470,6 +490,7 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
 }
 
 static bool layout_position(const ShellLayout *layout,double x,double y,int *sx,int *sy){
+    desktop_logical_pointer_x=x;desktop_logical_pointer_y=y;
     for(unsigned n=0;n<layout->count;n++){
         unsigned i=layout->topmost_first?layout->count-1-n:n;
         ShellGroup g=layout->groups[i];Rect d=g.destination;
