@@ -3866,7 +3866,10 @@ static void glass_close_inlay(App*a,Rect tile,Rect art){
    short enough never to reach a scroll clip. No lens, no dispersion and no dark outline line. A pane under the
    pointer glows in its own tone; held down it glows deeper. Mobile keeps the liquid glass. */
 static bool desktop_pc_glass(void){return desktop_window_page&&!desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
-static bool desktop_pointer_over(const App*a,Rect r){return !desktop_pane_static&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y);}
+/* The phone's raised panes take the same clean material (2026-12-04, the mobile render audit: the lens left dark
+   corners, rainbow rims and a washed tint). Only the panes: float_shadow, accents and Files keep their phone paths. */
+static bool desktop_mobile_clean(void){return desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
+static bool desktop_pointer_over(const App*a,Rect r){return !desktop_mobile_session&&!desktop_pane_static&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y);}  /* the phone glows on touch itself */
 static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed_down){
     bool light=fx_light();Bounds b=canvas_bounds(a);
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
@@ -3903,7 +3906,7 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
 static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint32_t tint_bottom,unsigned int tint_alpha){
     if(fx_aero()){aero_pane(a,r,radius,nested,tint_top,tint_bottom,tint_alpha);return;}
     fx_begin(a,r);
-    if(nested&&desktop_pc_glass()){
+    if(nested&&(desktop_pc_glass()||desktop_mobile_clean())){
         uint32_t white=0xffffffu;bool light=fx_light();
         if(fx_tone>=0&&fx_tone<6){
             uint32_t tone=ui_theme->tile_fill[fx_tone];
@@ -4065,7 +4068,7 @@ static uint32_t on_chosen_sub(bool chosen,uint32_t ink){
 /* A plain button (the theme's second surface) as glass: translucent, lit along its top. */
 static void glass_button(App*a,Rect r,int radius){
     if(fx_aero()){fx_over(a,r);aero_button(a,r,radius,false);return;}
-    if(desktop_pc_glass()){bool light=fx_light();
+    if(desktop_pc_glass()||desktop_mobile_clean()){bool light=fx_light();
         desktop_pane_glass(a,r,radius,light?mix_rgb(PANEL2,0xffffffu,70u):mix_rgb(PANEL2,0xffffffu,24u),PANEL2,light?214u:200u,0u);return;}
     bool light=fx_light(),max=ui_effects==FX_MAX;Bounds b=canvas_bounds(a);
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
