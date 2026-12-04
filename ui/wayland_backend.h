@@ -2253,15 +2253,15 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
 /* Keep the decoded picture opaque inside its own viewport. The window and
  * the inlaid controls still use the common rounded ARGB frame. */
 /* Daylight's frame tints every pixel near the ground and lets the stack show through the whole body: a light caption
-   key became the ground again. The keys listed this frame (desktop_caption_key) are copied before the frame and laid
-   back opaque after it, inside their rounded shape, as the compositor draws its own caption keys (Terminal). */
-typedef struct {Rect shape,copy;float radius;uint32_t *pixels;} ShellWlCaptionKey;
-static int shell_wl_caption_keys_save(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid,
-                                      ShellWlCaptionKey keys[DESKTOP_CAPTION_OPAQUE_MAX]){
+   key or card became the ground again. The panes listed this frame (desktop_solid_pane) are copied before the frame
+   and laid back opaque after it, inside their rounded shape, as the compositor draws its own caption keys (Terminal). */
+typedef struct {Rect shape,copy;float radius;uint32_t *pixels;} ShellWlSolidPane;
+static int shell_wl_solid_panes_save(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid,
+                                      ShellWlSolidPane keys[DESKTOP_SOLID_PANES_MAX]){
     if(layout->file_dialog||ui_theme->material!=MATERIAL_DAYLIGHT||ui_effects==FX_OFF||fx_aero())return 0;
     int count=0;
-    for(int i=0;i<desktop_caption_opaque_count;i++){
-        DesktopOpaqueKey key=desktop_caption_opaque_keys[i];
+    for(int i=0;i<desktop_solid_pane_count;i++){
+        DesktopSolidPane key=desktop_solid_panes[i];
         Rect box;
         if(key.r.w<=0||key.r.h<=0||!layout_control(layout,key.r,&box))continue;
         Rect shape=layout_raster_box(grid,box);
@@ -2272,14 +2272,14 @@ static int shell_wl_caption_keys_save(ShellWlBuffer *buffer,const ShellLayout *l
         if(!pixels)continue;
         for(int y=y0;y<y1;y++)
             memcpy(pixels+(size_t)(y-y0)*(size_t)(x1-x0),buffer->pixels+(size_t)y*buffer->width+x0,(size_t)(x1-x0)*sizeof(uint32_t));
-        keys[count++]=(ShellWlCaptionKey){shape,{x0,y0,x1-x0,y1-y0},(float)key.radius*(float)shape.w/(float)key.r.w,pixels};
+        keys[count++]=(ShellWlSolidPane){shape,{x0,y0,x1-x0,y1-y0},(float)key.radius*(float)shape.w/(float)key.r.w,pixels};
     }
     return count;
 }
 
-static void shell_wl_caption_keys_restore(ShellWlBuffer *buffer,ShellWlCaptionKey *keys,int count){
+static void shell_wl_solid_panes_restore(ShellWlBuffer *buffer,ShellWlSolidPane *keys,int count){
     for(int k=0;k<count;k++){
-        ShellWlCaptionKey *key=&keys[k];
+        ShellWlSolidPane *key=&keys[k];
         Rect s=key->shape,c=key->copy;
         float radius=MIN(key->radius,MIN(s.w,s.h)*.5f);
         for(int y=c.y;y<c.y+c.h;y++)for(int x=c.x;x<c.x+c.w;x++){
@@ -2498,10 +2498,10 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
         bool frosted=!(scene_glass&&!strcmp(scene_glass,"0"));
         shell_wl_browser_footer(a,b,&grid);
-        ShellWlCaptionKey caption_keys[DESKTOP_CAPTION_OPAQUE_MAX];
-        int caption_key_count=w->layout.count?shell_wl_caption_keys_save(b,&w->layout,&grid,caption_keys):0;
+        ShellWlSolidPane solid_panes[DESKTOP_SOLID_PANES_MAX];
+        int solid_pane_count=w->layout.count?shell_wl_solid_panes_save(b,&w->layout,&grid,solid_panes):0;
         shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body,frosted);
-        shell_wl_caption_keys_restore(b,caption_keys,caption_key_count);
+        shell_wl_solid_panes_restore(b,solid_panes,solid_pane_count);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,&grid);
     }
     if(!fullscreen_web)shell_wl_browser_frame(a,b,&grid);

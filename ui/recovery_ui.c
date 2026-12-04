@@ -709,11 +709,15 @@ static int desktop_file_output_width,desktop_file_output_height;
 static bool desktop_files_window(void){return desktop_window_page&&!strcmp(desktop_window_page,"files");}
 static bool desktop_files_own_frame;
 static bool desktop_own_glass_frame;
-/* The caption keys drawn this frame (layout units), kept opaque by Daylight's frame (desktop_caption_key). */
-enum {DESKTOP_CAPTION_OPAQUE_MAX=8};
-typedef struct {Rect r;int radius;} DesktopOpaqueKey;
-static DesktopOpaqueKey desktop_caption_opaque_keys[DESKTOP_CAPTION_OPAQUE_MAX];
-static int desktop_caption_opaque_count;
+/* Light panes drawn this frame (layout units) that Daylight's frame keeps opaque, as drawn: the caption keys
+   (desktop_caption_key) and Files' places card. See shell_wl_solid_panes_*. */
+enum {DESKTOP_SOLID_PANES_MAX=8};
+typedef struct {Rect r;int radius;} DesktopSolidPane;
+static DesktopSolidPane desktop_solid_panes[DESKTOP_SOLID_PANES_MAX];
+static int desktop_solid_pane_count;
+static void desktop_solid_pane(Rect r,int radius){
+    if(desktop_solid_pane_count<DESKTOP_SOLID_PANES_MAX)desktop_solid_panes[desktop_solid_pane_count++]=(DesktopSolidPane){r,radius};
+}
 enum { D_CAPTION_MIN=53900,D_CAPTION_MAX,D_CAPTION_CLOSE,D_DESKTOP_PANELS,
        D_FILE_PLACE=53920,D_FILE_TERMINAL=53925 };
 enum { DESKTOP_FILE_PLACES_TOP=1020, DESKTOP_FILE_PLACES_HEIGHT=360,
@@ -8065,7 +8069,7 @@ static void render(App*a){
 #endif
     a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
 #ifdef MAINLINE_SHELL
-    desktop_caption_opaque_count=0;
+    desktop_solid_pane_count=0;
 #endif
     gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
     home_stats_frame_begin(a);home_status_frame_begin(a);

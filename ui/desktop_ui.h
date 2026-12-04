@@ -1087,12 +1087,8 @@ static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){
    (Terminal) and the renders 00/01/05, so the three keys read on the window's glass. The pointer makes it glow in
    the accent's light (desktop_pane_glass); Close glows red instead (desktop_close_glow). Daylight's frame tints and
    lets the stack show through the whole body, which pulled a light key back into the ground: the key is listed so
-   the frame keeps it as drawn (shell_wl_caption_keys_*). Returns false where the window's material draws its keys
+   the frame keeps it as drawn (desktop_solid_pane). Returns false where the window's material draws its keys
    itself (Minimal, Aero). */
-static void desktop_caption_opaque(Rect key,int radius){
-    if(desktop_caption_opaque_count<DESKTOP_CAPTION_OPAQUE_MAX)
-        desktop_caption_opaque_keys[desktop_caption_opaque_count++]=(DesktopOpaqueKey){key,radius};
-}
 static bool desktop_caption_key(App *a,Rect key,int radius){
     if(!desktop_pc_glass())return false;
     bool light=fx_light(),over=desktop_pointer_over(a,key);uint32_t white=0xffffffu;
@@ -1100,7 +1096,7 @@ static bool desktop_caption_key(App *a,Rect key,int radius){
     /* hovered, the key takes a breath of the accent and glows in it, as the dock's tiles do */
     if(over){top=mix_rgb(top,ORANGE,light?22u:40u);bottom=mix_rgb(bottom,ORANGE,light?44u:64u);}
     desktop_pane_glass(a,key,radius,top,bottom,light?244u:232u,over?ORANGE:0u);
-    desktop_caption_opaque(key,radius);
+    desktop_solid_pane(key,radius);
     return true;
 }
 
@@ -1118,7 +1114,7 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         uint32_t ink=TEXT;
         if(id==D_CAPTION_CLOSE&&(pressed(a,id)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y)))){
             ink=desktop_close_glow(a,key,12,pressed(a,id));
-            if(desktop_pc_glass())desktop_caption_opaque(key,12);
+            if(desktop_pc_glass())desktop_solid_pane(key,12);
         }
         else if(!desktop_caption_key(a,key,12))desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,22,ink);
@@ -1171,7 +1167,7 @@ static void desktop_caption(App *a)
         uint32_t ink = TEXT;
         if (close && (hover || down)) {
             ink = desktop_close_glow(a, key, 18, down);
-            if (desktop_pc_glass()) desktop_caption_opaque(key, 18);
+            if (desktop_pc_glass()) desktop_solid_pane(key, 18);
         } else if (!desktop_caption_key(a, key, 18)) {
             if ((hover || down) && desktop_pc_glass())
                 desktop_pane_glow(a, key, 18, mix_rgb(ui_theme->accent, 0xffffffu, 120u), down);

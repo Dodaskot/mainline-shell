@@ -423,9 +423,26 @@ static void desktop_file_keyboard_context(App *a){
     }
 }
 
+/* Three dots in the middle of BOX, as the render 01 draws "more": the text ellipsis sat low and small. */
+static void desktop_file_more_dots(App *a,Rect box,uint32_t ink){
+    int cx=box.x+box.w/2,cy=box.y+box.h/2,dot=box.h>=60?6:5,gap=box.h>=60?13:10;
+    for(int k=-1;k<=1;k++)vector_line(a,cx+k*gap,cy,cx+k*gap,cy,dot,ink);
+}
+
+/* The places stand on a raised card of their own, as in the render 01; it is no button, so it does not glow. */
+static void desktop_file_sidebar_card(App *a,Rect r){
+    if(!desktop_pc_glass()){shell_glass(a,r,24);return;}
+    bool light=fx_light(),was_static=desktop_pane_static;uint32_t white=0xffffffu;
+    desktop_pane_static=true;
+    desktop_pane_glass(a,r,24,light?mix_rgb(PANEL2,white,150u):mix_rgb(PANEL2,white,30u),
+                       light?mix_rgb(PANEL2,white,70u):PANEL2,light?222u:206u,0u);
+    desktop_pane_static=was_static;
+    desktop_solid_pane(r,24);
+}
+
 static void desktop_file_sidebar(App *a){
     const int top=desktop_file_places_top(a);
-    shell_glass(a,(Rect){12,top+2,DESKTOP_FILE_PLACES_WIDTH-22,DESKTOP_FILE_PLACES_HEIGHT-4},24);
+    desktop_file_sidebar_card(a,(Rect){12,top+2,DESKTOP_FILE_PLACES_WIDTH-22,DESKTOP_FILE_PLACES_HEIGHT-4});
     FileVolume *volume=current_volume(a);
     char *current=volume?(!strcmp(a->fs_path,"/")?g_strdup(volume->mountpoint):
         g_build_filename(volume->mountpoint,a->fs_path,NULL)):NULL;
@@ -823,7 +840,7 @@ static void desktop_file_browser(App *a){
     }
     Rect more={608,toolbar_y,84,toolbar_height};
     surface(a,more,24,PANEL,D_FILE_OPTIONS);
-    centered(a,more,1,TEXT,"…");
+    desktop_file_more_dots(a,more,TEXT);
     register_labeled_button(a,more,D_FILE_OPTIONS,!a->job.pid,0,tr("Folder actions"));
     desktop_file_breadcrumb(a);
 
@@ -896,7 +913,8 @@ static void desktop_file_browser(App *a){
             if(!reflow_list)
                 ellipsis(a,90,y+(desktop_files_own_frame?21:23),249,desktop_files_own_frame?1:0,TEXT,entry->name);
             ellipsis(a,347,y+23,190,0,MUTED,date);
-            ellipsis(a,548,y+23,84,0,MUTED,file_is_regular(entry)?detail:"");
+            /* a folder has no size of its own: a dash, as the render 01 has it, not an empty cell */
+            ellipsis(a,548,y+23,84,0,MUTED,file_is_regular(entry)?detail:"—");
             raw_text(false);
         }else{
             row=(Rect){38,y+3,a->fs_select?644:544,stride-8};
@@ -922,8 +940,13 @@ static void desktop_file_browser(App *a){
                 (Rect){row.x+row.w-49,y+12,40,44}):
                 workspace?(desktop_files_own_frame?(Rect){620,y,70,70}:(Rect){641,y+11,40,48}):
                 (Rect){590,y+17,82,76};
-            surface(a,menu,17,PANEL,D_FILE_CONTEXT+n);
-            centered(a,menu,0,TEXT,"…");
+            /* a list row's actions are three dots on the row itself (the render 01); the key shows, and glows, under
+               the pointer or held down */
+            bool bare=workspace&&columns==1;
+            if(!bare||pressed(a,D_FILE_CONTEXT+n)||(a->mouse_shown&&inside(menu,a->mouse_x,a->mouse_y)))
+                surface(a,menu,17,PANEL,D_FILE_CONTEXT+n);
+            if(bare)desktop_file_more_dots(a,menu,MUTED);
+            else centered(a,menu,0,TEXT,"…");
             char label[320];
             snprintf(label,sizeof(label),tr("Actions for %s"),entry->name);
             register_labeled_button(a,menu,D_FILE_CONTEXT+n,!a->job.pid&&files_browse(a),0,label);
