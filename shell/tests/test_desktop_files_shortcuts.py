@@ -80,7 +80,9 @@ def exercise(stage, output):
             try:
                 for app in children(registry):
                     for frame in children(app):
-                        if frame.get_name() not in ("Files", "Folder path", "Search and filters", "Mainline Shell"):
+                        # The PC reader and editor publish their own page names.
+                        if frame.get_name() not in ("Files", "Folder path", "Search and filters", "Mainline Shell",
+                                                    "Text file", "Edit text"):
                             continue
                         if frame_name and frame.get_name() != frame_name:
                             continue
@@ -167,6 +169,9 @@ def exercise(stage, output):
         wait_for(lambda: destination.exists() and not moving.exists(), "original file moved", client)
         assert destination.read_text() == "Keyboard cut and paste\n"
         capture("ua-cut-and-paste")
+        # The file is in place before the helper reports; the transfer's progress, with
+        # its Collapse, stays modal until then and would swallow the next click.
+        wait_for(lambda: node("Collapse") is None, "transfer reported", client)
         click("Home folder", sidebar=True)
         named("root.txt")
         click("Documents", sidebar=True)
@@ -208,10 +213,12 @@ def exercise(stage, output):
         key(105, 8)
         named("Edit text")
         click("Edit text")
-        named("Copy text")
+        # The PC editor copies with Ctrl+C; its toolbar has Save and Save as instead of the
+        # phone's Copy text button.
+        named("Save as")
         key(105, 8)
         key(68, 1)
-        named("Copy text")
+        named("Save as")
         capture("08-editor-retains-input")
         key(1)
         named("Edit text")
