@@ -3940,7 +3940,8 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     bool over=desktop_pointer_over(a,r),down=over&&a->pointer_down;
     /* The phone's three looks (2026-12-04, the owner): Balanced is frost, its pane the backdrop blurred under its
        tone; Maximum is glass, clearer, with an iridescent rim and a brighter gloss. The PC keeps one material. */
-    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u,glass=ui_effects==FX_MAX&&alpha<255u;
+    /* glass is for panes of a tile's size: on a button or a field its rim would read as an outline */
+    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u,glass=ui_effects==FX_MAX&&alpha<255u&&r.h>=56&&r.w>=96;
     /* the PC's window is frosted by the compositor already: its Maximum panes take the glass's rim and gloss */
     const uint32_t *frost=frosted?pane_frost(a):NULL;
     fx_over(a,r);
@@ -3960,9 +3961,10 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     glass_sheen(a,r,radius,white,glass?(light?80u:30u):(light?44u:18u));
     if(glass){
         /* a thick bevel: the iridescent rim outside, a broad band of light inside it, brightest at the top */
-        glass_iris_rim(a,r,radius,4,light?255u:170u);
-        glass_edge(a,r,radius,5,4,white,light?150u:60u,light?70u:16u);
-        glass_edge(a,r,radius,2,4,white,light?235u:110u,light?110u:30u);
+        /* a dark ground keeps only a hint of the colours: bright rims there are neon outlines */
+        glass_iris_rim(a,r,radius,4,light?255u:64u);
+        glass_edge(a,r,radius,5,4,white,light?150u:26u,light?70u:6u);
+        glass_edge(a,r,radius,2,4,white,light?235u:60u,light?110u:14u);
         return;
     }
     /* the rim: light all round, brightest at the top, never a dark line */
