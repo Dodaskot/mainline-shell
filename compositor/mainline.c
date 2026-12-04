@@ -298,6 +298,7 @@ struct mainline_toplevel {
 	uint32_t id;
 	struct wlr_box restored, pending_geometry;
 	uint32_t restore_serial;
+	uint32_t commit_serial; /* configure acked by the previous commit */
 	int committed_width, committed_height;
 	bool restore_pending;
 	struct parked_window *parked;
@@ -2650,14 +2651,22 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	struct wlr_box geometry = window_geometry(toplevel);
 	bool resized = toplevel->committed_width > 0 && toplevel->committed_height > 0 &&
 		(geometry.width != toplevel->committed_width || geometry.height != toplevel->committed_height);
+	int previous_width = toplevel->committed_width, previous_height = toplevel->committed_height;
 	toplevel->committed_width = geometry.width;
 	toplevel->committed_height = geometry.height;
 
 	uint32_t serial = toplevel->xdg_toplevel->base->current.configure_serial;
+	bool acked_configure = serial != toplevel->commit_serial;
+	toplevel->commit_serial = serial;
 	if (toplevel->restore_pending && (uint32_t)(serial - toplevel->restore_serial) <= INT32_MAX) {
 		toplevel->restore_pending = false;
 		window_set_position(toplevel, toplevel->pending_geometry.x, toplevel->pending_geometry.y);
 		desktop_changed(toplevel->server);
+		/* The restored size is the client's again: later configures (focus, activation)
+		 * must not keep sending the size of the restore. A newer layout keeps its size. */
+		if (!toplevel->maximized && !toplevel->fullscreen && !toplevel->snap) {
+			wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
+		}
 	}
 	bool decoration_changed = window_decoration_sync_mode(toplevel);
 	if (decoration_changed) {
@@ -2672,6 +2681,15 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		struct wlr_scene_node *node = &toplevel->scene_tree->node;
 		geometry.x = node->x;
 		geometry.y = node->y;
+		/* A Mainline window that resizes itself (Settings growing with its page) keeps its
+		 * centre, so it grows and shrinks evenly instead of from its top-left corner. */
+		const char *app_id = toplevel->xdg_toplevel->app_id;
+		if (resized && !decoration_changed && !acked_configure && toplevel->xdg_toplevel->current.width == 0 &&
+				toplevel->xdg_toplevel->current.height == 0 && app_id &&
+				strncmp(app_id, "org.dodaskot.MainlineShell", 26) == 0) {
+			geometry.x += (previous_width - geometry.width) / 2;
+			geometry.y += (previous_height - geometry.height) / 2;
+		}
 		relocate_window_box(toplevel, &geometry, area, area);
 		if (geometry.x != node->x || geometry.y != node->y) {
 			window_set_position(toplevel, geometry.x, geometry.y);
