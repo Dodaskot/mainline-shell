@@ -51,7 +51,8 @@ def exercise(stage, out, theme, renderer, expected_blur, gesture):
                          if w["app"] == PATTERN_APP and w["rect"]["height"] > 0), None)
 
         window = wait_for(pattern_window, "floating striped client", app)
-        x, y, span = 1280 // 2 - 64, 720 - (40 if gesture else 6), 128
+        # A row near the bottom of the dock body: the fixed dock floats 10 pixels above the output edge.
+        x, y, span = 1280 // 2 - 64, 720 - (40 if gesture else 16), 128
         area = (x, y, x + span, y + 1)
 
         def colour_delta(first, second):

@@ -76,7 +76,7 @@ def exercise(stage, out, mode, measure_only):
 
         def workarea():
             rect = display()["rect"]
-            return dict(rect, y=rect["y"] + 38, height=rect["height"] - 38 - 72)
+            return dict(rect, y=rect["y"] + 38, height=rect["height"] - 38 - 94)
 
         def window():
             return next((entry for entry in state()["windows"] if entry["app"] == "org.dodaskot.MainlineShell"

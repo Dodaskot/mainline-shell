@@ -22,6 +22,7 @@ LEFT, RIGHT = 'HEADLESS-2', 'HEADLESS-1'
 LARGE_WIDTH, LARGE_HEIGHT = 2560, 1440
 NARROW_WIDTH, NARROW_HEIGHT = 720, 1280
 TOP = 38
+DOCK_GAP = 10
 WINDOWS = 'Windows (Super+Tab)'
 SEARCH = 'Search apps (Super+Space)'
 COLOURS = {'Overlap test': (52, 126, 91), 'Neighbor test': (95, 74, 141)}
@@ -183,7 +184,8 @@ def exercise(stage, out):
             fw, fh, x, y, width, height = boxes[output == LEFT]
             width_out, height_out = (LARGE_WIDTH, LARGE_HEIGHT) if output == LEFT else (NARROW_WIDTH, NARROW_HEIGHT)
             origin_x = 0 if output == LEFT else LARGE_WIDTH
-            return (origin_x + (width_out-fw)//2 + x + width//2, height_out-fh+y+height//2), fh
+            # The fixed dock floats DOCK_GAP above the output edge and reserves its frame and the gap.
+            return (origin_x + (width_out-fw)//2 + x + width//2, height_out-DOCK_GAP-fh+y+height//2), fh+DOCK_GAP
 
         def local(point, output):
             return (point[0] - (LARGE_WIDTH if output == RIGHT else 0), point[1])

@@ -26,7 +26,7 @@ CASE_MODES = (
     ("qhd", "2560x1440", "normal", "1", (2560, 1440)),
     ("portrait-scaled", "1920x1080", "270", "1.25", (864, 1536)),
 )
-TOP, BOTTOM = 38, 72
+TOP, BOTTOM = 38, 94  # the fixed dock: 84 logical pixels floating 10 above the edge
 WALLPAPER = (14, 16, 19)
 ROW = re.compile(r"file-(\d{2})\.txt")
 LONG_NAME = "00-Recording notes and measurements for the annual desktop projection and archive review.txt"

@@ -141,7 +141,7 @@ def run_test(stage, directory):
                 head = output(display)
                 scale = frame.height / head["rect"]["height"]
                 top = 64 if display == CENTER else 38
-                bottom = 42 if display == CENTER else 72
+                bottom = 42 if display == CENTER else 94
                 area = (0, round(top * scale), frame.width, frame.height - round(bottom * scale))
                 changes[display] = pixel_change(before[display].crop(area), frame.crop(area))
             return changes

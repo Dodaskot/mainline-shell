@@ -54,6 +54,7 @@ NATIVE_APP_IDS = {details[3].casefold(): key for key, details in BUILTINS.items(
 NATIVE_APP_IDS["org.dodaskot.mainlineshell"] = "home"
 DOCK_ITEM_WIDTHS = {"compact": 48, "regular": 64, "large": 72}
 DOCK_ITEM_HEIGHT = 56
+DOCK_GAP = 10  # logical pixels between the fixed dock and the output edge
 DOCK_SEARCH_LABEL_MIN_WIDTH = 720
 DOCK_QUICK_ACTIONS = {"home": ("Home", "Дім", "home-grid"), "apps": ("Apps", "Програми", "stack")}
 DOCK_TINTS = {"home": "sky", "apps": "lavender", "files": "mint", "browser": "aqua",
@@ -784,15 +785,20 @@ class Output:
         Layer.set_keyboard_mode(self.handle, Layer.KeyboardMode.ON_DEMAND if fixed else Layer.KeyboardMode.NONE)
 
     def resize_bottom(self):
+        # The fixed dock floats over the output's bottom edge like the approved desktop; the gap
+        # counts in what it reserves (bottom_size), so windows and popups keep clear of it.
+        gap = 0
         if self.fixed_dock:
             width = self.dock_width()
             height = max(68, self.handle.get_child().get_preferred_height()[1])
+            gap = DOCK_GAP
         else:
             width, height = 144, self.profile["handle"]
         self.update_dock_shadow(width)
-        if self.bottom_size == (width, height):
+        if self.bottom_size == (width, height + gap):
             return
-        self.bottom_size = width, height
+        self.bottom_size = width, height + gap
+        Layer.set_margin(self.handle, Layer.Edge.BOTTOM, gap)
         Layer.set_exclusive_zone(self.handle, height)
         self.handle.set_size_request(width, height)
         self.handle.resize(width, height)

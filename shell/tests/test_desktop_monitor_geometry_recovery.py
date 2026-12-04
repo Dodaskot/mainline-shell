@@ -105,7 +105,7 @@ def exercise(stage, out):
         control("window", str(initial["id"]), "maximize")
         # Observe both reservations before disconnecting. Width alone also
         # succeeds on an output whose panels have not mapped yet.
-        expected = dict(x=CENTER_X, y=CENTER_Y + 38, width=2560, height=1440 - 38 - 72)
+        expected = dict(x=CENTER_X, y=CENTER_Y + 38, width=2560, height=1440 - 38 - 94)
         original = wait_for(lambda: view if (view := window()).get("maximized") and view["rect"] == expected else None,
                             "initial VTE maximized inside the two reserved panels", compositor)
         save("01-before-disconnect")

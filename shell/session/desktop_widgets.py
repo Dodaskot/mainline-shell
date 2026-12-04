@@ -436,8 +436,9 @@ def style(settings):
         .ml-scroll scrollbar slider {{ background-color: alpha({text}, .28); border-radius: 4px; min-width: 4px; }}
         window.ml-window, .ml-window decoration {{ background: {background}; color: {text}; }}
 
-        .ml-dock {{ border-radius: 26px; padding: 1px 8px; }}
-        .ml-dock-flow {{ margin: 6px 3px; }}
+        .ml-dock {{ border-radius: 26px; padding: 1px 10px; }}
+        /* Room inside the scroller for the items' hover and running glow, which it would clip square. */
+        .ml-dock-flow {{ margin: 12px 20px; }}
         .ml-quick {{ border-radius: 26px; padding: 12px; }}
         .ml-detail, .ml-notices, .ml-overview, .ml-power-sheet, .ml-editor {{ border-radius: 26px; padding: 12px; font-size: 15px; }}
         .ml-context {{ border-radius: 16px; padding: 6px; font-size: 15px; }}
