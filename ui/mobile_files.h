@@ -2,7 +2,8 @@
 #ifndef MAINLINE_MOBILE_FILES_H
 #define MAINLINE_MOBILE_FILES_H
 
-enum { MOBILE_FILES_ROW_LP=64, MOBILE_FILES_ROW_GAP_LP=8, MOBILE_FILES_SCRIM_ALPHA=94 };
+/* a light modal dim: the sheet stands out without turning the pastel rows to a muddy grey (2026-12-04) */
+enum { MOBILE_FILES_ROW_LP=64, MOBILE_FILES_ROW_GAP_LP=8, MOBILE_FILES_SCRIM_ALPHA=60 };
 enum { MOBILE_VOLUME_ROW_STEP=MOBILE_CONTROL_LP+MOBILE_FILES_ROW_GAP_LP };
 
 static bool mobile_files_fixed(const App *a){
