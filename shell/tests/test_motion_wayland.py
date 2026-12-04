@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import signal
 import subprocess
 import tempfile
 import time
@@ -22,8 +23,16 @@ from test_sway_session import ROOT, nodes, wait_for
 
 @contextmanager
 def process(args, env, log):
+    # Its own process group: a wrapper such as dbus-run-session would otherwise leave the
+    # compositor and the session it started running after the test.
     with log.open("wb") as stream:
-        child = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
+        child = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream,
+                                 start_new_session=True)
+        def signal_group(sig):
+            try:
+                os.killpg(child.pid, sig)
+            except ProcessLookupError:
+                pass
         try:
             yield child
         finally:
@@ -34,6 +43,9 @@ def process(args, env, log):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+            signal_group(signal.SIGTERM)
+            time.sleep(.2)
+            signal_group(signal.SIGKILL)
 
 
 def sensor_reads(path, duration=0.85):
