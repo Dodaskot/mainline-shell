@@ -5414,6 +5414,9 @@ static void render_linux_import_progress(App*a,unsigned int step,const char*elap
 }
 static void render_job_details(App*a,int y);
 static void render_progress(App*a){
+#ifdef MAINLINE_SHELL
+    if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
+#endif
     heading(a,a->job.pid?job_title(a->job.kind):"Working",NULL,false);
     char elapsed[32];progress_elapsed(a,elapsed,sizeof(elapsed));
     {int step=first_boot_step(a);if(step>=0){render_first_boot_progress(a,(unsigned int)step,elapsed);return;}}
@@ -7688,6 +7691,9 @@ static bool job_cancellable(int kind){return kind==J_IMAGES_DOWNLOAD||kind==J_BA
 static void render_job_banner(App*a){
     /* Its page offers Collapse whatever the work is (2026-11-22, the owner): not only long work. */
     if(!a->job.pid||(!job_long(a->job.kind)&&a->screen!=PROGRESS))return;
+#ifdef MAINLINE_SHELL
+    if(a->screen==PROGRESS&&desktop_leaf_dialog(a))return;  /* the PC dialog has its own Cancel and Collapse */
+#endif
     bool can=job_cancellable(a->job.kind);int h=can?(a->job_cancel_asked?300:250):190,y=1470-h;
     if(a->screen==PROGRESS){
         /* The page above shows the work itself (2026-11-11): the share and the phase were here twice. */

@@ -62,6 +62,7 @@ static bool desktop_leaf_dialog(const App *a){
     case FILE_PROMPT:return desktop_leaf_prompt_kind(a->fs_prompt_kind);
     case FILE_CONFIRM:return desktop_leaf_confirm_kind(&a->fs_pending)&&!desktop_file_rename_review(a);
     case RESULT:return desktop_leaf_result(a);
+    case PROGRESS:return a->job.pid&&file_job(a->job.kind);
     default:return false;
     }
 }
@@ -89,6 +90,8 @@ static int desktop_leaf_origin(const App *a){
     case FILE_PROMPT:return desktop_leaf_prompt_origin(a->fs_prompt_kind);
     case FILE_CONFIRM:return desktop_leaf_screen_origin(a,a->fs_confirm_from);
     case RESULT:return desktop_leaf_screen_origin(a,a->result_return);
+    /* A job started from a review shows over that review's page. */
+    case PROGRESS:return a->job.kind==a->fs_pending.kind?desktop_leaf_screen_origin(a,a->fs_confirm_from):LEAF_BROWSER;
     default:return desktop_leaf_screen_origin(a,a->screen);
     }
 }
@@ -892,6 +895,7 @@ static const char *desktop_leaf_dialog_title(const App *a){
         const char *storage=a->successful?NULL:storage_result_title(a->status);
         return storage?storage:a->successful?"Completed":"Not completed";
     }
+    case PROGRESS:return a->job.pid?job_title(a->job.kind):"Working";
     default:return "Files";
     }
 }
@@ -1161,8 +1165,63 @@ static int desktop_leaf_result_dialog(App *a,Rect form,bool draw){
     return y+DESKTOP_CONTROL_LP+16;
 }
 
+/* A file operation in progress: its phase, share, file and time, Cancel and Collapse. */
+static int desktop_leaf_progress(App *a,Rect form,bool draw){
+    int y=50;
+    char elapsed[32];progress_elapsed(a,elapsed,sizeof(elapsed));
+    if(draw){
+        desktop_leaf_dialog_header(a,form,ICON_LAYERS,desktop_leaf_dialog_title(a),ORANGE);
+        desktop_settings_label(a,(Rect){16,y,form.w-32,22},DESKTOP_FONT_BODY,1,TEXT,
+                               a->progress_phase[0]?phase_label(a,a->progress_phase):tr("Waiting for backend"));
+        Rect track={16,y+30,form.w-32,8};
+        rounded(a,track,4,mix_rgb(PANEL2,TEXT,24));
+        if(a->progress_total){
+            uint64_t done=MIN(a->progress_done,a->progress_total);
+            int fill=(int)((int64_t)track.w*(int64_t)done/(int64_t)a->progress_total);
+            if(fill>0)rounded(a,(Rect){track.x,track.y,MAX(8,fill),track.h},4,ORANGE);
+        }else{
+            /* Nothing to count yet: a short segment travels along the track. */
+            int segment=track.w/4,offset=(int)((a->now%1600u)*(uint64_t)(track.w+segment)/1600u)-segment;
+            int x0=MAX(track.x,track.x+offset),x1=MIN(track.x+track.w,track.x+offset+segment);
+            if(x1>x0)rounded(a,(Rect){x0,track.y,x1-x0,track.h},4,ORANGE);
+            a->dirty=true;
+        }
+    }
+    y+=48;
+    if(a->progress_part[0]&&!progress_fraction(a)){
+        if(draw)desktop_settings_label(a,(Rect){16,y,form.w-32,20},DESKTOP_FONT_SECONDARY,1,MUTED,a->progress_part);
+        y+=24;
+    }
+    char line[256];
+    if(a->progress_total){
+        char done[48],total[48],speed[48],left[64];
+        human_bytes(MIN(a->progress_done,a->progress_total),done,sizeof(done));human_bytes(a->progress_total,total,sizeof(total));
+        bool fast=progress_speed(a,speed,sizeof(speed)),known=progress_left(a,left,sizeof(left));
+        if(progress_fraction(a)){
+            snprintf(done,sizeof(done),"%u %%",(unsigned)(MIN(a->progress_done,a->progress_total)*100/a->progress_total));
+            total[0]=0;fast=false;
+        }
+        snprintf(line,sizeof(line),"%s%s%s  ·  %s %s%s%s%s%s",done,total[0]?" / ":"",total,tr("ELAPSED"),elapsed,
+                 fast?"  ·  ":"",fast?speed:"",known?"  ·  ":"",known?left:"");
+    }else snprintf(line,sizeof(line),"%s %s",tr("ELAPSED"),elapsed);
+    if(draw)desktop_settings_label(a,(Rect){16,y,form.w-32,20},DESKTOP_FONT_SECONDARY,1,TEXT,line);
+    y+=32;
+    if(draw){
+        bool cancellable=job_cancellable(a->job.kind);
+        int width=MIN(132,(form.w-48)/3),x=form.w-16-width;
+        desktop_leaf_dialog_button(a,(Rect){x,y,width,DESKTOP_CONTROL_LP},A_JOB_COLLAPSE,"Collapse",true,true,0);
+        if(cancellable&&a->job_cancel_asked){
+            desktop_leaf_dialog_button(a,(Rect){x-8-width,y,width,DESKTOP_CONTROL_LP},A_JOB_CANCEL_YES,"Stop",true,false,0);
+            desktop_leaf_dialog_button(a,(Rect){x-16-2*width,y,width,DESKTOP_CONTROL_LP},A_JOB_KEEP,"Keep going",true,false,0);
+        }else if(cancellable)
+            desktop_leaf_dialog_button(a,(Rect){x-8-width,y,width,DESKTOP_CONTROL_LP},A_JOB_CANCEL,"Cancel",true,false,0);
+    }
+    return y+DESKTOP_CONTROL_LP+16;
+}
+
 static int desktop_leaf_dialog_draw(App *a,Rect form,bool draw){
     switch(a->screen){
+    case PROGRESS:return desktop_leaf_progress(a,form,draw);
     case FILE_DISCARD:return desktop_leaf_discard(a,form,draw);
     case FILE_PROMPT:return desktop_leaf_prompt(a,form,draw);
     case FILE_CONFIRM:return desktop_leaf_review(a,form,draw);
@@ -1199,5 +1258,6 @@ static void desktop_leaf_dialog_description(const App *a,char *out,size_t size){
     }else if(a->screen==RESULT)snprintf(out,size,"%s · %s",a->status,tr(a->message));
     else if(a->screen==FILE_DISCARD)snprintf(out,size,"%s",tr("The file on storage has not been changed."));
     else if(a->screen==FILE_PROMPT)snprintf(out,size,"%s",tr(desktop_leaf_prompt_note(a)));
+    else if(a->screen==PROGRESS)snprintf(out,size,"%s",a->progress_phase[0]?phase_label(a,a->progress_phase):tr("Waiting for backend"));
 }
 #endif

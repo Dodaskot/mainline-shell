@@ -361,6 +361,11 @@ static void desktop_file_dialog_render(App *a){
         action=rename?"Review":"Write text";
     }
     icon(a,search?ICON_SEARCH:target?ICON_DOCUMENT:A_FILES,16,16,24,ORANGE);
+    if(folder){
+        /* A folder with a plus, as the design's New folder. */
+        flat_fill(a,(Rect){31,30,10,10},5,mix_rgb(PANEL2,0xffffffu,40));
+        line(a,33,35,39,35,2,ORANGE);line(a,36,32,36,38,2,ORANGE);
+    }
     desktop_settings_label(a,(Rect){50,11,form.w-66,34},DESKTOP_FONT_TITLE,1,TEXT,tr(title));
     desktop_file_dialog_entry(a,desktop_file_dialog_field(a),field);
     if(search){
@@ -385,7 +390,17 @@ static void desktop_file_dialog_render(App *a){
         FileVolume *volume=current_volume(a);
         const char *root=volume&&!strcmp(volume->id,"home")?tr("Home folder"):
                          volume&&volume->label[0]?volume->label:tr("Volume");
-        char path[PATH_LEN];snprintf(path,sizeof(path),"%s%s",root,!strcmp(a->fs_path,"/")?"":a->fs_path);
+        /* The folder as a breadcrumb: Home folder › Documents › … */
+        char path[PATH_LEN+256];snprintf(path,sizeof(path),"%s",root);
+        for(const char *part=a->fs_path;*part;){
+            while(*part=='/')part++;
+            if(!*part)break;
+            const char *end=strchr(part,'/');
+            size_t length=end?(size_t)(end-part):strlen(part);
+            size_t used=strlen(path);
+            snprintf(path+used,sizeof(path)-used,"  ›  %.*s",(int)length,part);
+            part+=length;
+        }
         icon(a,A_FILES,16,127,20,ORANGE);
         desktop_settings_label(a,(Rect){44,120,form.w-60,34},DESKTOP_FONT_SECONDARY,1,MUTED,path);
         const char *error=desktop_file_mkdir_error(a);
