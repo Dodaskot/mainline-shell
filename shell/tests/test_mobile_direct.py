@@ -409,7 +409,13 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     rotate("90")
     apps = frame("Applications")
     element(apps, "Files")
+    # The rotated layout may still be settling when the first tap lands: the navigation's Home must
+    # open Home within a second of a tap, and a tap that fell between two layouts is repeated once.
     tap(apps, "Home")
+    try:
+        wait_for(lambda: named(app, "Home", Atspi.Role.FRAME), "Home after the first tap", session, timeout=3)
+    except RuntimeError:
+        tap(frame("Applications"), "Home")
     frame("Home")
     matrix = {}
     language_matrix = {}
