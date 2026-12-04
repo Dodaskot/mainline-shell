@@ -442,11 +442,21 @@ static const char *desktop_setting_reason(const App *a,const DesktopSetting *ite
     }
 }
 
+/* A tile tone's own light: its ink brightened to full value, a little toward white. Over its tile it deepens the
+ * colour without greying it (the ink itself is dark on light themes: laid over apricot it read as toast). */
+static uint32_t desktop_settings_tone_light(int tone){
+    uint32_t ink=tone>=0&&tone<6?ui_theme->tile_ink[tone]:ORANGE;
+    unsigned r=ink>>16&255u,g=ink>>8&255u,b=ink&255u,top=MAX(r,MAX(g,b));
+    if(!top)return ink;
+    uint32_t bright=(r*255u/top)<<16|(g*255u/top)<<8|b*255u/top;
+    return mix_rgb(bright,0xffffffu,40u);
+}
+
 /* Light around the body, never a line (2026-12-03, the owner): the chosen category glows in its
  * own tone. The halo fades within 8 lp, inside the column band's margin. */
 static void desktop_settings_glow(App *a,Rect r,int radius,int tone){
     if(ui_effects==FX_OFF)return;
-    uint32_t base=tone>=0&&tone<6?ui_theme->tile_ink[tone]:ORANGE;
+    uint32_t base=tone>=0&&tone<6?desktop_settings_tone_light(tone):ORANGE;
     uint32_t halo=fx_light()?mix_rgb(base,0xffffffu,90u):mix_rgb(base,0xffffffu,40u);
     fx_over(a,(Rect){r.x-10,r.y-10,r.w+20,r.h+20});
     canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,
@@ -540,7 +550,10 @@ static void desktop_settings_rail(App *a){
         int id=D_SETTINGS_GROUP+group;
         if(chosen)desktop_settings_glow(a,row,14,group);
         desktop_settings_tile(a,row,id,14,group);
-        if(chosen)veil(a,row,14,ORANGE,fx_light()?40u:56u);
+        /* The chosen category glows in its own tile's tone (2026-12-04, render review 13/17/22): the accent laid
+           over apricot or mint read as a dirty beige or grey teal; the tone's own light keeps the colour clean, and
+           on lavender it stays close to the accent's indigo, as on the renders 14/16. */
+        if(chosen)veil(a,row,14,desktop_settings_tone_light(group),fx_light()?64u:52u);
         int glyph=group==SETTINGS_DISPLAY?ICON_SUN:settings_groups[group].icon;
         desktop_settings_group_icon(a,glyph,row.x+12,row.y+(row.h-22)/2,22,ORANGE);
         desktop_settings_label(a,(Rect){row.x+46,row.y,row.w-(chosen?54:80),row.h},DESKTOP_FONT_BODY,1,TEXT,
