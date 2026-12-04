@@ -2,33 +2,33 @@
 #ifndef MAINLINE_MOBILE_OVERVIEW_H
 #define MAINLINE_MOBILE_OVERVIEW_H
 
+/* Windows as the Recovery's recent screens (recents_ui.h) and Android's recents (2026-12-04, the owner): the open
+ * windows stand side by side as cards, the most recent in the middle and older ones to the left. A finger moves
+ * them sideways, a card swiped up closes its window, a tap returns to it and Clear all closes them all. Above each
+ * card are the window's icon, its title and a Close key, so every action also has a plain button for touch,
+ * keyboard (Tab, Enter, Delete, Left/Right, Home/End, Escape) and the screen reader.
+ *
+ * The compositor's window previews serve only the desktop chrome (mainline_overview_v1 is not offered to the
+ * mobile renderer), so a card shows the window's icon, title and application, never a made-up picture. */
 enum {
-    MOBILE_OVERVIEW_MIN_CARD = 288,
-    MOBILE_OVERVIEW_CARD_PAD = 12,
-    MOBILE_OVERVIEW_ACTION_GAP = 8,
-    MOBILE_OVERVIEW_INLINE_HEIGHT = 96,
-    MOBILE_OVERVIEW_STACKED_HEIGHT = 140,
-    MOBILE_OVERVIEW_INLINE_LABEL_WIDTH = 208,
+    MOBILE_OVERVIEW_CLEAR = D_CLOSE + WINDOW_ACTION_CAPACITY,
+    MOBILE_OVERVIEW_GAP = 24, MOBILE_OVERVIEW_HEAD = 56, MOBILE_OVERVIEW_BELOW = 20,
+    MOBILE_OVERVIEW_CLOSE_DRAG = 120, MOBILE_OVERVIEW_SWIPE = 40, MOBILE_OVERVIEW_SLOP = 12,
+    MOBILE_OVERVIEW_SNAP_MS = 200, MOBILE_OVERVIEW_ICON_LP = 44,
 };
 
 typedef struct {
-    int columns, width, height, step, action_width;
-    bool inline_actions;
-} MobileOverviewGrid;
+    int count, order[WINDOW_ACTION_CAPACITY];
+    int width, card_w, card_h, card_y, step;
+    Rect band, clear;
+} MobileOverview;
 
-static MobileOverviewGrid mobile_overview_grid(void){
-    const int gap=MOBILE_GRID_GAP_LP;
-    int available=mobile_home_width()-2*MOBILE_PAGE_MARGIN_LP;
-    int columns=available>=2*MOBILE_OVERVIEW_MIN_CARD+gap?2:1;
-    int width=(available-gap*(columns-1))/columns;
-    int focus=desktop_single_line(tr("Focus"),MOBILE_FONT_SECONDARY,-1)->measured;
-    int close=desktop_single_line(tr("Close"),MOBILE_FONT_SECONDARY,-1)->measured;
-    int action_width=MAX(76,40+(MAX(focus,close)*2+2)/3);
-    bool inline_actions=width>=2*MOBILE_OVERVIEW_CARD_PAD+2*action_width+
-                               MOBILE_OVERVIEW_ACTION_GAP+MOBILE_OVERVIEW_INLINE_LABEL_WIDTH;
-    int height=inline_actions?MOBILE_OVERVIEW_INLINE_HEIGHT:MOBILE_OVERVIEW_STACKED_HEIGHT;
-    return (MobileOverviewGrid){columns,width,height,height+gap,action_width,inline_actions};
-}
+static struct {
+    int64_t scroll, scroll0, snap_from, snap_to;
+    uint64_t snap_at;
+    int x0, y0, dx, dy, card, focused;
+    bool down, dragging, sideways;
+} mobile_carousel = {.card = -1, .focused = -1};
 
 static void mobile_overview_summary(char *label,size_t size){
     if(!wayland_has_window_management()){
@@ -40,88 +40,257 @@ static void mobile_overview_summary(char *label,size_t size){
     else snprintf(label,size,tr("Windows: %d"),count);
 }
 
-static void mobile_overview_action(App *a,Rect r,int action,bool close,const char *title){
-    const char *verb=tr(close?"Close":"Focus");
-    mobile_home_foreground_tile(a,r,action,17);
-    int size=MOBILE_ICON_LP,x=r.x+8,y=r.y+(r.h-size)/2;
-    uint32_t c=ORANGE;
-    if(close)icon(a,ICON_CLOSE,x,y,size,c);
-    else if(mainline_material_draw_named(a,"focus",x,y,size,c));
-    else{
-        ICON_PATH(7,18,7,7,18,7);
-        ICON_PATH(30,7,41,7,41,18);
-        ICON_PATH(41,30,41,41,30,41);
-        ICON_PATH(18,41,7,41,7,30);
-    }
-    mobile_home_label(a,(Rect){r.x+34,r.y,r.w-40,r.h},MOBILE_FONT_SECONDARY,1,TEXT,verb,false);
-    /* A clipped row can remain visible during a scroll, but only expose its
-       actions once the complete touch target fits inside the viewport. */
-    if(r.y<a->clip.y||r.y+r.h>a->clip.y+a->clip.h)return;
-    char name[320];
-    snprintf(name,sizeof(name),"%s: %s",verb,title);
-    register_labeled_button(a,r,action,true,0,name);
+static bool mobile_overview_shown(const App *a){
+    return mobile_home_fixed(a)&&desktop_state.view==2;
 }
 
-static void mobile_overview_card(App *a,Rect card,MobileOverviewGrid grid,int index){
-    const int pad=MOBILE_OVERVIEW_CARD_PAD,gap=MOBILE_OVERVIEW_ACTION_GAP,key=MOBILE_CONTROL_LP;
-    const char *app=wayland_window_app_id(index),*title=wayland_window_title(index),*detail=app;
-    int glyph=ICON_WINDOWS;
-    static const int tones[]={0,2,3};
-    int tone=tones[g_str_hash(app)%G_N_ELEMENTS(tones)];
-    if(!strcmp(app,mobile_terminal_app_id)){
-        glyph=ICON_TERMINAL;tone=3;
-        detail=tr("Current user session");
-    }else if(!strcmp(app,"org.dodaskot.MainlineShell.Files")){
-        glyph=A_FILES;tone=0;
-    }else if(!strcmp(app,"org.dodaskot.MainlineShell.Browser")){
-        glyph=ICON_BROWSER;tone=2;
-    }
-    desktop_settings_tile(a,card,0,20,tone);
-    int right=card.x+card.w-pad,left=right-2*grid.action_width-gap;
-    int row_y=grid.inline_actions?card.y+(card.h-key)/2:card.y+card.h-key-pad;
-    int title_height=grid.inline_actions?24:42;
-    int name_y=grid.inline_actions?card.y+(card.h-49)/2:card.y+7;
-    int name_x=card.x+pad+40,name_right=grid.inline_actions?left-gap:right;
-    desktop_home_card_icon(a,glyph,card.x+pad,name_y+9,MOBILE_ICON_LP,ORANGE);
-    mobile_home_label(a,(Rect){name_x,name_y,name_right-name_x,title_height},MOBILE_FONT_BODY,
-                      grid.inline_actions?1:2,TEXT,title,false);
-    if(detail[0]&&strcmp(detail,title))
-        mobile_home_label(a,(Rect){name_x,name_y+title_height,name_right-name_x,22},
-                          MOBILE_FONT_SECONDARY,1,MUTED,detail,false);
+/* The cards keep the screen's shape, as the windows they stand for; the middle card is about two thirds of the
+   width and never taller than the room between the status row, its heading, Clear all and the navigation. */
+static MobileOverview mobile_overview_layout(const App *a){
+    MobileOverview o={0};
+    o.count=wayland_has_window_management()?wayland_recent_windows(o.order,WINDOW_ACTION_CAPACITY):0;
+    int width=mobile_home_width(),height=mobile_home_height();
+    int top=MOBILE_HOME_STATUS_HEIGHT+8,bottom=mobile_home_nav_top(a)-MOBILE_GRID_GAP_LP;
+    int room=bottom-top-MOBILE_OVERVIEW_HEAD-MOBILE_OVERVIEW_BELOW-MOBILE_CONTROL_LP;
+    /* A short landscape gives the cards the height and sets Clear all at the top right, beside the headings. */
+    bool short_view=room<140;
+    if(short_view)room=bottom-top-MOBILE_OVERVIEW_HEAD-8;
+    room=MAX(room,96);
+    float aspect=(float)width/(float)MAX(1,height);
+    int card_w=MIN(width*64/100,(int)((float)room*aspect));
+    card_w=MAX(card_w,MIN(160,width-2*MOBILE_PAGE_MARGIN_LP));
+    int card_h=MIN(room,(int)lroundf((float)card_w/aspect));
+    o.width=width;o.card_w=card_w;o.card_h=card_h;o.step=card_w+MOBILE_OVERVIEW_GAP;
+    o.card_y=top+MOBILE_OVERVIEW_HEAD+(room-card_h)/2;
+    o.band=(Rect){0,o.card_y,width,card_h};
+    int label=desktop_single_line(tr("Clear all"),MOBILE_FONT_BODY,-1)->measured*2/3;
+    int clear_w=MIN(width-2*MOBILE_PAGE_MARGIN_LP,MAX(160,label+56));
+    o.clear=short_view?(Rect){width-MOBILE_PAGE_MARGIN_LP-clear_w,top-4,clear_w,MOBILE_CONTROL_LP}:
+                       (Rect){(width-clear_w)/2,bottom-MOBILE_CONTROL_LP,clear_w,MOBILE_CONTROL_LP};
+    return o;
+}
 
-    desktop_state.task_ids[index]=wayland_window_id(index);
-    mobile_overview_action(a,(Rect){left,row_y,grid.action_width,key},D_ACTIVATE+index,false,title);
-    mobile_overview_action(a,(Rect){right-grid.action_width,row_y,grid.action_width,key},D_CLOSE+index,true,title);
+static int64_t mobile_overview_max(const MobileOverview *o){
+    return o->count>1?(int64_t)(o->count-1)*o->step:0;
+}
+
+static float mobile_overview_ease(uint64_t start,uint64_t now){
+    if(!start||now>=start+MOBILE_OVERVIEW_SNAP_MS)return 1.f;
+    float t=(float)(now-start)/(float)MOBILE_OVERVIEW_SNAP_MS,u=1.f-t;
+    return 1.f-u*u*u;
+}
+
+static int64_t mobile_overview_offset(const App *a){
+    if(mobile_carousel.snap_at&&a->now<mobile_carousel.snap_at+MOBILE_OVERVIEW_SNAP_MS){
+        float e=mobile_overview_ease(mobile_carousel.snap_at,a->now);
+        return mobile_carousel.snap_from+(int64_t)((float)(mobile_carousel.snap_to-mobile_carousel.snap_from)*e);
+    }
+    return mobile_carousel.scroll;
+}
+
+static bool mobile_overview_animating(const App *a){
+    return mobile_carousel.snap_at&&a->now<mobile_carousel.snap_at+MOBILE_OVERVIEW_SNAP_MS;
+}
+
+static Rect mobile_overview_card(const App *a,const MobileOverview *o,int slot){
+    Rect r={(o->width-o->card_w)/2-slot*o->step+(int)mobile_overview_offset(a),o->card_y,o->card_w,o->card_h};
+    if(slot==mobile_carousel.card&&mobile_carousel.dragging&&!mobile_carousel.sideways)r.y+=mobile_carousel.dy;
+    return r;
+}
+
+static void mobile_overview_snap(App *a,const MobileOverview *o,int64_t target){
+    target=CLAMP(target,0,mobile_overview_max(o));
+    mobile_carousel.snap_from=mobile_overview_offset(a);
+    mobile_carousel.snap_to=mobile_carousel.scroll=target;
+    mobile_carousel.snap_at=a->now?a->now:1;
+    a->dirty=true;
+}
+
+/* The card in the middle, and the card a keyboard focus stands on (its card or its Close key). */
+static int mobile_overview_middle(const App *a,const MobileOverview *o){
+    int64_t at=mobile_carousel.snap_at?mobile_carousel.snap_to:mobile_overview_offset(a);
+    return o->count?(int)CLAMP((at+o->step/2)/o->step,0,o->count-1):-1;
+}
+
+static int mobile_overview_focus_slot(const App *a){
+    if(a->focus<0||a->focus>=(int)G_N_ELEMENTS(a->buttons))return -1;
+    int id=a->buttons[a->focus].action;
+    if(id>=D_ACTIVATE&&id<D_ACTIVATE+WINDOW_ACTION_CAPACITY)return id-D_ACTIVATE;
+    if(id>=D_CLOSE&&id<D_CLOSE+WINDOW_ACTION_CAPACITY)return id-D_CLOSE;
+    return -1;
+}
+
+static void mobile_overview_clear(App *a){
+    MobileOverview o=mobile_overview_layout(a);
+    uint32_t ids[WINDOW_ACTION_CAPACITY];
+    for(int slot=0;slot<o.count;slot++)ids[slot]=wayland_window_id(o.order[slot]);
+    for(int slot=0;slot<o.count;slot++)(void)wayland_window_close_id(ids[slot]);
+    mobile_carousel.scroll=mobile_carousel.snap_at=0;
+    a->dirty=true;
+}
+
+static void mobile_overview_identity(int index,int *glyph,int *tone,const char **detail){
+    const char *app=wayland_window_app_id(index);
+    static const int tones[]={0,2,3,4,1,5};
+    *glyph=ICON_WINDOWS;*tone=tones[g_str_hash(app)%G_N_ELEMENTS(tones)];*detail=app;
+    if(!strcmp(app,mobile_terminal_app_id)){*glyph=ICON_TERMINAL;*tone=2;*detail=tr("Current user session");}
+    else if(!strcmp(app,"org.dodaskot.MainlineShell.Files")){*glyph=A_FILES;*tone=0;}
+    else if(!strcmp(app,"org.dodaskot.MainlineShell.Browser")){*glyph=ICON_BROWSER;*tone=3;}
+}
+
+static void mobile_overview_window(App *a,const MobileOverview *o,int slot){
+    int index=o->order[slot],glyph,tone;
+    const char *title=wayland_window_title(index),*detail;
+    mobile_overview_identity(index,&glyph,&tone,&detail);
+    desktop_state.task_ids[slot]=wayland_window_id(index);
+    Rect card=mobile_overview_card(a,o,slot);
+    Rect head={card.x,card.y-MOBILE_OVERVIEW_HEAD+2,card.w,MOBILE_CONTROL_LP};
+    Rect close={head.x+head.w-MOBILE_CONTROL_LP,head.y,MOBILE_CONTROL_LP,MOBILE_CONTROL_LP};
+    char focus_name[320],close_name[320];
+    snprintf(focus_name,sizeof(focus_name),"%s: %s",tr("Focus"),title);
+    snprintf(close_name,sizeof(close_name),"%s: %s",tr("Close"),title);
+    /* A narrower canvas than the output (landscape) would cut a neighbour in the middle of the screen: there
+       only whole cards are drawn; a portrait phone's neighbours peek in at the screen's edges. */
+    bool visible=card.x+card.w>0&&card.x<o->width&&
+                 (o->width>=desktop_file_output_width||(card.x>=0&&card.x+card.w<=o->width));
+    /* a card cut by the screen's edge shows its glass only: its heading and Close key belong to a whole card */
+    bool whole=card.x>=0&&card.x+card.w<=o->width;
+    if(whole){
+        desktop_home_card_icon(a,glyph,head.x+2,head.y+8,32,ORANGE);
+        raw_text(true);
+        mobile_home_label(a,(Rect){head.x+42,head.y,head.w-42-MOBILE_CONTROL_LP-6,head.h},MOBILE_FONT_TILE,1,TEXT,title,false);
+        raw_text(false);
+        mobile_home_button(a,close,D_CLOSE+slot,ICON_CLOSE,close_name,true);
+    }else register_labeled_button(a,close,D_CLOSE+slot,true,0,close_name);
+    if(visible){
+        desktop_settings_tile(a,card,0,28,tone);
+        bool held=mobile_carousel.down&&!mobile_carousel.dragging&&mobile_carousel.card==slot;
+        if(held)mobile_touch_face(a,card,28,true);
+        int icon_y=card.y+MAX(16,card.h*30/100-MOBILE_OVERVIEW_ICON_LP/2);
+        desktop_home_card_icon(a,glyph,card.x+(card.w-MOBILE_OVERVIEW_ICON_LP)/2,icon_y,MOBILE_OVERVIEW_ICON_LP,ORANGE);
+        int text_y=icon_y+MOBILE_OVERVIEW_ICON_LP+14;
+        raw_text(true);
+        mobile_home_label(a,(Rect){card.x+16,text_y,card.w-32,60},MOBILE_FONT_SECTION,2,TEXT,title,true);
+        if(detail[0]&&strcmp(detail,title))
+            mobile_home_label(a,(Rect){card.x+16,text_y+62,card.w-32,22},DESKTOP_FONT_BODY,1,MUTED,detail,true);
+        raw_text(false);
+    }
+    register_labeled_button(a,card,D_ACTIVATE+slot,true,0,focus_name);
 }
 
 static void mobile_overview_draw(App *a){
-    const int pad=MOBILE_PAGE_MARGIN_LP,gap=MOBILE_GRID_GAP_LP;
-    Rect view=mobile_home_viewport(a);
-    mobile_home_label(a,(Rect){pad,MOBILE_HOME_STATUS_HEIGHT,view.w-2*pad,42},
-                      MOBILE_HOME_TITLE_FONT,1,TEXT,tr("Windows"),false);
-    char summary[192];
-    mobile_overview_summary(summary,sizeof(summary));
-    mobile_home_label(a,(Rect){pad,MOBILE_HOME_STATUS_HEIGHT+42,view.w-2*pad,30},
-                      MOBILE_FONT_SECONDARY,2,MUTED,summary,false);
-
-    MobileOverviewGrid grid=mobile_overview_grid();
-    int count=wayland_has_window_management()?wayland_window_count():0;
-    int rows=(count+grid.columns-1)/grid.columns;
-    a->home_content=rows?rows*grid.step-gap:0;
-    a->home_scroll=MIN(a->home_scroll,home_max_scroll(a));
-
-    a->clip_active=true;
-    a->clip=view;
-    int first=(int)(a->home_scroll/grid.step)*grid.columns;
-    for(int index=first;index<count;++index){
-        int y=view.y+(index/grid.columns)*grid.step-(int)a->home_scroll;
-        if(y>=view.y+view.h)break;
-        int x=pad+(index%grid.columns)*(grid.width+gap);
-        mobile_overview_card(a,(Rect){x,y,grid.width,grid.height},grid,index);
+    MobileOverview o=mobile_overview_layout(a);
+    int focus_slot=mobile_overview_focus_slot(a);  /* read before this frame registers its buttons */
+    a->home_content=0;a->home_scroll=0;  /* the cards move sideways; the page does not scroll */
+    int64_t most=mobile_overview_max(&o);
+    if(mobile_carousel.scroll>most){mobile_carousel.scroll=most;mobile_carousel.snap_at=0;}
+    if(!o.count){
+        const int pad=MOBILE_PAGE_MARGIN_LP;
+        char summary[192];
+        mobile_overview_summary(summary,sizeof(summary));
+        mobile_home_label(a,(Rect){pad,MOBILE_HOME_STATUS_HEIGHT,o.width-2*pad,42},
+                          MOBILE_HOME_TITLE_FONT,1,TEXT,tr("Windows"),false);
+        mobile_home_label(a,(Rect){pad,o.band.y+o.band.h/2-30,o.width-2*pad,60},MOBILE_FONT_BODY,2,MUTED,summary,true);
+        mobile_carousel.focused=-1;
+        return;
     }
-    a->clip_active=false;
-    scroll_indicator(a,(Rect){view.w-8,view.y+4,3,MAX(0,view.h-8)},
-                     a->home_scroll,a->home_content,ORANGE);
+    /* A keyboard focus brings its card to the middle. */
+    if(focus_slot>=0&&focus_slot<o.count&&focus_slot!=mobile_carousel.focused&&!mobile_carousel.down)
+        mobile_overview_snap(a,&o,(int64_t)focus_slot*o.step);
+    mobile_carousel.focused=focus_slot;
+    /* Left to right, oldest first: the reading and Tab order follow what is seen. */
+    for(int slot=o.count-1;slot>=0;slot--)mobile_overview_window(a,&o,slot);
+    mobile_home_button(a,o.clear,MOBILE_OVERVIEW_CLEAR,0,tr("Clear all"),true);
+}
+
+/* A finger on the cards: sideways moves them, up closes the card's window, a tap returns to it. The heading,
+   Close keys, Clear all and the navigation are plain buttons. */
+static bool mobile_overview_pointer(App *a,bool down,int x,int y){
+    if(!mobile_carousel.down&&!mobile_overview_shown(a))return false;
+    MobileOverview o=mobile_overview_layout(a);
+    if(down&&!a->pointer_down){
+        if(!o.count||!inside(o.band,x,y))return false;
+        a->pointer_down=true;a->pressed_action=0;
+        mobile_carousel.down=true;mobile_carousel.dragging=false;
+        mobile_carousel.x0=x;mobile_carousel.y0=y;mobile_carousel.dx=mobile_carousel.dy=0;
+        mobile_carousel.scroll0=mobile_carousel.scroll=mobile_overview_offset(a);mobile_carousel.snap_at=0;
+        mobile_carousel.card=-1;
+        for(int slot=0;slot<o.count;slot++)if(inside(mobile_overview_card(a,&o,slot),x,y)){mobile_carousel.card=slot;break;}
+        a->dirty=true;
+        return true;
+    }
+    if(!mobile_carousel.down)return false;
+    int dx=x-mobile_carousel.x0,dy=y-mobile_carousel.y0;
+    if(down){
+        if(!mobile_carousel.dragging&&(abs(dx)>MOBILE_OVERVIEW_SLOP||abs(dy)>MOBILE_OVERVIEW_SLOP)){
+            mobile_carousel.dragging=true;mobile_carousel.sideways=abs(dx)>=abs(dy);
+        }
+        if(mobile_carousel.dragging){
+            if(mobile_carousel.sideways)
+                mobile_carousel.scroll=CLAMP(mobile_carousel.scroll0+dx,-80,mobile_overview_max(&o)+80);
+            else mobile_carousel.dy=dy<0?dy:dy/4;
+            a->dirty=true;
+        }
+        return true;
+    }
+    a->pointer_down=false;mobile_carousel.down=false;
+    int card=mobile_carousel.card;
+    if(!mobile_carousel.dragging){
+        if(card>=0)action(a,D_ACTIVATE+card);
+    }else if(mobile_carousel.sideways){
+        int64_t step=o.step,from=mobile_carousel.scroll0,target=(from+step/2)/step*step;
+        /* a short swipe is enough, as in the Recovery's overview */
+        if(dx>MOBILE_OVERVIEW_SWIPE)target=(from/step+1)*step;
+        else if(dx<-MOBILE_OVERVIEW_SWIPE)target=((from+step-1)/step-1)*step;
+        mobile_overview_snap(a,&o,target);
+    }else if(card>=0&&mobile_carousel.dy<-MOBILE_OVERVIEW_CLOSE_DRAG)action(a,D_CLOSE+card);
+    mobile_carousel.dragging=false;mobile_carousel.dy=0;mobile_carousel.card=-1;
+    a->dirty=true;
+    return true;
+}
+
+static bool mobile_overview_wheel(App *a,int notches){
+    if(!mobile_overview_shown(a))return false;
+    MobileOverview o=mobile_overview_layout(a);
+    if(o.count>1){
+        int middle=mobile_overview_middle(a,&o);
+        mobile_overview_snap(a,&o,(int64_t)CLAMP(middle+(notches>0?1:-1),0,o.count-1)*o.step);
+    }
+    return true;
+}
+
+/* Around a rotation or resize: the card in the middle before is the card in the middle after. */
+static int mobile_overview_middle_card(const App *a){
+    MobileOverview o=mobile_overview_layout(a);
+    return mobile_overview_middle(a,&o);
+}
+
+static void mobile_overview_keep_card(App *a,int slot){
+    MobileOverview o=mobile_overview_layout(a);
+    mobile_carousel.snap_at=0;mobile_carousel.down=mobile_carousel.dragging=false;mobile_carousel.card=-1;
+    mobile_carousel.scroll=slot>0?CLAMP((int64_t)slot*o.step,0,mobile_overview_max(&o)):0;
+    a->dirty=true;
+}
+
+/* Left/Right step through the cards (older lie to the left), Home/End go to the oldest and the newest and
+   Delete closes the focused or middle card's window; Tab, Enter and Escape keep the shell's routes. */
+static bool mobile_overview_key(App *a,uint32_t key,bool pressed){
+    if(!mobile_overview_shown(a))return false;
+    if(key!=KEY_LEFT&&key!=KEY_RIGHT&&key!=KEY_HOME&&key!=KEY_END&&key!=KEY_DELETE&&
+       key!=KEY_PAGEUP&&key!=KEY_PAGEDOWN)return false;
+    MobileOverview o=mobile_overview_layout(a);
+    if(!o.count)return key==KEY_DELETE;
+    if(!pressed)return true;
+    int focused=mobile_overview_focus_slot(a),slot=focused>=0?focused:mobile_overview_middle(a,&o);
+    if(key==KEY_DELETE){action(a,D_CLOSE+slot);return true;}
+    int target=key==KEY_LEFT||key==KEY_PAGEDOWN?slot+1:key==KEY_RIGHT||key==KEY_PAGEUP?slot-1:
+               key==KEY_HOME?o.count-1:0;
+    target=CLAMP(target,0,o.count-1);
+    mobile_overview_snap(a,&o,(int64_t)target*o.step);
+    for(int n=0;n<a->button_count;n++)if(a->buttons[n].action==D_ACTIVATE+target){a->focus=n;break;}
+    mobile_carousel.focused=target;
+    desktop_focus_visible=true;
+    return true;
 }
 
 #endif

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Check mobile overview hitboxes, reflow and actions against native Wayland windows."""
+"""Check the mobile Windows carousel: hitboxes, reflow, gestures and keys against native Wayland windows."""
 import argparse
 from contextlib import ExitStack, closing
 import json
@@ -31,9 +31,9 @@ def exercise(stage, artifacts, gpu, ukrainian):
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"theme": "daylight", "language": int(ukrainian), "effects": 2,
                                     "animation": 5, "glass_motion": False}) + "\n")
-    labels = ("Домівка", "Вікна", "Активувати", "Закрити", "Вікон: {}", "Немає відкритих вікон") if ukrainian else (
-        "Home", "Windows", "Focus", "Close", "Windows: {}", "No application windows")
-    home_label, windows_label, focus_label, close_label, count_label, empty_label = labels
+    labels = ("Домівка", "Вікна", "Активувати", "Закрити", "Вікон: {}", "Немає відкритих вікон", "Очистити все") \
+        if ukrainian else ("Home", "Windows", "Focus", "Close", "Windows: {}", "No application windows", "Clear all")
+    home_label, windows_label, focus_label, close_label, count_label, empty_label, clear_label = labels
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_HELPER=str(lib / "desktop.py"),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", MAINLINE_SHELL_PROFILE="1",
                MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile", XKB_DEFAULT_LAYOUT="us",
@@ -140,13 +140,34 @@ def exercise(stage, artifacts, gpu, ukrainian):
             clients[title] = client, live["id"]
 
         frames = {}
-        for name, mode, transform, size, columns in (
-            ("compact", "640x1120", "normal", (320, 560), 1),
-            ("portrait", "720x1600", "normal", (360, 800), 1),
-            ("landscape-90", "720x1600", "90", (800, 360), 2),
-            ("wide-portrait", "1080x2408", "normal", (540, 1204), 1),
-            ("wide-landscape-270", "1080x2408", "270", (1204, 540), 2),
-            ("portrait-return", "720x1600", "normal", (360, 800), 1),
+
+        def cards(frame, size):
+            """Every window's card and Close key, and the whole card nearest the middle of the screen."""
+            found = {}
+            for index in range(1, 9):
+                title = f"Mobile window {index}"
+                card, close = named(frame, f"{focus_label}: {title}"), named(frame, f"{close_label}: {title}")
+                if card is not None and close is not None:
+                    found[title] = (box(card), box(close))
+            whole = {title: rects for title, rects in found.items()
+                     if 0 <= rects[0][0] and rects[0][0] + rects[0][2] <= size[0] and rects[0][2] > 0}
+            if not whole:
+                return found, None
+            middle = min(whole, key=lambda title: abs(whole[title][0][0] + whole[title][0][2] // 2 - size[0] // 2))
+            return found, middle
+
+        def wait_middle(frame, size, title, reason):
+            return wait_for(lambda: cards(frame, size)[1] == title or None, reason, shell)
+
+        # The Recovery-style carousel (2026-12-04): the most recent window in the middle, older ones to the left,
+        # each card whole on screen when in the middle, with a 48 lp Close key above it; Clear all is 48 lp tall.
+        for name, mode, transform, size in (
+            ("compact", "640x1120", "normal", (320, 560)),
+            ("portrait", "720x1600", "normal", (360, 800)),
+            ("landscape-90", "720x1600", "90", (800, 360)),
+            ("wide-portrait", "1080x2408", "normal", (540, 1204)),
+            ("wide-landscape-270", "1080x2408", "270", (1204, 540)),
+            ("portrait-return", "720x1600", "normal", (360, 800)),
         ):
             resize(mode, transform, size)
             frame = overview()
@@ -154,56 +175,102 @@ def exercise(stage, artifacts, gpu, ukrainian):
             wait_for(lambda: frame.get_description() == expected_description, expected_description, shell)
 
             def sample():
-                nodes = [named(frame, f"{verb}: Mobile window {i}") for i in (1, 2) for verb in (focus_label, close_label)]
-                if not all(nodes):
-                    return None
-                first, close, second, _ = measures = [box(node) for node in nodes]
-                # AT-SPI clears controls from the previous layout while a rotation is committed.
-                if any(width <= 0 or height <= 0 for _, _, width, height in measures):
-                    return None
+                found, middle = cards(frame, size)
+                clear = named(frame, clear_label)
                 nav = named(frame, windows_label)
-                if nav is None or box(nav)[1] < size[1] - 95 or box(nav)[1] >= size[1]:
+                if len(found) != 8 or middle is None or clear is None or nav is None:
                     return None
-                if (first[1] == second[1]) != (columns == 2):
+                card, close = found[middle]
+                clear_box, nav_box = box(clear), box(nav)
+                if nav_box[1] < size[1] - 95 or nav_box[1] >= size[1] or clear_box[3] != 48:
                     return None
-                if first[0] + first[2] > close[0] or first[0] >= size[0] or second[0] >= size[0]:
+                if close[2:] != (48, 48) or close[1] + close[3] > card[1] or close[0] + close[2] > card[0] + card[2]:
                     return None
-                return measures
+                # Clear all stands below the cards, or at the top right of a short landscape; never on a card.
+                def apart(r, s):
+                    return r[0] + r[2] <= s[0] or s[0] + s[2] <= r[0] or r[1] + r[3] <= s[1] or s[1] + s[3] <= r[1]
+                if not (apart(clear_box, card) and apart(clear_box, close) and clear_box[1] + 48 <= nav_box[1]):
+                    return None
+                order = sorted(found, key=lambda title: found[title][0][0])
+                return {"middle": middle, "card": card, "close": close, "clear": clear_box, "order": order}
 
-            measures = wait_for(sample, f"{name} overview bounds", shell)
-            assert all(w >= 48 and h == 48 for _, _, w, h in measures), measures
-            assert all(0 <= x < x + w <= size[0] and 0 <= y < y + h < size[1]-80
-                       for x, y, w, h in measures), measures
-            if frames:
-                assert [box[2:] for box in measures] == [box[2:] for box in frames["compact"]["controls"]], measures
-            frames[name] = {"viewport": size, "transform": transform, "columns": columns, "controls": measures}
+            measures = wait_for(sample, f"{name} overview carousel", shell)
+            card = measures["card"]
+            assert card[2] >= 144 and card[3] >= 120 and 0 <= card[1] and card[1] + card[3] < size[1] - 80, measures
+            frames[name] = {"viewport": size, "transform": transform, **measures}
             capture(name, size)
 
         frame = page(windows_label)
-        assert named(frame, f"{focus_label}: Mobile window 8") is None
-        pointer.send("move 140 400 360 800")
-        pointer.send("scroll 60")
-        window_button(frame, f"{focus_label}: Mobile window 8")
+        order = frames["portrait-return"]["order"]  # left to right: oldest first
+        newest, oldest = order[-1], order[0]
+        assert frames["portrait-return"]["middle"] == newest, frames["portrait-return"]
+        pointer.send("move 180 400 360 800")
+        pointer.send("scroll 10")
+        wait_middle(frame, (360, 800), order[-2], "the wheel moves to the next older card")
         capture("scrolled", (360, 800))
-        key(102)  # Home
-        first = window_button(frame, f"{focus_label}: Mobile window 1")
-        key(15)  # Tab into the first window action.
+        key(102)  # Home: the oldest card, focused
+        wait_middle(frame, (360, 800), oldest, "Home shows the oldest card")
+        first = window_button(frame, f"{focus_label}: {oldest}")
         wait_for(lambda: first.get_state_set().contains(Atspi.StateType.FOCUSED), "keyboard-visible focus", shell)
         key(28)  # Enter activates only that window.
-        _, target = clients["Mobile window 1"]
+        _, target = clients[oldest]
         wait_for(lambda: any(w["id"] == target and w["focused"] for w in state()["windows"]),
-                 "keyboard activation of the first window", shell)
+                 "keyboard activation of the oldest window", shell)
 
         frame = overview()
-        key(107)  # End
-        close = window_button(frame, f"{close_label}: Mobile window 8")
-        tap(close, (360, 800))
-        last, closed_id = clients["Mobile window 8"]
-        wait_for(lambda: last.poll() is not None, "selected window closed", shell)
-        wait_for(lambda: frame.get_description() == count_label.format(7), "live overview count updated", shell)
-        assert {w["id"] for w in state()["windows"]} == {item[1] for item in clients.values()} - {closed_id}
+        key(107)  # End: the newest card (the window just activated is now the most recent), focused
+        def rightmost():
+            found = cards(frame, (360, 800))[0]
+            return max(found, key=lambda title: found[title][0][0]) if len(found) == 8 else None
+        newest_now = wait_for(lambda: (right := rightmost()) and cards(frame, (360, 800))[1] == right and right,
+                              "End shows the newest (rightmost) card in the middle", shell)
+        card_now = window_button(frame, f"{focus_label}: {newest_now}")
+        wait_for(lambda: card_now.get_state_set().contains(Atspi.StateType.FOCUSED), "End focuses its card", shell)
+        key(111)  # Delete closes the focused card's window.
+        deleted, deleted_id = clients[newest_now]
+        wait_for(lambda: deleted.poll() is not None, "Delete closed the focused window", shell)
+        wait_for(lambda: frame.get_description() == count_label.format(7), "live overview count after Delete", shell)
+
+        middle = wait_for(lambda: cards(frame, (360, 800))[1], "a card in the middle", shell)
+        tap(window_button(frame, f"{close_label}: {middle}"), (360, 800))
+        tapped, tapped_id = clients[middle]
+        wait_for(lambda: tapped.poll() is not None, "Close key closed the middle window", shell)
+        wait_for(lambda: frame.get_description() == count_label.format(6), "live overview count after Close", shell)
         capture("after-close", (360, 800))
+
+        def swipe(start, end, size=(360, 800)):
+            pointer.send(f"move {start[0]} {start[1]} {size[0]} {size[1]}")
+            pointer.send("press")
+            for step in range(1, 9):
+                x = start[0] + (end[0] - start[0]) * step // 8
+                y = start[1] + (end[1] - start[1]) * step // 8
+                pointer.send(f"move {x} {y} {size[0]} {size[1]}")
+                time.sleep(.02)
+            pointer.send("release")
+
+        middle = wait_for(lambda: cards(frame, (360, 800))[1], "a card after closing", shell)
+        card = cards(frame, (360, 800))[0][middle][0]
+        centre = (card[0] + card[2] // 2, card[1] + card[3] // 2)
+        swipe(centre, (centre[0] + 120, centre[1]))  # sideways: the older neighbour comes to the middle
+        older = wait_for(lambda: (now := cards(frame, (360, 800))[1]) != middle and now, "a sideways swipe", shell)
+        card = cards(frame, (360, 800))[0][older][0]
+        centre = (card[0] + card[2] // 2, card[1] + card[3] // 2)
+        swipe(centre, (centre[0], max(60, centre[1] - 260)))  # up: its window closes
+        swiped, swiped_id = clients[older]
+        wait_for(lambda: swiped.poll() is not None, "a card swiped up closed its window", shell)
+        wait_for(lambda: frame.get_description() == count_label.format(5), "live overview count after swipe", shell)
+        closed = {deleted_id, tapped_id, swiped_id}
+        assert {w["id"] for w in state()["windows"]} == {item[1] for item in clients.values()} - closed
+        capture("after-swipe", (360, 800))
         key(1)  # Escape follows the mobile Back route.
+        page(home_label)
+
+        frame = overview()
+        tap(window_button(frame, clear_label), (360, 800))
+        wait_for(lambda: frame.get_description() == empty_label, "Clear all closed every window", shell)
+        wait_for(lambda: not state()["windows"], "no windows remain", shell)
+        capture("cleared", (360, 800))
+        key(1)
         page(home_label)
 
         overview()
@@ -226,13 +293,14 @@ def exercise(stage, artifacts, gpu, ukrainian):
         dispatches = [int(entry[3]) for entry in presented if entry[3]]
         assert dispatches, "no presentation feedback was linked to overview input"
         return {"views": frames, "scale": 2, "language": "uk" if ukrainian else "en",
-                "focused_window": target, "closed_window": closed_id,
+                "focused_window": target, "closed_windows": sorted(closed),
                 "presentation": {"samples": len(presented), "flags": sorted({int(entry[1]) for entry in presented}),
                                  "refresh_ns": sorted({int(entry[5]) for entry in presented}),
                                  "commit_median_us": median(commits), "commit_p95_us": quantiles(commits, n=20)[18],
                                  "input_samples": len(dispatches), "input_median_us": median(dispatches)},
-                "actions": ["open from Home", "native overview", "wheel scroll", "Home/End", "Tab/Enter activation",
-                            "pointer close", "Escape to Home", "edge drag cancels below threshold", "edge Back on both sides"]}
+                "actions": ["open from Home", "native carousel", "wheel to the older card", "Home/End focus",
+                            "Enter activation", "Delete closes", "Close key", "sideways swipe", "swipe up closes",
+                            "Clear all", "Escape to Home", "edge drag cancels below threshold", "edge Back on both sides"]}
 
 
 if __name__ == "__main__":

@@ -860,6 +860,7 @@ static void mobile_panel_scroll_reset(void);
 static void mobile_panel_begin_touch(const App *a,int x,int y);
 static bool mobile_panel_scroll_drag(App *a,int x,int y);
 static Rect mobile_home_viewport(const App *a);
+static bool mobile_overview_pointer(App *a,bool down,int x,int y);
 static bool desktop_media_fixed(const App *a);
 static bool mobile_player_fixed(const App *a);
 static Rect mobile_player_viewport(void);
@@ -12144,6 +12145,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     if(recents_pointer(a,down,x,y))return;
     if(web_pointer(a,down,x,y))return;
 #ifdef MAINLINE_SHELL
+    if(mobile_overview_pointer(a,down,x,y))return;
     if(mobile_glass_slider_pointer(a,down,x,y))return;
     if(desktop_settings_slider_pointer(a,down,x,y))return;
 #endif

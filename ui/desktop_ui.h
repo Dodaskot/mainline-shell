@@ -1269,6 +1269,7 @@ static bool desktop_action(App*a,int id){
     }
     if(id>=D_ACTIVATE&&id<D_ACTIVATE+WINDOW_ACTION_CAPACITY){if(!wayland_window_activate_id(desktop_state.task_ids[id-D_ACTIVATE]))toast(a,"This window is no longer available");return true;}
     if(id>=D_CLOSE&&id<D_CLOSE+WINDOW_ACTION_CAPACITY){if(!wayland_window_close_id(desktop_state.task_ids[id-D_CLOSE]))toast(a,"This window is no longer available");a->dirty=true;return true;}
+    if(id==MOBILE_OVERVIEW_CLEAR){mobile_overview_clear(a);return true;}
     if(id==A_PLAYER||id==D_MEDIA){a->qs.visible=false;a->page_scroll=0;screen(a,PLAYER);return true;}
     if(id==A_PL_OUTPUT){(void)desktop_spawn(a,"role","sound",NULL,NULL);return true;}
     if((id>=A_PL_TAB && id<=A_PL_CLOSE_PIP)||(id>=A_PL_ITEM && id<A_PL_ITEM+MEDIA_QUEUE_MAX)||

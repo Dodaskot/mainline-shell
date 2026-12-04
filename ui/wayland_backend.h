@@ -713,8 +713,7 @@ static bool shell_wl_size(int width,int height){
     bool was_rename_review=desktop_file_rename_review(a);
     int previous_volume_columns=mobile_file_volumes_columns();
     bool overview=resized&&desktop_windows_visible(a)&&mobile_home_fixed(a);
-    MobileOverviewGrid previous_overview={0};
-    if(overview)previous_overview=mobile_overview_grid();
+    int overview_middle=overview?mobile_overview_middle_card(a):-1;
     bool catalog=resized&&desktop_apps_fixed(a);
     int previous_apps_columns=catalog?desktop_apps_columns():0;
     if(catalog)desktop_apps_remember_focus(a,a->focus);
@@ -724,11 +723,7 @@ static bool shell_wl_size(int width,int height){
     desktop_files_preview_room=desktop_files_wide&&width>=940;
     desktop_file_output_width=width;desktop_file_output_height=height;
     if(overview&&mobile_home_fixed(a)){
-        MobileOverviewGrid current=mobile_overview_grid();
-        if(current.columns!=previous_overview.columns||current.step!=previous_overview.step){
-            int64_t first=a->home_scroll/previous_overview.step*previous_overview.columns;
-            a->home_scroll=first/current.columns*current.step;
-        }
+        mobile_overview_keep_card(a,overview_middle);  /* the same card stays in the middle after a rotation */
         a->focus=-1;
     }
     if(catalog&&desktop_apps_columns()!=previous_apps_columns){
@@ -1078,7 +1073,8 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
     int notches=(int)shell_wl.axis;
     if(notches){
         shell_wl.axis-=notches;
-        if(!mobile_panel_wheel(shell_wl.app,notches))mouse_wheel(shell_wl.app,-notches);
+        if(!mobile_panel_wheel(shell_wl.app,notches)&&!mobile_overview_wheel(shell_wl.app,notches))
+            mouse_wheel(shell_wl.app,-notches);
     }
 }
 static const struct wl_pointer_listener shell_wl_pointer_listener={
@@ -1408,6 +1404,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         text_controls=focused!=A_FS_CARET&&focused!=D_TEXT_FIND;
     }
     if((!editing||a->qs.visible||text_controls)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+        if(!a->qs.visible&&mobile_overview_key(a,key,pressed))return;
         if (!a->qs.visible && desktop_windows_visible(a) &&
             (key == KEY_PAGEUP || key == KEY_PAGEDOWN || key == KEY_HOME || key == KEY_END)) {
             if (pressed) {
@@ -1416,7 +1413,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
                 if (key == KEY_HOME) offset = 0;
                 else if (key == KEY_END) offset = home_max_scroll(a);
                 else {
-                    int row=mobile_home_fixed(a)?mobile_overview_grid().step:WINDOW_ROW_STEP;
+                    int row=WINDOW_ROW_STEP;
                     int page = MAX(row,desktop_windows_viewport(a).h-row);
                     offset += key == KEY_PAGEUP ? -page : page;
                 }
@@ -2650,7 +2647,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(a->kb_bubble_until){if(a->now>=a->kb_bubble_until){a->kb_bubble_until=0;a->kb_bubble_cp=0;}a->dirty=true;}
         if(a->toast_until&&a->now>=a->toast_until){a->toast_until=0;a->dirty=true;}
         animation_demo_tick(a);
-        if(a->pointer_down||a->kinetic.active||recents_animating(a))a->dirty=true;
+        if(a->pointer_down||a->kinetic.active||recents_animating(a)||mobile_overview_animating(a))a->dirty=true;
         if(a->qs.visible&&!a->pointer_down&&!a->qs.dragging&&a->qs.target>0){
             int height=desktop_panel_height(a);
             if(a->qs.target!=height)qs_settle(a,(float)height);
@@ -2699,7 +2696,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         if(smoke_frames&&w->callbacks>=smoke_frames)break;
         int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||
-            recents_animating(a)||animation_demo_active(a)||desktop_settings_motion_busy()?16:(a->job.pid||terminal_session_open(a)?40:100);
+            recents_animating(a)||mobile_overview_animating(a)||animation_demo_active(a)||desktop_settings_motion_busy()?16:(a->job.pid||terminal_session_open(a)?40:100);
         if(!shell_wl_wait(timeout)){fprintf(stderr,"mainline-shell: Wayland connection ended: %s\n",strerror(errno));rc=1;break;}
     }
     if(smoke_frames)printf("{\"ok\":%s,\"backend\":\"%s\",\"submitted\":%u,\"frame_callbacks\":%u,\"buffer_releases\":%u,\"buffer_scale\":%d,\"windows\":%d,\"gpu\":%s}\n",
