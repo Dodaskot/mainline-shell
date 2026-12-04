@@ -1581,7 +1581,8 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         while(*part)hw_type_character(a,utf8_next(&part));
         return;
     }
-    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(a->screen==WEB_BROWSER&&a->web_mode))){
+    if(!ctrl&&!alt&&cp>=32&&(a->kb_drawn||desktop_file_prompt_window(a)||(desktop_file_fixed_dialog(a)&&a->screen==FILE_PROMPT)||
+                            (a->screen==WEB_BROWSER&&a->web_mode))){
         hw_type_character(a,cp);a->dirty=true;return;
     }
     if(!ctrl&&!alt&&cp>=32&&a->screen==WEB_BROWSER&&web_page_shown(a)){

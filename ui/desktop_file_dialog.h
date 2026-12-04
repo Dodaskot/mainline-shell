@@ -12,11 +12,21 @@ enum {
     DESKTOP_FILE_DIALOG_FOLDER_HEIGHT=228,
     DESKTOP_FILE_DIALOG_TARGET_HEIGHT=282,
     DESKTOP_FILE_REVIEW_PATH_LINES=3,
-    DESKTOP_FILE_DIALOG_PIXELS=DESKTOP_FILE_REVIEW_HEIGHT*3/2,
+    DESKTOP_FILE_DIALOG_MAX_HEIGHT=460,
+    DESKTOP_FILE_DIALOG_PIXELS=MAX(DESKTOP_FILE_REVIEW_HEIGHT,DESKTOP_FILE_DIALOG_MAX_HEIGHT)*3/2,
 };
+/* The PC leaf dialogs (desktop_file_leaf.h): reviews, prompts, discard and results. */
+static bool desktop_leaf_dialog(const App *a);
+static int desktop_leaf_dialog_height(App *a,int width);
+static int desktop_leaf_dialog_draw(App *a,Rect form,bool draw);
+static void desktop_leaf_dialog_background(App *a);
 static uint32_t desktop_file_dialog_pixels[NW*DESKTOP_FILE_DIALOG_PIXELS];
 
 static Rect desktop_file_dialog_form(const App *a){
+    if(desktop_leaf_dialog(a)){
+        int width=CLAMP(desktop_file_output_width-DESKTOP_FILE_DIALOG_MARGIN,1,DESKTOP_FILE_DIALOG_WIDTH);
+        return (Rect){0,0,width,desktop_leaf_dialog_height((App *)a,width)};
+    }
     int height=desktop_file_rename_review(a)?DESKTOP_FILE_REVIEW_HEIGHT:
                a->fs_prompt_kind==J_FS_QUERY?DESKTOP_FILE_DIALOG_SEARCH_HEIGHT:
                a->fs_prompt_kind==J_FS_MKDIR?DESKTOP_FILE_DIALOG_FOLDER_HEIGHT:
@@ -312,7 +322,9 @@ static void desktop_file_menu_overlay(App *a){
 
 static void desktop_file_dialog_render(App *a){
     int modal_focus=a->focus;
-    desktop_file_browser(a);
+    bool leaf=desktop_leaf_dialog(a);
+    if(leaf)desktop_leaf_dialog_background(a);
+    else desktop_file_browser(a);
     fx_flush(a);
     a->button_count=0;
     a->focus=modal_focus;
@@ -332,6 +344,12 @@ static void desktop_file_dialog_render(App *a){
     desktop_file_dialog_pane(a,form,DESKTOP_FRAME_RADIUS_LP,top,bottom);
     if(review){
         desktop_file_review_draw(a,form);
+        goto finish;
+    }
+    if(leaf){
+        (void)desktop_leaf_dialog_draw(a,form,true);
+        /* Only a prompt has a field to take the first keyboard focus. */
+        review=a->screen!=FILE_PROMPT;
         goto finish;
     }
     const char *title=search?"Search and filters":folder?"New folder":"Folder path";

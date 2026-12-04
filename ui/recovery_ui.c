@@ -835,6 +835,8 @@ static void render_desktop_text(App *a);
 static bool desktop_text_pointer(App *a,bool down,int x,int y);
 static bool desktop_leaf_window(const App *a);
 static int desktop_text_tap_x(const App *a,int *y);
+static bool desktop_leaf_dialog(const App *a);
+static bool desktop_text_page(const App *a);
 static bool mobile_notices_history_fixed(const App *a);
 static Rect mobile_notices_history_view(const App *a);
 static bool mobile_panel_fixed(const App *a);
@@ -5485,6 +5487,7 @@ static bool usb_session_open(const App*a);
 static void render_result(App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_text_dialog_fixed(a)){render_mobile_text_write_error(a);return;}
+    if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);return;}
 #endif
     /* In tiles (2026-11-11): what happened beside its sign, then the message, its first paragraph
        apart from the details that follow it. The text is translated whole before it is split. */
@@ -7077,7 +7080,7 @@ static void text_layout(App*a,bool prompt,int width){
     int mode=0;
 #ifdef MAINLINE_SHELL
     mode=prompt?DESKTOP_EDITOR_ATLAS:mobile_text_fixed(a)?DESKTOP_EDITOR_MOBILE:
-         desktop_text_fixed(a)?DESKTOP_EDITOR_PC:DESKTOP_EDITOR_ATLAS;
+         desktop_text_page(a)?DESKTOP_EDITOR_PC:DESKTOP_EDITOR_ATLAS;
 #endif
     if(a->text_row_count&&a->text_cache_prompt==prompt&&a->text_cache_mode==mode&&
        a->text_cache_width==width&&a->text_cache_length==length&&a->text_cache_hash==hash)return;
@@ -7586,7 +7589,8 @@ static unsigned int confirmation_pages(const FileRequest*q){
 }
 static unsigned file_review_pages(const App *a){
 #ifdef MAINLINE_SHELL
-    if(desktop_file_rename_review(a))return desktop_file_review_pages(&a->fs_pending);
+    if(desktop_file_rename_review(a)||(a->screen==FILE_CONFIRM&&desktop_leaf_dialog(a)))
+        return desktop_file_review_pages(&a->fs_pending);
     if(a->screen==FILE_CONFIRM&&mobile_text_dialog_fixed(a))return mobile_text_review_pages(a);
 #endif
     return confirmation_pages(&a->fs_pending);
@@ -7970,6 +7974,7 @@ static void render(App*a){
     case FILE_DISCARD:
 #ifdef MAINLINE_SHELL
         if(mobile_text_fixed(a)){render_mobile_text_discard(a);break;}
+        if(desktop_file_fixed_dialog(a)){desktop_file_dialog_render(a);break;}
 #endif
         heading(a,"Discard edits?","The file on storage has not been changed.",true);wrapped(a,40,360,640,2,TEXT,"Leave without saving these edits?",4);button(a,(Rect){28,1200,664,100},"Keep editing",A_BACK,true,true,0);button(a,(Rect){28,1330,664,100},"Hold 1 second to discard",A_FS_DISCARD,true,false,1000);break;
     }
@@ -12927,7 +12932,8 @@ static bool hw_key(App*a,unsigned code,int value){
     }
     if(!a->kb_drawn&&!(a->screen==WEB_BROWSER&&a->web_mode)
 #ifdef MAINLINE_SHELL
-       &&!desktop_file_prompt_window(a)&&!mobile_text_input(a)&&!mobile_text_dialog_input(a)
+       &&!desktop_file_prompt_window(a)&&!(desktop_file_fixed_dialog(a)&&a->screen==FILE_PROMPT)&&
+       !mobile_text_input(a)&&!mobile_text_dialog_input(a)
 #endif
     )return false;
     if(code==KEY_ENTER){action(a,A_KB_ENTER);a->dirty=true;return true;}

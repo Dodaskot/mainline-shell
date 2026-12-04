@@ -29,6 +29,84 @@ static bool desktop_text_fixed(const App *a){
     return desktop_leaf_frame(a)&&(a->screen==FILE_TEXT||a->screen==FILE_EDIT);
 }
 
+/* Dialogs keep the page they were opened from behind them. */
+enum DesktopLeafOrigin { LEAF_BROWSER, LEAF_TEXT, LEAF_INFO, LEAF_VOLUME, LEAF_VOLUMES };
+
+static bool desktop_leaf_prompt_kind(int kind){
+    return kind==A_FS_SAVE_AS||kind==J_FS_COPY||kind==J_FS_COPY_TREE||kind==J_FS_CHMOD||
+           kind==J_FS_CHOWN||kind==J_ARCHIVE_PACK;
+}
+
+static bool desktop_leaf_confirm_kind(const FileRequest *q){
+    if(!strcmp(q->volume,"userdata")&&(q->kind==J_FS_FORMAT||q->kind==J_FS_MOUNT))return false;
+    switch(q->kind){
+    case J_FS_WRITE:case J_FS_DELETE:case J_FS_DELETE_MANY:case J_FS_RENAME:case J_FS_COPY:case J_FS_COPY_TREE:
+    case J_FS_CHMOD:case J_FS_CHOWN:case J_ARCHIVE_PACK:case J_ARCHIVE_UNPACK:case J_FS_MOUNT:return true;
+    default:return false;
+    }
+}
+
+/* A file operation's outcome without the recovery's follow-up offers. */
+static bool desktop_leaf_result(const App *a){
+    if(a->screen!=RESULT||a->result_return<FILE_VOLUMES||a->result_return>FILE_DISCARD)return false;
+    if(a->systems_remove_offer||a->root_app_offer||a->zip_ran||a->first_boot_ready||a->flash_from_file)return false;
+    if(!a->successful&&(!strcmp(a->status,"OPERATION_BUSY")||!strcmp(a->status,"USB_EXPORT_ACTIVE")))return false;
+    return true;
+}
+
+static bool desktop_leaf_dialog(const App *a){
+    if(!desktop_leaf_frame(a))return false;
+    switch(a->screen){
+    case FILE_DISCARD:return true;
+    case FILE_PROMPT:return desktop_leaf_prompt_kind(a->fs_prompt_kind);
+    case FILE_CONFIRM:return desktop_leaf_confirm_kind(&a->fs_pending)&&!desktop_file_rename_review(a);
+    case RESULT:return desktop_leaf_result(a);
+    default:return false;
+    }
+}
+
+static int desktop_leaf_prompt_origin(int kind){
+    if(kind==A_FS_SAVE_AS)return LEAF_TEXT;
+    if(kind==J_FS_COPY||kind==J_FS_COPY_TREE||kind==J_FS_CHMOD||kind==J_FS_CHOWN||kind==J_FS_RENAME)return LEAF_INFO;
+    return LEAF_BROWSER;
+}
+
+static int desktop_leaf_screen_origin(const App *a,enum Screen s){
+    switch(s){
+    case FILE_TEXT:case FILE_EDIT:case FILE_DISCARD:return LEAF_TEXT;
+    case FILE_INFO:return LEAF_INFO;
+    case FILE_VOLUME:return LEAF_VOLUME;
+    case FILE_VOLUMES:return LEAF_VOLUMES;
+    case FILE_PROMPT:return desktop_leaf_prompt_origin(a->fs_prompt_kind);
+    default:return LEAF_BROWSER;
+    }
+}
+
+static int desktop_leaf_origin(const App *a){
+    switch(a->screen){
+    case FILE_DISCARD:return LEAF_TEXT;
+    case FILE_PROMPT:return desktop_leaf_prompt_origin(a->fs_prompt_kind);
+    case FILE_CONFIRM:return desktop_leaf_screen_origin(a,a->fs_confirm_from);
+    case RESULT:return desktop_leaf_screen_origin(a,a->result_return);
+    default:return desktop_leaf_screen_origin(a,a->screen);
+    }
+}
+
+static bool desktop_leaf_browser_dialog(const App *a){
+    return desktop_leaf_dialog(a)&&desktop_leaf_origin(a)==LEAF_BROWSER;
+}
+
+/* The editor is on screen, itself or behind one of its dialogs. */
+static bool desktop_text_page(const App *a){
+    return desktop_text_fixed(a)||(desktop_leaf_dialog(a)&&desktop_leaf_origin(a)==LEAF_TEXT);
+}
+
+static bool desktop_text_editing(const App *a){
+    if(a->screen==FILE_TEXT)return false;
+    if(a->screen==RESULT)return a->result_return!=FILE_TEXT;
+    return true;
+}
+
 /* The editor's controls and text sit on one canvas page at most CW wide. Above
  * CW the window's extra width goes to the column [left, right), which holds
  * only material that is the same across: the pill, field and panel bodies. */
@@ -43,7 +121,7 @@ static DesktopTextLayout desktop_text_layout(const App *a){
     const int pad=DESKTOP_CONTENT_MARGIN_LP,gap=DESKTOP_LEAF_ROW_GAP,key=DESKTOP_CONTROL_LP;
     o.width=desktop_file_output_width;o.height=desktop_file_output_height;
     o.page=MIN(o.width,CW);o.extra=MAX(0,o.width-o.page);
-    o.editing=a->screen==FILE_EDIT;o.finding=mobile_text.finding;
+    o.editing=desktop_text_editing(a);o.finding=mobile_text.finding&&desktop_text_page(a);
     int y=DESKTOP_CAPTION_LP+4,right=o.page-pad;
     if(o.editing){
         o.secondary=(Rect){right-DESKTOP_TEXT_SAVE_AS_WIDTH,y,DESKTOP_TEXT_SAVE_AS_WIDTH,key};
@@ -97,7 +175,7 @@ static void desktop_text_pointer_position(const App *a,const DesktopTextLayout *
 /* Pages drawn entirely by this file: the footer, tab bar and Files caption of
  * the phone canvas stay off them. */
 static bool desktop_leaf_window(const App *a){
-    return desktop_text_fixed(a);
+    return desktop_text_page(a);
 }
 
 static int desktop_text_tap_x(const App *a,int *y){
@@ -308,7 +386,7 @@ static void render_desktop_text(App *a){
 
 /* Paint the document into the composed frame. SCALE is output pixels per logical unit. */
 static void desktop_text_paint_foreground(App *a,uint32_t *pixels,int width,int height,double scale){
-    if(!desktop_text_fixed(a)||!a->desktop_editor||scale<=0.)return;
+    if(!desktop_text_page(a)||!a->desktop_editor||scale<=0.)return;
     Rect content=text_content(desktop_text_box(a));
     cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
                                                                width,height,width*4);
@@ -345,7 +423,7 @@ static void desktop_text_paint_foreground(App *a,uint32_t *pixels,int width,int 
         pango_cairo_show_layout_line(cr,row->line);
         cairo_restore(cr);
     }
-    if(a->screen==FILE_EDIT&&!mobile_text.find_focus&&start==end){
+    if(a->screen==FILE_EDIT&&desktop_text_fixed(a)&&!mobile_text.find_focus&&start==end){
         PangoRectangle strong;
         size_t cursor=MIN(a->fs_cursor,a->fs_length);
         pango_layout_get_cursor_pos(a->desktop_editor->layout,(int)cursor,&strong,NULL);
@@ -478,5 +556,318 @@ static bool desktop_text_action(App *a,int id){
     default:
         return false;
     }
+}
+
+/* ---- Dialogs: review, prompt, discard and result ------------------------------------------- */
+
+static const char *desktop_leaf_dialog_title(const App *a){
+    switch(a->screen){
+    case FILE_DISCARD:return "Discard edits?";
+    case FILE_PROMPT:return a->fs_prompt_kind==A_FS_SAVE_AS?"Save as":files_operation_title(a->fs_prompt_kind);
+    case FILE_CONFIRM:return a->fs_pending.save_as?"Save as":files_operation_title(a->fs_pending.kind);
+    case RESULT:{
+        const char *storage=a->successful?NULL:storage_result_title(a->status);
+        return storage?storage:a->successful?"Completed":"Not completed";
+    }
+    default:return "Files";
+    }
+}
+
+static const char *desktop_leaf_review_note(const App *a){
+    const FileRequest *q=&a->fs_pending;
+    bool sealed=q->kind==J_ARCHIVE_PACK&&a->backup_encrypt&&backup_password_sent(a);
+    if(q->kind==J_FS_DELETE_MANY)return "Restore these items from Trash in this folder or in your desktop file manager.";
+    if(sealed)return "Protected with the password of copies: it gets the name .enc and opens in Files with that password, or with openssl on a computer (see the README).";
+    switch(q->kind){
+    case J_ARCHIVE_PACK:return "Owners, permissions and links are kept. The archive opens in Files on any A22x, or with tar --zstd -xf on a computer.";
+    case J_ARCHIVE_UNPACK:return "Extracts into a new folder beside the archive, named after it. Nothing outside that folder is written.";
+    case J_FS_DELETE:return "This deletes the selected file or empty folder. There is no undo.";
+    case J_FS_WRITE:return q->create?"Create this text file. An existing file will not be overwritten.":
+                                      "Replace this file only if its contents still match the version you opened.";
+    case J_FS_MOUNT:return "Write access allows changes on this volume. Nothing is formatted.";
+    case J_FS_CHMOD:case J_FS_CHOWN:return "Change only this exact entry if it still matches the version you inspected. This action is not recursive.";
+    default:return "The destination must be a new name. Existing files will not be replaced.";
+    }
+}
+
+static const char *desktop_leaf_confirm_label(const App *a,int *hold){
+    const FileRequest *q=&a->fs_pending;
+    if(q->kind==J_FS_DELETE_MANY){*hold=2000;return "Hold to move to Trash";}
+    if(q->kind==J_FS_DELETE){*hold=3000;return "Hold 1 second to delete";}
+    *hold=2000;
+    return "Hold 1 second to confirm";
+}
+
+static void desktop_leaf_dialog_button(App *a,Rect box,int id,const char *label,bool enabled,bool primary,int hold){
+    uint32_t body=primary?(fx_light()?ui_theme->tile_fill[1]:ORANGE_DARK):PANEL;
+    if(pressed(a,id))body=mix_rgb(body,ORANGE,70);
+    uint32_t top=ui_effects==FX_OFF?body:mix_rgb(body,0xffffffu,fx_light()?49:20);
+    desktop_file_dialog_pane(a,box,12,top,body);
+    DesktopText *layout=desktop_layout(tr(label),DESKTOP_FONT_BODY,MAX(1,box.w-8),1,nx(18),true);
+    desktop_paint_layout(a,nx(box.x+4),nx(box.y+11),enabled?TEXT:MUTED,layout);
+    int time=hold?hold_time(hold):0;
+    if(time&&pressed(a,id)&&a->now>=a->pressed_at){
+        int filled=(int)((box.w-22)*MIN(a->now-a->pressed_at,(uint64_t)time)/(uint64_t)time);
+        if(filled>0)rounded(a,(Rect){box.x+11,box.y+box.h-6,filled,2},1,ORANGE);
+    }
+    register_labeled_button(a,box,id,enabled,time,tr(label));
+}
+
+static void desktop_leaf_dialog_header(App *a,Rect form,int glyph,const char *title,uint32_t ink){
+    icon(a,glyph,16,16,24,ink);
+    desktop_settings_label(a,(Rect){50,11,form.w-66,34},DESKTOP_FONT_TITLE,1,TEXT,tr(title));
+}
+
+/* One labelled value; returns the next y. A literal value is never translated. */
+static int desktop_leaf_dialog_value(App *a,Rect form,int y,const char *label,const char *value,int font,int lines,
+                                     bool draw){
+    int height=font==DESKTOP_FONT_SECONDARY?17:19;
+    if(draw){
+        desktop_settings_label(a,(Rect){16,y,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr(label));
+        desktop_settings_label(a,(Rect){16,y+19,form.w-32,lines*height+4},font,lines,TEXT,value);
+    }
+    return y+19+lines*height+10;
+}
+
+static int desktop_leaf_dialog_path(App *a,Rect form,int y,const char *label,const char *path,bool draw){
+    if(draw){
+        desktop_settings_label(a,(Rect){16,y,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr(label));
+        desktop_file_review_path(a,(Rect){16,y+19,form.w-32,64},path);
+    }
+    return y+19+64+8;
+}
+
+/* Lays out a review; with DRAW false it only returns the height. */
+static int desktop_leaf_review(App *a,Rect form,bool draw){
+    const FileRequest *q=&a->fs_pending;
+    unsigned pages=desktop_file_review_pages(q);
+    bool last=a->fs_confirm_page+1>=pages;
+    if(draw){
+        bool erase=q->kind==J_FS_DELETE||q->kind==J_FS_DELETE_MANY;
+        desktop_leaf_dialog_header(a,form,erase?ICON_TRASH:ICON_DOCUMENT,desktop_leaf_dialog_title(a),erase?RED:ORANGE);
+        if(pages>1){
+            char status[64];
+            snprintf(status,sizeof(status),tr("Path %u / %u"),a->fs_confirm_page+1,pages);
+            desktop_settings_label(a,(Rect){form.w-124,11,108,34},DESKTOP_FONT_SECONDARY,1,MUTED,status);
+        }
+        desktop_settings_label(a,(Rect){16,43,form.w-32,23},DESKTOP_FONT_SECONDARY,1,MUTED,
+                               tr("Review the exact target before continuing."));
+        desktop_settings_label(a,(Rect){16,69,76,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("VOLUME"));
+        desktop_settings_label(a,(Rect){96,69,form.w-112,19},DESKTOP_FONT_SECONDARY,1,TEXT,q->volume);
+    }
+    int y=94;
+    if(q->kind==J_FS_MOUNT)y=desktop_leaf_dialog_value(a,form,y,"ACCESS",tr("Read and write"),DESKTOP_FONT_BODY,1,draw);
+    else y=desktop_leaf_dialog_path(a,form,y,"PATH",q->path,draw);
+    if(q->kind==J_FS_RENAME||q->kind==J_FS_COPY||q->kind==J_FS_COPY_TREE){
+        y=desktop_leaf_dialog_path(a,form,y,"DESTINATION",q->destination,draw);
+        if(q->kind!=J_FS_RENAME){
+            if(draw)desktop_settings_label(a,(Rect){16,y-6,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,q->destination_volume);
+            y+=18;
+        }
+    }
+    if(q->kind==J_FS_CHMOD)y=desktop_leaf_dialog_value(a,form,y,"NEW MODE / OCTAL",q->mode,DESKTOP_FONT_TITLE,1,draw);
+    if(q->kind==J_FS_CHOWN){
+        char owner[96];snprintf(owner,sizeof(owner),tr("UID %s  /  GID %s"),q->uid,q->gid);
+        y=desktop_leaf_dialog_value(a,form,y,"NEW OWNER",owner,DESKTOP_FONT_BODY,1,draw);
+    }
+    if(q->kind==J_FS_DELETE_MANY||q->kind==J_ARCHIVE_PACK){
+        char count[96];snprintf(count,sizeof(count),tr("%u selected"),sel_total(a));
+        char names[3*256+8]="";
+        if(a->fs_select_all)snprintf(names,sizeof(names),"%s",tr(a->fs_sel_count?"Everything in this folder except the entries left out":"Everything in this folder"));
+        else for(unsigned n=0;n<a->fs_sel_count&&n<3;n++){
+            if(n)append(names,sizeof(names),", ");
+            append(names,sizeof(names),a->fs_sel[n]);
+        }
+        if(draw){
+            desktop_settings_label(a,(Rect){16,y,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("SELECTED"));
+            desktop_settings_label(a,(Rect){16,y+19,form.w-32,21},DESKTOP_FONT_BODY,1,TEXT,count);
+            desktop_settings_label(a,(Rect){16,y+40,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,names);
+        }
+        y+=19+21+19+10;
+    }
+    if(q->kind==J_FS_DELETE||q->kind==J_FS_DELETE_MANY){
+        char bytes[64],line[128];
+        if(q->kind==J_FS_DELETE_MANY)snprintf(line,sizeof(line),"%s",tr(a->fs_delete_known?"Selection verified":"Checking the selected entries..."));
+        else if(a->fs_delete_known){human_bytes(a->fs_delete_bytes,bytes,sizeof(bytes));snprintf(line,sizeof(line),tr("Total file size: %s"),bytes);}
+        else snprintf(line,sizeof(line),"%s",tr("Measuring selected files..."));
+        if(draw)desktop_settings_label(a,(Rect){16,y,form.w-32,21},DESKTOP_FONT_SECONDARY,1,TEXT,line);
+        y+=27;
+    }
+    if(q->kind==J_ARCHIVE_PACK){
+        if(draw){
+            desktop_settings_label(a,(Rect){16,y,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr("ARCHIVE"));
+            desktop_settings_label(a,(Rect){16,y+19,form.w-32,21},DESKTOP_FONT_BODY,1,TEXT,q->destination);
+            desktop_settings_label(a,(Rect){16,y+40,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,q->destination_volume);
+            desktop_leaf_dialog_button(a,(Rect){16,y+64,form.w-32,DESKTOP_CONTROL_LP},A_FS_ARCHIVE_KINDS,
+                                       archive_kinds_title(a->fs_archive_kinds),!a->job.pid,a->fs_archive_kinds!=0,0);
+        }
+        y+=64+DESKTOP_CONTROL_LP+10;
+    }
+    bool erase=q->kind==J_FS_DELETE;
+    if(draw)desktop_settings_label(a,(Rect){16,y,form.w-32,34},DESKTOP_FONT_SECONDARY,2,erase?RED:MUTED,
+                                   tr(desktop_leaf_review_note(a)));
+    y+=34+12;
+    if(draw){
+        int hold=0,x=92,bottom=y;
+        const char *confirm=desktop_leaf_confirm_label(a,&hold);
+        bool measured=q->kind!=J_FS_DELETE_MANY||a->fs_delete_known;
+        desktop_leaf_dialog_button(a,(Rect){16,bottom,70,DESKTOP_CONTROL_LP},A_BACK,"Cancel",ui_free(a),false,0);
+        if(pages>1){
+            desktop_file_dialog_action(a,(Rect){x,bottom,40,DESKTOP_CONTROL_LP},A_FS_CONFIRM_PREV,"Previous",
+                                       ui_free(a)&&a->fs_confirm_page>0,false);
+            desktop_file_dialog_action(a,(Rect){x+46,bottom,40,DESKTOP_CONTROL_LP},A_FS_CONFIRM_NEXT,"Next",
+                                       ui_free(a)&&!last,false);
+            x+=92;
+        }
+        desktop_leaf_dialog_button(a,(Rect){x,bottom,form.w-x-16,DESKTOP_CONTROL_LP},A_FS_CONFIRM,confirm,
+                                   ui_free(a)&&measured&&last,true,hold);
+    }
+    return y+DESKTOP_CONTROL_LP+16;
+}
+
+static bool desktop_leaf_prompt_metadata(int kind){return kind==J_FS_CHMOD||kind==J_FS_CHOWN;}
+static bool desktop_leaf_prompt_destination(int kind){
+    return kind==A_FS_SAVE_AS||kind==J_FS_COPY||kind==J_FS_COPY_TREE||kind==J_ARCHIVE_PACK;
+}
+
+static bool desktop_leaf_prompt_valid(const App *a){
+    if(!a->fs_prompt[0])return false;
+    if(desktop_leaf_prompt_metadata(a->fs_prompt_kind))return files_writable((App *)a);
+    char path[PATH_LEN];
+    if(!relative_path(a->fs_prompt,path,sizeof(path))||!strcmp(path,"/"))return false;
+    if(desktop_leaf_prompt_destination(a->fs_prompt_kind)){
+        int index=a->fs_destination_index;
+        return index>=0&&index<a->volume_count&&a->volumes[index].mounted&&!a->volumes[index].read_only&&
+               a->volumes[index].write_supported;
+    }
+    return true;
+}
+
+static const char *desktop_leaf_prompt_note(const App *a){
+    int kind=a->fs_prompt_kind;
+    if(kind==J_FS_CHMOD)return "Changes only this entry. No recursive mode changes.";
+    if(kind==J_FS_CHOWN)return "Changes only this entry. The kernel may clear setuid, setgid or file capabilities when ownership changes.";
+    if(a->fs_prompt[0]&&!desktop_leaf_prompt_valid(a)&&!desktop_leaf_prompt_destination(kind))
+        return "Enter a file or folder path without '.' or '..' components.";
+    return "Existing names are never overwritten by this action.";
+}
+
+static int desktop_leaf_prompt(App *a,Rect form,bool draw){
+    int kind=a->fs_prompt_kind;
+    bool metadata=desktop_leaf_prompt_metadata(kind),destination=desktop_leaf_prompt_destination(kind);
+    const char *field=metadata?(kind==J_FS_CHMOD?"NEW MODE / OCTAL":"NEW OWNER / UID:GID"):"NEW PATH";
+    if(draw){
+        desktop_leaf_dialog_header(a,form,ICON_DOCUMENT,desktop_leaf_dialog_title(a),ORANGE);
+        desktop_file_dialog_entry(a,desktop_file_dialog_field(a),field);
+    }
+    int y=122;
+    char context[PATH_LEN+64];
+    const char *context_title=kind==A_FS_SAVE_AS?"OPEN DOCUMENT":kind==J_ARCHIVE_PACK?"CURRENT FOLDER":"SELECTED ENTRY";
+    const char *context_path=kind==A_FS_SAVE_AS?a->fs_file:kind==J_ARCHIVE_PACK?a->fs_path:a->fs_selected.path;
+    if(kind==J_ARCHIVE_PACK){
+        char count[64];snprintf(count,sizeof(count),tr("%u selected"),sel_total(a));
+        snprintf(context,sizeof(context),"%s · %s",count,context_path);
+        context_path=context;
+    }
+    if(draw){
+        desktop_settings_label(a,(Rect){16,y,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,tr(context_title));
+        desktop_settings_label(a,(Rect){16,y+19,form.w-32,34},DESKTOP_FONT_BODY,2,TEXT,context_path);
+        desktop_settings_label(a,(Rect){16,y+55,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,
+            tr(metadata?(kind==J_FS_CHMOD?"Enter the Unix mode as four octal digits.":"Enter numeric UID:GID for this entry."):
+               "Enter a path relative to the volume root."));
+    }
+    y+=19+34+2+19+8;
+    if(destination){
+        if(draw){
+            FileVolume *v=a->fs_destination_index>=0&&a->fs_destination_index<a->volume_count?&a->volumes[a->fs_destination_index]:NULL;
+            char label[240];
+            snprintf(label,sizeof(label),tr("To: %.170s"),v?(v->label[0]?v->label:v->id):tr("No writable volume"));
+            Rect target={16,y,form.w-32,DESKTOP_CONTROL_LP};
+            desktop_file_dialog_pane(a,target,12,mix_rgb(PANEL,ui_theme->tile_fill[0],72),PANEL);
+            icon(a,ICON_USB,target.x+10,target.y+9,22,ORANGE);
+            icon(a,ICON_CHEVRON,target.x+target.w-28,target.y+10,20,MUTED);
+            desktop_settings_label(a,(Rect){target.x+42,target.y,target.w-76,target.h},DESKTOP_FONT_BODY,1,TEXT,label);
+            register_labeled_button(a,target,A_FS_DEST_NEXT,ui_free(a),0,label);
+        }
+        y+=DESKTOP_CONTROL_LP+8;
+    }
+    bool valid=desktop_leaf_prompt_valid(a);
+    if(draw)desktop_settings_label(a,(Rect){16,y,form.w-32,30},DESKTOP_FONT_SECONDARY,2,
+                                   a->fs_prompt[0]&&!valid?RED:MUTED,tr(desktop_leaf_prompt_note(a)));
+    y+=30+12;
+    if(draw){
+        int primary=MIN(120,(form.w-48)/3),cancel=MIN(96,(form.w-48)/3);
+        int x=form.w-16-primary;
+        desktop_leaf_dialog_button(a,(Rect){x-cancel-8,y,cancel,DESKTOP_CONTROL_LP},A_BACK,"Cancel",ui_free(a),false,0);
+        desktop_leaf_dialog_button(a,(Rect){x,y,primary,DESKTOP_CONTROL_LP},A_FS_PROMPT_NEXT,"Review",ui_free(a)&&valid,true,0);
+    }
+    return y+DESKTOP_CONTROL_LP+16;
+}
+
+static int desktop_leaf_discard(App *a,Rect form,bool draw){
+    if(draw){
+        desktop_leaf_dialog_header(a,form,ICON_DOCUMENT,"Discard edits?",ORANGE);
+        desktop_settings_label(a,(Rect){16,52,form.w-32,40},DESKTOP_FONT_BODY,2,MUTED,
+                               tr("The file on storage has not been changed."));
+        int discard=MIN(220,(form.w-40)*3/5),keep=MIN(140,form.w-40-discard);
+        int x=form.w-16-discard,y=104;
+        desktop_leaf_dialog_button(a,(Rect){x-keep-8,y,keep,DESKTOP_CONTROL_LP},A_BACK,"Keep editing",true,false,0);
+        desktop_leaf_dialog_button(a,(Rect){x,y,discard,DESKTOP_CONTROL_LP},A_FS_DISCARD,"Hold 1 second to discard",true,true,1000);
+    }
+    return 104+DESKTOP_CONTROL_LP+16;
+}
+
+static int desktop_leaf_result_dialog(App *a,Rect form,bool draw){
+    const char *message=a->message[0]?a->message:a->successful?"Completed":"Not completed";
+    DesktopText *text=desktop_layout(tr(message),DESKTOP_FONT_BODY,MAX(1,form.w-32),6,nx(18),false);
+    int lines=MAX(1,text->lines);
+    int y=48;
+    if(draw){
+        desktop_leaf_dialog_header(a,form,a->successful?ICON_CHECK:ICON_INFO,desktop_leaf_dialog_title(a),a->successful?GREEN:RED);
+        if(a->status[0])desktop_settings_label(a,(Rect){16,y,form.w-32,19},DESKTOP_FONT_SECONDARY,1,MUTED,a->status);
+    }
+    if(a->status[0])y+=24;
+    if(draw)desktop_settings_label(a,(Rect){16,y,form.w-32,lines*18+4},DESKTOP_FONT_BODY,6,TEXT,tr(message));
+    y+=lines*18+16;
+    if(draw){
+        bool picking=files_picking(a);
+        const char *back=!picking&&a->result_return!=FILE_VOLUME?"Back to files":"Back";
+        int width=MIN(180,form.w-32);
+        desktop_leaf_dialog_button(a,(Rect){form.w-16-width,y,width,DESKTOP_CONTROL_LP},A_DONE,back,true,true,0);
+    }
+    return y+DESKTOP_CONTROL_LP+16;
+}
+
+static int desktop_leaf_dialog_draw(App *a,Rect form,bool draw){
+    switch(a->screen){
+    case FILE_DISCARD:return desktop_leaf_discard(a,form,draw);
+    case FILE_PROMPT:return desktop_leaf_prompt(a,form,draw);
+    case FILE_CONFIRM:return desktop_leaf_review(a,form,draw);
+    case RESULT:return desktop_leaf_result_dialog(a,form,draw);
+    default:return 160;
+    }
+}
+
+static int desktop_leaf_dialog_height(App *a,int width){
+    return MIN(DESKTOP_FILE_DIALOG_MAX_HEIGHT,desktop_leaf_dialog_draw(a,(Rect){0,0,width,0},false));
+}
+
+/* The page under a leaf dialog, drawn as it was before the dialog opened. */
+static void desktop_leaf_dialog_background(App *a){
+    switch(desktop_leaf_origin(a)){
+    case LEAF_TEXT:render_desktop_text(a);break;
+    default:desktop_file_browser(a);break;
+    }
+}
+
+static void desktop_leaf_dialog_description(const App *a,char *out,size_t size){
+    out[0]=0;
+    if(a->screen==FILE_CONFIRM){
+        const FileRequest *q=&a->fs_pending;
+        snprintf(out,size,"%s: %s\n%s: %s%s%s\n%s",tr("VOLUME"),q->volume,tr("PATH"),q->path,
+                 q->destination[0]?"\n":"",q->destination,tr(desktop_leaf_review_note(a)));
+    }else if(a->screen==RESULT)snprintf(out,size,"%s · %s",a->status,tr(a->message));
+    else if(a->screen==FILE_DISCARD)snprintf(out,size,"%s",tr("The file on storage has not been changed."));
+    else if(a->screen==FILE_PROMPT)snprintf(out,size,"%s",tr(desktop_leaf_prompt_note(a)));
 }
 #endif

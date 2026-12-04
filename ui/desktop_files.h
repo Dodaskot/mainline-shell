@@ -228,8 +228,11 @@ static const char *desktop_file_mkdir_error(const App *a){
     return name&&!strcmp(name+1,a->fs_prompt)?T("This name is already in use. Choose another name."):NULL;
 }
 
+static bool desktop_leaf_browser_dialog(const App *a);
+static bool desktop_leaf_dialog(const App *a);
 static bool desktop_file_workspace(const App *a){
-    return desktop_files_window()&&(a->screen==FILE_BROWSER||desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&
+    return desktop_files_window()&&(a->screen==FILE_BROWSER||desktop_file_prompt_window(a)||desktop_file_rename_review(a)||
+                                    desktop_leaf_browser_dialog(a))&&
         !files_picking(a)&&!w7_on()&&!a->locked&&!a->qs.visible&&!a->bt.pairing_kind&&!a->mu.output_sheet&&
         !a->mu.device_sheet&&!task_shown(a);
 }
@@ -240,7 +243,8 @@ static bool desktop_file_has_sidebar(const App *a){
 
 static bool desktop_file_fixed_dialog(const App *a){
     return desktop_files_own_frame&&!desktop_mobile_session&&
-           (desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&desktop_file_workspace(a);
+           (((desktop_file_prompt_window(a)||desktop_file_rename_review(a))&&desktop_file_workspace(a))||
+            desktop_leaf_dialog(a));
 }
 
 /* Wide desktop Files keeps its fixed-lp table under an open menu. The sheet is

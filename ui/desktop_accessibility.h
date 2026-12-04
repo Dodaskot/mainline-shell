@@ -50,7 +50,7 @@ static const char *accessible_file_prompt(const App *a)
     case J_FS_WRITE: return "New text file";
     case J_FS_RENAME: return desktop_file_fixed_dialog(a) ? "Rename" : NULL;
     case J_THEME_NAME: return "Theme name";
-    default: return NULL;
+    default: return desktop_leaf_dialog(a) ? desktop_leaf_dialog_title(a) : NULL;
     }
 }
 
@@ -671,6 +671,7 @@ static void accessible_sync(App *a)
         mobile_bt_pairing_fixed(a) ? mobile_bt_pairing_title(a) :
         prompt ? prompt : mobile_wifi_prompt(a)&&mobile_text_dialog_input(a) ? "Join a network" :
         desktop_file_fixed_dialog(a)&&desktop_file_rename_review(a) ? "Rename" :
+        desktop_leaf_dialog(a) ? desktop_leaf_dialog_title(a) :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ?
                             (desktop_mobile_session ? "Windows" : "Running applications") :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
@@ -772,6 +773,11 @@ static void accessible_sync(App *a)
         snprintf(details,sizeof(details),"%s\n%s: %s\n%s: %s\n%s: %s\n%s",status,tr("VOLUME"),q->volume,
                  tr("PATH"),q->path,tr("DESTINATION"),q->destination,
                  tr("The destination must be a new name. Existing files will not be replaced."));
+        if (g_strcmp0(atk_object_get_description(accessible_page),details))
+            atk_object_set_description(accessible_page,details);
+    } else if (!protected && desktop_leaf_dialog(a)) {
+        char details[2*PATH_LEN+768];
+        desktop_leaf_dialog_description(a,details,sizeof(details));
         if (g_strcmp0(atk_object_get_description(accessible_page),details))
             atk_object_set_description(accessible_page,details);
     } else if (!protected && desktop_file_fixed_dialog(a) && desktop_file_target_prompt(a)) {
