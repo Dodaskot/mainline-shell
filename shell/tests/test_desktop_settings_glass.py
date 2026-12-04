@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise the fixed-size Settings grid and its settings actions in Wayland."""
+"""Exercise the PC Settings window in Wayland: the category grid of a small window, the category
+column beside a page once one is chosen, the window that grows to fit its pages, and the actions of
+Light and glass, Theme, System information and Power."""
 import argparse
 from contextlib import ExitStack, closing
 import json
@@ -9,6 +11,7 @@ from pathlib import Path
 import re
 import select
 import subprocess
+import time
 
 from PIL import Image, ImageStat
 
@@ -158,9 +161,9 @@ def exercise(stage, output, mode, gpu, system_only):
             prefs = config / "settings.json"
             previous_back = None
             if not compact:
-                geometry(("Glass", "Back"))
+                geometry(("Light and glass", "Back"))
                 previous_back = nodes()["Back"]
-            click("Glass")
+            click("Light and glass")
             # A client may still hold the previous page's Back during the transition.
             if previous_back:
                 previous = previous_back.get_extents(Atspi.CoordType.WINDOW)
@@ -219,7 +222,7 @@ def exercise(stage, output, mode, gpu, system_only):
                 click("Maximum")
                 wait_for(lambda: checked("Maximum"), "restored maximum quality", client)
             click("Back")
-            wait_for(lambda: visible("Glass"), "back to Appearance", client)
+            wait_for(lambda: visible("Light and glass"), "back to Appearance", client)
             return option_layout
 
         def spectrum(image, boxes):
@@ -245,16 +248,25 @@ def exercise(stage, output, mode, gpu, system_only):
                 description = page_description()
                 return all(value in description for value in (panel, "Wayland surface", os.uname().release))
             wait_for(verify_system, "live display geometry and kernel version", client)
+            # A floating window grows to fit the page it opened (Animations: Off jumps at once).
+            def settled():
+                first = window()["rect"]
+                time.sleep(.3)
+                return first if window()["rect"] == first else None
+            fitted = wait_for(settled, "the window fitted to System information", client)
+            if mode == "qhd":
+                assert fitted["width"] > original["rect"]["width"] and fitted["height"] > original["rect"]["height"], \
+                    (original["rect"], fitted)
+            size_before = f"{fitted['width']} × {fitted['height']}"
+            wait_for(lambda: size_before in page_description(), "the fitted surface size in the facts", client)
             facts = page_description()
-            size_before = f"{original['rect']['width']} × {original['rect']['height']}"
-            assert size_before in facts, (size_before, facts)
             assert ("100%" if mode == "qhd" else "125%") in facts, facts
             capture("system-floating")
             click("Maximize")
             wait_for(lambda: window()["maximized"] and size_before not in page_description(), "live resized surface", client)
             capture("system-maximized")
             click("Restore size")
-            wait_for(lambda: window()["rect"] == original["rect"], "restored System window", client)
+            wait_for(lambda: window()["rect"] == fitted, "restored System window", client)
             if mode == "portrait":
                 key(109)  # Page Down reveals the compact Storage button.
             click("Storage")
@@ -267,14 +279,15 @@ def exercise(stage, output, mode, gpu, system_only):
             wait_for(lambda: any(entry["app"] == "org.dodaskot.MainlineShell.Files" for entry in
                                  json.loads(control("state"))["windows"]), "real Files toplevel", client)
             control("window", str(original["id"]), "focus")
-            click("Settings")
+            click("Back")  # System information returns to System and session.
             click("Power")
-            names = ("Lock session", "Suspend", "Log out", "Restart", "Power off", "System information")
+            names = ("Lock session", "Suspend", "Log out", "Restart", "Power off")
             power = geometry(names)
             key(109)  # Reveal the complete last row when the viewport clips it.
-            power["Cancel"] = wait_for(lambda: (box := visible("Cancel")) and box[3] == 40 and box,
+            power["Cancel"] = wait_for(lambda: (box := visible("Cancel")) and box[3] == 48 and box,
                                        "full-size Cancel after scrolling", client)
-            assert {item[3] for item in power.values()} == {40}, power
+            # Session actions are 48 lp tinted tiles (reference 23); confirmation keys stay 40 lp.
+            assert {item[3] for item in power.values()} == {48}, power
             assert not any(enabled(name) for name in ("Suspend", "Restart", "Power off"))
             wait_for(lambda: enabled("Log out"), "logout from only the test compositor", client)
             capture("power")
@@ -285,6 +298,7 @@ def exercise(stage, output, mode, gpu, system_only):
             capture("power-confirm")
             click("Cancel")
             wait_for(lambda: visible("Log out"), "reopened Power after cancelling", client)
+            key(109)  # The compact window scrolls to the last session action again.
             click("Cancel")
             wait_for(lambda: visible("Power"), "back to Settings", client)
             receipt = {"mode": mode, "window": original["rect"], "facts": facts, "storage": storage,
@@ -334,16 +348,24 @@ def exercise(stage, output, mode, gpu, system_only):
 
         key(33, 4)  # Ctrl+F
         wait_for(lambda: focused("Search settings"), "keyboard-focused Settings search", client)
-        for code in (31, 24, 22, 49, 32, 57, 31, 18, 20):  # sound set
+        for code in (31, 24, 22, 49, 32, 57, 50, 23, 45):  # sound mix
             key(code)
-        wait_for(lambda: visible("Sound settings") and not visible("System information"), "real filtered sound result", client)
+        wait_for(lambda: visible("Sound mixer") and not visible("System information"), "real filtered sound result", client)
         capture("search-result")
         key(1)
-        wait_for(lambda: visible("Connections") and not visible("Sound settings"), "cleared search", client)
+        wait_for(lambda: visible("Connections") and not visible("Sound mixer"), "cleared search", client)
+        small = window()["rect"]
         click("Screen")
-        geometry(("Display settings", "Back"))
+        # The category opens beside the column of categories; a floating window grows to fit it.
+        split = geometry(("Displays", "Back", "System and session"))
+        if mode == "qhd":
+            wait_for(lambda: window()["rect"]["width"] > small["width"], "Settings grown for Screen", client)
+        capture("screen-split")
         click("Back")
         geometry(GROUPS)
+        if mode == "qhd":
+            wait_for(lambda: window()["rect"]["width"] == small["width"] and
+                     window()["rect"]["height"] == small["height"], "Settings shrunk back to the grid", client)
 
         theme_layout = glass_layout = None
         if mode == "qhd":
@@ -407,7 +429,7 @@ def exercise(stage, output, mode, gpu, system_only):
 
         result = {"mode": mode, "window": original["rect"], "wide": wide, "maximized": expanded,
                   "snapped": compact, "compact_tab_focus": compact_focus, "palette_rgb": palette,
-                  "search_route": True, "category_back": True, "themes": theme_layout, "glass": glass_layout}
+                  "search_route": True, "category_back": True, "split": split, "themes": theme_layout, "glass": glass_layout}
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
 
