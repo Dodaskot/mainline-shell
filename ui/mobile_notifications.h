@@ -28,9 +28,12 @@ static void mobile_notice_key(App *a,Rect key,int id,const char *label,int tone,
     register_labeled_button(a,key,id,enabled,0,label);
 }
 
-static void mobile_notice_dnd(App *a,Rect key){
+/* In the Panel's shade the switch is a quiet card that takes its tone and glows while on, as the quick tiles. */
+static void mobile_notice_dnd(App *a,Rect key,bool shade){
     const char *label=tr(notices.dnd?"Do not disturb: on":"Do not disturb: off");
-    desktop_settings_tile(a,key,NOTICE_DND,16,2);
+    int tone=shade?(notices.dnd?2:-1):2;
+    desktop_settings_tile(a,key,NOTICE_DND,shade?key.h/2:16,tone);
+    if(shade&&notices.dnd)mobile_state_glow(a,key,key.h/2,tone);
     icon(a,ICON_MUTE,key.x+10,key.y+(key.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,notices.ready?ORANGE:MUTED);
     mobile_home_label(a,(Rect){key.x+42,key.y,key.w-50,key.h},MOBILE_FONT_SECONDARY,
                       2,notices.ready?TEXT:MUTED,label,false);
@@ -143,7 +146,7 @@ static void mobile_notices_list(App *a,Rect view,Rect visible,int offset,bool sh
                 mobile_notice_key(a,(Rect){next,y,view.x+view.w-next,MOBILE_CONTROL_LP},
                                   NOTICE_CLEAR,tr("Clear history"),1,notices.total>0);
             }
-            mobile_notice_dnd(a,dnd);
+            mobile_notice_dnd(a,dnd,shade);
             y+=MOBILE_NOTICE_TOOLS_LP;
             if(!notices.total)
                 mobile_home_label(a,(Rect){view.x,y,view.w,MOBILE_ROW_MIN_LP},MOBILE_FONT_BODY,
@@ -178,9 +181,9 @@ static void mobile_notices_shade(App *a,Rect body,Rect visible,int offset){
     int y=MIN(body.y+body.h-MOBILE_CONTROL_LP,view.y+view.h+MOBILE_GRID_GAP_LP);
     a->clip=visible;a->clip_active=true;
     mobile_notice_key(a,(Rect){body.x,y,half,MOBILE_CONTROL_LP},
-                      NOTICE_CLEAR,tr("Clear history"),1,notices.ready&&notices.total>0);
+                      NOTICE_CLEAR,tr("Clear history"),-1,notices.ready&&notices.total>0);
     mobile_notice_key(a,(Rect){body.x+half+gap,y,body.w-half-gap,MOBILE_CONTROL_LP},
-                      D_NOTIFICATIONS,tr("History"),0,true);
+                      D_NOTIFICATIONS,tr("History"),-1,true);
     a->clip_active=false;
 }
 
