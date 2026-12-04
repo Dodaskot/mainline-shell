@@ -545,6 +545,8 @@ static bool desktop_text_key(App *a,unsigned key,bool shift,bool ctrl){
 }
 
 static bool desktop_text_action(App *a,int id){
+    /* Storage opens from the Files sidebar: Back returns to the folder, not to a home page. */
+    if(id==A_BACK&&a->screen==FILE_VOLUMES&&desktop_leaf_column(a)){desktop_file_open(a,true);return true;}
     if(!desktop_text_fixed(a))return false;
     switch(id){
     case D_TEXT_FIND:
