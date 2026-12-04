@@ -2252,6 +2252,57 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
 
 /* Keep the decoded picture opaque inside its own viewport. The window and
  * the inlaid controls still use the common rounded ARGB frame. */
+/* Daylight's frame tints every pixel near the ground and lets the stack show through the whole body: a light caption
+   key became the ground again. The keys listed this frame (desktop_caption_key) are copied before the frame and laid
+   back opaque after it, inside their rounded shape, as the compositor draws its own caption keys (Terminal). */
+typedef struct {Rect shape,copy;float radius;uint32_t *pixels;} ShellWlCaptionKey;
+static int shell_wl_caption_keys_save(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid,
+                                      ShellWlCaptionKey keys[DESKTOP_CAPTION_OPAQUE_MAX]){
+    if(layout->file_dialog||ui_theme->material!=MATERIAL_DAYLIGHT||ui_effects==FX_OFF||fx_aero())return 0;
+    int count=0;
+    for(int i=0;i<desktop_caption_opaque_count;i++){
+        DesktopOpaqueKey key=desktop_caption_opaque_keys[i];
+        Rect box;
+        if(key.r.w<=0||key.r.h<=0||!layout_control(layout,key.r,&box))continue;
+        Rect shape=layout_raster_box(grid,box);
+        int x0=CLAMP(shape.x,0,buffer->width),x1=CLAMP(shape.x+shape.w,0,buffer->width);
+        int y0=CLAMP(shape.y,0,buffer->height),y1=CLAMP(shape.y+shape.h,0,buffer->height);
+        if(x1<=x0||y1<=y0)continue;
+        uint32_t *pixels=malloc((size_t)(x1-x0)*(size_t)(y1-y0)*sizeof(uint32_t));
+        if(!pixels)continue;
+        for(int y=y0;y<y1;y++)
+            memcpy(pixels+(size_t)(y-y0)*(size_t)(x1-x0),buffer->pixels+(size_t)y*buffer->width+x0,(size_t)(x1-x0)*sizeof(uint32_t));
+        keys[count++]=(ShellWlCaptionKey){shape,{x0,y0,x1-x0,y1-y0},(float)key.radius*(float)shape.w/(float)key.r.w,pixels};
+    }
+    return count;
+}
+
+static void shell_wl_caption_keys_restore(ShellWlBuffer *buffer,ShellWlCaptionKey *keys,int count){
+    for(int k=0;k<count;k++){
+        ShellWlCaptionKey *key=&keys[k];
+        Rect s=key->shape,c=key->copy;
+        float radius=MIN(key->radius,MIN(s.w,s.h)*.5f);
+        for(int y=c.y;y<c.y+c.h;y++)for(int x=c.x;x<c.x+c.w;x++){
+            /* coverage of the rounded shape: whole inside, a pixel's antialiased fraction on a corner */
+            float px=(float)(x-s.x)+.5f,py=(float)(y-s.y)+.5f,cover=1.f;
+            float dx=px<radius?radius-px:(px>s.w-radius?px-(s.w-radius):0.f);
+            float dy=py<radius?radius-py:(py>s.h-radius?py-(s.h-radius):0.f);
+            if(dx>0.f&&dy>0.f)cover=CLAMP(radius+.5f-sqrtf(dx*dx+dy*dy),0.f,1.f);
+            if(cover<=0.f)continue;
+            uint32_t source=key->pixels[(size_t)(y-c.y)*(size_t)c.w+(size_t)(x-c.x)]|0xff000000u;
+            uint32_t *target=&buffer->pixels[(size_t)y*buffer->width+x];
+            if(cover>=1.f){*target=source;continue;}
+            uint32_t out=0;
+            for(int shift=0;shift<32;shift+=8){
+                float mixed=(float)(source>>shift&255u)*cover+(float)(*target>>shift&255u)*(1.f-cover);
+                out|=(uint32_t)CLAMP((int)(mixed+.5f),0,255)<<shift;
+            }
+            *target=out;
+        }
+        free(key->pixels);
+    }
+}
+
 static void shell_wl_opaque_media(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid){
     Rect box;
     if(desktop_media_pixels.w<=0||desktop_media_pixels.h<=0||!layout_control(layout,desktop_media_pixels,&box))return;
@@ -2447,7 +2498,10 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
         bool frosted=!(scene_glass&&!strcmp(scene_glass,"0"));
         shell_wl_browser_footer(a,b,&grid);
+        ShellWlCaptionKey caption_keys[DESKTOP_CAPTION_OPAQUE_MAX];
+        int caption_key_count=w->layout.count?shell_wl_caption_keys_save(b,&w->layout,&grid,caption_keys):0;
         shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body,frosted);
+        shell_wl_caption_keys_restore(b,caption_keys,caption_key_count);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->layout,&grid);
     }
     if(!fullscreen_web)shell_wl_browser_frame(a,b,&grid);

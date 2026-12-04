@@ -1044,8 +1044,11 @@ static void desktop_caption_icon(App *a, Rect button, int action, int size, uint
 {
     int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
     /* the glass caption artwork, Restore while maximized; a hot Close keeps its vector on the red glow */
-    if(mainline_material_draw_named(a,action==D_CAPTION_MIN?"gtk-caption-minimize":action==D_CAPTION_CLOSE?"gtk-caption-close":
-                                     desktop_caption_maximized?"gtk-caption-restore":"gtk-caption-maximize",x,y,size,c))return;
+    /* Close's artwork is red; at rest the cross is the caption's dark ink like its neighbours (the renders 00/01/05),
+       so Close always takes its vector: dark on the light key, red on the red glow. */
+    if(action!=D_CAPTION_CLOSE&&
+       mainline_material_draw_named(a,action==D_CAPTION_MIN?"gtk-caption-minimize":
+                                    desktop_caption_maximized?"gtk-caption-restore":"gtk-caption-maximize",x,y,size,c))return;
     switch (action) {
     case D_CAPTION_MIN:
         ICON_PATH(24,10,24,28);
@@ -1080,6 +1083,27 @@ static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){
     ICON_PATH(29,29,43,29,43,43,29,43,29,29);
 }
 
+/* A caption key in Balanced and Maximum: a light, nearly opaque body at rest, as on the compositor's own captions
+   (Terminal) and the renders 00/01/05, so the three keys read on the window's glass. The pointer makes it glow in
+   the accent's light (desktop_pane_glass); Close glows red instead (desktop_close_glow). Daylight's frame tints and
+   lets the stack show through the whole body, which pulled a light key back into the ground: the key is listed so
+   the frame keeps it as drawn (shell_wl_caption_keys_*). Returns false where the window's material draws its keys
+   itself (Minimal, Aero). */
+static void desktop_caption_opaque(Rect key,int radius){
+    if(desktop_caption_opaque_count<DESKTOP_CAPTION_OPAQUE_MAX)
+        desktop_caption_opaque_keys[desktop_caption_opaque_count++]=(DesktopOpaqueKey){key,radius};
+}
+static bool desktop_caption_key(App *a,Rect key,int radius){
+    if(!desktop_pc_glass())return false;
+    bool light=fx_light(),over=desktop_pointer_over(a,key);uint32_t white=0xffffffu;
+    uint32_t top=light?mix_rgb(PANEL2,white,170u):mix_rgb(PANEL2,white,44u),bottom=light?mix_rgb(PANEL2,white,90u):mix_rgb(PANEL2,white,16u);
+    /* hovered, the key takes a breath of the accent and glows in it, as the dock's tiles do */
+    if(over){top=mix_rgb(top,ORANGE,light?22u:40u);bottom=mix_rgb(bottom,ORANGE,light?44u:64u);}
+    desktop_pane_glass(a,key,radius,top,bottom,light?244u:232u,over?ORANGE:0u);
+    desktop_caption_opaque(key,radius);
+    return true;
+}
+
 static void desktop_fixed_caption(App *a,const char *title,int glyph,int controls,bool home){
     const char *labels[]={"Minimize",desktop_caption_maximized?"Restore size":"Maximize","Close window"};
     const int icon_top=(DESKTOP_CAPTION_LP-22)/2;
@@ -1092,9 +1116,11 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         int id=D_CAPTION_MIN+n;
         Rect key={controls+n*(size+4),(DESKTOP_CAPTION_LP-size)/2,size,size};
         uint32_t ink=TEXT;
-        if(id==D_CAPTION_CLOSE&&(pressed(a,id)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y))))
+        if(id==D_CAPTION_CLOSE&&(pressed(a,id)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y)))){
             ink=desktop_close_glow(a,key,12,pressed(a,id));
-        else desktop_settings_tile(a,key,id,12,-1);
+            if(desktop_pc_glass())desktop_caption_opaque(key,12);
+        }
+        else if(!desktop_caption_key(a,key,12))desktop_settings_tile(a,key,id,12,-1);
         desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
         else if(desktop_settings_window_fixed(a))
@@ -1145,7 +1171,8 @@ static void desktop_caption(App *a)
         uint32_t ink = TEXT;
         if (close && (hover || down)) {
             ink = desktop_close_glow(a, key, 18, down);
-        } else {
+            if (desktop_pc_glass()) desktop_caption_opaque(key, 18);
+        } else if (!desktop_caption_key(a, key, 18)) {
             if ((hover || down) && desktop_pc_glass())
                 desktop_pane_glow(a, key, 18, mix_rgb(ui_theme->accent, 0xffffffu, 120u), down);
             shell_glass(a, key, 18);
@@ -1154,7 +1181,7 @@ static void desktop_caption(App *a)
             else if (hover || down)
                 veil(a, key, 18, 0xffffffu, down ? 30u : 60u);
         }
-        if (ui_effects != FX_OFF)
+        if (ui_effects != FX_OFF && !desktop_pc_glass())
             veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
         desktop_caption_icon(a, key, action, 34, ink);
         register_labeled_button(a, key, action, true, 0, tr(labels[n]));
