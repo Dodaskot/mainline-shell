@@ -7342,17 +7342,23 @@ static void keyboard_key(App*a,Rect r,uint32_t cp){
     if(!keyboard_room(a))return;
     char label[5];utf8_encode(cp,label);int key=a->keyboard_count++;a->keyboard_keys[key]=cp;button(a,r,label,A_KB_KEY+key,keyboard_enabled(a),false,0);
 }
+/* The phone shell's keyboard was drawn this frame (mobile_draw_keyboard): its keys rise in the bubble too. */
+static bool mobile_keys_shown;
 /* The pressed key, large and in a circle above the finger that covers it. */
 static void key_bubble(App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_mobile_session&&a->screen==FILE_PROMPT&&a->fs_prompt_kind==J_WIFI_PASS)return;
 #endif
     uint32_t cp=0;Rect r={0,0,0,0};
-    if(!a->kb_drawn)return;
+    if(!a->kb_drawn&&!mobile_keys_shown)return;
     if(a->pointer_down&&a->pressed_action>=A_KB_KEY&&a->pressed_action<A_KB_KEY+a->keyboard_count){cp=a->keyboard_keys[a->pressed_action-A_KB_KEY];r=a->pressed_rect;}
     else if(a->kb_bubble_until&&a->now<a->kb_bubble_until){cp=a->kb_bubble_cp;r=a->kb_bubble_rect;}
     if(!cp||cp==' ')return;
-    int radius=48,cx=r.x+r.w/2,cy=r.y-radius-12;if(cx<radius+10)cx=radius+10;if(cx>CW-radius-10)cx=CW-radius-10;
+    int radius=48,width=CW;
+#ifdef MAINLINE_SHELL
+    if(mobile_keys_shown){radius=40;width=MIN(CW,desktop_file_output_width);}  /* the phone shell's page may be narrower than the canvas */
+#endif
+    int cx=r.x+r.w/2,cy=r.y-radius-12;if(cx<radius+10)cx=radius+10;if(cx>width-radius-10)cx=width-radius-10;
     Rect disc={cx-radius,cy-radius,2*radius,2*radius};
     canvas_shadow(a->pixels,canvas_bounds(a),nx(disc.x+8),nx(disc.y+10),nx(disc.x+disc.w-8),nx(disc.y+disc.h+4),(float)(radius-8)*canvas_unit,ui_theme->shadow,ui_theme->shadow_strength);
     rounded(a,disc,radius,ORANGE);
@@ -8076,7 +8082,7 @@ static void render(App*a){
 #ifdef MAINLINE_SHELL
     media_window=desktop_media_fixed(a)||mobile_player_fixed(a)||desktop_leaf_window(a);
 #endif
-    a->clip_active=false;a->button_count=0;a->kb_drawn=false;fx_discard();glass_frame_begin();
+    a->clip_active=false;a->button_count=0;a->kb_drawn=false;mobile_keys_shown=false;fx_discard();glass_frame_begin();
 #ifdef MAINLINE_SHELL
     desktop_solid_pane_count=0;
 #endif
@@ -12227,7 +12233,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     }else if(!down&&a->pointer_down){
         int id=a->pressed_action;bool accepted=id&&!a->scroll_moved&&!a->scroll_stop_tap&&inside(a->pressed_rect,x,y)&&now>=a->pressed_at&&now-a->pressed_at>=(uint64_t)a->pressed_hold;
         /* The key stays up a moment after the finger lifts; a Delete that repeated has done its work. */
-        if(accepted&&a->kb_drawn&&id>=A_KB_KEY&&id<A_KB_KEY+a->keyboard_count){a->kb_bubble_cp=a->keyboard_keys[id-A_KB_KEY];a->kb_bubble_rect=a->pressed_rect;a->kb_bubble_until=now+KB_BUBBLE_MS;}
+        if(accepted&&(a->kb_drawn||mobile_keys_shown)&&id>=A_KB_KEY&&id<A_KB_KEY+a->keyboard_count){a->kb_bubble_cp=a->keyboard_keys[id-A_KB_KEY];a->kb_bubble_rect=a->pressed_rect;a->kb_bubble_until=now+KB_BUBBLE_MS;}
         if(id==A_KB_BACKSPACE&&a->kb_repeated)accepted=false;
         enum ScrollSurface kind=a->scroll_surface;bool fling=a->scroll_touch&&a->scroll_dragging;
         if(a->scroll_touch){
