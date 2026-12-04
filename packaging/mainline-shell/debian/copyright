@@ -38,6 +38,20 @@ License: font-notices
  The complete notices are preserved in ui/LICENSE.fonts and installed at
  /usr/share/licenses/mainline-shell/LICENSE.fonts.
 
+Files: ui/materials/icons/*
+Copyright: 2026 Dodaskot and contributors
+License: MIT
+ Mainline Soft Glass 0.1: new project artwork derived from the Shell's own icon
+ geometry. Notice: ui/materials/LICENSE.icons, installed at
+ /usr/share/licenses/mainline-shell/LICENSE.mainline-soft-glass.
+
+Files: ui/materials/fonts/*
+Copyright: 2026 Mainline Luma contributors
+License: Mainline-Luma-1.0
+ Original Mainline Luma outlines (no third-party font traced or renamed). The
+ complete permissive license is in ui/materials/fonts/LICENSE.txt, installed at
+ /usr/share/licenses/mainline-shell/LICENSE.mainline-luma.
+
 Files: ui/stb_image.h
 Copyright: 2017 Sean Barrett
 License: MIT-or-Unlicense

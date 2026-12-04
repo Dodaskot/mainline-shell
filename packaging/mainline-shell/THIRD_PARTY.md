@@ -10,6 +10,13 @@ The bundled third-party components keep their own licenses:
 - Vendored Wayland protocol descriptions retain their copyright and license
   elements in the corresponding XML sources.
 - The package icon in shell/session/mainline-shell.svg is new project artwork.
+- Mainline Soft Glass icons (ui/materials/icons, installed in
+  lib/mainline-shell/materials) are new project artwork under the MIT license,
+  notice in LICENSE.mainline-soft-glass; material-provenance.json lists the pack
+  version and the hash of every installed file.
+- The Mainline Luma faces (ui/materials/fonts) are original outlines under the
+  permissive Mainline Luma Font License 1.0 in LICENSE.mainline-luma. They are
+  registered for the Shell's own processes only, not installed system-wide.
 
 The shell binary and its scoped source archive exclude the installer
 application's embedded third-party icon table. Installed applications are discovered from the user's system,
