@@ -1812,6 +1812,16 @@ static bool desktop_caption_action(App*a,int id){
     if(id==D_CAPTION_CLOSE){shell_wl_toplevel_close(NULL,shell_wl.xdg_toplevel);return true;}
     if(id!=D_CAPTION_MIN&&id!=D_CAPTION_MAX&&id!=D_DESKTOP_PANELS)return false;
     if(getenv("MAINLINE_SHELL_DIRECT")){
+        if(id==D_DESKTOP_PANELS){
+            /* The native desktop's panels belong to the chrome, which opens its editor on request. */
+            char *args[]={"gdbus","call","--session","--dest","org.dodaskot.MainlineShell.Desktop",
+                          "--object-path","/org/dodaskot/MainlineShell/Desktop",
+                          "--method","org.dodaskot.MainlineShell.Desktop1.Open","editor",NULL};
+            if(!g_spawn_async(NULL,args,NULL,G_SPAWN_SEARCH_PATH|G_SPAWN_STDOUT_TO_DEV_NULL|G_SPAWN_STDERR_TO_DEV_NULL,
+                              NULL,NULL,NULL,NULL))
+                toast(a,"The panel settings are unavailable");
+            return true;
+        }
         if(id==D_CAPTION_MIN)xdg_toplevel_set_minimized(shell_wl.xdg_toplevel);
         else if(id==D_CAPTION_MAX){
             if(desktop_caption_maximized)xdg_toplevel_unset_maximized(shell_wl.xdg_toplevel);
