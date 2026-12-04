@@ -277,15 +277,20 @@ def exercise(stage, out, gpu):
             key(1)
             node('Actions for Notes.txt')
 
-            # Back from the reader refreshes the folder; its row actions answer once the listing is in.
-            for _ in range(5):
+            # Back from the reader lists the folder again; a menu opened before that listing
+            # arrives is closed by it. Wait for the refreshed rows, then open the entry's menu.
+            node('Actions for Copy.txt')
+            time.sleep(1.5)
+            for attempt in range(3):
                 click('Actions for Notes.txt')
                 try:
-                    wait_for(lambda: find('Properties'), 'entry menu', files, timeout=3)
+                    move(*centre('Properties'))
                     break
                 except RuntimeError:
-                    time.sleep(.3)
-            click('Properties')
+                    capture(f'entry-menu-{attempt}')
+            time.sleep(.1)
+            pointer.send('press')
+            pointer.send('release')
             page('Properties')
             for label in ('Rename', 'Permissions', 'Delete', 'Back'):
                 assert box(label)['height'] == 40, label

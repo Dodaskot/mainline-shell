@@ -672,6 +672,7 @@ static void accessible_sync(App *a)
         prompt ? prompt : mobile_wifi_prompt(a)&&mobile_text_dialog_input(a) ? "Join a network" :
         desktop_file_fixed_dialog(a)&&desktop_file_rename_review(a) ? "Rename" :
         desktop_leaf_dialog(a) ? desktop_leaf_dialog_title(a) :
+        desktop_leaf_column(a) ? (a->screen==FILE_INFO ? "Properties" : a->screen==FILE_VOLUME ? "Volume" : "Storage volumes") :
         a->screen == HOME ? (desktop_state.view == 1 ? "Applications" : desktop_state.view == 2 ?
                             (desktop_mobile_session ? "Windows" : "Running applications") :
                             desktop_state.view == 4 ? (notice_detail() ? "Notification" : "Notifications") : "Home") :
