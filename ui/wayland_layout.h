@@ -296,7 +296,18 @@ static ShellLayout layout_browser_window(const App *a,int width,int height){
     layout_box(&layout,(Rect){0,0,title,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
     if(title<controls){
         int counter=desktop_browser_counter_x();
-        layout_box(&layout,(Rect){title,0,counter-title,DESKTOP_CAPTION_LP},title,0,1.0,0,0);
+        int slice=counter-8-DESKTOP_BROWSER_ADDRESS_CAP-DESKTOP_BROWSER_ADDRESS_SLICE,extra=width-canvas;
+        if(desktop_browser_address_stretches()&&extra>0&&slice>title){
+            /* The address field reaches the counter: a narrow slice of its plain body is drawn wider and its end
+               follows the counter; its text stops before the slice (desktop_browser_address). */
+            layout_box(&layout,(Rect){title,0,slice-title,DESKTOP_CAPTION_LP},title,0,1.0,0,0);
+            layout.groups[layout.count++]=(ShellGroup){
+                .source=(Rect){slice,0,DESKTOP_BROWSER_ADDRESS_SLICE,DESKTOP_CAPTION_LP},
+                .destination=(Rect){slice,0,DESKTOP_BROWSER_ADDRESS_SLICE+extra,DESKTOP_CAPTION_LP}};
+            int cap=slice+DESKTOP_BROWSER_ADDRESS_SLICE;
+            layout_box(&layout,(Rect){cap,0,counter-cap,DESKTOP_CAPTION_LP},cap+extra,0,1.0,0,0);
+        }else
+            layout_box(&layout,(Rect){title,0,counter-title,DESKTOP_CAPTION_LP},title,0,1.0,0,0);
         layout_box(&layout,(Rect){counter,0,controls-counter,DESKTOP_CAPTION_LP},width-canvas+counter,0,1.0,0,0);
     }
     layout_box(&layout,(Rect){controls,0,canvas-controls,DESKTOP_CAPTION_LP},width-canvas+controls,0,1.0,0,0);

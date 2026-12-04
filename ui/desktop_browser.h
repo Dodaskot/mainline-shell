@@ -13,6 +13,10 @@ enum {
     DESKTOP_BROWSER_PAGE_RADIUS = 12,
     DESKTOP_BROWSER_WIDE = 660,
     DESKTOP_BROWSER_FOOTER_Y = CH - DESKTOP_CONTROL_LP - 8,
+    /* A wide window stretches the caption's address field (layout_browser_window): this much of its plain body,
+       just left of its right end, is drawn wider; the end itself (its corner and Clear) keeps its size. */
+    DESKTOP_BROWSER_ADDRESS_CAP = 32,
+    DESKTOP_BROWSER_ADDRESS_SLICE = 12,
 };
 
 static int desktop_browser_tab_offset,desktop_browser_active_tab=-1;
@@ -36,6 +40,11 @@ static int desktop_browser_caption_controls(void){
 
 static bool desktop_browser_compact(void){
     return desktop_browser_width()<DESKTOP_BROWSER_WIDE;
+}
+
+/* A window wider than the canvas: the caption's address field reaches the tab counter (render 02). */
+static bool desktop_browser_address_stretches(void){
+    return desktop_file_output_width>desktop_browser_width()&&!desktop_browser_compact();
 }
 
 static int desktop_browser_tabs_top(void){
@@ -242,11 +251,14 @@ static void desktop_browser_address(App *a,Rect field,int top){
     if(typing)tile_outline(a,field,18,1,ORANGE,174);
     icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-20)/2,20,ORANGE);
     Rect text_box={field.x+36,field.y,MAX(1,field.w-44),field.h};
+    /* the stretched slice must hold the field's body alone, so the text stops before it */
+    if(action==A_WEB_ADDRESS&&desktop_browser_address_stretches())
+        text_box.w=MAX(1,field.w-36-DESKTOP_BROWSER_ADDRESS_CAP-DESKTOP_BROWSER_ADDRESS_SLICE);
     if(typing&&a->web_entry[0]&&field.w>=112){
         Rect clear={field.x+field.w-DESKTOP_CONTROL_LP,field.y,DESKTOP_CONTROL_LP,field.h};
         icon(a,ICON_CLOSE,clear.x+10,clear.y+(clear.h-20)/2,20,MUTED);
         desktop_browser_register(a,clear,A_WEB_CLEAR,true,tr("Clear"),top);
-        text_box.w-=DESKTOP_CONTROL_LP-4;
+        text_box.w=MIN(text_box.w,MAX(1,field.w-80));
     }
     if(typing){
         if(!a->web_entry[0])desktop_settings_label(a,text_box,DESKTOP_FONT_BODY,1,MUTED,placeholder);
