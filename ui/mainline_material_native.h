@@ -18,6 +18,15 @@
  * the accent and text inks take the artwork, a muted ink a quieter grey glass,
  * and danger, inverted (on accent) or other state colours keep the vector.
  *
+ * The PC session tints the glass (2026-12-04, the PC renders 00-24 and their
+ * DESIGN-NOTES: «consistent violet outline» icons): each pixel keeps the pack's
+ * alpha and its glass shading, its light relative to the artwork's mean light,
+ * and takes its hue from the theme's accent, the ink the renders paint every
+ * icon in (Daylight's violet, Graphite's orange, Aurora's teal). Darker glass
+ * shades the accent, the highlights lift it towards white. A muted ink keeps
+ * its quieter level. The phone keeps the pack's colours, as its reference does.
+ * MAINLINE_MATERIAL_TINT=0 shows the pack's colours on the PC too.
+ *
  * Text: Mainline Luma is registered for this process only and every UI label
  * goes through the Pango path, so measuring, shaping, wrapping, the caret, the
  * selection and painting share one layout. Monospace routes are unchanged.
@@ -97,11 +106,50 @@ static const uint8_t *mainline_material_deepen(void)
     return state && fx_light() ? table : NULL;
 }
 
+/* The PC tint's hue (see the header), or 0 for the pack's own colours. */
+static uint32_t mainline_material_tint(void)
+{
+    static int state = -1;
+    if (state < 0) {
+        const char *value = getenv("MAINLINE_MATERIAL_TINT"), *profile = getenv("MAINLINE_SHELL_SESSION_PROFILE");
+        state = !(value && !strcmp(value, "0")) && !(profile && !strcmp(profile, "mobile"));
+    }
+    return state && desktop_pc_window() ? ORANGE | 0xff000000u : 0;
+}
+
+/* The glass shading of one pixel on the tint's hue: the pixel's light over the artwork's mean light. */
+static uint32_t mainline_material_tinted(unsigned red, unsigned green, unsigned blue, unsigned mean, uint32_t tint)
+{
+    unsigned light = (red * 54u + green * 183u + blue * 19u) >> 8;
+    unsigned out[3] = {tint >> 16 & 255u, tint >> 8 & 255u, tint & 255u};
+    if (light <= mean) {
+        for (int c = 0; c < 3; c++) out[c] = out[c] * light / mean;
+    } else {
+        /* Highlights: up to 60% of the way to white at 1.67x the mean light and above. */
+        unsigned lift = MIN(255u, (light - mean) * 255u * 3u / (mean * 2u)) * 60u / 100u;
+        for (int c = 0; c < 3; c++) out[c] += (255u - out[c]) * lift / 255u;
+    }
+    return out[0] << 16 | out[1] << 8 | out[2];
+}
+
 static void mainline_material_blit(App *a, int x0, int y0, const MlMaterialIcon *asset, unsigned level)
 {
     Bounds b = canvas_bounds(a);
     const int size = asset->size;
-    const uint8_t *deepen = mainline_material_deepen();
+    const uint32_t tint = mainline_material_tint();
+    const uint8_t *deepen = tint ? NULL : mainline_material_deepen();
+    unsigned mean = 0;
+    if (tint) {
+        /* The artwork's mean light over its solid pixels: the level its body is shaded at. */
+        uint64_t sum = 0, count = 0;
+        for (int i = 0; i < size * size; i++) {
+            const uint8_t *s = asset->rgba + (size_t)i * 4u;
+            if (s[3] < 128) continue;
+            sum += (s[0] * 54u + s[1] * 183u + s[2] * 19u) >> 8;
+            count++;
+        }
+        mean = count ? (unsigned)MAX(1u, sum / count) : 128u;
+    }
     bool previous = optical_symbols;
     optical_symbols = true;  /* The artwork belongs to its pane, as vector symbols do. */
     for (int y = 0; y < size; y++) {
@@ -114,7 +162,12 @@ static void mainline_material_blit(App *a, int x0, int y0, const MlMaterialIcon 
             if (px < b.x0 || px >= b.x1 || !s[3]) continue;
             unsigned alpha = s[3], red = s[0], green = s[1], blue = s[2];
             if (deepen) { red = deepen[red]; green = deepen[green]; blue = deepen[blue]; }
-            if (level < 255) {
+            if (tint) {
+                uint32_t shaded = mainline_material_tinted(red, green, blue, mean, tint);
+                red = shaded >> 16 & 255u; green = shaded >> 8 & 255u; blue = shaded & 255u;
+                alpha = alpha * level / 255u;
+                if (!alpha) continue;
+            } else if (level < 255) {
                 unsigned grey = (red * 54u + green * 183u + blue * 19u) >> 8;
                 red = (red + grey * 2u) / 3u; green = (green + grey * 2u) / 3u; blue = (blue + grey * 2u) / 3u;
                 alpha = alpha * level / 255u;

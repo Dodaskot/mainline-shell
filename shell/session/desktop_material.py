@@ -77,8 +77,55 @@ ALIASES = _aliases() if ROOT else {}
 # the pack's compact glass measured 2.0-2.2:1 on Daylight's top panel, the deepened 3.2:1.
 DEEPEN = bytes(round(255 * (value / 255) ** 1.6) for value in range(256)) \
     if os.environ.get("MAINLINE_MATERIAL_DEEPEN") != "0" else None
+# The PC chrome tints the glass (2026-12-04, the PC renders 00-24 and their DESIGN-NOTES: «consistent
+# violet outline» icons): each pixel keeps the pack's alpha and glass shading, its light over the
+# artwork's mean light, on the theme accent's hue; darker glass shades the accent, highlights lift
+# it up to 60% towards white. The renderer and the compositor's captions do the same. The phone's
+# session (its navigation and its Terminal) keeps the pack's colours; MAINLINE_MATERIAL_TINT=0 too.
+TINT = None
 _surfaces = {}
 _sizes = {}
+
+
+def set_tint(color):
+    """Draw the glass in COLOR's hue ('#rrggbb'), or the pack's colours for None."""
+    global TINT
+    tint = None
+    if color and os.environ.get("MAINLINE_MATERIAL_TINT") != "0" and \
+            os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") != "mobile":
+        value = color.lstrip("#")
+        try:
+            tint = tuple(int(value[index:index + 2], 16) for index in (0, 2, 4))
+        except ValueError:
+            tint = None
+    TINT = tint
+
+
+def _tinted(surface, tint):
+    surface.flush()
+    data = surface.get_data()
+    pixels = bytearray(data)
+    lights = []
+    for index in range(0, len(pixels), 4):  # premultiplied BGRA
+        alpha = pixels[index + 3]
+        if alpha >= 128:
+            blue, green, red = (pixels[index + channel] * 255 // alpha for channel in range(3))
+            lights.append((red * 54 + green * 183 + blue * 19) >> 8)
+    mean = max(1, sum(lights) // len(lights)) if lights else 128
+    hue = (tint[2], tint[1], tint[0])
+    for index in range(0, len(pixels), 4):
+        alpha = pixels[index + 3]
+        if not alpha:
+            continue
+        blue, green, red = (min(255, pixels[index + channel] * 255 // alpha) for channel in range(3))
+        light = (red * 54 + green * 183 + blue * 19) >> 8
+        lift = min(255, (light - mean) * 255 * 3 // (mean * 2)) * 60 // 100 if light > mean else 0
+        for channel in range(3):
+            value = hue[channel] * light // mean if light <= mean else hue[channel] + (255 - hue[channel]) * lift // 255
+            pixels[index + channel] = value * alpha // 255
+    data[:] = pixels
+    surface.mark_dirty()
+    return surface
 
 
 def fit(pixels, compact):
@@ -179,8 +226,9 @@ def _deepened(surface):
 
 
 def _surface(name, pixels, compact):
-    deepen = bool(LIGHT and DEEPEN)
-    key = (name, pixels, compact, deepen)
+    tint = TINT
+    deepen = bool(LIGHT and DEEPEN) and not tint
+    key = (name, pixels, compact, deepen, tint)
     if key not in _surfaces:
         path = ROOT / "icons" / ("compact/png" if compact else "png") / str(pixels) / f"{name}.png"
         surface = None
@@ -189,6 +237,8 @@ def _surface(name, pixels, compact):
                 surface = cairo.ImageSurface.create_from_png(str(path))
                 if surface.get_width() != pixels or surface.get_height() != pixels:
                     surface = None
+                elif tint and surface.get_format() == cairo.FORMAT_ARGB32:
+                    surface = _tinted(surface, tint)
                 elif deepen and surface.get_format() == cairo.FORMAT_ARGB32:
                     surface = _deepened(surface)
             except (cairo.Error, MemoryError, OSError):

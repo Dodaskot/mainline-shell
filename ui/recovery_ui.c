@@ -3922,6 +3922,10 @@ static void glass_close_inlay(App*a,Rect tile,Rect art){
    short enough never to reach a scroll clip. No lens, no dispersion and no dark outline line. A pane under the
    pointer glows in its own tone; held down it glows deeper. Mobile keeps the liquid glass. */
 static bool desktop_pc_glass(void){return desktop_window_page&&!desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
+/* A PC window of the Shell in any material: its icons take the accent tint (mainline_material_native.h) and its
+   headings the strong weight (desktop_text.h). */
+static bool w7_on(void);
+static bool desktop_pc_window(void){return desktop_window_page&&!desktop_mobile_session&&!w7_on();}
 /* The phone's raised panes take the same clean material (2026-12-04, the mobile render audit: the lens left dark
    corners, rainbow rims and a washed tint). Only the panes: float_shadow, accents and Files keep their phone paths. */
 static bool desktop_mobile_clean(void){return desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}

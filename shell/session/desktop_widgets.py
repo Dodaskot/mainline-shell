@@ -170,6 +170,7 @@ def style(settings):
     """
     text, muted, accent, glass, shade, rim, background = palette(settings)
     desktop_material.set_theme(background)
+    desktop_material.set_tint(accent)  # the PC chrome's icons in the accent's hue, as on the renders
     theme = settings.get("theme")
     flat = settings.get("effects") == 0
     light = luminance(text) < .35

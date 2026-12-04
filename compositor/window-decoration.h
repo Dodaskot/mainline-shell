@@ -239,14 +239,67 @@ static void caption_material_deepen(cairo_surface_t *surface) {
 	cairo_surface_mark_dirty(surface);
 }
 
-static cairo_surface_t *caption_material(enum caption_target target, bool maximized, int pixels, bool light) {
+/* The PC tint, as the renderer's (ui/mainline_material_native.h): the pack's alpha and its glass
+ * shading, each pixel's light over the artwork's mean light, on the theme accent's hue. Darker
+ * glass shades the accent, highlights lift it up to 60% towards white. MAINLINE_MATERIAL_TINT=0
+ * and the phone's session keep the pack's colours. */
+static bool caption_material_tinted(void) {
+	const char *value = getenv("MAINLINE_MATERIAL_TINT"), *profile = getenv("MAINLINE_SHELL_SESSION_PROFILE");
+	return !(value && !strcmp(value, "0")) && !(profile && !strcmp(profile, "mobile"));
+}
+
+static void caption_material_tint(cairo_surface_t *surface, uint32_t tint) {
+	cairo_surface_flush(surface);
+	uint8_t *data = cairo_image_surface_get_data(surface);
+	int stride = cairo_image_surface_get_stride(surface), size = cairo_image_surface_get_width(surface);
+	uint64_t sum = 0, count = 0;
+	for (int y = 0; y < size; ++y) {
+		const uint32_t *row = (const uint32_t *)(data + (size_t)y * stride);
+		for (int x = 0; x < size; ++x) {
+			uint32_t pixel = row[x], alpha = pixel >> 24;
+			if (alpha < 128) {
+				continue;
+			}
+			uint32_t red = (pixel >> 16 & 255u) * 255u / alpha, green = (pixel >> 8 & 255u) * 255u / alpha,
+				blue = (pixel & 255u) * 255u / alpha;
+			sum += (red * 54u + green * 183u + blue * 19u) >> 8;
+			++count;
+		}
+	}
+	uint32_t mean = count ? (uint32_t)(sum / count) : 128u;
+	mean = mean ? mean : 1u;
+	for (int y = 0; y < size; ++y) {
+		uint32_t *row = (uint32_t *)(data + (size_t)y * stride);
+		for (int x = 0; x < size; ++x) {
+			uint32_t pixel = row[x], alpha = pixel >> 24;
+			if (!alpha) {
+				continue;
+			}
+			uint32_t red = MIN(255u, (pixel >> 16 & 255u) * 255u / alpha),
+				green = MIN(255u, (pixel >> 8 & 255u) * 255u / alpha), blue = MIN(255u, (pixel & 255u) * 255u / alpha);
+			uint32_t light = (red * 54u + green * 183u + blue * 19u) >> 8, out = alpha << 24;
+			uint32_t lift = light > mean ? MIN(255u, (light - mean) * 255u * 3u / (mean * 2u)) * 60u / 100u : 0;
+			for (int shift = 0; shift <= 16; shift += 8) {
+				uint32_t channel = tint >> shift & 255u;
+				channel = light <= mean ? channel * light / mean : channel + (255u - channel) * lift / 255u;
+				out |= (channel * alpha / 255u) << shift;
+			}
+			row[x] = out;
+		}
+	}
+	cairo_surface_mark_dirty(surface);
+}
+
+static cairo_surface_t *caption_material(enum caption_target target, bool maximized, int pixels, bool light,
+		uint32_t tint) {
 	static const char *const names[] = {"gtk-caption-minimize", "gtk-caption-maximize", "gtk-caption-close"};
-	static struct { const char *name; int pixels; bool light; cairo_surface_t *surface; } cache[24];
+	static struct { const char *name; int pixels; bool light; uint32_t tint; cairo_surface_t *surface; } cache[24];
 	static int count;
 	const char *name = target == CAPTION_TARGET_MAXIMIZE && maximized ? "gtk-caption-restore" :
 		names[target == CAPTION_TARGET_MINIMIZE ? 0 : target == CAPTION_TARGET_MAXIMIZE ? 1 : 2];
+	tint = caption_material_tinted() ? tint | 0xff000000u : 0;
 	for (int i = 0; i < count; ++i) {
-		if (cache[i].name == name && cache[i].pixels == pixels && cache[i].light == light) {
+		if (cache[i].name == name && cache[i].pixels == pixels && cache[i].light == light && cache[i].tint == tint) {
 			return cache[i].surface;
 		}
 	}
@@ -261,23 +314,25 @@ static cairo_surface_t *caption_material(enum caption_target target, bool maximi
 				cairo_image_surface_get_width(surface) != pixels || cairo_image_surface_get_height(surface) != pixels) {
 			cairo_surface_destroy(surface);
 			surface = NULL;
+		} else if (tint && cairo_image_surface_get_format(surface) == CAIRO_FORMAT_ARGB32) {
+			caption_material_tint(surface, tint);
 		} else if (light && cairo_image_surface_get_format(surface) == CAIRO_FORMAT_ARGB32) {
 			caption_material_deepen(surface);
 		}
 	}
 	if (count < (int)(sizeof(cache) / sizeof(cache[0]))) {
-		cache[count++] = (typeof(cache[0])){name, pixels, light, surface};
+		cache[count++] = (typeof(cache[0])){name, pixels, light, tint, surface};
 	}
 	return surface;
 }
 
 /* The glass caption glyph in a GLYPH-point box at the current origin, on whole device pixels. */
 static bool caption_material_glyph(cairo_t *cr, enum caption_target target, bool maximized, double glyph,
-		double alpha, bool light) {
+		double alpha, bool light, uint32_t tint) {
 	double x = 0, y = 0, size = glyph, unused = 0;
 	cairo_user_to_device(cr, &x, &y);
 	cairo_user_to_device_distance(cr, &size, &unused);
-	cairo_surface_t *surface = caption_material(target, maximized, (int)lround(size), light);
+	cairo_surface_t *surface = caption_material(target, maximized, (int)lround(size), light, tint);
 	if (!surface) {
 		return false;
 	}
@@ -379,7 +434,7 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 	uint32_t face = palette->glass;
 	bool light = ((face >> 16 & 255) * 299 + (face >> 8 & 255) * 587 + (face & 255) * 114) / 1000 > 140;
 	if (close_hot || !caption_material_glyph(cr, target, visual->maximized, glyph,
-			visual->focused || hover ? 1 : .86, light)) {
+			visual->focused || hover ? 1 : .86, light, palette->accent)) {
 		cairo_scale(cr, glyph / 24, glyph / 24);
 		cairo_set_source_rgba(cr, CAPTION_RGB(ink), visual->focused || hover ? 1 : .86);
 		caption_glyph(cr, target, visual->maximized);
