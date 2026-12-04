@@ -306,6 +306,8 @@ def exercise(stage, out, gpu):
             manage('maximize')
             wait_for(lambda: not window()['maximized'], 'restored', files)
             key(1)
+            node('Actions for Notes.txt')
+            wait_for(lambda: node('Photos').get_extents(Atspi.CoordType.WINDOW).width > 0, 'sidebar laid out', files)
             click('Photos')
             node('Actions for Wide.png')
             click('Wide.png', double=True)
