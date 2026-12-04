@@ -2493,7 +2493,7 @@ class Output:
                 if key == "window-actions":
                     item.window_id = window.id
                 contents = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=10)
-                contents.pack_start(app_icon(app, symbol, 24), False, False, 0)
+                contents.pack_start(app_icon(app, symbol, 32), False, False, 0)
                 contents.pack_start(label(name, justify=Gtk.Justification.CENTER, wrap=True,
                                           wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2,
                                           ellipsize=Pango.EllipsizeMode.END, max_width_chars=14), False, False, 0)
