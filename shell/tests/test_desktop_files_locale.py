@@ -13,6 +13,7 @@ import unicodedata
 
 from PIL import Image
 
+import ocr_text
 from private_bus import start_private_test
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
@@ -156,13 +157,18 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                     ocr_input = output / (screenshot.stem + "-ocr.png")
                     with Image.open(screenshot) as image:
                         frame = image.crop(crop) if crop else image
-                        frame.resize((frame.width * 2, frame.height * 2), Image.Resampling.BICUBIC).save(ocr_input)
+                        # The thin strokes of small labels survive a 3x Lanczos crop; a whole frame stays 2x.
+                        factor = 3 if crop else 2
+                        frame.resize((frame.width * factor, frame.height * factor),
+                                     Image.Resampling.LANCZOS).save(ocr_input)
                 words = subprocess.check_output(
                     ["tesseract", ocr_input, "stdout", "-l", locale.ocr, "--psm", segmentation],
                     env=dict(env, OMP_THREAD_LIMIT="1"), stderr=subprocess.DEVNULL, text=True, timeout=8)
                 (output / (screenshot.stem + ".ocr.txt")).write_text(words)
                 text = normalized_label(words)
-                return text if all(text.count(normalized_label(label)) >= labels.count(label) for label in labels) else None
+                # Each label must be painted as often as it is listed. OCR may substitute one glyph
+                # of the face (single-storey а read as о); digits and short words must still be exact.
+                return text if all(ocr_text.count(words, label) >= labels.count(label) for label in labels) else None
 
             return wait_for(heading_visible, f"visible localized text {labels}", client)
 
