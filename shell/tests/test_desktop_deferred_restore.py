@@ -21,10 +21,10 @@ from test_sway_session import wait_for
 CENTER, RIGHT = "HEADLESS-2", "HEADLESS-1"
 FILES = "org.dodaskot.MainlineShell.Files"
 FULL = {"x": 0, "y": 0, "width": 2560, "height": 1440}
-MAXIMIZED = dict(FULL, y=38, height=1440 - 38 - 94)  # top bar 38, floating dock 84 + 10
+MAXIMIZED = dict(FULL, y=42, height=1440 - 42 - 94)  # top bar 38 floating 4 below the edge, floating dock 84 + 10
 SNAPPED_RIGHT = dict(MAXIMIZED, x=1280, width=1280)
 PORTRAIT = {"x": 2560, "y": 0, "width": 864, "height": 1536}
-PORTRAIT_MAXIMIZED = dict(PORTRAIT, y=38, height=1536 - 38 - 94)
+PORTRAIT_MAXIMIZED = dict(PORTRAIT, y=42, height=1536 - 42 - 94)
 
 
 def exercise(stage, artifacts):

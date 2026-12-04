@@ -26,7 +26,7 @@ MODULES = ("clock", "workspaces", "wifi", "bluetooth", "volume", "battery", "not
 NEW_MODULES = ("power",)
 ZONES = ("left", "center", "right")
 DEFAULT_PANEL = {
-    "height": 38, "handle": 26, "time": "24h-date", "density": "regular",
+    "height": 42, "handle": 26, "time": "24h-date", "density": "regular",
     "dock_mode": "always",
     "hold_ms": 450, "dock_mm": 10.0, "overview_mm": 24.0, "px_per_mm": 0.0,
     "motion_ms": 180,

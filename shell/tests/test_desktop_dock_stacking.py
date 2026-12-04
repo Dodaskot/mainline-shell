@@ -21,7 +21,9 @@ from test_sway_session import VirtualPointer, wait_for
 LEFT, RIGHT = 'HEADLESS-2', 'HEADLESS-1'
 LARGE_WIDTH, LARGE_HEIGHT = 2560, 1440
 NARROW_WIDTH, NARROW_HEIGHT = 720, 1280
-TOP = 38
+TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (desktop_chrome.TOP_GAP)
+PANEL = 38
+TOP = PANEL + TOP_GAP
 DOCK_GAP = 10
 WINDOWS = 'Windows (Super+Tab)'
 SEARCH = 'Search apps (Super+Space)'
@@ -72,7 +74,7 @@ def exercise(stage, out):
     settings = Path(os.environ['XDG_CONFIG_HOME']) / 'mainline-shell'
     settings.mkdir(parents=True, mode=0o700)
     (settings / 'settings.json').write_text('{"theme":"daylight","language":0,"animation":"off"}')
-    (settings / 'desktop.json').write_text(json.dumps({'panel_defaults': {'height': TOP, 'dock_mode': 'always'}}))
+    (settings / 'desktop.json').write_text(json.dumps({'panel_defaults': {'height': PANEL, 'dock_mode': 'always'}}))
     lib = stage / 'lib/mainline-shell'
     control = lib / 'mainline-desktop-control'
     client_source = Path(__file__).with_name('xwayland-geometry-client.c')

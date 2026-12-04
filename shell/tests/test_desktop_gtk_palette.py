@@ -118,13 +118,14 @@ def exercise(stage, output, theme, selection, foreground, accent):
         title = widget(Atspi.Role.LABEL, "Configure panel")
         panel = title.get_parent().get_parent()
         # AT-SPI on Wayland reports coordinates relative to the editor. The
-        # overlay is right-aligned, eight pixels below the 38-pixel top panel.
+        # overlay is right-aligned, eight pixels below the top panel: 42 pixels
+        # floating 4 below the output edge.
         coords = Atspi.CoordType.WINDOW
         size = panel.get_extents(coords)
 
         def on_screen(node, pad=0):
             bounds = node.get_extents(coords)
-            x, y = 1280 - 8 - size.width + bounds.x, 38 + 8 + bounds.y
+            x, y = 1280 - 8 - size.width + bounds.x, 42 + 4 + 8 + bounds.y
             return (x - pad, y - pad, x + bounds.width + pad, y + bounds.height + pad)
 
         assert checkbox.grab_focus()

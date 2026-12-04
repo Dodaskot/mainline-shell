@@ -35,9 +35,10 @@ def exercise(artifacts, stage):
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     settings.mkdir(parents=True, mode=0o700)
     (settings / "settings.json").write_text('{"theme":"graphite","language":0,"animation":"off"}')
-    top, bottom, caption = 46, 28, 38
+    panel, bottom, caption = 46, 28, 38
+    top = panel + 4  # the top panel floats 4 below the output edge and reserves that gap too
     (settings / "desktop.json").write_text(json.dumps({"panel_defaults": {
-        "height": top, "handle": bottom, "dock_mode": "gesture"}}))
+        "height": panel, "handle": bottom, "dock_mode": "gesture"}}))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                WLR_HEADLESS_OUTPUTS="2", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")

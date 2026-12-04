@@ -23,7 +23,9 @@ from test_sway_session import VirtualPointer, wait_for
 
 APP = "org.mainline.QAGeometry"
 TINT = (101, 194, 220)
-FRAME_HEIGHT, TOP, HANDLE = 38, 38, 26
+TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (desktop_chrome.TOP_GAP)
+FRAME_HEIGHT, PANEL, HANDLE = 38, 38, 26
+TOP = PANEL + TOP_GAP
 WIDTH, HEIGHT = 1280, 720
 MOTION_MS = 420
 SIZE_CONFIGURE = re.compile(r"\bxdg_toplevel#\d+\.configure\((\d+), (\d+),")
@@ -68,7 +70,7 @@ def exercise(stage, artifacts, animated):
         config = runtime / "config/mainline-shell"
         config.mkdir(parents=True, mode=0o700)
         (config / "desktop.json").write_text(json.dumps({"panel_defaults": {
-            "motion_ms": MOTION_MS, "dock_mode": "gesture", "height": TOP, "handle": HANDLE,
+            "motion_ms": MOTION_MS, "dock_mode": "gesture", "height": PANEL, "handle": HANDLE,
         }}))
         (config / "settings.json").write_text(json.dumps({"theme": "graphite", "animation": 3 if animated else 5,
                                                           "language": 0}))

@@ -55,6 +55,7 @@ NATIVE_APP_IDS["org.dodaskot.mainlineshell"] = "home"
 DOCK_ITEM_WIDTHS = {"compact": 48, "regular": 64, "large": 72}
 DOCK_ITEM_HEIGHT = 56
 DOCK_GAP = 10  # logical pixels between the fixed dock and the output edge
+TOP_GAP = 4  # logical pixels between the top panel and the output edges, as the approved desktop floats it
 DOCK_SEARCH_LABEL_MIN_WIDTH = 720
 DOCK_QUICK_ACTIONS = {"home": ("Home", "Дім", "home-grid"), "apps": ("Apps", "Програми", "stack")}
 DOCK_TINTS = {"home": "sky", "apps": "lavender", "files": "mint", "browser": "aqua",
@@ -714,8 +715,10 @@ class Output:
         self.top.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.top.connect("button-press-event", self.top_menu)
         self.row = mark(Gtk.Box(spacing=8), "ml-top", "ml-chrome-glass")
-        for side in (Layer.Edge.LEFT, Layer.Edge.RIGHT):
-            Layer.set_margin(self.top, side, 3)
+        # The panel floats TOP_GAP clear of the output's edges (render 00); the top gap counts in what it
+        # reserves (top_reserve), as the dock's gap does below.
+        for side in (Layer.Edge.TOP, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+            Layer.set_margin(self.top, side, TOP_GAP)
         self.top.add(self.row)
         self.handle = layer("mainline-handle", monitor, Layer.Layer.TOP, ("BOTTOM",), self.profile["handle"])
         self.edge = mark(Gtk.Button(can_focus=False), "ml-handle")
@@ -752,6 +755,10 @@ class Output:
             self.open("desktop-menu", anchor=(int(event.x), int(event.y), "point", "desktop"))
             return True
         return False
+
+    def top_reserve(self):
+        """What the top panel keeps clear of windows and popups: its height and its gap to the edge."""
+        return self.profile["height"] + TOP_GAP
 
     def resize(self):
         height = self.profile["height"]
@@ -1072,8 +1079,8 @@ class Output:
     def below(self, widget):
         """Anchor a top popup centred under a panel widget, in output-local coordinates."""
         point = widget.translate_coordinates(self.top, 0, 0)
-        x = 3 + (point[0] if point else self.output["rect"]["width"] // 2) + widget.get_allocated_width() // 2
-        return x, (8 if self.fullscreen else self.profile["height"] + 8), "below", "panel"
+        x = TOP_GAP + (point[0] if point else self.output["rect"]["width"] // 2) + widget.get_allocated_width() // 2
+        return x, (8 if self.fullscreen else self.top_reserve() + 8), "below", "panel"
 
     def touch(self, _widget, event):
         kind = event.type
@@ -1262,7 +1269,7 @@ class Output:
             x, y, mode, _ = self.popup_anchor
             rect = self.output["rect"]
             natural = self.popup_body.get_preferred_size()[1]
-            top_limit = 8 if self.fullscreen else self.profile["height"] + 8
+            top_limit = 8 if self.fullscreen else self.top_reserve() + 8
             bottom = 8 if self.fullscreen or mode == "above" else self.bottom_size[1] + 8
             left, top = ((x - natural.width // 2, y - natural.height) if mode == "above" else
                          (x - natural.width // 2, y) if mode == "below" else (x, y))
@@ -1275,14 +1282,14 @@ class Output:
             _, x, y = self.popup_menu_target
             rect = self.output["rect"]
             natural = self.popup_body.get_preferred_size()[1]
-            top = 8 if self.fullscreen else self.profile["height"] + 8
+            top = 8 if self.fullscreen else self.top_reserve() + 8
             bottom = 8 if self.fullscreen else self.bottom_size[1] + 8
             left = max(8, min(x - rect["x"], rect["width"] - natural.width - 8))
             top = max(top, min(y - rect["y"], rect["height"] - natural.height - bottom))
             Layer.set_margin(self.popup, Layer.Edge.LEFT, left)
             Layer.set_margin(self.popup, Layer.Edge.TOP, top)
             return
-        reserve = self.profile["height"] if self.popup_edge == Layer.Edge.TOP else self.bottom_size[1]
+        reserve = self.top_reserve() if self.popup_edge == Layer.Edge.TOP else self.bottom_size[1]
         thickness = 0 if self.fullscreen else reserve
         Layer.set_margin(self.popup, self.popup_edge, thickness + 8)
         if self.details:
@@ -2353,7 +2360,7 @@ class Output:
     def size_launcher(self):
         bounds = self.output["rect"]
         width = max(1, min(850, bounds["width"] - 24))
-        reserved = 0 if self.fullscreen else self.profile["height"] + self.bottom_size[1]
+        reserved = 0 if self.fullscreen else self.top_reserve() + self.bottom_size[1]
         columns = max(1, (width - 46 + APPLICATION_GRID_GAP) // (APPLICATION_CARD_WIDTH + APPLICATION_GRID_GAP))
         count = len(self.launcher_grid.get_children())
         rows = (count + columns - 1) // columns
@@ -2726,7 +2733,7 @@ class Output:
         width = min(430, rect["width"] - 20)
         _, height = self.notification_list.get_preferred_height_for_width(max(1, width - 24))
         chrome = 136 if page or older else 88
-        limit = min(420, max(1, rect["height"] - self.profile["height"] - self.bottom_size[1] - chrome))
+        limit = min(420, max(1, rect["height"] - self.top_reserve() - self.bottom_size[1] - chrome))
         self.notice_scroller.set_min_content_height(min(height, limit))
         if self.popup.get_mapped():
             natural = self.popup_body.get_preferred_size()[1]
@@ -2791,7 +2798,7 @@ class Output:
 
     def size_quick(self):
         rect = self.output["rect"]
-        remaining = rect["height"] - self.profile["height"] - self.bottom_size[1]
+        remaining = rect["height"] - self.top_reserve() - self.bottom_size[1]
         width = min(427, rect["width"] - 20)
         _, content = self.quick_body.get_preferred_height_for_width(max(1, width - 26))
         self.quick_scroller.set_min_content_height(min(content, max(48, remaining - 76)))
@@ -2992,7 +2999,7 @@ class Output:
         # A layer-shell popup has no outer window to scroll. Keep the footer
         # visible and scroll the rows inside the work area.
         # Header, footer, message and the margins around the popup.
-        reserved = (16 if self.fullscreen else self.profile["height"] + (self.bottom_size or (0, 0))[1] + 24) + 190
+        reserved = (16 if self.fullscreen else self.top_reserve() + (self.bottom_size or (0, 0))[1] + 24) + 190
         limit = max(160, rect["height"] - reserved)
         scrolled.set_max_content_height(limit)
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=4, margin_end=8,

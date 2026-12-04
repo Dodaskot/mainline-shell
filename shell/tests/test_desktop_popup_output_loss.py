@@ -140,7 +140,8 @@ def run_test(stage, directory):
                 # between captures. Measure popup ownership in the work area.
                 head = output(display)
                 scale = frame.height / head["rect"]["height"]
-                top = 64 if display == CENTER else 38
+                # the panel and its 4-pixel gap to the edge; the right display keeps the default 42
+                top = (64 if display == CENTER else 42) + 4
                 bottom = 42 if display == CENTER else 94
                 area = (0, round(top * scale), frame.width, frame.height - round(bottom * scale))
                 changes[display] = pixel_change(before[display].crop(area), frame.crop(area))
@@ -169,7 +170,7 @@ def run_test(stage, directory):
         run(control, "window", str(central["id"]), "focus")
         run(control, "window", str(central["id"]), "maximize")
         original = wait_for(lambda: view if (view := app_window(APPS[CENTER]))["maximized"]
-                            and view["rect"]["width"] == 1920 and view["rect"]["height"] == 1080 - 64 - 42 else None,
+                            and view["rect"]["width"] == 1920 and view["rect"]["height"] == 1080 - (64 + 4) - 42 else None,
                             "maximized rectangle reflects central profile", compositor)
         original_profile = json.loads(profile.read_text())
         (directory / "profile-before.json").write_text(json.dumps(original_profile, indent=2) + "\n")

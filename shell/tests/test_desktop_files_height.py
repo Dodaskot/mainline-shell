@@ -26,7 +26,9 @@ CASE_MODES = (
     ("qhd", "2560x1440", "normal", "1", (2560, 1440)),
     ("portrait-scaled", "1920x1080", "270", "1.25", (864, 1536)),
 )
-TOP, BOTTOM = 38, 94  # the fixed dock: 84 logical pixels floating 10 above the edge
+TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (desktop_chrome.TOP_GAP)
+PANEL = 38
+TOP, BOTTOM = PANEL + TOP_GAP, 94  # the fixed dock: 84 logical pixels floating 10 above the edge
 WALLPAPER = (14, 16, 19)
 ROW = re.compile(r"file-(\d{2})\.txt")
 LONG_NAME = "00-Recording notes and measurements for the annual desktop projection and archive review.txt"
@@ -59,7 +61,7 @@ def exercise(stage, artifacts, selected, gpu=False):
     config.mkdir(parents=True)
     (config / "settings.json").write_text(json.dumps(
         {"theme": "graphite", "language": 0, "animation": 5, "effects": 2 if gpu else 1}))
-    (config / "desktop.json").write_text(json.dumps({"panel_defaults":{"height":TOP, "dock_mode":"always"}}))
+    (config / "desktop.json").write_text(json.dumps({"panel_defaults":{"height":PANEL, "dock_mode":"always"}}))
     (config.parent / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", MAINLINE_SHELL_DIRECT="1",

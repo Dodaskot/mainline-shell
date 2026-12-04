@@ -17,7 +17,7 @@ from PIL import Image
 from private_bus import start_private_test
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
-from test_window_geometry_motion import TOP, HANDLE, FRAME_HEIGHT, TINT, box, pixel_bounds
+from test_window_geometry_motion import PANEL, TOP, HANDLE, FRAME_HEIGHT, TINT, box, pixel_bounds
 
 
 LEFT, RIGHT = "HEADLESS-2", "HEADLESS-1"
@@ -59,7 +59,7 @@ def measure(stage, artifacts, animated, rotation, reverse):
         config = runtime / "config/mainline-shell"
         config.mkdir(parents=True, mode=0o700)
         (config / "desktop.json").write_text(json.dumps({"panel_defaults": {
-            "motion_ms": MOTION_MS, "dock_mode": "gesture", "height": TOP, "handle": HANDLE,
+            "motion_ms": MOTION_MS, "dock_mode": "gesture", "height": PANEL, "handle": HANDLE,
         }}))
         (config / "settings.json").write_text(json.dumps({"theme": "graphite", "animation": 3 if animated else 5,
                                                           "language": 0}))

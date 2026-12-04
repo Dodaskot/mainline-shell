@@ -76,7 +76,7 @@ class QuickDetails:
         rect = self.bar.output["rect"]
         width = self.panel_width()
         natural = self.body.get_preferred_height_for_width(max(1, width - 34))[1]
-        limit = max(24, min(425, rect["height"] - self.bar.profile["height"] - 130))
+        limit = max(24, min(425, rect["height"] - self.bar.top_reserve() - 130))
         self.bar.popup_body.set_size_request(width, -1)
         self.scroller.set_min_content_height(-1)
         self.scroller.set_max_content_height(limit)

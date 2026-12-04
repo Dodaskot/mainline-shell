@@ -24,7 +24,9 @@ from test_sway_session import ROOT, wait_for
 NARROW, WIDE = "HEADLESS-2", "HEADLESS-1"
 APP = "mainline.test.decoration-fixture"
 TITLE = "Configure and commit"
-TOP, BOTTOM = 46, 28
+TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (desktop_chrome.TOP_GAP)
+PANEL, BOTTOM = 46, 28
+TOP = PANEL + TOP_GAP
 CONTENT = (230, 222, 240)
 
 
@@ -38,7 +40,7 @@ def exercise(artifacts, compositor, chrome):
     settings.mkdir(parents=True, mode=0o700)
     (settings / "settings.json").write_text('{"theme":"graphite","language":0,"animation":"off"}')
     (settings / "desktop.json").write_text(json.dumps({"panel_defaults": {
-        "height": TOP, "handle": BOTTOM, "dock_mode": "gesture"}}))
+        "height": PANEL, "handle": BOTTOM, "dock_mode": "gesture"}}))
     control = compositor.with_name("mainline-desktop-control")
     env = dict(os.environ, GDK_BACKEND="wayland", WLR_HEADLESS_OUTPUTS="2", MAINLINE_SHELL_LIBDIR=str(control.parent),
                MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_DIRECT="1", GTK_USE_PORTAL="0",
