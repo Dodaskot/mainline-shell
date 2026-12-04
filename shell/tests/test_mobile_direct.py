@@ -16,6 +16,7 @@ import time
 
 from PIL import Image
 
+import ocr_text
 from test_motion_wayland import process, sensor_reads
 from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
@@ -642,7 +643,10 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
             actual = subprocess.check_output(["tesseract", path, "stdout", "--psm", str(segmentation)],
                                              env=dict(env, OMP_THREAD_LIMIT="1"),
                                              stderr=subprocess.DEVNULL, text=True, timeout=10)
-            return text in actual
+            (result / (name + ".ocr.txt")).write_text(actual)
+            # Case and spacing are not what these frames prove, and OCR of the Luma face may
+            # lower a capital ("Apps windows Panel"). The whole phrase must still be painted.
+            return ocr_text.contains(actual, text)
 
         first_renderer = wait_for(renderer, "layer shell readiness", session)
         modes = stage / "lib/mainline-shell/mainline-shell-output-modes"
