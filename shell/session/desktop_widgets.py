@@ -11,6 +11,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, Pango
 
+import desktop_material  # Mainline Soft Glass icons and the Mainline Luma face
+
 
 # Match the accent and foreground used by the Shell renderer for each palette.
 # GTK widgets provide accessibility and native text input on the desktop.
@@ -167,6 +169,7 @@ def style(settings):
     state layer for hover and press.
     """
     text, muted, accent, glass, shade, rim, background = palette(settings)
+    desktop_material.set_theme(background)
     theme = settings.get("theme")
     flat = settings.get("effects") == 0
     light = luminance(text) < .35
@@ -522,6 +525,7 @@ def style(settings):
         .ml-segment .ml-button:checked {{ background-color: {workspace_on}; box-shadow: none; }}
         .ml-module-row {{ min-height: 44px; padding: 0 6px 0 10px; }}
         .ml-module-row .ml-header-action {{ min-width: 32px; min-height: 32px; }}
+        {desktop_material.css()}
         """.encode())
     return provider
 
@@ -539,11 +543,15 @@ def label(text="", **properties):
 
 def icon(name, size=20):
     if name not in PATHS and name not in CIRCLES:
+        glass = desktop_material.themed_icon(name, size, mark)
+        if glass is not None:
+            return glass
         image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
         image.set_pixel_size(size)
         return image
     drawing = mark(Gtk.DrawingArea(), "ml-vector-icon")
     drawing.set_size_request(size, size)
+    desktop_material.attach(drawing, name, size)  # before the vector, which it can replace
 
     def draw(widget, cr):
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
