@@ -1,0 +1,46 @@
+MAINLINE LUMA FONT LICENSE 1.0
+
+Copyright 2026 Mainline Luma contributors.
+
+This license covers the original Mainline Luma and Mainline Luma Ceramic
+font outlines, font binaries, path source, specimen sources, and related
+documentation in this package. The outlines were newly constructed for
+this project with OpenAI ChatGPT; no third-party font was traced, renamed,
+or embedded as the outline source. No claim is made to exclusive rights
+in any element that is not copyrightable under applicable law.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Font
+Software"), to use, study, copy, embed, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Font Software, and to permit persons
+to whom the Font Software is furnished to do so, subject to the following
+conditions:
+
+The above notice, provenance statement, and this permission notice shall
+be included with copies or substantial portions of the Font Software.
+Documents and images produced using the Font Software are not required
+to carry these notices. Font embedding and format conversion are allowed.
+
+There are no reserved font names. Modified versions may keep the family
+name, although a new family name is recommended to prevent font-cache
+conflicts. This license does not grant trademark rights or imply an
+endorsement by any person or service.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE FONT SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE FONT SOFTWARE.
+
+BUILD DEPENDENCIES
+
+FreeType, fontTools, Pillow, Raqm/HarfBuzz, and Brotli are tools used to
+construct, compress, or verify these files. Their code is not embedded
+in the shipped font outlines or font binaries. Install and use these
+dependencies under their respective upstream licenses.
+
+The existing shell's Adwaita/Inter, Noto, and JetBrains Mono fonts are
+separate works. Their licenses and provenance remain applicable to those
+fonts; this license does not replace or relicense them.

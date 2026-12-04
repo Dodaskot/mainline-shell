@@ -1,0 +1,5121 @@
+{
+  "family": "Mainline Soft Glass",
+  "version": "0.1.0",
+  "source_revision": "b34af0ec8ff2bd3837c2901dcffe29978c80b4fd",
+  "view_box": [
+    0,
+    0,
+    48,
+    48
+  ],
+  "png_sizes": [
+    16,
+    18,
+    20,
+    22,
+    24,
+    27,
+    28,
+    29,
+    30,
+    32,
+    33,
+    36,
+    39,
+    40,
+    42,
+    44,
+    45,
+    48,
+    51,
+    54,
+    56,
+    57,
+    60,
+    63,
+    64,
+    66,
+    69,
+    72,
+    75,
+    78,
+    80,
+    84,
+    90,
+    96,
+    108,
+    120,
+    128,
+    144,
+    160,
+    192,
+    256,
+    384,
+    512
+  ],
+  "rendering": "Baked distance-field glass RGBA; SVG has scalable gradient/specular approximation.",
+  "optical_variants": {
+    "display": "icons/png/<physical_px>/<name>.png",
+    "compact": "icons/compact/png/<physical_px>/<name>.png",
+    "selection": "Select by logical icon size or UI role, never physical DPI. Compact recommended at <=24 logical px."
+  },
+  "dynamic_reflections": false,
+  "materials": {
+    "lavender": {
+      "body": "#B3A4EF",
+      "edge": "#66558E",
+      "tile": "#EEDBFF"
+    },
+    "sky": {
+      "body": "#94C9FF",
+      "edge": "#416892",
+      "tile": "#CDE7FF"
+    },
+    "mint": {
+      "body": "#85DAB9",
+      "edge": "#3A7A68",
+      "tile": "#BDF3DA"
+    },
+    "apricot": {
+      "body": "#F6C387",
+      "edge": "#9A6C38",
+      "tile": "#FFE4B3"
+    },
+    "aqua": {
+      "body": "#7DD8E4",
+      "edge": "#3D7C8B",
+      "tile": "#BAF0F6"
+    },
+    "rose": {
+      "body": "#EFA5BE",
+      "edge": "#955A78",
+      "tile": "#FFD6D9"
+    },
+    "neutral": {
+      "body": "#C1C9DC",
+      "edge": "#59657C",
+      "tile": "#E8ECF4"
+    }
+  },
+  "icons": [
+    {
+      "name": "backup",
+      "native_labels": [
+        "A_BACKUP",
+        "ICON_DIAGNOSTICS"
+      ],
+      "native_ids": [
+        2,
+        9856
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4405
+        }
+      ],
+      "material": "apricot",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        6.075,
+        42.925,
+        41.925
+      ]
+    },
+    {
+      "name": "restore",
+      "native_labels": [
+        "A_RESTORE",
+        "ICON_INSTALL"
+      ],
+      "native_ids": [
+        3,
+        9860
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4406
+        }
+      ],
+      "material": "apricot",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        6.075,
+        42.925,
+        41.925
+      ]
+    },
+    {
+      "name": "verify",
+      "native_labels": [
+        "A_VERIFY"
+      ],
+      "native_ids": [
+        4
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4407
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "files",
+      "native_labels": [
+        "A_FILES"
+      ],
+      "native_ids": [
+        21
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4408
+        }
+      ],
+      "material": "apricot",
+      "category": "native",
+      "layout_transform": "translate(0 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        9.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "download",
+      "native_labels": [
+        "ICON_DOWNLOAD"
+      ],
+      "native_ids": [
+        9872
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4409
+        }
+      ],
+      "material": "apricot",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        5.075,
+        41.925,
+        42.925
+      ]
+    },
+    {
+      "name": "layers",
+      "native_labels": [
+        "ICON_LAYERS"
+      ],
+      "native_ids": [
+        9874
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4410
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        3.075,
+        44.925,
+        44.925
+      ]
+    },
+    {
+      "name": "monitor",
+      "native_labels": [
+        "ICON_MONITOR"
+      ],
+      "native_ids": [
+        9875
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4411
+        }
+      ],
+      "material": "aqua",
+      "category": "native",
+      "theme_names": [
+        "video-display-symbolic"
+      ],
+      "layout_transform": "translate(1.0609 0.583) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        5.075,
+        44.925,
+        43.925
+      ]
+    },
+    {
+      "name": "document",
+      "native_labels": [
+        "ICON_DOCUMENT"
+      ],
+      "native_ids": [
+        9873
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4412
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(-0.5 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        4.075,
+        40.925,
+        43.925
+      ]
+    },
+    {
+      "name": "storage",
+      "native_labels": [
+        "A_STORAGE",
+        "ICON_DRIVE",
+        "ICON_DRIVE_SYSTEM",
+        "ICON_DRIVE_SD",
+        "ICON_DRIVE_ERROR"
+      ],
+      "native_ids": [
+        5,
+        9866,
+        9867,
+        9868,
+        9871
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4414
+        }
+      ],
+      "material": "apricot",
+      "category": "native",
+      "layout_transform": "translate(-2 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        4.075,
+        41.925,
+        43.925
+      ]
+    },
+    {
+      "name": "power",
+      "native_labels": [
+        "A_POWER"
+      ],
+      "native_ids": [
+        7
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4415
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(0 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        6.074947663766128,
+        5.075,
+        41.92505233623387,
+        43.925056831721136
+      ]
+    },
+    {
+      "name": "system",
+      "native_labels": [
+        "A_SYSTEM"
+      ],
+      "native_ids": [
+        6
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4416
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "nav",
+      "native_labels": [
+        "ICON_NAV"
+      ],
+      "native_ids": [
+        9837
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4417
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        6.075,
+        39.925,
+        41.925
+      ]
+    },
+    {
+      "name": "trash",
+      "native_labels": [
+        "ICON_TRASH"
+      ],
+      "native_ids": [
+        9836
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4418
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        5.075,
+        41.925,
+        42.925
+      ]
+    },
+    {
+      "name": "keyboard",
+      "native_labels": [
+        "ICON_KEYBOARD"
+      ],
+      "native_ids": [
+        9834
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4419
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "stroke_width": 3.2,
+      "layout_transform": "translate(0.699 0.699) scale(0.9709)",
+      "untransformed_ink_bounds": [
+        3.4,
+        10.4,
+        44.6,
+        37.6
+      ]
+    },
+    {
+      "name": "erase",
+      "native_labels": [
+        "ICON_ERASE"
+      ],
+      "native_ids": [
+        9835
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4420
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        9.075,
+        44.925,
+        38.925
+      ]
+    },
+    {
+      "name": "os",
+      "native_labels": [
+        "A_OS"
+      ],
+      "native_ids": [
+        5000
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4421
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 -1) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        5.075,
+        43.925,
+        44.925
+      ]
+    },
+    {
+      "name": "linux",
+      "native_labels": [
+        "A_SYSTEMS",
+        "ICON_LINUX",
+        "ICON_INSTALL_LINUX",
+        "ICON_LINUX_SYSTEM",
+        "ICON_TERM_COLORS"
+      ],
+      "native_ids": [
+        600,
+        5100,
+        9853,
+        9855,
+        9858
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4423
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "phone",
+      "native_labels": [
+        "A_ANDROID",
+        "ICON_PHONE",
+        "ICON_INSTALL_ANDROID"
+      ],
+      "native_ids": [
+        7160,
+        9822,
+        9854
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4425
+        }
+      ],
+      "material": "sky",
+      "category": "native",
+      "theme_names": [
+        "smartphone-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        12.075,
+        4.075,
+        35.925,
+        43.925
+      ]
+    },
+    {
+      "name": "flash",
+      "native_labels": [
+        "ICON_FLASH"
+      ],
+      "native_ids": [
+        9823
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4426
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        9.075,
+        4.075,
+        38.925,
+        43.925
+      ]
+    },
+    {
+      "name": "chevron",
+      "native_labels": [
+        "ICON_CHEVRON"
+      ],
+      "native_ids": [
+        9824
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4427
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(-1 0) scale(1)",
+      "untransformed_ink_bounds": [
+        16.075,
+        8.075,
+        33.925,
+        39.925
+      ]
+    },
+    {
+      "name": "back",
+      "native_labels": [
+        "ICON_BACK"
+      ],
+      "native_ids": [
+        9825
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4428
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(1 0) scale(1)",
+      "untransformed_ink_bounds": [
+        14.075,
+        8.075,
+        31.925,
+        39.925
+      ]
+    },
+    {
+      "name": "language",
+      "native_labels": [
+        "ICON_LANGUAGE"
+      ],
+      "native_ids": [
+        9827
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4429
+        }
+      ],
+      "material": "sky",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.008500000000001,
+        43.925,
+        43.991499999999995
+      ]
+    },
+    {
+      "name": "vibrate",
+      "native_labels": [
+        "ICON_VIBRATE"
+      ],
+      "native_ids": [
+        9828
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4430
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        6.075,
+        44.925,
+        41.925
+      ]
+    },
+    {
+      "name": "display",
+      "native_labels": [
+        "ICON_DISPLAY",
+        "ICON_ANIMATION"
+      ],
+      "native_ids": [
+        9829,
+        9859
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4431
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        3.075,
+        44.925,
+        44.925
+      ]
+    },
+    {
+      "name": "clock",
+      "native_labels": [
+        "ICON_CLOCK"
+      ],
+      "native_ids": [
+        9830
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4432
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "browser",
+      "native_labels": [
+        "ICON_BROWSER"
+      ],
+      "native_ids": [
+        9839
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4433
+        }
+      ],
+      "material": "sky",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "torch",
+      "native_labels": [
+        "ICON_TORCH"
+      ],
+      "native_ids": [
+        9840
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4435
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        11.075,
+        5.075,
+        36.925,
+        43.925
+      ]
+    },
+    {
+      "name": "bluetooth",
+      "native_labels": [
+        "ICON_BLUETOOTH"
+      ],
+      "native_ids": [
+        9800
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4436
+        }
+      ],
+      "material": "sky",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        12.075,
+        4.075,
+        35.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gear",
+      "native_labels": [
+        "ICON_GEAR"
+      ],
+      "native_ids": [
+        9801
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4437
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        3.075,
+        44.925,
+        44.925
+      ]
+    },
+    {
+      "name": "sun",
+      "native_labels": [
+        "ICON_SUN"
+      ],
+      "native_ids": [
+        9802
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4439
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        3.075,
+        44.925,
+        44.925
+      ]
+    },
+    {
+      "name": "speaker",
+      "native_labels": [
+        "ICON_SPEAKER"
+      ],
+      "native_ids": [
+        9803
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4440
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "theme_names": [
+        "audio-volume-high-symbolic"
+      ],
+      "layout_transform": "translate(-0.5 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        8.075,
+        42.925025603655726,
+        39.925
+      ]
+    },
+    {
+      "name": "mute",
+      "native_labels": [
+        "ICON_MUTE"
+      ],
+      "native_ids": [
+        9804
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4441
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "theme_names": [
+        "audio-volume-muted-symbolic"
+      ],
+      "layout_transform": "translate(-1 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "play",
+      "native_labels": [
+        "ICON_PLAY"
+      ],
+      "native_ids": [
+        9805
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4444
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        13.5,
+        8.5,
+        40.5,
+        39.5
+      ]
+    },
+    {
+      "name": "play-outline",
+      "native_labels": [
+        "ICON_PLAY_OUTLINE"
+      ],
+      "native_ids": [
+        9876
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4447
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(-2 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        5.075,
+        41.925,
+        42.925
+      ]
+    },
+    {
+      "name": "pause",
+      "native_labels": [
+        "ICON_PAUSE"
+      ],
+      "native_ids": [
+        9806
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4448
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        14.075,
+        7.075,
+        33.925,
+        40.925
+      ]
+    },
+    {
+      "name": "prev",
+      "native_labels": [
+        "ICON_PREV"
+      ],
+      "native_ids": [
+        9807
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4449
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(-0.5 0) scale(1)",
+      "untransformed_ink_bounds": [
+        9.075,
+        7.075,
+        39.925,
+        40.925
+      ]
+    },
+    {
+      "name": "next",
+      "native_labels": [
+        "ICON_NEXT"
+      ],
+      "native_ids": [
+        9808
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4450
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0.5 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        7.075,
+        38.925,
+        40.925
+      ]
+    },
+    {
+      "name": "music",
+      "native_labels": [
+        "ICON_MUSIC",
+        "ICON_APP_PLAYER"
+      ],
+      "native_ids": [
+        9809,
+        9861
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4451
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "theme_names": [
+        "audio-x-generic-symbolic"
+      ],
+      "layout_transform": "translate(0 1.5) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        3.075,
+        41.925,
+        41.925
+      ]
+    },
+    {
+      "name": "video",
+      "native_labels": [
+        "ICON_VIDEO"
+      ],
+      "native_ids": [
+        9810
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4452
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        11.075,
+        44.925,
+        36.925
+      ]
+    },
+    {
+      "name": "headphones",
+      "native_labels": [
+        "ICON_HEADPHONES"
+      ],
+      "native_ids": [
+        9811
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4453
+        }
+      ],
+      "material": "sky",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        8.074999999999998,
+        42.925,
+        39.925
+      ]
+    },
+    {
+      "name": "keyboard-bt",
+      "native_labels": [
+        "ICON_KEYBOARD_BT"
+      ],
+      "native_ids": [
+        9812
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4454
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "stroke_width": 3.2,
+      "layout_transform": "translate(0.699 0.699) scale(0.9709)",
+      "untransformed_ink_bounds": [
+        3.4,
+        11.4,
+        44.6,
+        36.6
+      ]
+    },
+    {
+      "name": "mouse",
+      "native_labels": [
+        "ICON_MOUSE"
+      ],
+      "native_ids": [
+        9813
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4455
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        12.075,
+        4.075000000000001,
+        35.925,
+        43.925
+      ]
+    },
+    {
+      "name": "earbuds",
+      "native_labels": [
+        "ICON_EARBUDS"
+      ],
+      "native_ids": [
+        9814
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4456
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        6.075,
+        42.925,
+        41.925
+      ]
+    },
+    {
+      "name": "speaker-box",
+      "native_labels": [
+        "ICON_SPEAKER_BOX"
+      ],
+      "native_ids": [
+        9815
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4457
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        10.075,
+        3.075,
+        37.925,
+        44.925
+      ]
+    },
+    {
+      "name": "shuffle",
+      "native_labels": [
+        "ICON_SHUFFLE"
+      ],
+      "native_ids": [
+        9816
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4458
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(1 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        7.075,
+        41.925,
+        40.925
+      ]
+    },
+    {
+      "name": "repeat",
+      "native_labels": [
+        "ICON_REPEAT"
+      ],
+      "native_ids": [
+        9817
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4459
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        7.075,
+        7.075,
+        40.925,
+        40.925
+      ]
+    },
+    {
+      "name": "expand",
+      "native_labels": [
+        "ICON_EXPAND"
+      ],
+      "native_ids": [
+        9818
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4460
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        6.075,
+        41.925,
+        41.925
+      ]
+    },
+    {
+      "name": "close",
+      "native_labels": [
+        "ICON_CLOSE"
+      ],
+      "native_ids": [
+        9819
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4461
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        9.075,
+        9.075,
+        38.925,
+        38.925
+      ]
+    },
+    {
+      "name": "queue",
+      "native_labels": [
+        "ICON_QUEUE"
+      ],
+      "native_ids": [
+        9820
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4462
+        }
+      ],
+      "material": "rose",
+      "category": "native",
+      "layout_transform": "translate(3 -1) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        37.925,
+        41.925
+      ]
+    },
+    {
+      "name": "check",
+      "native_labels": [
+        "ICON_CHECK"
+      ],
+      "native_ids": [
+        9842
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4463
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        7.075,
+        11.075,
+        40.925,
+        36.925
+      ]
+    },
+    {
+      "name": "cpu",
+      "native_labels": [
+        "ICON_CPU"
+      ],
+      "native_ids": [
+        9843
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4465
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "stroke_width": 3.2,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.4,
+        4.4,
+        43.6,
+        43.6
+      ]
+    },
+    {
+      "name": "ram",
+      "native_labels": [
+        "ICON_RAM"
+      ],
+      "native_ids": [
+        9844
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4468
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "stroke_width": 3.2,
+      "layout_transform": "translate(0.699 -0.7573) scale(0.9709)",
+      "untransformed_ink_bounds": [
+        3.4,
+        12.4,
+        44.6,
+        38.6
+      ]
+    },
+    {
+      "name": "thermo",
+      "native_labels": [
+        "ICON_THERMO"
+      ],
+      "native_ids": [
+        9845
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4470
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(1.5963 1.1295) scale(0.9335)",
+      "untransformed_ink_bounds": [
+        13.074926847723262,
+        3.075,
+        34.92507315227673,
+        45.92500839685037
+      ]
+    },
+    {
+      "name": "leaf",
+      "native_labels": [
+        "ICON_LEAF"
+      ],
+      "native_ids": [
+        9846
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4472
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "layout_transform": "translate(1 -1) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        8.074999999999996,
+        39.925,
+        41.925
+      ]
+    },
+    {
+      "name": "image",
+      "native_labels": [
+        "ICON_IMAGE"
+      ],
+      "native_ids": [
+        9850
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4474
+        }
+      ],
+      "material": "aqua",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        7.075,
+        43.925,
+        40.925
+      ]
+    },
+    {
+      "name": "rotate",
+      "native_labels": [
+        "ICON_ROTATE"
+      ],
+      "native_ids": [
+        9851
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4475
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0.9988 -1.0012) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        9.075,
+        39.92739017509403,
+        40.92739017509404
+      ]
+    },
+    {
+      "name": "zoom",
+      "native_labels": [
+        "ICON_ZOOM"
+      ],
+      "native_ids": [
+        9852
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4476
+        }
+      ],
+      "material": "aqua",
+      "category": "native",
+      "layout_transform": "translate(-0.5 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        6.075,
+        42.925,
+        42.925
+      ]
+    },
+    {
+      "name": "shield",
+      "native_labels": [
+        "ICON_SHIELD"
+      ],
+      "native_ids": [
+        9847
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4477
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        6.075,
+        3.075,
+        41.925,
+        44.925
+      ]
+    },
+    {
+      "name": "info",
+      "native_labels": [
+        "ICON_INFO"
+      ],
+      "native_ids": [
+        9848
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4478
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "android",
+      "native_labels": [
+        "ICON_ANDROID"
+      ],
+      "native_ids": [
+        9849
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4479
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        5.075,
+        39.925,
+        43.925
+      ]
+    },
+    {
+      "name": "home",
+      "native_labels": [
+        "ICON_HOME"
+      ],
+      "native_ids": [
+        9862
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4481
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "theme_names": [
+        "go-home-symbolic"
+      ],
+      "layout_transform": "translate(1.0609 0.583) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        5.075,
+        44.925,
+        43.925
+      ]
+    },
+    {
+      "name": "windows",
+      "native_labels": [
+        "ICON_WINDOWS"
+      ],
+      "native_ids": [
+        9863
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4482
+        }
+      ],
+      "material": "aqua",
+      "category": "native",
+      "theme_names": [
+        "preferences-system-windows-symbolic",
+        "window-restore-symbolic"
+      ],
+      "layout_transform": "translate(0.0098 0.0098) scale(0.9792)",
+      "untransformed_ink_bounds": [
+        4.075,
+        7.075,
+        44.925,
+        41.925
+      ]
+    },
+    {
+      "name": "terminal",
+      "native_labels": [
+        "ICON_TERMINAL"
+      ],
+      "native_ids": [
+        9864
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4483
+        }
+      ],
+      "material": "mint",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        7.075,
+        44.925,
+        40.925
+      ]
+    },
+    {
+      "name": "search",
+      "native_labels": [
+        "ICON_SEARCH"
+      ],
+      "native_ids": [
+        9865
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4484
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(-0.5 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        6.075,
+        42.925,
+        42.925
+      ]
+    },
+    {
+      "name": "overview",
+      "native_labels": [
+        "ICON_OVERVIEW"
+      ],
+      "native_ids": [
+        9841
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4485
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "theme_names": [
+        "application-x-executable-symbolic",
+        "view-grid-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        6.075,
+        41.925,
+        41.925
+      ]
+    },
+    {
+      "name": "phone-bt",
+      "native_labels": [
+        "ICON_PHONE_BT"
+      ],
+      "native_ids": [
+        9821
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4486
+        }
+      ],
+      "material": "sky",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        12.075,
+        3.075,
+        35.925,
+        44.925
+      ]
+    },
+    {
+      "name": "wifi",
+      "native_labels": [
+        "ICON_WIFI"
+      ],
+      "native_ids": [
+        9838
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4487
+        }
+      ],
+      "material": "sky",
+      "category": "native",
+      "layout_transform": "translate(0.3661 -2.5758) scale(0.9847)",
+      "untransformed_ink_bounds": [
+        3.6902,
+        12.074952621669945,
+        44.309799999999996,
+        41.9
+      ]
+    },
+    {
+      "name": "lock",
+      "native_labels": [
+        "ICON_LOCK",
+        "ICON_DRIVE_LOCKED"
+      ],
+      "native_ids": [
+        9831,
+        9870
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4488
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "theme_names": [
+        "changes-prevent-symbolic",
+        "system-lock-screen-symbolic"
+      ],
+      "layout_transform": "translate(0 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        5.075000000000002,
+        39.925,
+        43.925
+      ]
+    },
+    {
+      "name": "theme",
+      "native_labels": [
+        "ICON_THEME",
+        "ICON_EFFECTS"
+      ],
+      "native_ids": [
+        9832,
+        9857
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4489
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "usb",
+      "native_labels": [
+        "ICON_USB",
+        "ICON_DRIVE_USB"
+      ],
+      "native_ids": [
+        9833,
+        9869
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4490
+        }
+      ],
+      "material": "apricot",
+      "category": "native",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        11.075,
+        3.075,
+        36.925,
+        44.925
+      ]
+    },
+    {
+      "name": "tune",
+      "native_labels": [
+        "ICON_TUNE"
+      ],
+      "native_ids": [
+        9826
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4491
+        }
+      ],
+      "material": "lavender",
+      "category": "native",
+      "theme_names": [
+        "preferences-system-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-bluetooth",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "bluetooth"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "sky",
+      "category": "gtk",
+      "layout_transform": "translate(2.1072 2.1072) scale(0.9122)",
+      "untransformed_ink_bounds": [
+        8.075,
+        2.075,
+        39.925,
+        45.925
+      ]
+    },
+    {
+      "name": "gtk-brightness",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "brightness"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(3.0622 3.0622) scale(0.8724)",
+      "untransformed_ink_bounds": [
+        1.075,
+        1.075,
+        46.925,
+        46.925
+      ]
+    },
+    {
+      "name": "gtk-caption-close",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "caption-close"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "rose",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        11.075,
+        11.075,
+        36.925,
+        36.925
+      ]
+    },
+    {
+      "name": "gtk-caption-maximize",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "caption-maximize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        8.075,
+        39.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-caption-minimize",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "caption-minimize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        8.075,
+        37.925,
+        40.925
+      ]
+    },
+    {
+      "name": "gtk-caption-restore",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "caption-restore"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        8.075,
+        39.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-caption-snap-left",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "caption-snap-left"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-caption-snap-right",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "caption-snap-right"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-caption-unsnap",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "caption-unsnap"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        10.075,
+        39.925,
+        37.925
+      ]
+    },
+    {
+      "name": "gtk-chevron",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "chevron"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        16.075,
+        8.075,
+        31.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-chevron-up",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "chevron-up"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        16.075,
+        37.925,
+        31.925
+      ]
+    },
+    {
+      "name": "gtk-close",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "close"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "rose",
+      "category": "gtk",
+      "theme_names": [
+        "window-close-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        10.075,
+        37.925,
+        37.925
+      ]
+    },
+    {
+      "name": "gtk-compass",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "compass"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "sky",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        5.075,
+        42.925,
+        42.925
+      ]
+    },
+    {
+      "name": "gtk-eye",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "eye"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "aqua",
+      "category": "gtk",
+      "theme_names": [
+        "view-reveal-symbolic"
+      ],
+      "layout_transform": "translate(2.1072 2.1072) scale(0.9122)",
+      "untransformed_ink_bounds": [
+        2.075,
+        10.075,
+        45.925,
+        37.925
+      ]
+    },
+    {
+      "name": "gtk-folder",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "folder"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "apricot",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-headphones",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "headphones"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "sky",
+      "category": "gtk",
+      "layout_transform": "translate(0 1) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        41.925
+      ]
+    },
+    {
+      "name": "gtk-home-grid",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "home-grid"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gtk-keyboard",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "keyboard"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "mint",
+      "category": "gtk",
+      "theme_names": [
+        "input-keyboard-symbolic",
+        "preferences-desktop-keyboard-shortcuts-symbolic"
+      ],
+      "layout_transform": "translate(2.1072 2.1072) scale(0.9122)",
+      "untransformed_ink_bounds": [
+        2.075,
+        8.075,
+        45.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-lock",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "lock"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        4.075,
+        37.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gtk-maximize",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "maximize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        8.075,
+        39.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-minimize",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "minimize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        22.075,
+        39.925,
+        25.925
+      ]
+    },
+    {
+      "name": "gtk-monitor",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "monitor"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "aqua",
+      "category": "gtk",
+      "layout_transform": "translate(0 -1) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        6.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gtk-moon",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "moon"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(-0.9 1.5) scale(1)",
+      "untransformed_ink_bounds": [
+        7.075,
+        4.075,
+        42.724999999999994,
+        40.925
+      ]
+    },
+    {
+      "name": "gtk-mouse",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "mouse"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(2.1072 2.1072) scale(0.9122)",
+      "untransformed_ink_bounds": [
+        10.075,
+        2.075,
+        37.925,
+        45.925
+      ]
+    },
+    {
+      "name": "gtk-next",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "next"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        8.075,
+        37.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-notifications",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "notifications"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 -0.5) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        5.075,
+        39.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gtk-pause",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "pause"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        16.075,
+        8.075,
+        31.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-play",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "play"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "rose",
+      "category": "gtk",
+      "layout_transform": "translate(-4 0) scale(1)",
+      "untransformed_ink_bounds": [
+        12.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gtk-previous",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "previous"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        8.075,
+        37.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-refresh",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "refresh"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(-1 0) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        7.075,
+        41.925,
+        40.925
+      ]
+    },
+    {
+      "name": "gtk-restore",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "restore"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(-1 1) scale(1)",
+      "untransformed_ink_bounds": [
+        8.075,
+        6.075,
+        41.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-search",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "search"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(-1 -1) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        6.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gtk-sliders",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "sliders"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        10.075,
+        43.925,
+        37.925
+      ]
+    },
+    {
+      "name": "gtk-speaker",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "speaker"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "rose",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-speaker-off",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "speaker-off"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "rose",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-stack",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "stack"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "gtk-terminal",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "terminal"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "mint",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "gtk-wifi",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "wifi"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "sky",
+      "category": "gtk",
+      "layout_transform": "translate(0 -1) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        7.075,
+        43.925,
+        42.925
+      ]
+    },
+    {
+      "name": "gtk-workspaces",
+      "native_labels": [],
+      "native_ids": [],
+      "gtk_names": [
+        "workspaces"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "material": "lavender",
+      "category": "gtk",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        6.075,
+        41.925,
+        41.925
+      ]
+    },
+    {
+      "name": "symlink",
+      "category": "files",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 6337,
+          "symbol": "file_icon",
+          "code": "static void file_icon(App*a,const FileEntry*e,int x,int y){\n    uint32_t color=file_color(e);\n    bool violet=false;\n#ifdef MAINLINE_SHELL\n    violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;\n    if(violet)color=ORANGE;\n#endif\n    if(file_is_directory(e)){icon(a,A_FILES,x,y,38,color);return;}\n    if(!strcmp(e->type,\"symlink\")){vector_circle(a,x+12,y+13,9,2,color);vector_circle(a,x+25,y+26,9,2,color);vector_line(a,x+12,y+13,x+25,y+26,3,color);return;}\n    if(!file_is_regular(e)){vector_circle(a,x+19,y+19,16,2,color);vector_line(a,x+8,y+30,x+30,y+8,3,color);return;}\n    /* pictures, music and videos by what they are, in a colour of their own (2026-11-28, the owner: livelier icons) */\n    {bool video=false;\n     if(picture_file_name(e->name)){icon(a,ICON_IMAGE,x,y,38,violet?color:ui_theme->tile_ink[2]);return;}\n     if(media_name(e->name,&video)){icon(a,video?ICON_VIDEO:ICON_MUSIC,x,y,38,violet?color:ui_theme->tile_ink[video?5:3]);return;}}\n    if(file_is_executable(e)){\n        vector_line(a,x+3,y+6,x+35,y+6,2,color);vector_line(a,x+3,y+6,x+3,y+32,2,color);vector_line(a,x+35,y+6,x+35,y+32,2,color);vector_line(a,x+3,y+32,x+35,y+32,2,color);\n        vector_line(a,x+9,y+13,x+15,y+19,2,color);vector_line(a,x+15,y+19,x+9,y+25,2,color);vector_line(a,x+21,y+25,x+29,y+25,2,color);return;\n    }\n    vector_line(a,x+8,y+3,x+24,y+3,2,color);vector_line(a,x+24,y+3,x+31,y+10,2,color);vector_line(a,x+31,y+10,x+31,y+35,2,color);vector_line(a,x+31,y+35,x+8,y+35,2,color);vector_line(a,x+8,y+35,x+8,y+3,2,color);\n    vector_line(a,x+24,y+3,x+24,y+10,2,color);vector_line(a,x+24,y+10,x+31,y+10,2,color);vector_line(a,x+13,y+18,x+26,y+18,2,color);vector_line(a,x+13,y+25,x+26,y+25,2,color);\n}"
+        }
+      ],
+      "grid": 48,
+      "meaning": "Symbolic link; source uses38logical-unit box, normalized to48",
+      "layout_transform": "translate(2.2654 1.0907) scale(0.9301)",
+      "untransformed_ink_bounds": [
+        1.864999999999999,
+        3.1279999999999992,
+        44.872,
+        46.135
+      ]
+    },
+    {
+      "name": "blocked",
+      "category": "files",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "rose",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 6337,
+          "symbol": "file_icon",
+          "code": "static void file_icon(App*a,const FileEntry*e,int x,int y){\n    uint32_t color=file_color(e);\n    bool violet=false;\n#ifdef MAINLINE_SHELL\n    violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;\n    if(violet)color=ORANGE;\n#endif\n    if(file_is_directory(e)){icon(a,A_FILES,x,y,38,color);return;}\n    if(!strcmp(e->type,\"symlink\")){vector_circle(a,x+12,y+13,9,2,color);vector_circle(a,x+25,y+26,9,2,color);vector_line(a,x+12,y+13,x+25,y+26,3,color);return;}\n    if(!file_is_regular(e)){vector_circle(a,x+19,y+19,16,2,color);vector_line(a,x+8,y+30,x+30,y+8,3,color);return;}\n    /* pictures, music and videos by what they are, in a colour of their own (2026-11-28, the owner: livelier icons) */\n    {bool video=false;\n     if(picture_file_name(e->name)){icon(a,ICON_IMAGE,x,y,38,violet?color:ui_theme->tile_ink[2]);return;}\n     if(media_name(e->name,&video)){icon(a,video?ICON_VIDEO:ICON_MUSIC,x,y,38,violet?color:ui_theme->tile_ink[video?5:3]);return;}}\n    if(file_is_executable(e)){\n        vector_line(a,x+3,y+6,x+35,y+6,2,color);vector_line(a,x+3,y+6,x+3,y+32,2,color);vector_line(a,x+35,y+6,x+35,y+32,2,color);vector_line(a,x+3,y+32,x+35,y+32,2,color);\n        vector_line(a,x+9,y+13,x+15,y+19,2,color);vector_line(a,x+15,y+19,x+9,y+25,2,color);vector_line(a,x+21,y+25,x+29,y+25,2,color);return;\n    }\n    vector_line(a,x+8,y+3,x+24,y+3,2,color);vector_line(a,x+24,y+3,x+31,y+10,2,color);vector_line(a,x+31,y+10,x+31,y+35,2,color);vector_line(a,x+31,y+35,x+8,y+35,2,color);vector_line(a,x+8,y+35,x+8,y+3,2,color);\n    vector_line(a,x+24,y+3,x+24,y+10,2,color);vector_line(a,x+24,y+10,x+31,y+10,2,color);vector_line(a,x+13,y+18,x+26,y+18,2,color);vector_line(a,x+13,y+25,x+26,y+25,2,color);\n}"
+        }
+      ],
+      "grid": 48,
+      "meaning": "Special file / blocked",
+      "layout_transform": "translate(2.3159 2.3159) scale(0.9035)",
+      "untransformed_ink_bounds": [
+        1.8640000000000014,
+        1.8640000000000014,
+        46.135999999999996,
+        46.135999999999996
+      ]
+    },
+    {
+      "name": "logout",
+      "category": "session",
+      "native_ids": [
+        52526
+      ],
+      "native_labels": [
+        "D_LOGOUT"
+      ],
+      "gtk_names": [],
+      "material": "apricot",
+      "source": [
+        {
+          "file": "ui/mobile_system.h",
+          "line": 114,
+          "symbol": "mobile_power_icon",
+          "code": "static void mobile_power_icon(App *a,int glyph,int x,int y,int size,uint32_t c){\n    if(glyph!=D_LOGOUT){\n        icon(a,glyph,x,y,size,c);\n        return;\n    }\n    ICON_PATH(27,8,7,8,7,40,27,40);\n    ICON_PATH(19,24,42,24);\n    ICON_PATH(34,16,42,24,34,32);\n}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(-0.5 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        6.075,
+        43.925,
+        41.925
+      ]
+    },
+    {
+      "name": "link",
+      "category": "browser",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "ui/mobile_link_info.h",
+          "line": 83,
+          "symbol": "mobile_link_glyph",
+          "code": "static void mobile_link_glyph(App *a,int x,int y){\n    int size=MOBILE_ICON_LP;\n    uint32_t c=ORANGE;\n    icon_ring(a,x,y,size,c,16,16,9);\n    icon_ring(a,x,y,size,c,32,32,9);\n    ICON_PATH(18,18,30,30);\n}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        5.075,
+        42.925,
+        42.925
+      ]
+    },
+    {
+      "name": "focus",
+      "category": "windows",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/mobile_overview.h",
+          "line": 43,
+          "symbol": "mobile_overview_action",
+          "code": "static void mobile_overview_action(App *a,Rect r,int action,bool close,const char *title){\n    const char *verb=tr(close?\"Close\":\"Focus\");\n    mobile_home_foreground_tile(a,r,action,17);\n    int size=MOBILE_ICON_LP,x=r.x+8,y=r.y+(r.h-size)/2;\n    uint32_t c=ORANGE;\n    if(close)icon(a,ICON_CLOSE,x,y,size,c);\n    else{\n        ICON_PATH(7,18,7,7,18,7);\n        ICON_PATH(30,7,41,7,41,18);\n        ICON_PATH(41,30,41,41,30,41);\n        ICON_PATH(18,41,7,41,7,30);\n    }\n    mobile_home_label(a,(Rect){r.x+34,r.y,r.w-40,r.h},MOBILE_FONT_SECONDARY,1,TEXT,verb,false);\n    /* A clipped row can remain visible during a scroll, but only expose its\n       actions once the complete touch target fits inside the viewport. */\n    if(r.y<a->clip.y||r.y+r.h>a->clip.y+a->clip.h)return;\n    char name[320];\n    snprintf(name,sizeof(name),\"%s: %s\",verb,title);\n    register_labeled_button(a,r,action,true,0,name);\n}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        5.075,
+        42.925,
+        42.925
+      ]
+    },
+    {
+      "name": "appearance-cube",
+      "category": "settings",
+      "native_ids": [],
+      "native_labels": [
+        "ICON_THEME"
+      ],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "ui/desktop_settings.h",
+          "line": 211,
+          "symbol": "desktop_settings_group_icon",
+          "code": "static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,uint32_t c){\n    if(glyph==ICON_THEME){\n        ICON_PATH(24,5,41,15,41,34,24,44,7,34,7,15,24,5);\n        ICON_PATH(7,15,24,25,41,15);\n        ICON_PATH(24,25,24,44);\n    }else icon(a,glyph,x,y,size,c);\n}"
+        }
+      ],
+      "grid": 48,
+      "meaning": "Context-specific replacement for ICON_THEME in settings group; do not globally replace the native theme circle",
+      "layout_transform": "translate(1.5963 1.1295) scale(0.9335)",
+      "untransformed_ink_bounds": [
+        5.075,
+        3.075,
+        42.925,
+        45.925
+      ]
+    },
+    {
+      "name": "home-grid-caption",
+      "category": "navigation",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "ui/desktop_ui.h",
+          "line": 1056,
+          "symbol": "desktop_home_caption_icon",
+          "code": "static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){\n    ICON_PATH(5,5,19,5,19,19,5,19,5,5);\n    ICON_PATH(29,5,43,5,43,19,29,19,29,5);\n    ICON_PATH(5,29,19,29,19,43,5,43,5,29);\n    ICON_PATH(29,29,43,29,43,43,29,43,29,29);\n}"
+        }
+      ],
+      "grid": 48,
+      "semantic_alias": "home-grid",
+      "meaning": "Caption geometry variant; generic ICON_OVERVIEW differs slightly",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        3.075,
+        44.925,
+        44.925
+      ]
+    },
+    {
+      "name": "shortcut-youtube",
+      "category": "browser-shortcuts",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "rose",
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "grid": 48,
+      "shortcut_index": 0,
+      "brand_identity": true,
+      "meaning": "Existing hand-drawn shortcut symbol; preserve identity, not an installed-app logo replacement",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        9.075,
+        44.925,
+        38.925
+      ]
+    },
+    {
+      "name": "shortcut-wikipedia",
+      "category": "browser-shortcuts",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "neutral",
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "grid": 48,
+      "shortcut_index": 1,
+      "brand_identity": true,
+      "meaning": "Existing hand-drawn shortcut symbol; preserve identity, not an installed-app logo replacement",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        7.075,
+        44.925,
+        40.925
+      ]
+    },
+    {
+      "name": "shortcut-github",
+      "category": "browser-shortcuts",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "grid": 48,
+      "shortcut_index": 2,
+      "brand_identity": true,
+      "meaning": "Existing hand-drawn shortcut symbol; preserve identity, not an installed-app logo replacement",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        3.075,
+        44.925,
+        44.925
+      ]
+    },
+    {
+      "name": "shortcut-google",
+      "category": "browser-shortcuts",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "grid": 48,
+      "shortcut_index": 3,
+      "brand_identity": true,
+      "meaning": "Existing hand-drawn shortcut symbol; preserve identity, not an installed-app logo replacement",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        4.075,
+        43.925,
+        43.925
+      ]
+    },
+    {
+      "name": "plus",
+      "category": "actions",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "ui/web_ui.h",
+          "line": 761,
+          "symbol": "web_glyph_plus",
+          "code": "static void web_glyph_plus(App*a,int cx,int cy,int r,uint32_t c){vector_line(a,cx-r,cy,cx+r,cy,4,c);vector_line(a,cx,cy-r,cx,cy+r,4,c);}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        6.075,
+        41.925,
+        41.925
+      ]
+    },
+    {
+      "name": "minus",
+      "category": "actions",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "neutral",
+      "source": [
+        {
+          "file": "ui/desktop_glass_settings.h",
+          "line": 64,
+          "symbol": "desktop_glass_step_buttons",
+          "code": "static void desktop_glass_step_buttons(App *a,Rect group,int row_y,int field,int offset){\n    static const char *titles[]={\"Light direction\",\"Light height\",\"Light strength\",\"Rainbow\"};\n    static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH,ICON_TUNE};\n    int x=group.x+8,right=group.x+group.w-8,w=group.w-16;\n    int value=glass_setting(field),low=glass_ranges[field].low,high=glass_ranges[field].high;\n    int controls_x=x+(w>=430?184:MAX(108,w*41/100));\n    int row_middle=row_y+DESKTOP_CONTROL_LP/2;\n    char amount[20],name[120];\n    snprintf(amount,sizeof(amount),field<2?\"%d°\":\"%d%%\",value);\n    if(w>=430)icon(a,glyphs[field],x+4,row_middle-11,22,ORANGE);\n    int inset=w>=430?34:4;\n    desktop_settings_label(a,(Rect){x+inset,row_y,controls_x-x-inset-8,23},DESKTOP_FONT_BODY,1,TEXT,tr(titles[field]));\n    desktop_settings_label(a,(Rect){x+inset,row_y+20,controls_x-x-inset-8,20},DESKTOP_FONT_SECONDARY,1,MUTED,amount);\n\n    Rect minus={controls_x,row_y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};\n    Rect plus={right-DESKTOP_CONTROL_LP,row_y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};\n    int start=minus.x+minus.w+10,end=plus.x-10,knob=start+(end-start)*(value-low)/(high-low);\n    if(end>start){\n        flat_fill(a,(Rect){start,row_middle-3,end-start,6},3,LINE);\n        if(knob>start)flat_fill(a,(Rect){start,row_middle-3,knob-start,6},3,ORANGE);\n        vector_circle(a,knob,row_middle,6,6,ui_theme->knob);\n    }\n    Rect buttons[]={minus,plus};\n    for(int dir=0;dir<2;dir++){\n        Rect key=buttons[dir];\n        int id=(dir?A_GLASS_UP:A_GLASS_DOWN)+field,cx=key.x+key.w/2;\n        bool enabled=glass_ranges[field].wraps||(dir?value<high:value>low);\n        desktop_settings_tile(a,key,id,12,-1);\n        line(a,cx-7,row_middle,cx+7,row_middle,2,enabled?TEXT:MUTED);\n        if(dir)line(a,cx,row_middle-7,cx,row_middle+7,2,enabled?TEXT:MUTED);\n        snprintf(name,sizeof(name),\"%s %s\",tr(titles[field]),dir?\"+\":\"−\");\n        desktop_settings_control(a,key,id,enabled,name,offset);\n    }\n}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        22.075,
+        41.925,
+        25.925
+      ]
+    },
+    {
+      "name": "more-horizontal",
+      "category": "actions",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "neutral",
+      "source": [
+        {
+          "file": "ui/mobile_browser.h",
+          "line": 157,
+          "symbol": "mobile_browser_key",
+          "code": "static void mobile_browser_key(App *a,Rect rect,int action,int glyph,const char *label,bool enabled){\n    desktop_settings_tile(a,rect,action,14,-1);\n    int x=rect.x+rect.w/2,y=rect.y+rect.h/2;\n    uint32_t ink=enabled?ORANGE:MUTED;\n    if(action==A_WEB_NEW_TAB)web_glyph_plus(a,x,y,10,ink);\n    else if(action==A_WEB_RELOAD)web_glyph_reload(a,x,y,ink);\n    else if(action==A_WEB_FORWARD||action==A_WEB_HISTORY){\n        int direction=action==A_WEB_FORWARD?1:-1;\n        vector_line(a,x-9*direction,y,x+9*direction,y,2,ink);\n        vector_line(a,x+9*direction,y,x+2*direction,y-6,2,ink);\n        vector_line(a,x+9*direction,y,x+2*direction,y+6,2,ink);\n    }\n    else if(action==A_WEB_MENU){\n        for(int n=-1;n<=1;n++)vector_circle(a,x+n*6,y,1.5f,1.5f,ink);\n    }else if(glyph)icon(a,glyph,x-MOBILE_ICON_LP/2,y-MOBILE_ICON_LP/2,MOBILE_ICON_LP,ink);\n    else mobile_home_label(a,(Rect){rect.x+5,rect.y,rect.w-10,rect.h},MOBILE_FONT_BODY,1,enabled?TEXT:MUTED,label,true);\n    mobile_browser_register(a,rect,action,enabled,label);\n}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        7.6,
+        21.6,
+        40.4,
+        26.4
+      ]
+    },
+    {
+      "name": "more-vertical",
+      "category": "actions",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "neutral",
+      "source": [
+        {
+          "file": "ui/web_ui.h",
+          "line": 759,
+          "symbol": "web_glyph_menu",
+          "code": "static void web_glyph_menu(App*a,int cx,int cy,uint32_t c){for(int n=-1;n<=1;n++)vector_circle(a,cx,cy+n*12,3,6,c);}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        21.2,
+        5.2,
+        26.8,
+        42.8
+      ]
+    },
+    {
+      "name": "arrow-left",
+      "category": "navigation",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "grid": 48,
+      "theme_names": [
+        "go-previous-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        10.075,
+        41.925,
+        37.925
+      ]
+    },
+    {
+      "name": "arrow-right",
+      "category": "navigation",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "grid": 48,
+      "theme_names": [
+        "go-next-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        6.075,
+        10.075,
+        41.925,
+        37.925
+      ]
+    },
+    {
+      "name": "arrow-up",
+      "category": "navigation",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "grid": 48,
+      "theme_names": [
+        "go-up-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        6.075,
+        37.925,
+        41.925
+      ]
+    },
+    {
+      "name": "arrow-down",
+      "category": "navigation",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "grid": 48,
+      "theme_names": [
+        "go-down-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        6.075,
+        37.925,
+        41.925
+      ]
+    },
+    {
+      "name": "list-view",
+      "category": "files",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/desktop_files.h",
+          "line": 751,
+          "symbol": "desktop_file_view_button",
+          "code": "static void desktop_file_view_button(App *a,Rect r){\n    static const char *const grid[LANGUAGE_COUNT]={\"Grid\",\"Сітка\",\"Raster\",\"Cuadrícula\",\"Grille\",\"Siatka\"};\n    static const char *const list[LANGUAGE_COUNT]={\"List\",\"Список\",\"Liste\",\"Lista\",\"Liste\",\"Lista\"};\n    surface(a,r,20,PANEL,D_FILE_VIEW);\n    int x=r.x+r.w/2-17,y=r.y+r.h/2-15;\n    if(desktop_files_grid){\n        for(int i=0;i<3;i++)vector_line(a,x,y+i*13,x+34,y+i*13,3,TEXT);\n    }else{\n        for(int i=0;i<4;i++)tile_outline(a,(Rect){x+(i%2)*20,y+(i/2)*19,14,13},3,2,TEXT,255);\n    }\n    register_labeled_button(a,r,D_FILE_VIEW,!a->job.pid,0,desktop_file_word(desktop_files_grid?list:grid));\n}"
+        }
+      ],
+      "grid": 48,
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        8.075,
+        42.925,
+        39.925
+      ]
+    },
+    {
+      "name": "grid-view",
+      "category": "files",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "ui/desktop_files.h",
+          "line": 751,
+          "symbol": "desktop_file_view_button",
+          "code": "static void desktop_file_view_button(App *a,Rect r){\n    static const char *const grid[LANGUAGE_COUNT]={\"Grid\",\"Сітка\",\"Raster\",\"Cuadrícula\",\"Grille\",\"Siatka\"};\n    static const char *const list[LANGUAGE_COUNT]={\"List\",\"Список\",\"Liste\",\"Lista\",\"Liste\",\"Lista\"};\n    surface(a,r,20,PANEL,D_FILE_VIEW);\n    int x=r.x+r.w/2-17,y=r.y+r.h/2-15;\n    if(desktop_files_grid){\n        for(int i=0;i<3;i++)vector_line(a,x,y+i*13,x+34,y+i*13,3,TEXT);\n    }else{\n        for(int i=0;i<4;i++)tile_outline(a,(Rect){x+(i%2)*20,y+(i/2)*19,14,13},3,2,TEXT,255);\n    }\n    register_labeled_button(a,r,D_FILE_VIEW,!a->job.pid,0,desktop_file_word(desktop_files_grid?list:grid));\n}"
+        }
+      ],
+      "grid": 48,
+      "semantic_alias": "overview",
+      "layout_transform": "translate(0 1) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        5.075,
+        42.925,
+        40.925
+      ]
+    },
+    {
+      "name": "reload",
+      "category": "browser",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "ui/web_ui.h",
+          "line": 867,
+          "symbol": "web_glyph_reload",
+          "code": "static void web_glyph_reload(App*a,int cx,int cy,uint32_t c){\n    const float start=-1.0f,sweep=5.0f,radius=13.f,end=start+sweep;\n    vector_arc(a,cx,cy,13,4,start,sweep,c);\n    float px=(float)cx+radius*cosf(end)-2.f*cosf(end),py=(float)cy+radius*sinf(end)-2.f*sinf(end);  /* the stroke's middle */\n    float tx=-sinf(end),ty=cosf(end),nx_=cosf(end),ny_=sinf(end);\n    float tipx=px+tx*6.f,tipy=py+ty*6.f;\n    vector_line(a,(int)lroundf(tipx),(int)lroundf(tipy),(int)lroundf(tipx-tx*9.f+nx_*7.f),(int)lroundf(tipy-ty*9.f+ny_*7.f),4,c);\n    vector_line(a,(int)lroundf(tipx),(int)lroundf(tipy),(int)lroundf(tipx-tx*9.f-nx_*7.f),(int)lroundf(tipy-ty*9.f-ny_*7.f),4,c);\n}"
+        }
+      ],
+      "grid": 48,
+      "semantic_alias": "refresh",
+      "meaning": "Native refresh geometry, separate from GTK refresh polyline variant",
+      "layout_transform": "translate(1.6743 0.4734) scale(0.9592)",
+      "untransformed_ink_bounds": [
+        2.4246100000000004,
+        4.92964,
+        44.126244829049014,
+        44.1252939961314
+      ]
+    },
+    {
+      "name": "greeter-account",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 25,
+          "symbol": "case \"account\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "account"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "theme_names": [
+        "avatar-default-symbolic"
+      ],
+      "layout_transform": "translate(0.267 0.5637) scale(0.9889)",
+      "untransformed_ink_bounds": [
+        6.075,
+        3.4750000000000005,
+        41.925,
+        43.925
+      ]
+    },
+    {
+      "name": "greeter-lock",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 33,
+          "symbol": "case \"lock\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "lock"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "layout_transform": "translate(0.4994 0.989) scale(0.9792)",
+      "untransformed_ink_bounds": [
+        7.075,
+        3.075,
+        40.925,
+        43.925
+      ]
+    },
+    {
+      "name": "greeter-eye",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 40,
+          "symbol": "case \"eye\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "eye"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "layout_transform": "translate(2.1072 2.1072) scale(0.9122)",
+      "untransformed_ink_bounds": [
+        2.075,
+        9.575,
+        45.925,
+        38.425
+      ]
+    },
+    {
+      "name": "greeter-eye-hidden",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 41,
+          "symbol": "case \"eyeHidden\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "eyeHidden"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "layout_transform": "translate(2.1072 2.1072) scale(0.9122)",
+      "untransformed_ink_bounds": [
+        2.075,
+        6.075,
+        45.925,
+        41.925
+      ]
+    },
+    {
+      "name": "greeter-keyboard",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 52,
+          "symbol": "case \"keyboard\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "keyboard"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "layout_transform": "translate(1.0609 1.0609) scale(0.9558)",
+      "untransformed_ink_bounds": [
+        3.075,
+        8.075,
+        44.925,
+        39.925
+      ]
+    },
+    {
+      "name": "greeter-session",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 63,
+          "symbol": "case \"session\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "session"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        4.075,
+        8.075,
+        43.925,
+        39.925
+      ]
+    },
+    {
+      "name": "greeter-power",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 71,
+          "symbol": "case \"power\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "power"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "layout_transform": "translate(0.9508 0.0864) scale(0.9604)",
+      "untransformed_ink_bounds": [
+        4.273934355431686,
+        4.075,
+        43.72602897583579,
+        45.724998662635954
+      ]
+    },
+    {
+      "name": "greeter-chevron",
+      "category": "sign-in",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "lavender",
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 77,
+          "symbol": "case \"chevron\""
+        }
+      ],
+      "grid": 48,
+      "qml_names": [
+        "chevron"
+      ],
+      "meaning": "Existing Qt24-unit vector geometry scaled2x",
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        10.075,
+        16.075,
+        37.925,
+        31.925
+      ]
+    },
+    {
+      "name": "wifi-signal-0",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "grid": 48,
+      "state": {
+        "active_arcs": 0,
+        "percent_range": [
+          0,
+          9
+        ]
+      },
+      "runtime_family": "wifi",
+      "semantic_alias": "wifi",
+      "theme_names": [
+        "network-wireless-connected-symbolic",
+        "network-wireless-signal-weak-symbolic"
+      ],
+      "layout_transform": "translate(0.3661 -2.3789) scale(0.9847)",
+      "untransformed_ink_bounds": [
+        3.69022,
+        12.074992621699728,
+        44.30978,
+        41.5
+      ]
+    },
+    {
+      "name": "wifi-signal-1",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "grid": 48,
+      "state": {
+        "active_arcs": 1,
+        "percent_range": [
+          10,
+          39
+        ]
+      },
+      "runtime_family": "wifi",
+      "semantic_alias": "wifi",
+      "theme_names": [
+        "network-wireless-signal-ok-symbolic"
+      ],
+      "layout_transform": "translate(0.3661 -2.3789) scale(0.9847)",
+      "untransformed_ink_bounds": [
+        3.69022,
+        12.074992621699728,
+        44.30978,
+        41.5
+      ]
+    },
+    {
+      "name": "wifi-signal-2",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "grid": 48,
+      "state": {
+        "active_arcs": 2,
+        "percent_range": [
+          40,
+          69
+        ]
+      },
+      "runtime_family": "wifi",
+      "semantic_alias": "wifi",
+      "theme_names": [
+        "network-wireless-signal-good-symbolic"
+      ],
+      "layout_transform": "translate(0.3661 -2.3789) scale(0.9847)",
+      "untransformed_ink_bounds": [
+        3.69022,
+        12.074992621699728,
+        44.30978,
+        41.5
+      ]
+    },
+    {
+      "name": "wifi-signal-3",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "grid": 48,
+      "state": {
+        "active_arcs": 3,
+        "percent_range": [
+          70,
+          100
+        ]
+      },
+      "runtime_family": "wifi",
+      "semantic_alias": "wifi",
+      "theme_names": [
+        "network-wireless-signal-excellent-symbolic"
+      ],
+      "layout_transform": "translate(0.3661 -2.3789) scale(0.9847)",
+      "untransformed_ink_bounds": [
+        3.69022,
+        12.074992621699728,
+        44.30978,
+        41.5
+      ]
+    },
+    {
+      "name": "bluetooth-off",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4691,
+          "symbol": "bt_status",
+          "code": "static int bt_status(App *a, int right) {\n    if (!a->bt.known || !a->bt.available) return right;\n    bool connected = false;\n    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)\n        if (a->bt.devices[n].connected) connected = true;\n\n    int size = 30, y = 27, x = right - size;\n    if (connected) {\n        x -= 10;\n        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);\n        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);\n        return x - 18;\n    }\n    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);\n    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);\n    return x - 8;\n}"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "bluetooth",
+      "semantic_alias": "bluetooth",
+      "state": "off",
+      "geometry_note": "Connected source uses a pill backing; normalized badge frame is an adaptation for a square48asset",
+      "theme_names": [
+        "bluetooth-disabled-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        5.075,
+        4.075,
+        42.925,
+        43.925
+      ]
+    },
+    {
+      "name": "bluetooth-on",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4691,
+          "symbol": "bt_status",
+          "code": "static int bt_status(App *a, int right) {\n    if (!a->bt.known || !a->bt.available) return right;\n    bool connected = false;\n    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)\n        if (a->bt.devices[n].connected) connected = true;\n\n    int size = 30, y = 27, x = right - size;\n    if (connected) {\n        x -= 10;\n        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);\n        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);\n        return x - 18;\n    }\n    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);\n    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);\n    return x - 8;\n}"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "bluetooth",
+      "semantic_alias": "bluetooth",
+      "state": "on",
+      "geometry_note": "Connected source uses a pill backing; normalized badge frame is an adaptation for a square48asset",
+      "theme_names": [
+        "bluetooth-active-symbolic",
+        "bluetooth-disconnected-symbolic"
+      ],
+      "layout_transform": "translate(0 0) scale(1)",
+      "untransformed_ink_bounds": [
+        12.075,
+        4.075,
+        35.925,
+        43.925
+      ]
+    },
+    {
+      "name": "bluetooth-connected",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4691,
+          "symbol": "bt_status",
+          "code": "static int bt_status(App *a, int right) {\n    if (!a->bt.known || !a->bt.available) return right;\n    bool connected = false;\n    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)\n        if (a->bt.devices[n].connected) connected = true;\n\n    int size = 30, y = 27, x = right - size;\n    if (connected) {\n        x -= 10;\n        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);\n        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);\n        return x - 18;\n    }\n    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);\n    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);\n    return x - 8;\n}"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "bluetooth",
+      "semantic_alias": "bluetooth",
+      "state": "connected",
+      "geometry_note": "Connected source uses a pill backing; normalized badge frame is an adaptation for a square48asset",
+      "layout_transform": "translate(4.7422 4.7422) scale(0.8024)",
+      "untransformed_ink_bounds": [
+        -0.925,
+        -0.925,
+        48.925,
+        48.925
+      ]
+    },
+    {
+      "name": "battery-0",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "rose",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 0,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-0-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-0-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 0,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-0-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-10",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "rose",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 10,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-10-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-10-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 10,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-10-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-25",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 25,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-25-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 25,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-50",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 50,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-50-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-50-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 50,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-50-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-75",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 75,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-75-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 75,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-100",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 100,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-100-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-100-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 100,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-100-charged-symbolic",
+        "battery-level-100-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-20",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-20-symbolic"
+      ],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 20,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-20-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-20-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-20-charging-symbolic"
+      ],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 20,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-20-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-30",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-30-symbolic"
+      ],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 30,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-30-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-30-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-30-charging-symbolic"
+      ],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 30,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-30-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-40",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-40-symbolic"
+      ],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 40,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-40-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-40-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-40-charging-symbolic"
+      ],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 40,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-40-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-60",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-60-symbolic"
+      ],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 60,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-60-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-60-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-60-charging-symbolic"
+      ],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 60,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-60-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-70",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-70-symbolic"
+      ],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 70,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-70-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-70-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-70-charging-symbolic"
+      ],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 70,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-70-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-80",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-80-symbolic"
+      ],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 80,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-80-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-80-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-80-charging-symbolic"
+      ],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 80,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-80-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-90",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-90-symbolic"
+      ],
+      "material": "aqua",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 90,
+        "charging": false
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-90-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "battery-90-charging",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-90-charging-symbolic"
+      ],
+      "material": "mint",
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "grid": 48,
+      "runtime_family": "battery",
+      "state": {
+        "percent": 90,
+        "charging": true
+      },
+      "geometry_note": "Qt24x16canvas normalized by2x, vertically centered in48. Runtime must preserve independent charging contrast overlay instead of merging every filled shape into one mask.",
+      "theme_names": [
+        "battery-level-90-charging-symbolic"
+      ],
+      "layout_transform": "translate(3.9347 3.0964) scale(0.871)",
+      "untransformed_ink_bounds": [
+        0.07499999999999996,
+        11.075,
+        46.0,
+        36.925
+      ]
+    },
+    {
+      "name": "wifi-none",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "network-wireless-signal-none-symbolic"
+      ],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "grid": 48,
+      "state": {
+        "gtk_level": "none"
+      },
+      "runtime_family": "wifi",
+      "semantic_alias": "wifi",
+      "geometry_note": "Glass derivative for finite GTK status name: all arcs AND dot muted distinguishes none from weak; native0keeps dot active.",
+      "theme_names": [
+        "network-wireless-signal-none-symbolic"
+      ],
+      "layout_transform": "translate(0.3661 -2.3789) scale(0.9847)",
+      "untransformed_ink_bounds": [
+        3.69022,
+        12.074992621699728,
+        44.30978,
+        41.5
+      ]
+    },
+    {
+      "name": "wifi-offline",
+      "category": "status",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "network-wireless-offline-symbolic"
+      ],
+      "material": "sky",
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "grid": 48,
+      "state": {
+        "enabled": false
+      },
+      "runtime_family": "wifi",
+      "semantic_alias": "wifi",
+      "geometry_note": "Glass derivative for GTK offline semantic state; native status hides disconnected wifi.",
+      "theme_names": [
+        "network-wireless-offline-symbolic"
+      ],
+      "layout_transform": "translate(0.3661 0.3661) scale(0.9847)",
+      "untransformed_ink_bounds": [
+        3.69022,
+        6.075,
+        44.30978,
+        41.925
+      ]
+    },
+    {
+      "name": "mainline-shell-logo",
+      "category": "identity",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "mainline-shell"
+      ],
+      "material": "sky",
+      "grid": 48,
+      "source": [
+        {
+          "file": "shell/session/mainline-shell.svg",
+          "line": 1,
+          "symbol": "svg",
+          "original_view_box": [
+            0,
+            0,
+            128,
+            128
+          ],
+          "original_content_bounds": [
+            4,
+            4,
+            120,
+            120
+          ],
+          "normalization": "multiply all coordinates by0.375; actual input SVG is preserved separately"
+        }
+      ],
+      "geometry_note": "Own packaged application mark. Original uses filled dark rounded tile plus3bluepanels; glass derivative retains geometry and treats outer tile as a rim. Do not count as an external app logo.",
+      "layout_transform": "translate(4.348 4.348) scale(0.8188)",
+      "untransformed_ink_bounds": [
+        -0.42500000000000004,
+        -0.42500000000000004,
+        48.425,
+        48.425
+      ]
+    }
+  ],
+  "name_aliases": {
+    "caption-minimize": "gtk-caption-minimize",
+    "caption-maximize": "gtk-caption-maximize",
+    "caption-restore": "gtk-caption-restore",
+    "caption-close": "gtk-caption-close",
+    "moon": "gtk-moon"
+  },
+  "state_families": [
+    {
+      "name": "wifi-native",
+      "sources": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "state_rule": "shown only if connected;3arcs activate at10,40,70 percent; percent>100orunknown→all arcs muted; center dot remains active",
+      "finite_states": [
+        0,
+        1,
+        2,
+        3,
+        "unknown",
+        "hidden"
+      ]
+    },
+    {
+      "name": "wifi-gtk-lock",
+      "sources": [
+        {
+          "file": "ui/lock_status.h",
+          "line": 130,
+          "symbol": "lock_status_complete",
+          "code": "static void lock_status_complete(GObject *source, GAsyncResult *result, gpointer data) {\n    (void)data;\n    g_autofree LockStatus *state = g_task_propagate_pointer(G_TASK(result), NULL);\n    LockStatusWidgets *widgets = g_object_get_data(source, \"mainline-lock-status\");\n    if (!widgets) return;\n    widgets->pending = FALSE;\n    if (!state) return;\n    const char *bt_icons[] = { NULL, \"bluetooth-disabled-symbolic\", \"bluetooth-disconnected-symbolic\",\n                              \"bluetooth-active-symbolic\" };\n    const char *wifi = state->strength < 0 ? \"network-wireless-connected-symbolic\" :\n                       state->strength == 0 ? \"network-wireless-signal-none-symbolic\" :\n                       state->strength < 30 ? \"network-wireless-signal-weak-symbolic\" :\n                       state->strength < 55 ? \"network-wireless-signal-ok-symbolic\" :\n                       state->strength < 80 ? \"network-wireless-signal-good-symbolic\" :\n                                              \"network-wireless-signal-excellent-symbolic\";\n    gtk_image_set_from_icon_name(GTK_IMAGE(widgets->bluetooth), bt_icons[state->bluetooth], GTK_ICON_SIZE_BUTTON);\n    gtk_widget_set_visible(widgets->bluetooth, state->bluetooth != BT_UNKNOWN);\n    GtkStyleContext *bt_style = gtk_widget_get_style_context(widgets->bluetooth);\n    if (state->bluetooth == BT_CONNECTED) gtk_style_context_add_class(bt_style, \"connected\");\n    else gtk_style_context_remove_class(bt_style, \"connected\");\n    gtk_image_set_from_icon_name(GTK_IMAGE(widgets->wifi), wifi, GTK_ICON_SIZE_BUTTON);\n    gtk_widget_set_visible(widgets->wifi, state->wifi);\n    if (state->percent >= 0) {\n        char icon[64], label[8];\n        int level = (state->percent / 10) * 10;\n        if (state->charging && level == 100)\n            g_strlcpy(icon, \"battery-level-100-charged-symbolic\", sizeof(icon));\n        else\n            g_snprintf(icon, sizeof(icon), \"battery-level-%d%s-symbolic\", level, state->charging ? \"-charging\" : \"\");\n        gtk_image_set_from_icon_name(GTK_IMAGE(widgets->battery_icon), icon, GTK_ICON_SIZE_BUTTON);\n        g_snprintf(label, sizeof(label), \"%d%%\", state->percent);\n        gtk_label_set_text(GTK_LABEL(widgets->percent), label);\n    }\n    gtk_widget_set_visible(widgets->battery, state->percent >= 0);\n}"
+        }
+      ],
+      "state_rule": "unknown<0→connected;0→none;1..29weak;30..54ok;55..79good;80..100excellent",
+      "theme_names": [
+        "network-wireless-connected-symbolic",
+        "network-wireless-signal-none-symbolic",
+        "network-wireless-signal-weak-symbolic",
+        "network-wireless-signal-ok-symbolic",
+        "network-wireless-signal-good-symbolic",
+        "network-wireless-signal-excellent-symbolic"
+      ]
+    },
+    {
+      "name": "wifi-gtk-chrome",
+      "sources": [
+        {
+          "file": "shell/session/desktop_chrome.py",
+          "line": 897,
+          "symbol": "update_status"
+        }
+      ],
+      "state_rule": "disabled→offline; enabled→levels[min(4,strength//20)]; none/weak/ok/good/excellent; own-detail rows use network.bars0..4"
+    },
+    {
+      "name": "battery",
+      "sources": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4658,
+          "symbol": "battery_status",
+          "code": "static int battery_status(App*a,int right){\n    if(!a->battery[0])return right;\n    bool low=a->battery_percent<20&&!a->battery_charging;uint32_t ink=low?RED:(a->battery_charging?GREEN:TEXT);Bounds b=canvas_bounds(a);\n    int width=text_width(a->battery,1),x=right-width;text(a,x,27,1,low?RED:TEXT,a->battery);x-=68;\n    int x0=nx(x),y0=nx(31),x1=nx(x+54),y1=nx(57),inner=x1-x0-8,level=inner*a->battery_percent/100;if(level<6)level=6;\n    canvas_rounded(a->pixels,b,x0,y0,x1,y1,13.f,ink,ink,70);canvas_rounded(a->pixels,b,x0+4,y0+4,x0+4+level,y1-4,9.f,ink,ink,255);\n    canvas_rounded(a->pixels,b,x1+3,y0+11,x1+8,y1-11,3.f,ink,ink,170);\n    /* Charging: the bolt inside the battery, white on a dark edge so that it shows on the fill and on the\n       empty part alike (2026-11-22, the owner: the bolt beside it took the room Bluetooth wants). Two\n       wedges make it: the upper one points down-left, the lower one up-right. */\n    if(a->battery_charging){\n        float cx=(float)(x0+x1)*.5f,cy=(float)(y0+y1)*.5f,h=(float)(y1-y0)*.5f-5.f,w=h*.62f;\n        const float upper[6]={cx+w*.45f,cy-h,cx-w,cy+h*.16f,cx+w*.12f,cy+h*.16f},lower[6]={cx-w*.45f,cy+h,cx+w,cy-h*.16f,cx-w*.12f,cy-h*.16f};\n        canvas_triangle(a->pixels,b,upper,3.2f,BG);canvas_triangle(a->pixels,b,lower,3.2f,BG);\n        canvas_triangle(a->pixels,b,upper,.6f,TEXT);canvas_triangle(a->pixels,b,lower,.6f,TEXT);\n    }\n    else if(low){x-=18;vector_line(a,x+6,33,x+6,47,4,RED);vector_circle(a,x+6,55,3,3,RED);}\n    return x;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        },
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 148,
+          "symbol": "battery"
+        },
+        {
+          "file": "shell/session/desktop_chrome.py",
+          "line": 914,
+          "symbol": "update_status"
+        },
+        {
+          "file": "ui/lock_status.h",
+          "line": 130,
+          "symbol": "lock_status_complete",
+          "code": "static void lock_status_complete(GObject *source, GAsyncResult *result, gpointer data) {\n    (void)data;\n    g_autofree LockStatus *state = g_task_propagate_pointer(G_TASK(result), NULL);\n    LockStatusWidgets *widgets = g_object_get_data(source, \"mainline-lock-status\");\n    if (!widgets) return;\n    widgets->pending = FALSE;\n    if (!state) return;\n    const char *bt_icons[] = { NULL, \"bluetooth-disabled-symbolic\", \"bluetooth-disconnected-symbolic\",\n                              \"bluetooth-active-symbolic\" };\n    const char *wifi = state->strength < 0 ? \"network-wireless-connected-symbolic\" :\n                       state->strength == 0 ? \"network-wireless-signal-none-symbolic\" :\n                       state->strength < 30 ? \"network-wireless-signal-weak-symbolic\" :\n                       state->strength < 55 ? \"network-wireless-signal-ok-symbolic\" :\n                       state->strength < 80 ? \"network-wireless-signal-good-symbolic\" :\n                                              \"network-wireless-signal-excellent-symbolic\";\n    gtk_image_set_from_icon_name(GTK_IMAGE(widgets->bluetooth), bt_icons[state->bluetooth], GTK_ICON_SIZE_BUTTON);\n    gtk_widget_set_visible(widgets->bluetooth, state->bluetooth != BT_UNKNOWN);\n    GtkStyleContext *bt_style = gtk_widget_get_style_context(widgets->bluetooth);\n    if (state->bluetooth == BT_CONNECTED) gtk_style_context_add_class(bt_style, \"connected\");\n    else gtk_style_context_remove_class(bt_style, \"connected\");\n    gtk_image_set_from_icon_name(GTK_IMAGE(widgets->wifi), wifi, GTK_ICON_SIZE_BUTTON);\n    gtk_widget_set_visible(widgets->wifi, state->wifi);\n    if (state->percent >= 0) {\n        char icon[64], label[8];\n        int level = (state->percent / 10) * 10;\n        if (state->charging && level == 100)\n            g_strlcpy(icon, \"battery-level-100-charged-symbolic\", sizeof(icon));\n        else\n            g_snprintf(icon, sizeof(icon), \"battery-level-%d%s-symbolic\", level, state->charging ? \"-charging\" : \"\");\n        gtk_image_set_from_icon_name(GTK_IMAGE(widgets->battery_icon), icon, GTK_ICON_SIZE_BUTTON);\n        g_snprintf(label, sizeof(label), \"%d%%\", state->percent);\n        gtk_label_set_text(GTK_LABEL(widgets->percent), label);\n    }\n    gtk_widget_set_visible(widgets->battery, state->percent >= 0);\n}"
+        }
+      ],
+      "state_rule": "live percentage0..100; native low<20&&!charging; bolt while charging. Mobile Home currently shows only a fill+terminal and red low, no charging bolt. Missing battery→hidden. GTK lock floors percent/10; chrome rounds percent/10; lock100charging uses100-charged.",
+      "theme_names": [
+        "battery-level-0-symbolic",
+        "battery-level-0-charging-symbolic",
+        "battery-level-10-symbolic",
+        "battery-level-10-charging-symbolic",
+        "battery-level-20-symbolic",
+        "battery-level-20-charging-symbolic",
+        "battery-level-30-symbolic",
+        "battery-level-30-charging-symbolic",
+        "battery-level-40-symbolic",
+        "battery-level-40-charging-symbolic",
+        "battery-level-50-symbolic",
+        "battery-level-50-charging-symbolic",
+        "battery-level-60-symbolic",
+        "battery-level-60-charging-symbolic",
+        "battery-level-70-symbolic",
+        "battery-level-70-charging-symbolic",
+        "battery-level-80-symbolic",
+        "battery-level-80-charging-symbolic",
+        "battery-level-90-symbolic",
+        "battery-level-90-charging-symbolic",
+        "battery-level-100-symbolic",
+        "battery-level-100-charging-symbolic",
+        "battery-level-100-charged-symbolic"
+      ],
+      "note": "12delivered sampleassets are checkpoints; runtime percentage remains parametric, not snapped to the6samples."
+    },
+    {
+      "name": "bluetooth",
+      "sources": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4691,
+          "symbol": "bt_status",
+          "code": "static int bt_status(App *a, int right) {\n    if (!a->bt.known || !a->bt.available) return right;\n    bool connected = false;\n    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)\n        if (a->bt.devices[n].connected) connected = true;\n\n    int size = 30, y = 27, x = right - size;\n    if (connected) {\n        x -= 10;\n        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);\n        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);\n        return x - 18;\n    }\n    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);\n    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);\n    return x - 8;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        },
+        {
+          "file": "ui/lock_status.h",
+          "line": 130,
+          "symbol": "lock_status_complete",
+          "code": "static void lock_status_complete(GObject *source, GAsyncResult *result, gpointer data) {\n    (void)data;\n    g_autofree LockStatus *state = g_task_propagate_pointer(G_TASK(result), NULL);\n    LockStatusWidgets *widgets = g_object_get_data(source, \"mainline-lock-status\");\n    if (!widgets) return;\n    widgets->pending = FALSE;\n    if (!state) return;\n    const char *bt_icons[] = { NULL, \"bluetooth-disabled-symbolic\", \"bluetooth-disconnected-symbolic\",\n                              \"bluetooth-active-symbolic\" };\n    const char *wifi = state->strength < 0 ? \"network-wireless-connected-symbolic\" :\n                       state->strength == 0 ? \"network-wireless-signal-none-symbolic\" :\n                       state->strength < 30 ? \"network-wireless-signal-weak-symbolic\" :\n                       state->strength < 55 ? \"network-wireless-signal-ok-symbolic\" :\n                       state->strength < 80 ? \"network-wireless-signal-good-symbolic\" :\n                                              \"network-wireless-signal-excellent-symbolic\";\n    gtk_image_set_from_icon_name(GTK_IMAGE(widgets->bluetooth), bt_icons[state->bluetooth], GTK_ICON_SIZE_BUTTON);\n    gtk_widget_set_visible(widgets->bluetooth, state->bluetooth != BT_UNKNOWN);\n    GtkStyleContext *bt_style = gtk_widget_get_style_context(widgets->bluetooth);\n    if (state->bluetooth == BT_CONNECTED) gtk_style_context_add_class(bt_style, \"connected\");\n    else gtk_style_context_remove_class(bt_style, \"connected\");\n    gtk_image_set_from_icon_name(GTK_IMAGE(widgets->wifi), wifi, GTK_ICON_SIZE_BUTTON);\n    gtk_widget_set_visible(widgets->wifi, state->wifi);\n    if (state->percent >= 0) {\n        char icon[64], label[8];\n        int level = (state->percent / 10) * 10;\n        if (state->charging && level == 100)\n            g_strlcpy(icon, \"battery-level-100-charged-symbolic\", sizeof(icon));\n        else\n            g_snprintf(icon, sizeof(icon), \"battery-level-%d%s-symbolic\", level, state->charging ? \"-charging\" : \"\");\n        gtk_image_set_from_icon_name(GTK_IMAGE(widgets->battery_icon), icon, GTK_ICON_SIZE_BUTTON);\n        g_snprintf(label, sizeof(label), \"%d%%\", state->percent);\n        gtk_label_set_text(GTK_LABEL(widgets->percent), label);\n    }\n    gtk_widget_set_visible(widgets->battery, state->percent >= 0);\n}"
+        }
+      ],
+      "state_rule": "unavailable/unknown→hidden; off→muted slash; on→normal; connected→accent pill. Mobile Home currently hides off and does not show connected pill.",
+      "theme_names": [
+        "bluetooth-disabled-symbolic",
+        "bluetooth-disconnected-symbolic",
+        "bluetooth-active-symbolic"
+      ]
+    },
+    {
+      "name": "animation-previews",
+      "sources": [
+        {
+          "file": "ui/mobile_animations.h",
+          "line": 5,
+          "symbol": "mobile_animation_icon",
+          "code": "static void mobile_animation_icon(App *a,int x,int y,int kind,bool selected){\n    float t=1.f;\n    if(selected&&animation_demo_active(a))\n        t=MIN(1.f,(float)(a->now-a->anim_demo_at)/ANIMATION_DEMO_MS);\n    float eased=1.f-(1.f-t)*(1.f-t)*(1.f-t);\n    Rect back={x,y,29,21},front={x+10,y+8,29,21};\n    unsigned behind_alpha=95,front_alpha=255;\n    bool zoom=kind==ANIM_ZOOM||kind==ANIM_BLUR;\n    if(zoom){\n        front.w=15+(int)lroundf(14.f*eased);\n        front.h=11+(int)lroundf(10.f*eased);\n        if(kind==ANIM_BLUR)veil(a,back,4,ORANGE,75);\n    }\n    if(kind==ANIM_SLIDE)front.x+=(int)lroundf((1.f-eased)*8.f);\n    if(kind==ANIM_FADE||kind==ANIM_DISSOLVE){\n        behind_alpha+=(unsigned)((1.f-eased)*100.f);\n        front_alpha=100u+(unsigned)(155.f*eased);\n        veil(a,front,4,ORANGE,kind==ANIM_DISSOLVE?65:32);\n    }\n    tile_outline(a,back,4,1,ORANGE,behind_alpha);\n    tile_outline(a,front,4,2,ORANGE,front_alpha);\n    if(zoom||kind==ANIM_SLIDE){\n        int ax=front.x+front.w-7,ay=front.y+(zoom?6:front.h/2);\n        line(a,ax-8,ay+(zoom?7:0),ax,ay,1,ORANGE);\n        line(a,ax-5,ay-(zoom?0:4),ax,ay,1,ORANGE);\n        line(a,ax,ay,ax-(zoom?0:5),ay+4,1,ORANGE);\n    }\n}"
+        }
+      ],
+      "finite_states": [
+        "zoom",
+        "blur",
+        "slide",
+        "fade",
+        "dissolve",
+        "off"
+      ],
+      "state_rule": "two overlapping rectangles; selected animation time t drives front size/position/opacity. Live preview is runtime geometry, not a finite sprite."
+    },
+    {
+      "name": "browser-tab-count",
+      "sources": [
+        {
+          "file": "ui/web_ui.h",
+          "line": 762,
+          "symbol": "web_tab_counter",
+          "code": "static void web_tab_counter(App*a,Rect r,int count){\n    Rect box={r.x+(r.w-38)/2,r.y+(r.h-38)/2,38,38};\n    rounded(a,box,9,TEXT);rounded(a,(Rect){box.x+3,box.y+3,box.w-6,box.h-6},7,BG);\n    char n[8];snprintf(n,sizeof(n),\"%d\",count);raw_text(true);centered(a,box,0,TEXT,n);raw_text(false);\n}"
+        }
+      ],
+      "state_rule": "rounded outline+actual count text; preserve dynamic text, do not rasterize every number"
+    }
+  ],
+  "theme_aliases": {
+    "application-x-executable-symbolic": "overview",
+    "audio-volume-high-symbolic": "speaker",
+    "audio-volume-muted-symbolic": "mute",
+    "audio-x-generic-symbolic": "music",
+    "avatar-default-symbolic": "greeter-account",
+    "battery-level-0-charging-symbolic": "battery-0-charging",
+    "battery-level-0-symbolic": "battery-0",
+    "battery-level-10-charging-symbolic": "battery-10-charging",
+    "battery-level-10-symbolic": "battery-10",
+    "battery-level-100-charged-symbolic": "battery-100-charging",
+    "battery-level-100-charging-symbolic": "battery-100-charging",
+    "battery-level-100-symbolic": "battery-100",
+    "battery-level-20-charging-symbolic": "battery-20-charging",
+    "battery-level-20-symbolic": "battery-20",
+    "battery-level-30-charging-symbolic": "battery-30-charging",
+    "battery-level-30-symbolic": "battery-30",
+    "battery-level-40-charging-symbolic": "battery-40-charging",
+    "battery-level-40-symbolic": "battery-40",
+    "battery-level-50-charging-symbolic": "battery-50-charging",
+    "battery-level-50-symbolic": "battery-50",
+    "battery-level-60-charging-symbolic": "battery-60-charging",
+    "battery-level-60-symbolic": "battery-60",
+    "battery-level-70-charging-symbolic": "battery-70-charging",
+    "battery-level-70-symbolic": "battery-70",
+    "battery-level-80-charging-symbolic": "battery-80-charging",
+    "battery-level-80-symbolic": "battery-80",
+    "battery-level-90-charging-symbolic": "battery-90-charging",
+    "battery-level-90-symbolic": "battery-90",
+    "bluetooth-active-symbolic": "bluetooth-on",
+    "bluetooth-disabled-symbolic": "bluetooth-off",
+    "bluetooth-disconnected-symbolic": "bluetooth-on",
+    "changes-prevent-symbolic": "lock",
+    "go-down-symbolic": "arrow-down",
+    "go-home-symbolic": "home",
+    "go-next-symbolic": "arrow-right",
+    "go-previous-symbolic": "arrow-left",
+    "go-up-symbolic": "arrow-up",
+    "input-keyboard-symbolic": "gtk-keyboard",
+    "network-wireless-connected-symbolic": "wifi-signal-0",
+    "network-wireless-offline-symbolic": "wifi-offline",
+    "network-wireless-signal-excellent-symbolic": "wifi-signal-3",
+    "network-wireless-signal-good-symbolic": "wifi-signal-2",
+    "network-wireless-signal-none-symbolic": "wifi-none",
+    "network-wireless-signal-ok-symbolic": "wifi-signal-1",
+    "network-wireless-signal-weak-symbolic": "wifi-signal-0",
+    "preferences-desktop-keyboard-shortcuts-symbolic": "gtk-keyboard",
+    "preferences-system-symbolic": "tune",
+    "preferences-system-windows-symbolic": "windows",
+    "smartphone-symbolic": "phone",
+    "system-lock-screen-symbolic": "lock",
+    "video-display-symbolic": "monitor",
+    "view-grid-symbolic": "overview",
+    "view-reveal-symbolic": "gtk-eye",
+    "window-close-symbolic": "gtk-close",
+    "window-restore-symbolic": "windows"
+  },
+  "counts": {
+    "canonical_assets": 176,
+    "native_ids": 89,
+    "gtk_path_registry": 39,
+    "theme_lookup_names": 55,
+    "png_per_optical_variant": 7568
+  }
+}
