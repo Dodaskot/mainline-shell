@@ -5,6 +5,7 @@
 #include "../ui/theme_file_format.h"
 
 #include <drm_fourcc.h>
+#include <fontconfig/fontconfig.h>
 #include <pango/pangocairo.h>
 #include <wlr/interfaces/wlr_buffer.h>
 
@@ -158,6 +159,136 @@ static double caption_button_x(int width, enum caption_target target) {
 		(CAPTION_TARGET_CLOSE - target + 1) * (caption_button_width(width) + CAPTION_SPACING) + CAPTION_SPACING;
 }
 
+/* Mainline Soft Glass caption artwork and the Mainline Luma face (ui/materials, installed in
+ * materials/ beside the compositor). The compact glass of the exact device size replaces the
+ * vector glyph; a missing file keeps the vector. MAINLINE_MATERIAL_ASSETS=off keeps both. */
+static const char *caption_material_root(void) {
+	static bool resolved;
+	static char root[PATH_MAX];
+	if (resolved) {
+		return root[0] ? root : NULL;
+	}
+	resolved = true;
+	const char *forced = getenv("MAINLINE_MATERIAL_ASSETS");
+	char self[PATH_MAX] = "", candidates[3][PATH_MAX];
+	if (forced && *forced) {
+		if (forced[0] == '/' && strlen(forced) < sizeof(root)) {
+			snprintf(root, sizeof(root), "%s", forced);
+		}
+		return root[0] ? root : NULL;
+	}
+	ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+	self[length > 0 ? length : 0] = 0;
+	char *slash = strrchr(self, '/');
+	if (slash) {
+		*slash = 0;
+	}
+	const char *library = getenv("MAINLINE_SHELL_LIBDIR");
+	snprintf(candidates[0], PATH_MAX, "%s/materials", library && library[0] == '/' ? library : "/nonexistent");
+	snprintf(candidates[1], PATH_MAX, "%s/materials", self);
+	snprintf(candidates[2], PATH_MAX, "%s/../ui/materials", self);
+	for (int i = 0; i < 3; ++i) {
+		struct stat status;
+		if (candidates[i][0] == '/' && !stat(candidates[i], &status) && S_ISDIR(status.st_mode)) {
+			memcpy(root, candidates[i], sizeof(root));
+			root[sizeof(root) - 1] = 0;
+			return root;
+		}
+	}
+	snprintf(root, sizeof(root), "%s", "/usr/lib/mainline-shell/materials");
+	return root;
+}
+
+static const char *caption_family(void) {
+	static int registered = -1;
+	if (registered < 0) {
+		registered = 0;
+		const char *root = caption_material_root();
+		static const char *const files[] = {"MainlineLuma-Regular.ttf", "MainlineLuma-Semibold.ttf"};
+		for (size_t i = 0; root && i < sizeof(files) / sizeof(files[0]); ++i) {
+			char path[PATH_MAX];
+			if (snprintf(path, sizeof(path), "%s/fonts/%s", root, files[i]) < (int)sizeof(path) &&
+					!access(path, R_OK) && FcConfigAppFontAddFile(NULL, (const FcChar8 *)path)) {
+				registered = 1;
+			}
+		}
+	}
+	return registered ? "Mainline Luma, Sans" : "Sans";
+}
+
+/* On light captions the glass is deepened, channel^1.6, as in the renderer and the GTK chrome. */
+static void caption_material_deepen(cairo_surface_t *surface) {
+	const char *value = getenv("MAINLINE_MATERIAL_DEEPEN");
+	if (value && !strcmp(value, "0")) {
+		return;
+	}
+	cairo_surface_flush(surface);
+	uint8_t *data = cairo_image_surface_get_data(surface);
+	int stride = cairo_image_surface_get_stride(surface), size = cairo_image_surface_get_width(surface);
+	for (int y = 0; y < size; ++y) {
+		uint32_t *row = (uint32_t *)(data + (size_t)y * stride);
+		for (int x = 0; x < size; ++x) {
+			uint32_t pixel = row[x], alpha = pixel >> 24, out = pixel & 0xff000000u;
+			for (int shift = 0; alpha && shift <= 16; shift += 8) {
+				double straight = (double)((pixel >> shift) & 255u) / alpha;
+				out |= (uint32_t)lround(pow(straight > 1 ? 1 : straight, 1.6) * alpha) << shift;
+			}
+			row[x] = out;
+		}
+	}
+	cairo_surface_mark_dirty(surface);
+}
+
+static cairo_surface_t *caption_material(enum caption_target target, bool maximized, int pixels, bool light) {
+	static const char *const names[] = {"gtk-caption-minimize", "gtk-caption-maximize", "gtk-caption-close"};
+	static struct { const char *name; int pixels; bool light; cairo_surface_t *surface; } cache[24];
+	static int count;
+	const char *name = target == CAPTION_TARGET_MAXIMIZE && maximized ? "gtk-caption-restore" :
+		names[target == CAPTION_TARGET_MINIMIZE ? 0 : target == CAPTION_TARGET_MAXIMIZE ? 1 : 2];
+	for (int i = 0; i < count; ++i) {
+		if (cache[i].name == name && cache[i].pixels == pixels && cache[i].light == light) {
+			return cache[i].surface;
+		}
+	}
+	const char *root = caption_material_root();
+	char path[PATH_MAX];
+	cairo_surface_t *surface = NULL;
+	if (root && pixels > 0 && pixels <= 512 &&
+			snprintf(path, sizeof(path), "%s/icons/compact/png/%d/%s.png", root, pixels, name) < (int)sizeof(path) &&
+			!access(path, R_OK)) {
+		surface = cairo_image_surface_create_from_png(path);
+		if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS ||
+				cairo_image_surface_get_width(surface) != pixels || cairo_image_surface_get_height(surface) != pixels) {
+			cairo_surface_destroy(surface);
+			surface = NULL;
+		} else if (light && cairo_image_surface_get_format(surface) == CAIRO_FORMAT_ARGB32) {
+			caption_material_deepen(surface);
+		}
+	}
+	if (count < (int)(sizeof(cache) / sizeof(cache[0]))) {
+		cache[count++] = (typeof(cache[0])){name, pixels, light, surface};
+	}
+	return surface;
+}
+
+/* The glass caption glyph in a GLYPH-point box at the current origin, on whole device pixels. */
+static bool caption_material_glyph(cairo_t *cr, enum caption_target target, bool maximized, double glyph,
+		double alpha, bool light) {
+	double x = 0, y = 0, size = glyph, unused = 0;
+	cairo_user_to_device(cr, &x, &y);
+	cairo_user_to_device_distance(cr, &size, &unused);
+	cairo_surface_t *surface = caption_material(target, maximized, (int)lround(size), light);
+	if (!surface) {
+		return false;
+	}
+	cairo_save(cr);
+	cairo_identity_matrix(cr);
+	cairo_set_source_surface(cr, surface, round(x), round(y));
+	cairo_paint_with_alpha(cr, alpha);
+	cairo_restore(cr);
+	return true;
+}
+
 static void caption_glyph(cairo_t *cr, enum caption_target target, bool maximized) {
 	switch (target) {
 	case CAPTION_TARGET_MINIMIZE:
@@ -244,9 +375,15 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 	cairo_save(cr);
 	cairo_translate(cr, x + (w - glyph) / 2,
 		y + (CAPTION_BUTTON_HEIGHT - glyph) / 2 + (pushed ? 1 : 0));
-	cairo_scale(cr, glyph / 24, glyph / 24);
-	cairo_set_source_rgba(cr, CAPTION_RGB(ink), visual->focused || hover ? 1 : .86);
-	caption_glyph(cr, target, visual->maximized);
+	/* A hot Close keeps its red vector glyph on the red glow. */
+	uint32_t face = palette->glass;
+	bool light = ((face >> 16 & 255) * 299 + (face >> 8 & 255) * 587 + (face & 255) * 114) / 1000 > 140;
+	if (close_hot || !caption_material_glyph(cr, target, visual->maximized, glyph,
+			visual->focused || hover ? 1 : .86, light)) {
+		cairo_scale(cr, glyph / 24, glyph / 24);
+		cairo_set_source_rgba(cr, CAPTION_RGB(ink), visual->focused || hover ? 1 : .86);
+		caption_glyph(cr, target, visual->maximized);
+	}
 	cairo_restore(cr);
 }
 
@@ -255,9 +392,10 @@ static void caption_title(cairo_t *cr, const char *title, double width, uint32_t
 		return;
 	}
 	char *text = g_utf8_make_valid(title, strnlen(title, CAPTION_TITLE_LIMIT));
+	const char *family = caption_family();  /* registers the face before the first layout */
 	PangoLayout *layout = pango_cairo_create_layout(cr);
 	PangoFontDescription *font = pango_font_description_new();
-	pango_font_description_set_family(font, "Sans");
+	pango_font_description_set_family(font, family);
 	pango_font_description_set_weight(font, PANGO_WEIGHT_SEMIBOLD);
 	pango_font_description_set_absolute_size(font, 13 * PANGO_SCALE);
 	pango_layout_set_font_description(layout, font);
@@ -596,11 +734,12 @@ static int caption_show_tooltip(void *data) {
 		return 0;
 	}
 	struct caption_palette palette = caption_palette();
+	const char *family = caption_family();
 	PangoContext *context = pango_font_map_create_context(pango_cairo_font_map_get_default());
 	PangoLayout *layout = pango_layout_new(context);
 	g_object_unref(context);
 	PangoFontDescription *font = pango_font_description_new();
-	pango_font_description_set_family(font, "Sans");
+	pango_font_description_set_family(font, family);
 	pango_font_description_set_absolute_size(font, 12 * PANGO_SCALE);
 	pango_layout_set_font_description(layout, font);
 	pango_font_description_free(font);
