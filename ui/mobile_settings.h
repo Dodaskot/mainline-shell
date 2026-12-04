@@ -89,7 +89,7 @@ static void mobile_settings_caption(App *a,const char *label){
         mobile_touch_glow(a,back,16,3,pressed(a,A_BACK));
     icon(a,ICON_BACK,back.x+12,back.y+12,MOBILE_ICON_LP,ORANGE);
     desktop_settings_control(a,back,A_BACK,true,"Back",-1);
-    mobile_home_label(a,(Rect){title.x+64,title.y,title.w-112,title.h},DESKTOP_FONT_TITLE,1,TEXT,tr(label),false);
+    mobile_caption_title(a,(Rect){title.x+64,title.y,title.w-112,title.h},tr(label));
     icon(a,ICON_TUNE,title.x+title.w-38,title.y+16,MOBILE_ICON_LP,ORANGE);
 }
 

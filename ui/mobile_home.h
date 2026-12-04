@@ -98,6 +98,14 @@ static void mobile_home_label(App *a,Rect r,int font,int lines,uint32_t color,co
     desktop_paint_layout(a,nx(r.x),nx(r.y+(r.h-layout->lines*step)/2),color,layout);
 }
 
+/* A page's title in its caption bar: the pages' title face, as Home, Apps, Files and the Player have it, when it
+   fits one line. A longer (localized) title keeps every word in two lines of the caption face, not an ellipsis. */
+static void mobile_caption_title(App *a,Rect r,const char *label){
+    if(desktop_layout(label,MOBILE_HOME_TITLE_FONT,-1,1,nx(30),false)->measured<=nx(r.w))
+        mobile_home_label(a,r,MOBILE_HOME_TITLE_FONT,1,TEXT,label,false);
+    else mobile_home_label(a,r,DESKTOP_FONT_TITLE,2,TEXT,label,false);
+}
+
 /* State without a thin line (2026-12-04, the owner: "hover and press glow, without a thin outline"): what is
    chosen, on or active glows in its tone round its tile. Minimal has no light: a tonal state layer marks it. */
 /* A light glow round R in its tone: on a pastel page the halo must be lighter than the ground or it reads as a

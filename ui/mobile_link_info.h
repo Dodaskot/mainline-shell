@@ -45,8 +45,7 @@ static void mobile_link_info_caption(App *a,Rect view){
         icon(a,icons[n],r.x+12,r.y+12,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
         register_labeled_button(a,r,actions[n],enabled,0,tr(labels[n]));
     }
-    mobile_home_label(a,(Rect){back.x+key+8,title.y,volume.x-back.x-key-16,title.h},
-                      DESKTOP_FONT_TITLE,2,TEXT,tr("Properties"),false);
+    mobile_caption_title(a,(Rect){back.x+key+8,title.y,volume.x-back.x-key-16,title.h},tr("Properties"));
 }
 
 static int mobile_link_info_value_height(const char *text,int width){

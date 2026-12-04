@@ -29,7 +29,7 @@ static void mobile_system_title(App *a,const char *label,int glyph){
     icon(a,ICON_BACK,back.x+12,back.y+12,MOBILE_ICON_LP,ORANGE);
     register_labeled_button(a,back,A_BACK,true,0,tr("Back"));
     icon(a,glyph,title.x+title.w-38,title.y+16,MOBILE_ICON_LP,ORANGE);
-    mobile_home_label(a,(Rect){title.x+64,title.y,title.w-112,title.h},DESKTOP_FONT_TITLE,2,TEXT,tr(label),false);
+    mobile_caption_title(a,(Rect){title.x+64,title.y,title.w-112,title.h},tr(label));
 }
 
 static void mobile_system_nav(App *a){
