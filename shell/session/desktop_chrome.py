@@ -64,6 +64,8 @@ APPLICATION_TINTS = {"files": "sky", "browser": "apricot", "terminal": "mint",
                      "player": "rose", "settings": "lavender", "panel-editor": "aqua"}
 APPLICATION_TINT_ORDER = ("sky", "apricot", "mint", "lavender", "aqua", "rose")
 APPLICATION_CARD_WIDTH, APPLICATION_CARD_HEIGHT = 192, 128
+LAUNCHER_PAGE_DOTS_HEIGHT = 22  # the launcher's page indicator and its gap above (render 07)
+LAUNCHER_PAGE_DOTS_MAX = 9  # more pages than this are numbered instead of dotted
 APPLICATION_GRID_GAP = 12
 MOD_NAMES = {
     "clock": ("Clock", "Годинник"), "workspaces": ("Workspaces", "Робочі столи"),
@@ -2365,12 +2367,69 @@ class Output:
         count = len(self.launcher_grid.get_children())
         rows = (count + columns - 1) // columns
         preferred_height = 130 + min(2, rows) * (APPLICATION_CARD_HEIGHT + APPLICATION_GRID_GAP)
+        if rows > 2:
+            preferred_height += LAUNCHER_PAGE_DOTS_HEIGHT  # the page dots under a grid of more than one page
         height = max(1, min(preferred_height, bounds["height"] - reserved - 24))
         used_columns = max(1, min(columns, count))
         self.launcher_grid.set_max_children_per_line(used_columns)
         self.launcher_grid.set_size_request(
             used_columns * (APPLICATION_CARD_WIDTH + APPLICATION_GRID_GAP) - APPLICATION_GRID_GAP, -1)
         self.popup_body.set_size_request(width, height)
+
+    def launcher_pages(self, scrolled):
+        """Dots under the launcher's grid, one a page, when its applications fill more than one (render 07).
+
+        A page is what the grid's view shows; the dot of the page in view is lit, and a dot scrolls to its page."""
+        indicator = Gtk.Box(halign=Gtk.Align.CENTER, margin_top=8)
+        indicator.set_no_show_all(True)
+        dots = Gtk.Box(spacing=8)
+        # A long list numbers its pages: a row of dozens of dots tells nothing and outgrows the popup.
+        number = mark(label(xalign=.5), "ml-muted", "ml-page-number")
+        indicator.pack_start(dots, False, False, 0)
+        indicator.pack_start(number, False, False, 0)
+        adjustment = scrolled.get_vadjustment()
+
+        def page_count():
+            view, total = adjustment.get_page_size(), adjustment.get_upper()
+            return 1 if view < 1 else max(1, -(-int(total - 2) // int(view)))
+
+        def turn(page):
+            view = adjustment.get_page_size()
+            adjustment.set_value(min(page * view, adjustment.get_upper() - view))
+
+        def update(*_):
+            count = page_count()
+            view = adjustment.get_page_size()
+            at_end = adjustment.get_value() + view >= adjustment.get_upper() - 2
+            current = count - 1 if at_end else min(count - 1, int((adjustment.get_value() + view / 2) // max(1, view)))
+            many = count > LAUNCHER_PAGE_DOTS_MAX
+            number.set_visible(count > 1 and many)
+            dots.set_visible(count > 1 and not many)
+            indicator.set_visible(count > 1)
+            if many:
+                number.set_text(self.tr(f"Page {current + 1} of {count}", f"Сторінка {current + 1} з {count}",
+                                        f"Seite {current + 1} von {count}"))
+                return
+            children = dots.get_children()
+            if len(children) != count:
+                for child in children:
+                    child.destroy()
+                for page in range(count):
+                    dot = mark(Gtk.Button(can_focus=False, relief=Gtk.ReliefStyle.NONE), "ml-page-dot")
+                    dot.set_size_request(8, 8)
+                    dot.connect("clicked", lambda _button, target=page: turn(target))
+                    dots.pack_start(dot, False, False, 0)
+                children = dots.get_children()
+            for page, dot in enumerate(children):
+                context = dot.get_style_context()
+                (context.add_class if page == current else context.remove_class)("ml-active")
+                dot.get_accessible().set_name(self.tr(f"Page {page + 1} of {count}", f"Сторінка {page + 1} з {count}",
+                                                      f"Seite {page + 1} von {count}"))
+                dot.show()
+
+        adjustment.connect("changed", update)
+        adjustment.connect("value-changed", update)
+        return indicator
 
     def launcher(self):
         mark(self.popup_body, "ml-launcher")
@@ -2417,6 +2476,7 @@ class Output:
         self.size_launcher()
         scrolled.add(results)
         self.popup_body.pack_start(scrolled, True, True, 0)
+        self.popup_body.pack_start(self.launcher_pages(scrolled), False, False, 0)
         feedback = mark(label(wrap=True, xalign=0), "ml-muted")
         feedback.set_no_show_all(True)
         self.popup_body.pack_start(feedback, False, False, 0)

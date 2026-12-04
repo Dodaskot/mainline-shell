@@ -519,6 +519,10 @@ def style(settings):
         .ml-launcher .ml-launcher-card {{ border-radius: 20px; padding: 8px 12px; font-weight: 600; }}
         .ml-launcher .ml-launcher-card:focus {{ outline-color: alpha({accent}, .85); }}
         .ml-launcher-grid flowboxchild {{ padding: 0; }}
+        .ml-launcher button.ml-page-dot {{ min-width: 8px; min-height: 8px; padding: 0; margin: 0; border: none;
+                                          border-radius: 4px; box-shadow: none; background-image: none;
+                                          background-color: alpha({muted}, .38); }}
+        .ml-launcher button.ml-page-dot.ml-active {{ background-color: {accent}; }}
         .ml-editor-section {{ font-weight: 600; font-size: 15px; margin-top: 4px; }}
         .ml-segment {{ border-radius: 12px; background-color: alpha({text}, .06); padding: 2px; }}
         .ml-segment .ml-button {{ background-color: transparent; background-image: none; border-color: transparent;
