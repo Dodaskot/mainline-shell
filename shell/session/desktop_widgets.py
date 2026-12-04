@@ -255,9 +255,12 @@ def style(settings):
             contact = "0 1px 3px alpha(#2b3566, .17)"
             rest = f"inset 0 1px alpha(white, .92), inset 0 0 0 0 alpha(white, 0), {contact}"
 
+            # Running and the focused window light the tile from inside only; the pointer adds the light
+            # around it (the owner: an open window glows otherwise than a hovered one, and glows as hovered
+            # under the pointer). The dot under the name marks the open window too.
             def glows(tone):
                 return (f"inset 0 1px alpha(white, .92), inset 0 0 10px 0 alpha({tone}, .30), {contact}",
-                        f"inset 0 1px alpha(white, .94), inset 0 0 12px 1px alpha({tone}, .42), 0 0 8px 1px alpha({tone}, .34)",
+                        f"inset 0 1px alpha(white, .94), inset 0 0 12px 1px alpha({tone}, .46), {contact}",
                         f"inset 0 1px alpha(white, .98), inset 0 0 16px 2px alpha({tone}, .40), 0 0 14px 2px alpha({tone}, .55)",
                         f"inset 0 2px 3px alpha({tone}, .34), inset 0 0 10px 1px alpha({tone}, .40), 0 0 6px alpha({tone}, .30)")
             top_hover = ("background-color: alpha(white, .34);"
@@ -274,7 +277,7 @@ def style(settings):
 
             def glows(tone):
                 return (f"inset 0 1px alpha(white, .12), inset 0 0 10px 0 alpha({tone}, .20), {contact}",
-                        f"inset 0 1px alpha(white, .14), inset 0 0 12px 1px alpha({tone}, .30), 0 0 8px 1px alpha({tone}, .30)",
+                        f"inset 0 1px alpha(white, .14), inset 0 0 12px 1px alpha({tone}, .34), {contact}",
                         f"inset 0 1px alpha(white, .18), inset 0 0 16px 2px alpha({tone}, .34), 0 0 14px 2px alpha({tone}, .50)",
                         f"inset 0 2px 3px alpha(black, .35), inset 0 0 10px 1px alpha({tone}, .30), 0 0 4px alpha({tone}, .20)")
             top_hover = ("background-color: alpha(white, .08);"
