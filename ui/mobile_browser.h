@@ -228,6 +228,9 @@ static void mobile_browser_start(App *a,Rect view){
     bool old_clip=a->clip_active;
     Rect clip=a->clip;
     a->clip_active=true;a->clip=view;
+    /* What the open menu covers is not drawn: the GPU lays every tile's glass after the menu's root plate, so a
+       covered shortcut showed through the menu's rows (2026-12-04). */
+    if(a->web_menu){Rect menu=mobile_browser_layout(a).menu;if(menu.x>view.x)a->clip.w=MIN(view.w,menu.x-view.x);}
     mobile_home_label(a,(Rect){view.x+4,y,view.w-8,34},MOBILE_HOME_TITLE_FONT,1,TEXT,tr("Browser"),false);
     y+=46;
     mobile_browser_address(a,(Rect){view.x,y,MIN(510,view.w),touch},D_BROWSER_START_ADDRESS,!a->web_menu);
