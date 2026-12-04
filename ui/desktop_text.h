@@ -76,8 +76,9 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     item->baseline = semantic >= 0 ? glass_font_baseline[semantic] : baseline[font];
     pango_font_description_set_family(desc, font == 4 || font == 5 ? "monospace" : material ? family : "sans-serif");
     int font_weight = semantic >= 0 ? glass_font_weight[semantic] : weight[font];
-    /* Luma has Regular and Semibold; its Semibold has the stroke of the old Medium (measured). */
-    if (material) font_weight = font_weight >= 500 ? 600 : 400;
+    /* Luma has Regular and Semibold and no optical sizes: its Semibold has the stroke of the old
+       Medium, and below 22 px that of the old Regular, which Adwaita Sans thickens there (measured). */
+    if (material) font_weight = font_weight >= 500 || pixels < 22 ? 600 : 400;
     pango_font_description_set_weight(desc, (PangoWeight)font_weight);
     pango_font_description_set_absolute_size(desc, pixels * PANGO_SCALE);
     pango_layout_set_font_description(item->layout, desc);
