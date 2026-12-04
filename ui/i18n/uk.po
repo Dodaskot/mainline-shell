@@ -9396,3 +9396,15 @@ msgstr "Введіть від 8 до 63 символів або 64 шістна�
 
 msgid "Allow this device to pair?"
 msgstr "Дозволити цьому пристрою створити пару?"
+
+msgid "Ln %u, Col %u"
+msgstr "Рядок %u, стовпець %u"
+
+msgid "Mode"
+msgstr "Права"
+
+msgid "Text"
+msgstr "Текст"
+
+msgid "Hold to move to Trash"
+msgstr "Утримуйте, щоб перемістити в смітник"

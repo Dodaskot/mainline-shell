@@ -9285,3 +9285,15 @@ msgstr "Introduce de 8 a 63 caracteres o 64 dígitos hexadecimales."
 
 msgid "Allow this device to pair?"
 msgstr "¿Permitir que este dispositivo se empareje?"
+
+msgid "Ln %u, Col %u"
+msgstr "Lín. %u, col. %u"
+
+msgid "Mode"
+msgstr "Modo"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Hold to move to Trash"
+msgstr "Mantén pulsado para mover a la papelera"
