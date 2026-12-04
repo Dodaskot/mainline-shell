@@ -18,7 +18,7 @@ enum {
     MOBILE_PANEL_BODY_TOP=MOBILE_HOME_STATUS_HEIGHT+MOBILE_PANEL_TITLE_LP+MOBILE_PANEL_TABS_LP,
     MOBILE_PANEL_HANDLE_LP=32, MOBILE_PANEL_RADIUS=28, MOBILE_PANEL_CARD_RADIUS=22, MOBILE_PANEL_DISC_LP=48,
     MOBILE_PANEL_TRACK_LP=14, MOBILE_PANEL_REVEAL_LP=240, MOBILE_PANEL_MIN_STEP_LP=80, MOBILE_PANEL_DENSE_BELOW=760,
-    MOBILE_PANEL_WIDE_MEDIA=400,
+    MOBILE_PANEL_WIDE_MEDIA=400, MOBILE_PANEL_SEEK_LP=44,
 };
 
 /* Card heights: a short screen (a landscape phone, a small portrait window) takes the dense set so the expanded
@@ -74,11 +74,16 @@ static int mobile_panel_full_height(const App *a){
 }
 
 /* The Controls tab's rows; the expanded ones (the volume) open by REVEAL. */
+/* The expanded player's position bar: where the playing has a length. */
+static bool mobile_panel_seekable(const App *a){return a->media.playing&&a->media.duration_ms>0;}
+
+/* The Controls tab's rows; the expanded ones (the volume, the player's position) open by REVEAL. */
 static int mobile_panel_controls_height(const App *a,float reveal){
     const int gap=MOBILE_GRID_GAP_LP;
     MobilePanelSizes size=mobile_panel_sizes(mobile_panel_column().w);
     int height=size.radio+gap+size.quick+gap+size.slider+(int)lroundf(reveal*(float)(gap+size.slider));
-    return height+(a->media.playing?gap+size.media:0);
+    if(!a->media.playing)return height;
+    return height+gap+size.media+(mobile_panel_seekable(a)?(int)lroundf(reveal*MOBILE_PANEL_SEEK_LP):0);
 }
 
 /* The compact Controls sheet, or the whole height where the shade has one state. Below it the sheet slides in
@@ -429,10 +434,40 @@ static void mobile_panel_transport(App *a,Rect r,int id,int glyph,const char *la
     register_labeled_button(a,r,id,enabled,0,label);
 }
 
+/* The expanded player's position: the time played, a track with its knob, the length. The track's touch band is
+   48 lp high and reaches 14 lp past each end, as the sliders'. */
+static void mobile_panel_seek(App *a,Rect band,bool live){
+    const int pad=14,touch=MOBILE_CONTROL_LP;
+    uint32_t position=media_card_position(a);
+    char played[24],length[24];
+    qs_time(played,sizeof(played),MIN(position,a->media.duration_ms));
+    qs_time(length,sizeof(length),a->media.duration_ms);
+    int word=(desktop_single_line(length,MOBILE_FONT_SECONDARY,-1)->measured*2+2)/3+4;
+    int center=band.y+band.h/2;
+    raw_text(true);
+    mobile_home_label(a,(Rect){band.x+pad,band.y,word,band.h},MOBILE_FONT_SECONDARY,1,MUTED,played,false);
+    mobile_home_label(a,(Rect){band.x+band.w-pad-word+4,band.y,word,band.h},MOBILE_FONT_SECONDARY,1,MUTED,length,false);
+    raw_text(false);
+    Rect track={band.x+pad+word+10,center-3,band.w-2*(pad+word+10),6};
+    bool enabled=desktop_media_allowed(a,A_QS_MEDIA_SEEK);
+    flat_fill(a,track,3,fx_light()?mix_rgb(LINE,0xffffffu,40u):mix_rgb(PANEL2,TEXT,40u));
+    int knob=track.x+(int)((uint64_t)MIN(position,a->media.duration_ms)*(uint64_t)track.w/a->media.duration_ms);
+    if(knob>track.x)gradient(a,(Rect){track.x,track.y,MAX(knob-track.x,track.h),track.h},3,ORANGE,ORANGE);
+    if(enabled){
+        bool down=live&&pressed(a,A_QS_MEDIA_SEEK);
+        vector_circle(a,knob,center,down?10:8,down?10:8,ORANGE);
+        vector_circle(a,knob,center,down?5:4,down?5:4,ui_theme->knob);
+    }
+    mobile_panel_tracks[QS_SLIDER_SEEK].left=track.x;mobile_panel_tracks[QS_SLIDER_SEEK].right=track.x+track.w;
+    if(live)register_labeled_button(a,(Rect){track.x-14,center-touch/2,track.w+28,touch},A_QS_MEDIA_SEEK,enabled,0,
+                                    tr("Playback position"));
+}
+
 /* What plays: a cover, its title over its source, and the transport; stacked under the title where the card is
-   narrow. The cover and title open the player. */
-static void mobile_panel_media(App *a,Rect row){
-    desktop_settings_tile(a,row,0,MOBILE_PANEL_CARD_RADIUS,-1);
+   narrow. The cover and title open the player. Expanded, the card grows by its position bar. */
+static void mobile_panel_media(App *a,Rect card,int height,float reveal){
+    desktop_settings_tile(a,card,0,MOBILE_PANEL_CARD_RADIUS,-1);
+    Rect row={card.x,card.y,card.w,height};
     const int touch=MOBILE_CONTROL_LP,pad=14;
     bool stacked=row.w<MOBILE_PANEL_WIDE_MEDIA;
     int art_size=stacked?56:row.h-2*pad;
@@ -460,6 +495,12 @@ static void mobile_panel_media(App *a,Rect row){
     static const char *const labels[]={"Previous","Pause","Next"};
     for(int i=0;i<3;i++)
         mobile_panel_transport(a,(Rect){keys_x+i*(touch+8),keys_y,touch,touch},actions[i],icons[i],tr(labels[i]));
+    if(card.h>row.h&&reveal>0.f){
+        Rect view=a->clip;
+        a->clip=mobile_panel_meet(view,card);
+        mobile_panel_seek(a,(Rect){card.x,row.y+row.h-8,card.w,MOBILE_PANEL_SEEK_LP},reveal>=1.f);
+        a->clip=view;
+    }
 }
 
 static void mobile_panel_volume(App *a,Rect card,bool live){
@@ -509,7 +550,10 @@ static void mobile_panel_controls(App *a,Rect body,int offset,float reveal){
         }
         y+=open;
     }
-    if(a->media.playing)mobile_panel_media(a,(Rect){body.x,y+gap,body.w,size.media});
+    if(a->media.playing){
+        int seek=mobile_panel_seekable(a)?(int)lroundf(reveal*MOBILE_PANEL_SEEK_LP):0;
+        mobile_panel_media(a,(Rect){body.x,y+gap,body.w,size.media+seek},size.media,reveal);
+    }
 }
 
 /* The page under the shade: its frosted picture, dimmed as the sheet comes in. */
