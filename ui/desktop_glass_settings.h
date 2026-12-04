@@ -89,8 +89,10 @@ static void desktop_glass_step_buttons(App *a,Rect group,int row_y,int field,int
         int id=(dir?A_GLASS_UP:A_GLASS_DOWN)+field,cx=key.x+key.w/2;
         bool enabled=glass_ranges[field].wraps||(dir?value<high:value>low);
         desktop_settings_tile(a,key,id,12,-1);
-        line(a,cx-7,row_middle,cx+7,row_middle,2,enabled?TEXT:MUTED);
-        if(dir)line(a,cx,row_middle-7,cx,row_middle+7,2,enabled?TEXT:MUTED);
+        if(!mainline_material_draw_named(a,dir?"plus":"minus",cx-11,row_middle-11,22,enabled?TEXT:MUTED)){
+            line(a,cx-7,row_middle,cx+7,row_middle,2,enabled?TEXT:MUTED);
+            if(dir)line(a,cx,row_middle-7,cx,row_middle+7,2,enabled?TEXT:MUTED);
+        }
         snprintf(name,sizeof(name),"%s %s",tr(titles[field]),dir?"+":"−");
         desktop_settings_control(a,key,id,enabled,name,offset);
     }

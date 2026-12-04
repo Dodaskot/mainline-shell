@@ -146,10 +146,14 @@ static void mobile_home_status(App *a,const char *clock){
         right-=25;
         int size=20,x=right,y=9;
         uint32_t c=TEXT;
-        ICON_PATH(24,40,24,40);
-        for(unsigned n=0;n<3;n++)
-            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,
-                     24,40,8+9*(int)n,225,315);
+        char glass[]="wifi-signal-0";unsigned percent=a->wifi_signal_percent;
+        glass[12]=(char)('0'+(percent<=100?(percent>=70)+(percent>=40)+(percent>=10):0));
+        if(!mainline_material_draw_named(a,glass,x,y,size,c)){
+            ICON_PATH(24,40,24,40);
+            for(unsigned n=0;n<3;n++)
+                icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,
+                         24,40,8+9*(int)n,225,315);
+        }
     }
     if(a->bt.known&&a->bt.available&&a->bt.powered)
         icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);

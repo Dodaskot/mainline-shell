@@ -46,6 +46,7 @@ static void mobile_overview_action(App *a,Rect r,int action,bool close,const cha
     int size=MOBILE_ICON_LP,x=r.x+8,y=r.y+(r.h-size)/2;
     uint32_t c=ORANGE;
     if(close)icon(a,ICON_CLOSE,x,y,size,c);
+    else if(mainline_material_draw_named(a,"focus",x,y,size,c));
     else{
         ICON_PATH(7,18,7,7,18,7);
         ICON_PATH(30,7,41,7,41,18);

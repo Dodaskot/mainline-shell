@@ -4180,6 +4180,7 @@ static const Glyph*find_glyph(uint32_t cp,int font,const uint8_t**alpha){
     (void)seven;*alpha=extra_font_alpha;return&extra_glyphs[font][lo];
 }
 #ifdef MAINLINE_SHELL
+#include "mainline_material_native.h"
 #include "desktop_text.h"
 #endif
 /* Advances are 1/64 panel pixel, so text keeps its real spacing at every size. */
@@ -4454,6 +4455,8 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     /* a theme's own picture of it (aero_ui.h, Windows 7's look): in its place */
     if(w7_icon(a,id,x,y,size,c!=MUTED))return;
 #ifdef MAINLINE_SHELL
+    /* Mainline Soft Glass artwork of the exact size, else the vector below (mainline_material_native.h) */
+    if(mainline_material_draw_icon(a,id,x,y,size,c))return;
     bool previous_symbols=optical_symbols;
     optical_symbols=true;
 #endif
@@ -4749,6 +4752,11 @@ static int wifi_status(App *a, int right) {
     if (!a->wifi_connected) return right;
     int x = right - 48, y = 22, size = 38;
     uint32_t c = TEXT;
+#ifdef MAINLINE_SHELL
+    /* the signal's state as the glass artwork of its active arcs (thresholds 10/40/70%; unknown: none) */
+    {char glass[]="wifi-signal-0";unsigned percent=a->wifi_signal_percent;glass[12]=(char)('0'+(percent<=100?(percent>=70)+(percent>=40)+(percent>=10):0));
+     if(mainline_material_draw_named(a,glass,x,y,size,c))return x-4;}
+#endif
     ICON_PATH(24,40,24,40);
     for (unsigned k = 0; k < 3; ++k) {
         unsigned threshold = 10 + k * 30;
@@ -4765,6 +4773,11 @@ static int bt_status(App *a, int right) {
         if (a->bt.devices[n].connected) connected = true;
 
     int size = 30, y = 27, x = right - size;
+#ifdef MAINLINE_SHELL
+    /* off, on and connected have glass artwork of their own */
+    if (mainline_material_draw_named(a, connected ? "bluetooth-connected" : a->bt.powered ? "bluetooth-on" : "bluetooth-off", x, y, size, TEXT))
+        return x - 8;
+#endif
     if (connected) {
         x -= 10;
         rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);
@@ -6407,6 +6420,12 @@ static const char*file_type_label(const FileEntry*e){return file_is_directory(e)
 static void file_icon(App*a,const FileEntry*e,int x,int y){
     uint32_t color=file_color(e);
     bool violet=false;
+#ifdef MAINLINE_SHELL
+    /* the glass artwork names the type itself, so it takes the accent's level (mainline_material_native.h) */
+    {bool video=false;const char*glass=file_is_directory(e)?"files":file_is_executable(e)?"terminal":!strcmp(e->type,"symlink")?"symlink":
+        !file_is_regular(e)?"blocked":picture_file_name(e->name)?"image":media_name(e->name,&video)?(video?"video":"music"):"document";
+     if(mainline_material_draw_named(a,glass,x,y,38,ORANGE))return;}
+#endif
 #ifdef MAINLINE_SHELL
     violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;
     if(violet)color=ORANGE;

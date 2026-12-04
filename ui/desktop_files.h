@@ -753,7 +753,8 @@ static void desktop_file_view_button(App *a,Rect r){
     static const char *const list[LANGUAGE_COUNT]={"List","Список","Liste","Lista","Liste","Lista"};
     surface(a,r,20,PANEL,D_FILE_VIEW);
     int x=r.x+r.w/2-17,y=r.y+r.h/2-15;
-    if(desktop_files_grid){
+    if(mainline_material_draw_named(a,desktop_files_grid?"list-view":"grid-view",x,y-2,34,TEXT));
+    else if(desktop_files_grid){
         for(int i=0;i<3;i++)vector_line(a,x,y+i*13,x+34,y+i*13,3,TEXT);
     }else{
         for(int i=0;i<4;i++)tile_outline(a,(Rect){x+(i%2)*20,y+(i/2)*19,14,13},3,2,TEXT,255);

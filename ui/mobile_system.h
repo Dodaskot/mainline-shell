@@ -116,6 +116,7 @@ static void mobile_power_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
         icon(a,glyph,x,y,size,c);
         return;
     }
+    if(mainline_material_draw_named(a,"logout",x,y,size,c))return;
     ICON_PATH(27,8,7,8,7,40,27,40);
     ICON_PATH(19,24,42,24);
     ICON_PATH(34,16,42,24,34,32);
