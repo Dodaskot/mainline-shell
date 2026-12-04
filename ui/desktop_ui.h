@@ -833,6 +833,21 @@ static void desktop_home_continue_fixed(App *a,Rect box,int id,int glyph,const c
     desktop_home_control(a,box,id,id==D_RESUME_FILES?tr("Resume Files"):title,top);
 }
 
+/* A window's own glyph in Continue: the shell's applications by their app id, anything else a window. */
+static int desktop_window_glyph(const char *app){
+    static const struct { const char *id; int glyph; } own[]={
+        {"org.dodaskot.MainlineShell.Files",A_FILES},{"org.dodaskot.MainlineShell.Browser",ICON_BROWSER},
+        {"org.dodaskot.MainlineShell.Player",ICON_PLAY_OUTLINE},{"org.dodaskot.MainlineShell.Settings",ICON_TUNE},
+        {"org.dodaskot.MainlineShell.Terminal",ICON_TERMINAL}};
+    for(size_t n=0;app&&n<G_N_ELEMENTS(own);n++)if(!strcmp(app,own[n].id))return own[n].glyph;
+    return ICON_WINDOWS;
+}
+
+/* The line under a window's title: the shell's own windows say whose they are instead of a reverse-DNS id. */
+static const char *desktop_window_detail(const char *app){
+    return app&&g_str_has_prefix(app,"org.dodaskot.MainlineShell")?"Mainline Shell":app;
+}
+
 static void desktop_home_card_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
     icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,x,y,size,c);
 }
@@ -880,8 +895,9 @@ static void desktop_home_draw_fixed(App *a){
         for(int n=0;n<rows.recent_count;n++){
             int index=rows.recent[n];
             desktop_state.task_ids[n]=wayland_window_id(index);
-            desktop_home_continue_fixed(a,(Rect){pad,y,width,row_height},D_ACTIVATE+n,ICON_WINDOWS,
-                                        wayland_window_title(index),wayland_window_app_id(index),
+            const char *app=wayland_window_app_id(index);
+            desktop_home_continue_fixed(a,(Rect){pad,y,width,row_height},D_ACTIVATE+n,desktop_window_glyph(app),
+                                        wayland_window_title(index),desktop_window_detail(app),
                                         y-viewport.y+(int)a->home_scroll);
             y+=row_height+8;
         }

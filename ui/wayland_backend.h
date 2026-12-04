@@ -1919,7 +1919,7 @@ static const struct { const char *name,*title,*id; int action,width,height; } de
     {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
     {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
     {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,DSETTINGS_OVERVIEW_W,DSETTINGS_OVERVIEW_H},
-    {"home","Home","org.dodaskot.MainlineShell",D_HOME,496,598},
+    {"home","Home","org.dodaskot.MainlineShell",D_HOME,600,660},
 };
 
 static unsigned desktop_window_index(const char *name){
