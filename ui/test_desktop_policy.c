@@ -714,6 +714,12 @@ int main(int argc,char **argv){
     assert(argc==2&&private_workdir(argv[1]));
     desktop_optical_ink_test(a);
     mpris_card_test(a);
+    /* A desktop window's caption is no status bar: the phone's shade never comes down inside it, while the
+       shell's own layer (no window page) still opens it. */
+    desktop_window_page="browser";a->screen=WEB_BROWSER;assert(!qs_can_open(a));
+    a->pointer_down=false;assert(!shade_pointer(a,true,200,8)&&!a->qs.armed);
+    assert(!shade_pointer(a,true,200,200)&&!a->qs.visible);shade_pointer(a,false,200,200);
+    desktop_window_page=NULL;assert(qs_can_open(a));a->screen=HOME;
     const struct {int action;enum Screen screen;int view;} departures[]={
         {A_NAV_HOME,HOME,0},{D_APPS,HOME,1},{D_TASKS,HOME,2},{A_NAV_TERMINAL,HOME,2},
         {D_SETTINGS,TOOLS,-1},{A_TAB+TAB_OVERVIEW,HOME,0},{A_TAB+TAB_SYSTEMS,HOME,1},{A_TAB+TAB_FILES,HOME,2},{A_TAB+TAB_TOOLS,FILE_EDIT,-1}};

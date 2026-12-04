@@ -73,6 +73,13 @@ static int qs_height_max(const App*a){
 }
 
 static bool qs_can_open(const App*a){
+#ifdef MAINLINE_SHELL
+    /* A desktop window (Files, Browser, Player, Settings, Home) has no status bar: its top is the caption, and a
+       press there that moves down drags the window or selects in the address field. The phone's shade never
+       comes down inside it (2026-12-04, render review: a drag from Browser's address field opened «Panel»). The
+       panel of a PC session is the chrome's own popup. */
+    if(desktop_mode&&desktop_window_page)return false;
+#endif
     /* Over a video in full screen too (2026-11-22, the owner), but not over one on its side: the status bar
        is not at the top for the eye then. */
     return !a->locked&&a->screen!=SPLASH&&a->screen!=LOCKSCREEN&&a->screen!=POWER_MENU&&a->screen!=ANIMATIONS&&
