@@ -356,14 +356,14 @@ static void mobile_panel_slider(App *a,Rect card,int glyph,int id,int slider,con
     if(available)snprintf(value,sizeof(value),"%u%%",MIN(percent,100u));
     else copy(value,sizeof(value),"—");
     /* the reading is set flush with the card's right edge */
-    int reading_w=MIN(64,(desktop_single_line(value,MOBILE_FONT_BODY,-1)->measured*2+2)/3+2);
+    int reading_w=MIN(64,canvas_units_ceil(desktop_single_line(value,MOBILE_FONT_BODY,-1)->measured)+2);
     Rect reading={card.x+card.w-pad-reading_w,card.y+2,reading_w,head};
     mobile_home_label(a,reading,MOBILE_FONT_BODY,1,available?TEXT:MUTED,value,false);
     int name_right=reading.x-8;
     Rect output={0};
     if(outputs){
         /* the pill fits its (localized) word where the card has room */
-        int word=(desktop_single_line(tr("Outputs"),MOBILE_FONT_SECONDARY,-1)->measured*2+2)/3;
+        int word=canvas_units_ceil(desktop_single_line(tr("Outputs"),MOBILE_FONT_SECONDARY,-1)->measured);
         int width=CLAMP(word+28,touch,MIN(140,card.w/3));
         output=(Rect){card.x+card.w-pad-52-width,card.y+(head-touch)/2+2,width,touch};
         name_right=output.x-8;
@@ -442,7 +442,7 @@ static void mobile_panel_seek(App *a,Rect band,bool live){
     char played[24],length[24];
     qs_time(played,sizeof(played),MIN(position,a->media.duration_ms));
     qs_time(length,sizeof(length),a->media.duration_ms);
-    int word=(desktop_single_line(length,MOBILE_FONT_SECONDARY,-1)->measured*2+2)/3+4;
+    int word=canvas_units_ceil(desktop_single_line(length,MOBILE_FONT_SECONDARY,-1)->measured)+4;
     int center=band.y+band.h/2;
     raw_text(true);
     mobile_home_label(a,(Rect){band.x+pad,band.y,word,band.h},MOBILE_FONT_SECONDARY,1,MUTED,played,false);

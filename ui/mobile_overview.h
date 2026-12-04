@@ -123,7 +123,7 @@ static MobileOverview mobile_overview_layout(const App *a){
     o.width=width;o.card_w=card_w;o.card_h=card_h;o.step=card_w+MOBILE_OVERVIEW_GAP;
     o.card_y=top+MOBILE_OVERVIEW_HEAD+(room-card_h)/2;
     o.band=(Rect){0,o.card_y,width,card_h};
-    int label=desktop_single_line(tr("Clear all"),MOBILE_FONT_BODY,-1)->measured*2/3;
+    int label=canvas_units(desktop_single_line(tr("Clear all"),MOBILE_FONT_BODY,-1)->measured);
     int clear_w=MIN(width-2*MOBILE_PAGE_MARGIN_LP,MAX(160,label+56));
     o.clear=short_view?(Rect){width-MOBILE_PAGE_MARGIN_LP-clear_w,top-4,clear_w,MOBILE_CONTROL_LP}:
                        (Rect){(width-clear_w)/2,bottom-MOBILE_CONTROL_LP,clear_w,MOBILE_CONTROL_LP};
