@@ -1781,6 +1781,16 @@ static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,i
         if(width<=0&&w->bounds_width>0)width=MIN(w->width,w->bounds_width);
         if(height<=0&&w->bounds_height>0)height=MIN(w->height,w->bounds_height);
     }
+    if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
+        bool floating=true;
+        uint32_t *each;
+        wl_array_for_each(each,states){
+            if(desktop_resize_state_blocks(*each)||*each==XDG_TOPLEVEL_STATE_RESIZING)floating=false;
+            /* The user chose a size by hand: Settings stops fitting its pages. */
+            if(*each==XDG_TOPLEVEL_STATE_RESIZING)desktop_settings_motion_user_sized();
+        }
+        if(desktop_settings_motion_keeps(width,height,floating))width=height=0;
+    }
     if(!shell_wl_size(width,height))w->closed=true;
     if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
         uint32_t *state;
@@ -1929,6 +1939,7 @@ static bool shell_wl_open(App*a,bool layer){
     w->native_cursor=!layer&&page&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
     if(page&&!shell_wl_size(desktop_windows[page].width,desktop_windows[page].height))return false;
     if(size&&sscanf(size,"%dx%d",&sw,&sh)==2&&!shell_wl_size(sw,sh))return false;
+    if(size&&page)desktop_settings_motion_user_sized();  /* a size given by hand stays */
     if(!shell_wl_size(w->width,w->height))return false;
     w->xkb=xkb_context_new(XKB_CONTEXT_NO_FLAGS);if(!w->xkb)return false;
     const char*locale=setlocale(LC_CTYPE,"");if(!locale)locale="C";
@@ -2614,6 +2625,14 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         if(gpu_deadline)gpu_deadline=shell_wl_gpu_warm_up(a,gpu_deadline);
         if(smoke_frames&&w->submitted<smoke_frames)a->dirty=true;
+        if(w->xdg_toplevel&&w->configured){
+            int fit_w,fit_h;
+            if(desktop_settings_window_motion(a,w->width,w->height,w->bounds_width,w->bounds_height,w->resize_blocked,&fit_w,&fit_h)&&
+               shell_wl_size(fit_w,fit_h)){
+                a->dirty=true;
+                if(shell_profile.enabled)fprintf(stderr,"shell-profile settings-size %dx%d at=%" PRIu64 "\n",fit_w,fit_h,a->now);
+            }
+        }
         if(w->window_light.manager)desktop_window_light_tick(a,&w->window_light);
         else shell_wl_motion(a);
         if(w->configured&&w->ready&&!w->frame&&(a->dirty||gg_light_dirty)){
@@ -2638,7 +2657,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         if(smoke_frames&&w->callbacks>=smoke_frames)break;
         int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||
-            recents_animating(a)||animation_demo_active(a)?16:(a->job.pid||terminal_session_open(a)?40:100);
+            recents_animating(a)||animation_demo_active(a)||desktop_settings_motion_busy()?16:(a->job.pid||terminal_session_open(a)?40:100);
         if(!shell_wl_wait(timeout)){fprintf(stderr,"mainline-shell: Wayland connection ended: %s\n",strerror(errno));rc=1;break;}
     }
     if(smoke_frames)printf("{\"ok\":%s,\"backend\":\"%s\",\"submitted\":%u,\"frame_callbacks\":%u,\"buffer_releases\":%u,\"buffer_scale\":%d,\"windows\":%d,\"gpu\":%s}\n",

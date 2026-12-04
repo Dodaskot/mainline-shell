@@ -851,6 +851,33 @@ static bool desktop_settings_slider_pointer(App *a,bool down,int x,int y){
     return true;
 }
 
+/* ---- The window follows its content (2026-12-03, the owner: «in a small window the subpages make it
+ * grow smoothly, with inertia, to fit the tiles shown»). A floating window sets its own size; a spring
+ * without overshoot carries it there and back. Maximized, snapped, full-screen or hand-resized windows
+ * keep the compositor's size; reduced motion (Animations: Off) jumps. */
+static struct {
+    bool active, user_sized, client_sized, primed;
+    int key, settle, configure_w, configure_h;
+    unsigned frames, seen;
+    double x, y, vx, vy, tx, ty;
+    uint64_t last;
+} desktop_settings_motion={.key=-2};
+
+static void desktop_settings_motion_user_sized(void){desktop_settings_motion.user_sized=true;desktop_settings_motion.active=false;}
+static bool desktop_settings_motion_busy(void){return desktop_settings_motion.active||desktop_settings_motion.settle>0;}
+
+/* A floating window keeps a size it chose itself when the compositor repeats an older hint. */
+static bool desktop_settings_motion_keeps(int width,int height,bool floating){
+    if(width<=0||height<=0)return false;
+    bool repeated=floating&&desktop_settings_motion.client_sized&&width==desktop_settings_motion.configure_w&&
+                  height==desktop_settings_motion.configure_h;
+    if(!repeated){
+        desktop_settings_motion.configure_w=width;desktop_settings_motion.configure_h=height;
+        desktop_settings_motion.client_sized=false;
+    }
+    return repeated;
+}
+
 static int desktop_settings_page_width(const App *a){
     switch(a->screen){
     case THEME: return 560;
@@ -860,6 +887,106 @@ static int desktop_settings_page_width(const App *a){
     case FILE_PROMPT: return 480;
     default: return DSETTINGS_PAGE_W;
     }
+}
+
+static int desktop_settings_view_key(const App *a){
+    if(!desktop_settings_window_fixed(a))return -1;
+    if(desktop_settings_overview(a))return 0;
+    return 1+a->screen*8+(a->screen==TOOLS?desktop_settings.group:0);
+}
+
+/* The size the current view asks for, in logical pixels. */
+static void desktop_settings_preferred(const App *a,int *width,int *height){
+    if(desktop_settings_overview(a)){*width=DSETTINGS_OVERVIEW_W;*height=DSETTINGS_OVERVIEW_H;return;}
+    int64_t content=a->screen==TOOLS?a->tools_content:a->page_content;
+    if(content<=0)content=4*DSETTINGS_ROW_STEP;
+    *width=DSETTINGS_PANE_X+2*DSETTINGS_PANE_GAP+desktop_settings_page_width(a);
+    *height=(int)MIN((int64_t)4000,MAX((int64_t)DSETTINGS_SPLIT_MIN_H,DSETTINGS_BODY_Y+content+DESKTOP_CONTENT_MARGIN_LP+4));
+}
+
+static void desktop_settings_motion_frame(void){desktop_settings_motion.frames++;}
+
+static bool desktop_settings_window_motion(App *a,int width,int height,int bound_w,int bound_h,bool blocked,
+                                           int *next_w,int *next_h){
+    if(!desktop_own_glass_frame||g_strcmp0(desktop_window_page,"settings"))return false;
+    int key=desktop_settings_view_key(a);
+    if(desktop_settings_motion.user_sized||blocked||key<0){
+        desktop_settings_motion.active=false;desktop_settings_motion.settle=0;
+        desktop_settings_motion.key=key;
+        return false;
+    }
+    if(!desktop_settings_motion.primed){
+        desktop_settings_motion.primed=true;desktop_settings_motion.key=key;
+        return false;
+    }
+    if(key!=desktop_settings_motion.key){
+        /* Measure the new view once: its first frame knows how tall the page is. */
+        desktop_settings_motion.key=key;
+        desktop_settings_motion.settle=1;
+        desktop_settings_motion.seen=desktop_settings_motion.frames;
+        a->dirty=true;
+        return false;
+    }
+    if(desktop_settings_motion.settle>0){
+        if(desktop_settings_motion.frames==desktop_settings_motion.seen){a->dirty=true;return false;}
+        desktop_settings_motion.settle=0;
+        int w,h;
+        desktop_settings_preferred(a,&w,&h);
+        int max_w=bound_w>0?bound_w:width*2,max_h=bound_h>0?bound_h:height*2;
+        w=CLAMP(w,360,MAX(360,max_w));h=CLAMP(h,340,MAX(340,max_h));
+        if(w==width&&h==height)return false;
+        if(!desktop_settings_motion.active){
+            desktop_settings_motion.x=width;desktop_settings_motion.y=height;
+            desktop_settings_motion.vx=desktop_settings_motion.vy=0;
+        }
+        desktop_settings_motion.tx=w;desktop_settings_motion.ty=h;
+        desktop_settings_motion.last=a->now;
+        desktop_settings_motion.active=true;
+        if(a->animation==ANIM_OFF){
+            desktop_settings_motion.active=false;
+            *next_w=w;*next_h=h;desktop_settings_motion.client_sized=true;
+            return true;
+        }
+    }
+    if(!desktop_settings_motion.active){
+        /* A page that fills in later (outputs, devices) may still ask for more room: grow, never shrink. */
+        int w,h;
+        desktop_settings_preferred(a,&w,&h);
+        int max_h=bound_h>0?bound_h:height*2;
+        h=MIN(h,MAX(340,max_h));
+        if(desktop_settings_overview(a)||h<=height+4||width<DSETTINGS_SPLIT_MIN_W)return false;
+        desktop_settings_motion.x=width;desktop_settings_motion.y=height;
+        desktop_settings_motion.vx=desktop_settings_motion.vy=0;
+        desktop_settings_motion.tx=width;desktop_settings_motion.ty=h;
+        desktop_settings_motion.last=a->now;
+        desktop_settings_motion.active=true;
+        if(a->animation==ANIM_OFF){
+            desktop_settings_motion.active=false;
+            *next_w=width;*next_h=h;desktop_settings_motion.client_sized=true;
+            return true;
+        }
+    }
+    /* Critically damped: the window leaves gently, keeps its speed, and lands without a bounce. */
+    double dt=fmin(.05,(double)(a->now-desktop_settings_motion.last)/1000.);
+    desktop_settings_motion.last=a->now;
+    const double omega=17.;
+    double *pos[2]={&desktop_settings_motion.x,&desktop_settings_motion.y};
+    double *vel[2]={&desktop_settings_motion.vx,&desktop_settings_motion.vy};
+    double target[2]={desktop_settings_motion.tx,desktop_settings_motion.ty};
+    bool resting=true;
+    for(int axis=0;axis<2;axis++){
+        double c1=*pos[axis]-target[axis],c2=*vel[axis]+omega*c1,e=exp(-omega*dt);
+        *pos[axis]=target[axis]+(c1+c2*dt)*e;
+        *vel[axis]=(c2-omega*(c1+c2*dt))*e;
+        if(fabs(*pos[axis]-target[axis])>1.2||fabs(*vel[axis])>30.)resting=false;
+    }
+    int w=resting?(int)target[0]:(int)lround(desktop_settings_motion.x);
+    int h=resting?(int)target[1]:(int)lround(desktop_settings_motion.y);
+    if(resting)desktop_settings_motion.active=false;
+    if(w==width&&h==height)return false;
+    *next_w=w;*next_h=h;
+    desktop_settings_motion.client_sized=true;
+    return true;
 }
 
 /* A message of the window, inside its page band: the phone's toast lies outside the mapped bands. */
@@ -887,6 +1014,7 @@ static void desktop_tools(App *a);
 
 /* Every page of the PC Settings window goes through here (render). */
 static void render_desktop_settings_page(App *a){
+    desktop_settings_motion_frame();
     switch(a->screen){
     case TOOLS: desktop_tools(a); break;
     case THEME: render_desktop_theme_fixed(a); break;
