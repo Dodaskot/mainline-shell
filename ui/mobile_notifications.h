@@ -51,7 +51,7 @@ static int mobile_notice_height(const DesktopNotice *row,int width,bool expanded
 
 static int mobile_notice_time_width(const char *time,int width){
     DesktopText *layout=desktop_single_line(time,MOBILE_FONT_SECONDARY,-1);
-    return MIN(width/2,(layout->measured*2+2)/3+4);
+    return MIN(width/2,canvas_units_ceil(layout->measured)+4);
 }
 
 static void mobile_notice_disclosure(App *a,int x,int y,bool expanded){

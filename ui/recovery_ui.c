@@ -86,7 +86,7 @@
 #define WEB_TABS 12
 static const char*const web_download_codes[4]={"auto","sdcard","usb","ram"};
 #define WEB_RING_D 44
-#define WEB_RING_PIXELS ((WEB_RING_D*3/2)*(WEB_RING_D*3/2))
+#define WEB_RING_PIXELS ((WEB_RING_D*CANVAS_MAX_HALF/2)*(WEB_RING_D*CANVAS_MAX_HALF/2))
 #ifdef MAINLINE_SHELL
 #define MAX_BUTTONS 128
 #else
@@ -1279,9 +1279,8 @@ static void stop_inertia(App*a,const char*reason){
     }
     a->kinetic.active=false;a->kinetic.velocity=0;a->motion_surface=SCROLL_NONE;
 }
-/* Layout stays on a 720x1600 grid. One unit is 1.5 panel pixels, and every
- * primitive draws at final size. */
-static inline int nx(int value){return(value*3)>>1;}
+/* Layout stays on a 720x1600 grid. One unit is 1.5 panel pixels (2 on a 2x
+ * Mainline Shell output: native_canvas.h), and every primitive draws at final size. */
 static bool job_quiet(int kind);
 static bool ui_free(const App*a){return !a->job.pid||job_quiet(a->job.kind)||(!terminal_screen(a)&&terminal_background_job(a->job.kind));}
 /* Text is looked up by its English form at draw time, so messages from helpers
@@ -1368,22 +1367,22 @@ static void canvas_drop_shadow(uint32_t*pixels,Bounds b,int l,int t,int r,int bt
 static void material_shadow(App*a,Rect r,int radius){
     if(r.w<24||r.h<24)return;
     bool light=fx_light();
-    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x)+2,nx(r.y)+2,nx(r.x+r.w)-2,nx(r.y+r.h)-2,(float)radius*1.5f,
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x)+2,nx(r.y)+2,nx(r.x+r.w)-2,nx(r.y+r.h)-2,(float)radius*canvas_unit,
                        0,nx(2),nx(5),light?ui_theme->shadow:0u,light?64u:130u);
 }
 static void flat_fill(App*a,Rect r,int radius,uint32_t color){radius=aero_corner(radius);fx_over(a,r);
     if(ui_effects==FX_OFF&&(desktop_window_page||desktop_mobile_session))material_shadow(a,r,radius);
-    canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,color,color,255);}
+    canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,color,color,255);}
 static void accent_fill(App*a,Rect r,int radius,bool soft);
 static void gradient(App*a,Rect r,int radius,uint32_t top,uint32_t bottom){
     radius=aero_corner(radius);
     /* A flat fill of the accent or its container is the accent's gradient with the effects on (2026-11-28). */
     if(top==bottom&&ui_effects!=FX_OFF&&r.w>=24&&r.h>=24&&(top==ORANGE||top==ORANGE_DARK)){accent_fill(a,r,radius,top!=ORANGE);return;}
     fx_over(a,r);
-    canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,top,bottom,255);
+    canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,top,bottom,255);
 }
 /* An overlay over most of the page comes after the glass of what it covers. */
-static void veil(App*a,Rect r,int radius,uint32_t color,unsigned int alpha){radius=aero_corner(radius);if(r.w*r.h>=CW*CH/2)fx_flush(a);else fx_over(a,r);canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,color,color,alpha);}
+static void veil(App*a,Rect r,int radius,uint32_t color,unsigned int alpha){radius=aero_corner(radius);if(r.w*r.h>=CW*CH/2)fx_flush(a);else fx_over(a,r);canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,color,color,alpha);}
 /* Surfaces carry a one-pixel lighter edge, so cards read as raised on the dark page. */
 /* Surfaces carry a one-pixel lighter edge, so cards read as raised on the page. On a
  * backdrop they turn to glass: the soft gradient behind already looks blurred. */
@@ -1397,7 +1396,7 @@ static void tile_outline(App*a,Rect r,int radius,int width,uint32_t ink,unsigned
     if(!width||!alpha)return;
     radius=aero_corner(radius);
     Bounds b=canvas_bounds(a);int l=nx(r.x),t=nx(r.y),w=nx(r.x+r.w)-l,h=nx(r.y+r.h)-t;
-    float rad=fminf(radius*1.5f,fminf(w,h)*.5f);
+    float rad=fminf(radius*canvas_unit,fminf(w,h)*.5f);
     for(int y=0;y<h;y++){
         int row=y<h-1-y?y:h-1-y,outer=rim_inset(rad,row);
         int inner=row<width?(w+1)/2:width+rim_inset(fmaxf(0,rad-width),row-width);
@@ -1439,7 +1438,7 @@ static void float_shadow(App*a,Rect r,int radius,unsigned int strength){
     radius=aero_corner(radius);
     fx_over(a,(Rect){r.x-radius,r.y-radius,r.w+2*radius,r.h+2*radius});  /* it falls over what lies under the shape */
     bool light=fx_light();int m=r.w<r.h?r.w:r.h;if(radius>m/2)radius=m/2;
-    canvas_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,light?ui_theme->shadow:0u,light?strength*2u/3u:strength);
+    canvas_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,light?ui_theme->shadow:0u,light?strength*2u/3u:strength);
 }
 /* A rim whose light falls from TOP at the top edge to BOTTOM at the bottom. */
 static void glass_edge_pixels(uint32_t *pixels,int stride,Bounds b,Rect r,float radius,int width,
@@ -1461,7 +1460,7 @@ static void glass_edge_pixels(uint32_t *pixels,int stride,Bounds b,Rect r,float 
 }
 static void glass_edge(App*a,Rect r,int radius,int width,int inset,uint32_t ink,unsigned top,unsigned bottom){
     Rect box={nx(r.x)+inset,nx(r.y)+inset,nx(r.x+r.w)-nx(r.x)-2*inset,nx(r.y+r.h)-nx(r.y)-2*inset};
-    glass_edge_pixels(a->pixels,NW,canvas_bounds(a),box,radius*1.5f-(float)inset,width,ink,top,bottom);
+    glass_edge_pixels(a->pixels,NW,canvas_bounds(a),box,radius*canvas_unit-(float)inset,width,ink,top,bottom);
 }
 static void glass_root_rim(uint32_t *pixels,int stride,Bounds b,Rect box,float radius,int width){
     bool light=fx_light();
@@ -1472,7 +1471,7 @@ static void glass_root_rim(uint32_t *pixels,int stride,Bounds b,Rect box,float r
 static void glass_sheen(App*a,Rect r,int radius,uint32_t ink,unsigned strength){
     if(!strength)return;
     Bounds b=canvas_bounds(a);int l=nx(r.x),tp=nx(r.y),w=nx(r.x+r.w)-l,h=nx(r.y+r.h)-tp,band=h*45/100;
-    float rad=fminf(radius*1.5f,fminf(w,h)*.5f);
+    float rad=fminf(radius*canvas_unit,fminf(w,h)*.5f);
     for(int y=0;y<band;y++){
         int py=tp+y;if(py<b.y0||py>=b.y1)continue;
         float f=1.f-(float)y/(float)band;unsigned alpha=(unsigned)((float)strength*f*f+.5f);if(!alpha)continue;
@@ -1497,9 +1496,10 @@ static unsigned int fx_tint_alpha(void){
 #define GLASS_DW ((NW+GLASS_CELL-1)/GLASS_CELL)
 #define GLASS_DH ((NH+GLASS_CELL-1)/GLASS_CELL)
 #define GLASS_MAX_DH ((CANVAS_MAX_HEIGHT+GLASS_CELL-1)/GLASS_CELL)
-static uint8_t glass_detail[GLASS_DW*GLASS_MAX_DH];
+#define GLASS_MAX_DW ((CANVAS_MAX_WIDTH+GLASS_CELL-1)/GLASS_CELL)
+static uint8_t glass_detail[GLASS_MAX_DW*GLASS_MAX_DH];
 static void glass_detail_make(const uint32_t*frost){
-    static uint8_t raw[GLASS_DW*GLASS_MAX_DH];
+    static uint8_t raw[GLASS_MAX_DW*GLASS_MAX_DH];
     for(int cy=0;cy<GLASS_DH;cy++)for(int cx=0;cx<GLASS_DW;cx++){
         unsigned int lo[3]={255u,255u,255u},hi[3]={0u,0u,0u};
         int y1=(cy+1)*GLASS_CELL<NH?(cy+1)*GLASS_CELL:NH,x1=(cx+1)*GLASS_CELL<NW?(cx+1)*GLASS_CELL:NW;
@@ -1579,7 +1579,7 @@ static void canvas_drop_shadow(uint32_t*pixels,Bounds b,int l,int t,int r,int bt
     if(y1>b.y1)y1=b.y1;
     if(x1<=x0||y1<=y0)return;
     /* the profile across at full STRENGTH, once; a row whose profile down is whole lays it as it is */
-    static uint8_t across[NW],much[NW];
+    static uint8_t across[CANVAS_MAX_WIDTH],much[CANVAS_MAX_WIDTH];
     for(int x=x0;x<x1;x++){int d=sl-x>x-(sr-1)?sl-x:x-(sr-1);across[x]=(uint8_t)(drop_profile(d,blur)*strength/255u);}
     /* what is under a twentieth of the shadow's strength is not laid: the faint halo on the light's side */
     while(x0<x1&&across[x0]*20u<strength)x0++;
@@ -1720,7 +1720,7 @@ static const uint32_t*aero_bar_frost(App*a){
        clearly through it, as the owner's sample of Windows 7 shows its taskbar */
     uint32_t tint=0x74b8fcu;unsigned int intensity=0x6bu;aero_glass_color(a,&tint,&intensity);
     if(aero_bar_theme!=(const void*)ui_theme||aero_bar_tint!=tint||aero_bar_intensity!=intensity){
-        static uint32_t line[CANVAS_MAX_HEIGHT>NW?CANVAS_MAX_HEIGHT:NW];
+        static uint32_t line[CANVAS_MAX_HEIGHT>CANVAS_MAX_WIDTH?CANVAS_MAX_HEIGHT:CANVAS_MAX_WIDTH];
         memcpy(aero_bar_glass,a->backdrop,(size_t)NW*NH*sizeof(uint32_t));
         for(int pass=0;pass<2;pass++){
             for(int y=0;y<NH;y++)aero_box_line(aero_bar_glass+(size_t)y*NW,NW,1,line);
@@ -1744,7 +1744,7 @@ static void aero_bar_streaks(App*a,Rect r,unsigned int strength){
     if(y0<b.y0)y0=b.y0;
     if(y1>b.y1)y1=b.y1;
     if(x1<=x0)return;
-    static uint8_t row[NW];
+    static uint8_t row[CANVAS_MAX_WIDTH];
     for(int y=y0;y<y1;y++){
         float t=(float)x0*AERO_CX+(float)y*AERO_CY+offset;
         for(int x=x0;x<x1;x++,t+=AERO_CX){int i=(int)lroundf(t)-AERO_STREAK_FROM;row[x-x0]=i>=0&&i<AERO_STREAK_N?(uint8_t)(aero_streak[i]*k>>8):0;}
@@ -1770,10 +1770,10 @@ static const uint32_t*aero_frost(App*a){
         memcpy(a->shell.glass,aero_base,(size_t)NW*NH*sizeof(uint32_t));
         /* one line of the streaks, from the least T on the screen on: the pixel x of row y lies at
            T = x * CX + y * CY + offset, entry (y * CY + offset - least) / CX + x of the line */
-        static uint8_t line[NW+CANVAS_MAX_HEIGHT+1024];
+        static uint8_t line[CANVAS_MAX_WIDTH+CANVAS_MAX_HEIGHT+1024];
         float least=(AERO_CY<0.f?(float)NH*AERO_CY:0.f)+(float)offset-4.f;
         int count=NW+(int)ceilf((float)NH*fabsf(AERO_CY)/AERO_CX)+16;
-        if(count>(int)sizeof(line))count=(int)sizeof(line);
+        if(count>NW+nx(CANVAS_ATLAS_LP)+1024)count=NW+nx(CANVAS_ATLAS_LP)+1024;
         /* the reflection by the effects' mode (2026-11-29, the owner: balanced, moderate; maximum, more) */
         unsigned int k=ui_effects==FX_MAX?256u:150u;
         for(int u=0;u<count;u++){int i=(int)lroundf(least+(float)u*AERO_CX)-AERO_STREAK_FROM;line[u]=i>=0&&i<AERO_STREAK_N?(uint8_t)(aero_streak[i]*k>>8):0;}
@@ -2574,7 +2574,7 @@ static inline void glass_band_glint(const GlassPass*S,uint32_t*row,const uint32_
         unsigned int strength=i?sh.ba:sh.f;
         int x0=from>S->wx0[i]?from:S->wx0[i],x1=to<S->wx1[i]?to:S->wx1[i];
         if(!strength||x1<=x0)continue;
-        uint8_t much[NW];uint32_t hues[NW];int gx=S->gxi[i],d2=S->rowd2[i];int64_t sig=S->isig[i];unsigned int gain=i?S->kbg:S->kfg;
+        uint8_t much[CANVAS_MAX_WIDTH];uint32_t hues[CANVAS_MAX_WIDTH];int gx=S->gxi[i],d2=S->rowd2[i];int64_t sig=S->isig[i];unsigned int gain=i?S->kbg:S->kfg;
         for(int x=x0;x<x1;x++){int dx=x-gx;int64_t t=65536-(((int64_t)(dx*dx+d2)*sig)>>16);
             unsigned int raw=t>0?(unsigned int)((t*t)>>24):0u,k=(raw*gain)>>8,v=(strength*k)>>8;much[x-x0]=(uint8_t)(v>255u?255u:v);
             if(i&&S->glow)hues[x-x0]=glass_core(S,raw);}
@@ -2715,7 +2715,7 @@ static void glass_lens(App*a,const Liquid*L,float zoom,bool light,const GlassBas
     if(!S.C)return;
     S.mid=(int)floorf(L->cy);if(S.mid<S.ya)S.mid=S.ya;if(S.mid>S.yb)S.mid=S.yb;
     S.split=(int)floorf(L->cx);if(S.split<S.xa)S.split=S.xa;if(S.split>S.xb)S.split=S.xb;
-    static int16_t cols[NW],rows[CANVAS_MAX_HEIGHT];
+    static int16_t cols[CANVAS_MAX_WIDTH],rows[CANVAS_MAX_HEIGHT];
     for(int x=S.xa;x<S.xb;x++){int s=glass_zx(&S,(float)x);cols[x]=(int16_t)(x>=S.split&&s<S.split?S.split:s);}
     for(int y=S.ya;y<S.yb;y++){int s=glass_zy(&S,(float)y);rows[y]=(int16_t)(y>=S.mid&&s<S.mid?S.mid:s);}
     S.col=cols;S.row=rows;
@@ -2941,7 +2941,7 @@ static void fx_lay(App*a,const FxPane*p,bool container){
     bool clipped=a->clip_active;Rect saved=a->clip;a->clip_active=p->clip_active;a->clip=p->clip;
     Rect r=p->r;int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);
     bool light=fx_light();uint32_t white=0xffffffu;
-    Liquid L;liquid_setup(&L,x0,y0,x1,y1,(float)p->radius*1.5f);
+    Liquid L;liquid_setup(&L,x0,y0,x1,y1,(float)p->radius*canvas_unit);
     /* enlarged as much as keeps what it holds inside it: what lies near its edge moves 10 pixels at most */
     float zoom=1.f;
     if(!container&&!p->nested){float half=fmaxf(L.hx,L.hy),bevel=fminf(fminf(L.hx,L.hy)*2.f*GLASS_BEVEL,28.f),room=half-bevel-10.f;
@@ -2999,7 +2999,7 @@ static uint32_t aero_far(uint32_t from,uint32_t middle,int part){
     return out;
 }
 static void aero_gloss_fill(App*a,Rect r,int radius,int split,uint32_t t0,uint32_t t1,uint32_t b0,uint32_t b1,unsigned int alpha){
-    Bounds whole=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h),mid=y0+(y1-y0)*split/1000;float native=(float)radius*1.5f;
+    Bounds whole=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h),mid=y0+(y1-y0)*split/1000;float native=(float)radius*canvas_unit;
     Bounds lower=whole,upper=whole;
     if(lower.y0<mid)lower.y0=mid;
     if(upper.y1>mid)upper.y1=mid;
@@ -3023,7 +3023,7 @@ static void aero_rims(App*a,Rect r,int radius,uint32_t outer,unsigned int outer_
 static void aero_pane(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint32_t tint_bottom,unsigned int tint_alpha){
     radius=aero_corner(radius);
     fx_over(a,r);
-    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     bool light=fx_light(),max=ui_effects==FX_MAX;uint32_t white=0xffffffu;
     if(!nested&&light&&a->w7.framed&&r.y>=a->w7.client_top-4){
         /* in a window's white: Windows 7's group box, a light rim and nothing more */
@@ -3048,7 +3048,7 @@ static void aero_pane(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint
         int frame=r.h<130?3:AERO_FRAME;  /* a row's frame thinner: a list of rows is not a pile of frames */
         Rect c={r.x+frame,r.y+frame,r.w-2*frame,r.h-2*frame};int cr=radius-frame<2?2:radius-frame;
         glass_edge(a,(Rect){c.x-1,c.y-1,c.w+2,c.h+2},cr+1,2,0,white,150u,110u);   /* the frame's light inner line */
-        canvas_rounded(a->pixels,b,nx(c.x),nx(c.y),nx(c.x+c.w),nx(c.y+c.h),(float)cr*1.5f,0xffffffu,0xffffffu,255);  /* opaque, as Windows 7's: plain stores */
+        canvas_rounded(a->pixels,b,nx(c.x),nx(c.y),nx(c.x+c.w),nx(c.y+c.h),(float)cr*canvas_unit,0xffffffu,0xffffffu,255);  /* opaque, as Windows 7's: plain stores */
         glass_edge(a,c,cr,2,0,0x6d7d91u,200u,200u);                                   /* the client area's edge */
         return;
     }
@@ -3110,7 +3110,7 @@ static void aero_accent(App*a,Rect r,int radius,bool soft){
         aero_gloss_fill(a,r,radius,500,0xe5f4fcu,0xc4e5f6u,0x98d1efu,0x68b3dbu,255u);
         aero_rims(a,r,radius,0x2c628bu,255u,0x9eb0bau,200u,60u);return;
     }
-    if(ui_effects==FX_MAX&&!a->clip_active&&r.h>=40)canvas_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,A,60u);
+    if(ui_effects==FX_MAX&&!a->clip_active&&r.h>=40)canvas_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,A,60u);
     aero_gloss_fill(a,r,radius,450,mix_rgb(A,white,78),mix_rgb(A,white,50),mix_rgb(A,black,12),mix_rgb(A,white,26),255u);
     aero_rims(a,r,radius,mix_rgb(A,black,120),255u,white,120u,40u);
 }
@@ -3762,11 +3762,11 @@ static void gg_pane(App*a,Rect r,int radius,bool nested,uint32_t tone,unsigned i
     int cx0=x0>b.x0?x0:b.x0,cy0=y0>b.y0?y0:b.y0,cx1=x1<b.x1?x1:b.x1,cy1=y1<b.y1?y1:b.y1;
     if(cx1<=cx0||cy1<=cy0)return;
     if(gg_count>=GG_PANES){
-        canvas_rounded(a->pixels,b,x0,y0,x1,y1,(float)radius*1.5f,tone_alpha?tone:PANEL,tone_alpha?tone:PANEL,210u);
+        canvas_rounded(a->pixels,b,x0,y0,x1,y1,(float)radius*canvas_unit,tone_alpha?tone:PANEL,tone_alpha?tone:PANEL,210u);
         return;
     }
     bool inlaid=glass_inlay&&nested;
-    int w=x1-x0,h=y1-y0,m=w<h?w:h;float rad=(float)radius*1.5f;if(rad>(float)m*.5f)rad=(float)m*.5f;
+    int w=x1-x0,h=y1-y0,m=w<h?w:h;float rad=(float)radius*canvas_unit;if(rad>(float)m*.5f)rad=(float)m*.5f;
     GgPane*p=&gg.panes[gg_count++];memset(p,0,sizeof(*p));
     p->box[0]=(float)x0;p->box[1]=(float)y0;p->box[2]=(float)x1;p->box[3]=(float)y1;
     /* what may be drawn of it: the page's view, not the pane's own box within it; its shadow falls outside its box (a
@@ -3891,7 +3891,7 @@ static bool desktop_mobile_clean(void){return desktop_mobile_session&&!fx_aero()
 static bool desktop_pointer_over(const App*a,Rect r){return !desktop_mobile_session&&!desktop_pane_static&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y);}  /* the phone glows on touch itself */
 static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed_down){
     bool light=fx_light();Bounds b=canvas_bounds(a);
-    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     /* light, not shade: the tone lifted toward white, a little stronger held down */
     uint32_t halo=light?mix_rgb(glow,0xffffffu,pressed_down?70u:110u):mix_rgb(glow,0xffffffu,120u);
     canvas_drop_shadow(a->pixels,b,x0,y0,x1,y1,native,0,0,nx(pressed_down?11:9),halo,light?(pressed_down?235u:210u):(pressed_down?150u:120u));
@@ -3899,7 +3899,7 @@ static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed
 /* Close: an even red tint that glows, not a gradient (2026-12-03, the owner). Returns the cross's ink. */
 static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     bool light=fx_light();Bounds b=canvas_bounds(a);
-    int x0=nx(key.x),y0=nx(key.y),x1=nx(key.x+key.w),y1=nx(key.y+key.h);float native=(float)radius*1.5f;
+    int x0=nx(key.x),y0=nx(key.y),x1=nx(key.x+key.w),y1=nx(key.y+key.h);float native=(float)radius*canvas_unit;
     uint32_t body=light?(down?0xffbfc6u:0xffd7dcu):(down?0x8a2a38u:0x6e2431u);
     fx_over(a,key);
     if(ui_effects!=FX_OFF)canvas_drop_shadow(a->pixels,b,x0,y0,x1,y1,native,0,0,nx(down?10:8),0xff4b5eu,light?(down?190u:150u):(down?150u:120u));
@@ -3922,7 +3922,7 @@ static void glass_iris_rim(App*a,Rect r,int radius,int width,unsigned strength){
     Bounds b=canvas_bounds(a);bool light=fx_light();
     int l=nx(r.x),tp=nx(r.y),w=nx(r.x+r.w)-l,h=nx(r.y+r.h)-tp;
     if(w<=2*width||h<=2*width||!strength)return;
-    float rad=fmaxf(0.f,fminf(radius*1.5f,fminf(w,h)*.5f));
+    float rad=fmaxf(0.f,fminf(radius*canvas_unit,fminf(w,h)*.5f));
     const uint32_t tl=light?0xf9c3e6u:0xd98ac4u,tr=light?0xc7c0ffu:0x9b8cf2u,bl=light?0xb5f0d8u:0x6fcfae,br=light?0xffe2a8u:0xe6b56au;
     for(int y=0;y<h;y++){
         int py=tp+y;if(py<b.y0||py>=b.y1)continue;
@@ -3943,7 +3943,7 @@ static void glass_iris_rim(App*a,Rect r,int radius,int width,unsigned strength){
 }
 static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,uint32_t glow){
     bool light=fx_light();Bounds b=canvas_bounds(a);uint32_t white=0xffffffu;
-    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     bool over=desktop_pointer_over(a,r),down=over&&a->pointer_down;
     /* The phone's three looks (2026-12-04, the owner): Balanced is frost, its pane the backdrop blurred under its
        tone; Maximum is glass, clearer, with an iridescent rim and a brighter gloss. The PC keeps one material. */
@@ -3992,7 +3992,7 @@ static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,u
         else desktop_pane_glass(a,r,radius,light?mix_rgb(PANEL2,white,70u):mix_rgb(PANEL2,white,24u),PANEL2,light?214u:200u,0u);
         return;
     }
-    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     bool light=fx_light();
     const uint32_t*glass=gg_mode?NULL:fx_frost(a);
     if(!nested&&!a->clip_active&&r.h>=70){
@@ -4059,7 +4059,7 @@ static void glass_surface(App*a,Rect r,int radius,bool nested){
         return;
     }
     fx_over(a,r);
-    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     if(nested){
         /* a pane of its own on the container's glass: lit from above, a bright top edge and a darker bottom one */
         if(light)canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,white,mix_rgb(white,PANEL,90),140u);
@@ -4102,7 +4102,7 @@ static void accent_fill(App*a,Rect r,int radius,bool soft){
     bool light=fx_light(),max=ui_effects==FX_MAX;
     fx_over(a,r);
     if(soft){unsigned int keep=light?178u:150u;top=mix_rgb(top,PANEL,keep);bottom=mix_rgb(bottom,PANEL,keep);}
-    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     bool pc=desktop_pc_glass(),over=pc&&!soft&&desktop_pointer_over(a,r);
     if(over)desktop_pane_glow(a,r,radius,mix_rgb(top,0xffffffu,60u),a->pointer_down);
     else if(max&&!soft&&!a->clip_active&&r.h>=40)canvas_shadow(a->pixels,b,x0,y0,x1,y1,native,top,light?36u:58u);  /* a glow of its own colour */
@@ -4122,7 +4122,7 @@ static void icon_chip(App*a,Rect r,int radius,uint32_t fill){
     bool light=fx_light(),max=ui_effects==FX_MAX;
     uint32_t top=mix_rgb(fill,0xffffffu,light?44u:38u),bottom=mix_rgb(fill,0x000000u,light?8u:30u);
     fx_over(a,r);
-    canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,top,bottom,255);
+    canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,top,bottom,255);
     glass_sheen(a,r,radius,0xffffffu,max?(light?64u:36u):(light?40u:22u));
     glass_edge(a,r,radius,1,0,0xffffffu,light?170u:(max?90u:60u),0u);
 }
@@ -4145,7 +4145,7 @@ static void glass_button(App*a,Rect r,int radius){
     if(desktop_pc_glass()||desktop_mobile_clean()){bool light=fx_light();
         desktop_pane_glass(a,r,radius,light?mix_rgb(PANEL2,0xffffffu,70u):mix_rgb(PANEL2,0xffffffu,24u),PANEL2,light?214u:200u,0u);return;}
     bool light=fx_light(),max=ui_effects==FX_MAX;Bounds b=canvas_bounds(a);
-    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;
+    int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     uint32_t base=PANEL2;
     fx_over(a,r);
     canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,light?mix_rgb(base,0xffffffu,60):mix_rgb(base,0xffffffu,26),base,light?(max?205u:220u):(max?190u:215u));
@@ -4155,7 +4155,7 @@ static void glass_button(App*a,Rect r,int radius){
 }
 static void glass_panel(App*a,Rect r,int radius,uint32_t fill,uint32_t rim,unsigned opacity,unsigned edge){
     Bounds b=canvas_bounds(a);int l=nx(r.x),t=nx(r.y),w=nx(r.x+r.w)-l,h=nx(r.y+r.h)-t;
-    float rad=fminf(radius*1.5f,fminf(w,h)*.5f);
+    float rad=fminf(radius*canvas_unit,fminf(w,h)*.5f);
     fx_over(a,r);
     tile_outline(a,r,radius,2,rim,edge);
     canvas_rounded(a->pixels,b,l+2,t+2,l+w-2,t+h-2,fmaxf(0,rad-2),fill,fill,opacity);
@@ -4180,7 +4180,7 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
     if(ui_effects==FX_OFF&&(desktop_window_page||desktop_mobile_session)&&!fx_aero()){
         uint32_t fill=color==PANEL?(fx_nested?PANEL2:mix_rgb(BG,PANEL2,fx_light()?70u:110u)):color;
         fx_over(a,r);
-        Bounds mb=canvas_bounds(a);int mx0=nx(r.x),my0=nx(r.y),mx1=nx(r.x+r.w),my1=nx(r.y+r.h);float mr=(float)radius*1.5f;
+        Bounds mb=canvas_bounds(a);int mx0=nx(r.x),my0=nx(r.y),mx1=nx(r.x+r.w),my1=nx(r.y+r.h);float mr=(float)radius*canvas_unit;
         if(color!=BG)material_shadow(a,r,radius);
         canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,fill,fill,255);
         if(r.w>=24&&r.h>=24&&r.w*r.h<CW*CH/4&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))
@@ -4190,7 +4190,7 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
     /* Off: inside a container a panel is the theme's second surface, so it stands out from the group. */
     if(color==PANEL&&fx_nested&&ui_theme->surface_alpha==255)color=PANEL2;
     fx_over(a,r);
-    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*1.5f;uint32_t edge=surface_edge(color);
+    Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;uint32_t edge=surface_edge(color);
     if(color==PANEL&&(ui_theme->surface_alpha<255||ui_theme->edge_alpha<255||ui_theme->shadow_strength)){
         /* Scrolling lists stay flat: a shadow per row would cost frames for little gain. */
         if(ui_theme->shadow_strength&&!a->clip_active&&r.h>=70)canvas_shadow(a->pixels,b,x0,y0,x1,y1,native,ui_theme->shadow,ui_theme->shadow_strength);
@@ -4199,16 +4199,16 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
     if(edge==color){canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,color,color,255);return;}
     canvas_rounded(a->pixels,b,x0,y0,x1,y1,native,edge,edge,255);canvas_rounded(a->pixels,b,x0+2,y0+2,x1-2,y1-2,native-2.f,color,color,255);
 }
-static void vector_line(App*a,int x0,int y0,int x1,int y1,int width,uint32_t color){canvas_capsule(a->pixels,canvas_bounds(a),(float)x0*1.5f,(float)y0*1.5f,(float)x1*1.5f,(float)y1*1.5f,(float)width*1.5f,color);}
+static void vector_line(App*a,int x0,int y0,int x1,int y1,int width,uint32_t color){canvas_capsule(a->pixels,canvas_bounds(a),(float)x0*canvas_unit,(float)y0*canvas_unit,(float)x1*canvas_unit,(float)y1*canvas_unit,(float)width*canvas_unit,color);}
 static void accent_colors(uint32_t*top,uint32_t*bottom,uint32_t*ink);
 static void vector_circle(App*a,int cx,int cy,int radius,int width,uint32_t color){
     /* a disc of the accent (a knob, a check) is its gradient too with the effects on */
     if(color==ORANGE&&width>=radius&&radius>=12&&ui_effects!=FX_OFF){uint32_t top,bottom,ink;accent_colors(&top,&bottom,&ink);(void)ink;
-        canvas_rounded(a->pixels,canvas_bounds(a),nx(cx-radius),nx(cy-radius),nx(cx+radius),nx(cy+radius),(float)radius*1.5f,top,bottom,255);return;}
-    canvas_ring(a->pixels,canvas_bounds(a),(float)cx*1.5f,(float)cy*1.5f,(float)radius*1.5f,(float)width*1.5f,color);}
+        canvas_rounded(a->pixels,canvas_bounds(a),nx(cx-radius),nx(cy-radius),nx(cx+radius),nx(cy+radius),(float)radius*canvas_unit,top,bottom,255);return;}
+    canvas_ring(a->pixels,canvas_bounds(a),(float)cx*canvas_unit,(float)cy*canvas_unit,(float)radius*canvas_unit,(float)width*canvas_unit,color);}
 static void vector_rectangle(App*a,Rect r,uint32_t color){rectangle(a,r,color);}
 static void vector_arc(App*a,int cx,int cy,int radius,int width,float start,float sweep,uint32_t color){
-    canvas_arc(a->pixels,canvas_bounds(a),(float)cx*1.5f,(float)cy*1.5f,(float)radius*1.5f,(float)width*1.5f,start,sweep,color);
+    canvas_arc(a->pixels,canvas_bounds(a),(float)cx*canvas_unit,(float)cy*canvas_unit,(float)radius*canvas_unit,(float)width*canvas_unit,start,sweep,color);
 }
 static void line(App *a,int x0,int y0,int x1,int y1,int width,uint32_t color){
     if(y0==y1)rectangle(a,(Rect){x0<x1?x0:x1,y0-width/2,abs(x1-x0),width},color);
@@ -4250,8 +4250,8 @@ static int home_glass_theme(void);
 static TextFonts text_fonts={-1,-1,0,0,0,0};
 static TextFonts text_fonts_use(TextFonts next){TextFonts old=text_fonts;text_fonts=next;return old;}
 static int text_font_selected(int font){return font==0?text_fonts.small:(font==1?text_fonts.title:-1);}
-static int text_font_dy(int font){return font==0?text_fonts.small_dy:(font==1?text_fonts.title_dy:0);}
-static int text_font_dx(int font){return font==0?text_fonts.small_dx:(font==1?text_fonts.title_dx:0);}
+static int text_font_dy(int font){return canvas_px(font==0?text_fonts.small_dy:(font==1?text_fonts.title_dy:0));}
+static int text_font_dx(int font){return canvas_px(font==0?text_fonts.small_dx:(font==1?text_fonts.title_dx:0));}
 static int text_font_trace(int font){int selected=text_font_selected(font);return selected>=0?GLASS_FONT_TRACE_FIRST+selected:font;}
 static const Glyph*find_glyph(uint32_t cp,int font,const uint8_t**alpha){
 #ifdef A22X_W7_FONT
@@ -4301,7 +4301,7 @@ static void draw_glyph(App*a,Bounds b,int pen,int y,int font,uint32_t color,uint
 static int draw_codepoint(App*a,int x,int y,int font,uint32_t color,uint32_t cp){draw_glyph(a,canvas_bounds(a),nx(x)*64,nx(y),font,color,cp);return codepoint_width(cp,font);}
 static int text_width(const char *s,int font){s=tr(s);
 #ifdef MAINLINE_SHELL
-    if(desktop_system_text(s))return (desktop_single_line(s,font,-1)->measured*2+2)/3;
+    if(desktop_system_text(s))return canvas_units_ceil(desktop_single_line(s,font,-1)->measured);
 #endif
     int w=0;while(*s)w+=codepoint_advance(utf8_next(&s),font);return(w*2+191)/192;}
 /* Text that lies on the theme's picture itself, not on a pane, gets Windows 7's glow behind it in the Aero look
@@ -4536,18 +4536,18 @@ static void human_bytes(uint64_t bytes,char*out,size_t n){
     if(i==0)snprintf(out,n,"%"PRIu64" B",bytes);else snprintf(out,n,"%.1f %s",v,units[i]);
 }
 /* Every icon sits on one 48-unit grid and its stroke scales with it. */
-static float icon_stroke(int size){return(float)size*.117f;}
+static float icon_stroke(int size){return(float)size*.117f*canvas_ratio;}
 static void icon_path(App*a,int x,int y,int size,uint32_t c,const int*p,int points){
-    Bounds b=canvas_bounds(a);float scale=(float)size*1.5f/48.f,ox=(float)x*1.5f,oy=(float)y*1.5f,stroke=icon_stroke(size);
+    Bounds b=canvas_bounds(a);float scale=(float)size*canvas_unit/48.f,ox=(float)x*canvas_unit,oy=(float)y*canvas_unit,stroke=icon_stroke(size);
     for(int n=0;n+1<points;n++)canvas_capsule(a->pixels,b,ox+(float)p[2*n]*scale,oy+(float)p[2*n+1]*scale,ox+(float)p[2*n+2]*scale,oy+(float)p[2*n+3]*scale,stroke,c);
 }
 #define ICON_PATH(...) do{static const int points_[]={__VA_ARGS__};icon_path(a,x,y,size,c,points_,(int)(sizeof(points_)/sizeof(points_[0]))/2);}while(0)
 static void icon_ring(App*a,int x,int y,int size,uint32_t c,float cx,float cy,float radius){
-    float scale=(float)size*1.5f/48.f,stroke=icon_stroke(size);
-    canvas_ring(a->pixels,canvas_bounds(a),(float)x*1.5f+cx*scale,(float)y*1.5f+cy*scale,radius*scale+stroke*.5f,stroke,c);
+    float scale=(float)size*canvas_unit/48.f,stroke=icon_stroke(size);
+    canvas_ring(a->pixels,canvas_bounds(a),(float)x*canvas_unit+cx*scale,(float)y*canvas_unit+cy*scale,radius*scale+stroke*.5f,stroke,c);
 }
 static void icon_arc(App*a,int x,int y,int size,uint32_t c,int cx,int cy,int radius,int from,int to){
-    const double degree=3.14159265358979323846/180.0;Bounds b=canvas_bounds(a);float scale=(float)size*1.5f/48.f,ox=(float)x*1.5f,oy=(float)y*1.5f,stroke=icon_stroke(size);
+    const double degree=3.14159265358979323846/180.0;Bounds b=canvas_bounds(a);float scale=(float)size*canvas_unit/48.f,ox=(float)x*canvas_unit,oy=(float)y*canvas_unit,stroke=icon_stroke(size);
     for(int angle=from;angle<to;angle+=5){double p=angle*degree,q=(angle+5)*degree;
         canvas_capsule(a->pixels,b,ox+(float)(cx+radius*cos(p))*scale,oy+(float)(cy+radius*sin(p))*scale,ox+(float)(cx+radius*cos(q))*scale,oy+(float)(cy+radius*sin(q))*scale,stroke,c);}
 }
@@ -4616,7 +4616,7 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case ICON_MUTE:ICON_PATH(8,19,16,19,26,10,26,38,16,29,8,29,8,19);ICON_PATH(32,18,42,30);ICON_PATH(42,18,32,30);break;
     /* One filled triangle with round corners (2026-11-22, the owner: the outline in an outline looked crooked).
        Its centre of mass sits a little right of the middle, as a play sign's does. */
-    case ICON_PLAY:{float scale=(float)size*1.5f/48.f,ox=(float)x*1.5f,oy=(float)y*1.5f;
+    case ICON_PLAY:{float scale=(float)size*canvas_unit/48.f,ox=(float)x*canvas_unit,oy=(float)y*canvas_unit;
         const float g[6]={17,12,17,36,37,24};float pts[6];for(int k=0;k<6;k+=2){pts[k]=ox+g[k]*scale;pts[k+1]=oy+g[k+1]*scale;}
         canvas_triangle(a->pixels,canvas_bounds(a),pts,3.5f*scale,c);break;}
     case ICON_PLAY_OUTLINE:ICON_PATH(12,7,40,24,12,41,12,7);break;
@@ -5024,7 +5024,7 @@ static void tile_text(App*a,Rect r,const TileText*l,uint32_t title_ink,uint32_t 
 static void bento_tile(App*a,Rect r,unsigned int tone,int id,const char*title,const char*subtitle,bool tonal,const TileText*layout,bool raw_subtitle){
     uint32_t fill=ui_theme->tile_fill[tone],ink=ui_theme->tile_ink[tone];
     int radius=theme_style_value(ui_theme->tile_style,16,127,36);
-    if(tonal){canvas_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),radius*1.5f,ui_theme->shadow,ui_theme->shadow_strength);gradient(a,r,radius,fill,fill);if(pressed(a,id))veil(a,r,radius,0,18);}
+    if(tonal){canvas_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),radius*canvas_unit,ui_theme->shadow,ui_theme->shadow_strength);gradient(a,r,radius,fill,fill);if(pressed(a,id))veil(a,r,radius,0,18);}
     else surface(a,r,radius,PANEL,id);
     tile_outline(a,r,radius,nx(theme_style_value(ui_theme->tile_style,29,7,0)),EDGE,255);
     TileText own;
@@ -7308,7 +7308,7 @@ static void key_bubble(App*a){
     if(!cp||cp==' ')return;
     int radius=48,cx=r.x+r.w/2,cy=r.y-radius-12;if(cx<radius+10)cx=radius+10;if(cx>CW-radius-10)cx=CW-radius-10;
     Rect disc={cx-radius,cy-radius,2*radius,2*radius};
-    canvas_shadow(a->pixels,canvas_bounds(a),nx(disc.x+8),nx(disc.y+10),nx(disc.x+disc.w-8),nx(disc.y+disc.h+4),(float)(radius-8)*1.5f,ui_theme->shadow,ui_theme->shadow_strength);
+    canvas_shadow(a->pixels,canvas_bounds(a),nx(disc.x+8),nx(disc.y+10),nx(disc.x+disc.w-8),nx(disc.y+disc.h+4),(float)(radius-8)*canvas_unit,ui_theme->shadow,ui_theme->shadow_strength);
     rounded(a,disc,radius,ORANGE);
     char label[5];utf8_encode(cp,label);raw_text(true);centered(a,disc,3,ON_ORANGE,label);raw_text(false);
 }
@@ -7421,7 +7421,7 @@ static void pad_shadows(App*a){
     if(!ui_theme->shadow_strength)return;
     for(int n=0;n<10;n++){
         int column=n<9?n%3:1,row=n<9?n/3:3;
-        canvas_disc_shadow(a->pixels,canvas_bounds(a),nx(pad_columns[column]),nx(PAD_TOP+row*PAD_PITCH),(float)PAD_RADIUS*1.5f,PAD_SHADOW_SPREAD,PAD_SHADOW_DROP,ui_theme->shadow,ui_theme->shadow_strength/2);
+        canvas_disc_shadow(a->pixels,canvas_bounds(a),nx(pad_columns[column]),nx(PAD_TOP+row*PAD_PITCH),(float)PAD_RADIUS*canvas_unit,PAD_SHADOW_SPREAD,PAD_SHADOW_DROP,ui_theme->shadow,ui_theme->shadow_strength/2);
     }
 }
 static void pad_side(App*a,int cx,int cy,int glyph,const char*label,int action){
@@ -7450,7 +7450,7 @@ static int secret_dots(App*a,const char*value,int center,int cy,int gap,int radi
         if(fresh&&n+1==shown){
             if(age<SECRET_REVEAL_MS){raw_text(true);centered(a,(Rect){x-40,cy-36,80,72},2,TEXT,last);raw_text(false);}
             else{float r=(float)radius*secret_spring((float)(age-SECRET_REVEAL_MS)/(float)SECRET_POP_MS);
-                 if(r>0.3f)canvas_ring(a->pixels,canvas_bounds(a),(float)x*1.5f,(float)cy*1.5f,r*1.5f,r*1.5f,TEXT);}
+                 if(r>0.3f)canvas_ring(a->pixels,canvas_bounds(a),(float)x*canvas_unit,(float)cy*canvas_unit,r*canvas_unit,r*canvas_unit,TEXT);}
         }else vector_circle(a,x,cy,radius,radius,TEXT);
     }
     return (int)(shown-1)*gap+radius*2;
@@ -11804,7 +11804,7 @@ static void transition_zoom(App*a,float t){
         float u=opening?t:1.f-t;soft_outer=opening?a->tr.soft_from:a->tr.soft_to;soft_inner=opening?a->tr.soft_to:a->tr.soft_from;
         frost=transition_ramp(u,0.f,opening?.3f:.45f);focus=transition_ramp(u,.2f,.85f);
     }
-    static uint32_t line[NW],clear[NW];
+    static uint32_t line[CANVAS_MAX_WIDTH],clear[CANVAS_MAX_WIDTH];
     float left=(float)nx(o.x)*(1.f-grown),top=(float)nx(o.y)*(1.f-grown),right=(float)nx(o.x+o.w)+((float)NW-(float)nx(o.x+o.w))*grown,bottom=(float)nx(o.y+o.h)+((float)NH-(float)nx(o.y+o.h))*grown,radius=54.f*(1.f-grown);
     for(int y=0;y<NH;y++){
         uint32_t*out=a->pixels+(size_t)y*NW;const uint32_t*in=inner+(size_t)y*NW,*away=outer+(size_t)y*NW;float py=(float)y+.5f;
@@ -12227,7 +12227,7 @@ static bool open_display(Display*d,const char*path){
 bad:close(d->fd);d->fd=-1;errno=ENOTSUP;return false;
 }
 static bool compose_native_stride(const uint32_t*pixels,size_t stride,uint32_t*frame,int width,int height,int vx,int vy,int vw,int vh){
-    if(stride<NW||!pixels||!frame||width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u||vw<1||vh<1)return false;
+    if(stride<(size_t)NW||!pixels||!frame||width<1||height<1||width>8192||height>8192||(uint64_t)width*height>16u*1024u*1024u||vw<1||vh<1)return false;
     int xmap[8192];for(int x=0;x<width;x++)xmap[x]=x>=vx&&x<vx+vw?(x-vx)*NW/vw:-1;
     for(int y=0;y<height;y++){
         int source=y>=vy&&y<vy+vh?(y-vy)*NATIVE_HEIGHT/vh:-1;uint32_t*row=frame+(size_t)y*width;
@@ -12351,7 +12351,7 @@ static bool present_direct(const Display*d){
     return d->v.bits_per_pixel==32&&d->v.red.offset==16&&d->v.red.length==8&&
         d->v.green.offset==8&&d->v.green.length==8&&d->v.blue.offset==0&&d->v.blue.length==8&&
         (!d->v.transp.length||(d->v.transp.offset==24&&d->v.transp.length==8))&&
-        d->v.xres==NW&&d->vw==NW&&d->vh==NH&&!d->vx&&!((d->f.line_length|((uintptr_t)d->map))&3u);
+        d->v.xres==(unsigned)NW&&d->vw==NW&&d->vh==NH&&!d->vx&&!((d->f.line_length|((uintptr_t)d->map))&3u);
 }
 static void present_rows_from(const uint32_t*source,size_t stride,Display*d,int top,int bottom){
     int from=top<0?0:top,stop=bottom>(int)d->v.yres?(int)d->v.yres:bottom;
@@ -12359,7 +12359,7 @@ static void present_rows_from(const uint32_t*source,size_t stride,Display*d,int 
         uint32_t *restrict out=(uint32_t*)(d->map+((size_t)y+d->v.yoffset)*d->f.line_length+(size_t)d->v.xoffset*4u);
         int row=y-d->vy;
         const uint32_t *restrict pixels=source+(size_t)(row<0?0:row<NH?row:NH-1)*stride;
-        if(d->v.transp.length)for(unsigned int x=0;x<NW;x++)out[x]=pixels[x]|0xff000000u;
+        if(d->v.transp.length)for(unsigned int x=0;x<(unsigned)NW;x++)out[x]=pixels[x]|0xff000000u;
         else memcpy(out,pixels,(size_t)NW*sizeof(*pixels));
     }
 }
@@ -12390,7 +12390,7 @@ static void scroll_compose(uint32_t*dest,int from,int to,Rect view,unsigned int 
     memcpy(dest,newer,(size_t)NW*NH*sizeof(*dest));
     if(from==to||fraction==255)return;
     int y0=nx(view.y),y1=nx(view.y+view.h),x=nx(view.x),width=nx(view.x+view.w)-x;
-    int distance=(int)((scroll_presenter.offset[to]-scroll_presenter.offset[from])*3/2);
+    int distance=(int)((scroll_presenter.offset[to]-scroll_presenter.offset[from])*canvas_half/2);
     int dy=(int)lround((double)distance*fraction/255.);
     for(int y=y0;y<y1;y++){
         int a=y+dy,b=a-distance;
@@ -12404,7 +12404,7 @@ static void scroll_compose(uint32_t*dest,int from,int to,Rect view,unsigned int 
    Repaint the whole first frame after a page/overlay handoff. On later vblanks
    the panel already contains the constant spans of this same interval. */
 #define LIGHT_TILE 64
-_Static_assert((NW+LIGHT_TILE-1)/LIGHT_TILE<32,"one change mask and a stop bit per row");
+_Static_assert((CANVAS_MAX_WIDTH+LIGHT_TILE-1)/LIGHT_TILE<32,"one change mask and a stop bit per row");
 static uint32_t light_changed[CANVAS_MAX_HEIGHT];
 static void light_changes(const uint32_t *from,const uint32_t *to){
     for(int y=0;y<NH;y++,from+=NW,to+=NW){
@@ -12601,7 +12601,7 @@ static bool present_web_slot(App*a,Display*d){
         int y=top+r;if(y<0||y>=(int)d->v.yres)continue;
         uint32_t *restrict out=(uint32_t*)(d->map+((size_t)y+d->v.yoffset)*d->f.line_length+(size_t)d->v.xoffset*4u);
         const uint32_t *restrict in=frame+(size_t)r*NW;
-        if(d->v.transp.length)for(unsigned int x=0;x<NW;x++)out[x]=in[x]|0xff000000u;
+        if(d->v.transp.length)for(unsigned int x=0;x<(unsigned)NW;x++)out[x]=in[x]|0xff000000u;
         else memcpy(out,in,(size_t)NW*sizeof(*in));
     }
     a->web_frame_changed=false;a->web_pixels_stale=true;
@@ -13241,7 +13241,7 @@ static void mouse_draw(App*a){
     if(desktop_native_cursor)return;
 #endif
     if(!a->mouse_shown)return;
-    float x=(float)a->mouse_x*1.5f,y=(float)a->mouse_y*1.5f;
+    float x=(float)a->mouse_x*canvas_unit,y=(float)a->mouse_y*canvas_unit;
     const float shape[6]={0,0,0,34,25,25};float p[6];
     for(int k=0;k<6;k+=2){p[k]=x+shape[k];p[k+1]=y+shape[k+1];}
     Bounds b=canvas_bounds(a);
@@ -17138,8 +17138,12 @@ static void usage(FILE*f){
 #include "desktop_panel.h"
 #include "wayland_backend.h"
 #endif
+#ifdef MAINLINE_SHELL
+#include "wayland_density.h"
+#endif
 int main(int argc,char**argv){
 #ifdef MAINLINE_SHELL
+    canvas_choose_density();
     bool shell_layer=argc==1;unsigned shell_smoke=0;desktop_mode=argc==1;
     ui_language=desktop_session_language();
 #endif
@@ -17434,7 +17438,7 @@ int main(int argc,char**argv){
             Rect r=a->pressed_rect;
             int radius=r.h/2<24?r.h/2:24;
             canvas_rounded(a->pixels,(Bounds){0,0,NW,NH},nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),
-                           (float)radius*1.5f,ORANGE,ORANGE,press_level(a,52u));
+                           (float)radius*canvas_unit,ORANGE,ORANGE,press_level(a,52u));
             present_cpu_frame((GlassRenderStamp){0},GLASS_FRAME_CPU);
             if(!present_async(a,&display))break;
             gg_synced=false;

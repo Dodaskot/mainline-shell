@@ -100,7 +100,7 @@ static int shell_bottom(const App*a){
 static void shell_glass(App*a,Rect r,int radius){
     /* The floating bars are glass in every mode (they were before the effects); the maximum makes them the
        engine's frosted glass with its gloss and rims (2026-11-28). */
-    if((ui_effects==FX_MAX||gg_readable())||fx_aero()){bool clip=a->clip_active;Rect saved=a->clip;a->clip_active=true;a->clip=(Rect){0,0,CW,NH*2/3};glass_surface(a,r,radius,false);a->clip_active=clip;a->clip=saved;return;}  /* clipped: the bar draws its own shadow */
+    if((ui_effects==FX_MAX||gg_readable())||fx_aero()){bool clip=a->clip_active;Rect saved=a->clip;a->clip_active=true;a->clip=(Rect){0,0,CW,canvas_units(NH)};glass_surface(a,r,radius,false);a->clip_active=clip;a->clip=saved;return;}  /* clipped: the bar draws its own shadow */
     const uint32_t*frost=fx_frost(a);
     if(frost){frost_fill(a,r,radius,frost);veil(a,r,radius,PANEL,205);}
     else rounded(a,r,radius,PANEL);
@@ -643,7 +643,7 @@ static void card_back(App*a,Rect r,int radius,int action,const CardTone*t){
     if(max||fx_aero()){int was=fx_tone;fx_glow=t->ink;fx_tone=t->index;liquid_glass(a,r,radius,true,t->top,t->bottom,light?136u:168u);fx_glow=0u;fx_tone=was;}
     else{
         fx_over(a,r);
-        canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,t->top,t->bottom,228u);
+        canvas_rounded(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,t->top,t->bottom,228u);
         glass_edge(a,r,radius,2,0,0xffffffu,light?255u:70u,light?60u:0u);
         if(light)glass_edge(a,r,radius,2,0,EDGE,0,90u);
     }

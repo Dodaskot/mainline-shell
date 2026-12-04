@@ -255,10 +255,10 @@ MS_WINDOW_LIGHT = ../compositor/mainline-window-light-v1.xml
 MS_FRACTIONAL_SCALE = $(WAYLAND_PROTOCOLS)/staging/fractional-scale/fractional-scale-v1.xml
 MS_VIEWPORTER = $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml
 MS_PROTOCOLS = $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol.c $(MS_WL)/wlr-layer-shell-protocol.c $(MS_WL)/wlr-foreign-toplevel-protocol.c $(MS_WL)/mainline-window-light-v1.c \
-	$(MS_WL)/fractional-scale-protocol.c $(MS_WL)/viewporter-protocol.c
+	$(MS_WL)/fractional-scale-protocol.c $(MS_WL)/viewporter-protocol.c $(MS_WL)/wlr-output-management-protocol.c
 MS_WL_CFLAGS = $(shell pkg-config --cflags wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk)
 MS_WL_LIBS = $(shell pkg-config --libs wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk)
-MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h $(MS_WL)/protocols.stamp
+MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h $(MS_WL)/protocols.stamp
 .PHONY: wayland wayland-clean
 wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes
 
@@ -280,8 +280,10 @@ mainline-lock-keyboard-4.so: GTKLOCK_ABI_MAJOR = 4
 mainline-lock-keyboard.so mainline-lock-keyboard-4.so: lock_keyboard.c keyboard_rows.h lock_labels.h lock_cover.h lock_status.h font_data.h clock_font.h
 	$(CC) $(CFLAGS) -DGTKLOCK_ABI_MAJOR=$(GTKLOCK_ABI_MAJOR) -fPIC -shared lock_keyboard.c $(LDFLAGS) -o $@ $(shell pkg-config --cflags --libs gtk+-3.0)
 
-$(MS_WL)/protocols.stamp: Makefile $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER)
+$(MS_WL)/protocols.stamp: Makefile $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml
 	mkdir -p $(MS_WL)
+	wayland-scanner client-header wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/wlr-output-management-client-protocol.h
+	wayland-scanner private-code wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/wlr-output-management-protocol.c
 	wayland-scanner client-header $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml $(MS_WL)/presentation-time-client-protocol.h
 	wayland-scanner private-code $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml $(MS_WL)/presentation-time-protocol.c
 	wayland-scanner client-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $(MS_WL)/xdg-shell-client-protocol.h

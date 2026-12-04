@@ -1,0 +1,131 @@
+/* SPDX-License-Identifier: MIT
+ * The canvas density of a Mainline Shell session, chosen once before any canvas
+ * buffer exists (native_canvas.h). A layout unit is 1.5 canvas pixels, the
+ * density every page was tuned on; on outputs of scale 2 that canvas was
+ * stretched by 4/3 and text, icons and edges came out soft. A session whose
+ * every output has a scale of 1.75 or more now draws 2 canvas pixels to the
+ * unit, so the canvas lands on the output's own pixels. Any output below 1.75
+ * keeps the 1.5x canvas, which 1x and 1.5x outputs show exactly as before.
+ *
+ *   MAINLINE_SHELL_CANVAS_DENSITY=1.5|2  forces one;
+ *   a mobile session follows MAINLINE_SHELL_MOBILE_SCALE (the scale its
+ *   compositor gives the panel); otherwise the outputs are read once through
+ *   wlr-output-management. The density then holds for the renderer's life:
+ *   a later scale change takes effect when the renderer starts again.
+ */
+#ifndef MAINLINE_WAYLAND_DENSITY_H
+#define MAINLINE_WAYLAND_DENSITY_H
+#include <wayland-client.h>
+#include "wlr-output-management-client-protocol.h"
+
+enum { DENSITY_PROBE_HEADS = 16 };
+typedef struct { bool enabled; double scale; } DensityHead;
+typedef struct {
+    struct zwlr_output_manager_v1 *manager;
+    struct zwlr_output_head_v1 *proxies[DENSITY_PROBE_HEADS];
+    DensityHead heads[DENSITY_PROBE_HEADS];
+    int count;
+    bool done;
+} DensityProbe;
+
+static void density_head_name(void *data, struct zwlr_output_head_v1 *head, const char *name)
+{ (void)data; (void)head; (void)name; }
+static void density_head_description(void *data, struct zwlr_output_head_v1 *head, const char *text)
+{ (void)data; (void)head; (void)text; }
+static void density_head_size(void *data, struct zwlr_output_head_v1 *head, int32_t width, int32_t height)
+{ (void)data; (void)head; (void)width; (void)height; }
+/* Modes get no listener: their events are dropped. */
+static void density_head_mode(void *data, struct zwlr_output_head_v1 *head, struct zwlr_output_mode_v1 *mode)
+{ (void)data; (void)head; (void)mode; }
+static void density_head_enabled(void *data, struct zwlr_output_head_v1 *head, int32_t enabled)
+{ (void)head; ((DensityHead *)data)->enabled = enabled != 0; }
+static void density_head_current_mode(void *data, struct zwlr_output_head_v1 *head, struct zwlr_output_mode_v1 *mode)
+{ (void)data; (void)head; (void)mode; }
+static void density_head_position(void *data, struct zwlr_output_head_v1 *head, int32_t x, int32_t y)
+{ (void)data; (void)head; (void)x; (void)y; }
+static void density_head_transform(void *data, struct zwlr_output_head_v1 *head, int32_t transform)
+{ (void)data; (void)head; (void)transform; }
+static void density_head_scale(void *data, struct zwlr_output_head_v1 *head, wl_fixed_t scale)
+{ (void)head; ((DensityHead *)data)->scale = wl_fixed_to_double(scale); }
+static void density_head_finished(void *data, struct zwlr_output_head_v1 *head)
+{ (void)head; ((DensityHead *)data)->enabled = false; }
+static const struct zwlr_output_head_v1_listener density_head_listener = {
+    .name = density_head_name, .description = density_head_description, .physical_size = density_head_size,
+    .mode = density_head_mode, .enabled = density_head_enabled, .current_mode = density_head_current_mode,
+    .position = density_head_position, .transform = density_head_transform, .scale = density_head_scale,
+    .finished = density_head_finished,
+};
+
+static void density_manager_head(void *data, struct zwlr_output_manager_v1 *manager, struct zwlr_output_head_v1 *head)
+{
+    (void)manager;
+    DensityProbe *probe = data;
+    if (probe->count >= DENSITY_PROBE_HEADS) { zwlr_output_head_v1_destroy(head); return; }
+    int n = probe->count++;
+    probe->heads[n] = (DensityHead){ false, 1.0 };
+    probe->proxies[n] = head;
+    zwlr_output_head_v1_add_listener(head, &density_head_listener, &probe->heads[n]);
+}
+static void density_manager_done(void *data, struct zwlr_output_manager_v1 *manager, uint32_t serial)
+{ (void)manager; (void)serial; ((DensityProbe *)data)->done = true; }
+static void density_manager_finished(void *data, struct zwlr_output_manager_v1 *manager)
+{ (void)manager; ((DensityProbe *)data)->done = true; }
+static const struct zwlr_output_manager_v1_listener density_manager_listener = {
+    .head = density_manager_head, .done = density_manager_done, .finished = density_manager_finished,
+};
+
+static void density_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
+{
+    (void)version;
+    DensityProbe *probe = data;
+    if (!probe->manager && !strcmp(interface, zwlr_output_manager_v1_interface.name)) {
+        probe->manager = wl_registry_bind(registry, name, &zwlr_output_manager_v1_interface, 1);
+        zwlr_output_manager_v1_add_listener(probe->manager, &density_manager_listener, probe);
+    }
+}
+static void density_global_remove(void *data, struct wl_registry *registry, uint32_t name)
+{ (void)data; (void)registry; (void)name; }
+static const struct wl_registry_listener density_registry_listener = {
+    .global = density_global, .global_remove = density_global_remove,
+};
+
+/* The smallest scale of the enabled outputs, or 0 when they cannot be read. */
+static double density_output_scale(void)
+{
+    const char *socket = getenv("WAYLAND_DISPLAY");
+    if (!socket || !*socket) return 0;
+    struct wl_display *display = wl_display_connect(NULL);
+    if (!display) return 0;
+    DensityProbe probe = {0};
+    struct wl_registry *registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &density_registry_listener, &probe);
+    for (int round = 0; round < 4 && !probe.done; round++)
+        if (wl_display_roundtrip(display) < 0) break;
+    double least = 0;
+    if (probe.done)
+        for (int n = 0; n < probe.count; n++)
+            if (probe.heads[n].enabled && (least == 0 || probe.heads[n].scale < least)) least = probe.heads[n].scale;
+    for (int n = 0; n < probe.count; n++) zwlr_output_head_v1_destroy(probe.proxies[n]);
+    if (probe.manager) zwlr_output_manager_v1_destroy(probe.manager);
+    wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return least;
+}
+
+static void canvas_choose_density(void)
+{
+    const char *forced = getenv("MAINLINE_SHELL_CANVAS_DENSITY"), *profile = getenv("MAINLINE_SHELL_SESSION_PROFILE");
+    const char *mobile = getenv("MAINLINE_SHELL_MOBILE_SCALE");
+    int half = 3;
+    const char *why = "default";
+    if (forced && *forced) { half = strtod(forced, NULL) >= 1.75 ? 4 : 3; why = "MAINLINE_SHELL_CANVAS_DENSITY"; }
+    else if (profile && !strcmp(profile, "mobile") && mobile && *mobile) {
+        half = atoi(mobile) >= 2 ? 4 : 3; why = "MAINLINE_SHELL_MOBILE_SCALE";
+    } else {
+        double scale = density_output_scale();
+        if (scale > 0) { half = scale >= 1.75 ? 4 : 3; why = "outputs"; }
+    }
+    canvas_set_density(half);
+    if (half != 3) fprintf(stderr, "mainline-shell: canvas density %.1fx (%s)\n", canvas_unit, why);
+}
+#endif

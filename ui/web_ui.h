@@ -731,7 +731,7 @@ static void web_host(const char*url,char*out,size_t size){
 static void web_blit_smooth(App*a,const uint32_t*src,int sw,int sh,Rect r,int corner){
     int x0=nx(r.x),y0=nx(r.y),w=nx(r.w),h=nx(r.h),radius=nx(corner);if(w<=0||h<=0)return;
     if(radius*2>w)radius=w/2;
-    static int ix[NW],fx[NW];
+    static int ix[CANVAS_MAX_WIDTH],fx[CANVAS_MAX_WIDTH];
     int64_t step=((int64_t)sw<<16)/w;
     for(int x=0;x<w&&x<NW;x++){int64_t v=(int64_t)x*step+(step>>1)-(1<<15);if(v<0)v=0;ix[x]=(int)(v>>16);fx[x]=(int)((v>>8)&255);if(ix[x]>=sw-1){ix[x]=sw-2;fx[x]=255;}}
     int ytop=a->clip_active?nx(a->clip.y):0,ybottom=a->clip_active?nx(a->clip.y+a->clip.h):NH;

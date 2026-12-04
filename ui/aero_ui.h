@@ -491,8 +491,8 @@ static void w7_taskbar(App*a){
         if(button&&bph>=10*8&&(s[k].active||s[k].open||down||back))w7_nine(a,button,bpw,bph/10,s[k].active?(down?5:3):(down?2:0),task,3);
         else if(s[k].active||s[k].open||down||back){
             unsigned int fill=down?96u:(s[k].active?70u:28u),gloss=down?60u:(s[k].active?42u:18u);
-            canvas_rounded(a->pixels,b,nx(task.x),nx(task.y),nx(task.x+task.w),nx(task.y+task.h),(float)AERO_CORNER*1.5f,0xffffffu,0xc8dcf0u,fill);
-            canvas_rounded(a->pixels,b,nx(task.x),nx(task.y),nx(task.x+task.w),nx(task.y)+(nx(task.y+task.h)-nx(task.y))*45/100,(float)AERO_CORNER*1.5f,0xffffffu,0xffffffu,gloss);
+            canvas_rounded(a->pixels,b,nx(task.x),nx(task.y),nx(task.x+task.w),nx(task.y+task.h),(float)AERO_CORNER*canvas_unit,0xffffffu,0xc8dcf0u,fill);
+            canvas_rounded(a->pixels,b,nx(task.x),nx(task.y),nx(task.x+task.w),nx(task.y)+(nx(task.y+task.h)-nx(task.y))*45/100,(float)AERO_CORNER*canvas_unit,0xffffffu,0xffffffu,gloss);
             glass_edge(a,task,AERO_CORNER,2,0,0x000000u,s[k].active?120u:90u,s[k].active?140u:100u);
         }
         int side=bar_h==W7_BAR_THIN?48:58;
@@ -757,7 +757,7 @@ static void w7_render_shade(App*a){
     /* the window: its glass, its title with the red × that closes it */
     fx_over(a,sheet);
     const uint32_t*frost=fx_frost(a);
-    if(frost)frost_fill(a,sheet,AERO_CORNER,frost);else canvas_rounded(a->pixels,b,nx(sheet.x),nx(sheet.y),nx(sheet.x+sheet.w),nx(sheet.y+sheet.h),(float)AERO_CORNER*1.5f,PANEL,PANEL,235);
+    if(frost)frost_fill(a,sheet,AERO_CORNER,frost);else canvas_rounded(a->pixels,b,nx(sheet.x),nx(sheet.y),nx(sheet.x+sheet.w),nx(sheet.y+sheet.h),(float)AERO_CORNER*canvas_unit,PANEL,PANEL,235);
     glass_sheen(a,(Rect){sheet.x,sheet.y,sheet.w,62},AERO_CORNER,0xffffffu,46u);
     aero_rims(a,sheet,AERO_CORNER,0x000000u,150u,0xffffffu,170u,70u);
     {bool glow=aero_text_glow;aero_text_glow=true;
@@ -1022,7 +1022,7 @@ static void w7_card_frame(App*a,Rect r,const char*title){
     const uint32_t*frost=fx_frost(a);
     bool clip=a->clip_active;Rect saved=a->clip;a->clip_active=false;
     if(frost)frost_fill(a,f,AERO_CORNER,frost);
-    else canvas_rounded(a->pixels,b,nx(f.x),nx(f.y),nx(f.x+f.w),nx(f.y+f.h),(float)AERO_CORNER*1.5f,PANEL,PANEL,230);
+    else canvas_rounded(a->pixels,b,nx(f.x),nx(f.y),nx(f.x+f.w),nx(f.y+f.h),(float)AERO_CORNER*canvas_unit,PANEL,PANEL,230);
     a->clip_active=clip;a->clip=saved;
     glass_sheen(a,(Rect){f.x,f.y,f.w,52},AERO_CORNER,0xffffffu,46u);
     aero_rims(a,f,AERO_CORNER,0x000000u,150u,0xffffffu,170u,70u);
@@ -1366,7 +1366,7 @@ static void w7_blit_scaled(App*a,const uint32_t*src,int sw,int sh,float cx,float
     int dw=(int)((float)sw*scale),dh=(int)((float)sh*scale),dx0=(int)(cx-(float)dw*.5f),dy0=(int)(cy-(float)dh*.5f);
     int xa=dx0<0?0:dx0,xb=dx0+dw>NW?NW:dx0+dw,ya=dy0<0?0:dy0,yb=dy0+dh>NH?NH:dy0+dh;
     if(xb<=xa||yb<=ya)return;
-    static int columns[NW];float inv=1.f/scale;
+    static int columns[CANVAS_MAX_WIDTH];float inv=1.f/scale;
     for(int x=xa;x<xb;x++){int s=(int)((float)(x-dx0)*inv);columns[x]=s<0?0:(s>=sw?sw-1:s);}
     for(int y=ya;y<yb;y++){
         int s=(int)((float)(y-dy0)*inv);if(s>=sh)s=sh-1;
@@ -1411,11 +1411,11 @@ static void w7_compose(App*a){
                 w7_blit_scaled(a,w->scratch,sw,sh,(float)nx0+(float)sw*sc*.5f,(float)ny0+(float)sh*sc*.5f,s,al);
             }else if(scaled){
                 int dw=(int)((float)sw*sc),dh=(int)((float)sh*sc);
-                canvas_shadow(a->pixels,canvas_bounds(a),nx0,ny0,nx0+dw,ny0+dh,(float)AERO_CORNER*1.5f,0x000000u,110u);
+                canvas_shadow(a->pixels,canvas_bounds(a),nx0,ny0,nx0+dw,ny0+dh,(float)AERO_CORNER*canvas_unit,0x000000u,110u);
                 w7_blit_area(a,w->scratch,sw,sh,nx0,ny0,dw,dh);
                 w7_size_grip(a,nx0+dw,ny0+dh);
             }else{
-                canvas_shadow(a->pixels,canvas_bounds(a),nx0,ny0,nx0+sw,ny0+sh,(float)AERO_CORNER*1.5f,0x000000u,110u);
+                canvas_shadow(a->pixels,canvas_bounds(a),nx0,ny0,nx0+sw,ny0+sh,(float)AERO_CORNER*canvas_unit,0x000000u,110u);
                 w7_blit_scaled(a,w->scratch,sw,sh,(float)nx0+(float)sw*.5f,(float)ny0+(float)sh*.5f,1.f,255);
             }
             for(int i=w->shift_from;i<a->button_count;i++){Rect*q=&a->buttons[i].r;if(q->y>=r.y-2&&q->y<r.y+r.h){

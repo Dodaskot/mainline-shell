@@ -114,7 +114,7 @@ static ShellLayout layout_file_window(const App *a,int width,int height){
 static ShellLayout layout_file_text_window(const App *a,int width,int height){
     ShellLayout layout={0};
     DesktopTextLayout t=desktop_text_layout(a);
-    int band=MIN(height,CANVAS_MAX_HEIGHT*2/3-1);
+    int band=MIN(height,CANVAS_ATLAS_LP-1);
     if(t.page<=0||band<=0)return layout;
     if(!t.extra)layout_box(&layout,(Rect){0,0,t.page,band},0,0,1.0,0,0);
     else{
@@ -136,7 +136,7 @@ static ShellLayout layout_leaf_column_window(const App *a,int width,int height){
     if(o.page<=0||controls<=0)return layout;
     layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
     layout_box(&layout,(Rect){controls,0,o.page-controls,DESKTOP_CAPTION_LP},width-o.page+controls,0,1.0,0,0);
-    int body=MIN(height,CANVAS_MAX_HEIGHT*2/3-1)-DESKTOP_CAPTION_LP;
+    int body=MIN(height,CANVAS_ATLAS_LP-1)-DESKTOP_CAPTION_LP;
     if(body>0)layout_box(&layout,(Rect){0,DESKTOP_CAPTION_LP,o.page,body},o.left,DESKTOP_CAPTION_LP,1.0,0,0);
     layout_file_dialog_group(a,&layout,width,height);
     return layout;
@@ -658,7 +658,7 @@ static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wal
         ShellGroup group=layout->groups[i];
         Rect d=group.destination,s=group.source;
         d.x*=scale;d.y*=scale;d.w*=scale;d.h*=scale;
-        int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[NW];
+        int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[CANVAS_MAX_WIDTH];
         for(int x=0;x<sw;x++){
             int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
             xmap[x]=dx*NW/width;

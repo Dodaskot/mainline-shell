@@ -37,7 +37,7 @@ static bool recents_note_wanted(enum Screen s){return s!=HOME&&s!=RECENTS&&nav_s
 
 /* The pictures live in a fixed pool, never freed: an App copied whole (the page walk of the tests)
  * keeps valid pointers, and memory does not fragment. */
-static uint32_t recents_pool[RECENTS_MAX+1][RECENT_W*RECENT_H];
+static uint32_t recents_pool[RECENTS_MAX+1][(CANVAS_MAX_WIDTH/2)*(CANVAS_MAX_NATIVE_HEIGHT/2)];
 static uint32_t*recents_slot(const App*a){
     for(int k=0;k<=RECENTS_MAX;k++){bool used=false;for(int n=0;n<a->recent_count;n++)if(a->recents[n].shot==recents_pool[k])used=true;if(!used)return recents_pool[k];}
     return NULL;

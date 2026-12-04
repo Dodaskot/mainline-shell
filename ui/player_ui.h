@@ -26,7 +26,7 @@ static const char*player_output_label(const App*a){
 static bool player_blit(App*a,int x,int y,int w,int h,Rect clip){
     if(!a->mu.shm||!a->mu.frame_seq)return false;
     const uint32_t*head=(const uint32_t*)a->mu.shm;uint32_t fw=head[1],fh=head[2],stride=head[3];
-    if(!fw||!fh||fw>NW||fh>NATIVE_HEIGHT||stride<fw*4u)return false;
+    if(!fw||!fh||fw>(uint32_t)NW||fh>(uint32_t)NATIVE_HEIGHT||stride<fw*4u)return false;
     int dw=(int)fw,dh=(int)fh;
 #ifdef MAINLINE_SHELL
     /* A paused decoder may still hold the previous viewport-sized frame. */

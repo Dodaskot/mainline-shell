@@ -13,17 +13,51 @@
 #include <string.h>
 #include "theme_assets.h"
 
-#define NW 1080
-#define NATIVE_HEIGHT 2400
+/* Layout units are drawn CANVAS_HALF canvas pixels to two units: 3 is the 1.5x panel canvas every page was
+ * tuned on. A Mainline Shell session on a 2x output draws at 4 (canvas_set_density), so text, icons and the
+ * edges of shapes land on the output's own pixels instead of being stretched by 4/3 afterwards. */
+#define CANVAS_ATLAS_LP 4096   /* the desktop Files window's tall canvas, in layout units */
 #ifdef MAINLINE_SHELL
+#define CANVAS_MAX_HALF 4
+#define CANVAS_MAX_WIDTH (720*CANVAS_MAX_HALF/2)
+#define CANVAS_MAX_HEIGHT (CANVAS_ATLAS_LP*CANVAS_MAX_HALF/2)
+#define CANVAS_MAX_NATIVE_HEIGHT (1600*CANVAS_MAX_HALF/2)
+static int canvas_half=3;
+static float canvas_unit=1.5f;  /* canvas pixels per layout unit */
+static float canvas_ratio=1.f;  /* canvas_unit/1.5: the factor for canvas-pixel sizes tuned on the 1.5x canvas */
+static int canvas_width=1080,canvas_native_height=2400;
+#define NW canvas_width
+#define NATIVE_HEIGHT canvas_native_height
 /* Only the desktop Files window uses the taller atlas. The renderer and GPU
  * helper agree on this height for the lifetime of the window. */
-#define CANVAS_MAX_HEIGHT 6144
-static int canvas_height=NATIVE_HEIGHT;
+static int canvas_height=2400;
 #define NH canvas_height
 #else
+#define canvas_half 3
+#define canvas_unit 1.5f
+#define canvas_ratio 1.f
+#define NW 1080
+#define CANVAS_MAX_WIDTH NW
+#define NATIVE_HEIGHT 2400
 #define CANVAS_MAX_HEIGHT NATIVE_HEIGHT
+#define CANVAS_MAX_NATIVE_HEIGHT NATIVE_HEIGHT
+#define CANVAS_MAX_HALF 3
 #define NH NATIVE_HEIGHT
+#endif
+/* Layout units to canvas pixels (floor, as the 1.5x canvas always had it), and canvas pixels back to units. */
+static inline int nx(int value){return(value*canvas_half)>>1;}
+static inline int canvas_units(int pixels){return pixels*2/canvas_half;}
+static inline int canvas_units_ceil(int pixels){return (pixels*2+canvas_half-1)/canvas_half;}
+static inline int canvas_units_round(int pixels){return (pixels*2+canvas_half/2)/canvas_half;}
+/* A canvas-pixel size tuned on the 1.5x canvas, at this density: the same integer at 1.5x. */
+static inline int canvas_px(int pixels){return pixels*canvas_half/3;}
+#ifdef MAINLINE_SHELL
+static void canvas_set_density(int half){
+    if(half<3)half=3;
+    if(half>CANVAS_MAX_HALF)half=CANVAS_MAX_HALF;
+    canvas_half=half;canvas_unit=(float)half*.5f;canvas_ratio=half==3?1.f:canvas_unit/1.5f;
+    canvas_width=nx(720);canvas_native_height=nx(1600);canvas_height=canvas_native_height;
+}
 #endif
 
 typedef struct { int x0,y0,x1,y1; } Bounds;
@@ -45,7 +79,7 @@ typedef struct {
     uint32_t room_base;
 #endif
 } CanvasInk;
-static CanvasInk optical_ink[CANVAS_MAX_HEIGHT][NW];
+static CanvasInk optical_ink[CANVAS_MAX_HEIGHT][CANVAS_MAX_WIDTH];
 static struct { int left,right; } optical_span[CANVAS_MAX_HEIGHT];
 static uint32_t *optical_canvas;
 
@@ -358,7 +392,7 @@ static const unsigned char canvas_bayer[8][8]={{0,32,8,40,2,34,10,42},{48,16,56,
 /* Stretch a small backdrop to the panel. Ordered dither keeps the soft gradient from banding.
  * Panel rows between two source rows share them, so those are mixed across once for all of them. */
 static void canvas_backdrop(uint32_t*out,const uint8_t*source,int width,int height){
-    static float top[3][NW],bottom[3][NW],noise[8][NW];static bool noise_ready;
+    static float top[3][CANVAS_MAX_WIDTH],bottom[3][CANVAS_MAX_WIDTH],noise[8][CANVAS_MAX_WIDTH];static bool noise_ready;
     /* Worked out once, not at every call (2026-11-14 review). */
     if(!noise_ready){for(int y=0;y<8;y++)for(int x=0;x<NW;x++)noise[y][x]=(float)canvas_bayer[y][x&7]/64.f;noise_ready=true;}
     int mixed=-1;
@@ -396,10 +430,11 @@ static inline void canvas_mix_run(uint32_t*restrict out,const uint32_t*restrict 
 #define BLUR_W (NW/BLUR_STEP)
 #define BLUR_H (NH/BLUR_STEP)
 #define BLUR_MAX_H (CANVAS_MAX_HEIGHT/BLUR_STEP)
+#define BLUR_MAX_W (CANVAS_MAX_WIDTH/BLUR_STEP)
 #define BLUR_RADIUS 6
 /* One soft pass over the small picture: a running sum along each line, forwards and back. */
 static void canvas_blur_line(uint16_t*line,int count,int stride){
-    static uint16_t copy[BLUR_MAX_H>BLUR_W?BLUR_MAX_H:BLUR_W];
+    static uint16_t copy[BLUR_MAX_H>BLUR_MAX_W?BLUR_MAX_H:BLUR_MAX_W];
     for(int n=0;n<count;n++)copy[n]=line[n*stride];
     uint32_t sum=0;
     for(int n=-BLUR_RADIUS;n<=BLUR_RADIUS;n++)sum+=copy[n<0?0:(n>=count?count-1:n)];
@@ -412,9 +447,9 @@ static void canvas_blur_line(uint16_t*line,int count,int stride){
 /* A frosted copy of a frame, made once and shown as a still picture: reduced eight times,
  * softened twice each way, and stretched back with dither so the gradients do not band. */
 static void canvas_blur(uint32_t*restrict out,const uint32_t*restrict source){
-    static uint16_t plane[3][BLUR_MAX_H][BLUR_W];
-    static uint32_t upper[3][NW],lower[3][NW],noise[8][NW];
-    static int first[NW],second[NW],weight[NW];
+    static uint16_t plane[3][BLUR_MAX_H][BLUR_MAX_W];
+    static uint32_t upper[3][CANVAS_MAX_WIDTH],lower[3][CANVAS_MAX_WIDTH],noise[8][CANVAS_MAX_WIDTH];
+    static int first[CANVAS_MAX_WIDTH],second[CANVAS_MAX_WIDTH],weight[CANVAS_MAX_WIDTH];
     for(int y=0;y<BLUR_H;y++)for(int x=0;x<BLUR_W;x++){
         uint32_t red=0,green=0,blue=0;
         for(int dy=0;dy<BLUR_STEP;dy+=2){
@@ -425,7 +460,7 @@ static void canvas_blur(uint32_t*restrict out,const uint32_t*restrict source){
     }
     for(int c=0;c<3;c++)for(int pass=0;pass<2;pass++){
         for(int y=0;y<BLUR_H;y++)canvas_blur_line(plane[c][y],BLUR_W,1);
-        for(int x=0;x<BLUR_W;x++)canvas_blur_line(&plane[c][0][x],BLUR_H,BLUR_W);
+        for(int x=0;x<BLUR_W;x++)canvas_blur_line(&plane[c][0][x],BLUR_H,BLUR_MAX_W);
     }
     for(int x=0;x<NW;x++){
         int position=2*x+1-BLUR_STEP,cell=position<0?-1:position/(2*BLUR_STEP);

@@ -2542,10 +2542,10 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
     if(geteuid()==0){fprintf(stderr,"mainline-shell: run the Wayland session as an ordinary user\n");return 2;}
     const char *profile=getenv("MAINLINE_SHELL_SESSION_PROFILE");
     if(desktop_files_window()&&(!profile||strcmp(profile,"mobile"))){
-        uint32_t *pixels=realloc(a->pixels,(size_t)NW*CANVAS_MAX_HEIGHT*sizeof(*pixels));
+        uint32_t *pixels=realloc(a->pixels,(size_t)NW*nx(CANVAS_ATLAS_LP)*sizeof(*pixels));
         if(!pixels){perror("desktop Files canvas");return 1;}
         a->pixels=pixels;
-        canvas_height=CANVAS_MAX_HEIGHT;
+        canvas_height=nx(CANVAS_ATLAS_LP);
         if(a->backdrop){free(a->backdrop);a->backdrop=NULL;theme_backdrop(a);}
     }
     if(!shell_wl_paths(a))return 2;

@@ -5,7 +5,7 @@
 /* Forms keep a small independent raster. Their logical input coordinates are
  * outside the tall Files atlas, so the list can use its ordinary full height. */
 enum {
-    DESKTOP_FILE_DIALOG_Y=CANVAS_MAX_HEIGHT*2/3,
+    DESKTOP_FILE_DIALOG_Y=CANVAS_ATLAS_LP,
     DESKTOP_FILE_DIALOG_WIDTH=438,
     DESKTOP_FILE_DIALOG_SEARCH_HEIGHT=320,
     DESKTOP_FILE_DIALOG_PATH_HEIGHT=208,
@@ -13,14 +13,14 @@ enum {
     DESKTOP_FILE_DIALOG_TARGET_HEIGHT=282,
     DESKTOP_FILE_REVIEW_PATH_LINES=3,
     DESKTOP_FILE_DIALOG_MAX_HEIGHT=460,
-    DESKTOP_FILE_DIALOG_PIXELS=MAX(DESKTOP_FILE_REVIEW_HEIGHT,DESKTOP_FILE_DIALOG_MAX_HEIGHT)*3/2,
+    DESKTOP_FILE_DIALOG_PIXELS=MAX(DESKTOP_FILE_REVIEW_HEIGHT,DESKTOP_FILE_DIALOG_MAX_HEIGHT)*CANVAS_MAX_HALF/2,
 };
 /* The PC leaf dialogs (desktop_file_leaf.h): reviews, prompts, discard and results. */
 static bool desktop_leaf_dialog(const App *a);
 static int desktop_leaf_dialog_height(App *a,int width);
 static int desktop_leaf_dialog_draw(App *a,Rect form,bool draw);
 static void desktop_leaf_dialog_background(App *a);
-static uint32_t desktop_file_dialog_pixels[NW*DESKTOP_FILE_DIALOG_PIXELS];
+static uint32_t desktop_file_dialog_pixels[CANVAS_MAX_WIDTH*DESKTOP_FILE_DIALOG_PIXELS];
 
 static Rect desktop_file_dialog_form(const App *a){
     if(desktop_leaf_dialog(a)){
@@ -42,7 +42,7 @@ static Rect desktop_file_dialog_field(const App *a){
 
 static void desktop_file_dialog_pane(App *a,Rect box,int radius,uint32_t top,uint32_t bottom){
     canvas_rounded(a->pixels,canvas_bounds(a),nx(box.x),nx(box.y),nx(box.x+box.w),nx(box.y+box.h),
-                   (float)radius*1.5f,top,bottom,255);
+                   (float)radius*canvas_unit,top,bottom,255);
     if(ui_effects!=FX_OFF){
         glass_edge(a,box,radius,2,0,0xffffffu,fx_light()?170u:60u,fx_light()?78u:20u);
         glass_edge(a,box,radius,1,2,ui_theme->shadow,25,fx_light()?50u:70u);

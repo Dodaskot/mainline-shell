@@ -235,7 +235,7 @@ static void desktop_text_folder(const App *a,char *out,size_t size){
 }
 
 static int desktop_text_measure(const char *s,int font){
-    return (desktop_single_line(s,font,-1)->measured*2+2)/3;
+    return canvas_units_ceil(desktop_single_line(s,font,-1)->measured);
 }
 
 static void desktop_text_pill(App *a,const DesktopTextLayout *o){
@@ -402,7 +402,7 @@ static void desktop_text_paint_foreground(App *a,uint32_t *pixels,int width,int 
     cairo_clip(cr);
     size_t start,end;
     mobile_text_range(a,&start,&end);
-    const double unit=1./(1.5*PANGO_SCALE);
+    const double unit=1./((double)canvas_unit*PANGO_SCALE);
     unsigned first=(unsigned)(a->fs_scroll/TEXT_ROW_HEIGHT);
     for(unsigned index=first;index<a->text_row_count;index++){
         double y=content.y+(double)((int64_t)index*TEXT_ROW_HEIGHT-(int64_t)a->fs_scroll);
@@ -423,7 +423,7 @@ static void desktop_text_paint_foreground(App *a,uint32_t *pixels,int width,int 
         }
         cairo_save(cr);
         cairo_translate(cr,content.x,y);
-        cairo_scale(cr,1./1.5,1./1.5);
+        cairo_scale(cr,1./(double)canvas_unit,1./(double)canvas_unit);
         cairo_set_source_rgb(cr,((TEXT>>16)&255u)/255.,((TEXT>>8)&255u)/255.,(TEXT&255u)/255.);
         cairo_move_to(cr,(double)row->x/PANGO_SCALE,DESKTOP_TEXT_BASELINE);
         pango_cairo_show_layout_line(cr,row->line);
@@ -867,7 +867,7 @@ static void desktop_leaf_toast_pill(App *a,Rect r){
 }
 
 static int desktop_leaf_toast_width(const App *a,int room){
-    return MIN(room,(desktop_single_line(tr(a->toast),DESKTOP_FONT_BODY,-1)->measured*2+2)/3+60);
+    return MIN(room,canvas_units_ceil(desktop_single_line(tr(a->toast),DESKTOP_FONT_BODY,-1)->measured)+60);
 }
 
 static Rect desktop_photo_toast_band(const App *a);

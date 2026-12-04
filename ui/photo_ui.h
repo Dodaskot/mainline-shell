@@ -527,7 +527,7 @@ static DesktopPhotoWide desktop_photo_wide_layout(const App *a){
     if(a->toast_until){
         /* Beside the picture, never over it: the picture is painted after the groups. */
         int room=o.columns?side_w:o.picture.w;
-        int w=MIN(room,(desktop_single_line(tr(a->toast),DESKTOP_FONT_BODY,-1)->measured*2+2)/3+60);
+        int w=MIN(room,canvas_units_ceil(desktop_single_line(tr(a->toast),DESKTOP_FONT_BODY,-1)->measured)+60);
         if(o.columns)o.toast=(Rect){o.side.x,o.side.y+o.side.h+gap,w,DESKTOP_CONTROL_LP};
         else{
             o.picture.h=MAX(1,o.picture.h-DESKTOP_CONTROL_LP-8);
@@ -537,7 +537,7 @@ static DesktopPhotoWide desktop_photo_wide_layout(const App *a){
     /* Bands below the page; the picture's band only takes the pointer. */
     int y=height+24;
     o.k=fmin(1.,(double)(CW-16)/o.picture.w);
-    o.k=fmin(o.k,(double)MAX(64,CANVAS_MAX_HEIGHT*2/3-y-side_h-tool_h-200)/o.picture.h);
+    o.k=fmin(o.k,(double)MAX(64,CANVAS_ATLAS_LP-y-side_h-tool_h-200)/o.picture.h);
     o.band_picture=(Rect){8,y,MAX(1,(int)lround(o.picture.w*o.k)),MAX(1,(int)lround(o.picture.h*o.k))};
     y+=o.band_picture.h+24;
     if(o.columns){o.band_side=(Rect){8,y,side_w,side_h};y+=side_h+24;}
@@ -833,7 +833,7 @@ static void render_photo_view(App*a){
     const PhotoItem*it=photo_item(a);
     bool shown=it&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
     if(a->ph.pixels&&a->ph.shown[0]){
-        photo_draw(a,0,0,NW,NATIVE_HEIGHT,0x000000u,a->ph.swipe_dx*3/2,a->ph.dragging||a->ph.swiping);
+        photo_draw(a,0,0,NW,NATIVE_HEIGHT,0x000000u,a->ph.swipe_dx*canvas_half/2,a->ph.dragging||a->ph.swiping);
         /* the picture before, while the next one comes or cannot: dimmed, so it is not taken for the one named */
         if(!shown)veil(a,(Rect){0,0,CW,CH},0,0x000000u,205);
     }

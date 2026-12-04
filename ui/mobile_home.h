@@ -131,7 +131,7 @@ static void mobile_glow(App *a,Rect r,int radius,int tone,int blur,unsigned stre
                                    mix_rgb(ui_theme->accent,0xffffffu,120u);
     uint32_t halo=mix_rgb(glow,0xffffffu,light?lift:120u);
     fx_over(a,(Rect){r.x-14,r.y-14,r.w+28,r.h+28});
-    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,
                        0,0,nx(blur),halo,light?strength:strength*2u/3u);
 }
 

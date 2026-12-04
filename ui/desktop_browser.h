@@ -225,12 +225,12 @@ static void desktop_browser_draw_entry(App *a,Rect box){
         a->clip=(Rect){left,top,MAX(0,right-left),MAX(0,bottom-top)};
     }
     if(caret!=anchor){
-        int left=(int)floor((x+MIN(caret,anchor))/1.5);
-        int right=(int)ceil((x+MAX(caret,anchor))/1.5);
+        int left=(int)floor((x+MIN(caret,anchor))/(double)canvas_unit);
+        int right=(int)ceil((x+MAX(caret,anchor))/(double)canvas_unit);
         veil(a,(Rect){left,y,right-left,20},5,ORANGE,70);
     }
     desktop_paint_layout(a,x,nx(box.y+11),TEXT,layout);
-    if(caret==anchor&&web_caret_on(a))rectangle(a,(Rect){(int)floor((x+caret)/1.5),y,1,20},ORANGE);
+    if(caret==anchor&&web_caret_on(a))rectangle(a,(Rect){(int)floor((x+caret)/(double)canvas_unit),y,1,20},ORANGE);
     a->clip=previous;a->clip_active=clipped;
 }
 

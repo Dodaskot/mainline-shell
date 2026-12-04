@@ -6,8 +6,9 @@
 
 static bool desktop_system_text(const char *s)
 {
-    /* Mainline Luma: every UI label is shaped and painted from one Pango layout. */
-    if (mainline_material_font()) return true;
+    /* Mainline Luma: every UI label is shaped and painted from one Pango layout. The atlases hold
+       1.5x canvas glyphs only, so a denser canvas shapes every label too (native_canvas.h). */
+    if (mainline_material_font() || canvas_half != 3) return true;
     while (*s) {
         uint32_t cp = utf8_next(&s);
         if (cp < 127) continue;
@@ -75,8 +76,10 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600, 500, 400, 700, 700, 700, 700, 600};
     static const int baseline[] = {29, 38, 48, 71, 29, 29, 22, 19, 25, 23, 20, 132, 31, 37, 31, 23};
     /* A scoped glass role keeps its own size, weight and baseline in Luma. */
+    /* Sizes and baselines are 1.5x canvas pixels; a denser canvas scales them (native_canvas.h). */
     double pixels = semantic >= 0 ? glass_font_size_eighths[semantic] / 8.0 : size[font];
     item->baseline = semantic >= 0 ? glass_font_baseline[semantic] : baseline[font];
+    if (canvas_half != 3) item->baseline = (int)lround(item->baseline * (double)canvas_ratio);
     pango_font_description_set_family(desc, font == 4 || font == 5 ? "monospace" : material ? family : "sans-serif");
     int font_weight = semantic >= 0 ? glass_font_weight[semantic] : weight[font];
     /* Luma has Regular and Semibold. Its Regular draws 14-17% less ink than the Adwaita Sans it
@@ -85,7 +88,7 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
        Medium weight (measured), so it sets every label but large Regular display text. */
     if (material) font_weight = font_weight >= 500 || pixels < 40 ? 600 : 400;
     pango_font_description_set_weight(desc, (PangoWeight)font_weight);
-    pango_font_description_set_absolute_size(desc, pixels * PANGO_SCALE);
+    pango_font_description_set_absolute_size(desc, pixels * (double)canvas_ratio * PANGO_SCALE);
     pango_layout_set_font_description(item->layout, desc);
     pango_font_description_free(desc);
     pango_layout_set_text(item->layout, item->text, -1);
@@ -243,7 +246,7 @@ static int desktop_editor_x(App *a, int index)
 {
     PangoRectangle strong;
     pango_layout_get_cursor_pos(a->desktop_editor->layout, index, &strong, NULL);
-    return (PANGO_PIXELS(strong.x) * 2 + 1) / 3;
+    return canvas_units_round(PANGO_PIXELS(strong.x));
 }
 
 static size_t desktop_editor_position(App *a, const char *s, int row, int x)
@@ -271,12 +274,12 @@ static void desktop_editor_paint(App *a, Rect box, unsigned first, size_t scroll
             int *ranges=NULL,count=0;
             pango_layout_line_get_x_ranges(row->line,(int)MAX(start,line_start),(int)MIN(end,line_end),&ranges,&count);
             for(int n=0;n<count;n++){
-                int left=(PANGO_PIXELS(ranges[2*n])*2+1)/3,right=(PANGO_PIXELS(ranges[2*n+1])*2+1)/3;
+                int left=canvas_units_round(PANGO_PIXELS(ranges[2*n])),right=canvas_units_round(PANGO_PIXELS(ranges[2*n+1]));
                 veil(a,(Rect){box.x+left,box.y+y,MAX(1,right-left),TEXT_ROW_HEIGHT},3,ORANGE,75);
             }
             g_free(ranges);
         }
-        cairo_move_to(cr, (double)row->x / PANGO_SCALE, nx(y) + 29);
+        cairo_move_to(cr, (double)row->x / PANGO_SCALE, nx(y) + canvas_px(29));
         pango_cairo_show_layout_line(cr, row->line);
     }
     cairo_destroy(cr);

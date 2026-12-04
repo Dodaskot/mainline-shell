@@ -446,7 +446,7 @@ static void desktop_settings_glow(App *a,Rect r,int radius,int tone){
     uint32_t base=tone>=0&&tone<6?ui_theme->tile_ink[tone]:ORANGE;
     uint32_t halo=fx_light()?mix_rgb(base,0xffffffu,90u):mix_rgb(base,0xffffffu,40u);
     fx_over(a,(Rect){r.x-10,r.y-10,r.w+20,r.h+20});
-    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*1.5f,
+    canvas_drop_shadow(a->pixels,canvas_bounds(a),nx(r.x),nx(r.y),nx(r.x+r.w),nx(r.y+r.h),(float)radius*canvas_unit,
                        0,0,nx(8),halo,fx_light()?230u:170u);
 }
 

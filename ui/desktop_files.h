@@ -299,7 +299,7 @@ static int desktop_file_body_bottom(const App *a){
     const int minimum=FILE_LIST_TOP+(desktop_files_grid?134:46+72)+24;
     const int footer=desktop_file_footer_height(a);
     const int maximum=NH>NATIVE_HEIGHT
-        ? NH*2/3-DESKTOP_FILE_PLACES_HEIGHT-footer-20 : DESKTOP_FILE_PLACES_TOP-10;
+        ? canvas_units(NH)-DESKTOP_FILE_PLACES_HEIGHT-footer-20 : DESKTOP_FILE_PLACES_TOP-10;
     const int remainder=footer+DESKTOP_FILE_BODY-DESKTOP_FILE_TOOLBAR;
     int width=desktop_file_output_width-18,height=desktop_file_output_height-DESKTOP_FILE_MARGIN;
     if(width<=0||height<=0)return maximum;
