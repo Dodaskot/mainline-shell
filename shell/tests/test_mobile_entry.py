@@ -22,11 +22,14 @@ class MobileEntryTest(unittest.TestCase):
         self.runtime = self.root / "runtime"
         for directory in (self.bin, self.lib, self.runtime):
             directory.mkdir(mode=0o700)
-        self.command(self.bin / "systemd-inhibit", """#!/bin/sh
-printf '%s\n' "$@" > "$TEST_STATE/inhibitor"
-[ "${TEST_DENY:-}" != yes ] || exit 13
-shift 4
-exec "$@"
+        self.command(self.lib / "mobile_inhibit.py", """#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+(Path(os.environ["TEST_STATE"]) / "inhibitor").write_text("\\n".join(sys.argv[1:]))
+if os.environ.get("TEST_DENY") == "yes":
+    sys.exit(13)
+os.environ["MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK"] = "1"
+os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
 """)
         self.command(self.bin / "dbus-run-session", """#!/bin/sh
 test "$1" = --
@@ -129,10 +132,8 @@ echo 'dimensions: 1280x1024 pixels'
     def test_native_transfers_logind_power_handling_before_start(self):
         self.assertEqual(self.invoke().returncode, 0)
         inhibitor = (self.root / "inhibitor").read_text().splitlines()
-        self.assertEqual(inhibitor[:3], [
-            "--what=handle-power-key", "--mode=block", "--who=Mainline Shell",
-        ])
-        self.assertEqual(inhibitor[4:6], ["env", "MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK=1"])
+        self.assertEqual(inhibitor, [str(self.lib / "mainline-compositor"),
+                                     "--", str(self.lib / "mobile-session-start")])
         args, env = self.compositor()
         self.assertEqual(args[0], "--")
         self.assertEqual(env["MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK"], "1")

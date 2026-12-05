@@ -48,7 +48,7 @@ install -m644 "$artifacts/mainline-lock-keyboard-4.so" "$lib/lock-keyboard-4.so"
 install -m755 "$artifacts/mainline-compositor" "$root/shell/session/mobile-session-start" "$lib/"
 install -m644 "$root"/shell/*.py "$root"/archive_members.py "$root"/file_types.py \
     "$root"/theme_codec.py "$root"/terminal.py "$root"/operation_lock.py "$lib/"
-install -m644 "$root/shell/session/lock.ui" "$root/shell/session/keyboard.py" "$root/shell/session/navigation.py" "$root/shell/session/mobile_control.py" "$lib/"
+install -m644 "$root/shell/session/lock.ui" "$root/shell/session/keyboard.py" "$root/shell/session/mobile_control.py" "$root/shell/session/mobile_inhibit.py" "$lib/"
 install -m644 "$root/shell/session/desktop_terminal.py" "$root/shell/session/desktop_widgets.py" \
     "$root/shell/session/desktop_state.py" "$root/shell/session/desktop_material.py" "$lib/"
 # Mainline Soft Glass icons and Mainline Luma: found in materials/ beside the Shell's library.

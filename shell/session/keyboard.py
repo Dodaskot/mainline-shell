@@ -69,8 +69,8 @@ class Keyboard:
         self.reserve(visible)
 
     def preferences_changed(self):
-        if self.process and self.process.poll() is None:
-            self.process.send_signal(signal.SIGUSR1)
+        # The native renderer watches the same settings file itself.
+        pass
 
     def check_process(self, child):
         if child is not self.process:
