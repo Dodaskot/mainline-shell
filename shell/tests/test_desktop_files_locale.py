@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Check German and Ukrainian Files controls and literal filenames in a Wayland session."""
 import argparse
+import csv
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 import json
@@ -11,7 +12,7 @@ import subprocess
 import time
 import unicodedata
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 import ocr_text
 from private_bus import start_private_test
@@ -148,7 +149,7 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                 return found
             return None
 
-        def capture_text(filename, *labels, crop=None, segmentation="11"):
+        def capture_text(filename, *labels, crop=None, segmentation="11", subtitle=False):
             def heading_visible():
                 capture(filename)
                 screenshot = output / filename
@@ -157,15 +158,43 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                     ocr_input = output / (screenshot.stem + "-ocr.png")
                     with Image.open(screenshot) as image:
                         frame = image.crop(crop) if crop else image
-                        # The thin strokes of small labels survive a 3x Lanczos crop; a whole frame stays 2x.
-                        factor = 3 if crop else 2
-                        frame.resize((frame.width * factor, frame.height * factor),
-                                     Image.Resampling.LANCZOS).save(ocr_input)
-                words = subprocess.check_output(
-                    ["tesseract", ocr_input, "stdout", "-l", locale.ocr, "--psm", segmentation],
-                    env=dict(env, OMP_THREAD_LIMIT="1"), stderr=subprocess.DEVNULL, text=True, timeout=8)
+                        if subtitle:
+                            # The tinted subtitle loses thin numerals when OCR segments both lines together.
+                            line = ImageOps.autocontrast(frame.convert("L"))
+                            ImageOps.expand(line, border=8, fill=255).save(ocr_input)
+                        else:
+                            # The thin strokes of small labels survive a 3x Lanczos crop; a whole frame stays 2x.
+                            factor = 3 if crop else 2
+                            frame.resize((frame.width * factor, frame.height * factor),
+                                         Image.Resampling.LANCZOS).save(ocr_input)
+                ocr_env = dict(env, OMP_THREAD_LIMIT="1")
+
+                def read_ocr(*args):
+                    return subprocess.check_output(["tesseract", *args], env=ocr_env, stderr=subprocess.DEVNULL,
+                                                   text=True, timeout=8)
+
+                if subtitle and language == "uk":
+                    # The numeral 3 and the Cyrillic з have nearly identical outlines. First
+                    # locate the word between the two painted labels, then read it as numerals.
+                    tsv = read_ocr(ocr_input, "stdout", "-l", locale.ocr, "--psm", "7", "tsv")
+                    tokens = [row for row in csv.DictReader(tsv.splitlines(), delimiter="\t") if row["text"]]
+                    if len(tokens) != 3 or tokens[0]["text"].casefold() != "за" or tokens[2]["text"].casefold() != "днів":
+                        return None
+                    left, top, width, height = (int(tokens[1][key]) for key in ("left", "top", "width", "height"))
+                    digits_input = output / (screenshot.stem + "-digits.png")
+                    with Image.open(ocr_input) as image:
+                        digits = image.crop((left - 2, top - 2, left + width + 2, top + height + 2))
+                        digits = digits.resize((digits.width * 2, digits.height * 2), Image.Resampling.LANCZOS)
+                        ImageOps.expand(digits, border=12, fill=255).save(digits_input)
+                    numeral = read_ocr(digits_input, "stdout", "-l", "eng", "--psm", "7", "-c",
+                                       "tessedit_char_whitelist=0123456789").strip()
+                    words = f'{tokens[0]["text"]} {numeral} {tokens[2]["text"]}'
+                else:
+                    words = read_ocr(ocr_input, "stdout", "-l", locale.ocr, "--psm", segmentation)
                 (output / (screenshot.stem + ".ocr.txt")).write_text(words)
                 text = normalized_label(words)
+                if subtitle:
+                    return text if ocr_text.matches(words, labels[0]) else None
                 # Each label must be painted as often as it is listed. OCR may substitute one glyph
                 # of the face (single-storey а read as о); digits and short words must still be exact.
                 return text if all(ocr_text.count(words, label) >= labels.count(label) for label in labels) else None
@@ -354,12 +383,31 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             return found if locale.search in found and set(NAMES).intersection(found) == set(expected) else None
 
         assert initial[locale.search].do_action(0)
+        date_readings = []
         for index, value in enumerate(locale.dates):
             option = filter_option(value)
+            assert option.get_name() == f"{locale.modified} · {value}"
             assert box(option)[2] > 0 and box(option)[3] > 0
-            capture_text(f"modified-{index}.png", locale.modified, value, crop=filter_crop(option), segmentation="6")
+            crop = filter_crop(option)
+            if mobile and index in (1, 2):
+                left, top, right, bottom = crop
+                width, height = right - left, bottom - top
+                heading = (left + round(.05 * width), top, right, top + height // 2)
+                line = (left + round(.05 * width), top + round(.54 * height),
+                        left + width // 2, top + round(.91 * height))
+                capture_text(f"modified-{index}-heading.png", locale.modified, crop=heading, segmentation="7")
+                date_readings.append(capture_text(f"modified-{index}.png", value, crop=line,
+                                                  segmentation="7", subtitle=True))
+            else:
+                capture_text(f"modified-{index}.png", locale.modified, value, crop=crop, segmentation="6")
             if index < len(locale.dates) - 1:
                 assert option.do_action(0)
+        if mobile:
+            seven, thirty = date_readings
+            assert not ocr_text.matches(seven, locale.dates[1].replace("7", "70"))
+            assert not ocr_text.matches(seven, locale.dates[1].replace("7", "1"))
+            assert not ocr_text.matches(seven, locale.dates[2])
+            assert not ocr_text.matches(thirty, locale.dates[1])
         assert nodes(locale.filters)[locale.apply].do_action(0)
         monthly = wait_for(lambda: dated_files(*NAMES[1:]), "only the 30-day literal filenames", client)
         capture("files-last-thirty-days.png")
