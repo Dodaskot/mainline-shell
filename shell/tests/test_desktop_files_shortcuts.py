@@ -271,7 +271,7 @@ def exercise(stage, output):
                         client).get_state_set().contains(Atspi.StateType.ENABLED)
         click("Paste", popup=True)
         wait_for(lambda: node("Paste", frame_name="Text actions") is None, "editor menu closes after paste", client)
-        wait_for(lambda: named("Text").get_text(0, -1) == marker, "clipboard text replaced the selection", client)
+        wait_for(lambda: Atspi.Text.get_text(named("Text"),0,-1) == marker, "clipboard text replaced the selection", client)
         assert re.search(r"wl_data_source#\d+\.send\(", (output / "files-wayland.log").read_text())
         capture("09-editor-pasted")
 
