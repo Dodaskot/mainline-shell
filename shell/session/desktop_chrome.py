@@ -46,6 +46,8 @@ class Panel:
     def __init__(self, desktop, name):
         self.desktop = desktop
         self.name = name
+        self.dense = desktop.outputs[name]["scale"] >= 1.75
+        self.popup_open = False
         self.born = time.monotonic()
         self.last_profile = None
         self.undo_profile = None
@@ -252,7 +254,13 @@ class Desktop:
                 self.restore_layout()
             except ERRORS as error:
                 log(f"Could not restore display layout: {error}")
-        for name in self.outputs:
+        for name, output in self.outputs.items():
+            panel = self.panels.get(name)
+            # Density is chosen before allocating a renderer canvas. Keep an open
+            # editor (and its draft) until dismissal, then replace just this output.
+            if (panel and not panel.popup_open and not os.environ.get("MAINLINE_SHELL_CANVAS_DENSITY")
+                    and panel.dense != (output["scale"] >= 1.75)):
+                self.panels.pop(name).stop()
             if name not in self.panels and name not in self.retries:
                 self.spawn(name)
             if name in self.panels:
@@ -399,7 +407,13 @@ class Desktop:
 
     def request(self, panel, req):
         if req.get("op") == "popup-opened":
+            panel.popup_open = True
             self.dismiss_others(panel)
+            return
+        if req.get("op") == "popup-closed":
+            panel.popup_open = False
+            # A new popup can follow in the next packet of the same dispatch.
+            GLib.timeout_add(120, self.reconcile)
             return
         if self.locked or req.get("op") != "action":
             return
