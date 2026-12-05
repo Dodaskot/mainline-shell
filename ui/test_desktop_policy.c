@@ -755,10 +755,15 @@ static void desktop_glass_test(App *a,const char *helper){
     DesktopAppBatch *batch=desktop_batch(0);batch->loaded=true;batch->number=0;batch->count=1;
     DesktopApp *entry=&batch->entries[0];
     copy(entry->name,sizeof(entry->name),"Test launcher");
-    entry->has_icon=true;
-    for(int i=0;i<DESKTOP_ICON_PX*DESKTOP_ICON_PX;i++){
-        entry->icon[i*4]=180;entry->icon[i*4+1]=60;entry->icon[i*4+2]=36;entry->icon[i*4+3]=255;
-    }
+    char icon_path[]="/tmp/mainline-policy-icon-XXXXXX.svg";
+    int icon_fd=mkstemps(icon_path,4);assert(icon_fd>=0);
+    const char icon_svg[]="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'>"
+        "<rect width='48' height='48' fill='#b43c24'/></svg>";
+    assert(write(icon_fd,icon_svg,sizeof(icon_svg)-1)==(ssize_t)(sizeof(icon_svg)-1));
+    assert(close(icon_fd)==0);
+    copy(entry->icon_path,sizeof(entry->icon_path),icon_path);
+    entry->has_icon=icon_raster(entry->icon_path,nx(48))!=NULL;
+    assert(entry->has_icon);
     assert(gg_client_start(helper,NULL,-1));
     glass_style_set(GLASS_REAL);
     for(size_t t=0;t<sizeof(profiles)/sizeof(*profiles);t++){
@@ -801,6 +806,7 @@ static void desktop_glass_test(App *a,const char *helper){
     ui_effects=FX_OFF;a->screen=HOME;desktop_state.view=0;render(a);
     assert(!gg_mode&&!gg_count&&!glass_inlay);
     gg_client_stop(false);
+    assert(unlink(icon_path)==0);
     puts("PASS desktop glass, symbol isolation, icon underlay, Balanced, Maximum and effects off");
 }
 

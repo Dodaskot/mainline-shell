@@ -391,8 +391,10 @@ class OwnedSessionTest(unittest.TestCase):
         app = mock.Mock()
         app.launch.return_value = True
         identifier = 'org.test.Name;not-a-shell-command.desktop'
-        with mock.patch.object(desktop, 'applications', return_value={identifier:app}), mock.patch.object(desktop, 'application_workspace'):
+        with mock.patch.object(desktop, 'applications', return_value={identifier:app}), \
+                mock.patch.object(subprocess, 'run') as command:
             value = desktop.launch(identifier)
+            command.assert_not_called()
         self.assertEqual(value['app_id'], identifier)
         app.launch.assert_called_once_with([], None)
 
