@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""mainline-shell --chrome OUTPUT on a private headless compositor: two layer surfaces of one renderer process
-(mainline-topbar and mainline-handle), each a frame in AT-SPI under "Mainline Shell panel — OUTPUT", input routed to
+"""mainline-shell --chrome OUTPUT on a private headless compositor: output-local surfaces of one renderer process
+(wallpaper, panel, dock and its shadow), each a frame in AT-SPI under "Mainline Shell panel — OUTPUT", input routed to
 the surface under the pointer (a workspace key, a dock item), the shell's own protocols bound (mainline_desktop_v1,
 and mainline_overview_v1 admitted by the executable's inode), and no process started for data.
 
@@ -141,18 +141,21 @@ def run_test(stage, out):
                                                         text=True)
         chrome = stack.enter_context(process([stage / "bin/mainline-shell", "--chrome", OUTPUT], env, out / "chrome.log"))
         found = wait_for(lambda: (f := frames()) and "Top panel" in f and "Dock" in f and
-                         len(f["Top panel"]["buttons"]) >= 3 and f, "two layer surfaces in AT-SPI", chrome)
+                         len(f["Top panel"]["buttons"]) >= 3 and f, "panel and dock controls in AT-SPI", chrome)
         receipt["frames"] = found
         log = (out / "chrome.log").read_text()
         receipt["log"] = log
-        assert "mode --chrome HEADLESS-1 surfaces=2" in log, log
+        assert "mode --chrome HEADLESS-1 surfaces=4" in log, log
+        assert {"Wallpaper", "Dock shadow"} <= found.keys(), found
         assert "desktop=available" in log and "overview=available" in log, log
         top, dock = found["Top panel"], found["Dock"]
         assert top["role"] == "frame" and dock["role"] == "frame", found
         assert top["size"] == [LOGICAL[0] - 8, 42], top
-        assert list(top["buttons"]) == ["Workspace 1 · Windows 0 · Active", "Workspace 2 · Windows 0",
-                                        "Workspace 3 · Windows 0"], top["buttons"]
-        assert list(dock["buttons"]) == ["Files", "Settings", "External probe"], dock["buttons"]
+        assert list(top["buttons"])[:3] == ["Workspace 1 · Windows 0 · Active", "Workspace 2 · Windows 0",
+                                            "Workspace 3 · Windows 0"], top["buttons"]
+        assert {"Power", "Notifications", "Quick settings"} <= top["buttons"].keys(), top["buttons"]
+        assert list(dock["buttons"]) == ["Search apps (Super+Space)", "Home", "Apps", "Files", "Settings",
+                                        "External probe", "Windows (Super+Tab)"], dock["buttons"]
         # the processes this renderer started: none
         children = subprocess.run(["pgrep", "-P", str(chrome.pid)], capture_output=True, text=True).stdout.split()
         assert not children, children
