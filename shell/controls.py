@@ -11,7 +11,7 @@ import sys
 
 from gi.repository import Gio, GLib
 
-from audio_controls import AudioControls, volume
+from audio_controls import AudioControls
 from bluez import Bluetooth
 from common import ShellError
 from locker import lock
@@ -28,7 +28,6 @@ POWER = "org.freedesktop.UPower"
 LOGIN = "org.freedesktop.login1"
 DISPLAY_MANAGER = "org.freedesktop.DisplayManager"
 PROPS = "org.freedesktop.DBus.Properties"
-SINK = "@DEFAULT_AUDIO_SINK@"
 UNAVAILABLE = (GLib.Error, OSError, ValueError, ShellError, subprocess.SubprocessError)
 
 
@@ -44,7 +43,7 @@ class Controls:
         self.players = Mpris()
         self.wlan = Wireless(self)
         self.bluez = Bluetooth(self)
-        self.audio = AudioControls(self.wpctl)
+        self.audio = AudioControls()
         self.page = "home"
 
     def media(self):
@@ -206,13 +205,8 @@ class Controls:
         level = int((path / "brightness").read_text())
         return {"device": path.name, "maximum": maximum, "percent": round(100 * level / maximum)}
 
-    @staticmethod
-    def wpctl(*args):
-        return subprocess.run(["wpctl", *args], env=dict(os.environ, LC_ALL="C"),
-                              capture_output=True, check=True, text=True, timeout=2).stdout.strip()
-
     def sound(self):
-        return volume(self.wpctl("get-volume", SINK))
+        return self.audio.sound()
 
     def rotation(self):
         return orientation.session_state()
@@ -272,9 +266,9 @@ class Controls:
                 raise ValueError("Bluetooth controller changed")
             self.set_property(BLUEZ, target[0], BLUEZ + ".Adapter1", "Powered", value == "on")
         elif key == "mute" and value in ("on", "off") and not target:
-            self.wpctl("set-mute", SINK, "1" if value == "on" else "0")
+            self.audio.mute_master(value == "on")
         elif key == "volume" and value.isdecimal() and 0 <= int(value) <= 100 and not target:
-            self.wpctl("set-volume", SINK, value + "%")
+            self.audio.set_master(int(value))
         elif key == "brightness" and value.isdecimal() and 1 <= int(value) <= 100 and len(target) == 1:
             state = self.light()
             if not state or state["device"] != target[0]:
