@@ -2997,7 +2997,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         layout_compose(a,&w->page.layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
             layout_file_foreground(a,&w->page.layout,b->pixels,&grid);
-        layout_file_toolbar_foreground(&w->page.layout,b->pixels,&grid);
+        layout_files_ink(&w->page.layout,b->pixels,&grid);
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         if(file_dialog){

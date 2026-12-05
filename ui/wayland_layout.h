@@ -728,7 +728,8 @@ static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color
     cairo_restore(cr);
 }
 
-static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Rect box,const DesktopFileInk *part){
+static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Rect box,Bounds clip,
+                                 const DesktopFileInk *part){
     const int font=part->font;
     const double scale=(double)box.h/part->box.h;
     DesktopText *item=desktop_layout_scaled(part->label,font,part->box.w,1,box.h,part->centered,scale);
@@ -742,7 +743,7 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
     int x0=box.x+(int)lround(dx*scale/1.5);
     int y0=box.y+(int)lround(dy*scale/1.5);
     bool ceramic=mainline_material_ceramic(font);
-    for(int y=MAX(y0,0);y<MIN(y0+height,grid->height);y++)for(int x=MAX(x0,0);x<MIN(x0+width,grid->width);x++){
+    for(int y=MAX(y0,clip.y0);y<MIN(y0+height,clip.y1);y++)for(int x=MAX(x0,clip.x0);x<MIN(x0+width,clip.x1);x++){
         int mx=x-x0,my=y-y0;
         unsigned coverage=alpha[(size_t)my*stride+mx];
         if(!coverage)continue;
@@ -751,16 +752,33 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
         *target=canvas_blend(*target,color,coverage);
     }
     FILE *trace=mainline_material_trace();
-    if(trace){
+    if(trace&&part->role){
         char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,(gsize)stride*height);
         fprintf(trace,"files-foreground %s %d %d %s %s\n",part->role,box.w,box.h,ceramic?"ceramic":"normal",digest);
         g_free(digest);
     }
 }
 
-/* Stamp toolbar ink after reflow and framebuffer resampling. The source rectangles
+/* Anchor scrolled metadata to the table's column. Mapping a partially visible cell by itself
+ * would put its top in the previous layout band and distort its metrics as it crosses the header. */
+static bool layout_file_ink_position(const ShellLayout *layout,const DesktopFileInk *part,
+                                     const ShellRasterGrid *grid,Rect *logical,Bounds *clip){
+    if(part->clip.h<=0)return layout_control(layout,part->box,logical);
+    Rect column={part->box.x,part->clip.y,part->box.w,part->clip.h};
+    Rect band;
+    if(!layout_control(layout,column,&band))return false;
+    double scale=(double)band.h/column.h;
+    *logical=(Rect){band.x,band.y+(int)lround((part->box.y-column.y)*scale),band.w,
+                    (int)lround(part->box.h*scale)};
+    Rect raster_band=layout_raster_box(grid,band);
+    clip->y0=MAX(clip->y0,raster_band.y);
+    clip->y1=MIN(clip->y1,raster_band.y+raster_band.h);
+    return clip->y1>clip->y0;
+}
+
+/* Stamp Files ink after reflow and framebuffer resampling. The source rectangles
  * still drive pointer and AT-SPI geometry through the same logical layout. */
-static void layout_file_toolbar_foreground(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid){
+static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid){
     if(!desktop_file_ink_count)return;
     Bounds bounds={0,0,grid->width,grid->height};
     cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
@@ -769,12 +787,13 @@ static void layout_file_toolbar_foreground(const ShellLayout *layout,uint32_t *p
     for(unsigned i=0;i<desktop_file_ink_count;i++){
         const DesktopFileInk *part=&desktop_file_ink[i];
         Rect logical;
-        if(!layout_control(layout,part->box,&logical))continue;
+        Bounds clip=bounds;
+        if(!layout_file_ink_position(layout,part,grid,&logical,&clip))continue;
         Rect box=layout_raster_box(grid,logical);
         if(box.w<1||box.h<1)continue;
         cairo_surface_flush(surface);
         if(part->glyph==FILE_INK_TEXT){
-            layout_file_ink_text(pixels,grid,box,part);
+            layout_file_ink_text(pixels,grid,box,clip,part);
             cairo_surface_mark_dirty(surface);
             continue;
         }

@@ -728,14 +728,15 @@ enum {
     FILE_INK_NEW_FOLDER=-5, FILE_INK_MORE=-6
 };
 typedef struct {
-    Rect box;
+    Rect box,clip;
     int glyph,font;
     uint32_t color;
     bool centered;
     const char *role;
     char label[PATH_LEN];
 } DesktopFileInk;
-static DesktopFileInk desktop_file_ink[16];
+/* Sixteen toolbar and breadcrumb parts, three headings and two metadata cells per loaded row. */
+static DesktopFileInk desktop_file_ink[16+3+2*FILE_BATCH];
 static unsigned desktop_file_ink_count;
 static bool desktop_file_defer_ink;
 
@@ -744,6 +745,7 @@ static DesktopFileInk *desktop_file_queue_ink(const App *a,Rect box,int glyph,ui
        desktop_file_ink_count>=G_N_ELEMENTS(desktop_file_ink))return NULL;
     DesktopFileInk *part=&desktop_file_ink[desktop_file_ink_count++];
     part->box=box;
+    part->clip=a->clip_active?a->clip:(Rect){0};
     part->glyph=glyph;
     part->color=color;
     return part;
@@ -994,9 +996,10 @@ static void desktop_file_browser(App *a){
     if(workspace&&columns==1){
         static const char *const size[LANGUAGE_COUNT]={"Size","Розмір","Größe","Tamaño","Taille","Rozmiar"};
         surface(a,(Rect){view.x,FILE_LIST_TOP,view.w,40},12,PANEL,0);
-        text(a,86,FILE_LIST_TOP+7,0,MUTED,"Name");
-        text(a,347,FILE_LIST_TOP+7,0,MUTED,"Modified");
-        text(a,548,FILE_LIST_TOP+7,0,MUTED,desktop_file_word(size));
+        int heading=FILE_LIST_TOP+7;
+        desktop_file_label(a,86,heading,249,0,MUTED,"Name",NULL);
+        desktop_file_label(a,347,heading,190,0,MUTED,"Modified",NULL);
+        desktop_file_label(a,548,heading,84,0,MUTED,desktop_file_word(size),NULL);
     }
     Rect pane=view;
     if(!workspace||NH==NATIVE_HEIGHT)
@@ -1033,9 +1036,9 @@ static void desktop_file_browser(App *a){
             raw_text(true);
             if(!reflow_list)
                 ellipsis(a,90,y+(desktop_files_own_frame?21:23),249,desktop_files_own_frame?1:0,TEXT,entry->name);
-            ellipsis(a,347,y+23,190,0,MUTED,date);
+            desktop_file_label(a,347,y+23,190,0,MUTED,date,NULL);
             /* a folder has no size of its own: a dash, as the render 01 has it, not an empty cell */
-            ellipsis(a,548,y+23,84,0,MUTED,file_is_regular(entry)?detail:"—");
+            desktop_file_label(a,548,y+23,84,0,MUTED,file_is_regular(entry)?detail:"—",NULL);
             raw_text(false);
         }else{
             row=(Rect){38,y+3,a->fs_select?644:544,stride-8};

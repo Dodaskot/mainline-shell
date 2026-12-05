@@ -3,10 +3,12 @@
 """Measure CSD SHM buffers and logical accessibility geometry on mixed-DPI outputs."""
 import argparse
 from contextlib import ExitStack, closing
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+from statistics import median
 import subprocess
 
 from private_bus import start_private_test
@@ -18,6 +20,34 @@ LEFT, RIGHT = "HEADLESS-2", "HEADLESS-1"
 FILES = "org.dodaskot.MainlineShell.Files"
 SIZE = (833, 702)
 ID = r"[#@][0-9]+"
+
+
+def files_table_masks(path, window, output, headings_only=False):
+    from PIL import Image
+
+    # Native 200% crops in the fixed 833×702 lp test window. Exclude row icons,
+    # separators and controls, which have an independent rendering path.
+    headings = {
+        "header-name": (553, 432, 629, 467),
+        "header-modified": (1201, 432, 1320, 467),
+        "header-size": (1432, 432, 1500, 467),
+    }
+    cells = {
+        "row-modified": (1200, 502, 1417, 538),
+        "row-size": (1430, 502, 1520, 538),
+    }
+    regions = headings if headings_only else headings | cells
+    x, y = 2 * (window["x"] - output["x"]), 2 * (window["y"] - output["y"])
+    masks = {}
+    with Image.open(path) as frame:
+        for label, (left, top, right, bottom) in regions.items():
+            ink = frame.crop((x + left, y + top, x + right, y + bottom)).convert("L").tobytes()
+            threshold = (min(ink) + median(ink)) / 2
+            mask = bytes(value < threshold for value in ink)
+            count = sum(mask)
+            assert count > 10, (label, "no painted table text", path)
+            masks[label] = {"ink_pixels": count, "sha256": hashlib.sha256(mask).hexdigest()}
+    return masks
 
 
 def committed_buffers(trace):
@@ -67,9 +97,15 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
     home = Path(os.environ["HOME"])
     (home / "Downloads").mkdir()
     (home / "Downloads" / "Scale check.txt").write_text("Fractional-scale fixture.\n")
-    nested = home / "Downloads" / "By name" / "Папка"
-    nested.mkdir(parents=True)
-    (nested / "Marker.txt").touch()
+    if toolbar_ink or toolbar_reference:
+        nested = home / "Downloads" / "By name" / "Папка"
+        nested.mkdir(parents=True)
+        marker = nested / "Marker.txt"
+        marker.write_bytes(b"a" * 314)
+        fixture_timestamp = 1773500966
+        os.utime(marker, (fixture_timestamp, fixture_timestamp))
+        for index in range(24):
+            (nested / f"Row {index:02}.txt").touch()
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
     (config / "settings.json").write_text(json.dumps({
@@ -158,12 +194,15 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             window = page()
             return window and window.get_description() == path
 
-        def click(box, actual, clicks=1):
+        def place_pointer(box, actual):
             x, y = box[0] + box[2] // 2, box[1] + box[3] // 2
             outputs = [entry["rect"] for entry in state()["outputs"] if entry["active"]]
             width = max(r["x"] + r["width"] for r in outputs)
             height = max(r["y"] + r["height"] for r in outputs)
             pointer.send(f"move {actual['x'] + x} {actual['y'] + y} {width} {height}")
+
+        def click(box, actual, clicks=1):
+            place_pointer(box, actual)
             for _ in range(clicks):
                 pointer.send("press")
                 pointer.send("release")
@@ -203,8 +242,26 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             open_item("Downloads", "~/Downloads", "By name")
             open_item("By name", "~/Downloads/By name", "Папка", clicks=2)
             open_item("Папка", "~/Downloads/By name/Папка", "Marker.txt", clicks=2)
-            run("grim", "-l", "1", "-o", RIGHT, artifacts / "200-nested.png")
+            capture = artifacts / "200-nested.png"
+            run("grim", "-l", "1", "-o", RIGHT, capture)
             stamp = toolbar_samples(nested=True)
+            if theme == "daylight":
+                actual = window(RIGHT)["rect"]
+                output = next(out["rect"] for out in state()["outputs"] if out["name"] == RIGHT)
+                table = files_table_masks(capture, actual, output)
+                (artifacts / "table-ink.json").write_text(json.dumps(table, indent=2) + "\n")
+                result["table_ink"] = table
+                if toolbar_ink:
+                    before_scroll = item("Row 03.txt")
+                    place_pointer(before_scroll, actual)
+                    pointer.send("scroll 10")
+                    wait_for(lambda: (row := item("Row 03.txt")) and row[1] < before_scroll[1],
+                             "the visible table rows scroll", files)
+                    scroll = artifacts / "200-table-scrolled.png"
+                    run("grim", "-l", "1", "-o", RIGHT, scroll)
+                    assert files_table_masks(scroll, actual, output, headings_only=True) == {
+                        name: mask for name, mask in table.items() if name.startswith("header-")
+                    }, "scrolled metadata changed the table headings"
             breadcrumb = open_item("By name", "~/Downloads/By name", "Папка")
             open_item("Home folder", "~", "Actions for Downloads")
             result["nested"] = {"parent_control": breadcrumb, "ink": stamp}
@@ -245,6 +302,8 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             actual = result["phases"]["200"]
             assert actual["ink"] == baseline["ink"] and actual["controls"] == baseline["controls"], (actual, baseline)
             assert result["nested"] == reference["nested"], (result["nested"], reference["nested"])
+            if theme == "daylight":
+                assert result["table_ink"] == reference["table_ink"], (result["table_ink"], reference["table_ink"])
         elif toolbar_ink:
             low = move_sample(LEFT, 120, "100")
             window_id = str(low["id"])
