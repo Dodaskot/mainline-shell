@@ -12112,8 +12112,23 @@ static bool nav_gesture(App*a,bool down,int x,int y,uint64_t now){
             a->gesture_x=x;a->gesture_y=y;a->dirty=true;return true;
         }
         int kind=a->gesture;bool ready=a->gesture_ready,terminal=a->gesture_terminal;
+#ifdef MAINLINE_SHELL
+        /* The phone's pages reach into the edge the back gesture starts at: their margin is 16 lp, the edge 26. A
+           touch there that never became a swipe is a tap on the control under it, or the left 10 lp of every tile
+           and row answer nothing (2026-12-04, the owner: «clicks behave strangely»). */
+        bool tap=desktop_mobile_session&&kind==GESTURE_BACK&&!ready&&abs(a->gesture_x-a->gesture_x0)<=SWIPE_THRESHOLD&&
+                 abs(a->gesture_y-a->gesture_y0)<=SWIPE_THRESHOLD;
+        int tapped=tap?button_at(a,a->gesture_x0,a->gesture_y0):-1;
+#endif
         a->nav_settle_kind=kind;a->nav_settle_amount=nav_amount(a);a->nav_settle_end=now+NAV_SETTLE_MS;
         a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->pointer_down=false;a->dirty=true;
+#ifdef MAINLINE_SHELL
+        if(tapped>=0&&!a->buttons[tapped].hold_ms){
+            Button*b=&a->buttons[tapped];
+            a->nav_settle_end=0;a->pressed_rect=b->r;a->pressed_glyph=b->glyph;a->pressed_at=now;
+            tap_action(a,b->action);return true;
+        }
+#endif
         if(ready){
             a->pressed_rect=(Rect){CW/2-60,CH-180,120,120};a->pressed_glyph=0;
 #ifdef MAINLINE_SHELL
