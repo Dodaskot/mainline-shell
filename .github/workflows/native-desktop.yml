@@ -136,7 +136,9 @@ jobs:
           cp -a --reflink=auto "$stage/." "$mobile_stage/"
           install -m755 "$session_src/mainline-shell-mobile" "$mobile_stage/bin/"
           install -m755 "$session_src/mobile-session-start" "$mobile_stage/lib/mainline-shell/"
-          install -m644 "$session_src/navigation.py" "$mobile_stage/lib/mainline-shell/"
+          install -m644 "$session_src/navigation.py" "$session_src/mobile_control.py" "$mobile_stage/lib/mainline-shell/"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_bus_isolation.py" \
+            --stage "$mobile_stage" --artifacts "$out/bus-isolation"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_direct.py" \
             --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-direct" \
             --home-apps-matrix --controls-fixture
@@ -299,6 +301,7 @@ jobs:
             ${{ steps.verify.outputs.artifacts_dir }}/xdg-popup/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/caption-theme/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/gpu-startup/**/*
+            ${{ steps.verify.outputs.artifacts_dir }}/bus-isolation/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-direct/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-terminal/**/*
             ${{ steps.verify.outputs.artifacts_dir }}/mobile-notifications/**/*

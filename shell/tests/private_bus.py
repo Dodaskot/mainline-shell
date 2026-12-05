@@ -28,6 +28,14 @@ def isolated_environ():
     return env
 
 
+def install_a11y_service(services):
+    # Serve org.a11y.Bus with dbus-daemon independently of the caller's cgroup.
+    services.mkdir(parents=True, exist_ok=True)
+    launcher = shlex.join([sys.executable, "-I", "-B", str(Path(__file__).with_name("a11y_bus.py"))])
+    (services / "org.a11y.Bus.service").write_text(
+        f"[D-BUS Service]\nName=org.a11y.Bus\nExec={launcher}\n")
+
+
 def private_bus(command, **overrides):
     # The bus daemon supplies the launch environment for org.a11y.Bus.
     # Setting XDG_RUNTIME_DIR only in the test child is too late.
@@ -40,12 +48,7 @@ def private_bus(command, **overrides):
                    XDG_DATA_HOME=str(base / "data"), XDG_STATE_HOME=str(base / "state"),
                    GIO_USE_VFS="local", GSETTINGS_BACKEND="memory", **overrides)
         # $XDG_RUNTIME_DIR/dbus-1/services precedes the system service files.
-        # Serve org.a11y.Bus with dbus-daemon independently of the caller's cgroup.
-        services = base / "dbus-1/services"
-        services.mkdir(parents=True)
-        launcher = shlex.join([sys.executable, "-I", "-B", str(Path(__file__).with_name("a11y_bus.py"))])
-        (services / "org.a11y.Bus.service").write_text(
-            f"[D-BUS Service]\nName=org.a11y.Bus\nExec={launcher}\n")
+        install_a11y_service(base / "dbus-1/services")
         return subprocess.call(["dbus-run-session", "--", *command], env=env)
     finally:
         # The document portal may still be unmounting its FUSE filesystem as
