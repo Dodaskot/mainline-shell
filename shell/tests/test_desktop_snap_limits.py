@@ -113,7 +113,7 @@ def exercise(artifacts, compositor, chrome):
             center = image.width // 2
             return [image.getpixel((4, 8)), image.getpixel((center, image.height - 14))]
 
-        wait_for(lambda: accessible("Open dock"), "GTK panel accessible", desktop)
+        wait_for(lambda: accessible("Open dock"), "native panel accessible", desktop)
         receipt = {"scope": "private native headless Wayland, native overview and hard-minimum XDG SHM clients"}
         expected = []
         for label, minimum in (("width", (460, 420)), ("height", (220, 812))):
@@ -140,10 +140,15 @@ def exercise(artifacts, compositor, chrome):
                 assert before.size == (540, 900) and initial["output"] == NARROW, initial
 
                 def settle():
-                    if step("sync")[2]:
+                    # A size-changing commit can complete one configure while
+                    # delivering another (e.g. activation on the target output).
+                    # Start the idle-repaint check after this bounded handshake.
+                    for _ in range(5):
+                        if not step("sync")[2]:
+                            return window()
                         step("ack")
                         step("paint")
-                    return window()
+                    raise AssertionError("Window configure handshake did not settle")
 
                 key(106, 64)  # Super+Right
                 attempted = settle()
@@ -168,6 +173,7 @@ def exercise(artifacts, compositor, chrome):
                 expected.append((accessible(feedback) is not None, f"{label} overview rejection feedback"))
                 capture(NARROW, f"{label}-overview-attempt")
                 key(1)
+                wait_for(lambda: accessible("Window overview") is None, "overview has released its layer", desktop)
                 key(108, 64)
                 settle()
 
@@ -206,6 +212,7 @@ def exercise(artifacts, compositor, chrome):
                 overview_restored = settle()
                 assert overview_restored["rect"] == restored["rect"], overview_restored
                 key(1)
+                wait_for(lambda: accessible("Window overview") is None, "restore overview dismissed", desktop)
 
                 if label == "width":
                     key(106, 64)
