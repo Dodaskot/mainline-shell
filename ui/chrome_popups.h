@@ -270,7 +270,7 @@ static void chrome_popup_close(void){
     shell_wl_surface_damage(cp.surface);
 }
 static void chrome_popup_open(const char *kind){
-    if(chrome_kind(kind)&&cp.closing){
+    if(chrome_kind(kind)&&cp.closing&&!strstr(kind,"-menu")){
         if(chrome_kind("overview")){chrome_overview_reset();cp.surface->focus=-1;}
         cp.closing=false;cp.motion_from=cp.opacity;cp.motion_start=milliseconds();
         shell_wl_surface_set_input(cp.surface,NULL,-1);
