@@ -352,7 +352,8 @@ static bool desktop_config_parent(char*path){
         path[n]=saved;if(!valid)return false;
     }return true;
 }
-static bool desktop_initialize(App*a){
+/* The user's settings and themes, without the catalog: what a renderer mode without a page needs. */
+static bool desktop_initialize_settings(App*a){
     const char*base=getenv("XDG_CONFIG_HOME"),*user_home=getenv("HOME");char directory[PATH_LEN],parent[PATH_LEN];
     if(base&&base[0]=='/'){if(snprintf(parent,sizeof(parent),"%s",base)>=(int)sizeof(parent))return false;}
     else{if(!user_home||user_home[0]!='/')return false;if(snprintf(parent,sizeof(parent),"%s/.config",user_home)>=(int)sizeof(parent))return false;}
@@ -367,6 +368,10 @@ static bool desktop_initialize(App*a){
     if(snprintf(desktop_theme_dir,sizeof(desktop_theme_dir),"%s/themes",directory)>=(int)sizeof(desktop_theme_dir))return false;
     theme_folders[0]=NULL;theme_folders[1]=desktop_theme_dir;theme_files_scan();
     desktop_prefs_load(a);desktop_state.save_at=milliseconds();
+    return true;
+}
+static bool desktop_initialize(App*a){
+    if(!desktop_initialize_settings(a))return false;
     desktop_start_catalog(a,0);return true;
 }
 #include "desktop_display.h"

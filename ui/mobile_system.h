@@ -64,9 +64,9 @@ static const char *mobile_system_value(App *a,const char *label){
 }
 
 static void mobile_system_surface(App *a){
-    if(shell_wl.width<1||shell_wl.height<1)return;
+    if(shell_wl.page.width<1||shell_wl.page.height<1)return;
     char value[64];
-    snprintf(value,sizeof(value),"%d × %d  ·  %d×",shell_wl.width,shell_wl.height,shell_wl.scale);
+    snprintf(value,sizeof(value),"%d × %d  ·  %d×",shell_wl.page.width,shell_wl.page.height,shell_wl.page.scale);
     for(unsigned n=0;n<a->sys_row_count;n++){
         SysRow *row=&a->sys_rows[n];
         if(!strcmp(row->label,"Wayland surface")){
