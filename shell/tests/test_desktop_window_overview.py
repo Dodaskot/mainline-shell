@@ -126,9 +126,9 @@ def exercise(artifacts, stage):
                 time.sleep(.045)
             raise AssertionError(f"Tab didn't focus {name}")
 
-        def activate(name):
+        def activate(name, role=Atspi.Role.PUSH_BUTTON):
             widget = wait_for(lambda: item(name), name, server)
-            assert widget.get_role() == Atspi.Role.PUSH_BUTTON
+            assert widget.get_role() == role, (name, widget.get_role_name())
             actions = widget.get_action_iface()
             assert actions and actions.get_n_actions() and actions.do_action(0), name
 
@@ -322,14 +322,14 @@ def exercise(artifacts, stage):
         key(28)
         wait_for(lambda: window(right)["maximized"] and not item("Window actions"), "menu maximize and dismiss", desktop)
         menu_from_shortcut()
-        activate("Restore size Right Terminal")
+        activate("Restore size Right Terminal", Atspi.Role.MENU_ITEM)
         wait_for(lambda: not window(right)["maximized"] and not item("Window actions"), "menu AT-SPI restore", desktop)
 
         manage("fullscreen")
         wait_for(lambda: window(right)["fullscreen"], "right client fullscreen", server)
         time.sleep(.18)
         menu_from_shortcut()
-        activate("Exit fullscreen Right Terminal")
+        activate("Exit fullscreen Right Terminal", Atspi.Role.MENU_ITEM)
         wait_for(lambda: not window(right)["fullscreen"] and not item("Window actions"), "menu exits fullscreen", desktop)
         menu_from_shortcut()
         key(28)
@@ -361,7 +361,7 @@ def exercise(artifacts, stage):
         pointer.send("right-release")
         wait_for(lambda: has_focus("Minimize Right Terminal"), "right-click real server caption", desktop)
         capture("window-menu-right-click-4k", secondary)
-        activate("Close Right Terminal")
+        activate("Close Right Terminal", Atspi.Role.MENU_ITEM)
         wait_for(lambda: not window(right) and not item("Window actions"), "menu closes only its target", desktop)
         assert window(left)["id"] == initial_left["id"]
 
@@ -372,7 +372,7 @@ def exercise(artifacts, stage):
         menu_from_shortcut(67, 64, "Client Decorated Terminal")
         assert ".configure(1)" in "".join(line for line in csd_trace.read_text().splitlines()
                                          if "zxdg_toplevel_decoration_v1" in line)
-        activate("Close Client Decorated Terminal")
+        activate("Close Client Decorated Terminal", Atspi.Role.MENU_ITEM)
         wait_for(lambda: not window(csd_app), "menu manages a CSD window", desktop)
         (artifacts / "window-menu-receipt.json").write_text(json.dumps({
             "outputs": outputs, "keyboard_maximize": True, "atspi_restore_and_close": True,

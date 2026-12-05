@@ -155,7 +155,9 @@ def exercise(artifacts, stage, renderer):
         assert window()["hidden"], "source restored while thumbnail animated"
 
         run(control, "window", identifier, "move", "HEADLESS-1")
-        key(1)  # Dismiss before reopening on the portrait output.
+        # Switch directly while the old overview is still mapped. A second
+        # process now owns the next overview, so neither client may be evicted
+        # from its Wayland connection while its old view is being destroyed.
         run(control, "focus-output", "HEADLESS-1")
         key(15, 64)
         def portrait_preview():
@@ -165,6 +167,9 @@ def exercise(artifacts, stage, renderer):
                 return frame
         portrait = wait_for(portrait_preview, "portrait output preview", server, timeout=6)
         assert portrait.size == (1080, 1920)
+        assert native_panels() == result["panel_pids"], "panel restarted during an overview switch"
+        assert not color_bounds(capture(), PALETTE[1]), "old display retained the preview"
+        result["switched_without_dismiss"] = True
         run("wlr-randr", "--output", "HEADLESS-1", "--off")
         wait_for(lambda: not color_bounds(capture(), PALETTE[1]), "preview cleared on output removal", server)
         result["removed_output_cleared"] = True

@@ -214,8 +214,8 @@ static void overview_menu(App *a,Rect body,const DesktopClientWindow *w){
 }
 
 static void chrome_overview_render(ShellWlSurface *s,App *a){
-    Rect body=shell_wl_surface_strip(s,0,0,s->width,s->height);
-    if(!body.w)return;
+    int width=s->width,height=s->height;
+    if(width<100||height<48)return;
     bool fresh=chrome_overview.surface!=s;
     chrome_overview.surface=s;
     if(shell_wl.overview&&!chrome_overview.view)
@@ -233,14 +233,21 @@ static void chrome_overview_render(ShellWlSurface *s,App *a){
     bool menu=chrome_overview.menu&&menu_win;
     if(!menu)chrome_overview.menu=0;
     const char *all=overview_string("All displays","Усі екрани"),*back=overview_string("Back","Назад");
-    Rect toggle={body.x+body.w-169,body.y+10,114,32},close={body.x+body.w-46,body.y+10,34,32};
-    desktop_settings_label(a,(Rect){body.x+14,body.y+6,MAX(1,toggle.x-body.x-26),40},
+    int tools_w=MIN(177,width-20);
+    Rect tools=shell_wl_surface_strip(s,width-tools_w,0,tools_w,50);
+    Rect title=shell_wl_surface_strip(s,0,0,MIN(CW,width-tools_w),50);
+    if(!tools.w||!title.w)return;
+    Rect toggle={tools.x+8,tools.y+10,MAX(1,tools_w-63),32},close={tools.x+tools_w-46,tools.y+10,34,32};
+    icon(a,ICON_WINDOWS,title.x+13,title.y+15,21,ORANGE);
+    desktop_settings_label(a,(Rect){title.x+42,title.y+6,MAX(1,title.w-48),40},
         DESKTOP_FONT_TITLE,1,TEXT,menu?menu_win->title:overview_string("Windows","Вікна"));
     if(menu)overview_button(a,toggle,OV_BACK,menu_win->id,NULL,back,back,0,-1);
     else overview_button(a,toggle,OV_ALL,0,NULL,all,all,0,chrome_overview.all?0:-1);
     overview_button(a,close,OV_DISMISS,0,NULL,overview_string("Close","Закрити"),NULL,ICON_CLOSE,-1);
     if(menu){
-        overview_menu(a,body,menu_win);
+        int w=MIN(600,width);
+        Rect area=shell_wl_surface_strip(s,(width-w)/2,50,w,MAX(1,height-50));
+        if(area.w)overview_menu(a,(Rect){area.x,area.y-50,area.w,area.h+50},menu_win);
     }else{
         const DesktopClientWindow *windows[DESKTOP_CLIENT_WINDOWS];
         int count=0;
@@ -248,8 +255,8 @@ static void chrome_overview_render(ShellWlSurface *s,App *a){
             const DesktopClientWindow *win=&desktop_client.now.windows[i];
             if(chrome_overview.all||!win->output[0]||!strcmp(win->output,s->output_name))windows[count++]=win;
         }
-        int cols=body.w>=510?2:1;
-        int usable=body.h-63-(chrome_overview.rejected?26:0);
+        int cols=width>=840&&count>=3?3:width>=510?2:1;
+        int usable=height-63-(chrome_overview.rejected?26:0);
         int rows=MAX(1,usable/180);
         bool paginate=count>rows*cols;
         if(paginate)rows=MAX(1,(usable-34)/180);
@@ -258,22 +265,28 @@ static void chrome_overview_render(ShellWlSurface *s,App *a){
         int last_page=count?(count-1)/chrome_overview.page_size:0;
         int page=CLAMP(chrome_overview.first/chrome_overview.page_size,0,last_page);
         chrome_overview.first=page*chrome_overview.page_size;
-        int width=(body.w-24-(cols-1)*10)/cols;
-        int height=MIN(193,MAX(1,(usable-(paginate?34:0)-(rows-1)*8)/rows));
+        int card_width=(width-24-(cols-1)*10)/cols;
+        int card_height=MIN(207,MAX(1,(usable-(paginate?34:0)-(rows-1)*8)/rows));
         for(int j=0;j<chrome_overview.page_size&&j+chrome_overview.first<count;j++){
-            Rect card={body.x+12+(j%cols)*(width+10),body.y+51+(j/cols)*(height+8),width,height};
-            overview_card(a,card,body.x,body.y,windows[j+chrome_overview.first]);
+            int x=12+(j%cols)*(card_width+10),y=51+(j/cols)*(card_height+8);
+            Rect strip=shell_wl_surface_strip(s,x-4,y-4,card_width+8,card_height+8);
+            if(strip.w){
+                Rect card={strip.x+4,strip.y+4,card_width,card_height};
+                overview_card(a,card,card.x-x,card.y-y,windows[j+chrome_overview.first]);
+            }
         }
-        if(!count)chrome_label(a,(Rect){body.x+10,body.y+62,body.w-20,42},DESKTOP_FONT_BODY,MUTED,
-            overview_string("No open windows","Немає відкритих вікон"));
+        if(!count){
+            Rect empty=shell_wl_surface_strip(s,12,62,MIN(CW,width-24),38);
+            if(empty.w)desktop_settings_label(a,empty,DESKTOP_FONT_BODY,1,MUTED,overview_string("No open windows","Немає відкритих вікон"));
+        }
         if(paginate){
-            int y=body.y+body.h-38;
-            if(page)overview_button(a,(Rect){body.x+body.w/2-46,y,38,28},OV_PREVIOUS,0,NULL,tr("Previous"),NULL,ICON_BACK,-1);
-            if(page<last_page)overview_button(a,(Rect){body.x+body.w/2+8,y,38,28},OV_NEXT,0,NULL,tr("Next"),NULL,ICON_CHEVRON,-1);
+            Rect nav=shell_wl_surface_strip(s,(width-100)/2,height-38,100,28);
+            if(page)overview_button(a,(Rect){nav.x+5,nav.y,38,28},OV_PREVIOUS,0,NULL,tr("Previous"),NULL,ICON_BACK,-1);
+            if(page<last_page)overview_button(a,(Rect){nav.x+56,nav.y,38,28},OV_NEXT,0,NULL,tr("Next"),NULL,ICON_CHEVRON,-1);
         }
         if(chrome_overview.rejected){
             const char *feedback=overview_string("This window could not fit in that half of the display.","Це вікно не помістилося в цій половині екрана.");
-            Rect status={body.x+12,body.y+body.h-(paginate?65:34),body.w-24,27};
+            Rect status=shell_wl_surface_strip(s,12,height-(paginate?65:34),MIN(CW,width-24),27);
             desktop_settings_label(a,status,DESKTOP_FONT_SECONDARY,1,TEXT,feedback);
             overview_control(a,status,OV_FEEDBACK,0,NULL,feedback,false);
         }
@@ -392,6 +405,18 @@ static bool chrome_overview_key(ShellWlSurface *s,App *a,uint32_t key,xkb_keysym
 
 static void chrome_overview_tick(ShellWlSurface *s,App *a){
     (void)a;
+    int width=MAX(1,MIN(980,chrome.width-24)),count=0;
+    for(int i=0;i<desktop_client.now.window_count;i++){
+        const DesktopClientWindow *w=&desktop_client.now.windows[i];
+        if(chrome_overview.all||!w->output[0]||!strcmp(w->output,s->output_name))count++;
+    }
+    int cols=width>=840&&count>=3?3:width>=510?2:1;
+    int rows=(count+cols-1)/cols;
+    int desired=count?69+MIN(2,rows)*207+(rows>1?8:0)+(rows>2?34:0):116;
+    if(chrome_overview.rejected)desired+=34;
+    if(chrome_overview.menu)desired=353;
+    int reserve=chrome.fullscreen?0:chrome.top_height+4+(chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP);
+    shell_wl_surface_set_size(s,width,MAX(1,MIN(desired,chrome.height-reserve-16)));
     if(chrome_overview.revision!=desktop_client.revision)shell_wl_surface_damage(s);
 }
 #endif
