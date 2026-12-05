@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise live display choices and rotation drafts in the GTK panel editor."""
+"""Exercise live display choices and rotation drafts through the native panel editor’s accessible controls."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -56,24 +56,12 @@ def run_test(stage, out):
             pass
         return None
 
-    def display_combo(name="Display"):
+    def visible(name):
         while GLib.MainContext.default().iteration(False):
             pass
-        return find(root, lambda node: node.get_role() == Atspi.Role.COMBO_BOX and node.get_name() == name
+        return find(root, lambda node: node.get_name() == name
+                    and (name != "Display" or node.get_description())
                     and node.get_state_set().contains(Atspi.StateType.SHOWING))
-
-    def choices(node):
-        try:
-            node.clear_cache()
-            rows = []
-            if node.get_role() == Atspi.Role.MENU_ITEM:
-                rows.append(node.get_name())
-            for index in range(node.get_child_count()):
-                if child := node.get_child_at_index(index):
-                    rows.extend(choices(child))
-            return rows
-        except GLib.Error:
-            return []
 
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / 'mainline-compositor', '--headless-test'],
@@ -105,34 +93,32 @@ def run_test(stage, out):
                 keyboard.stdin.flush()
                 assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ok'
 
-        def combo(name="Display"):
-            return wait_for(lambda: display_combo(name), name + " combo", chrome)
+        def button(name):
+            return wait_for(lambda: visible(name), name, chrome)
 
         def selected(name):
-            selection = combo(name).get_selection_iface()
-            item = selection.get_selected_child(0) if selection else None
-            return item.get_name() if item else None
+            node = button(name)
+            node.clear_cache()
+            return node.get_description()
+
+        def click(name):
+            action = button(name).get_action_iface()
+            assert action and action.do_action(0), name
 
         def choose(name, value):
-            box = combo(name)
-            if selected(name) == value:
-                return
-            assert box.get_action_iface().do_action(0), name
-            item = wait_for(lambda: find(box, lambda node: node.get_role() == Atspi.Role.MENU_ITEM
-                                         and node.get_name() == value), value, chrome)
-            assert item.get_action_iface().do_action(0), value
+            click(name)
+            click(value)
             wait_for(lambda: selected(name) == value, f"{name} selects {value}", chrome)
 
         def inspect(name):
-            box = combo()
-            assert box.get_action_iface().do_action(0)
-            time.sleep(.15)
-            accessible_choices = choices(box)
+            click("Display")
+            button(PRIMARY)
+            choices = [output for output in (PRIMARY, PORTRAIT) if visible(output)]
             run("grim", "-o", PRIMARY, out / (name + ".png"))
-            key(1)
-            time.sleep(.12)
-            assert display_combo(), "combo Escape closed the whole editor"
-            return accessible_choices
+            # Choosing the already-selected display returns to the editor without changing the draft.
+            click(PRIMARY)
+            button("Display")
+            return choices
 
         def active(output):
             return next((entry for entry in state()["outputs"] if entry["name"] == output and entry.get("active")), None)
@@ -146,7 +132,6 @@ def run_test(stage, out):
         run("wlr-randr", "--output", PORTRAIT, "--on", "--custom-mode", "1600x900@60Hz", "--scale", "1.25",
             "--transform", "90", "--pos", "1280,0")
         wait_for(lambda: active(PORTRAIT), "new portrait output active", compositor)
-        wait_for(lambda: PORTRAIT in choices(combo()), "portrait output appears in the live editor", chrome)
         during = inspect("02-editor-after-hotplug")
         assert set(during) == {PRIMARY, PORTRAIT}
         local_draft = (selected("Display"), selected(rotation))
@@ -167,10 +152,10 @@ def run_test(stage, out):
         choose(rotation, "Normal")
         run("wlr-randr", "--output", PORTRAIT, "--off")
         wait_for(lambda: not active(PORTRAIT), "portrait disabled", compositor)
-        wait_for(lambda: choices(combo()) == [PRIMARY], "disconnected output removed from the editor", chrome)
+        wait_for(lambda: selected("Display") == PRIMARY, "disconnected output removed from the editor", chrome)
         fallback = (selected("Display"), selected(rotation))
         assert fallback == (PRIMARY, "180°"), fallback
-        inspect("03-editor-after-disconnect")
+        assert inspect("03-editor-after-disconnect") == [PRIMARY]
         report = {"initial": first, "after_hotplug": during, "unchanged_local_draft": local_draft,
                   "unchanged_selected_remote_draft": remote_draft, "externally_updated": externally_updated,
                   "fallback_after_disconnect": fallback}

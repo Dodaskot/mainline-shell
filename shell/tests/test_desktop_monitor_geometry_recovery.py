@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Recover native panels when GDK reports its monitor geometry after hotplug."""
+"""Restore one native output, its own panels and the maximized client after hotplug."""
 import argparse
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
-import time
 
 from private_bus import start_private_test
 from test_motion_wayland import process
@@ -16,39 +16,8 @@ from test_sway_session import wait_for
 
 
 CENTER, LEFT, RIGHT = "HEADLESS-2", "HEADLESS-1", "HEADLESS-3"
-TERMINAL = "org.dodaskot.MainlineShell.Terminal"
+TERMINAL = "qa.native-output-geometry"
 CENTER_X, CENTER_Y = 1080, 240
-
-
-def start_delayed_chrome(lib, gate):
-    """Delay the GTK monitor's final origin independently of compositor state."""
-    sys.path.insert(0, str(lib))
-    from desktop_chrome import Gdk, GLib, main
-
-    real_geometry = Gdk.Monitor.get_geometry
-    delayed_monitor = None
-
-    def delayed_geometry(monitor):
-        nonlocal delayed_monitor
-        rect = real_geometry(monitor)
-        if gate.exists() and rect.x == CENTER_X:
-            if delayed_monitor is None:
-                print("Simulating the old GDK monitor origin", flush=True)
-            delayed_monitor = monitor
-            rect.x += 64
-        return rect
-
-    def release():
-        nonlocal delayed_monitor
-        if delayed_monitor is not None and not gate.exists():
-            target, delayed_monitor = delayed_monitor, None
-            print("GDK reports final monitor geometry", flush=True)
-            target.notify("geometry")
-        return GLib.SOURCE_CONTINUE
-
-    Gdk.Monitor.get_geometry = delayed_geometry
-    GLib.timeout_add(25, release)
-    main()
 
 
 def exercise(stage, out):
@@ -61,12 +30,38 @@ def exercise(stage, out):
     profile = settings / "desktop.json"
     profile.write_text(json.dumps({"panels": {center: {"height": 38, "dock_mode": "always"}},
                                   "displays": {center: {"position": [CENTER_X, CENTER_Y]}}}))
-    gate = runtime / "delay-center-gdk-geometry"
     lib = stage / "lib/mainline-shell"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                WLR_HEADLESS_OUTPUTS="3", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
     env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                    "--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"],
+                   env=env, stdout=subprocess.DEVNULL, check=True, timeout=4)
+    Atspi.init()
+    root = Atspi.get_desktop(0)
+
+    def panels():
+        while GLib.MainContext.default().iteration(False):
+            pass
+        found = {}
+        root.clear_cache()
+        for index in range(root.get_child_count()):
+            node = root.get_child_at_index(index)
+            if node is None:
+                continue
+            try:
+                title = node.get_name()
+                if title and title.startswith("Mainline Shell panel — "):
+                    node.clear_cache()
+                    if node.get_child_count() >= 2:
+                        found[title.removeprefix("Mainline Shell panel — ")] = node.get_process_id()
+            except GLib.Error:
+                continue  # The renderer can disappear between the enumeration and its D-Bus response.
+        return found
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
                                                   env, out / "compositor.log"))
@@ -97,49 +92,55 @@ def exercise(stage, out):
             "--output", RIGHT, "--custom-mode", "1920x1080@60Hz", "--transform", "270", "--pos", "3640,0")
         control("focus-output", CENTER)
         chrome_log = out / "chrome.log"
-        shell = stack.enter_context(process([sys.executable, "-B", Path(__file__).resolve(), "--delayed-chrome", lib, gate],
-                                              env, chrome_log))
-        stack.enter_context(process([sys.executable, "-B", lib / "desktop_terminal.py"], env, out / "vte.log"))
-        initial = wait_for(window, "native VTE on center", compositor)
+        shell = stack.enter_context(process([sys.executable, "-B", lib / "desktop_chrome.py"], env, chrome_log))
+        original_panels = wait_for(lambda: found if set(found := panels()) == {LEFT, CENTER, RIGHT} else None,
+                                   "all three accessible panel applications", shell)
+        stack.enter_context(process(["foot", "-a", TERMINAL, "sleep", "120"], env, out / "client.log"))
+        initial = wait_for(window, "external client on centre", compositor)
         assert initial["output"] == CENTER, initial
         control("window", str(initial["id"]), "maximize")
         # Observe both reservations before disconnecting. Width alone also
         # succeeds on an output whose panels have not mapped yet.
-        expected = dict(x=CENTER_X, y=CENTER_Y + 42, width=2560, height=1440 - 42 - 94)  # panel 38 + its 4 gap
-        original = wait_for(lambda: view if (view := window()).get("maximized") and view["rect"] == expected else None,
-                            "initial VTE maximized inside the two reserved panels", compositor)
+        top, bottom, caption = 38 + 4, 84 + 10, 38
+        # The control protocol returns Foot's client area below its compositor-drawn title bar.
+        expected = dict(x=CENTER_X, y=CENTER_Y + top + caption, width=2560, height=1440 - top - caption - bottom)
+        try:
+            original = wait_for(lambda: view if (view := window()).get("maximized") and view["rect"] == expected else None,
+                                "initial client maximized inside the two reserved panels", compositor)
+        except RuntimeError:
+            save("unexpected-work-area")
+            raise
         save("01-before-disconnect")
         run("wlr-randr", "--output", CENTER, "--off")
-        wait_for(lambda: window().get("output") in (LEFT, RIGHT), "same VTE evacuated to a portrait output", compositor)
-        gate.touch()
+        wait_for(lambda: window().get("output") in (LEFT, RIGHT), "same client evacuated to a portrait output", compositor)
+        wait_for(lambda: panels() == {n: original_panels[n] for n in (LEFT, RIGHT)},
+                 "only centre renderer exits", shell)
+        save("02-output-disconnected")
         run("wlr-randr", "--output", CENTER, "--on", "--custom-mode", mode, "--pos", position)
-        wait_for(lambda: "Simulating the old GDK monitor origin" in chrome_log.read_text(), "shell sees stale GDK geometry", shell)
-        unreserved = dict(x=CENTER_X, y=CENTER_Y, width=2560, height=1440)
-        wait_for(lambda: window().get("output") == CENTER and window().get("rect") == unreserved,
-                 "compositor restored VTE while GTK still has stale monitor geometry", compositor)
-        # Let any output-ready IPC refresh run before publishing only GDK's
-        # geometry signal. The second stage requires no extra compositor event.
-        time.sleep(.25)
-        save("02-center-temporarily-without-bars")
-        gate.unlink()
-        wait_for(lambda: "GDK reports final monitor geometry" in chrome_log.read_text(), "GTK publishes new origin", shell)
-        try:
-            restored = wait_for(lambda: view if (view := window()).get("rect") == expected else None,
-                                "late GTK notification restores both panel reservations", compositor, timeout=5)
-        finally:
-            save("03-after-gdk-notification")
+        restored = wait_for(lambda: view if (view := window()).get("rect") == expected else None,
+                            "restored window obeys the output profile and both reservations", compositor)
+        replacements = wait_for(lambda: found if set(found := panels()) == set(original_panels) else None,
+                                "new renderer for reconnected output", shell)
+        assert replacements[CENTER] != original_panels[CENTER]
+        assert all(replacements[n] == original_panels[n] for n in (LEFT, RIGHT))
+        save("03-after-reconnection")
+        # Kill a child of this private coordinator and verify supervision is per output.
+        pid = replacements[CENTER]
+        owned = Path(f"/proc/{shell.pid}/task/{shell.pid}/children").read_text().split()
+        assert str(pid) in owned and Path(f"/proc/{pid}/exe").resolve() == (lib / "mainline-shell").resolve()
+        os.kill(pid, signal.SIGTERM)
+        restarted = wait_for(lambda: found if set(found := panels()) == set(replacements)
+                             and found[CENTER] != pid else None, "only centre renderer restarted", shell)
+        assert all(restarted[n] == replacements[n] for n in (LEFT, RIGHT))
         assert restored["id"] == original["id"] and restored["pid"] == original["pid"] and restored["focused"], restored
         (out / "receipt.json").write_text(json.dumps({"before": original, "restored": restored,
-             "isolated_condition": "GDK monitor geometry arrives after compositor reconnect events"}, indent=2) + "\n")
+             "initial_panels": original_panels, "reconnected": replacements, "restarted": restarted}, indent=2) + "\n")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--delayed-chrome"]:
-        start_delayed_chrome(Path(sys.argv[2]), Path(sys.argv[3]))
-    else:
-        start_private_test()
-        parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("--stage", type=Path, required=True)
-        parser.add_argument("--artifacts", type=Path, required=True)
-        args = parser.parse_args()
-        exercise(args.stage.resolve(), args.artifacts.resolve())
+    start_private_test()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    args = parser.parse_args()
+    exercise(args.stage.resolve(), args.artifacts.resolve())
