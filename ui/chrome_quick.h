@@ -20,11 +20,26 @@ static void chrome_quick(void){
     App *a=sheet.app;
     if(a->wifi_available)chrome_quick_radio(a,true);
     if(a->bt.available)chrome_quick_radio(a,false);
-    chrome_pair("Do not disturb","notice",notices.dnd?"dnd 0":"dnd 1",notices.ready,"Displays","open","editor",true);
+    Rect tools=chrome_next_row(40);
+    if(chrome_row_visible(tools)){
+        int width=(tools.w-6)/2;
+        chrome_control_tile((Rect){tools.x,tools.y,width,tools.h},tr("Do not disturb"),tr("Do not disturb"),NULL,NOTICE_DND,3,
+                            "notice",notices.dnd?"dnd 0":"dnd 1",notices.dnd?SHELL_WL_ROLE_TOGGLE_ON:SHELL_WL_ROLE_TOGGLE,-1,notices.ready);
+        chrome_control_tile((Rect){tools.x+width+6,tools.y,tools.w-width-6,tools.h},tr("Displays"),tr("Displays"),NULL,
+                            ICON_MONITOR,4,"open","editor",SHELL_WL_ROLE_BUTTON,-1,true);
+    }
     if(display_slider_ready(a))chrome_slider(tr("Brightness"),"brightness",display_shown_percent(a),true);
     if(a->sound_available)chrome_slider(tr("Volume"),"volume",a->sound_volume,true);
-    if(a->sound_available)chrome_pair("Audio","open","audio",true,"Notifications","open","notifications",true);
-    else chrome_link("Notifications",D_NOTIFICATIONS,"notifications");
+    if(a->sound_available){
+        Rect row=chrome_next_row(40);
+        if(chrome_row_visible(row)){
+            int w=(row.w-6)/2;
+            chrome_control_tile((Rect){row.x,row.y,w,row.h},tr("Audio"),tr("Audio"),NULL,ICON_SPEAKER,3,
+                                "open","audio",SHELL_WL_ROLE_BUTTON,-1,true);
+            chrome_control_tile((Rect){row.x+w+6,row.y,row.w-w-6,row.h},tr("Notifications"),tr("Notifications"),NULL,
+                                D_NOTIFICATIONS,4,"open","notifications",SHELL_WL_ROLE_BUTTON,-1,true);
+        }
+    }else chrome_link("Notifications",D_NOTIFICATIONS,"notifications");
     if(a->media.playing||a->media.title[0]){
         chrome_note(a->media.title);
         chrome_pair("Previous","media","prev",controls.media_previous,"Play / Pause","media","play",controls.media_play||controls.media_pause);
