@@ -16,13 +16,22 @@ static struct {
 static void chrome_dock_animate(double target);
 static void chrome_dock_overview(bool show,bool commit);
 
+static const char *chrome_search_label(void){return tr("Search apps (Super+Space)");}
+
 static ChromeDockLayout chrome_dock_layout(int width){
     int slot=chrome.item_width+CHROME_DOCK_PAD;
-    int search=chrome.width>=720?120:46,windows=chrome.item_width;
+    int search=46,windows=chrome.item_width;
+    if(chrome.width>=720){
+        DesktopText *label=desktop_layout(chrome_search_label(),DESKTOP_FONT_BODY,-1,1,0,false);
+        search=canvas_units_ceil(label->measured)+46;
+    }
     int natural=chrome.item_count*slot+search+windows+4*CHROME_DOCK_PAD;
     width=width>0?width:MIN(natural,MAX(1,chrome.width-24));
     bool overflow=natural>width;
-    search=MIN(search,MAX(18,width/5));windows=MIN(windows,MAX(18,width/5));
+    /* In a partial morph the icon stays centred until its complete caption fits. */
+    if(width<search+windows+chrome.item_width+2*CHROME_CUE+4*CHROME_DOCK_PAD)
+        search=MIN(46,MAX(18,width/5));
+    windows=MIN(windows,MAX(18,width/5));
     int x=search+2*CHROME_DOCK_PAD+(overflow?CHROME_CUE:0);
     int room=MAX(0,width-x-windows-2*CHROME_DOCK_PAD-(overflow?CHROME_CUE:0));
     int count=MIN(chrome.item_count,MAX(1,(room+CHROME_DOCK_PAD)/slot));
@@ -51,8 +60,12 @@ static void chrome_dock_tile(App *a,Rect key,int id,const ChromeItem *item,bool 
                           mix_rgb(ui_theme->tile_fill[item->tone],0xffffffu,115),item->focused?96u:56u);
     if(hover||down)mobile_touch_face(a,key,16,down);
     int size=MIN(CHROME_ICON,key.w-4),ix=key.x+(key.w-size)/2,iy=key.y+5;
-    if(size>0&&(item->glyph||!item->icon[0]||!icon_raster_draw(a,ix,iy,size,item->icon)))
-        icon(a,item->glyph?item->glyph:ICON_WINDOWS,ix,iy,size,ORANGE);
+    if(size>0){
+        bool drawn=false;
+        if(item->glyph==ICON_OVERVIEW)drawn=mainline_material_draw_named(a,"gtk-home-grid",ix,iy,size,ORANGE);
+        else if(!item->glyph&&item->icon[0])drawn=icon_raster_draw(a,ix,iy,size,item->icon);
+        if(!drawn)icon(a,item->glyph?item->glyph:ICON_WINDOWS,ix,iy,size,ORANGE);
+    }
     raw_text(!item->glyph);
     chrome_label(a,(Rect){key.x+2,key.y+31,key.w-4,18},DESKTOP_FONT_SECONDARY,TEXT,item->name);
     raw_text(false);
@@ -68,15 +81,14 @@ static void chrome_dock_control(ShellWlSurface *s,App *a,int x,int w,int id,int 
     if(!strip.w)return;
     Rect key={strip.x,strip.y+(strip.h-44)/2,w,44};
     desktop_settings_tile(a,key,id,16,id==CHROME_WINDOWS?3:-1);
-    bool caption=id==CHROME_SEARCH&&w>=100;
+    bool caption=id==CHROME_SEARCH&&w>46;
     const char *accessible=tr(label);
     if(ui_language==1){
-        if(id==CHROME_SEARCH)accessible="Пошук програм (Super+Space)";
         if(id==CHROME_PREV)accessible="Попередні елементи дока";
         if(id==CHROME_NEXT)accessible="Більше елементів дока";
     }
     int size=MIN(24,w-4);icon(a,glyph,key.x+(caption?7:(w-size)/2),key.y+(44-size)/2,size,enabled?ORANGE:MUTED);
-    if(caption)chrome_label(a,(Rect){key.x+31,key.y,w-35,44},DESKTOP_FONT_BODY,TEXT,tr("Search apps"));
+    if(caption)chrome_label(a,(Rect){key.x+31,key.y,w-38,44},DESKTOP_FONT_BODY,TEXT,accessible);
     register_labeled_button(a,key,id,enabled,0,accessible);
 }
 static bool chrome_collapsed(const ShellWlSurface *s){return s==chrome.dock&&chrome.gesture;}
@@ -89,7 +101,7 @@ static void chrome_dock_render(ShellWlSurface *s,App *a){
         return;
     }
     ChromeDockLayout d=chrome_dock_layout(s->width);
-    chrome_dock_control(s,a,CHROME_DOCK_PAD,d.search,CHROME_SEARCH,ICON_SEARCH,"Search apps (Super+Space)",true);
+    chrome_dock_control(s,a,CHROME_DOCK_PAD,d.search,CHROME_SEARCH,ICON_SEARCH,chrome_search_label(),true);
     if(d.overflow)chrome_dock_control(s,a,d.x-CHROME_CUE,CHROME_CUE-4,CHROME_PREV,ICON_BACK,"Previous dock items",d.first>0);
     int per_strip=MAX(1,CW/d.slot);
     for(int i=0;i<d.count;i+=per_strip){

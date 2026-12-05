@@ -40,7 +40,7 @@ static struct {
 /* The shell's pages, as the GTK chrome's BUILTINS. */
 /* tones: 0 sky, 1 apricot, 2 mint, 3 lavender, 4 aqua, 5 rose (theme.h tile_fill) */
 static const struct { const char *key,*label,*page,*app_id; int glyph,tone; } chrome_builtins[]={
-    {"home","Home","home","org.dodaskot.MainlineShell",ICON_HOME,0},
+    {"home","Home","home","org.dodaskot.MainlineShell",ICON_OVERVIEW,0},
     {"apps","Apps",NULL,"org.dodaskot.MainlineShell.Apps",ICON_LAYERS,3},
     {"files","Files","files","org.dodaskot.MainlineShell.Files",A_FILES,2},
     {"browser","Browser","browser","org.dodaskot.MainlineShell.Browser",ICON_BROWSER,4},
