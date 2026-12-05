@@ -60,8 +60,6 @@ def session_capabilities():
     if mobile:
         control = control_endpoint()
         keyboard = keyboard and control is not None and control.is_socket()
-    else:
-        keyboard = keyboard or bool(shutil.which("squeekboard") or shutil.which("wvkbd-mobintl"))
     return {"applications": True, "user_files": True, "user_terminal": True,
             "external_locker": not android_owns_lock() and bool(shutil.which("swaylock") or shutil.which("gtklock")),
             "notification_server": dedicated and bool(notices and Path(notices).is_socket()),
