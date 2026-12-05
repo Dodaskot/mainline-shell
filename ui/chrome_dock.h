@@ -3,7 +3,7 @@ enum { CHROME_SEARCH=56400,CHROME_PREV,CHROME_NEXT,CHROME_WINDOWS,CHROME_HANDLE,
        CHROME_DOCK_HEIGHT=84,CHROME_CUE=28 };
 typedef struct {int width,slot,room,count,first,x,search,windows;bool overflow;} ChromeDockLayout;
 typedef struct {
-    bool down,cancel,moved,overview,preview,drag;
+    bool down,cancel,moved,overview,preview,drag,overview_preview;
     double x,y,anchor,lift;
     int scroll;
     uint64_t still;
@@ -14,6 +14,7 @@ static struct {
     double from,target,progress;
 } chrome_morph;
 static void chrome_dock_animate(double target);
+static void chrome_dock_overview(bool show,bool commit);
 
 static ChromeDockLayout chrome_dock_layout(int width){
     int slot=chrome.item_width+CHROME_DOCK_PAD;
@@ -218,7 +219,11 @@ static bool chrome_dock_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent ev,
         chrome_contact=(ChromeDockContact){.down=true,.x=x,.y=y,.scroll=chrome.scroll};
         return chrome_collapsed(s);
     }
-    if(ev==SHELL_WL_CANCEL){chrome_contact.down=false;if(chrome_contact.preview)chrome_dock_close();return false;}
+    if(ev==SHELL_WL_CANCEL){
+        chrome_contact.down=false;chrome_dock_overview(false,false);
+        if(chrome_contact.preview)chrome_dock_close();
+        return false;
+    }
     if(!chrome_contact.down)return false;
     double dx=x-chrome_contact.x,dy=y-chrome_contact.y;
     if(chrome_collapsed(s)){
@@ -238,9 +243,18 @@ static bool chrome_dock_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent ev,
                 bool reveal=!chrome_contact.cancel&&(!chrome_contact.moved||chrome_hold_progress(a->now)>=1.);
                 bool overview=chrome_contact.overview;
                 chrome_contact.down=false;
-                if(reveal)chrome_popup_open(overview?"overview":"dock");
-                else if(chrome_contact.preview)chrome_dock_close();
-            }else chrome_dock_preview(chrome_hold_progress(a->now));
+                if(reveal&&overview)chrome_dock_overview(true,true);
+                else{
+                    chrome_dock_overview(false,false);
+                    if(reveal)chrome_popup_open("dock");
+                    else if(chrome_contact.preview)chrome_dock_close();
+                }
+            }else if(chrome_contact.overview&&!chrome_contact.cancel&&chrome.motion_ms&&a->animation!=ANIM_OFF){
+                chrome_dock_overview(true,false);
+            }else{
+                chrome_dock_overview(false,false);
+                chrome_dock_preview(chrome_hold_progress(a->now));
+            }
         }
         return true;
     }

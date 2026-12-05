@@ -119,8 +119,17 @@ def exercise(out, compositor, control):
         idle = shot("01-handle")
         press()
         # The seat keeps the pressed surface, including while a drag is above its rectangle.
-        move(640,684)
-        until(lambda: any(name == "Dock" and w > 144 for name,w,_,_ in frames()), "intermediate lift")
+        def preview_width():
+            return max((w for name, w, _, _ in frames() if name == "Dock"), default=0)
+
+        lifts = []
+        for lift in (12, 24, 34):
+            move(640, 708 - lift)
+            previous = lifts[-1] if lifts else 144
+            width = until(lambda: (w := preview_width()) > previous and w, "progressive lift widens the dock")
+            lifts.append(width)
+        move(640, 684)
+        until(lambda: preview_width() == lifts[1], "reversing the lift restores its exact width")
         expanding = shot("02-partial")
         assert ImageChops.difference(idle.crop((0,580,1280,719)), expanding.crop((0,580,1280,719))).getbbox()
         move(640,701)
@@ -160,9 +169,22 @@ def exercise(out, compositor, control):
         app = "org.mainline.DockFixture"
         client = stack.enter_context(process(["foot", "-a", app, "sleep", "240"], env, out/"client.log"))
         window = wait_for(lambda: next((w for w in state()["windows"] if w["app"] == app), None), "external window", client)
-        press();move(640,595);pointer.send("release")
-        until(lambda: any(name == "Window overview" for name, *_ in frames()), "long swipe opens window overview")
+        def overview():
+            return any(name == "Window overview" for name, *_ in frames())
+
+        preferences.write_text('{"theme":"graphite","language":0,"animation":3,"effects":1}')
+        time.sleep(.75)
+        press()
+        move(640,595)
+        until(overview, "holding a long lift paints the window overview")
+        move(640,688)
+        until(lambda: not overview(), "reversing below the overview threshold retracts the preview")
+        move(640,595)
+        until(overview, "long lift restores the overview preview")
+        pointer.send("release")
+        until(overview, "release commits the real-window overview")
         move(25,380);pointer.send("press");pointer.send("release")
+        until(lambda: not overview(), "overview fade completes before checking the fullscreen strip")
         run(control,"window",str(window["id"]),"fullscreen")
         until(lambda: any(w["fullscreen"] for w in state()["windows"]), "fullscreen")
         before = shot("04-fullscreen")
@@ -239,7 +261,7 @@ def exercise(out, compositor, control):
               "empty gesture dock returns to its natural width")
         (out/"receipt.json").write_text(json.dumps({"gesture":"real seat pointer grab", "settled_width":held_width,
              "empty_width":first[1],"wide_width":wide[1],"narrow_width":narrow[1],"windows":16,
-             "two_window_width":few[1],"external_focus_revealed":True,"manual_scroll_preserved":True,
+             "two_window_width":few[1],"lift_widths":lifts,"external_focus_revealed":True,"manual_scroll_preserved":True,
              "reduced_motion":True,"fullscreen_input_suppressed":True},indent=2)+"\n")
 
 

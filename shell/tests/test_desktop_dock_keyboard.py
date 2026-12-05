@@ -226,7 +226,12 @@ def exercise(stage, out):
         wait_for(lambda: not focus_nodes(), "fullscreen launcher releases keyboard focus", desktop)
         verify_app_key(target, 31)
         assert window_fullscreen()
-        assert not ImageChops.difference(dock_area(full), dock_area(shot("06-fullscreen-after-launcher"))).getbbox()
+        def fullscreen_repainted():
+            # Exclusive keyboard focus is released at the start of the fade. Compare
+            # the final scanout after the closing popup's pixels have left the output.
+            return not ImageChops.difference(dock_area(full), dock_area(shot("06-fullscreen-after-launcher"))).getbbox()
+
+        wait_for(fullscreen_repainted, "restored fullscreen pixels after the launcher fade", desktop)
         neighbor_after = shot("06b-neighbor-after", neighbor)
         neighbor_delta = ImageChops.difference(dock_area(adjacent), dock_area(neighbor_after))
         assert all(high <= 1 for _, high in neighbor_delta.getextrema()), neighbor_delta.getbbox()

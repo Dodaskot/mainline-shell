@@ -3,6 +3,8 @@
  */
 #ifndef MAINLINE_CHROME_H
 #define MAINLINE_CHROME_H
+#include "chrome_i18n.h"
+#define tr(text) chrome_tr(text)
 
 enum { CHROME_WORKSPACE=56000, CHROME_ITEM=56100 };
 enum { CHROME_ITEMS=DESKTOP_CLIENT_WINDOWS+32, CHROME_TOP_GAP=4, CHROME_DOCK_GAP=10,
@@ -176,6 +178,20 @@ static int chrome_anchor_x=-1,chrome_anchor_y=-1;
 static void chrome_profile(const Json *j,int profile);
 #include "chrome_popups.h"
 
+/* The pointer or touch remains on the handle throughout the lift. The overview
+   may paint its live cards early, but only the released gesture grants them input. */
+static void chrome_dock_overview(bool show,bool commit){
+    if(!show){
+        if(chrome_contact.overview_preview&&chrome_kind("overview"))chrome_popup_destroy();
+        chrome_contact.overview_preview=false;return;
+    }
+    if(!chrome_contact.overview_preview||!chrome_kind("overview"))chrome_popup_open("overview");
+    if(!cp.surface||!chrome_kind("overview"))return;
+    chrome_contact.overview_preview=!commit;
+    shell_wl_surface_set_input(cp.surface,NULL,commit?-1:0);
+    shell_wl_surface_set_keyboard(cp.surface,commit?SHELL_WL_KEYBOARD_EXCLUSIVE:SHELL_WL_KEYBOARD_NONE);
+}
+
 static void chrome_update_sizes(void){
     int w=chrome_dock_layout(0).width;
     int h=chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT;
@@ -299,4 +315,5 @@ static const ShellWlMode chrome_mode={
     "--chrome","OUTPUT","desktop chrome for a Wayland output",
     chrome_start,chrome_tick,chrome_stop,"Mainline Shell panel — %s",SHELL_WL_BIND_DESKTOP|SHELL_WL_BIND_OVERVIEW
 };
+#undef tr
 #endif
