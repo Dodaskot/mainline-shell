@@ -3224,3 +3224,171 @@ Ln %u, Col %u
 Mode
 Text
 Hold to move to Trash
+Action for %s
+Activate
+Add shortcut
+All displays
+Always visible outside fullscreen
+An update is available.
+Apply rotation
+Apply to all displays
+At most 32 keyboard profiles
+Bluetooth is unavailable
+Bottom dock
+Center
+Center window
+Change wallpaper…
+Checking for updates…
+Close windows
+Collapse password form
+Copy profile
+Decrease
+Delete profile
+Density
+Desktop chrome: Audio
+Desktop chrome: Battery
+Desktop chrome: Clear history
+Desktop chrome: Connect
+Desktop chrome: Connected
+Desktop chrome: Disconnect
+Desktop chrome: Display
+Desktop chrome: Hide password
+Desktop chrome: Home
+Desktop chrome: Lock session
+Desktop chrome: Log out
+Desktop chrome: Mute
+Desktop chrome: Normal
+Desktop chrome: Off
+Desktop chrome: On
+Desktop chrome: Restart
+Desktop chrome: Search for devices
+Desktop chrome: Suspend
+Desktop chrome: Undo
+Desktop chrome: Volume
+Dismiss notification
+Display rotation
+Displays…
+Dock
+Dock shadow
+Dock threshold (mm)
+Exit fullscreen
+Expected shortcut text
+Filter devices
+Full screen
+Handle height
+Hold (ms)
+Import diagnostics
+Import i3/Sway config
+Import incomplete. Check diagnostics
+Increase
+Install update
+Installed version
+Installing the update…
+Keep at least one keyboard profile
+Keyboard profile
+Keyboard profiles changed. Reopen the editor before applying
+Latest version
+Left
+Loading keyboard profiles…
+Mainline Shell is up to date.
+Mainline Shell updates
+Mainline keybindings profile
+Minimized
+Modules
+More dock items
+Motion duration (ms)
+Move earlier
+Move later
+Move to display
+Move to workspace
+New profile
+New window
+Newer
+Next window
+No applications are playing audio
+No audio outputs found
+No devices found
+No i3 or Sway configuration was found
+No matching applications or actions
+No matching devices
+No networks found
+No open windows
+No update source is configured.
+Notification service is unavailable
+Notifications are unavailable
+Older
+Open dock
+Output device
+Overview threshold (mm)
+Panel
+Pin to dock
+Pixels per mm (0 = auto)
+Play / Pause
+Previous dock items
+Profile
+Profile text
+Quick settings
+Refresh applications
+Reset
+Restore floating size of
+Restore size of
+Restore window
+Review unsupported configuration lines before applying
+Right
+Running version
+Save display layout
+Scan
+Search apps
+Search apps (Super+Space)
+Search apps and actions
+Session service unavailable
+Shortcut for %s
+Shortcut profile exceeds the size limit
+Shortcuts applied
+Show on gesture or click
+Snap left
+Snap right
+Snap window left
+Snap window right
+Source
+Stop searching
+The selected shortcut changed
+This window could not fit in that half of the display.
+Top panel
+Top panel height
+Unknown keyboard profile
+Unknown shortcut action
+Unknown shortcut editor operation
+Unmute
+Unpin from dock
+Update installed. Sign out and sign back in to use the new version.
+Wi-Fi is unavailable
+Wi-Fi password
+Window actions
+Window menu
+Window overview
+Windows (Super+Tab)
+Workspace
+Workspace 1
+Workspace 2
+Workspace 3
+Workspace 4
+Workspaces
+Write a shortcut as Super+Space or Ctrl+Alt+T
+%u shortcuts in preview
+12h
+12h with date
+24h
+24h with date
+All workspaces
+Autostart skipped
+Cannot read source
+Command runs on shortcut activation
+Compact
+Dynamic include skipped
+Include did not resolve
+Large
+Other config directive skipped
+Regular
+This definition wins over
+Unsupported binding

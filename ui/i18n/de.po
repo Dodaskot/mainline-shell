@@ -1489,7 +1489,7 @@ msgid "Check data preservation"
 msgstr "Datenerhalt prüfen"
 
 msgid "Check for updates"
-msgstr ""
+msgstr "Nach Updates suchen"
 
 msgid "Check if it suits this phone"
 msgstr ""
@@ -9600,3 +9600,453 @@ msgstr "Text"
 
 msgid "Hold to move to Trash"
 msgstr "Halten, um in den Papierkorb zu verschieben"
+
+msgid "Action for %s"
+msgstr "Aktion für %s"
+
+msgid "Activate"
+msgstr "Aktivieren"
+
+msgid "Add shortcut"
+msgstr "Tastenkürzel hinzufügen"
+
+msgid "All displays"
+msgstr "Alle Bildschirme"
+
+msgid "Always visible outside fullscreen"
+msgstr "Außerhalb des Vollbildmodus immer sichtbar"
+
+msgid "An update is available."
+msgstr "Eine Aktualisierung ist verfügbar."
+
+msgid "Apply rotation"
+msgstr "Drehung anwenden"
+
+msgid "Apply to all displays"
+msgstr "Auf alle Bildschirme anwenden"
+
+msgid "At most 32 keyboard profiles"
+msgstr "Höchstens 32 Tastaturprofile"
+
+msgid "Bluetooth is unavailable"
+msgstr "Bluetooth ist nicht verfügbar"
+
+msgid "Bottom dock"
+msgstr "Unteres Dock"
+
+msgid "Center"
+msgstr "Mitte"
+
+msgid "Center window"
+msgstr "Fenster zentrieren"
+
+msgid "Change wallpaper…"
+msgstr "Hintergrundbild ändern…"
+
+msgid "Checking for updates…"
+msgstr "Aktualisierungen werden gesucht…"
+
+msgid "Close windows"
+msgstr "Fenster schließen"
+
+msgid "Collapse password form"
+msgstr "Passwortfeld einklappen"
+
+msgid "Copy profile"
+msgstr "Profil kopieren"
+
+msgid "Decrease"
+msgstr "Verringern"
+
+msgid "Delete profile"
+msgstr "Profil löschen"
+
+msgid "Density"
+msgstr "Dichte"
+
+msgid "Desktop chrome: Volume"
+msgstr "Lautstärke"
+
+msgid "Dismiss notification"
+msgstr "Benachrichtigung verwerfen"
+
+msgid "Display rotation"
+msgstr "Bildschirmdrehung"
+
+msgid "Displays…"
+msgstr "Bildschirme…"
+
+msgid "Dock"
+msgstr "Dock"
+
+msgid "Dock shadow"
+msgstr "Dockschatten"
+
+msgid "Dock threshold (mm)"
+msgstr "Dock-Schwelle (mm)"
+
+msgid "Exit fullscreen"
+msgstr "Vollbildmodus beenden"
+
+msgid "Expected shortcut text"
+msgstr "Tastenkürzel als Text erwartet"
+
+msgid "Filter devices"
+msgstr "Geräte filtern"
+
+msgid "Full screen"
+msgstr "Vollbild"
+
+msgid "Handle height"
+msgstr "Höhe des Griffs"
+
+msgid "Hold (ms)"
+msgstr "Haltedauer (ms)"
+
+msgid "Import diagnostics"
+msgstr "Importdiagnose"
+
+msgid "Import i3/Sway config"
+msgstr "i3/Sway-Konfiguration importieren"
+
+msgid "Import incomplete. Check diagnostics"
+msgstr "Import unvollständig. Prüfen Sie die Diagnose"
+
+msgid "Increase"
+msgstr "Erhöhen"
+
+msgid "Install update"
+msgstr "Aktualisierung installieren"
+
+msgid "Installed version"
+msgstr "Installierte Version"
+
+msgid "Installing the update…"
+msgstr "Aktualisierung wird installiert…"
+
+msgid "Keep at least one keyboard profile"
+msgstr "Mindestens ein Tastaturprofil muss erhalten bleiben"
+
+msgid "Keyboard profile"
+msgstr "Tastaturprofil"
+
+msgid "Keyboard profiles changed. Reopen the editor before applying"
+msgstr "Tastaturprofile geändert. Öffnen Sie den Editor vor dem Anwenden erneut"
+
+msgid "Latest version"
+msgstr "Neueste Version"
+
+msgid "Left"
+msgstr "Links"
+
+msgid "Loading keyboard profiles…"
+msgstr "Tastaturprofile werden geladen…"
+
+msgid "Log out"
+msgstr "Abmelden"
+
+msgid "Mainline Shell is up to date."
+msgstr "Mainline Shell ist auf dem neuesten Stand."
+
+msgid "Mainline Shell updates"
+msgstr "Mainline-Shell-Aktualisierungen"
+
+msgid "Mainline keybindings profile"
+msgstr "Mainline-Tastaturprofil"
+
+msgid "Minimized"
+msgstr "Minimiert"
+
+msgid "Modules"
+msgstr "Module"
+
+msgid "More dock items"
+msgstr "Weitere Dock-Einträge"
+
+msgid "Motion duration (ms)"
+msgstr "Animationsdauer (ms)"
+
+msgid "Move earlier"
+msgstr "Nach vorn verschieben"
+
+msgid "Move later"
+msgstr "Nach hinten verschieben"
+
+msgid "Move to display"
+msgstr "Auf Bildschirm verschieben"
+
+msgid "Move to workspace"
+msgstr "Auf Arbeitsfläche verschieben"
+
+msgid "New profile"
+msgstr "Neues Profil"
+
+msgid "New window"
+msgstr "Neues Fenster"
+
+msgid "Newer"
+msgstr "Neuere"
+
+msgid "Next window"
+msgstr "Nächstes Fenster"
+
+msgid "No applications are playing audio"
+msgstr "Keine Anwendung gibt Ton wieder"
+
+msgid "No audio outputs found"
+msgstr "Keine Audioausgänge gefunden"
+
+msgid "No devices found"
+msgstr "Keine Geräte gefunden"
+
+msgid "No i3 or Sway configuration was found"
+msgstr "Keine i3- oder Sway-Konfiguration gefunden"
+
+msgid "No matching applications or actions"
+msgstr "Keine passenden Anwendungen oder Aktionen"
+
+msgid "No matching devices"
+msgstr "Keine passenden Geräte"
+
+msgid "No networks found"
+msgstr "Keine Netzwerke gefunden"
+
+msgid "No open windows"
+msgstr "Keine offenen Fenster"
+
+msgid "No update source is configured."
+msgstr "Es ist keine Aktualisierungsquelle eingerichtet."
+
+msgid "Notification service is unavailable"
+msgstr "Der Benachrichtigungsdienst ist nicht verfügbar"
+
+msgid "Notifications are unavailable"
+msgstr "Benachrichtigungen sind nicht verfügbar"
+
+msgid "Older"
+msgstr "Ältere"
+
+msgid "Open dock"
+msgstr "Dock öffnen"
+
+msgid "Output device"
+msgstr "Ausgabegerät"
+
+msgid "Overview threshold (mm)"
+msgstr "Übersichtsschwelle (mm)"
+
+msgid "Panel"
+msgstr "Leiste"
+
+msgid "Pin to dock"
+msgstr "An das Dock anheften"
+
+msgid "Pixels per mm (0 = auto)"
+msgstr "Pixel pro mm (0 = automatisch)"
+
+msgid "Play / Pause"
+msgstr "Wiedergabe / Pause"
+
+msgid "Previous dock items"
+msgstr "Vorherige Dock-Einträge"
+
+msgid "Profile"
+msgstr "Profil"
+
+msgid "Profile text"
+msgstr "Profiltext"
+
+msgid "Quick settings"
+msgstr "Schnelleinstellungen"
+
+msgid "Refresh applications"
+msgstr "Anwendungen aktualisieren"
+
+msgid "Reset"
+msgstr "Zurücksetzen"
+
+msgid "Restore floating size of"
+msgstr "Freie Fenstergröße wiederherstellen für"
+
+msgid "Restore size of"
+msgstr "Größe wiederherstellen für"
+
+msgid "Restore window"
+msgstr "Fenster wiederherstellen"
+
+msgid "Review unsupported configuration lines before applying"
+msgstr "Prüfen Sie vor dem Anwenden die nicht unterstützten Konfigurationszeilen"
+
+msgid "Right"
+msgstr "Rechts"
+
+msgid "Running version"
+msgstr "Laufende Version"
+
+msgid "Save display layout"
+msgstr "Bildschirmanordnung speichern"
+
+msgid "Scan"
+msgstr "Suchen"
+
+msgid "Search apps"
+msgstr "Apps suchen"
+
+msgid "Search apps (Super+Space)"
+msgstr "Apps suchen (Super+Leertaste)"
+
+msgid "Search apps and actions"
+msgstr "Apps und Aktionen suchen"
+
+msgid "Session service unavailable"
+msgstr "Sitzungsdienst nicht verfügbar"
+
+msgid "Shortcut for %s"
+msgstr "Tastenkürzel für %s"
+
+msgid "Shortcut profile exceeds the size limit"
+msgstr "Das Tastaturprofil ist zu groß"
+
+msgid "Shortcuts applied"
+msgstr "Tastenkürzel angewendet"
+
+msgid "Show on gesture or click"
+msgstr "Bei Geste oder Klick anzeigen"
+
+msgid "Snap left"
+msgstr "Links andocken"
+
+msgid "Snap right"
+msgstr "Rechts andocken"
+
+msgid "Snap window left"
+msgstr "Fenster links andocken"
+
+msgid "Snap window right"
+msgstr "Fenster rechts andocken"
+
+msgid "Source"
+msgstr "Quelle"
+
+msgid "Stop searching"
+msgstr "Suche beenden"
+
+msgid "The selected shortcut changed"
+msgstr "Das ausgewählte Tastenkürzel wurde geändert"
+
+msgid "This window could not fit in that half of the display."
+msgstr "Dieses Fenster passt nicht in diese Bildschirmhälfte."
+
+msgid "Top panel"
+msgstr "Obere Leiste"
+
+msgid "Top panel height"
+msgstr "Höhe der oberen Leiste"
+
+msgid "Unknown keyboard profile"
+msgstr "Unbekanntes Tastaturprofil"
+
+msgid "Unknown shortcut action"
+msgstr "Unbekannte Tastenkürzelaktion"
+
+msgid "Unknown shortcut editor operation"
+msgstr "Unbekannte Aktion im Tastenkürzeleditor"
+
+msgid "Unmute"
+msgstr "Stummschaltung aufheben"
+
+msgid "Unpin from dock"
+msgstr "Vom Dock lösen"
+
+msgid "Update installed. Sign out and sign back in to use the new version."
+msgstr "Aktualisierung installiert. Melden Sie sich ab und wieder an, um die neue Version zu verwenden."
+
+msgid "Wi-Fi is unavailable"
+msgstr "WLAN ist nicht verfügbar"
+
+msgid "Wi-Fi password"
+msgstr "WLAN-Passwort"
+
+msgid "Window actions"
+msgstr "Fensteraktionen"
+
+msgid "Window menu"
+msgstr "Fenstermenü"
+
+msgid "Window overview"
+msgstr "Fensterübersicht"
+
+msgid "Windows (Super+Tab)"
+msgstr "Fenster (Super+Tab)"
+
+msgid "Workspace"
+msgstr "Arbeitsfläche"
+
+msgid "Workspace 1"
+msgstr "Arbeitsfläche 1"
+
+msgid "Workspace 2"
+msgstr "Arbeitsfläche 2"
+
+msgid "Workspace 3"
+msgstr "Arbeitsfläche 3"
+
+msgid "Workspace 4"
+msgstr "Arbeitsfläche 4"
+
+msgid "Workspaces"
+msgstr "Arbeitsflächen"
+
+msgid "Write a shortcut as Super+Space or Ctrl+Alt+T"
+msgstr "Schreiben Sie das Tastenkürzel etwa als Super+Space oder Ctrl+Alt+T"
+
+msgid "%u shortcuts in preview"
+msgstr "Tastenkürzel in der Vorschau: %u"
+
+msgid "12h"
+msgstr "12 Stunden"
+
+msgid "12h with date"
+msgstr "12 Stunden mit Datum"
+
+msgid "24h"
+msgstr "24 Stunden"
+
+msgid "24h with date"
+msgstr "24 Stunden mit Datum"
+
+msgid "All workspaces"
+msgstr "Alle Arbeitsflächen"
+
+msgid "Autostart skipped"
+msgstr "Autostart übersprungen"
+
+msgid "Cannot read source"
+msgstr "Quelle kann nicht gelesen werden"
+
+msgid "Command runs on shortcut activation"
+msgstr "Befehl wird beim Auslösen des Tastenkürzels ausgeführt"
+
+msgid "Compact"
+msgstr "Kompakt"
+
+msgid "Dynamic include skipped"
+msgstr "Dynamische Einbindung übersprungen"
+
+msgid "Include did not resolve"
+msgstr "Eingebundene Datei nicht gefunden"
+
+msgid "Large"
+msgstr "Groß"
+
+msgid "Other config directive skipped"
+msgstr "Andere Konfigurationsanweisung übersprungen"
+
+msgid "Regular"
+msgstr "Normal"
+
+msgid "This definition wins over"
+msgstr "Diese Definition hat Vorrang vor"
+
+msgid "Unsupported binding"
+msgstr "Nicht unterstütztes Tastenkürzel"
