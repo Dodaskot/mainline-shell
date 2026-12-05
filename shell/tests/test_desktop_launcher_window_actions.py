@@ -59,24 +59,23 @@ def exercise(stage, out, ukrainian):
     def chrome_item(condition):
         while GLib.MainContext.default().iteration(False):
             pass
-        application = next((child for i in range(root.get_child_count())
-                            if (child := root.get_child_at_index(i))
-                            and "desktop_chrome" in child.get_name()), None)
-        return find(application, condition)
+        for i in range(root.get_child_count()):
+            app = root.get_child_at_index(i)
+            if app and app.get_name() == f"Mainline Shell panel — {invoking}":
+                return find(app, condition)
+        return None
 
     def named(name, state=None):
         return chrome_item(lambda node: node.get_name() == name and
                            (state is None or node.get_state_set().contains(state)))
 
-    def selected_result(name):
-        # GtkFlowBox exposes its selection through the parent interface.
-        result = chrome_item(lambda node: node.get_name() == name and
-                             node.get_role() == Atspi.Role.LIST_ITEM)
-        if result is None:
-            return False
-        selection = result.get_parent().get_selection_iface()
-        return (selection is not None and selection.get_n_selected_children() == 1 and
-                selection.get_selected_child(0).get_name() == name)
+    def matching_result(name):
+        # The native search keeps keyboard focus in the editable entry. Enter
+        # must launch the first matching card, verified below against the live
+        # target window and its neighbor on the other output.
+        return chrome_item(lambda node: node.get_name() == name and
+                           node.get_role() == Atspi.Role.LIST_ITEM and
+                           node.get_state_set().contains(Atspi.StateType.SELECTED)) is not None
 
     with tempfile.TemporaryDirectory(prefix="launcher-window-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
@@ -167,7 +166,7 @@ def exercise(stage, out, ukrainian):
                                                   and node.get_editable_text_iface() is not None), "launcher search", chrome)
             assert search.get_editable_text_iface().set_text_contents(query)
             if not immediate:
-                wait_for(lambda: selected_result(result_name), "current query result selected", chrome)
+                wait_for(lambda: matching_result(result_name), "current query window card", chrome)
                 assert not named(result_name.replace(TITLES[0], TITLES[1]))
                 capture(invoking, "search-result")
             # The fast path sends Enter before another accessibility call or a capture.
