@@ -90,6 +90,10 @@ static void chrome_dock_control(ShellWlSurface *s,App *a,int x,int w,int id,int 
 }
 static bool chrome_collapsed(const ShellWlSurface *s){return s==chrome.dock&&chrome.gesture;}
 static void chrome_dock_render(ShellWlSurface *s,App *a){
+    if(s==chrome.dock&&!chrome.keyboard&&!s->keyboard_focused){
+        s->focus=-1;
+        a->focus=-1;
+    }
     if(chrome_collapsed(s)||(s==chrome.raised&&s->height<48)){
         Rect strip=shell_wl_surface_strip(s,0,0,s->width,s->height);
         int w=MIN(65,strip.w);
@@ -310,7 +314,10 @@ static void chrome_dock_close(void){
         chrome.keyboard=false;
         shell_wl_surface_set_layer(chrome.dock,SHELL_WL_LAYER_TOP);
         shell_wl_surface_set_keyboard(chrome.dock,SHELL_WL_KEYBOARD_ON_DEMAND);
-        chrome.dock->focus=-1;
+        /* Release the seat without waiting for a frame. Keep the focused item
+           until wl_keyboard.leave so AT-SPI observes the same handoff. */
+        wl_surface_commit(chrome.dock->surface);
+        wl_display_flush(shell_wl.display);
     }
     if(visible)chrome_send_packet("{\"op\":\"popup-closed\"}");
 }
