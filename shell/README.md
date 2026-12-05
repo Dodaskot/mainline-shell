@@ -114,7 +114,7 @@ reserved panels, while fullscreen windows use the complete output.
 Open the Windows overview with **Super+Tab** and move between controls with
 **Tab** or **Shift+Tab**. Press **Enter** or **Space** to focus, minimize, maximize,
 restore, or close the named window. Screen readers can find and activate the
-same controls in the GTK overview through AT-SPI.
+same controls in the native overview through AT-SPI.
 
 The direct desktop compositor fades new and restored windows. Minimizing or
 closing a window can fade a short snapshot while input and focus move

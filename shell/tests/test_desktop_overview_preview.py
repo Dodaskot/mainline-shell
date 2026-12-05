@@ -108,6 +108,28 @@ def exercise(artifacts, stage, renderer):
                 return box
             return wait_for(check, name, server, timeout=8)
 
+        def native_panels():
+            # Restrict inspection to the headless compositor's own descendants.
+            # A working image alone cannot distinguish the old GDK bridge.
+            stack = [server.pid]
+            panels = {}
+            while stack:
+                pid = stack.pop()
+                proc = Path("/proc") / str(pid)
+                try:
+                    stack.extend(int(pid) for pid in (proc / f"task/{pid}/children").read_text().split())
+                    argv = (proc / "cmdline").read_bytes().split(b"\0")
+                    if b"--chrome" not in argv or not (proc / "exe").samefile(lib / "mainline-shell"):
+                        continue
+                    libs = (proc / "maps").read_text()
+                    assert "libgtk-" not in libs and "mainline-overview-bridge" not in libs
+                    panels[argv[argv.index(b"--chrome") + 1].decode()] = pid
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+            return panels if set(panels) == {"HEADLESS-1", "HEADLESS-2"} else None
+
+        result["panel_pids"] = wait_for(native_panels, "one native renderer per output", server)
+        assert not (lib / "mainline-overview-bridge.so").exists()
         result["external_registry_filtered"] = b"mainline_overview_v1" not in run("wayland-info")
         assert result["external_registry_filtered"]
         run("wlr-randr", "--output", OUTPUT, "--custom-mode", "2560x1440@60Hz", "--pos", "0,0",
@@ -133,7 +155,9 @@ def exercise(artifacts, stage, renderer):
         assert window()["hidden"], "source restored while thumbnail animated"
 
         run(control, "window", identifier, "move", "HEADLESS-1")
-        key(1)  # Dismiss before reopening on the portrait output.
+        # Switch directly while the old overview is still mapped. A second
+        # process now owns the next overview, so neither client may be evicted
+        # from its Wayland connection while its old view is being destroyed.
         run(control, "focus-output", "HEADLESS-1")
         key(15, 64)
         def portrait_preview():
@@ -143,6 +167,9 @@ def exercise(artifacts, stage, renderer):
                 return frame
         portrait = wait_for(portrait_preview, "portrait output preview", server, timeout=6)
         assert portrait.size == (1080, 1920)
+        assert native_panels() == result["panel_pids"], "panel restarted during an overview switch"
+        assert not color_bounds(capture(), PALETTE[1]), "old display retained the preview"
+        result["switched_without_dismiss"] = True
         run("wlr-randr", "--output", "HEADLESS-1", "--off")
         wait_for(lambda: not color_bounds(capture(), PALETTE[1]), "preview cleared on output removal", server)
         result["removed_output_cleared"] = True

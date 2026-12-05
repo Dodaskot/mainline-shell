@@ -39,6 +39,12 @@ def smoke_test(runtime, server, control, env):
     raise SystemExit("The preview failed to open a Wayland display.")
 
 
+def source_desktop_stage(base):
+    dest = base / "stage"
+    subprocess.run(["make", "-j4", "install-desktop", f"DESTDIR={dest}", "PREFIX=/usr"], cwd=ROOT, check=True)
+    return dest / "usr"
+
+
 def run(options):
     if not os.geteuid():
         raise SystemExit("Run the preview as a desktop user.")
@@ -47,10 +53,7 @@ def run(options):
         base = Path(directory)
         stage = options.stage
         if stage is None:
-            dest = base / "stage"
-            subprocess.run(["make", "-j4", "install-desktop", f"DESTDIR={dest}", "PREFIX=/usr"],
-                           cwd=ROOT, check=True)
-            stage = dest / "usr"
+            stage = source_desktop_stage(base)
         stage = stage.resolve()
         lib = stage / "lib/mainline-shell"
         runtime = base / "run"

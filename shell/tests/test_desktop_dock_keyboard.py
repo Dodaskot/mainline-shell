@@ -172,10 +172,14 @@ def exercise(stage, out):
         assert target and target != prior["app"], (target, prior)
         node = next(node for node in focused() if node.get_name() == target)
         viewport = node.get_parent()
-        while viewport and viewport.get_role() != Atspi.Role.SCROLL_PANE:
+        while viewport and viewport.get_role() != Atspi.Role.FRAME:
             viewport = viewport.get_parent()
         assert viewport is not None, target
         item = node.get_extents(Atspi.CoordType.WINDOW)
+        controls = {button.get_name(): button for button in nodes(viewport)}
+        before_cue = controls["Previous dock items"].get_extents(Atspi.CoordType.WINDOW)
+        after_cue = controls["More dock items"].get_extents(Atspi.CoordType.WINDOW)
+        assert before_cue.x + before_cue.width <= item.x and item.x + item.width <= after_cue.x, (target, item, before_cue, after_cue)
         area = viewport.get_extents(Atspi.CoordType.WINDOW)
         assert area.x <= item.x and item.x + item.width <= area.x + area.width, (target, item, area)
         overflow = shot("03-portrait-overflow-focus")
@@ -206,15 +210,28 @@ def exercise(stage, out):
         time.sleep(.2)
         full = shot("04-fullscreen")
         key(32, 64)
-        wait_for(lambda: ("Search apps and actions", "text") in focus_nodes(),
-                 "launcher fallback above local fullscreen", desktop)
+        def launcher_focus():
+            for node in focused():
+                if node.get_name() == "Search apps and actions" and node.get_role() in (Atspi.Role.ENTRY, Atspi.Role.TEXT):
+                    return True
+            return False
+        try:
+            wait_for(launcher_focus, "launcher fallback above local fullscreen", desktop)
+        except RuntimeError:
+            (out / "fullscreen-focus.json").write_text(json.dumps(focus_nodes(), indent=2))
+            raise
         fullscreen_launcher = shot("05-fullscreen-with-launcher")
         assert ImageChops.difference(full, fullscreen_launcher).getbbox()
         key(1)
         wait_for(lambda: not focus_nodes(), "fullscreen launcher releases keyboard focus", desktop)
         verify_app_key(target, 31)
         assert window_fullscreen()
-        assert not ImageChops.difference(dock_area(full), dock_area(shot("06-fullscreen-after-launcher"))).getbbox()
+        def fullscreen_repainted():
+            # Exclusive keyboard focus is released at the start of the fade. Compare
+            # the final scanout after the closing popup's pixels have left the output.
+            return not ImageChops.difference(dock_area(full), dock_area(shot("06-fullscreen-after-launcher"))).getbbox()
+
+        wait_for(fullscreen_repainted, "restored fullscreen pixels after the launcher fade", desktop)
         neighbor_after = shot("06b-neighbor-after", neighbor)
         neighbor_delta = ImageChops.difference(dock_area(adjacent), dock_area(neighbor_after))
         assert all(high <= 1 for _, high in neighbor_delta.getextrema()), neighbor_delta.getbbox()

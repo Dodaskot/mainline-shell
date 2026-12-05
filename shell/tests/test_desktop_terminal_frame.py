@@ -51,13 +51,22 @@ BACKGROUND_FIXTURE = """
 from pathlib import Path
 import sys
 
-from desktop_widgets import Gdk, Gtk, GtkLayerShell as Layer, layer
-from gi.repository import GLib
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell as Layer
 
 source = Path(sys.argv[1])
 output = Gdk.Display.get_default().get_monitor(0)
-window = layer("terminal-frame-background", output, Layer.Layer.BACKGROUND,
-               ("TOP", "BOTTOM", "LEFT", "RIGHT"), 0)
+window = Gtk.Window(decorated=False)
+Layer.init_for_window(window)
+Layer.set_namespace(window, "terminal-frame-background")
+Layer.set_monitor(window, output)
+Layer.set_layer(window, Layer.Layer.BACKGROUND)
+for edge in (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT):
+    Layer.set_anchor(window, edge, True)
+Layer.set_exclusive_zone(window, 0)
 contents = Gtk.DrawingArea()
 window.add(contents)
 last = None

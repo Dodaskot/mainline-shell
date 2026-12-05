@@ -6,9 +6,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "shell"))
 sys.path.insert(0, str(ROOT / "shell" / "session"))
+from desktop_key_editor import KeyEditor
 import desktop_shortcuts as shortcuts  # noqa: E402
 from desktop_bindings import Importer  # noqa: E402
 from desktop_native_bindings import NativeImporter, SKIPPED  # noqa: E402
@@ -57,6 +60,40 @@ class Shortcuts(unittest.TestCase):
         # Whatever the panel writes back reads as the same chord.
         for typed in ("Super+Space", "Alt+F4", "Super+,", "Super+Shift+Q"):
             self.assertEqual(shortcuts.display_chord(shortcuts.parse_chord(typed)), typed)
+
+    def test_native_edits_are_drafts_until_apply(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CONFIG_HOME": folder}):
+            editor = KeyEditor()
+            output = editor.document()
+            row = output["rows"][0]
+            original = editor.text
+            editor.change(None, {"command": "copy"})
+            editor.change(None, {"command": "chord", "line": row["line"], "value": "Alt+F9"})
+            editor.change(None, {"command": "action", "line": row["line"], "value": "overview"})
+            self.assertIn("bindsym Alt+F9 mainline overview", editor.text)
+            self.assertEqual(editor.profiles["Default"], original)
+            self.assertFalse(shortcuts.store_path().exists())
+            with patch("desktop_key_editor.apply_native") as apply:
+                editor.change(None, {"command": "apply"})
+                apply.assert_called_once()
+            name, profiles = shortcuts.load_profiles()
+            self.assertEqual(name, editor.name)
+            self.assertEqual(profiles["Default"], original)
+
+    def test_native_source_pages_preserve_large_profiles(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CONFIG_HOME": folder}):
+            editor = KeyEditor()
+            large = "# тест\n" * 2000
+            editor.set_text(large)
+            editor.change(None, {"command": "text-next"})
+            page = editor.document()
+            self.assertGreater(page["text_pages"], 1)
+            self.assertEqual(page["text"], large[editor.CHARS:2 * editor.CHARS])
+            editor.change(None, {"command": "source", "value": "# changed\n"})
+            self.assertEqual(editor.text, large[:editor.CHARS] + "# changed\n" + large[2 * editor.CHARS:])
+            long_name = "a" * 64
+            first = shortcuts.copy_name({}, long_name, "copy")
+            self.assertNotEqual(first, shortcuts.copy_name({first: ""}, long_name, "copy"))
 
     def test_named_profiles(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -91,7 +91,10 @@ def exercise(artifacts, stage, source_theme):
                 return None
             if frame.getpixel((center, body - 20)) == frame.getpixel((center, body - 47)):
                 return None
-            if frame.getpixel((135, 14)) == frame.getpixel((135, 48)):
+            # The native panel can use the same surface color as the desktop.
+            # Its visible module label has foreground pixels within this region.
+            low, high = frame.crop(panel).convert("L").getextrema()
+            if high - low < 50:
                 return None
             return frame, (center - 29, body - 33, center + 29, body - 13)
 

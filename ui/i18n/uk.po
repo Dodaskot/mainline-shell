@@ -9666,3 +9666,522 @@ msgstr "Текст"
 
 msgid "Hold to move to Trash"
 msgstr "Утримуйте, щоб перемістити в смітник"
+
+msgid "Action for %s"
+msgstr "Дія для %s"
+
+msgid "Activate"
+msgstr "Активувати"
+
+msgid "Add shortcut"
+msgstr "Додати скорочення"
+
+msgid "All displays"
+msgstr "Усі екрани"
+
+msgid "Always visible outside fullscreen"
+msgstr "Завжди видима поза повноекранним режимом"
+
+msgid "An update is available."
+msgstr "Доступне оновлення."
+
+msgid "Apply rotation"
+msgstr "Застосувати поворот"
+
+msgid "Apply to all displays"
+msgstr "Застосувати до всіх екранів"
+
+msgid "At most 32 keyboard profiles"
+msgstr "Дозволено до 32 профілів клавіш"
+
+msgid "Bluetooth is unavailable"
+msgstr "Bluetooth недоступний"
+
+msgid "Bottom dock"
+msgstr "Нижня панель"
+
+msgid "Center"
+msgstr "Посередині"
+
+msgid "Center window"
+msgstr "Вікно по центру"
+
+msgid "Change wallpaper…"
+msgstr "Змінити шпалери…"
+
+msgid "Checking for updates…"
+msgstr "Перевіряємо оновлення…"
+
+msgid "Close window"
+msgstr "Закрити вікно"
+
+msgid "Close windows"
+msgstr "Закрити вікна"
+
+msgid "Collapse password form"
+msgstr "Згорнути форму пароля"
+
+msgid "Copy profile"
+msgstr "Копіювати профіль"
+
+msgid "Decrease"
+msgstr "Зменшити"
+
+msgid "Delete profile"
+msgstr "Видалити профіль"
+
+msgid "Density"
+msgstr "Щільність"
+
+msgid "Desktop chrome: Audio"
+msgstr "Звук"
+
+msgid "Desktop chrome: Battery"
+msgstr "Акумулятор"
+
+msgid "Desktop chrome: Clear history"
+msgstr "Очистити історію"
+
+msgid "Desktop chrome: Connect"
+msgstr "Під’єднати"
+
+msgid "Desktop chrome: Connected"
+msgstr "Під’єднано"
+
+msgid "Desktop chrome: Disconnect"
+msgstr "Від’єднати"
+
+msgid "Desktop chrome: Display"
+msgstr "Екран"
+
+msgid "Desktop chrome: Hide password"
+msgstr "Приховати пароль"
+
+msgid "Desktop chrome: Home"
+msgstr "Дім"
+
+msgid "Desktop chrome: Lock session"
+msgstr "Заблокувати"
+
+msgid "Desktop chrome: Log out"
+msgstr "Вийти"
+
+msgid "Desktop chrome: Mute"
+msgstr "Вимкнути звук"
+
+msgid "Desktop chrome: Normal"
+msgstr "Без повороту"
+
+msgid "Desktop chrome: Off"
+msgstr "Вимкнено"
+
+msgid "Desktop chrome: On"
+msgstr "Увімкнено"
+
+msgid "Desktop chrome: Restart"
+msgstr "Перезапустити"
+
+msgid "Desktop chrome: Search for devices"
+msgstr "Пошук пристроїв"
+
+msgid "Desktop chrome: Suspend"
+msgstr "Сон"
+
+msgid "Desktop chrome: Undo"
+msgstr "Скасувати останню зміну"
+
+msgid "Desktop chrome: Volume"
+msgstr "Гучність"
+
+msgid "Dismiss notification"
+msgstr "Прибрати сповіщення"
+
+msgid "Display rotation"
+msgstr "Поворот екрана"
+
+msgid "Displays…"
+msgstr "Дисплеї…"
+
+msgid "Dock"
+msgstr "Док"
+
+msgid "Dock shadow"
+msgstr "Тінь дока"
+
+msgid "Dock threshold (mm)"
+msgstr "Поріг дока (мм)"
+
+msgid "Exit fullscreen"
+msgstr "Вийти з повноекранного режиму"
+
+msgid "Expected shortcut text"
+msgstr "Очікується текст скорочення"
+
+msgid "Filter devices"
+msgstr "Фільтрувати пристрої"
+
+msgid "Full screen"
+msgstr "На весь екран"
+
+msgid "Handle height"
+msgstr "Висота смуги"
+
+msgid "Hold (ms)"
+msgstr "Утримання (мс)"
+
+msgid "Import diagnostics"
+msgstr "Діагностика імпорту"
+
+msgid "Import i3/Sway config"
+msgstr "Імпортувати конфігурацію i3/Sway"
+
+msgid "Import incomplete. Check diagnostics"
+msgstr "Імпорт не завершено. Перевірте діагностику"
+
+msgid "Increase"
+msgstr "Збільшити"
+
+msgid "Install update"
+msgstr "Встановити оновлення"
+
+msgid "Installed version"
+msgstr "Встановлена версія"
+
+msgid "Installing the update…"
+msgstr "Встановлюємо оновлення…"
+
+msgid "Keep at least one keyboard profile"
+msgstr "Залиште щонайменше один профіль клавіш"
+
+msgid "Keyboard profile"
+msgstr "Профіль клавіш"
+
+msgid "Keyboard profiles changed. Reopen the editor before applying"
+msgstr "Профілі клавіш змінилися. Перед застосуванням відкрийте редактор знову"
+
+msgid "Latest version"
+msgstr "Доступна версія"
+
+msgid "Left"
+msgstr "Ліворуч"
+
+msgid "Loading keyboard profiles…"
+msgstr "Завантаження профілів клавіш…"
+
+msgid "Mainline Shell is up to date."
+msgstr "Mainline Shell оновлено."
+
+msgid "Mainline Shell updates"
+msgstr "Оновлення Mainline Shell"
+
+msgid "Mainline keybindings profile"
+msgstr "Профіль клавіш Mainline"
+
+msgid "Maximize"
+msgstr "Розгорнути"
+
+msgid "Minimize"
+msgstr "Згорнути"
+
+msgid "Minimized"
+msgstr "Згорнуто"
+
+msgid "Modules"
+msgstr "Модулі"
+
+msgid "More dock items"
+msgstr "Більше елементів дока"
+
+msgid "Motion duration (ms)"
+msgstr "Тривалість анімацій (мс)"
+
+msgid "Move earlier"
+msgstr "Перемістити раніше"
+
+msgid "Move later"
+msgstr "Перемістити пізніше"
+
+msgid "Move to display"
+msgstr "Перенести на екран"
+
+msgid "Move to workspace"
+msgstr "Перенести на робочий стіл"
+
+msgid "New profile"
+msgstr "Новий профіль"
+
+msgid "New window"
+msgstr "Нове вікно"
+
+msgid "Newer"
+msgstr "Новіші"
+
+msgid "Next window"
+msgstr "Наступне вікно"
+
+msgid "No applications are playing audio"
+msgstr "Програми зараз не відтворюють звук"
+
+msgid "No audio outputs found"
+msgstr "Пристроїв виведення не знайдено"
+
+msgid "No devices found"
+msgstr "Пристроїв не знайдено"
+
+msgid "No i3 or Sway configuration was found"
+msgstr "Конфігурацію i3 або Sway не знайдено"
+
+msgid "No matching applications or actions"
+msgstr "Немає відповідних програм або дій"
+
+msgid "No matching devices"
+msgstr "Немає відповідних пристроїв"
+
+msgid "No networks found"
+msgstr "Мереж не знайдено"
+
+msgid "No open windows"
+msgstr "Немає відкритих вікон"
+
+msgid "No update source is configured."
+msgstr "Джерело оновлень не налаштовано."
+
+msgid "Notification service is unavailable"
+msgstr "Служба сповіщень недоступна"
+
+msgid "Notifications are unavailable"
+msgstr "Сповіщення недоступні"
+
+msgid "Older"
+msgstr "Старіші"
+
+msgid "Open dock"
+msgstr "Відкрити док"
+
+msgid "Output device"
+msgstr "Пристрій виведення"
+
+msgid "Overview threshold (mm)"
+msgstr "Поріг огляду (мм)"
+
+msgid "Panel"
+msgstr "Панель"
+
+msgid "Pin to dock"
+msgstr "Закріпити в доці"
+
+msgid "Pixels per mm (0 = auto)"
+msgstr "Пікселів на мм (0 = авто)"
+
+msgid "Play / Pause"
+msgstr "Відтворити / призупинити"
+
+msgid "Previous dock items"
+msgstr "Попередні елементи дока"
+
+msgid "Profile"
+msgstr "Профіль"
+
+msgid "Profile text"
+msgstr "Текст профілю"
+
+msgid "Quick settings"
+msgstr "Швидкі налаштування"
+
+msgid "Refresh applications"
+msgstr "Оновити програми"
+
+msgid "Reset"
+msgstr "Скинути"
+
+msgid "Restore floating size of"
+msgstr "Повернути вільний розмір"
+
+msgid "Restore size"
+msgstr "Відновити розмір"
+
+msgid "Restore size of"
+msgstr "Відновити розмір"
+
+msgid "Restore window"
+msgstr "Відновити вікно"
+
+msgid "Review unsupported configuration lines before applying"
+msgstr "Перевірте непідтримувані рядки перед застосуванням"
+
+msgid "Right"
+msgstr "Праворуч"
+
+msgid "Running version"
+msgstr "Запущена версія"
+
+msgid "Save display layout"
+msgstr "Зберегти розміщення моніторів"
+
+msgid "Scan"
+msgstr "Сканувати"
+
+msgid "Search apps"
+msgstr "Пошук програм"
+
+msgid "Search apps (Super+Space)"
+msgstr "Пошук програм (Super+Space)"
+
+msgid "Search apps and actions"
+msgstr "Пошук програм і дій"
+
+msgid "Session service unavailable"
+msgstr "Служба сеансу недоступна"
+
+msgid "Shortcut for %s"
+msgstr "Скорочення для «%s»"
+
+msgid "Shortcut profile exceeds the size limit"
+msgstr "Профіль клавіш завеликий"
+
+msgid "Shortcuts applied"
+msgstr "Клавіатурні скорочення застосовано"
+
+msgid "Show on gesture or click"
+msgstr "Показувати жестом або натисканням"
+
+msgid "Snap left"
+msgstr "Прикріпити ліворуч"
+
+msgid "Snap right"
+msgstr "Прикріпити праворуч"
+
+msgid "Snap window left"
+msgstr "Вікно ліворуч"
+
+msgid "Snap window right"
+msgstr "Вікно праворуч"
+
+msgid "Source"
+msgstr "Джерело"
+
+msgid "Stop searching"
+msgstr "Зупинити пошук"
+
+msgid "The selected shortcut changed"
+msgstr "Вибране скорочення змінилося"
+
+msgid "This window could not fit in that half of the display."
+msgstr "Це вікно не помістилося в цій половині екрана."
+
+msgid "Top panel"
+msgstr "Верхня панель"
+
+msgid "Top panel height"
+msgstr "Висота верхньої панелі"
+
+msgid "Unknown keyboard profile"
+msgstr "Невідомий профіль клавіш"
+
+msgid "Unknown shortcut action"
+msgstr "Невідома дія скорочення"
+
+msgid "Unknown shortcut editor operation"
+msgstr "Невідома дія редактора скорочень"
+
+msgid "Unmute"
+msgstr "Увімкнути звук"
+
+msgid "Unpin from dock"
+msgstr "Відкріпити з дока"
+
+msgid "Update installed. Sign out and sign back in to use the new version."
+msgstr "Оновлення встановлено. Вийдіть із сеансу й увійдіть знову, щоб запустити нову версію."
+
+msgid "Wi-Fi is unavailable"
+msgstr "Wi-Fi недоступний"
+
+msgid "Wi-Fi password"
+msgstr "Пароль Wi-Fi"
+
+msgid "Window actions"
+msgstr "Дії з вікном"
+
+msgid "Window menu"
+msgstr "Меню вікна"
+
+msgid "Window overview"
+msgstr "Огляд вікон"
+
+msgid "Windows (Super+Tab)"
+msgstr "Вікна (Super+Tab)"
+
+msgid "Workspace"
+msgstr "Робочий стіл"
+
+msgid "Workspace 1"
+msgstr "Робочий стіл 1"
+
+msgid "Workspace 2"
+msgstr "Робочий стіл 2"
+
+msgid "Workspace 3"
+msgstr "Робочий стіл 3"
+
+msgid "Workspace 4"
+msgstr "Робочий стіл 4"
+
+msgid "Workspaces"
+msgstr "Робочі столи"
+
+msgid "Write a shortcut as Super+Space or Ctrl+Alt+T"
+msgstr "Запишіть скорочення як Super+Space або Ctrl+Alt+T"
+
+msgid "%u shortcuts in preview"
+msgstr "Скорочень у перегляді: %u"
+
+msgid "12h"
+msgstr "12 год"
+
+msgid "12h with date"
+msgstr "12 год із датою"
+
+msgid "24h"
+msgstr "24 год"
+
+msgid "24h with date"
+msgstr "24 год із датою"
+
+msgid "All workspaces"
+msgstr "Усі робочі столи"
+
+msgid "Autostart skipped"
+msgstr "Автозапуск пропущено"
+
+msgid "Cannot read source"
+msgstr "Не вдалося прочитати джерело"
+
+msgid "Command runs on shortcut activation"
+msgstr "Команда виконується при натисканні клавіш"
+
+msgid "Compact"
+msgstr "Компактна"
+
+msgid "Dynamic include skipped"
+msgstr "Динамічний include пропущено"
+
+msgid "Include did not resolve"
+msgstr "Не знайдено файл include"
+
+msgid "Large"
+msgstr "Велика"
+
+msgid "Other config directive skipped"
+msgstr "Іншу директиву пропущено"
+
+msgid "Regular"
+msgstr "Звичайна"
+
+msgid "This definition wins over"
+msgstr "Ця прив’язка має пріоритет над"
+
+msgid "Unsupported binding"
+msgstr "Непідтримувана прив’язка"
+
+msgid "Unavailable in this session"
+msgstr "Недоступно в цьому сеансі"

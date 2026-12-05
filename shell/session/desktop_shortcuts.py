@@ -223,9 +223,10 @@ def new_name(profiles, stem):
 
 
 def copy_name(profiles, name, suffix):
-    candidate = f"{name} ({suffix})"[:64]
-    number = 2
-    while candidate in profiles:
-        candidate = f"{name} ({suffix} {number})"[:64]
+    number = 1
+    while True:
+        ending = f" ({suffix})" if number == 1 else f" ({suffix} {number})"
+        candidate = name[:64 - len(ending)] + ending
+        if candidate not in profiles:
+            return candidate
         number += 1
-    return candidate

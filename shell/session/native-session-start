@@ -2,12 +2,10 @@
 # SPDX-License-Identifier: MIT
 set -eu
 libdir=${MAINLINE_SHELL_LIBDIR:?}
-overview_fd=${MAINLINE_SHELL_OVERVIEW_SOCKET:-}
-unset MAINLINE_SHELL_OVERVIEW_SOCKET
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     set -- WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
     if [ -n "${DISPLAY:-}" ]; then set -- "$@" DISPLAY XAUTHORITY; fi
-    dbus-update-activation-environment "$@" 9>&- || :
+    dbus-update-activation-environment "$@" || :
 fi
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$XDG_RUNTIME_DIR/mainline-shell/notifications-$$.sock"
 unset MAINLINE_SHELL_IDLE_PID
@@ -22,18 +20,18 @@ if [ "${MAINLINE_SHELL_NESTED:-1}" = 0 ]; then
                  /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
                  /usr/libexec/polkit-gnome-authentication-agent-1; do
         if [ -x "$agent" ]; then
-            "$agent" 9>&- &
+            "$agent" &
             agent_pid=$!
             break
         fi
     done
     if command -v gtklock >/dev/null; then
-        python3 -B "$libdir/desktop_sleep.py" 9>&- &
+        python3 -B "$libdir/desktop_sleep.py" &
         sleep_pid=$!
         export MAINLINE_SHELL_IDLE_PID=$sleep_pid
     fi
 fi
-python3 -B "$libdir/notifications.py" 9>&- &
+python3 -B "$libdir/notifications.py" &
 notifications=$!
 cleanup() {
     for pid in "$chrome" "$notifications" "$sleep_pid" "$agent_pid"; do
@@ -42,14 +40,8 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 143' HUP INT TERM
-if [ "$overview_fd" = 9 ]; then
-    WAYLAND_SOCKET=9 MAINLINE_SHELL_OVERVIEW_SOCKET=9 python3 -B "$libdir/desktop_chrome.py" &
-    chrome=$!
-    exec 9>&-
-else
-    python3 -B "$libdir/desktop_chrome.py" &
-    chrome=$!
-fi
+python3 -B "$libdir/desktop_chrome.py" &
+chrome=$!
 status=0
 wait "$chrome" || status=$?
 chrome=

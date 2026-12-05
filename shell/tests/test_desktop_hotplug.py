@@ -9,12 +9,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 from test_motion_wayland import process
 from test_sway_session import wait_for
-from private_bus import isolated_environ
+from private_bus import start_private_test
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,9 +21,9 @@ LEFT, CENTER, RIGHT = ("HEADLESS-1", "HEADLESS-2", "HEADLESS-3")
 
 
 def exercise(artifacts, compositor, stage):
-    with tempfile.TemporaryDirectory(prefix="mainline-hotplug-") as directory, ExitStack() as stack:
-        runtime = Path(directory)
-        config = runtime / "config/mainline-shell"
+    with ExitStack() as stack:
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
         config.mkdir(parents=True, mode=0o700)
         displays = {
             LEFT: {"position": [0, 0], "transform": "270"},
@@ -34,48 +33,55 @@ def exercise(artifacts, compositor, stage):
         (config / "desktop.json").write_text(json.dumps({"displays": {
             'connector:' + name + ':["", "", ""]': value for name, value in displays.items()
         }}))
-        # A headless output has custom modes only. Expose one through the
-        # mode discovery CLI to model a monitor that advertises QHD later.
+        # wlroots' headless backend only exposes custom modes. Override the two
+        # edges a real monitor supplies: late EDID advertisement and a rejected
+        # transaction. Every normal list/apply goes through the installed client.
         advertised = runtime / "qhd-available"
         reject_restore = runtime / "reject-next-profile-restore"
         rejected = runtime / "profile-restore-rejected"
+        real_lib = stage / "lib/mainline-shell"
+        real_helper = real_lib / "mainline-shell-output-modes"
+        prefix = runtime / "fixture/usr"
+        lib = prefix / "lib/mainline-shell"
+        lib.mkdir(parents=True)
+        (prefix / "bin").symlink_to(stage / "bin")
+        for item in real_lib.iterdir():
+            if item.name != real_helper.name:
+                (lib / item.name).symlink_to(item)
+        helper = lib / real_helper.name
         randr = shutil.which("wlr-randr")
-        (runtime / "wlr-randr").write_text(f"""#!{sys.executable}
-import json
-import os
+        helper.write_text(f"""#!{sys.executable}
 from pathlib import Path
+import os
 import subprocess
 import sys
 
-tool = {randr!r}
+real = {str(real_helper)!r}
 args = sys.argv[1:]
-if args == ["--json"]:
-    displays = json.loads(subprocess.check_output([tool, *args]))
-    if Path({str(advertised)!r}).exists():
-        for output in displays:
-            if output["name"] == {CENTER!r}:
-                output["modes"].append(dict(width=2560, height=1440, refresh=60.0))
-    print(json.dumps(displays))
+if args == ["--list"]:
+    sys.stdout.write(subprocess.check_output([real, *args], text=True))
+    if Path({str(advertised)!r}).is_file():
+        print("mode\\t{CENTER}\\t2560\\t1440\\t60000\\t1")
+elif args[:3] == ["--apply", "--output", {CENTER!r}] and "--position" in args and Path({str(reject_restore)!r}).is_file():
+    Path({str(rejected)!r}).touch()
+    sys.exit("Fixture rejected the monitor configuration")
+elif args == ["--apply", "--output", {CENTER!r}, "--mode", "2560", "1440", "60000"] and Path({str(advertised)!r}).is_file():
+    os.execv({randr!r}, [{randr!r}, "--output", {CENTER!r}, "--custom-mode", "2560x1440@60Hz"])
 else:
-    reject_restore = Path({str(reject_restore)!r})
-    if args[:2] == ["--output", {CENTER!r}] and "--pos" in args and "--on" not in args and reject_restore.exists():
-        Path({str(rejected)!r}).touch()
-        sys.exit("Test fixture rejected the initial output profile transaction")
-    os.execv(tool, [tool, *("--custom-mode" if word == "--mode" else word for word in args)])
+    os.execv(real, [real, *args])
 """)
-        (runtime / "wlr-randr").chmod(0o700)
-        lib = stage / "lib/mainline-shell"
-        env = dict(isolated_environ(), XDG_RUNTIME_DIR=str(runtime), HOME=str(runtime),
+        helper.chmod(0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), HOME=str(runtime),
                    XDG_CONFIG_HOME=str(config.parent), XDG_CACHE_HOME=str(runtime / "cache"),
                    XDG_DATA_HOME=str(runtime / "data"), XDG_DATA_DIRS=f"{stage}/share:/usr/share",
-                   PATH=f"{runtime}:{os.environ['PATH']}",
+                   PATH=f"{prefix / 'bin'}:{os.environ['PATH']}",
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system",
                    MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_NESTED="1",
                    WLR_HEADLESS_OUTPUTS="3", GTK_USE_PORTAL="0", GIO_USE_VFS="local")
-        for key in ("SWAYSOCK", "DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
-                    "AT_SPI_BUS_ADDRESS"):
+        for key in ("SWAYSOCK", "DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
             env.pop(key, None)
         session = stack.enter_context(process(
-            ["dbus-run-session", "--", compositor, "--headless-test", "--", lib / "native-session-start"],
+            [compositor, "--headless-test", "--", lib / "native-session-start"],
             env, artifacts / "session.log"))
         start = lambda test, label: wait_for(test, label, session)
         display = start(lambda: next((path.name for path in runtime.glob("wayland-*") if path.is_socket()), None),
@@ -178,6 +184,7 @@ else:
 
 
 if __name__ == "__main__":
+    start_private_test()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)

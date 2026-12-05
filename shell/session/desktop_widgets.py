@@ -8,8 +8,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, Pango
+from gi.repository import Gdk, GLib, Gtk, Pango
 
 import desktop_material  # Mainline Soft Glass icons and the Mainline Luma face
 
@@ -733,24 +732,3 @@ def button(text, activate, symbol=None, *, show_label=False, focus=True):
 
 def caption_button(text, activate, symbol):
     return mark(button(text, activate, f"caption-{symbol}"), "ml-caption-button")
-
-
-def replace_contents(box):
-    for child in box.get_children():
-        child.destroy()
-
-
-def layer(name, monitor, layer_type, anchors, zone, keyboard=GtkLayerShell.KeyboardMode.NONE):
-    window = mark(Gtk.Window(decorated=False), "mainline-layer")
-    visual = window.get_screen().get_rgba_visual()
-    if visual:
-        window.set_visual(visual)
-    GtkLayerShell.init_for_window(window)
-    GtkLayerShell.set_namespace(window, name)
-    GtkLayerShell.set_monitor(window, monitor)
-    GtkLayerShell.set_layer(window, layer_type)
-    for edge in anchors:
-        GtkLayerShell.set_anchor(window, getattr(GtkLayerShell.Edge, edge), True)
-    GtkLayerShell.set_exclusive_zone(window, zone)
-    GtkLayerShell.set_keyboard_mode(window, keyboard)
-    return window

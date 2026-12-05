@@ -9,7 +9,7 @@ typedef struct {
     AtkObject parent;
     GPtrArray *children;
     int index, action, value, caret;
-    bool enabled, focused, checked;
+    bool enabled, focused, checked, selected;
     gchar *identity;
     ShellWlSurface *surface;   /* a made surface's frame or control; NULL: the page */
 } MainlineAccessible;
@@ -57,7 +57,7 @@ static const char *accessible_file_prompt(const App *a)
 
 static bool accessible_protected(const App *a)
 {
-    return a->locked || a->screen == LOCKSCREEN || (a->bt.pairing_kind&&!mobile_bt_pairing_fixed(a)) ||
+    return a->locked || a->screen == LOCKSCREEN || (a->bt.pairing_kind&&!mobile_bt_pairing_fixed(a)&&!(shell_wl_mode&&!strcmp(shell_wl_mode->option,"--chrome"))) ||
         (a->screen == FILE_PROMPT && !accessible_file_prompt(a) &&
          !(mobile_wifi_prompt(a)&&mobile_text_dialog_input(a)));
 }
@@ -240,6 +240,7 @@ static AtkStateSet *accessible_states(AtkObject *object)
         atk_state_set_add_state(states, ATK_STATE_SENSITIVE);
     }
     if (node->index >= 0) atk_state_set_add_state(states, ATK_STATE_FOCUSABLE);
+    if (node->selected) atk_state_set_add_state(states, ATK_STATE_SELECTED);
     if (node->focused) atk_state_set_add_state(states, ATK_STATE_FOCUSED);
     if (atk_object_get_role(object) == ATK_ROLE_ENTRY) {
         bool viewer=node->action==A_FS_CARET&&accessible_app&&accessible_app->screen==FILE_TEXT;
@@ -408,7 +409,13 @@ static void slider_step(AtkValue *object, GValue *value) { slider_number(value, 
 
 static gboolean slider_request(MainlineSlider *node, gdouble next)
 {
-    if (!isfinite(next) || !accessible_current(node) || !accessible_app->buttons[node->index].enabled) return FALSE;
+    if (!isfinite(next) || !accessible_current(node)) return FALSE;
+    if (node->surface) {
+        ShellWlSurface *s=node->surface;
+        return s->buttons[node->index].enabled && s->spec.ops->set_level &&
+               s->spec.ops->set_level(s,node->action,(int)lround(CLAMP(next,0,100)));
+    }
+    if (!accessible_app->buttons[node->index].enabled) return FALSE;
     int level = (int)lround(CLAMP(next, slider_minimum(node), slider_maximum(node)));
     if (mobile_glass_slider(node->action)) return mobile_glass_set(accessible_app, node->action - D_GLASS_SLIDER, level);
     if (mobile_theme_slider_action(node->action)) return mobile_theme_slider_set(accessible_app, node->action, level);
@@ -489,6 +496,11 @@ static const char *entry_contents(gpointer object)
 {
     MainlineAccessible *node = object;
     size_t capacity;
+    if(node->surface){
+        if(!accessible_current(node)||!node->surface->spec.ops->accessible_text)return "";
+        const char *value=node->surface->spec.ops->accessible_text(node->surface,node->action);
+        return value?value:"";
+    }
     const char *query=accessible_current(node)?accessible_query(accessible_app,node->action,&capacity):NULL;
     return query?query:"";
 }
@@ -612,6 +624,10 @@ static void entry_replace(AtkEditableText *object, const gchar *value)
 {
     MainlineAccessible *node = (MainlineAccessible *)object;
     if (!value || !accessible_current(node)) return;
+    if(node->surface){
+        if(node->surface->spec.ops->set_text)node->surface->spec.ops->set_text(node->surface,node->action,value);
+        return;
+    }
     size_t capacity;
     char *query=accessible_query(accessible_app,node->action,&capacity);
     if(!query)return;
@@ -1001,6 +1017,7 @@ static AtkRole accessible_surface_role(int role)
     case SHELL_WL_ROLE_LIST: return ATK_ROLE_LIST;
     case SHELL_WL_ROLE_LIST_ITEM: return ATK_ROLE_LIST_ITEM;
     case SHELL_WL_ROLE_SEARCH: return ATK_ROLE_ENTRY;
+    case SHELL_WL_ROLE_SLIDER: return ATK_ROLE_SLIDER;
     case SHELL_WL_ROLE_LABEL: return ATK_ROLE_LABEL;
     default: return ATK_ROLE_PUSH_BUTTON;
     }
@@ -1026,7 +1043,8 @@ static void accessible_sync_surfaces(void)
             if (!node || node->action != s->buttons[i].action || atk_object_get_role(ATK_OBJECT(node)) != role ||
                 g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
                 accessible_trim(frame, seen);
-                node = (MainlineAccessible *)accessible_object(mainline_button_get_type(), role, label);
+                GType type=role==ATK_ROLE_ENTRY?mainline_entry_get_type():role==ATK_ROLE_SLIDER?mainline_slider_get_type():mainline_button_get_type();
+                node = (MainlineAccessible *)accessible_object(type, role, label);
                 node->surface = s;
                 node->action = s->buttons[i].action;
                 node->enabled = s->buttons[i].enabled;
@@ -1034,6 +1052,17 @@ static void accessible_sync_surfaces(void)
             }
             seen++;
             node->index = i;
+            if(s->spec.ops->description){
+                const char *detail=s->spec.ops->description(s,node->action);
+                if(g_strcmp0(atk_object_get_description(ATK_OBJECT(node)),detail))
+                    atk_object_set_description(ATK_OBJECT(node),detail?detail:"");
+            }
+            bool selected=s->spec.ops->selected&&s->spec.ops->selected(s,node->action);
+            if(selected!=node->selected){node->selected=selected;atk_object_notify_state_change(ATK_OBJECT(node),ATK_STATE_SELECTED,selected);}
+            if(role==ATK_ROLE_SLIDER&&s->spec.ops->get_level){
+                int v=s->spec.ops->get_level(s,node->action);
+                if(v!=node->value){node->value=v;g_object_notify(G_OBJECT(node),"accessible-value");}
+            }
             bool checked = kind == SHELL_WL_ROLE_TOGGLE_ON;
             if (node->checked != checked) {
                 node->checked = checked;

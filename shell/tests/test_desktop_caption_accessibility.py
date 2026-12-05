@@ -124,8 +124,12 @@ def run_test(stage, out, baseline):
         ssd = foot(SSD, "server", terminal_input)
         wait_for(lambda: (entry := window(SSD)) and entry["focused"], "focused real Foot SSD", ssd)
         wait_for(terminal_input.exists, "running original Foot PTY", ssd)
-        wait_for(lambda: application("desktop_chrome.py"), "GTK chrome registers on private AT-SPI", chrome)
-        time.sleep(.25)  # Allow the GTK topbar and dock reservations to settle.
+        panel_names = [f"Mainline Shell panel — {PORTRAIT}"]
+        if baseline:
+            panel_names.append("desktop_chrome.py")
+        wait_for(lambda: any(application(name) is not None for name in panel_names),
+                 "portrait panel registers on private AT-SPI", chrome)
+        time.sleep(.25)  # Allow the topbar and dock reservations to settle.
         original = window(SSD)
         assert original["output"] == PORTRAIT
         assert decoration_configured("server", 2)

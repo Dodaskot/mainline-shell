@@ -51,8 +51,8 @@ def exercise(stage, out, theme, renderer, expected_blur, gesture):
                          if w["app"] == PATTERN_APP and w["rect"]["height"] > 0), None)
 
         window = wait_for(pattern_window, "floating striped client", app)
-        # A row near the bottom of the dock body: the fixed dock floats 10 pixels above the output edge.
-        x, y, span = 1280 // 2 - 64, 720 - (40 if gesture else 16), 128
+        # Sample exposed glass below the tile labels. Both layer roles float ten lp above the desktop edge.
+        x, y, span = 1280 // 2 - 64, 720 - 16, 128
         area = (x, y, x + span, y + 1)
 
         def colour_delta(first, second):
@@ -76,8 +76,12 @@ def exercise(stage, out, theme, renderer, expected_blur, gesture):
 
         if gesture:
             point = (640, 708)
-            wait_for(lambda: capture("handle").getpixel(point) != raw.getpixel(point),
-                     "gesture handle at the bottom of the output", chrome)
+            def collapsed_handle():
+                shot = capture("handle")
+                outside_grip = (point[0] - 52, point[1] - 17)
+                return shot.getpixel(point) != raw.getpixel(point) and shot.getpixel(outside_grip) == raw.getpixel(outside_grip)
+
+            wait_for(collapsed_handle, "collapsed gesture handle before opening the dock", chrome)
             pointer = VirtualPointer(runtime, env)
             stack.callback(pointer.close)
             pointer.send("move 640 708 1280 720")

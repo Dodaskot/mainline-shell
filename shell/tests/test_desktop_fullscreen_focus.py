@@ -163,7 +163,7 @@ def exercise(artifacts, compositor, chrome):
         center = (beta["x"] + beta["width"] // 2, beta["y"] + beta["height"] // 2)
         pointer.send(f"move {center[0]} {center[1]} {2 * WIDTH} {HEIGHT}")
         key(15, 64)  # Super+Tab over fullscreen.
-        widget = wait_for(lambda: accessible("Focus Beta"), "real GTK overview activation for Beta", desktop)
+        widget = wait_for(lambda: accessible("Focus Beta"), "native overview activation for Beta", desktop)
         actions = widget.get_action_iface()
         assert actions and actions.do_action(0)
         wait_for(lambda: window("Beta")["focused"] and not accessible("Window overview"),
@@ -229,7 +229,7 @@ def exercise(artifacts, compositor, chrome):
                   "gtk_foreground_fullscreen_set": beta_fullscreen == [] and alpha_fullscreen == [LEFT],
                   "stationary_pointer_delivered_to_beta": pointer_on_beta,
                   "returned_alpha_covers_panels": panel_pixels(restored) == panel_pixels(alpha)}
-        receipt = {"scope": "private native headless Wayland, GTK overview and real GTK XDG clients",
+        receipt = {"scope": "private native headless Wayland, native overview and real GTK XDG clients",
                    "checks": checks, "beta_state": beta_state, "neighbor_state": neighbor_state,
                    "gtk_fullscreen_by_focus": {"Beta": beta_fullscreen, "Alpha": alpha_fullscreen},
                    "beta_center_rgb": beta_frame.getpixel(center), "beta_panel_rgb": panel_pixels(beta_frame),

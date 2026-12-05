@@ -56,34 +56,38 @@ def exercise(stage, out, ukrainian):
             pass
         return None
 
-    def chrome_item(condition):
+    def chrome_item(condition, output=invoking):
         while GLib.MainContext.default().iteration(False):
             pass
-        application = next((child for i in range(root.get_child_count())
-                            if (child := root.get_child_at_index(i))
-                            and "desktop_chrome" in child.get_name()), None)
-        return find(application, condition)
+        for i in range(root.get_child_count()):
+            app = root.get_child_at_index(i)
+            if app and app.get_name() == f"Mainline Shell panel — {output}":
+                return find(app, condition)
+        return None
 
     def named(name, state=None):
         return chrome_item(lambda node: node.get_name() == name and
                            (state is None or node.get_state_set().contains(state)))
 
-    def selected_result(name):
-        # GtkFlowBox exposes its selection through the parent interface.
-        result = chrome_item(lambda node: node.get_name() == name and
-                             node.get_role() == Atspi.Role.LIST_ITEM)
-        if result is None:
-            return False
-        selection = result.get_parent().get_selection_iface()
-        return (selection is not None and selection.get_n_selected_children() == 1 and
-                selection.get_selected_child(0).get_name() == name)
+    def matching_result(name):
+        # The native search keeps keyboard focus in the editable entry. Enter
+        # must launch the first matching card, verified below against the live
+        # target window and its neighbor on the other output.
+        return chrome_item(lambda node: node.get_name() == name and
+                           node.get_role() == Atspi.Role.LIST_ITEM and
+                           node.get_state_set().contains(Atspi.StateType.SELECTED)) is not None
 
     with tempfile.TemporaryDirectory(prefix="launcher-window-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
         config = runtime / "config/mainline-shell"
         config.mkdir(parents=True, mode=0o700)
         (config / "settings.json").write_text(json.dumps({"language": int(ukrainian), "theme": "graphite", "animation": 5}))
-        env = dict(os.environ, XDG_RUNTIME_DIR=private, XDG_CONFIG_HOME=str(config.parent), GDK_BACKEND="wayland",
+        # A minute rollover must not change a screenshot of an otherwise idle monitor.
+        (config / "desktop.json").write_text(json.dumps({"panel_defaults": {"left": [], "hidden": ["clock"]}}))
+        data = runtime / "data"
+        applications = data / "applications"
+        applications.mkdir(parents=True)
+        env = dict(os.environ, XDG_RUNTIME_DIR=private, XDG_CONFIG_HOME=str(config.parent), XDG_DATA_HOME=str(data), GDK_BACKEND="wayland",
                    MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                    MAINLINE_SHELL_SESSION="1", WLR_HEADLESS_OUTPUTS="2", GTK_USE_PORTAL="0", LC_ALL="C.UTF-8",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
@@ -147,7 +151,7 @@ def exercise(stage, out, ukrainian):
             png = out / (name + ".png")
             run("grim", "-o", output, png)
             with Image.open(png) as source:
-                return source.convert("RGB").crop((0, 40, 1280, 640))
+                return source.convert("RGB")
 
         def action_failure_evidence():
             state = json.dumps(windows(), ensure_ascii=False)
@@ -167,9 +171,11 @@ def exercise(stage, out, ukrainian):
                                                   and node.get_editable_text_iface() is not None), "launcher search", chrome)
             assert search.get_editable_text_iface().set_text_contents(query)
             if not immediate:
-                wait_for(lambda: selected_result(result_name), "current query result selected", chrome)
+                wait_for(lambda: matching_result(result_name), "current query window card", chrome)
                 assert not named(result_name.replace(TITLES[0], TITLES[1]))
                 capture(invoking, "search-result")
+                key(108)
+                wait_for(lambda: named(result_name, Atspi.StateType.FOCUSED), "Down focuses the selected card", chrome)
             # The fast path sends Enter before another accessibility call or a capture.
             key(28)  # Enter activates the selected command.
 
@@ -188,6 +194,46 @@ def exercise(stage, out, ukrainian):
         mode = 1 if ukrainian else 2
         assert any(line.rstrip().endswith(f".configure({mode})") and "zxdg_toplevel_decoration_v1#" in line
                    for line in local_trace.read_text().splitlines())
+        key(57, 64)
+        search_name = "Пошук програм і дій" if ukrainian else "Search apps and actions"
+        first, second = ("Файли", "Браузер") if ukrainian else ("Files", "Browser")
+        wait_for(lambda: named(search_name, Atspi.StateType.FOCUSED), "new launcher entry", chrome)
+        key(108)
+        wait_for(lambda: named(first, Atspi.StateType.FOCUSED), "Down focuses the first result", chrome)
+        key(106)
+        wait_for(lambda: named(second, Atspi.StateType.FOCUSED) and matching_result(second),
+                 "Right changes the selected and focused card", chrome)
+        key(103)
+        wait_for(lambda: named(search_name, Atspi.StateType.FOCUSED), "Up returns to the search entry", chrome)
+        key(1)
+        wait_for(lambda: not named(search_name), "closed launcher", chrome)
+
+        # Install a harmless desktop entry after the coordinator and both renderers started.
+        app_id, app_name = "org.example.MainlineProbe.desktop", "Isolated Mainline Probe"
+        launched = runtime / "fixture-started"
+        (applications / app_id).write_text(
+            f"[Desktop Entry]\nType=Application\nName={app_name}\nExec=/usr/bin/touch {launched}\n")
+        key(57, 64)
+        entry = wait_for(lambda: named(search_name, Atspi.StateType.FOCUSED), "editable launcher", chrome)
+        assert entry.get_editable_text_iface().set_text_contents(app_name)
+        wait_for(lambda: matching_result(app_name), "live GIO application catalog", chrome)
+        key(108)
+        wait_for(lambda: named(app_name, Atspi.StateType.FOCUSED), "new application card focus", chrome)
+        key(68, 1)
+        pin_name = "Закріпити в доці" if ukrainian else "Pin to dock"
+        pin = wait_for(lambda: named(pin_name), "application card context menu", chrome)
+        assert pin.get_action_iface().do_action(0)
+        profile = config / "desktop.json"
+        wait_for(lambda: profile.exists() and app_id in json.loads(profile.read_text()).get("pins", []),
+                 "persist application pin in the private profile", chrome)
+        app = wait_for(lambda: named(app_name), "catalog after pinning", chrome)
+        assert app.get_action_iface().do_action(0)
+        wait_for(launched.exists, "GIO executed the selected desktop entry", chrome)
+        wait_for(lambda: not named(search_name), "launcher closes after execution", chrome)
+        # Pins are a shared profile. Sample after the neighboring output
+        # has actually drawn the pin, then compare every pixel of that output.
+        wait_for(lambda: chrome_item(lambda node: node.get_name() == app_name, adjacent),
+                 "pinned entry painted on the neighboring dock", chrome)
         adjacent_before = capture(adjacent, "adjacent-before")
         open_actions()
         reported_focus = named(minimize, Atspi.StateType.FOCUSED) is not None
@@ -218,6 +264,7 @@ def exercise(stage, out, ukrainian):
                   "initial_action": minimize, "atspi_reported_initial_focus": reported_focus,
                   "keyboard_maximized_local_window": True, "original_terminal_input": "a",
                   "immediate_enter_opened_window_actions": True,
+                  "installed_pinned_launched_desktop_entry": app_id,
                   "adjacent_pixels_equal": True}
         (out / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         print(json.dumps(report, ensure_ascii=False))

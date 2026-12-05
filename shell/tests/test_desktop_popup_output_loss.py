@@ -49,7 +49,7 @@ def run_test(stage, directory):
     Atspi.init()
     registry = Atspi.get_desktop(0)
 
-    def find(name, role):
+    def find(name, role, display=None):
         def visit(node):
             if node is None:
                 return None
@@ -64,7 +64,17 @@ def run_test(stage, directory):
                 return None
         while GLib.MainContext.default().iteration(False):
             pass
-        return visit(registry)
+        if display is None:
+            return visit(registry)
+        registry.clear_cache()
+        for index in range(registry.get_child_count()):
+            app = registry.get_child_at_index(index)
+            try:
+                if app and app.get_name() == "Mainline Shell panel — " + display:
+                    return visit(app)
+            except GLib.Error:
+                continue
+        return None
 
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
@@ -183,7 +193,7 @@ def run_test(stage, directory):
             pointer.send("move 3100 360 4080 1280")
             idle = cutouts(f"{index}-idle", (LEFT, CENTER, RIGHT))
             key(shortcut, 64)
-            wait_for(lambda: find(label, role), popup + " on invoking output", shell)
+            wait_for(lambda: find(label, role, CENTER), popup + " on invoking output", shell)
             time.sleep(.2)
             opened = cutouts(f"{index}-{popup}-before-loss", (LEFT, CENTER, RIGHT))
             changes = popup_changes(idle, opened)
@@ -191,13 +201,13 @@ def run_test(stage, directory):
             trace_offsets = {app: path.stat().st_size for app, path in traces.items()}
             chrome_offset = chrome_log.stat().st_size
             run("wlr-randr", "--output", CENTER, "--off")
-            # Inject the first key before polling for compositor or GTK state.
+            # Inject the first key before polling for compositor or renderer state.
             acknowledged = time.monotonic()
             key(plain_key)
             elapsed = (time.monotonic() - acknowledged) * 1000
             wait_for(lambda: output(CENTER).get("active") is False, "center output removed from layout", compositor)
             try:
-                wait_for(lambda: not find(label, role), "old popup removed from GTK accessibility tree", shell, timeout=4)
+                wait_for(lambda: not find(label, role), "old popup removed from the accessibility tree", shell, timeout=4)
                 owner = wait_for(active_app, "focused app after the immediate key", compositor)
                 match = key_trace(plain_key)
 
@@ -208,7 +218,7 @@ def run_test(stage, directory):
 
                 recipients, chrome_received = wait_for(delivery, "first key received after output disable", compositor, timeout=4)
                 evidence = {"popup": popup, "key_roundtrip_ms_after_disable": elapsed,
-                            "expected": owner["app"], "foot_recipients": recipients, "gtk_chrome_received": chrome_received}
+                            "expected": owner["app"], "foot_recipients": recipients, "chrome_received": chrome_received}
                 (directory / f"{index}-immediate-key.json").write_text(json.dumps(evidence, indent=2) + "\n")
                 assert recipients == [owner["app"]] and not chrome_received, evidence
             finally:
@@ -217,7 +227,7 @@ def run_test(stage, directory):
             point = (230, 380) if owner["output"] == RIGHT else (3100, 360)
             pointer.send(f"move {point[0]} {point[1]} 4080 1280")
             key(15, 64)
-            wait_for(lambda: find("Window overview", Atspi.Role.FRAME), "new overview on surviving keyboard output", shell)
+            wait_for(lambda: find("Window overview", Atspi.Role.FRAME, owner["output"]), "new overview on surviving keyboard output", shell)
             time.sleep(.2)
             overview = cutouts(f"{index}-surviving-overview", (LEFT, RIGHT))
             survivor_changes = popup_changes(absent, overview)

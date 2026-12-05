@@ -9,6 +9,7 @@ from pathlib import Path
 import select
 import subprocess
 import sys
+import time
 
 from private_bus import start_private_test
 from test_motion_wayland import process
@@ -88,23 +89,40 @@ def exercise(stage, out):
             return button
         return None
 
+    def dock_frames(name):
+        app = find(f"Mainline Shell panel — {name}", Atspi.Role.APPLICATION, visible=False)
+        return [node for node in nodes(app) if node.get_role() == Atspi.Role.FRAME and node.get_name() == "Dock"]
+
+    def collapsed(name):
+        try:
+            frames = dock_frames(name)
+            return len(frames) == 1 and find("Open dock", Atspi.Role.PUSH_BUTTON, frames[0]) is not None
+        except GLib.Error:
+            return False
+
     def dock(name):
         try:
-            item = find(APP[name] + ".0", Atspi.Role.PUSH_BUTTON, visible=False)
-            if item is None:
-                return None
-            scroll = item.get_parent()
-            while scroll and scroll.get_role() != Atspi.Role.SCROLL_PANE:
-                scroll = scroll.get_parent()
+            scroll = next((frame for frame in dock_frames(name) if find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, frame)), None)
             if not scroll:
                 return None
-            viewport = dimensions(scroll)
-            items = [dimensions(node) for node in nodes(scroll)
-                     if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name().startswith(APP[name] + ".")]
+            previous = find("Previous dock items", Atspi.Role.PUSH_BUTTON, scroll)
+            following = find("More dock items", Atspi.Role.PUSH_BUTTON, scroll)
+            left_node = previous or find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, scroll)
+            right_node = following or find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, scroll)
+            if not left_node or not right_node:
+                return None  # The layer can disappear between AT-SPI requests.
+            left, right = dimensions(left_node), dimensions(right_node)
+            start = left[0] + left[2]
+            viewport = [start, 0, right[0] - start, dimensions(scroll)[3]]
+            buttons = [node for node in nodes(scroll) if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name().startswith(APP[name] + ".")]
+            if not buttons:
+                return None
+            item = buttons[0]
+            items = [dimensions(button) for button in buttons]
             overview = overview_bounds(item)
         except GLib.Error:
             return None
-        if len(items) != ITEMS or not all(item[2] > 4 and item[3] > 4 for item in items):
+        if not all(item[2] > 4 and item[3] > 4 for item in items):
             return None
         full = sum(item[0] >= viewport[0] and item[0] + item[2] <= viewport[0] + viewport[2] for item in items)
         return {"item_widths": sorted({item[2] for item in items}), "item_heights": sorted({item[3] for item in items}),
@@ -149,29 +167,39 @@ def exercise(stage, out):
                 keyboard.stdin.flush()
                 assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ok"
 
-        def combo(name):
-            return wait_for(lambda: find(name, Atspi.Role.COMBO_BOX), name, chrome)
-
+        def button(name):
+            return find(name, Atspi.Role.PUSH_BUTTON)
+        def scroll_to(name):
+            for direction in (109, 104):  # Page Down / Page Up in the editor
+                if target := button(name):
+                    return target
+                key(direction)
+                time.sleep(.2)
+                if target := button(name):
+                    return target
+            return wait_for(lambda: button(name), name, chrome)
         def choose(name, selection):
-            box = combo(name)
-            assert box.get_action_iface().do_action(0), name
-            item = wait_for(lambda: find(selection, Atspi.Role.MENU_ITEM, box), selection, chrome)
-            assert item.get_action_iface().do_action(0), selection
-            wait_for(lambda: box.get_selection_iface().get_selected_child(0).get_name() == selection,
-                     f"{selection} selected in {name}", chrome)
-
+            target = selection
+            for _ in range(4):
+                widget = scroll_to(name)
+                initial = widget.get_description()
+                if initial == target:
+                    return
+                assert widget.get_action_iface().do_action(0), name
+                wait_for(lambda: (node := button(name)) and node.get_description() != initial,
+                         f"{name} changes from {initial}", chrome)
+            assert scroll_to(name).get_description() == target, selection
         def click(name):
-            item = wait_for(lambda: find(name, Atspi.Role.PUSH_BUTTON), name, chrome)
-            assert item.get_action_iface().do_action(0), name
-
+            assert scroll_to(name).get_action_iface().do_action(0), name
         def edit(output):
             control("focus-output", output)
-            key(51, 64)  # Super+Comma opens the native editor on the focused output.
-            combo("Density")
-
+            key(51, 64)
+            wait_for(lambda: button("Panel"), "Configure panel", chrome)
+            click("Panel")
+            wait_for(lambda: button("Density"), "Panel settings", chrome)
         def editor_close():
             key(1)
-            wait_for(lambda: not find("Density", Atspi.Role.COMBO_BOX), "panel editor closes", chrome)
+            wait_for(lambda: not find("Configure panel", Atspi.Role.FRAME), "panel editor closes", chrome)
 
         def expect_width(output, width):
             return wait_for(lambda: value if (value := dock(output)) and value["item_widths"] == [width] else None,
@@ -249,7 +277,7 @@ def exercise(stage, out):
         choose("Bottom dock", "Show on gesture or click")
         click("Apply")
         editor_close()
-        wait_for(lambda: not dock(PORTRAIT), "portrait dock collapsed", chrome)
+        wait_for(lambda: collapsed(PORTRAIT), "portrait dock collapsed", chrome)
         maximized = maximize(PORTRAIT)
         key(32, 64)  # Super+D reveals the gesture dock.
         large = expect_width(PORTRAIT, 72)
@@ -289,7 +317,7 @@ def exercise(stage, out):
         assert viewport[0] <= active_bounds[0] and active_bounds[0] + active_bounds[2] <= viewport[0] + viewport[2]
         capture("05-portrait-overflow-focus", (PORTRAIT,))
         key(1)
-        wait_for(lambda: not dock(PORTRAIT) and window(maximized["id"])["focused"],
+        wait_for(lambda: collapsed(PORTRAIT) and window(maximized["id"])["focused"],
                  "Escape restores the portrait client", chrome)
         settings_saved = json.loads(profile.read_text())
         assert {(item["density"], item["dock_mode"]) for item in settings_saved["panels"].values()} == {

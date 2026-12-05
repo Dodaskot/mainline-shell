@@ -22,29 +22,29 @@ struct overview_view {
 	struct wlr_layer_surface_v1 *surface;
 	struct wl_resource *resource;
 	struct wlr_scene_tree *tree;
-	struct wl_listener tree_destroy, surface_destroy;
+	struct wl_listener tree_destroy, surface_destroy, map, unmap;
 	struct overview_slot pending[OVERVIEW_SLOTS];
 	size_t pending_count;
 	struct overview_image images[OVERVIEW_SLOTS];
 };
 
-/* The GTK chrome's bridge (its socket's client) or the renderer's own chrome, mainline-shell itself, identified by
- * the inode of its executable as for mainline_window_light_v1. */
-static bool overview_client_allowed(struct mainline_server *server, struct wl_client *client) {
-	return client == server->overview_client || client_is_shell_program(client, "mainline-shell");
-}
-
-static void overview_reset(struct mainline_server *server) {
-	struct overview_view *view = server->overview;
-	if (!view) {
-		return;
-	}
+/* Only the mapped overview owns the compositor preview tree. Other outputs may
+ * already have requested their own view while the old popup is being dismissed. */
+static void overview_clear(struct overview_view *view) {
 	if (view->tree) {
 		wlr_scene_node_destroy(&view->tree->node);
 	}
 	view->pending_count = 0;
 	memset(view->images, 0, sizeof(view->images));
-	wl_event_source_timer_update(server->overview_timer, 0);
+	if (view->server->overview == view) {
+		wl_event_source_timer_update(view->server->overview_timer, 0);
+	}
+}
+
+static void overview_reset(struct mainline_server *server) {
+	if (server->overview) {
+		overview_clear(server->overview);
+	}
 }
 
 static void overview_tree_destroy(struct wl_listener *listener, void *data) {
@@ -58,7 +58,12 @@ static void overview_tree_destroy(struct wl_listener *listener, void *data) {
 
 static void overview_surface_destroy(struct wl_listener *listener, void *data) {
 	struct overview_view *view = wl_container_of(listener, view, surface_destroy);
-	overview_reset(view->server);
+	overview_clear(view);
+	if (view->server->overview == view) {
+		view->server->overview = NULL;
+	}
+	wl_list_remove(&view->map.link);
+	wl_list_remove(&view->unmap.link);
 	view->surface = NULL;
 	wl_list_remove(&view->surface_destroy.link);
 }
@@ -139,6 +144,7 @@ static bool overview_update_image(struct overview_view *view, struct overview_im
 			return false;
 		}
 		image->scene->point_accepts_input = snapshot_accepts_input;
+		wlr_scene_buffer_set_filter_mode(image->scene, WLR_SCALE_FILTER_BILINEAR);
 	}
 	double scale_x = (double)slot->width / source->current.width;
 	double scale_y = (double)slot->height / source->current.height;
@@ -175,7 +181,7 @@ static bool overview_ensure_tree(struct overview_view *view) {
 		return false;
 	}
 	if (base) {
-		/* The GTK surface paints the cards and its popovers retain their z-order. */
+		/* The renderer paints the cards beneath the live client buffers. */
 		wlr_scene_node_place_above(&view->tree->node, base);
 	}
 	view->tree_destroy.notify = overview_tree_destroy;
@@ -206,14 +212,21 @@ static int overview_tick(void *data) {
 	return 0;
 }
 
-static void overview_layer_map_changed(struct mainline_layer *layer, bool mapped) {
-	struct overview_view *view = layer->server->overview;
-	if (view && view->surface == layer->surface) {
-		if (mapped) {
-			overview_tick(layer->server);
-		} else {
-			overview_reset(layer->server);
-		}
+static void overview_map(struct wl_listener *listener, void *data) {
+	struct overview_view *view = wl_container_of(listener, view, map);
+	struct mainline_server *server = view->server;
+	if (server->overview != view) {
+		overview_reset(server);
+		server->overview = view;
+	}
+	overview_tick(server);
+}
+
+static void overview_unmap(struct wl_listener *listener, void *data) {
+	struct overview_view *view = wl_container_of(listener, view, unmap);
+	overview_clear(view);
+	if (view->server->overview == view) {
+		view->server->overview = NULL;
 	}
 }
 
@@ -241,6 +254,8 @@ static void overview_destroy_resource(struct wl_resource *resource) {
 		wlr_scene_node_destroy(&view->tree->node);
 	}
 	if (view->surface) {
+		wl_list_remove(&view->map.link);
+		wl_list_remove(&view->unmap.link);
 		wl_list_remove(&view->surface_destroy.link);
 	}
 	if (view->server->overview == view) {
@@ -273,7 +288,7 @@ static void overview_commit(struct wl_client *client, struct wl_resource *resour
 	size_t count = view->pending_count;
 	view->pending_count = 0;
 	if (view->server->locked || !view->surface || !count) {
-		overview_reset(view->server);
+		overview_clear(view);
 		return;
 	}
 	for (size_t i = 0; i < OVERVIEW_SLOTS; i++) {
@@ -284,7 +299,9 @@ static void overview_commit(struct wl_client *client, struct wl_resource *resour
 			image->slot = slot;
 		}
 	}
-	overview_tick(view->server);
+	if (view == view->server->overview) {
+		overview_tick(view->server);
+	}
 }
 
 static const struct mainline_overview_view_v1_interface overview_view_impl = {
@@ -298,9 +315,8 @@ static void overview_get_view(struct wl_client *client, struct wl_resource *reso
 	struct mainline_server *server = wl_resource_get_user_data(resource);
 	struct wlr_surface *wlr_surface = wlr_surface_from_resource(surface_resource);
 	struct wlr_layer_surface_v1 *surface = wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface);
-	if (!overview_client_allowed(server, client) || wl_resource_get_client(surface_resource) != client ||
-			!surface || strcmp(surface->namespace, "mainline-overview") != 0 ||
-			server->overview) {
+	if (!client_is_shell_program(client, "mainline-shell") || wl_resource_get_client(surface_resource) != client ||
+			!surface || strcmp(surface->namespace, "mainline-overview") != 0) {
 		wl_resource_post_error(resource, WL_DISPLAY_ERROR_INVALID_OBJECT, "overview surface is unavailable");
 		return;
 	}
@@ -319,7 +335,13 @@ static void overview_get_view(struct wl_client *client, struct wl_resource *reso
 	view->surface = surface;
 	view->surface_destroy.notify = overview_surface_destroy;
 	wl_signal_add(&surface->events.destroy, &view->surface_destroy);
-	server->overview = view;
+	view->map.notify = overview_map;
+	view->unmap.notify = overview_unmap;
+	wl_signal_add(&wlr_surface->events.map, &view->map);
+	wl_signal_add(&wlr_surface->events.unmap, &view->unmap);
+	if (wlr_surface->mapped) {
+		overview_map(&view->map, NULL);
+	}
 	wl_resource_set_implementation(view->resource, &overview_view_impl, view, overview_destroy_resource);
 }
 
@@ -330,7 +352,7 @@ static const struct mainline_overview_v1_interface overview_impl = {
 
 static void overview_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
 	struct mainline_server *server = data;
-	if (!overview_client_allowed(server, client)) {
+	if (!client_is_shell_program(client, "mainline-shell")) {
 		wl_client_post_implementation_error(client, "overview capability is private");
 		return;
 	}
@@ -340,35 +362,6 @@ static void overview_bind(struct wl_client *client, void *data, uint32_t version
 		return;
 	}
 	wl_resource_set_implementation(resource, &overview_impl, server, NULL);
-}
-
-static void overview_disconnect(struct wl_listener *listener, void *data) {
-	struct mainline_server *server = wl_container_of(listener, server, overview_disconnect);
-	server->overview_client = NULL;
-	wl_list_remove(&server->overview_disconnect.link);
-}
-
-static int overview_socket(struct mainline_server *server, const char *entrypoint) {
-	char expected[PATH_MAX];
-	const char *library = getenv("MAINLINE_SHELL_LIBDIR");
-	if (server->mobile || !library || library[0] != '/' || !server->overview_global ||
-			snprintf(expected, sizeof(expected), "%s/native-session-start", library) >= (int)sizeof(expected) ||
-			strcmp(expected, entrypoint) != 0) {
-		return -1;
-	}
-	int pair[2];
-	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
-		return -1;
-	}
-	server->overview_client = wl_client_create(server->wl_display, pair[0]);
-	if (!server->overview_client) {
-		close(pair[0]);
-		close(pair[1]);
-		return -1;
-	}
-	server->overview_disconnect.notify = overview_disconnect;
-	wl_client_add_destroy_listener(server->overview_client, &server->overview_disconnect);
-	return pair[1];
 }
 
 #endif

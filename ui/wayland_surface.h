@@ -109,12 +109,12 @@ enum { SHELL_WL_KEYBOARD_NONE=0, SHELL_WL_KEYBOARD_EXCLUSIVE=1, SHELL_WL_KEYBOAR
 enum { SHELL_WL_MARGIN_TOP, SHELL_WL_MARGIN_RIGHT, SHELL_WL_MARGIN_BOTTOM, SHELL_WL_MARGIN_LEFT };
 /* Accessible roles a surface's button may take besides the push button (ops.accessible_role). */
 enum { SHELL_WL_ROLE_BUTTON, SHELL_WL_ROLE_MENU_ITEM, SHELL_WL_ROLE_TOGGLE, SHELL_WL_ROLE_TOGGLE_ON,
-       SHELL_WL_ROLE_LIST, SHELL_WL_ROLE_LIST_ITEM, SHELL_WL_ROLE_SEARCH, SHELL_WL_ROLE_LABEL };
+       SHELL_WL_ROLE_LIST, SHELL_WL_ROLE_LIST_ITEM, SHELL_WL_ROLE_SEARCH, SHELL_WL_ROLE_LABEL, SHELL_WL_ROLE_SLIDER };
 
 typedef enum { SHELL_WL_PRESS, SHELL_WL_MOTION, SHELL_WL_RELEASE, SHELL_WL_LEAVE, SHELL_WL_CANCEL, SHELL_WL_AXIS } ShellWlPointerEvent;
 
 typedef struct {
-    void (*render)(ShellWlSurface *s,App *a);                    /* required: draw strips, register buttons */
+    void (*render)(ShellWlSurface *s,App *a);                    /* draw canvas strips and register buttons; NULL for a finish-only raster */
     void (*finish)(ShellWlSurface *s,App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid);
     bool (*action)(ShellWlSurface *s,App *a,int action);         /* a button was activated */
     /* x,y in surface-local logical pixels; button: BTN_* (0 for touch); for SHELL_WL_AXIS, x is the value */
@@ -123,6 +123,12 @@ typedef struct {
     void (*tick)(ShellWlSurface *s,App *a);                      /* every loop turn: timers, clocks */
     void (*configure)(ShellWlSurface *s,App *a,int width,int height);
     void (*closed)(ShellWlSurface *s,App *a);                    /* the compositor closed the role */
+    const char *(*accessible_text)(ShellWlSurface *s,int action);
+    bool (*set_text)(ShellWlSurface *s,int action,const char *value);
+    int (*get_level)(ShellWlSurface *s,int action);
+    bool (*set_level)(ShellWlSurface *s,int action,int value);
+    const char *(*description)(ShellWlSurface *s,int action);
+    bool (*selected)(ShellWlSurface *s,int action);
     int (*accessible_role)(ShellWlSurface *s,int index);         /* SHELL_WL_ROLE_* of button INDEX */
 } ShellWlSurfaceOps;
 
@@ -359,7 +365,7 @@ static void shell_wl_surface_apply(ShellWlSurface *s){
 
 SHELL_WL_API ShellWlSurface *shell_wl_surface_create(const ShellWlSurfaceSpec *spec){
     ShellWayland *w=&shell_wl;
-    if(!spec||!spec->ops||!spec->ops->render||!w->compositor||!w->shm)return NULL;
+    if(!spec||!spec->ops||(!spec->ops->render&&!spec->ops->finish)||!w->compositor||!w->shm)return NULL;
     int slot=-1;
     for(int n=0;n<MS_WL_SURFACES&&slot<0;n++)if(!w->surfaces[n])slot=n;
     if(slot<0)return NULL;
@@ -623,8 +629,10 @@ static bool shell_wl_surface_present(ShellWlSurface *s,App *a){
     (void)shell_wl_surface_raster(s,&grid.width,&grid.height);
     ShellWlBuffer *b=shell_wl_surface_buffer(s,grid.width,grid.height,!s->spec.opaque);
     if(!b)return errno==EAGAIN;
-    if(!shell_wl_surface_draw(s,a))return false;
-    shell_wl_surface_compose(s,w->surface_canvas,b,&grid);
+    if(s->spec.ops->render){
+        if(!shell_wl_surface_draw(s,a))return false;
+        shell_wl_surface_compose(s,w->surface_canvas,b,&grid);
+    }
     if(s->spec.ops->finish)s->spec.ops->finish(s,a,b,&grid);
     else if(!s->spec.opaque)for(size_t i=0,n=(size_t)b->width*b->height;i<n;i++)b->pixels[i]|=0xff000000u;
     s->frame=wl_surface_frame(s->surface);wl_callback_add_listener(s->frame,&shell_wl_frame_listener,s);
@@ -644,8 +652,7 @@ static bool shell_wl_surface_present(ShellWlSurface *s,App *a){
     if(w->compositor_version>=4)wl_surface_damage_buffer(s->surface,0,0,b->width,b->height);
     else wl_surface_damage(s->surface,0,0,s->width,s->height);
     b->busy=true;s->ready=false;s->dirty=false;wl_surface_commit(s->surface);s->submitted++;
-    int rc=wl_display_flush(w->display);
-    return rc>=0||errno==EAGAIN;
+    return true;
 }
 
 /* -- input: the seat's events for a made surface --------------------------------------------------------------- */
@@ -659,7 +666,7 @@ static void shell_wl_surface_pointer(ShellWlSurface *s,ShellWlPointerEvent event
     App *a=shell_wl.app;
     if(event!=SHELL_WL_AXIS){s->pointer_x=x;s->pointer_y=y;}
     if(s->spec.ops->pointer){
-        s->dirty=true;
+        if(s->spec.ops->render)s->dirty=true;
         if(s->spec.ops->pointer(s,a,event,x,y,button))return;
     }
     int hit=event==SHELL_WL_AXIS?s->hover:shell_wl_surface_hit(s,x,y);
@@ -731,7 +738,9 @@ SHELL_WL_API void shell_wl_surfaces_tick(App *a){
 SHELL_WL_API bool shell_wl_surfaces_present(App *a){
     bool ok=true;
     for(int n=0;n<MS_WL_SURFACES;n++)if(shell_wl.surfaces[n])ok=shell_wl_surface_present(shell_wl.surfaces[n],a)&&ok;
-    return ok;
+    /* Deliver this batch together. A cold material render must not expose a partially painted desktop. */
+    int rc=wl_display_flush(shell_wl.display);
+    return ok&&(rc>=0||errno==EAGAIN);
 }
 SHELL_WL_API int shell_wl_surfaces_count(void){
     int count=0;

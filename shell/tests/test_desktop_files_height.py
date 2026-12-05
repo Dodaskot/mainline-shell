@@ -26,7 +26,7 @@ CASE_MODES = (
     ("qhd", "2560x1440", "normal", "1", (2560, 1440)),
     ("portrait-scaled", "1920x1080", "270", "1.25", (864, 1536)),
 )
-TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (desktop_chrome.TOP_GAP)
+TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (CHROME_TOP_GAP in ui/chrome.h)
 PANEL = 38
 TOP, BOTTOM = PANEL + TOP_GAP, 94  # the fixed dock: 84 logical pixels floating 10 above the edge
 WALLPAPER = (14, 16, 19)
@@ -65,7 +65,7 @@ def exercise(stage, artifacts, selected, gpu=False):
     (config.parent / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", MAINLINE_SHELL_DIRECT="1",
-               MAINLINE_SHELL_DESKTOP="1", GDK_BACKEND="wayland", WLR_HEADLESS_OUTPUTS="1",
+               MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_SESSION="1", GDK_BACKEND="wayland", WLR_HEADLESS_OUTPUTS="1",
                LC_ALL="C.UTF-8", LANGUAGE="en", GTK_USE_PORTAL="0",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system",
                PIPEWIRE_RUNTIME_DIR=str(runtime), MAINLINE_SHELL_IIO_ROOT=str(runtime / "absent-iio"))
@@ -178,8 +178,8 @@ def exercise(stage, artifacts, selected, gpu=False):
                 # Wait until the isolated shell wallpaper and top panel have both painted.
                 if (all(frame.getpixel((x, y)) == WALLPAPER
                         for x in (width // 8, width // 2, width * 7 // 8)
-                        for y in (TOP + 6, height // 2, height - BOTTOM - 6)) and
-                        frame.getpixel((width // 3, 10)) != WALLPAPER):
+                        for y in (TOP + 6, height // 2, height - BOTTOM - 28)) and
+                        frame.crop((4, TOP_GAP, width-4, TOP)).convert("L").getextrema()[1] > 90):
                     return frame
 
             reference = wait_for(background, f"{label} painted shell background", desktop)
