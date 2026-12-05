@@ -12,7 +12,7 @@ typedef struct { char id[48], title[180]; } ChromeBindingAction;
 static struct {
     enum ChromeKeyView view;
     enum ChromeKeyInput input;
-    bool ready,can_import;
+    bool ready,can_import,select_all;
     unsigned page,pages,text_page,text_pages;
     int names,rows,actions,line;
     char name[260],profiles[32][260],source[4098],report[9604],field_name[768];
@@ -83,6 +83,7 @@ static void chrome_bindings_change(const char *command,const char *value){
 static void chrome_bindings_input(enum ChromeKeyInput type,const char *text,const char *name){
     if(chrome_keys.edit)g_string_free(chrome_keys.edit,TRUE);
     chrome_keys.input=type;
+    chrome_keys.select_all=(type==CB_CHORD);
     chrome_keys.edit=type==CB_IDLE?NULL:g_string_new(text);
     chrome_keys.cursor=chrome_keys.edit?chrome_keys.edit->len:0;
     copy(chrome_keys.field_name,sizeof(chrome_keys.field_name),name);
@@ -94,6 +95,7 @@ static const char *chrome_bindings_text(void){
 static bool chrome_bindings_replace(const char *text){
     if(!chrome_keys.edit||!text||!g_utf8_validate(text,-1,NULL)||strlen(text)>16384)return false;
     g_string_assign(chrome_keys.edit,text);
+    chrome_keys.select_all=false;
     chrome_keys.cursor=chrome_keys.edit->len;
     if(cp.surface)shell_wl_surface_damage(cp.surface);
     return true;
@@ -116,7 +118,7 @@ static void chrome_bindings_render(void){
         for(int i=0;i<44&&begin>chrome_keys.edit->str;i++)begin=g_utf8_prev_char(begin);
         gchar *before=g_strndup(begin,(gsize)(caret-begin));
         gchar *after=g_utf8_substring(caret,0,MIN(36,g_utf8_strlen(caret,-1)));
-        gchar *preview=g_strconcat(before,"│",after,NULL);
+        gchar *preview=chrome_keys.select_all?g_strdup(chrome_keys.edit->str):g_strconcat(before,"│",after,NULL);
         chrome_row_named(chrome_keys.field_name,chrome_keys.field_name,preview,ICON_KEYBOARD,3,"kbd-field","",
                          SHELL_WL_ROLE_SEARCH,-1,true);
         g_free(preview);g_free(after);g_free(before);
@@ -160,11 +162,15 @@ static void chrome_bindings_render(void){
             ChromeBindingRow *row=&chrome_keys.row[n];
             char value[24],name[768];
             snprintf(value,sizeof(value),"%d",n);
-            snprintf(name,sizeof(name),"%s %s",tr("Shortcut for"),tr(row->title));
-            chrome_row_named(row->chord,name,tr(row->title),ICON_KEYBOARD,3,"kbd-chord",value,
-                             SHELL_WL_ROLE_BUTTON,-1,true);
-            snprintf(name,sizeof(name),"%s %s",tr("Action for"),row->chord);
-            chrome_row_named(tr(row->title),name,NULL,ICON_TUNE,3,"kbd-actions",value,SHELL_WL_ROLE_BUTTON,-1,true);
+            Rect pair=chrome_next_row(42);
+            if(!chrome_row_visible(pair))continue;
+            int key_width=MAX(1,(pair.w-6)*2/5);
+            snprintf(name,sizeof(name),ui_language==1?"Скорочення для «%s»":"Shortcut for %s",tr(row->title));
+            chrome_control_tile((Rect){pair.x,pair.y,key_width,pair.h},row->chord,name,NULL,ICON_KEYBOARD,3,
+                                "kbd-chord",value,SHELL_WL_ROLE_BUTTON,-1,true);
+            snprintf(name,sizeof(name),ui_language==1?"Дія для %s":"Action for %s",row->chord);
+            chrome_control_tile((Rect){pair.x+key_width+6,pair.y,pair.w-key_width-6,pair.h},tr(row->title),
+                                name,NULL,ICON_TUNE,2,"kbd-actions",value,SHELL_WL_ROLE_BUTTON,-1,true);
         }
         if(chrome_keys.pages>1)
             chrome_pair("Previous","kbd-command","previous",chrome_keys.page>0,
@@ -195,7 +201,7 @@ static bool chrome_bindings_action(const char *cmd,const char *value){
         if(!strcmp(cmd,"kbd-actions"))chrome_keys.view=CB_ACTIONS;
         else {
             char name[768];
-            snprintf(name,sizeof(name),"%s %s",tr("Shortcut for"),tr(row->title));
+            snprintf(name,sizeof(name),ui_language==1?"Скорочення для «%s»":"Shortcut for %s",tr(row->title));
             chrome_bindings_input(CB_CHORD,row->chord,name);
         }
     }
@@ -207,6 +213,29 @@ static bool chrome_bindings_action(const char *cmd,const char *value){
 static bool chrome_bindings_key(xkb_keysym_t symbol){
     GString *edit=chrome_keys.edit;
     if(!edit)return false;
+    ShellWlSurface *s=cp.surface;
+    if(s&&s->focus>=0&&s->focus<s->button_count&&symbol!=XKB_KEY_Escape){
+        ChromeControl *focused=chrome_find_control(s->buttons[s->focus].action);
+        if(focused&&strcmp(focused->command,"kbd-field"))return false;
+    }
+    bool ctrl=sheet.app&&(sheet.app->hw_mods&HW_CTRL);
+    if(ctrl&&(symbol==XKB_KEY_a||symbol==XKB_KEY_A)){chrome_keys.select_all=true;return true;}
+    if(ctrl&&(symbol==XKB_KEY_Return||symbol==XKB_KEY_KP_Enter)){
+        chrome_bindings_save();
+        if(cp.surface)shell_wl_surface_damage(cp.surface);
+        return true;
+    }
+    if(ctrl)return false;
+    if(chrome_keys.select_all){
+        gunichar ch=xkb_keysym_to_utf32(symbol);
+        bool erase=symbol==XKB_KEY_BackSpace||symbol==XKB_KEY_Delete;
+        if(erase||(ch&&g_unichar_isprint(ch))){
+            g_string_truncate(edit,0);
+            chrome_keys.cursor=0;
+        }
+        chrome_keys.select_all=false;
+        if(erase){if(cp.surface)shell_wl_surface_damage(cp.surface);return true;}
+    }
     char *p=edit->str+chrome_keys.cursor;
     if(symbol==XKB_KEY_Escape)chrome_bindings_input(CB_IDLE,"","");
     else if(symbol==XKB_KEY_Tab||symbol==XKB_KEY_ISO_Left_Tab)return false;
