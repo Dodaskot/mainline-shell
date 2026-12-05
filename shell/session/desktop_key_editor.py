@@ -8,6 +8,18 @@ from desktop_native_bindings import NativeImporter, SKIPPED, apply_native, nativ
 from desktop_state import read_settings
 
 
+DIAGNOSTIC_LABELS = {
+    "conflict": "This definition wins over",
+    "exec_on_activation": "Command runs on shortcut activation",
+    "autostart_ignored": "Autostart skipped",
+    "non_binding_ignored": "Other config directive skipped",
+    "dynamic_include": "Dynamic include skipped",
+    "include_missing": "Include did not resolve",
+    "source_unreadable": "Cannot read source",
+    "unsupported": "Unsupported binding",
+}
+
+
 class KeyEditor:
     PAGE = 6
     CHARS = 1024
@@ -64,7 +76,9 @@ class KeyEditor:
         return dict(name=self.name, names=list(self.profiles), text=self.text[start:start + self.CHARS],
                     rows=batch, page=self.page, pages=pages, text_page=self.text_page, text_pages=text_pages,
                     actions=[dict(id=key, title=en) for key, en, _, _ in self.catalog],
-                    can_import=bool(self.import_sources), diagnostics="\n".join(self.diagnostics)[:2400])
+                    can_import=bool(self.import_sources), preview_count=len(self.imported.final) if self.imported else 0,
+                    diagnostics=[dict(location=d.display()[:240], label=DIAGNOSTIC_LABELS.get(d.code, d.code),
+                                      detail=d.detail[:200]) for d in self.diagnostics[:40]])
 
     def change(self, control, request):
         command = request.get("command")
@@ -120,18 +134,17 @@ class KeyEditor:
             if not self.import_sources:
                 raise ValueError("No i3 or Sway configuration was found")
             imported = NativeImporter().import_files(self.import_sources)
-            diagnostics = [d.display() + " " + d.code + " " + d.detail for d in imported.diagnostics]
             if any(d.code == "source_unreadable" for d in imported.diagnostics):
-                self.diagnostics = diagnostics
+                self.diagnostics = imported.diagnostics
                 raise ValueError("Import incomplete. Check diagnostics")
             self.set_text(imported.render())
             self.imported = imported
-            self.diagnostics = diagnostics
-            return f"{len(imported.final)} shortcuts in preview"
+            self.diagnostics = imported.diagnostics
+            return "Import preview"
         elif command == "apply":
             imported = self.imported or NativeImporter().from_text(self.text)
             if self.imported is None and any(d.code not in SKIPPED for d in imported.diagnostics):
-                self.diagnostics = [d.display() + " " + d.code + " " + d.detail for d in imported.diagnostics]
+                self.diagnostics = imported.diagnostics
                 raise ValueError("Review unsupported configuration lines before applying")
             if shortcuts.load_profiles() != self.saved:
                 raise ValueError("Keyboard profiles changed. Reopen the editor before applying")

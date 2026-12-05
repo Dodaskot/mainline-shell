@@ -10007,7 +10007,7 @@ msgid "Restore window"
 msgstr "Відновити вікно"
 
 msgid "Review unsupported configuration lines before applying"
-msgstr "Перед застосуванням перевірте непідтримувані рядки конфігурації"
+msgstr "Перевірте непідтримувані рядки перед застосуванням"
 
 msgid "Right"
 msgstr "Праворуч"
@@ -10040,7 +10040,7 @@ msgid "Shortcut profile exceeds the size limit"
 msgstr "Профіль клавіш завеликий"
 
 msgid "Shortcuts applied"
-msgstr "Скорочення застосовано"
+msgstr "Клавіатурні скорочення застосовано"
 
 msgid "Show on gesture or click"
 msgstr "Показувати жестом або натисканням"

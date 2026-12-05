@@ -108,8 +108,11 @@ static void chrome_editor_render(void){
         chrome_pair("Apply rotation","edit-rotate","",editor.display[0],"Save display layout","save-layout","",true);
     }else if(editor.tab==1){
         chrome_row("Bottom dock",tr(!strcmp(p->mode,"always")?"Always visible outside fullscreen":"Show on gesture or click"),ICON_LAYERS,3,"edit-cycle","mode",true);
-        chrome_row("Density",p->density,ICON_TUNE,2,"edit-cycle","density",true);
-        chrome_row("Clock",p->time,ICON_CLOCK,0,"edit-cycle","clock",true);
+        const char *density=!strcmp(p->density,"compact")?"Compact":!strcmp(p->density,"large")?"Large":"Regular";
+        const char *clock=!strcmp(p->time,"12h-date")?"12h with date":!strcmp(p->time,"12h")?"12h":
+                          !strcmp(p->time,"24h")?"24h":"24h with date";
+        chrome_row("Density",tr(density),ICON_TUNE,2,"edit-cycle","density",true);
+        chrome_row("Clock",tr(clock),ICON_CLOCK,0,"edit-cycle","clock",true);
         for(unsigned n=0;n<G_N_ELEMENTS(editor_numbers);n++){
             char detail[40],value[16];snprintf(detail,sizeof(detail),"%.1f",p->nums[n]);snprintf(value,sizeof(value),"%u",n);
             chrome_row(editor_numbers[n].title,detail,ICON_TUNE,0,"edit-number",value,true);

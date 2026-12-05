@@ -35,7 +35,7 @@ def exercise(stage, out, theme, foreground):
     settings.mkdir(parents=True, exist_ok=True)
     (settings / "settings.json").write_text(json.dumps(dict(theme=theme, language=0, animation=5, effects=0)))
     (config / "i3").mkdir(exist_ok=True)
-    (config / "i3/config").write_text("bindsym Mod4+F6 kill\n")
+    (config / "i3/config").write_text("bindsym Mod4+F6 kill\noutput HEADLESS-1 scale 1\n")
     lib = stage / "lib/mainline-shell"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_NESTED="1",
                MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION="1", MAINLINE_SHELL_DESKTOP="1", WLR_HEADLESS_OUTPUTS="1",
@@ -67,7 +67,7 @@ def exercise(stage, out, theme, foreground):
                 keys.stdin.flush()
                 assert select.select([keys.stdout], [], [], 4)[0] and keys.stdout.readline().strip() == "ok"
 
-        def lookup(name, parent=None):
+        def lookup(name, parent=None, role=None):
             while GLib.MainContext.default().iteration(False):
                 pass
             def visit(root):
@@ -77,7 +77,7 @@ def exercise(stage, out, theme, foreground):
                     if not n:
                         continue
                     n.clear_cache()
-                    if n.get_name() == name:
+                    if n.get_name() == name and (role is None or n.get_role() == role):
                         return n
                     if found := visit(n):
                         return found
@@ -87,8 +87,8 @@ def exercise(stage, out, theme, foreground):
             except GLib.Error:
                 return None
 
-        def node(name, frame=None):
-            return wait_for(lambda: lookup(name, frame), name, panel)
+        def node(name, frame=None, role=None):
+            return wait_for(lambda: lookup(name, frame, role), name, panel)
 
         def click(name, frame):
             action = node(name, frame).get_action_iface()
@@ -165,6 +165,39 @@ def exercise(stage, out, theme, foreground):
             saved = json.loads(store.read_text())
             assert saved["profiles"][saved["active"]] == "bindsym Super+F7 mainline quick\n", saved
             capture("bindings-applied")
+
+            # Reload the same renderer in Ukrainian. Use accessible actions to
+            # navigate from the editor to bindings, then inspect the audio leaf.
+            click("Close", frame)
+            (settings / "settings.json").write_text(json.dumps(dict(theme=theme, language=1, animation=5, effects=0)))
+            node("Швидкі налаштування", app, Atspi.Role.PUSH_BUTTON)
+            bus_open("editor")
+            editor = node("Налаштувати панель", app, Atspi.Role.FRAME)
+            node("Поворот екрана", editor)
+            node("Застосувати до всіх екранів", editor, Atspi.Role.TOGGLE_BUTTON)
+            click("Клавіатурні скорочення", editor)
+            frame = node("Клавіатурні скорочення", app, Atspi.Role.FRAME)
+            node("Профіль клавіш", frame)
+            click("Дія для Super+F7", frame)
+            click("Пошук програм", frame)
+            node("Скорочення для «Пошук програм»", frame)
+            capture("uk-bindings")
+            click("Імпортувати конфігурацію i3/Sway", frame)
+            source = config / "i3/config"
+            node(f"{source}:2  Іншу директиву пропущено output", frame, Atspi.Role.LABEL)
+            bus_open("audio")
+            frame = node("Звук", app, Atspi.Role.FRAME)
+            node("Програми", frame, Atspi.Role.LABEL)
+            capture("uk-audio")
+            click("Закрити", frame)
+            (settings / "settings.json").write_text(json.dumps(dict(theme=theme, language=2, animation=5, effects=0)))
+            node("Schnelleinstellungen", app, Atspi.Role.PUSH_BUTTON)
+            bus_open("bindings")
+            frame = node("Tastenkürzel", app, Atspi.Role.FRAME)
+            click("Aktion für Super+F7", frame)
+            click("Anwendungen suchen", frame)
+            node("Tastenkürzel für Anwendungen suchen", frame)
+            capture("de-bindings")
         return dict(theme=theme, foreground=foreground, background=background, contrast=contrast, ink_pixels=ink)
 
 

@@ -15,15 +15,17 @@ static struct {
     bool ready,can_import,select_all;
     unsigned page,pages,text_page,text_pages;
     int names,rows,actions,line;
-    char name[260],profiles[32][260],source[4098],report[9604],field_name[768];
+    char name[260],profiles[32][260],source[4098],field_name[768];
     ChromeBindingRow row[6];
     ChromeBindingAction action[40];
     GString *edit;
+    gchar *report;
     size_t cursor;
 } chrome_keys;
 
 static void chrome_bindings_close(void){
     if(chrome_keys.edit)g_string_free(chrome_keys.edit,TRUE);
+    g_free(chrome_keys.report);
     memset(&chrome_keys,0,sizeof(chrome_keys));
 }
 static void chrome_bindings_begin(void){
@@ -35,7 +37,18 @@ static void chrome_bindings_accept(const Json *j,int config){
     if(config<0||config>=j->count||j->tokens[config].type!=J_OBJECT)return;
     json_string(j,json_get(j,config,"name"),chrome_keys.name,sizeof(chrome_keys.name));
     json_string(j,json_get(j,config,"text"),chrome_keys.source,sizeof(chrome_keys.source));
-    json_string(j,json_get(j,config,"diagnostics"),chrome_keys.report,sizeof(chrome_keys.report));
+    GString *report=g_string_new(NULL);
+    int diagnostics=json_get(j,config,"diagnostics");
+    if(diagnostics>=0)for(int n=diagnostics+1;n<j->count&&j->tokens[n].parent==diagnostics;n=json_next(j,n)){
+        char location[961]="",label[200]="",detail[801]="";
+        json_string(j,json_get(j,n,"location"),location,sizeof(location));
+        json_string(j,json_get(j,n,"label"),label,sizeof(label));
+        json_string(j,json_get(j,n,"detail"),detail,sizeof(detail));
+        if(report->len)g_string_append_c(report,'\n');
+        g_string_append_printf(report,"%s  %s%s%s",location,tr(label),*detail?" ":"",detail);
+    }
+    g_free(chrome_keys.report);
+    chrome_keys.report=g_string_free(report,FALSE);
     chrome_keys.can_import=json_bool(j,json_get(j,config,"can_import"),false);
     chrome_keys.page=json_uint(j,json_get(j,config,"page"),0);
     chrome_keys.pages=json_uint(j,json_get(j,config,"pages"),1);
@@ -64,8 +77,11 @@ static void chrome_bindings_accept(const Json *j,int config){
         json_string(j,json_get(j,n,"title"),a->title,sizeof(a->title));
     }
     char message[320];
-    if(json_string(j,json_get(j,0,"feedback"),message,sizeof(message))>0)
-        copy(cp.feedback,sizeof(cp.feedback),tr(message));
+    if(json_string(j,json_get(j,0,"feedback"),message,sizeof(message))>0){
+        if(!strcmp(message,"Import preview"))
+            snprintf(cp.feedback,sizeof(cp.feedback),tr("%u shortcuts in preview"),(unsigned)json_uint(j,json_get(j,config,"preview_count"),0));
+        else copy(cp.feedback,sizeof(cp.feedback),tr(message));
+    }
     chrome_keys.ready=true;
     if(cp.surface)shell_wl_surface_damage(cp.surface);
 }
@@ -144,7 +160,7 @@ static void chrome_bindings_render(void){
             chrome_pair("Previous","kbd-command","text-previous",chrome_keys.text_page>0,
                         "Next","kbd-command","text-next",chrome_keys.text_page+1<chrome_keys.text_pages);
         chrome_note(tr("Import diagnostics"));
-        if(chrome_keys.report[0]){
+        if(chrome_keys.report&&*chrome_keys.report){
             gchar **lines=g_strsplit(chrome_keys.report,"\n",-1);
             for(char **line=lines;*line;line++)chrome_note(*line);
             g_strfreev(lines);
@@ -165,10 +181,10 @@ static void chrome_bindings_render(void){
             Rect pair=chrome_next_row(42);
             if(!chrome_row_visible(pair))continue;
             int key_width=MAX(1,(pair.w-6)*2/5);
-            snprintf(name,sizeof(name),ui_language==1?"Скорочення для «%s»":"Shortcut for %s",tr(row->title));
+            snprintf(name,sizeof(name),tr("Shortcut for %s"),tr(row->title));
             chrome_control_tile((Rect){pair.x,pair.y,key_width,pair.h},row->chord,name,NULL,ICON_KEYBOARD,3,
                                 "kbd-chord",value,SHELL_WL_ROLE_BUTTON,-1,true);
-            snprintf(name,sizeof(name),ui_language==1?"Дія для %s":"Action for %s",row->chord);
+            snprintf(name,sizeof(name),tr("Action for %s"),row->chord);
             chrome_control_tile((Rect){pair.x+key_width+6,pair.y,pair.w-key_width-6,pair.h},tr(row->title),
                                 name,NULL,ICON_TUNE,2,"kbd-actions",value,SHELL_WL_ROLE_BUTTON,-1,true);
         }
@@ -201,7 +217,7 @@ static bool chrome_bindings_action(const char *cmd,const char *value){
         if(!strcmp(cmd,"kbd-actions"))chrome_keys.view=CB_ACTIONS;
         else {
             char name[768];
-            snprintf(name,sizeof(name),ui_language==1?"Скорочення для «%s»":"Shortcut for %s",tr(row->title));
+            snprintf(name,sizeof(name),tr("Shortcut for %s"),tr(row->title));
             chrome_bindings_input(CB_CHORD,row->chord,name);
         }
     }
