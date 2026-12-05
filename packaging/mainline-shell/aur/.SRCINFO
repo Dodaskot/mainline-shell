@@ -21,6 +21,7 @@ pkgbase = mainline-shell-git
 	depends = at-spi2-core
 	depends = zstd
 	depends = pango
+	depends = librsvg
 	depends = ffmpeg
 	depends = alsa-lib
 	depends = glibc

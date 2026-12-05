@@ -5,7 +5,7 @@ Summary:        Recovery UI adapted to Wayland (development preview)
 License:        MIT AND OFL-1.1 AND Apache-2.0 AND Bitstream-Vera
 URL:            https://github.com/Dodaskot/mainline-shell
 Source0:        mainline-shell-%{version}.tar.xz
-BuildRequires:  pkgconfig(gtk-layer-shell-0) pkgconfig(gtk+-3.0) pkgconfig(pangocairo) pkgconfig(atk-bridge-2.0)
+BuildRequires:  pkgconfig(gtk-layer-shell-0) pkgconfig(gtk+-3.0) pkgconfig(pangocairo) pkgconfig(atk-bridge-2.0) pkgconfig(librsvg-2.0) pkgconfig(gio-unix-2.0)
 BuildRequires:  gcc
 BuildRequires:  gcc-c++ cmake qt6-qtdeclarative-devel
 BuildRequires:  make

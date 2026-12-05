@@ -852,7 +852,9 @@ static bool allow_global(const struct wl_client *client, const struct wl_global 
 		return client_is_shell_program(client, "mainline-shell");
 	}
 	if (global == server->overview_global) {
-		return client == server->overview_client;
+		/* The GTK chrome's bridge client (overview socket) until direction A removes it, and the
+		 * renderer's own chrome, identified like window_light by the inode of its executable. */
+		return overview_client_allowed((struct mainline_server *)server, (struct wl_client *)client);
 	}
 	if (server->restrict_capture && server->screencopy && global == server->screencopy->global) {
 		pid_t pid;

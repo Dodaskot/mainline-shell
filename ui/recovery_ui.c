@@ -17401,9 +17401,13 @@ static void sample_system(App*a){
     a->sys_row_count=sizeof(rows)/sizeof(rows[0]);for(unsigned int n=0;n<a->sys_row_count;n++){SysRow*r=&a->sys_rows[n];copy(r->label,sizeof(r->label),rows[n].label);copy(r->value,sizeof(r->value),rows[n].value);copy(r->unit,sizeof(r->unit),rows[n].unit);r->section=rows[n].section;}
     a->sys_summary_count=4;for(unsigned int n=0;n<4;n++){SysRow*r=&a->sys_summary[n];copy(r->label,sizeof(r->label),summary[n].label);copy(r->value,sizeof(r->value),summary[n].value);copy(r->unit,sizeof(r->unit),summary[n].unit);}
 }
+#ifdef MAINLINE_SHELL
+static void shell_wl_modes_usage(FILE*f);
+#endif
 static void usage(FILE*f){
 #ifdef MAINLINE_SHELL
     fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|terminal|settings|settings-displays|settings-wallpaper [--wallpaper-pick] [--directory DIR]\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
+    shell_wl_modes_usage(f);
 #endif
     fputs("A22x native recovery UI\n  --device | --fixture-root DIR\n  --repository DIR (repeat up to 6) --backend FILE --python FILE\n  --workdir PRIVATE_DIR --fb /dev/fb0 --input /dev/input/eventN\n  --storage-helper FILE (device mode; Python helper inventory|mount|umount)\n  --filesystem-helper FILE (mount/browser/editor backend)\n  --management-helper FILE (USB SSH status and diagnostic export)\n  --display-helper FILE (reported panel refresh status and 60/90 Hz selection)\n  --usb-files-helper FILE (explicit mounted-volume MTP sharing)\n  --terminal-helper FILE (explicit local PTY shell)\n  --distro-helper FILE (reviewed ARM64 bundle install and system switch)\n  --install-helper FILE (reviewed BOOT / fixed stock image installer)\n  --profile-render (log aggregate kinetic frame costs)\n  --allow-power-actions (exit 200=system, 201=off, 202=recovery, 203=Download)\n  --preview home|backup|plan|device-restore|restore|storage|system|files|file-browser|file-editor|file-confirm|file-locked|file-info|file-symlink|file-permissions|power|download-confirm|tools|tools-export|display|display-unavailable|file-scroll|volume-scroll|editor-scroll|text-scroll|linux-prepare|linux-plan|linux-space-blocked|linux-wipe|linux-restore|usb-files|usb-active|usb-unavailable|terminal|terminal-unicode|terminal-scroll|terminal-ready|terminal-close|systems|systems-scroll|systems-unmounted|systems-pending|systems-import|systems-switch|systems-resume|systems-manifest\n  --press ACTION (with --preview: that control's action held down)\n"
         "  --light AZIMUTH[,HEIGHT[,POWER]] (with --preview: where the glass's light stands, degrees; as the phone's turn would put it)\n  --gpu HELPER [--gpu-libs DIR] (with --preview: the maximum's glass by the GPU helper, gpu/glass_gpu)\n     --render OUTPUT.ppm (720x1600) | --render-native OUTPUT.ppm (1080x2408)\n  --workflow inventory|backup-linux|backup-android|verify-first|restore-first|files-scroll|files-roundtrip|files-stale-write|files-large-read|files-metadata|files-stale-metadata|files-link|files-link-escape|files-copy-tree|files-stale-tree|tools-status|tools-export|tools-stale-export|tools-no-volume|display-roundtrip|display-unsupported|display-no-service|display-not-applied|display-set-error|volumes-motion|files-fling-60|files-fling-90|files-editor-motion|linux-backup|linux-wipe|linux-restore|linux-prep-stale|usb-roundtrip|usb-stale-start|usb-stale-stop\n     (regular-file fixtures only; uses the real backend and confirmation flow)\n  --self-test\n",f);}
@@ -17415,13 +17419,43 @@ static void usage(FILE*f){
 #include "desktop_notifications.h"
 #include "desktop_panel.h"
 #include "wayland_backend.h"
+/* Renderer modes without a page (wayland_surface.h): each direction adds its header and one row. */
+#include "chrome.h"
+#include "session_lock.h"
+#include "notice_banner.h"
+static const ShellWlMode *const shell_wl_modes[]={
+    &chrome_mode,      /* --chrome OUTPUT: panel and dock of one output (direction A) */
+    &lock_mode,        /* --lock: session lock (direction C) */
+    &banners_mode,     /* --banners: notification banners (direction B) */
+};
+static void shell_wl_modes_usage(FILE*f){
+    for(unsigned k=0;k<G_N_ELEMENTS(shell_wl_modes);k++)
+        fprintf(f,"  %s%s%s  %s\n",shell_wl_modes[k]->option,shell_wl_modes[k]->argument?" ":"",
+                shell_wl_modes[k]->argument?shell_wl_modes[k]->argument:"",shell_wl_modes[k]->summary);
+}
+/* The mode an argument names, and its argument (the next one, when the mode takes it). */
+static const ShellWlMode *shell_wl_mode_option(int argc,char **argv,int *n,const char **argument){
+    for(unsigned k=0;k<G_N_ELEMENTS(shell_wl_modes);k++){
+        if(strcmp(argv[*n],shell_wl_modes[k]->option))continue;
+        *argument=NULL;
+        if(shell_wl_modes[k]->argument){
+            if(*n+1>=argc||!argv[*n+1][0]||argv[*n+1][0]=='-'){
+                fprintf(stderr,"%s needs %s\n",shell_wl_modes[k]->option,shell_wl_modes[k]->argument);return NULL;
+            }
+            *argument=argv[++*n];
+        }
+        return shell_wl_modes[k];
+    }
+    return NULL;
+}
 #endif
 #ifdef MAINLINE_SHELL
 #include "wayland_density.h"
 #endif
 int main(int argc,char**argv){
 #ifdef MAINLINE_SHELL
-    canvas_choose_density();
+    /* A mode for one output draws at that output's density. */
+    {const char*output=NULL;for(int n=1;n+1<argc;n++)if(!strcmp(argv[n],"--chrome"))output=argv[n+1];canvas_choose_density_for(output);}
     bool shell_layer=argc==1;unsigned shell_smoke=0;desktop_mode=argc==1;
     ui_language=desktop_session_language();
 #endif
@@ -17433,6 +17467,9 @@ int main(int argc,char**argv){
             fprintf(stderr,"Recovery device/display options are unavailable in Mainline Shell\n");return 2;
         }
         if(!strcmp(arg,"--shell")){desktop_mode=true;shell_layer=true;continue;}
+        {const char*argument=NULL;const ShellWlMode*mode=shell_wl_mode_option(argc,argv,&n,&argument);
+            if(mode){shell_wl_mode=mode;shell_wl_mode_argument=argument;desktop_mode=true;shell_layer=false;continue;}
+            for(unsigned k=0;k<G_N_ELEMENTS(shell_wl_modes);k++)if(!strcmp(arg,shell_wl_modes[k]->option))return 2;}
         if(!strcmp(arg,"--wayland")){desktop_mode=true;shell_layer=false;continue;}
         if(!strcmp(arg,"--desktop-page")){
             /* Settings' own pages for the desktop menu: settings-displays, settings-wallpaper. */

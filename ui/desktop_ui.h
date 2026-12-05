@@ -9,6 +9,8 @@ enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_PREVIOUS,D_NEXT,D_BROWSER,
        D_MEDIA,D_NETWORK,D_BLUETOOTH,D_SOUND,D_LOCK,D_HOME,D_SYSTEM_SETTINGS,
        D_SEARCH,D_CLEAR_SEARCH,D_HOME_FIND,D_EDIT_PINS,D_PIN=49100,D_BUILTIN=49120,D_APP=50000,D_ACTIVATE=51000,D_CLOSE=52000 };
 #include <glib.h>
+#include "icon_theme.h"
+#include "icon_raster.h"
 
 #define WINDOW_ROW_STEP 124
 #define WINDOW_ACTION_CAPACITY 64
@@ -33,21 +35,13 @@ static const struct { const char *label; int icon, action; } home_apps[] = {
 typedef struct {
     char id[APP_ID_LEN],name[192],description[256];
     bool has_icon;
-    uint8_t icon[DESKTOP_ICON_PX * DESKTOP_ICON_PX * 4];
+    char icon_path[PATH_LEN];   /* the theme's file (desktop.py); rastered here at the device's pixels */
 } DesktopApp;
 
+/* An application's picture at LOGICAL_SIZE: rastered from its file at nx(LOGICAL_SIZE) pixels (icon_raster.h), never
+   stretched from a fixed bitmap. Under Maximum's GPU glass it is its tile's symbol and lies under the glass. */
 static void desktop_app_icon(App *a,int x,int y,int logical_size,const DesktopApp *entry){
-    int size=MIN(nx(logical_size),DESKTOP_ICON_PX);
-    uint8_t icon[DESKTOP_ICON_PX*DESKTOP_ICON_PX*4];
-    for(int dy=0;dy<size;dy++)for(int dx=0;dx<size;dx++){
-        int sy=dy*DESKTOP_ICON_PX/size,sx=dx*DESKTOP_ICON_PX/size;
-        memcpy(icon+4*(dy*size+dx),entry->icon+4*(sy*DESKTOP_ICON_PX+sx),4);
-    }
-    /* Maximum's GPU glass: an application's picture is its tile's symbol and lies under the glass. */
-    bool previous_symbols=optical_symbols;
-    if(glass_max_gpu())optical_symbols=true;
-    canvas_rgba(a->pixels,canvas_bounds(a),nx(x),nx(y),icon,size,size);
-    optical_symbols=previous_symbols;
+    if(!icon_raster_draw(a,x,y,logical_size,entry->icon_path))return;
     glass_art_under(a,(Rect){x,y,logical_size,logical_size},false);
 }
 
@@ -264,16 +258,8 @@ static void desktop_catalog_accept(App*a,const Json*j){
     if(list>=0&&j->tokens[list].type==J_ARRAY)for(int i=list+1;i<j->count&&j->tokens[i].start<j->tokens[list].end&&batch->count<APP_BATCH;i=json_next(j,i)){
         DesktopApp*app=&batch->entries[batch->count];memset(app,0,sizeof(*app));
         jstring(j,i,"id",app->id,sizeof(app->id));jstring(j,i,"name",app->name,sizeof(app->name));jstring(j,i,"description",app->description,sizeof(app->description));
-        int raster=json_get(j,i,"icon_rgba");
-        if(raster>=0 && j->tokens[raster].type==J_STRING){
-            JsonToken t=j->tokens[raster];
-            int length=t.end-t.start;
-            if(length==(int)((sizeof(app->icon)+2)/3*4)){
-                int state=0; guint save=0;
-                app->has_icon=g_base64_decode_step(j->text+t.start,(gsize)length,
-                    app->icon,&state,&save)==sizeof(app->icon);
-            }
-        }
+        jstring(j,i,"icon_path",app->icon_path,sizeof(app->icon_path));
+        app->has_icon=app->icon_path[0]=='/'&&icon_raster(app->icon_path,nx(48))!=NULL;
         if(app->id[0]&&app->name[0])batch->count++;
     }
     jstring(j,0,"os",desktop_state.os_name,sizeof(desktop_state.os_name));
@@ -366,7 +352,8 @@ static bool desktop_config_parent(char*path){
         path[n]=saved;if(!valid)return false;
     }return true;
 }
-static bool desktop_initialize(App*a){
+/* The user's settings and themes, without the catalog: what a renderer mode without a page needs. */
+static bool desktop_initialize_settings(App*a){
     const char*base=getenv("XDG_CONFIG_HOME"),*user_home=getenv("HOME");char directory[PATH_LEN],parent[PATH_LEN];
     if(base&&base[0]=='/'){if(snprintf(parent,sizeof(parent),"%s",base)>=(int)sizeof(parent))return false;}
     else{if(!user_home||user_home[0]!='/')return false;if(snprintf(parent,sizeof(parent),"%s/.config",user_home)>=(int)sizeof(parent))return false;}
@@ -381,6 +368,10 @@ static bool desktop_initialize(App*a){
     if(snprintf(desktop_theme_dir,sizeof(desktop_theme_dir),"%s/themes",directory)>=(int)sizeof(desktop_theme_dir))return false;
     theme_folders[0]=NULL;theme_folders[1]=desktop_theme_dir;theme_files_scan();
     desktop_prefs_load(a);desktop_state.save_at=milliseconds();
+    return true;
+}
+static bool desktop_initialize(App*a){
+    if(!desktop_initialize_settings(a))return false;
     desktop_start_catalog(a,0);return true;
 }
 #include "desktop_display.h"
@@ -476,8 +467,8 @@ static void desktop_tile(App*a,Rect box,const char*title,const char*note,int gly
         fx_over(a,(Rect){box.x+26,box.y+24,48,48});
         bool previous_symbols=optical_symbols;
         optical_symbols=true;
-        canvas_rgba(a->pixels,canvas_bounds(a),nx(box.x+26),nx(box.y+24),
-                    entry->icon,DESKTOP_ICON_PX,DESKTOP_ICON_PX);
+        const uint8_t *rgba=icon_raster(entry->icon_path,nx(48));
+        if(rgba)canvas_rgba(a->pixels,canvas_bounds(a),nx(box.x+26),nx(box.y+24),rgba,nx(48),nx(48));
         optical_symbols=previous_symbols;
     }else icon(a,glyph,box.x+32,box.y+30,36,ORANGE);
     glass_close_inlay(a,box,(Rect){box.x+20,box.y+18,60,60});

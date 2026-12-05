@@ -1175,7 +1175,7 @@ static const char*GG_GLASS_FS=
 /* A parallel-sided slab displaces a ray relative to the same air path.
    For eye slope s, Snell's law gives s/sqrt(n²+(n²-1)|s|²) in glass.
    Store the difference per unit local height. A missing pose is normal incidence. */
-static void gg_view_pose(Gg*g,const GgShared*shared,uint32_t serial){
+static inline void gg_view_pose(Gg*g,const GgShared*shared,uint32_t serial){
     float sx=shared->view_slope[0],sy=shared->view_slope[1];
     if(!serial||shared->view_serial!=serial||!isfinite(sx)||!isfinite(sy)||sx*sx+sy*sy>1.f)sx=sy=0.f;
     float n2=1.52f*1.52f,offset=1.f-1.f/sqrtf(n2+(n2-1.f)*(sx*sx+sy*sy));
@@ -1278,9 +1278,9 @@ static void gg_timer_setup(Gg*g){
     g->timer_setup_prior_error=gg_glGetError();gg_glGenQueriesEXT(1,&g->timer_query);g->timer_error=gg_glGetError();g->timer_ready=g->timer_query&&!g->timer_error;
     fprintf(stderr,"glass_gpu: timer setup ready=%d prior_gl_error=0x%x query_error=0x%x query=%u\n",g->timer_ready,g->timer_setup_prior_error,g->timer_error,g->timer_query);
 }
-static void gg_timer_begin(Gg*g){gg_glBeginQueryEXT(0x88bfu,g->timer_query);}
-static void gg_timer_end(void){gg_glEndQueryEXT(0x88bfu);}
-static bool gg_timer_result(Gg*g,uint64_t*ns){
+static inline void gg_timer_begin(Gg*g){gg_glBeginQueryEXT(0x88bfu,g->timer_query);}
+static inline void gg_timer_end(void){gg_glEndQueryEXT(0x88bfu);}
+static inline bool gg_timer_result(Gg*g,uint64_t*ns){
     g->timer_disjoint=1;gg_glGetIntegervOptional(0x8fbbu,&g->timer_disjoint);*ns=0;
     if(g->timer_disjoint){g->timer_error=gg_glGetError();return false;}
     gg_glGetQueryObjectui64vEXT(g->timer_query,0x8866u,ns);g->timer_error=gg_glGetError();
@@ -1289,7 +1289,7 @@ static bool gg_timer_result(Gg*g,uint64_t*ns){
 /* Some drivers advertise timer queries but return zero even for completed multi-millisecond draws.
    Do not keep submitting useless timestamp jobs throughout an evidence run. Disjoint/error/short or
    deliberately skipped draws do not establish that condition; a fresh EGL context tries again. */
-static void gg_timer_observe_frame(Gg*g,uint64_t ns,uint64_t wall_us,bool complete_draw){
+static inline void gg_timer_observe_frame(Gg*g,uint64_t ns,uint64_t wall_us,bool complete_draw){
     if(!g->timer_ready)return;
     if(g->timer_disjoint||g->timer_error||ns||!complete_draw||wall_us<1000u){g->timer_zero_results=0;return;}
     if(++g->timer_zero_results<8u)return;

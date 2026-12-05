@@ -11,6 +11,7 @@ typedef struct {
     int index, action, value, caret;
     bool enabled, focused, checked;
     gchar *identity;
+    ShellWlSurface *surface;   /* a made surface's frame or control; NULL: the page */
 } MainlineAccessible;
 typedef AtkObjectClass MainlineAccessibleClass;
 typedef MainlineAccessible MainlineButton;
@@ -189,6 +190,11 @@ static gboolean accessible_current(MainlineAccessible *node)
 {
     App *a = accessible_app;
     int i = node->index;
+    if (node->surface) {
+        const ShellWlSurface *s = node->surface;
+        return a && atk_object_get_parent(ATK_OBJECT(node)) && i >= 0 && i < s->button_count &&
+               s->buttons[i].action == node->action && !g_strcmp0(s->labels[i], atk_object_get_name(ATK_OBJECT(node)));
+    }
     if (!a || accessible_protected(a) || !atk_object_get_parent(ATK_OBJECT(node)) ||
         i < 0 || i >= a->button_count || a->buttons[i].action != node->action) return FALSE;
     char key[160];
@@ -279,6 +285,12 @@ static void mainline_slider_class_init(MainlineSliderClass *klass) { (void)klass
 static gboolean accessible_focus(AtkComponent *component)
 {
     MainlineAccessible *node = (MainlineAccessible *)component;
+    if (node->surface) {
+        if (!accessible_current(node) || !node->surface->buttons[node->index].enabled) return FALSE;
+        node->surface->focus = node->index;
+        node->surface->dirty = true;
+        return TRUE;
+    }
     if (!accessible_current(node) || !accessible_app->buttons[node->index].enabled) return FALSE;
     accessible_app->focus = node->index;
     accessible_app->dirty = true;
@@ -290,11 +302,26 @@ static void accessible_extents(AtkComponent *component, gint *x, gint *y, gint *
     MainlineAccessible *node = (MainlineAccessible *)component;
     bool control = node->index >= 0;
     Rect box = {0};
+    if (node->surface) {
+        /* a made surface: its frame is the surface, a control its rectangle in the surface's own layout */
+        const ShellWlSurface *s = node->surface;
+        if (!control) box = (Rect){0, 0, s->width, s->height};
+        else if (!accessible_current(node) || !shell_wl_surface_control(s, node->index, &box)) box = (Rect){0};
+        if (x) *x = box.x;
+        if (y) *y = box.y;
+        if (width) *width = box.w;
+        if (height) *height = box.h;
+        if (coord == ATK_XY_SCREEN && !s->layer_surface) {
+            if (x) *x = G_MININT;
+            if (y) *y = G_MININT;
+        }
+        return;
+    }
     if (!control || accessible_current(node)) {
         Rect r = control ? accessible_app->buttons[node->index].r : (Rect){0, 0, CW, CH};
-        if (shell_wl.layout.count) {
-            if (!control) box = (Rect){0, 0, shell_wl.width, shell_wl.height};
-            else if (!layout_control(&shell_wl.layout, r, &box)) box = (Rect){0};
+        if (shell_wl.page.layout.count) {
+            if (!control) box = (Rect){0, 0, shell_wl.page.width, shell_wl.page.height};
+            else if (!layout_control(&shell_wl.page.layout, r, &box)) box = (Rect){0};
         } else {
             int w = shell_wl.vw, h = shell_wl.vh;
             box = (Rect){shell_wl.vx + r.x * w / CW, shell_wl.vy + r.y * h / CH, r.w * w / CW, r.h * h / CH};
@@ -304,7 +331,7 @@ static void accessible_extents(AtkComponent *component, gint *x, gint *y, gint *
     if (y) *y = box.y;
     if (width) *width = box.w;
     if (height) *height = box.h;
-    if (coord == ATK_XY_SCREEN && !shell_wl.layer_surface) {
+    if (coord == ATK_XY_SCREEN && !shell_wl.page.layer_surface) {
         /* xdg-shell does not disclose global coordinates. */
         if (x) *x = G_MININT;
         if (y) *y = G_MININT;
@@ -320,6 +347,7 @@ static void component_interface(AtkComponentIface *iface)
 static gint accessible_actions(AtkAction *action)
 {
     MainlineAccessible *node = (MainlineAccessible *)action;
+    if (node->surface) return accessible_current(node) && !node->surface->buttons[node->index].hold_ms ? 1 : 0;
     return accessible_current(node) && !accessible_app->buttons[node->index].hold_ms ? 1 : 0;
 }
 
@@ -331,6 +359,12 @@ static const gchar *accessible_action_name(AtkAction *action, gint index)
 static gboolean accessible_activate(AtkAction *action, gint index)
 {
     MainlineAccessible *node = (MainlineAccessible *)action;
+    if (node->surface) {
+        if (index != 0 || !accessible_actions(action) || !node->surface->buttons[node->index].enabled) return FALSE;
+        node->surface->focus = node->index;
+        shell_wl_surface_activate(node->surface, accessible_app, node->index);
+        return TRUE;
+    }
     if (index != 0 || !accessible_actions(action) || !accessible_app->buttons[node->index].enabled) return FALSE;
     accessible_app->focus = node->index;
     tap_action(accessible_app, node->action);
@@ -642,6 +676,7 @@ static void accessible_trim(AtkObject *parent, unsigned len)
         AtkObject *child = children->pdata[i];
         g_signal_emit_by_name(parent, "children-changed::remove", i, child);
         atk_object_set_parent(child, NULL);
+        ((MainlineAccessible *)child)->surface = NULL;
         atk_object_notify_state_change(child, ATK_STATE_DEFUNCT, TRUE);
         g_ptr_array_remove_index(children, i);
     }
@@ -664,7 +699,7 @@ static int accessible_toggle(const App *a, int action)
 
 static void accessible_sync(App *a)
 {
-    if (!accessible_running) return;
+    if (!accessible_running || !accessible_page) return;
     bool protected = accessible_protected(a);
     const char *prompt = accessible_file_prompt(a);
     const char *mkdir_error = !protected && !a->qs.visible ? desktop_file_mkdir_error(a) : NULL;
@@ -909,24 +944,120 @@ static void accessible_sync(App *a)
     accessible_trim(accessible_page, seen);
 }
 
-static void accessible_start(App *a)
+/* NAME: the application's name in AT-SPI; PAGE: the renderer has a page (its frame is "Home" at first). */
+static void accessible_start_named(App *a, const char *name, bool page)
 {
     if (!getenv("DBUS_SESSION_BUS_ADDRESS") || !g_strcmp0(getenv("NO_AT_BRIDGE"), "1")) return;
     accessible_app = a;
-    accessible_root = accessible_object(mainline_accessible_get_type(), ATK_ROLE_APPLICATION, "Mainline Shell");
-    accessible_page = accessible_object(mainline_accessible_get_type(), ATK_ROLE_FRAME, "Home");
-    accessible_add(accessible_root, accessible_page);
+    accessible_root = accessible_object(mainline_accessible_get_type(), ATK_ROLE_APPLICATION, name);
+    if (page) {
+        accessible_page = accessible_object(mainline_accessible_get_type(), ATK_ROLE_FRAME, "Home");
+        accessible_add(accessible_root, accessible_page);
+    }
     AtkUtilClass *util = g_type_class_ref(ATK_TYPE_UTIL);
     util->get_root = bridge_root;
     util->get_toolkit_name = bridge_toolkit;
     util->get_toolkit_version = bridge_version;
     g_type_class_unref(util);
     accessible_running = atk_bridge_adaptor_init(NULL, NULL) == 0;
+    for (int n = 0; n < MS_WL_SURFACES; n++) if (shell_wl.surfaces[n]) accessible_surface_added(shell_wl.surfaces[n]);
+}
+static void accessible_start(App *a) { accessible_start_named(a, "Mainline Shell", true); }
+
+/* Each made surface is one FRAME (or WINDOW) under the application, named by its title. */
+static void accessible_surface_added(ShellWlSurface *s)
+{
+    if (!accessible_running || !accessible_root || s->accessible) return;
+    AtkObject *frame = accessible_object(mainline_accessible_get_type(),
+                                         s->spec.accessible_window ? ATK_ROLE_WINDOW : ATK_ROLE_FRAME, s->title);
+    ((MainlineAccessible *)frame)->surface = s;
+    s->accessible = frame;
+    accessible_add(accessible_root, frame);
+}
+
+static void accessible_surface_removed(ShellWlSurface *s)
+{
+    AtkObject *frame = s->accessible;
+    s->accessible = NULL;
+    if (!frame || !accessible_root) return;
+    accessible_trim(frame, 0);
+    GPtrArray *children = ((MainlineAccessible *)accessible_root)->children;
+    for (unsigned i = 0; i < children->len; i++) {
+        if (children->pdata[i] != frame) continue;
+        ((MainlineAccessible *)frame)->surface = NULL;
+        g_signal_emit_by_name(accessible_root, "children-changed::remove", i, frame);
+        atk_object_set_parent(frame, NULL);
+        atk_object_notify_state_change(frame, ATK_STATE_DEFUNCT, TRUE);
+        g_ptr_array_remove_index(children, i);
+        return;
+    }
+}
+
+static AtkRole accessible_surface_role(int role)
+{
+    switch (role) {
+    case SHELL_WL_ROLE_MENU_ITEM: return ATK_ROLE_MENU_ITEM;
+    case SHELL_WL_ROLE_TOGGLE: case SHELL_WL_ROLE_TOGGLE_ON: return ATK_ROLE_TOGGLE_BUTTON;
+    case SHELL_WL_ROLE_LIST: return ATK_ROLE_LIST;
+    case SHELL_WL_ROLE_LIST_ITEM: return ATK_ROLE_LIST_ITEM;
+    case SHELL_WL_ROLE_SEARCH: return ATK_ROLE_ENTRY;
+    case SHELL_WL_ROLE_LABEL: return ATK_ROLE_LABEL;
+    default: return ATK_ROLE_PUSH_BUTTON;
+    }
+}
+
+/* The controls of every made surface, as accessible_sync keeps the page's. */
+static void accessible_sync_surfaces(void)
+{
+    if (!accessible_running) return;
+    for (int n = 0; n < MS_WL_SURFACES; n++) {
+        ShellWlSurface *s = shell_wl.surfaces[n];
+        if (!s || !s->accessible) continue;
+        AtkObject *frame = s->accessible;
+        if (g_strcmp0(atk_object_get_name(frame), s->title)) atk_object_set_name(frame, s->title);
+        GPtrArray *children = ((MainlineAccessible *)frame)->children;
+        unsigned seen = 0;
+        for (int i = 0; i < s->button_count; i++) {
+            const char *label = s->labels[i];
+            if (!*label) continue;
+            int kind = s->spec.ops->accessible_role ? s->spec.ops->accessible_role(s, i) : SHELL_WL_ROLE_BUTTON;
+            AtkRole role = accessible_surface_role(kind);
+            MainlineAccessible *node = seen < children->len ? children->pdata[seen] : NULL;
+            if (!node || node->action != s->buttons[i].action || atk_object_get_role(ATK_OBJECT(node)) != role ||
+                g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
+                accessible_trim(frame, seen);
+                node = (MainlineAccessible *)accessible_object(mainline_button_get_type(), role, label);
+                node->surface = s;
+                node->action = s->buttons[i].action;
+                node->enabled = s->buttons[i].enabled;
+                accessible_add(frame, ATK_OBJECT(node));
+            }
+            seen++;
+            node->index = i;
+            bool checked = kind == SHELL_WL_ROLE_TOGGLE_ON;
+            if (node->checked != checked) {
+                node->checked = checked;
+                atk_object_notify_state_change(ATK_OBJECT(node), ATK_STATE_CHECKED, checked);
+            }
+            if (node->enabled != s->buttons[i].enabled) {
+                node->enabled = s->buttons[i].enabled;
+                atk_object_notify_state_change(ATK_OBJECT(node), ATK_STATE_ENABLED, node->enabled);
+                atk_object_notify_state_change(ATK_OBJECT(node), ATK_STATE_SENSITIVE, node->enabled);
+            }
+            bool focused = s->focus == i && s->keyboard_focused;
+            if (focused != node->focused) {
+                node->focused = focused;
+                atk_object_notify_state_change(ATK_OBJECT(node), ATK_STATE_FOCUSED, focused);
+            }
+        }
+        accessible_trim(frame, seen);
+    }
 }
 
 static void accessible_stop(void)
 {
     if (accessible_running) atk_bridge_adaptor_cleanup();
+    for (int n = 0; n < MS_WL_SURFACES; n++) if (shell_wl.surfaces[n]) accessible_surface_removed(shell_wl.surfaces[n]);
     accessible_running = false;
     accessible_app = NULL;
     accessible_page = NULL;

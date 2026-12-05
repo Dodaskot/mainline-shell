@@ -6,7 +6,7 @@ pkgdesc='Mainline Shell desktop session with its own Wayland compositor'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
 license=('MIT' 'CC0-1.0')
-depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon'
+depends=('at-spi2-core' 'zstd' 'pango' 'librsvg' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon'
          'python' 'python-gobject' 'glib2' 'dbus' 'chromium'
          'python-cairo' 'gtk3' 'gtk-layer-shell' 'mesa' 'libglvnd' 'wlroots0.20'
          'json-c' 'gtklock' 'wlr-randr' 'libdrm' 'libxau' 'libinput' 'cairo' 'pixman' 'util-linux'
