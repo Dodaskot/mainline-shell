@@ -982,10 +982,15 @@ static void desktop_file_browser(App *a){
     if(!desktop_file_queue_ink(a,search_icon,ICON_SEARCH,ORANGE))
         icon(a,ICON_SEARCH,search_icon.x,search_icon.y,search_icon.w,ORANGE);
     glass_close_inlay(a,search,search_icon);
-    if(!reflow_list&&a->fs_query[0]){
-        raw_text(true);ellipsis(a,99,307,search.w-84,0,TEXT,a->fs_query);raw_text(false);
-    }else if(!reflow_list){
-        ellipsis(a,99,307,search.w-84,desktop_files_own_frame?1:0,MUTED,"Search in folder");
+    if(!reflow_list){
+        const bool query=a->fs_query[0]!=0;
+        const char *label=query?a->fs_query:"Search in folder";
+        const int font=!query&&desktop_files_own_frame?1:0;
+        const uint32_t ink=query?TEXT:MUTED;
+        raw_text(query);
+        if(w7_on())ellipsis(a,99,307,search.w-84,font,ink,label);
+        else desktop_file_label(a,99,307,search.w-84,font,ink,label,NULL);
+        raw_text(false);
     }
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid&&!a->fs_select,0,tr("Search in folder"));
     surface(a,sort,23,PANEL,D_FILE_SORT);

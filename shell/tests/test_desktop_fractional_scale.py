@@ -170,7 +170,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                          if entry["app"] == FILES and entry["output"] == output and
                          (entry["rect"]["width"], entry["rect"]["height"]) == SIZE), None)
 
-        def page():
+        def page(name="Files"):
             while GLib.MainContext.default().iteration(False):
                 pass
             root.clear_cache()
@@ -178,29 +178,33 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                 application = root.get_child_at_index(n)
                 for frame in range(application.get_child_count()):
                     window = application.get_child_at_index(frame)
-                    if window and window.get_name() == "Files":
+                    if window and window.get_name() == name:
                         window.clear_cache()
                         return window
             return None
 
-        def item(name):
-            window = page()
+        def node(name, frame="Files"):
+            window = page(frame)
             if not window:
                 return None
-            boxes = []
+            matches = []
             for index in range(window.get_child_count()):
                 try:
                     child = window.get_child_at_index(index)
                     if child and child.get_name() == name:
                         box = child.get_extents(Atspi.CoordType.WINDOW)
                         if box.width > 0 and box.height > 0:
-                            boxes.append([box.x, box.y, box.width, box.height])
+                            matches.append((child, [box.x, box.y, box.width, box.height]))
                 except GLib.Error as error:
                     if "/org/a11y/atspi/accessible/" in error.message and "does not exist" in error.message:
                         # The renderer retired a child while this poll was reading it. Retry the tree.
                         return None
                     raise
-            return min(boxes, key=lambda box: box[0], default=None)
+            return min(matches, key=lambda match: match[1][0], default=None)
+
+        def item(name):
+            entry = node(name)
+            return entry[1] if entry else None
 
         def folder(path):
             window = page()
@@ -284,9 +288,12 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             open_item("Home folder", "~", "Actions for Downloads")
             result["nested"] = {"parent_control": breadcrumb, "ink": stamp}
 
+        def presented_count():
+            return trace.read_text().count("shell-profile presented frame=")
+
         def grid_sample(actual, output):
             grid = wait_for(lambda: item("Grid"), "switch Files to grid", files)
-            presented = trace.read_text().count("shell-profile presented frame=")
+            presented = presented_count()
             click(grid, actual)
             list_control = wait_for(lambda: item("List"), "grid layout control ready", files)
             cards = {name: wait_for(lambda: item(name), f"{name} grid card", files) for name in GRID_NAMES}
@@ -297,8 +304,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             actions = wait_for(lambda: item(f"Actions for {GRID_NAMES[0]}"), "grid actions bounds", files)
             x, y, w, h = actions
             regions["grid-actions"] = (2*(x+8), 2*(y+h//4), 2*(x+w-8), 2*(y+3*h//4))
-            wait_for(lambda: trace.read_text().count("shell-profile presented frame=") > presented,
-                     "grid frame presented", files)
+            wait_for(lambda: presented_count() > presented, "grid frame presented", files)
             capture = artifacts / "200-grid.png"
             run("grim", "-l", "1", "-o", RIGHT, capture)
             # Compare the solid glyph strokes exactly. Thin antialias edges
@@ -307,8 +313,60 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                               "ink": files_ink_masks(capture, actual, output, regions,
                                                      light_ink=theme != "daylight", coverage=0.8)}
             (artifacts / "grid-ink.json").write_text(json.dumps(result["grid"], indent=2) + "\n")
+            grid_search_sample(actual, output)
             click(list_control, actual)
             wait_for(lambda: item("Grid") and item(GRID_NAMES[0]), "Files returns to table view", files)
+
+        def grid_search_sample(actual, output):
+            search = wait_for(lambda: item("Search in folder"), "grid search control", files)
+            x, y, w, h = search
+            assert h == 40, search
+            region = {"search": (2*(x+36), 2*(y+5), 2*(x+w-14), 2*(y+h-5))}
+
+            def capture_ink(label):
+                capture = artifacts / f"200-grid-search-{label}.png"
+                run("grim", "-l", "1", "-o", RIGHT, capture)
+                return files_ink_masks(capture, actual, output, region,
+                                       light_ink=theme != "daylight", coverage=0.8)["search"]
+
+            placeholder = capture_ink("placeholder")
+            dialog = "Search and filters"
+            click(search, actual)
+            entry, entry_box = wait_for(lambda: node("Search in folder", dialog), "search dialog field", files)
+            click(entry_box, actual)
+            query = GRID_NAMES[1].removesuffix(".txt")
+            previous = presented_count()
+            assert Atspi.EditableText.set_text_contents(entry, query)
+            wait_for(lambda: Atspi.Text.get_text(entry, 0, -1) == query and presented_count() > previous,
+                     "Unicode search text presented", files)
+            assert Atspi.Text.get_caret_offset(entry) == len(query)
+            run("grim", "-l", "1", "-o", RIGHT, artifacts / "200-grid-search-dialog-end.png")
+            previous = presented_count()
+            assert Atspi.Text.set_caret_offset(entry, len(query) - 1)
+            wait_for(lambda: (Atspi.Text.get_caret_offset(entry) == len(query) - 1 and
+                              presented_count() > previous), "moved search caret presented", files)
+            run("grim", "-l", "1", "-o", RIGHT, artifacts / "200-grid-search-dialog.png")
+
+            def apply():
+                _, apply_box = wait_for(lambda: node("Apply", dialog), "Apply search filters", files)
+                click(apply_box, actual)
+
+            previous = presented_count()
+            apply()
+            wait_for(lambda: item("List") and item(GRID_NAMES[1]) and not item(GRID_NAMES[0]) and
+                     presented_count() > previous, "grid filtered to the Unicode name", files)
+            active = capture_ink("query")
+            assert placeholder != active, (placeholder, active)
+            assert item("Search in folder") == search
+            result["grid_search"] = {"control": search, "entry": entry_box, "caret": len(query) - 1,
+                                     "placeholder": placeholder, "query": active}
+            (artifacts / "grid-search-ink.json").write_text(json.dumps(result["grid_search"], indent=2) + "\n")
+            click(search, actual)
+            _, clear_box = wait_for(lambda: node("Clear filters", dialog), "Clear search filters", files)
+            click(clear_box, actual)
+            apply()
+            wait_for(lambda: item("List") and item(GRID_NAMES[0]) and item(GRID_NAMES[1]),
+                     "clearing search restores both grid cards", files)
 
         def move_sample(output, numerator, label, previous_frames=0):
             view = wait_for(lambda: window(output), f"native Files on {label}", files)
@@ -349,6 +407,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             if theme == "daylight":
                 assert result["table_ink"] == reference["table_ink"], (result["table_ink"], reference["table_ink"])
             assert result["grid"] == reference["grid"], (result["grid"], reference["grid"])
+            assert result["grid_search"] == reference["grid_search"], (result["grid_search"], reference["grid_search"])
         elif toolbar_ink:
             low = move_sample(LEFT, 120, "100")
             window_id = str(low["id"])
