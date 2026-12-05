@@ -3815,7 +3815,7 @@ static void gg_pane(App*a,Rect r,int radius,bool nested,uint32_t tone,unsigned i
     Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);
     int cx0=x0>b.x0?x0:b.x0,cy0=y0>b.y0?y0:b.y0,cx1=x1<b.x1?x1:b.x1,cy1=y1<b.y1?y1:b.y1;
     if(cx1<=cx0||cy1<=cy0)return;
-    if(gg_count>=GG_PANES)return;  /* never reached from liquid_glass (gg_room) */
+    if(gg_count>=GG_PANES)return;  /* not reached: liquid_glass draws such a pane on the CPU */
     /* The material's pixel measures were fitted on the 1.5x canvas: Maximum keeps a pane's rim, drop and lift the
        same share of it at every density (the helper turns the panes into those pixels: GgShared.optical_scale). */
     float fit=ui_effects==FX_MAX?canvas_ratio:1.f;
@@ -4126,7 +4126,7 @@ static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,u
     uint32_t glow=fx_glow?fx_glow:(nested&&fx_tone>=0&&fx_tone<6?ui_theme->tile_ink[fx_tone]:0u);
     /* the GPU's glass: its colour, its light and its shadow are the shader's, over the page itself (a root pane shows the
        backdrop as it is, or the ground); what the pane holds is drawn over it */
-    if(gg_mode){
+    if(gg_mode&&gg_count<GG_PANES){  /* past the helper's list (512 panes of one page) the CPU's glass below draws it */
         if(!nested){
             const uint32_t *wall=theme_frame_backdrop(a);
             if(wall)frost_fill(a,r,radius,wall);
@@ -17387,10 +17387,12 @@ int main(int argc,char**argv){
         /* A22X_W7_TILT=DEGREES (2026-11-29): the light turned as by the phone's tilt, for pictures of the reflection moving */
         {const char*tilt=getenv("A22X_W7_TILT");if(tilt){glass_live.azimuth=glass_light.azimuth+(float)atof(tilt);glass_live.stamp++;}}
         render(a);
-        /* A22X_GPU_STRESS=N (a preview's): N more small tiles of glass laid in a grid over the page, through the
-           page's own path, for checking a page of more panes than one sheet of the helper's light cells holds. */
-        {const char*stress=getenv("A22X_GPU_STRESS");int more=stress?atoi(stress):0;
-            if(gg_mode&&more>0){int side=46,gap=6,columns=(CW-24)/(side+gap);
+        /* A22X_GPU_STRESS=N[,SIDE] (a preview's): N more small tiles of glass (SIDE units square, 46) laid in a grid
+           over the page, through the page's own path, for checking a page of more panes than one sheet of the helper's
+           light cells holds, and of more than its list. */
+        {const char*stress=getenv("A22X_GPU_STRESS");int more=0,side=46;if(stress)(void)sscanf(stress,"%d,%d",&more,&side);
+            if(side<16)side=16;
+            if(gg_mode&&more>0){int gap=6,columns=(CW-24)/(side+gap);
                 for(int n=0;n<more;n++){Rect r={12+n%columns*(side+gap),90+n/columns*(side+gap),side,side};
                     int tone=fx_tone;fx_tone=n%6;glass_inlay=true;
                     liquid_glass(a,r,12,true,ui_theme->tile_fill[n%6],ui_theme->tile_fill[n%6],fx_light()?120u:92u);
