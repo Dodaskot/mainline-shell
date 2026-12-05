@@ -56,12 +56,12 @@ def exercise(stage, out, ukrainian):
             pass
         return None
 
-    def chrome_item(condition):
+    def chrome_item(condition, output=invoking):
         while GLib.MainContext.default().iteration(False):
             pass
         for i in range(root.get_child_count()):
             app = root.get_child_at_index(i)
-            if app and app.get_name() == f"Mainline Shell panel — {invoking}":
+            if app and app.get_name() == f"Mainline Shell panel — {output}":
                 return find(app, condition)
         return None
 
@@ -82,6 +82,8 @@ def exercise(stage, out, ukrainian):
         config = runtime / "config/mainline-shell"
         config.mkdir(parents=True, mode=0o700)
         (config / "settings.json").write_text(json.dumps({"language": int(ukrainian), "theme": "graphite", "animation": 5}))
+        # A minute rollover must not change a screenshot of an otherwise idle monitor.
+        (config / "desktop.json").write_text(json.dumps({"panel_defaults": {"left": [], "hidden": ["clock"]}}))
         data = runtime / "data"
         applications = data / "applications"
         applications.mkdir(parents=True)
@@ -149,7 +151,7 @@ def exercise(stage, out, ukrainian):
             png = out / (name + ".png")
             run("grim", "-o", output, png)
             with Image.open(png) as source:
-                return source.convert("RGB").crop((0, 40, 1280, 640))
+                return source.convert("RGB")
 
         def action_failure_evidence():
             state = json.dumps(windows(), ensure_ascii=False)
@@ -228,6 +230,10 @@ def exercise(stage, out, ukrainian):
         assert app.get_action_iface().do_action(0)
         wait_for(launched.exists, "GIO executed the selected desktop entry", chrome)
         wait_for(lambda: not named(search_name), "launcher closes after execution", chrome)
+        # Pins are a shared profile. Sample after the neighboring output
+        # has actually drawn the pin, then compare every pixel of that output.
+        wait_for(lambda: chrome_item(lambda node: node.get_name() == app_name, adjacent),
+                 "pinned entry painted on the neighboring dock", chrome)
         adjacent_before = capture(adjacent, "adjacent-before")
         open_actions()
         reported_focus = named(minimize, Atspi.StateType.FOCUSED) is not None
