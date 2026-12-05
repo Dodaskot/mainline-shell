@@ -5,14 +5,26 @@ static const char *chrome_update_state(void);
 static void chrome_slider(const char *name,const char *command,int percent,bool enabled){
     chrome_row_named(name,name,NULL,0,4,"level",command,SHELL_WL_ROLE_SLIDER,percent,enabled);
 }
+static void chrome_quick_radio(App *a,bool wifi){
+    Rect box=chrome_next_row(52);
+    if(!chrome_row_visible(box))return;
+    const char *name=wifi?"Wi-Fi":"Bluetooth",*service=wifi?"wifi":"bluetooth";
+    bool on=wifi?a->wifi_on:a->bt.powered,enabled=wifi?controls.wifi_hardware:a->bt.available;
+    const char *status=wifi&&a->wifi_ssid[0]?a->wifi_ssid:tr(on?(wifi?"Not connected":"On"):"Off");
+    Rect link={box.x,box.y,box.w-64,box.h},toggle={box.x+box.w-60,box.y,60,box.h};
+    chrome_control_tile(link,name,name,status,wifi?ICON_WIFI:ICON_BLUETOOTH,wifi?0:2,"open",service,SHELL_WL_ROLE_BUTTON,-1,true);
+    chrome_control_tile(toggle,tr(on?"On":"Off"),name,NULL,0,on?2:0,"toggle",service,
+                        on?SHELL_WL_ROLE_TOGGLE_ON:SHELL_WL_ROLE_TOGGLE,-1,enabled);
+}
 static void chrome_quick(void){
     App *a=sheet.app;
-    chrome_row("Wi-Fi",a->wifi_ssid[0]?a->wifi_ssid:tr(a->wifi_on?"Not connected":"Off"),ICON_WIFI,0,"open","wifi",true);
-    chrome_row("Bluetooth",tr(a->bt.powered?"On":"Off"),ICON_BLUETOOTH,2,"open","bluetooth",true);
+    if(a->wifi_available)chrome_quick_radio(a,true);
+    if(a->bt.available)chrome_quick_radio(a,false);
     chrome_pair("Do not disturb","notice",notices.dnd?"dnd 0":"dnd 1",notices.ready,"Displays","open","editor",true);
-    chrome_slider(tr("Brightness"),"brightness",display_shown_percent(a),display_slider_ready(a));
-    chrome_slider(tr("Volume"),"volume",a->sound_volume,a->sound_available);
-    chrome_pair("Audio","open","audio",true,"Notifications","open","notifications",true);
+    if(display_slider_ready(a))chrome_slider(tr("Brightness"),"brightness",display_shown_percent(a),true);
+    if(a->sound_available)chrome_slider(tr("Volume"),"volume",a->sound_volume,true);
+    if(a->sound_available)chrome_pair("Audio","open","audio",true,"Notifications","open","notifications",true);
+    else chrome_link("Notifications",D_NOTIFICATIONS,"notifications");
     if(a->media.playing||a->media.title[0]){
         chrome_note(a->media.title);
         chrome_pair("Previous","media","prev",controls.media_previous,"Play / Pause","media","play",controls.media_play||controls.media_pause);
@@ -34,24 +46,27 @@ static void chrome_radio_toggle(App *a,bool wifi){
 }
 static void chrome_wifi(void){
     App *a=sheet.app;
+    if(!a->wifi_available){chrome_note(tr("Wi-Fi is unavailable"));return;}
     chrome_radio_toggle(a,true);
-    if(chrome_wifi_target[0]){
-        chrome_row_named(chrome_wifi_reveal?chrome_wifi_secret:tr("Wi-Fi password"),tr("Wi-Fi password"),
-                         NULL,ICON_LOCK,3,"secret","",SHELL_WL_ROLE_SEARCH,-1,true);
-        chrome_pair(chrome_wifi_reveal?"Hide password":"Show password","secret-reveal","",true,
-                    "Connect","join",chrome_wifi_target,chrome_wifi_secret[0]);
-        chrome_row("Cancel",NULL,ICON_BACK,0,"cancel-join","",true);
-        return;
-    }
-    chrome_row("Search again",NULL,ICON_SEARCH,0,"control","wlan scan",a->wifi_on);
+    chrome_row("Scan",NULL,ICON_SEARCH,0,"control","wlan scan",a->wifi_on);
     if(!a->wifi_count)chrome_note(tr(a->wifi_available?"No networks found":"No managed Wi-Fi adapter"));
     for(unsigned n=0;n<a->wifi_count;n++){
         const WifiNet *w=&a->wifi_nets[n];
-        const char *verb=w->connected?"Disconnect":w->saved||!w->secure?"Connect":"Join";
-        char label[192];snprintf(label,sizeof(label),"%s %s",tr(verb),w->ssid);
+        const char *verb=w->connected?"Disconnect":!strcmp(chrome_wifi_target,w->target)?"Collapse password form":"Connect";
+        char label[192];snprintf(label,sizeof(label),"%s · %s",tr(verb),w->ssid);
         chrome_row_named(w->ssid,label,w->connected?tr("Connected"):w->security,ICON_WIFI,2,
-                         w->connected?"disconnect":w->saved||!w->secure?"join":"ask-join",w->target,
+                         w->connected?"disconnect":w->saved||!w->secure?"join":!strcmp(chrome_wifi_target,w->target)?"cancel-join":"ask-join",w->target,
                          SHELL_WL_ROLE_BUTTON,-1,w->supported||w->connected);
+        if(chrome_wifi_target[0]&&!strcmp(chrome_wifi_target,w->target)){
+            char mask[3*sizeof(chrome_wifi_secret)]={0};
+            glong length=g_utf8_strlen(chrome_wifi_secret,-1);
+            for(glong k=0;k<length;k++)memcpy(mask+k*3,"•",3);
+            const char *shown=!length?tr("Wi-Fi password"):chrome_wifi_reveal?chrome_wifi_secret:mask;
+            chrome_row_named(shown,tr("Wi-Fi password"),NULL,ICON_LOCK,3,"secret","",SHELL_WL_ROLE_SEARCH,-1,true);
+            chrome_pair(chrome_wifi_reveal?"Hide password":"Show password","secret-reveal","",true,
+                        "Connect","join",chrome_wifi_target,length>0);
+            chrome_row("Cancel",NULL,ICON_BACK,0,"cancel-join","",true);
+        }
         if(w->saved){
             char cmd[180];snprintf(cmd,sizeof(cmd),"wlan forget %s",w->target);
             chrome_row("Forget",w->ssid,ICON_CLOSE,1,"control",cmd,true);
@@ -60,19 +75,31 @@ static void chrome_wifi(void){
 }
 static void chrome_bluetooth(void){
     App *a=sheet.app;
+    if(!a->bt.available){chrome_note(tr("Bluetooth is unavailable"));return;}
     chrome_radio_toggle(a,false);
-    chrome_row(a->bt.scanning?"Stop searching":"Search for devices",NULL,ICON_SEARCH,0,"bluez",a->bt.scanning?"stop":"scan",a->bt.available&&a->bt.powered);
+    chrome_row(a->bt.scanning?"Stop":"Scan",NULL,ICON_SEARCH,0,"bluez",a->bt.scanning?"stop":"scan",a->bt.available&&a->bt.powered);
     if(a->bt.pairing_kind){
         chrome_note(a->bt.pairing_name);chrome_note(a->bt.pairing_passkey);
         chrome_pair("Cancel","pair-answer","no",true,"Confirm","pair-answer","yes",a->bt.pairing_kind!=2);
     }
+    chrome_row_named(cp.query[0]?cp.query:tr("Search for devices"),tr("Search for devices"),NULL,ICON_SEARCH,3,"filter","",SHELL_WL_ROLE_SEARCH,-1,true);
+    int matched=0;
     if(!a->bt.count)chrome_note(tr(a->bt.available?"No devices found":"No Bluetooth adapter"));
     for(unsigned n=0;n<a->bt.count;n++){
         const BtDevice *d=&a->bt.devices[n];
+        if(cp.query[0]){
+            char *term=g_utf8_casefold(cp.query,-1);
+            char *name=g_utf8_casefold(d->name,-1);
+            char *address=g_utf8_casefold(d->address,-1);
+            bool match=strstr(name,term)||strstr(address,term);
+            g_free(term);g_free(name);g_free(address);
+            if(!match)continue;
+        }
+        matched++;
         const char *action=d->connected?"disconnect":d->paired?"connect":"pair";
         char cmd[128],label[192];
         snprintf(cmd,sizeof(cmd),"%s %s %s",action,desktop_radios.bt_adapter,d->address);
-        snprintf(label,sizeof(label),"%s %s",tr(d->connected?"Disconnect":d->paired?"Connect":"Pair"),d->name);
+        snprintf(label,sizeof(label),"%s · %s",tr(d->connected?"Disconnect":d->paired?"Connect":"Pair"),d->name);
         char request[256];snprintf(request,sizeof(request),"bluez %s",cmd);
         chrome_row_named(d->name,label,d->address,ICON_BLUETOOTH,3,"control",request,SHELL_WL_ROLE_BUTTON,-1,true);
         if(d->paired){
@@ -80,6 +107,7 @@ static void chrome_bluetooth(void){
             chrome_row("Forget",d->name,ICON_CLOSE,1,"control",request,true);
         }
     }
+    if(cp.query[0]&&!matched)chrome_note(tr("No matching devices"));
 }
 static void chrome_audio_sheet(void){
     if(!chrome_audio.output_count)chrome_note(tr("No audio outputs found"));
@@ -89,7 +117,7 @@ static void chrome_audio_sheet(void){
         chrome_row_named(node->name,node->name,tr("Output device"),ICON_SPEAKER,node->selected?2:0,"control",cmd,
                          node->selected?SHELL_WL_ROLE_TOGGLE_ON:SHELL_WL_ROLE_TOGGLE,-1,true);
     }
-    chrome_slider(tr("Output volume"),"volume",sheet.app->sound_volume,sheet.app->sound_available);
+    if(sheet.app->sound_available)chrome_slider(tr("Output volume"),"volume",sheet.app->sound_volume,true);
     chrome_note(tr("Applications"));
     if(!chrome_audio.stream_count)chrome_note(tr("No applications are playing audio"));
     for(int n=0;n<chrome_audio.stream_count;n++){
@@ -104,8 +132,14 @@ static void chrome_audio_sheet(void){
 }
 static void chrome_notice_sheet(void){
     chrome_pair("Do not disturb","notice",notices.dnd?"dnd 0":"dnd 1",notices.ready,"Clear history","notice","clear",notices.ready&&notices.total);
-    if(!notices.ready){chrome_note(tr("Notification history requires the dedicated session service"));return;}
+    if(!notices.ready){chrome_note(tr("Notifications are unavailable"));return;}
     if(!notices.total)chrome_note(tr("No notifications"));
+    else{
+        char newer[48],older[48];
+        snprintf(newer,sizeof(newer),"page %d",MAX(0,notices.page-1));
+        snprintf(older,sizeof(older),"page %d",notices.page+1);
+        chrome_pair("Newer","notice",newer,notices.page>0,"Older","notice",older,(notices.page+1)*NOTICE_PAGE_SIZE<notices.total);
+    }
     for(int n=0;n<notices.count;n++){
         DesktopNotice *row=&notices.rows[n];
         Rect r=chrome_next_row(80);
@@ -118,6 +152,9 @@ static void chrome_notice_sheet(void){
                     int last=sheet.app->button_count-1;
                     sheet.app->buttons[last].action=c->id;
                     copy(sheet.app->accessible_labels[last],sizeof(sheet.app->accessible_labels[last]),row->summary);
+                    Rect source={r.x+42,r.y+5,r.w-52,20};
+                    ChromeControl *app=chrome_control(source,"notice-source",id,SHELL_WL_ROLE_LABEL,-1);
+                    if(app)register_labeled_button(sheet.app,source,app->id,false,0,row->app);
                 }
             }
         }
@@ -131,10 +168,7 @@ static void chrome_notice_sheet(void){
             chrome_row("Dismiss notification",row->app,ICON_CLOSE,1,"notice",cmd,true);
         }
     }
-    char newer[48],older[48];
-    snprintf(newer,sizeof(newer),"page %d",MAX(0,notices.page-1));
-    snprintf(older,sizeof(older),"page %d",notices.page+1);
-    chrome_pair("Newer","notice",newer,notices.page>0,"Older","notice",older,(notices.page+1)*NOTICE_PAGE_SIZE<notices.total);
+
 }
 static void chrome_power_sheet(void){
     const struct {const char *label,*value; int glyph,tone;bool enabled,ask;} choices[]={
@@ -169,7 +203,7 @@ static bool chrome_quick_action(const char *cmd,const char *value){
     else if(!strcmp(cmd,"control"))controls_send(a,value);
     else if(!strcmp(cmd,"bluez"))desktop_bt_command(a,value,NULL);
     else if(!strcmp(cmd,"pair-answer"))desktop_bt_pair_action(a,!strcmp(value,"yes")?A_BT_PAIR_YES:A_BT_PAIR_NO);
-    else if(!strcmp(cmd,"ask-join")){chrome_clear_secret();copy(chrome_wifi_target,sizeof(chrome_wifi_target),value);cp.search=true;cp.scroll=0;}
+    else if(!strcmp(cmd,"ask-join")){chrome_clear_secret();copy(chrome_wifi_target,sizeof(chrome_wifi_target),value);cp.search=true;}
     else if(!strcmp(cmd,"secret"))cp.search=true;
     else if(!strcmp(cmd,"secret-reveal"))chrome_wifi_reveal=!chrome_wifi_reveal;
     else if(!strcmp(cmd,"cancel-join")){chrome_clear_secret();cp.search=false;}

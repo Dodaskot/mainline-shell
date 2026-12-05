@@ -57,7 +57,7 @@ static const char *accessible_file_prompt(const App *a)
 
 static bool accessible_protected(const App *a)
 {
-    return a->locked || a->screen == LOCKSCREEN || (a->bt.pairing_kind&&!mobile_bt_pairing_fixed(a)) ||
+    return a->locked || a->screen == LOCKSCREEN || (a->bt.pairing_kind&&!mobile_bt_pairing_fixed(a)&&!(shell_wl_mode&&!strcmp(shell_wl_mode->option,"--chrome"))) ||
         (a->screen == FILE_PROMPT && !accessible_file_prompt(a) &&
          !(mobile_wifi_prompt(a)&&mobile_text_dialog_input(a)));
 }

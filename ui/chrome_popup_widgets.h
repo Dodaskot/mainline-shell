@@ -12,7 +12,9 @@ typedef struct {
     ChromeControl controls[MS_WL_SURFACE_BUTTONS];
     int count,scroll,extent,drag;
     char query[256],confirm[24],feedback[320];
-    bool search;
+    bool search,closing;
+    uint64_t motion_start;
+    double opacity,motion_from;
 } ChromePopup;
 static ChromePopup cp;
 static struct {App *app;Rect strip,view;int y;} sheet;
@@ -27,7 +29,6 @@ static GString *chrome_json_append(GString *out,const char *s){
     return g_string_append_c(out,'"');
 }
 
-static int chrome_ipc_fd=-1;
 static void chrome_send_packet(const char *packet){
     if(chrome_ipc_fd>=0&&send(chrome_ipc_fd,packet,strlen(packet),MSG_NOSIGNAL|MSG_DONTWAIT)<0)
         copy(cp.feedback,sizeof(cp.feedback),tr("Session service unavailable"));
@@ -41,6 +42,7 @@ static void chrome_ipc_action(const char *action,const char *value){
     g_string_free(msg,TRUE);
 }
 static bool chrome_kind(const char *kind){return cp.kind&&!strcmp(cp.kind,kind);}
+static bool chrome_popup_shown(const char *kind){return chrome_kind(kind)&&!cp.closing;}
 static ChromeControl *chrome_find_control(int id){
     for(int n=0;n<cp.count;n++)if(cp.controls[n].id==id)return &cp.controls[n];
     return NULL;
@@ -86,7 +88,7 @@ static Rect chrome_next_row(int height){
     return box;
 }
 static bool chrome_row_visible(Rect box){
-    return box.y>=sheet.view.y&&box.y+box.h<=sheet.view.y+sheet.view.h;
+    return box.y<sheet.view.y+sheet.view.h&&box.y+box.h>sheet.view.y;
 }
 static void chrome_row_named(const char *label,const char *name,const char *detail,int glyph,int tint,
                             const char *command,const char *value,int role,int level,bool enabled){

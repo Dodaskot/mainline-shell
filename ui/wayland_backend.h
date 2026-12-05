@@ -2200,6 +2200,7 @@ static bool shell_wl_open(App*a,bool layer){
     fprintf(stderr,"mainline-shell: backend=%s window_management=%s uid=%ld\n",layer&&w->layer_shell?"layer-shell":"xdg-shell",w->toplevel_manager?"available":"unavailable",(long)geteuid());
     return true;
 }
+static int chrome_ipc_fd=-1;
 static bool shell_wl_wait(int timeout){
     ShellWayland*w=&shell_wl;
     while(wl_display_prepare_read(w->display)!=0)if(wl_display_dispatch_pending(w->display)<0)return false;
@@ -2208,7 +2209,7 @@ static bool shell_wl_wait(int timeout){
     /* The AT-SPI bridge receives requests on GLib's main context. Include
      * those descriptors in the same wait as Wayland so an idle screen can
      * answer assistive clients immediately, without periodic busy polling. */
-    enum { shell_fds=6, local_capacity=16 };
+    enum { shell_fds=9, local_capacity=16 };
     GPollFD local[shell_fds+local_capacity],*fds=local;
     GMainContext *context=g_main_context_default();
     bool acquired=g_main_context_acquire(context);
@@ -2230,6 +2231,9 @@ static bool shell_wl_wait(int timeout){
     fds[3]=(GPollFD){w->app->web_fd,G_IO_IN,0};
     fds[4]=(GPollFD){desktop_motion_fd(),G_IO_IN,0};
     fds[5]=(GPollFD){clipboard.receiving?clipboard.fd:-1,G_IO_IN,0};
+    fds[6]=(GPollFD){chrome_ipc_fd,G_IO_IN,0};
+    fds[7]=(GPollFD){controls.fd,G_IO_IN,0};
+    fds[8]=(GPollFD){notices.fd,G_IO_IN,0};
     int rc=g_poll(fds,(guint)count+shell_fds,timeout);
     bool ok=rc>=0||errno==EINTR;
     if(rc>0&&(fds[0].revents&G_IO_IN))ok=wl_display_read_events(w->display)>=0;

@@ -40,12 +40,20 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     cp.count=0;
     int idx=chrome_sheet_index(cp.kind);
     icon(a,chrome_sheets[idx].glyph,16,y+15,24,ORANGE);
-    desktop_settings_label(a,(Rect){52,y+4,w-124,46},DESKTOP_FONT_TITLE,1,TEXT,s->title);
+    desktop_settings_label(a,(Rect){52,y+4,w-(chrome_kind("quick")?200:124),46},DESKTOP_FONT_TITLE,1,TEXT,s->title);
+    if(chrome_kind("quick")){
+        chrome_control_tile((Rect){w-146,y+7,40,36},"",tr("Power"),NULL,A_POWER,3,"open","power",SHELL_WL_ROLE_BUTTON,-1,true);
+        chrome_control_tile((Rect){w-100,y+7,40,36},"",tr("Settings"),NULL,ICON_GEAR,4,"launch","settings",SHELL_WL_ROLE_BUTTON,-1,true);
+    }
+    if(chrome_kind("wifi")||chrome_kind("bluetooth")||chrome_kind("audio")){
+        chrome_control_tile((Rect){w-100,y+7,40,36},"",tr("Quick settings"),NULL,ICON_BACK,3,"open","quick",SHELL_WL_ROLE_BUTTON,-1,true);
+    }
     if(!chrome_kind("window-menu")){
         chrome_control_tile((Rect){w-54,y+7,40,36},"",tr("Close"),NULL,ICON_CLOSE,1,"close","",SHELL_WL_ROLE_BUTTON,-1,true);
     }
     sheet.view=(Rect){12,y+54,w-24,h-65-(cp.feedback[0]?34:0)};
     sheet.y=sheet.view.y;
+    a->clip=sheet.view;a->clip_active=true;
     if(chrome_kind("quick"))chrome_quick();
     else if(chrome_kind("wifi"))chrome_wifi();
     else if(chrome_kind("bluetooth"))chrome_bluetooth();
@@ -57,12 +65,17 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     else if(chrome_kind("bindings"))chrome_bindings_render();
     else if(chrome_kind("updates"))chrome_updates_render();
     else chrome_menu_render();
-    if(chrome_kind("wifi")||chrome_kind("bluetooth")||chrome_kind("audio"))
-        chrome_link("Quick settings",ICON_BACK,"quick");
+    a->clip_active=false;
+    int top=chrome.fullscreen?0:chrome.top_height+4;
+    int bottom=chrome.fullscreen?0:chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
+    int cap=MAX(1,MIN(chrome_sheets[idx].height,chrome.height-top-bottom-16));
+    int want=CLAMP(sheet.y-sheet.view.y+65+(cp.feedback[0]?34:0),MIN(118,cap),cap);
+    if(s->spec.height!=want)shell_wl_surface_set_size(s,s->spec.width,want);
     cp.extent=MAX(0,sheet.y-sheet.view.y-sheet.view.h);
     cp.scroll=MIN(cp.scroll,cp.extent);
     if(cp.extent)scroll_indicator(a,(Rect){w-7,sheet.view.y,3,sheet.view.h},cp.scroll,cp.extent+sheet.view.h,ORANGE);
     if(cp.feedback[0])desktop_settings_label(a,(Rect){12,y+h-40,w-24,34},DESKTOP_FONT_SECONDARY,2,TEXT,cp.feedback);
+    if(chrome_kind("launcher"))focus=chrome_launcher_restore_focus(focus);
     int next=-1,pressed_index=-1;
     for(int i=0;i<a->button_count;i++){
         int id=a->buttons[i].action;ChromeControl *c=chrome_find_control(id);
@@ -75,7 +88,23 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     if(old_scroll!=cp.scroll)s->dirty=true;
 }
 static void chrome_popup_finish(ShellWlSurface *s,App *a,ShellWlBuffer *b,const ShellRasterGrid *grid){
-    (void)a;shell_wl_surface_glass_body(s,b,grid,22);
+    shell_wl_surface_glass_body(s,b,grid,22);
+    if(!chrome.motion_ms||a->animation==ANIM_OFF)cp.opacity=cp.closing?0.:1.;
+    else{
+        uint64_t now=milliseconds();
+        if(!cp.motion_start)cp.motion_start=now;
+        double delta=(double)(now-cp.motion_start)/chrome.motion_ms;
+        cp.opacity=CLAMP(cp.motion_from+(cp.closing?-delta:delta),0.,1.);
+    }
+    if(cp.opacity>=1.)return;
+    /* Wayland ARGB buffers contain premultiplied colour. Scale all four channels. */
+    unsigned alpha=(unsigned)lround(256.*cp.opacity);
+    for(size_t i=0;i<(size_t)b->width*b->height;i++){
+        uint32_t pixel=b->pixels[i];
+        uint32_t rb=(((pixel&0x00ff00ffu)*alpha)>>8)&0x00ff00ffu;
+        uint32_t ag=(((pixel>>8&0x00ff00ffu)*alpha)&0xff00ff00u);
+        b->pixels[i]=ag|rb;
+    }
 }
 static bool chrome_popup_action(ShellWlSurface *s,App *a,int id){
     if(chrome_kind("overview"))return chrome_overview_action(s,a,id);
@@ -83,7 +112,7 @@ static bool chrome_popup_action(ShellWlSurface *s,App *a,int id){
     ChromeControl active=*c;const char *cmd=active.command,*v=active.value;
     if(!strcmp(cmd,"open"))chrome_popup_open(v);
     else if(!strcmp(cmd,"close"))chrome_popup_close();
-    else if(!strcmp(cmd,"search"))cp.search=true;
+    else if(!strcmp(cmd,"search")||!strcmp(cmd,"filter"))cp.search=true;
     else if(!strcmp(cmd,"launch")||!strcmp(cmd,"power")||!strcmp(cmd,"pin")||!strcmp(cmd,"unpin")){
         chrome_ipc_action(cmd,v);chrome_popup_close();
     }else if(!strcmp(cmd,"save-layout")||!strcmp(cmd,"update"))chrome_ipc_action(cmd,v);
@@ -131,7 +160,7 @@ static bool chrome_popup_level_set(ShellWlSurface *s,int id,int value){
 static const char *chrome_popup_text(ShellWlSurface *s,int id){
     (void)s;ChromeControl *c=chrome_find_control(id);
     if(!c)return NULL;
-    if(!strcmp(c->command,"search"))return cp.query;
+    if(!strcmp(c->command,"search")||!strcmp(c->command,"filter"))return cp.query;
     if(chrome_kind("bindings")&&!strcmp(c->command,"kbd-field"))return chrome_bindings_text();
     return "";  /* Credentials are never exposed through the accessibility bridge. */
 }
@@ -140,11 +169,11 @@ static bool chrome_popup_text_set(ShellWlSurface *s,int id,const char *value){
     if(!c||!value||!g_utf8_validate(value,-1,NULL))return false;
     if(!strcmp(c->command,"kbd-field")&&chrome_kind("bindings"))return chrome_bindings_replace(value);
     char *dest;size_t size;
-    if(!strcmp(c->command,"search")){dest=cp.query;size=sizeof(cp.query);}
+    if(!strcmp(c->command,"search")||!strcmp(c->command,"filter")){dest=cp.query;size=sizeof(cp.query);}
     else if(!strcmp(c->command,"secret")){dest=chrome_wifi_secret;size=sizeof(chrome_wifi_secret);}
     else return false;
     if(strlen(value)>=size)return false;
-    copy(dest,size,value);cp.scroll=0;cp.search=true;shell_wl_surface_damage(s);return true;
+    copy(dest,size,value);if(dest==cp.query)cp.scroll=0;cp.search=true;shell_wl_surface_damage(s);return true;
 }
 static bool chrome_popup_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent ev,double x,double y,uint32_t button){
     if(chrome_kind("overview"))return chrome_overview_pointer(s,a,ev,x,y,button);
@@ -165,6 +194,7 @@ static bool chrome_popup_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent ev
 static bool chrome_popup_key(ShellWlSurface *s,App *a,uint32_t key,xkb_keysym_t sym,bool down){
     if(chrome_kind("overview")&&chrome_overview_key(s,a,key,sym,down))return true;
     if(!down)return false;
+    if(chrome_kind("launcher")&&chrome_launcher_key(s,sym))return true;
     if(chrome_kind("bindings")&&chrome_bindings_key(sym))return true;
     if(sym==XKB_KEY_Escape){chrome_popup_close();return true;}
     if(sym==XKB_KEY_Page_Up||sym==XKB_KEY_Page_Down){chrome_scroll((sym==XKB_KEY_Page_Up?-1:1)*MAX(48,s->height-140));return true;}
@@ -174,11 +204,12 @@ static bool chrome_popup_key(ShellWlSurface *s,App *a,uint32_t key,xkb_keysym_t 
     if(c&&chrome_kind("launcher")&&(sym==XKB_KEY_Menu||(sym==XKB_KEY_F10&&(a->hw_mods&HW_SHIFT))))
         return chrome_launcher_context(c->command,c->value);
     bool secret=chrome_kind("wifi")&&chrome_wifi_target[0];
-    if(!secret&&!chrome_kind("launcher"))return false;
+    if(!secret&&!chrome_kind("launcher")&&!(chrome_kind("bluetooth")&&cp.search))return false;
     if(sym==XKB_KEY_Tab||sym==XKB_KEY_ISO_Left_Tab){cp.search=false;return false;}
     if((sym==XKB_KEY_Return||sym==XKB_KEY_KP_Enter)&&(cp.search||(c&&!strcmp(c->command,"search")))){
         if(secret)return chrome_quick_action("join",chrome_wifi_target);
-        chrome_launcher_submit();return true;
+        if(chrome_kind("launcher"))chrome_launcher_submit();
+        return true;
     }
     if(a->hw_mods&(HW_CTRL|HW_ALT))return false;
     char *buf=secret?chrome_wifi_secret:cp.query;
@@ -192,9 +223,14 @@ static bool chrome_popup_key(ShellWlSurface *s,App *a,uint32_t key,xkb_keysym_t 
         char encoded[8];int bytes=g_unichar_to_utf8(ch,encoded);
         if(len+(size_t)bytes<size){memcpy(buf+len,encoded,(size_t)bytes);buf[len+bytes]=0;}
     }
-    cp.search=true;cp.scroll=0;return true;
+    cp.search=true;if(!secret)cp.scroll=0;return true;
 }
+static void chrome_popup_reset(void);
 static void chrome_popup_tick(ShellWlSurface *s,App *a){
+    if(cp.closing&&(!chrome.motion_ms||a->animation==ANIM_OFF||milliseconds()-cp.motion_start>=chrome.motion_ms*cp.motion_from)){
+        chrome_popup_reset();shell_wl_surface_destroy(s);return;
+    }
+    if(cp.closing||cp.opacity<1.)shell_wl_surface_damage(s);
     if(chrome_kind("overview"))chrome_overview_tick(s,a);
     else if(chrome_kind("window-menu")&&!chrome_named_window(chrome_context_window))chrome_popup_close();
 }
@@ -215,20 +251,34 @@ static const ShellWlSurfaceOps chrome_popup_ops={
     .pointer=chrome_popup_pointer,.key=chrome_popup_key,.tick=chrome_popup_tick,.closed=chrome_popup_closed,
     .accessible_role=chrome_popup_role,.accessible_text=chrome_popup_text,.set_text=chrome_popup_text_set,
     .get_level=chrome_popup_level,.set_level=chrome_popup_level_set,.description=chrome_popup_description,.selected=chrome_popup_selected};
-static void chrome_popup_close(void){
+static void chrome_popup_destroy(void){
     if(cp.surface){
         ShellWlSurface *old=cp.surface;chrome_popup_reset();shell_wl_surface_destroy(old);
     }
     chrome_dock_close();
 }
+static void chrome_popup_close(void){
+    if(!cp.surface||!chrome.motion_ms||shell_wl.app->animation==ANIM_OFF){chrome_popup_destroy();return;}
+    if(cp.closing)return;
+    cp.closing=true;cp.motion_from=cp.opacity;cp.motion_start=milliseconds();
+    shell_wl_surface_set_input(cp.surface,NULL,0);
+    shell_wl_surface_set_keyboard(cp.surface,SHELL_WL_KEYBOARD_NONE);
+    shell_wl_surface_damage(cp.surface);
+}
 static void chrome_popup_open(const char *kind){
+    if(chrome_kind(kind)&&cp.closing){
+        cp.closing=false;cp.motion_from=cp.opacity;cp.motion_start=milliseconds();
+        shell_wl_surface_set_input(cp.surface,NULL,-1);
+        shell_wl_surface_set_keyboard(cp.surface,SHELL_WL_KEYBOARD_EXCLUSIVE);
+        shell_wl_surface_damage(cp.surface);return;
+    }
     if(!strcmp(kind,"dock")){
-        if(cp.surface)chrome_popup_close();
-        chrome_dock_open();chrome_send_packet("{\"op\":\"popup-opened\"}");return;
+        if(cp.surface)chrome_popup_destroy();
+        chrome_dock_open();return;
     }
     int i=chrome_sheet_index(kind);if(i<0)return;
     if(chrome_kind(kind)&&!strstr(kind,"-menu"))return;
-    chrome_popup_close();
+    chrome_popup_destroy();
     cp.kind=chrome_sheets[i].kind;cp.title=chrome_sheets[i].title;
     cp.search=chrome_kind("launcher");
     App *a=shell_wl.app;a->screen=chrome_kind("wifi")?WIFI:chrome_kind("bluetooth")?BT_PAGE:HOME;
@@ -242,14 +292,15 @@ static void chrome_popup_open(const char *kind){
     int top=chrome.fullscreen?0:chrome.top_height+4;
     int bottom=chrome.fullscreen?0:chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
     int w=MAX(1,MIN(chrome_sheets[i].width,chrome.width-24)),h=MAX(1,MIN(chrome_sheets[i].height,chrome.height-top-bottom-16));
-    bool anchored=strstr(kind,"-menu")&&chrome_anchor_x>=0;
+    bool power_anchor=chrome_kind("power")&&chrome_anchor_x>=0;
+    bool anchored=(strstr(kind,"-menu")||power_anchor)&&chrome_anchor_x>=0;
     uint32_t anchor=anchored?SHELL_WL_ANCHOR_TOP|SHELL_WL_ANCHOR_LEFT:chrome_sheets[i].bottom?SHELL_WL_ANCHOR_BOTTOM:SHELL_WL_ANCHOR_TOP|SHELL_WL_ANCHOR_RIGHT;
     ShellWlSurfaceSpec spec={.role=SHELL_WL_LAYER,.name=name,.title=title,.output=chrome.output,
         .layer=SHELL_WL_LAYER_OVERLAY,.anchor=anchor,.exclusive_zone=-1,.width=w,.height=h,
         .keyboard=SHELL_WL_KEYBOARD_EXCLUSIVE,.ops=&chrome_popup_ops};
     if(anchored){
         spec.margin[0]=CLAMP(chrome_anchor_y,top+8,MAX(top+8,chrome.height-bottom-h-8));
-        spec.margin[3]=CLAMP(chrome_anchor_x,8,MAX(8,chrome.width-w-8));
+        spec.margin[3]=CLAMP(chrome_anchor_x-(power_anchor?w/2:0),8,MAX(8,chrome.width-w-8));
     }else if(chrome_sheets[i].bottom)spec.margin[2]=bottom+8;
     else{spec.margin[0]=top+8;spec.margin[1]=8;}
     chrome_anchor_x=chrome_anchor_y=-1;
@@ -285,8 +336,8 @@ static void chrome_ipc_tick(void){
         char op[32];jstring(&j,0,"op",op,sizeof(op));
         if(!strcmp(op,"open")){
             char kind[32];jstring(&j,0,"kind",kind,sizeof(kind));
-            if(chrome_kind(kind)&&json_bool(&j,json_get(&j,0,"toggle"),false))chrome_popup_close();
-            else{
+            if(chrome_kind(kind)&&!cp.closing&&json_bool(&j,json_get(&j,0,"toggle"),false))chrome_popup_close();
+            else if(cp.closing||!chrome_kind(kind)||!strcmp(kind,"window-menu")){
                 if(!strcmp(kind,"window-menu")){
                     chrome_context_window=(uint32_t)json_uint(&j,json_get(&j,0,"id"),0);
                     for(int i=0;i<desktop_client.now.output_count;i++){
@@ -312,6 +363,6 @@ static void chrome_ipc_tick(void){
     if(a->dirty){a->dirty=false;shell_wl_surface_damage(chrome.top);shell_wl_surface_damage(cp.surface);}
 }
 static void chrome_popup_shutdown(void){
-    chrome_popup_close();notices_disconnect();controls_stop();
+    chrome_popup_destroy();notices_disconnect();controls_stop();
     if(chrome_ipc_fd>=0){close(chrome_ipc_fd);chrome_ipc_fd=-1;}
 }

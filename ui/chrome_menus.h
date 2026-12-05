@@ -4,6 +4,7 @@ static const DesktopClientWindow *chrome_named_window(uint32_t id){
     return NULL;
 }
 static void chrome_window_command(const DesktopClientWindow *w,const char *label,const char *uk,int action,int glyph){
+    if(!w)return;
     char name[384],value[48];
     if(ui_language==1)snprintf(name,sizeof(name),"%s «%s»",uk,w->title);
     else snprintf(name,sizeof(name),"%s %s",tr(label),w->title);
@@ -26,8 +27,8 @@ static void chrome_menu_render(void){
         chrome_row("Terminal",NULL,ICON_TERMINAL,3,"launch","terminal",true);
         chrome_row("Files",NULL,A_FILES,2,"launch","files",true);
         chrome_link("Applications",ICON_LAYERS,"launcher");chrome_link("Windows",ICON_WINDOWS,"overview");
-        chrome_row("Change wallpaper…",NULL,ICON_IMAGE,0,"launch","settings",true);
-        chrome_row("Displays…",NULL,ICON_MONITOR,4,"launch","settings",true);
+        chrome_row("Change wallpaper…",NULL,ICON_IMAGE,0,"launch","settings-wallpaper",true);
+        chrome_row("Displays…",NULL,ICON_MONITOR,4,"launch","settings-displays",true);
     }else if(chrome_kind("dock-menu")){
         const ChromeItem *item=NULL;
         for(int i=0;i<chrome.item_count;i++)if(!strcmp(chrome_context_key,chrome.items[i].key))item=&chrome.items[i];
