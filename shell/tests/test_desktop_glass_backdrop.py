@@ -25,38 +25,9 @@ COLORS = (((.04, .18, .64), (.92, .08, .1)), ((.08, .8, .14), (.85, .7, .07)))
 
 
 def fixture(maximize=True):
-    import gi
-    gi.require_version("Gtk", "3.0")
-    from gi.repository import GLib, Gtk
-
-    GLib.set_prgname(PATTERN_APP)
-    palette = 0
-    window = Gtk.Window(title="Backdrop fixture")
-    window.set_decorated(False)
-    window.set_default_size(1100, 900)
-    drawing = Gtk.DrawingArea()
-    window.add(drawing)
-
-    def draw(widget, context):
-        width, height = widget.get_allocated_width(), widget.get_allocated_height()
-        for index, left in enumerate(range(0, width, 8)):
-            context.set_source_rgb(*COLORS[palette][index % 2])
-            context.rectangle(left, 0, 8, height)
-            context.fill()
-
-    def switch():
-        nonlocal palette
-        palette = 1 - palette
-        drawing.queue_draw()
-        return GLib.SOURCE_CONTINUE
-
-    drawing.connect("draw", draw)
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, switch)
-    window.connect("destroy", Gtk.main_quit)
-    window.show_all()
-    if maximize:
-        window.maximize()
-    Gtk.main()
+    from test_desktop_decoration import build_client
+    client = build_client(Path(os.environ["XDG_RUNTIME_DIR"]))
+    os.execl(client, client, "--stripes", "maximized" if maximize else "floating")
 
 
 def contrast(frame, x, y, width):
@@ -117,7 +88,7 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
         run("wlr-randr", "--output", OUTPUT, "--custom-mode", mode, "--transform", transform,
             "--scale", scale, "--pos", "0,0")
         pattern = stack.enter_context(process([sys.executable, __file__, "--fixture"], env, output / "fixture.log"))
-        wait_for(lambda: geometry(PATTERN_APP), "GTK lower client", pattern)
+        wait_for(lambda: geometry(PATTERN_APP), "striped Wayland client", pattern)
         time.sleep(.45)
         pattern_frame = capture("fixture")
         results = {}

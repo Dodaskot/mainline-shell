@@ -2,6 +2,9 @@
 /* Control configure acknowledgements and surface commits independently. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdbool.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/signalfd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +28,7 @@ struct client {
 	uint32_t serial, mode;
 	int width, height;
 	int min_width, min_height;
+	bool stripes, alternate;
 };
 
 static void global(void *data, struct wl_registry *registry, uint32_t name,
@@ -115,7 +119,10 @@ static bool paint(struct client *client) {
 		uint32_t color = client->mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE && y < 22
 			? 0xff236487 : 0xffe6def0;
 		for (int x = 0; x < width; ++x) {
-			pixels[(size_t)y * width + x] = color;
+			static const uint32_t palettes[2][2] = {
+				{0xff0a2ea3, 0xffeb141a}, {0xff14cc24, 0xffd9b312},
+			};
+			pixels[(size_t)y * width + x] = client->stripes ? palettes[client->alternate][(x / 8) % 2] : color;
 		}
 	}
 	struct wl_shm_pool *pool = wl_shm_create_pool(client->shm, fd, bytes);
@@ -140,9 +147,38 @@ static bool sync_state(struct client *client) {
 	return wl_display_roundtrip(client->display) >= 0 && wl_display_roundtrip(client->display) >= 0;
 }
 
+/* A repainting ordinary client underneath the glass in the compositor regressions. */
+static int run_stripes(struct client *client) {
+	sigset_t signals;
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGUSR1);
+	if (sigprocmask(SIG_BLOCK, &signals, NULL) < 0) return 1;
+	int signal_fd = signalfd(-1, &signals, SFD_CLOEXEC);
+	if (signal_fd < 0) return 1;
+	struct pollfd fds[] = {{wl_display_get_fd(client->display), POLLIN, 0}, {signal_fd, POLLIN, 0}};
+	for (;;) {
+		if (client->serial) {
+			xdg_surface_ack_configure(client->xdg, client->serial);
+			client->serial = 0;
+			if (!paint(client)) return 1;
+		}
+		if (wl_display_flush(client->display) < 0 || poll(fds, 2, -1) < 0) return 1;
+		if (fds[0].revents && wl_display_dispatch(client->display) < 0) return 1;
+		if (fds[1].revents & POLLIN) {
+			struct signalfd_siginfo event;
+			if (read(signal_fd, &event, sizeof(event)) != sizeof(event)) return 1;
+			client->alternate = !client->alternate;
+			if (!paint(client)) return 1;
+		}
+	}
+}
+
 int main(int argc, char **argv) {
 	struct client client = {.width = 440, .height = 220};
-	if (argc == 3) {
+	if (argc == 3 && !strcmp(argv[1], "--stripes")) {
+		client.stripes = true;
+		client.width = 1100; client.height = 900;
+	} else if (argc == 3) {
 		client.min_width = client.width = atoi(argv[1]);
 		client.min_height = client.height = atoi(argv[2]);
 		if (client.width < 1 || client.width > 2048 || client.height < 1 || client.height > 2048) return 2;
@@ -160,15 +196,20 @@ int main(int argc, char **argv) {
 	xdg_surface_add_listener(client.xdg, &surface_listener, &client);
 	client.toplevel = xdg_surface_get_toplevel(client.xdg);
 	xdg_toplevel_add_listener(client.toplevel, &toplevel_listener, &client);
-	xdg_toplevel_set_title(client.toplevel, "Configure and commit");
-	xdg_toplevel_set_app_id(client.toplevel, "mainline.test.decoration-fixture");
-	if (argc == 3) xdg_toplevel_set_min_size(client.toplevel, client.min_width, client.min_height);
+	xdg_toplevel_set_title(client.toplevel, client.stripes ? "Backdrop fixture" : "Configure and commit");
+	xdg_toplevel_set_app_id(client.toplevel, client.stripes ? "org.example.GlassFixture" : "mainline.test.decoration-fixture");
+	if (client.min_width) xdg_toplevel_set_min_size(client.toplevel, client.min_width, client.min_height);
 	client.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(client.manager, client.toplevel);
 	zxdg_toplevel_decoration_v1_add_listener(client.decoration, &decoration_listener, &client);
-	if (argc == 3) zxdg_toplevel_decoration_v1_set_mode(client.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	if (client.stripes) {
+		zxdg_toplevel_decoration_v1_set_mode(client.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+		if (!strcmp(argv[2], "maximized")) xdg_toplevel_set_maximized(client.toplevel);
+	}
+	if (client.min_width) zxdg_toplevel_decoration_v1_set_mode(client.decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	wl_surface_commit(client.surface);
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (!sync_state(&client)) return 1;
+	if (client.stripes) return run_stripes(&client);
 	state(&client);
 	char line[64];
 	while (fgets(line, sizeof(line), stdin)) {

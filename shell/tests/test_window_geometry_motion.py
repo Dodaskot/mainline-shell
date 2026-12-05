@@ -23,7 +23,7 @@ from test_sway_session import VirtualPointer, wait_for
 
 APP = "org.mainline.QAGeometry"
 TINT = (101, 194, 220)
-TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (desktop_chrome.TOP_GAP)
+TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (CHROME_TOP_GAP in ui/chrome.h)
 FRAME_HEIGHT, PANEL, HANDLE = 38, 38, 26
 TOP = PANEL + TOP_GAP
 WIDTH, HEIGHT = 1280, 720
