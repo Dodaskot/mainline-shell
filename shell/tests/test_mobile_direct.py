@@ -864,7 +864,11 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         click(*home_key)
         status = wait_for(lambda: shell_control("Home", "Panel"), "the status row's Panel key", session)
         click(status.x + status.width // 2, status.y + status.height // 2)
-        wait_for(lambda: screenshot("external-panel", "Notifications"), "Panel from Home's status row", session)
+        # The shade's Controls/Notifications pill is glass in Maximum: its iridescent rims defeat OCR of the
+        # words, so the Panel is proven by its accessible controls and the frame is kept as evidence.
+        wait_for(lambda: shell_control("Panel", "Notifications") or shell_control("Panel", "Controls"),
+                 "Panel from Home's status row", session)
+        screenshot("external-panel")
         resume()
 
         # A hold on the application's icon stands its windows above the icon; a card returns to its window.
