@@ -228,8 +228,6 @@ struct mainline_server {
 	struct wl_event_source *desktop_update;
 	struct wl_list desktop_clients;
 	struct wl_global *overview_global;
-	struct wl_client *overview_client;
-	struct wl_listener overview_disconnect;
 	struct wl_event_source *overview_timer;
 	struct overview_view *overview;
 	struct mainline_output *active_output;
@@ -848,13 +846,8 @@ static bool allow_global(const struct wl_client *client, const struct wl_global 
 		return client == server->xwayland->server->client;
 	}
 #endif
-	if (global == server->window_light_global) {
+	if (global == server->window_light_global || global == server->overview_global) {
 		return client_is_shell_program(client, "mainline-shell");
-	}
-	if (global == server->overview_global) {
-		/* The GTK chrome's bridge client (overview socket) until direction A removes it, and the
-		 * renderer's own chrome, identified like window_light by the inode of its executable. */
-		return overview_client_allowed((struct mainline_server *)server, (struct wl_client *)client);
 	}
 	if (server->restrict_capture && server->screencopy && global == server->screencopy->global) {
 		pid_t pid;
@@ -1327,7 +1320,9 @@ static void dismiss_popup_on_press(struct mainline_server *server,
 		wlr_surface_get_root_surface(keyboard_surface));
 	struct wlr_layer_surface_v1 *to = surface ? wlr_layer_surface_v1_try_from_wlr_surface(
 		wlr_surface_get_root_surface(surface)) : NULL;
-	bool shell_control = to && to->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+	bool shell_control = from && to && to->output == from->output &&
+		wl_resource_get_client(to->resource) == wl_resource_get_client(from->resource) &&
+		to->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
 		strncmp(to->namespace, "mainline-", 9) == 0;
 	if (from && from != to && !shell_control &&
 			from->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
@@ -1847,11 +1842,25 @@ static void layer_commit(struct wl_listener *listener, void *data) {
 	}
 }
 
+static bool desktop_shell_popup(const struct wlr_layer_surface_v1 *surface) {
+	return surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+		surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
+		strncmp(surface->namespace, "mainline-", 9) == 0 &&
+		client_is_shell_program(wl_resource_get_client(surface->resource), "mainline-shell");
+}
+
 static void layer_map(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, map);
 	scene_glass_layer(layer);
-	overview_layer_map_changed(layer, true);
+	if (!layer->server->mobile && desktop_shell_popup(layer->surface)) {
+		struct mainline_layer *other, *tmp;
+		wl_list_for_each_safe(other, tmp, &layer->server->layers, link) {
+			if (other != layer && other->surface->surface->mapped && desktop_shell_popup(other->surface)) {
+				wlr_layer_surface_v1_destroy(other->surface);
+			}
+		}
+	}
 	arrange_all(layer->server);
 	if (layer->surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
 		focus_layer(layer);
@@ -1862,7 +1871,6 @@ static void layer_unmap(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, unmap);
 	mobile_rotation_layer_commit(layer, true);
-	overview_layer_map_changed(layer, false);
 	scene_glass_remove(&layer->glass);
 	struct mainline_server *server = layer->server;
 	arrange_all(server);
@@ -3306,35 +3314,24 @@ int main(int argc, char *argv[]) {
 	unsetenv("I3SOCK");
 	unsetenv("DISPLAY");
 	start_xwayland(&server, compositor);
-	if (optind < argc) {
-		if (!server.mobile) {
-			server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);
-			if (server.overview_timer) {
-				server.overview_global = wl_global_create(server.wl_display,
-					&mainline_overview_v1_interface, 1, &server, overview_bind);
-			}
+	if (!server.mobile) {
+		server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);
+		if (server.overview_timer) {
+			server.overview_global = wl_global_create(server.wl_display,
+				&mainline_overview_v1_interface, 1, &server, overview_bind);
 		}
-		int overview_fd = overview_socket(&server, argv[optind]);
+	}
+	if (optind < argc) {
 		server.shell_pid = fork();
 		if (server.shell_pid == 0) {
 			reset_child_signals();
-			unsetenv("MAINLINE_SHELL_OVERVIEW_SOCKET");
 			if (!server.mobile && !scene_glass_available(&server)) {
 				/* Nothing frosts the stack behind a window: the Shell paints solid bodies. */
 				setenv("MAINLINE_SCENE_GLASS", "0", true);
 			}
-			if (overview_fd >= 0 && dup2(overview_fd, 9) == 9 && fcntl(9, F_SETFD, 0) == 0) {
-				setenv("MAINLINE_SHELL_OVERVIEW_SOCKET", "9", true);
-			}
-			if (overview_fd >= 0 && overview_fd != 9) {
-				close(overview_fd);
-			}
 			execvp(argv[optind], &argv[optind]);
 			perror(argv[optind]);
 			_exit(127);
-		}
-		if (overview_fd >= 0) {
-			close(overview_fd);
 		}
 		if (server.shell_pid < 0) {
 			perror("fork");
