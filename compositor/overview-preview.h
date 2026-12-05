@@ -28,6 +28,12 @@ struct overview_view {
 	struct overview_image images[OVERVIEW_SLOTS];
 };
 
+/* The GTK chrome's bridge (its socket's client) or the renderer's own chrome, mainline-shell itself, identified by
+ * the inode of its executable as for mainline_window_light_v1. */
+static bool overview_client_allowed(struct mainline_server *server, struct wl_client *client) {
+	return client == server->overview_client || client_is_shell_program(client, "mainline-shell");
+}
+
 static void overview_reset(struct mainline_server *server) {
 	struct overview_view *view = server->overview;
 	if (!view) {
@@ -292,7 +298,7 @@ static void overview_get_view(struct wl_client *client, struct wl_resource *reso
 	struct mainline_server *server = wl_resource_get_user_data(resource);
 	struct wlr_surface *wlr_surface = wlr_surface_from_resource(surface_resource);
 	struct wlr_layer_surface_v1 *surface = wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface);
-	if (client != server->overview_client || wl_resource_get_client(surface_resource) != client ||
+	if (!overview_client_allowed(server, client) || wl_resource_get_client(surface_resource) != client ||
 			!surface || strcmp(surface->namespace, "mainline-overview") != 0 ||
 			server->overview) {
 		wl_resource_post_error(resource, WL_DISPLAY_ERROR_INVALID_OBJECT, "overview surface is unavailable");
@@ -324,7 +330,7 @@ static const struct mainline_overview_v1_interface overview_impl = {
 
 static void overview_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
 	struct mainline_server *server = data;
-	if (client != server->overview_client) {
+	if (!overview_client_allowed(server, client)) {
 		wl_client_post_implementation_error(client, "overview capability is private");
 		return;
 	}
