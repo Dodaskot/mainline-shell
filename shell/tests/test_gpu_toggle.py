@@ -163,8 +163,9 @@ def exercise(binary, helper, libs, out):
         def crash(glass, pid, shot, toggle, saved, log):
             before=wait(pid,'GPU helper to stop')
             os.kill(before,signal.SIGKILL)
-            style=wait(lambda:find(glass,Atspi.Role.PUSH_BUTTON,'Rainbow'), 'style control')
-            assert style.do_action(0)
+            # Any change of the light draws a frame, and that frame finds the helper gone.
+            mirror=wait(lambda:find(glass,Atspi.Role.TOGGLE_BUTTON,'Reflection on the glass'), 'reflection control')
+            assert mirror.do_action(0)
             wait(lambda:'CPU material fallback' in log.read_text(),'CPU replacement frame')
             shot('cpu-after-helper-death',False)
             assert pid() is None

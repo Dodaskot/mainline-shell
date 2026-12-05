@@ -169,17 +169,19 @@ def exercise(stage, output, mode, gpu, system_only):
                 previous = previous_back.get_extents(Atspi.CoordType.WINDOW)
                 previous_size = (previous.width, previous.height)
                 assert previous_size == (40, 40) or max(previous_size) <= 0, (previous.x, previous.y, *previous_size)
-            wait_for(lambda: checked("Realistic glass"), "Light and glass page", client)
-            options = ("Back", "Off", "Balanced", "Maximum", "Realistic glass", "Rainbow")
+            wait_for(lambda: checked("Maximum"), "Light and glass page", client)
+            # The shell has one glass: the retired Realistic glass / Rainbow choice is gone.
+            assert visible("Realistic glass") is None
+            options = ("Back", "Off", "Balanced", "Maximum")
             option_layout = geometry(options)
             assert option_layout["Back"][2] == 40 and {box[3] for box in option_layout.values()} == {40}, option_layout
-            assert checked("Maximum") and checked("Realistic glass")
+            assert checked("Maximum")
             capture("light-and-glass-compact" if compact else "light-and-glass-qhd")
             if compact:
                 # The last group starts below the initial viewport, and Tab reveals it.
                 assert visible("Reset light and glass") is None
-                click("Rainbow")
-                wait_for(lambda: checked("Rainbow"), "compact material selection", client)
+                click("Light direction +")
+                wait_for(lambda: json.loads(prefs.read_text()).get("glass_light") == 330, "compact light change", client)
                 for name in options:
                     key(15)
                     wait_for(lambda: focused(name), f"compact Light and glass Tab on {name}", client)
@@ -197,16 +199,15 @@ def exercise(stage, output, mode, gpu, system_only):
             else:
                 click("Balanced")
                 wait_for(lambda: checked("Balanced"), "balanced material quality", client)
-                click("Rainbow")
-                wait_for(lambda: checked("Rainbow"), "rainbow material", client)
-                capture("light-and-glass-rainbow")
+                capture("light-and-glass-balanced")
                 for label in ("Light direction", "Light height", "Light strength", "Rainbow"):
                     assert visible(label + " −")[3] == visible(label + " +")[3] == 40
                     click(label + " +")
                 wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
                          {"glass_light": 330, "glass_height": 50, "glass_power": 110,
-                          "glass_dispersion": 80, "glass_style": 1, "effects": 1}.items()),
+                          "glass_dispersion": 80, "effects": 1}.items()),
                          "saved light and glass parameters", client)
+                assert "glass_style" not in json.loads(prefs.read_text())
                 motion = nodes()["Light follows the phone"]
                 assert motion.get_role() == Atspi.Role.TOGGLE_BUTTON
                 assert not enabled("Light follows the phone")
@@ -214,10 +215,10 @@ def exercise(stage, output, mode, gpu, system_only):
                 click("Reflection on the glass")
                 wait_for(lambda: not checked("Reflection on the glass"), "reflection disabled", client)
                 click("Reset light and glass")
-                wait_for(lambda: checked("Realistic glass") and checked("Reflection on the glass"), "restored material", client)
+                wait_for(lambda: checked("Reflection on the glass"), "restored material", client)
                 wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
                          {"glass_light": 315, "glass_height": 45, "glass_power": 100,
-                          "glass_dispersion": 70, "glass_style": 0, "glass_mirror": True}.items()),
+                          "glass_dispersion": 70, "glass_mirror": True}.items()),
                          "saved reset light and glass parameters", client)
                 click("Maximum")
                 wait_for(lambda: checked("Maximum"), "restored maximum quality", client)

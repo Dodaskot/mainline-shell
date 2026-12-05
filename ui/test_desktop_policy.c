@@ -267,6 +267,119 @@ static void photo_theme_test(App*a){
     puts("PASS Files -> pinned PPM -> decoded pixels -> rotate/zoom -> wallpaper -> XDG reload");
 }
 
+/* Files -> a folder of 60 JPEGs with their own times, beside 32 other entries (30 notes, a folder and a link named
+ * as pictures), so the folder's first batch holds only some of the pictures. The viewer walks all 60, newest first,
+ * grows its list while the tapped picture is already asked for, and stops at both ends. HOME/Camera is made by
+ * run_desktop_policy.py. */
+static void photo_folder_wait(App *a){
+    uint64_t until=milliseconds()+8000;
+    while((a->ph.pid||a->ph.loading[0])&&!a->ph.error[0]&&milliseconds()<until){a->now=milliseconds();photo_pump(a);poll(NULL,0,5);}
+    assert(!a->ph.error[0]&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0]);
+}
+static void photo_folder_test(App *a){
+    enum { PICTURES=60, OTHERS=32, TAPPED=10 };
+    /* The order alone, with names fed as a reader would send them: in three uneven parts, out of order. */
+    {
+        photo_folder_clear(a);a->ph.folder_on=true;copy(a->ph.folder_dir,sizeof(a->ph.folder_dir),"/Camera");
+        assert(photo_folder_append(a,"seed.jpg",8,1,500,5000));
+        a->ph.folder_seed=a->ph.folder[0].name;a->ph.at=0;a->ph.count=1;photo_folder_select(a);
+        static const struct {const char *name;int64_t time;} parts[]={
+            {"c.jpg",3000},{"h.jpg",8000},{"a.jpg",1000},{"same-b.jpg",7000},{"same-a.jpg",7000},
+            {"seed.jpg",5000},{"f.jpg",6000},{"b.jpg",2000},{"i.jpg",9000}};
+        static const int cuts[]={2,5,9};
+        int fed=0,before=1;
+        for(unsigned part=0;part<sizeof(cuts)/sizeof(*cuts);part++){
+            for(;fed<cuts[part];fed++)(void)photo_folder_append(a,parts[fed].name,strlen(parts[fed].name),1,600+fed,parts[fed].time);
+            photo_folder_sort(a);
+            assert(a->ph.count>before);before=a->ph.count;                     /* the list only grows */
+            assert(!strcmp(a->ph.folder[a->ph.at].name,"seed.jpg"));           /* and the picture shown stays shown */
+            for(int n=1;n<a->ph.count;n++)assert(photo_folder_order(&a->ph.folder[n-1],&a->ph.folder[n])<0);
+        }
+        assert(a->ph.count==9);                                                /* the reader's own «seed.jpg» is not a second one */
+        static const char *const expected[]={"i.jpg","h.jpg","same-a.jpg","same-b.jpg","f.jpg","seed.jpg","c.jpg","b.jpg","a.jpg"};
+        for(int n=0;n<9;n++)assert(!strcmp(a->ph.folder[n].name,expected[n]));
+        assert(a->ph.at==5&&!strcmp(photo_item(a)->path,"/Camera/seed.jpg"));
+        photo_folder_clear(a);assert(!a->ph.folder_on&&!a->ph.count&&!photo_item(a));
+    }
+    a->preview=false;
+    assert(shell_wl_paths(a)&&desktop_initialize(a));await_catalog(a);
+    tap_action(a,A_FILES);assert(await_job(a)&&a->screen==FILE_VOLUMES);
+    int home=-1;
+    for(int i=0;i<a->volume_count;i++)if(!strcmp(a->volumes[i].id,"home"))home=i;
+    assert(home>=0);
+    tap_action(a,A_FS_VOLUME_ITEM+home);assert(await_job(a)&&a->screen==FILE_BROWSER);
+    int folder=-1;
+    for(int i=0;i<a->file_count;i++)if(!strcmp(a->files[i].name,"Camera"))folder=i;
+    assert(folder>=0);
+    tap_action(a,A_FS_ENTRY+folder);assert(await_job(a)&&a->screen==FILE_BROWSER);
+    /* Files has read one batch of the 92 entries: the folder, the notes and only the first pictures by name. */
+    assert(a->file_total==PICTURES+OTHERS&&a->file_count==FILE_BATCH);
+    int loaded=0,tapped=-1;
+    for(int i=0;i<a->file_count;i++){
+        if(file_is_regular(&a->files[i])&&picture_file_name(a->files[i].name))loaded++;
+        if(!strcmp(a->files[i].name,"IMG0010.jpg"))tapped=i;
+    }
+    assert(loaded>TAPPED&&loaded<PICTURES&&tapped>=0);
+    tap_action(a,A_FS_ENTRY+tapped);
+    /* The tapped picture is asked for at once, before the folder has been read. */
+    assert(a->screen==PHOTO_VIEW&&a->ph.folder_on&&a->ph.count==1&&a->ph.at==0&&photo_folder_reading(a));
+    assert(!strcmp(photo_item(a)->name,"IMG0010.jpg")&&!strcmp(photo_item(a)->path,"/Camera/IMG0010.jpg"));
+    assert(a->ph.pid>0&&strstr(a->ph.loading,"/Camera/IMG0010.jpg"));
+    int steps=0,last=a->ph.count;
+    uint64_t until=milliseconds()+8000;
+    while(photo_folder_reading(a)&&milliseconds()<until){
+        a->now=milliseconds();photo_pump(a);
+        assert(a->ph.count>=last&&!strcmp(photo_item(a)->name,"IMG0010.jpg"));
+        if(a->ph.count>last)steps++;
+        last=a->ph.count;poll(NULL,0,2);
+    }
+    /* Every picture of the folder: more than the batch held, and none of the other entries. */
+    assert(!photo_folder_reading(a)&&steps>0&&a->ph.count==PICTURES&&a->file_count==FILE_BATCH);
+    /* Newest first: IMG0060 on the left end, IMG0001 on the right one; the tapped picture keeps its place. */
+    for(int n=0;n<PICTURES;n++){
+        char name[32];snprintf(name,sizeof(name),"IMG%04d.jpg",PICTURES-n);
+        assert(!strcmp(a->ph.folder[n].name,name));
+        if(n)assert(a->ph.folder[n-1].mtime_ns>a->ph.folder[n].mtime_ns);
+    }
+    assert(a->ph.at==PICTURES-TAPPED&&!strcmp(photo_item(a)->name,"IMG0010.jpg"));
+    photo_folder_wait(a);assert(strstr(a->ph.shown,"/Camera/IMG0010.jpg")&&a->ph.w==48&&a->ph.h==64);
+    /* Next goes to the older picture on the right, Previous to the newer one on the left. */
+    tap_action(a,A_PH_NEXT);assert(!strcmp(photo_item(a)->name,"IMG0009.jpg"));
+    photo_folder_wait(a);assert(strstr(a->ph.shown,"/Camera/IMG0009.jpg"));
+    tap_action(a,A_PH_PREV);tap_action(a,A_PH_PREV);assert(!strcmp(photo_item(a)->name,"IMG0011.jpg"));
+    /* The newest end: nothing before it, and no way round to the oldest. */
+    for(int n=0;n<PICTURES+5;n++)tap_action(a,A_PH_PREV);
+    assert(a->ph.at==0&&!strcmp(photo_item(a)->name,"IMG0060.jpg")&&!photo_can_go(a,-1)&&photo_can_go(a,1));
+    render(a);assert(test_button(a,A_PH_PREV)&&!test_button(a,A_PH_PREV)->enabled&&test_button(a,A_PH_NEXT)->enabled);
+    /* A swipe to the right at that end leaves the picture where it is. */
+    {
+        int x=CW/4,y=CH/2;uint64_t now=milliseconds();
+        photo_pointer(a,true,x,y,now);photo_pointer(a,true,x+60,y,now+20);photo_pointer(a,true,x+160,y,now+40);
+        assert(a->ph.swiping&&a->ph.swipe_dx<160);                               /* it resists */
+        photo_pointer(a,false,x+160,y,now+60);
+        assert(a->ph.at==0&&!a->ph.swipe_dx);
+        /* and the same swipe to the left goes to the next, older picture */
+        photo_pointer(a,true,x+200,y,now+400);photo_pointer(a,true,x+120,y,now+420);photo_pointer(a,true,x+40,y,now+440);
+        assert(a->ph.swipe_dx==-160);photo_pointer(a,false,x+40,y,now+460);
+        assert(a->ph.at==1&&!strcmp(photo_item(a)->name,"IMG0059.jpg"));
+    }
+    /* The oldest end. */
+    for(int n=0;n<PICTURES+5;n++)tap_action(a,A_PH_NEXT);
+    assert(a->ph.at==PICTURES-1&&!strcmp(photo_item(a)->name,"IMG0001.jpg")&&photo_can_go(a,-1)&&!photo_can_go(a,1));
+    render(a);assert(test_button(a,A_PH_NEXT)&&!test_button(a,A_PH_NEXT)->enabled&&test_button(a,A_PH_PREV)->enabled);
+    photo_folder_wait(a);assert(strstr(a->ph.shown,"/Camera/IMG0001.jpg"));
+    /* A slideshow of a folder ends at its last picture. */
+    tap_action(a,A_PH_PREV);photo_folder_wait(a);
+    tap_action(a,A_PH_SLIDE);assert(a->ph.slideshow);
+    a->now=a->ph.next_at;photo_pump(a);assert(a->ph.at==PICTURES-1&&a->ph.slideshow);
+    photo_folder_wait(a);
+    a->now=a->ph.next_at;photo_pump(a);assert(a->ph.at==PICTURES-1&&!a->ph.slideshow);
+    tap_action(a,A_PH_BACK);assert(a->screen==FILE_BROWSER&&!photo_folder_reading(a)&&a->ph.folder_pid==0);
+    /* Opened again from the newest picture's row: the list is read anew. */
+    photo_folder_clear(a);
+    printf("{\"ok\":true,\"pictures\":%d,\"files_batch_pictures\":%d,\"growth_steps\":%d,\"order\":\"newest-first\",\"ends\":\"no-wrap\"}\n",
+           PICTURES,loaded,steps);
+}
 static void native_player_test(App *a) {
     a->preview=false;
     assert(shell_wl_paths(a)&&desktop_initialize(a));await_catalog(a);
@@ -702,6 +815,7 @@ int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--radios")){radio_ui_test(a);free(a->pixels);free(a);return 0;}
     if(argc==3&&!strcmp(argv[1],"--clipboard")){clipboard_test(a,argv[2]);free(a->pixels);free(a);return 0;}
     if(argc==2&&!strcmp(argv[1],"--photo-theme")){photo_theme_test(a);free(a->ph.pixels);free(a->pixels);free(a);return 0;}
+    if(argc==2&&!strcmp(argv[1],"--photo-folder")){photo_folder_test(a);free(a->ph.pixels);free(a->pixels);free(a);return 0;}
     if(argc==2&&!strcmp(argv[1],"--player")){
         native_player_test(a);free(a->pixels);free(a);return 0;
     }

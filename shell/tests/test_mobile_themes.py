@@ -322,15 +322,27 @@ def run(stage, result, volume_picker=False):
         tap(page("Settings"), "Appearance")
         tap(page("Appearance"), "Theme")
         themes = page("Theme")
-        portrait = {name: bounds(themes, name, 48) for name in ("Back", "Edit current theme", "Add a theme from a file", "Create theme")}
+        portrait = {name: bounds(themes, name, 48) for name in ("Back", "Edit current theme", "Add a theme from a file")}
+        # The editor has one entry: no unlabelled key repeats it in the header.
+        assert find(themes, "Create theme") is None
+        cards = [bounds(themes, name) for name in ("Daylight", "Graphite")]
+        gap = cards[1][0] - cards[0][0] - cards[0][2]
         snap("portrait-gallery")
         tap(themes, "Graphite")
         active("Graphite")
         scroll(300, 410, 60)
+        # Undo and the photo background fill their row symmetrically: equal
+        # margins at the page's edges, and the theme cards' gap between them.
+        undo, photo = bounds(themes, "Undo", 48), bounds(themes, "Background from a photo", 48)
+        width = output()["rect"]["width"]
+        assert undo[0] == cards[0][0] and undo[0] == width - photo[0] - photo[2], (undo, photo, width)
+        assert photo[0] - undo[0] - undo[2] == gap and abs(undo[2] - photo[2]) <= 1, (undo, photo, gap)
+        portrait["Undo"], portrait["Background from a photo"] = undo, photo
+        snap("portrait-commands")
         tap(themes, "Undo", 48)
         active("Daylight")
         scroll(300, 410, -60)
-        tap(themes, "Create theme", 48)
+        tap(themes, "Edit current theme", 48)
         editor = page("Theme editor")
         assert bounds(editor,"Colors",48)[2] >= 48
         assert bounds(editor,"Tiles",48)[2] >= 48

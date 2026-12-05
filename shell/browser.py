@@ -14,7 +14,8 @@ import time
 from urllib.parse import urlsplit
 
 from browser_downloads import Downloads
-from browser_policy import address, sandbox_permission_denied
+from browser_history import History
+from browser_policy import address, sandbox_policy
 from common import ShellError, private_directory
 
 
@@ -165,9 +166,10 @@ CLIPBOARD_SCRIPT = '''globalThis.mainlinePaste = (() => {
 
 
 class Browser:
-    def __init__(self, mobile=False, mapped=False):
+    def __init__(self, mobile=False, mapped=False, sandboxed=True):
         self.mobile = mobile
         self.mapped = mapped
+        self.sandboxed = sandboxed
         self.socket = socket.socket(fileno=0)
         self.frames = mmap.mmap(5, 0)
         self.slot_size = len(self.frames) // 2
@@ -203,9 +205,14 @@ class Browser:
         self.profile = private_directory(Path(GLib.get_user_data_dir())/'mainline-shell/browser')
         self.data = Web.WebsiteDataManager(base_data_directory=str(self.profile), base_cache_directory=str(self.cache))
         self.context = Web.WebContext.new_with_website_data_manager(self.data)
-        self.context.set_sandbox_enabled(True)
+        # Off only in the Android preview's PRoot guest (browser_policy.sandbox_impossible).
+        self.context.set_sandbox_enabled(self.sandboxed)
         self.context.get_cookie_manager().set_persistent_storage(str(self.profile/'cookies.sqlite'), Web.CookiePersistentStorage.SQLITE)
         self.downloads = Downloads(self.send)
+        # The start page's most visited sites: the user's own finished loads.
+        self.history = History(self.profile)
+        self.visited = {}
+        self.failed = set()
         self.context.connect('download-started', self.downloads.start)
         self.window = Gtk.Window() if self.mapped else Gtk.OffscreenWindow()
         if self.mapped:
@@ -318,6 +325,8 @@ class Browser:
         self.set_zoom(view)
         view.connect('notify::title', self.state)
         view.connect('load-changed', self.state)
+        view.connect('load-failed', self.load_failed)
+        view.connect('load-changed', self.record_visit)
         view.connect('notify::uri', self.state)
         if self.mobile:
             view.get_user_content_manager().add_script(self.clipboard_script)
@@ -328,6 +337,26 @@ class Browser:
         view.connect('permission-request', lambda _v, req: (req.deny(), True)[1])
         view.connect('web-process-terminated', lambda *_: self.send('SPage process stopped. Reload the page.'))
         view.connect('create', self.create_window)
+
+    def load_failed(self, view, *_):
+        self.failed.add(view)
+        return False
+
+    def count_visit(self, view):
+        address_now = view.get_uri()
+        if self.history.visit(address_now, self.visited.get(view)):
+            self.visited[view] = address_now
+
+    def record_visit(self, view, event):
+        if event == Web.LoadEvent.STARTED:
+            self.failed.discard(view)
+        elif event == Web.LoadEvent.FINISHED:
+            # A page that did not load was not visited. A window a page opened
+            # is counted when the user's tab takes it (select), not before.
+            if view in self.failed:
+                self.failed.discard(view)
+            elif view in self.tabs.values():
+                self.count_visit(view)
 
     def enter_fullscreen(self, view):
         if view == self.current and self.visible:
@@ -383,12 +412,15 @@ class Browser:
                 raise ValueError('Close a tab first')
             view = self.next_tab_view
             self.next_tab_view = None
+            adopted = view is not None
             if view is None:
                 view = Web.WebView.new_with_context(self.context)
                 self.configure(view)
             self.stack.add_named(view, ident)
             self.tabs[ident] = view
             view.show()
+            if adopted and not view.is_loading() and view not in self.failed:
+                self.count_visit(view)  # its page finished before the tab existed
             if fallback:
                 view.load_uri(address(fallback))
         self.revision = revision
@@ -552,6 +584,8 @@ class Browser:
             self.page_focused = text == '1'
             self.apply_focus()
         elif op == 'C':
+            self.history.clear()
+            self.visited.clear()
             self.data.clear(Web.WebsiteDataTypes.ALL, 0, None, lambda d, r: (d.clear_finish(r), self.send('SBrowsing data cleared')))
         elif not v:
             return
@@ -571,7 +605,10 @@ class Browser:
             closed = [text] if text else [k for k, view in self.tabs.items() if view != v]
             for ident in closed:
                 if ident in self.tabs and self.tabs[ident] != v:
-                    self.tabs.pop(ident).destroy()
+                    gone = self.tabs.pop(ident)
+                    self.visited.pop(gone, None)
+                    self.failed.discard(gone)
+                    gone.destroy()
         elif op in ('p', 'P'):
             self.paste_text(v, text, op == 'P')
         elif op == 'T':
@@ -640,7 +677,8 @@ if __name__ == '__main__':
     os.umask(0o077)
     if os.geteuid() == 0:
         sys.exit('Run the browser in a user session')
-    if sandbox_permission_denied():
+    sandbox = sandbox_policy()
+    if sandbox == 'denied':
         # The renderer uses this exit status even when WebKit cannot start a child.
         sys.exit(78)
     mobile = "--mobile" in sys.argv[1:]
@@ -654,7 +692,9 @@ if __name__ == '__main__':
         gi.require_version('WebKit2', '4.1')
         from gi.repository import Gdk, GLib, Gtk, WebKit2 as Web
 
-        browser = Browser(mobile=mobile, mapped=mapped)
+        browser = Browser(mobile=mobile, mapped=mapped, sandboxed=sandbox == 'sandboxed')
+        if sandbox != 'sandboxed':
+            browser.send('SSite isolation is off in the Android preview')
         try:
             Gtk.main()
         finally:

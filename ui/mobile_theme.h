@@ -52,13 +52,14 @@ static void mobile_theme_heading(App *a,bool edit){
     if(ui_effects==FX_OFF)flat_fill(a,head,16,PANEL);
     else glass_surface(a,head,16,false);
     mobile_home_button(a,(Rect){head.x,head.y,side,side},A_BACK,ICON_BACK,tr("Back"),true);
-    int right=head.x+head.w-side;
+    int right=head.x+head.w;
     if(!edit){
-        mobile_home_button(a,(Rect){right,top,side,side},D_THEME_CREATE,ICON_LAYERS,
-                           tr("Create theme"),ui_free(a));
-        mobile_home_button(a,(Rect){right-side-4,top,side,side},A_THEME_ADD,ICON_DOWNLOAD,
+        /* One way into the editor: «Edit current theme» in the card below. The layers key that stood here opened
+           the same editor on a copy and had no caption (2026-12-04, the owner: «a clone button without a
+           description»); saving an edited built-in theme already makes a theme of the owner's. */
+        right-=side;
+        mobile_home_button(a,(Rect){right,top,side,side},A_THEME_ADD,ICON_DOWNLOAD,
                            tr("Add a theme from a file"),ui_free(a));
-        right-=side+4;
     }
     int x=head.x+side+6;
     mobile_home_label(a,(Rect){x,top,(edit?head.x+head.w:right)-x-8,side},
@@ -127,7 +128,10 @@ static void render_mobile_theme_gallery(App *a){
     int imported=0;
     for(unsigned n=0;n<theme_file_count;n++)if(theme_file_ui(&theme_files[n]))imported++;
     int rows=((int)THEME_COUNT+imported+columns-1)/columns;
-    int commands=theme_files_hidden?3:2, per_row=view.w>=568?3:2;
+    /* The commands fill their rows edge to edge with the cards' gap between them: Undo on the left, Background
+       from a photo on the right, each as far from its edge of the page as the other (2026-12-04, the owner). A third
+       command, when themes were removed, joins a wide row or takes a row of its own. */
+    int commands=theme_files_hidden?3:2, per_row=commands==3&&view.w>=568?3:2;
     a->page_content=hero_h+gap+rows*(card_h+gap)+((commands+per_row-1)/per_row)*(MOBILE_CONTROL_LP+gap);
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int y=view.y-(int)a->page_scroll;
@@ -164,9 +168,11 @@ static void render_mobile_theme_gallery(App *a){
         {D_THEME_UNDO,0,0,"Undo"},{A_THEME_PHOTO,0,2,"Background from a photo"},
         {A_THEME_RESTORE,0,1,"Return removed themes"},
     };
-    int width=(view.w-gap*(per_row-1))/per_row;
     for(int n=0;n<commands;n++){
-        Rect key={view.x+n%per_row*(width+gap),y+n/per_row*(MOBILE_CONTROL_LP+gap),width,MOBILE_CONTROL_LP};
+        int column=n%per_row,in_row=MIN(per_row,commands-n/per_row*per_row),span=view.w-gap*(in_row-1);
+        /* Whole pixels: the last key of a row ends on the page's edge. */
+        int left=view.x+span*column/in_row+gap*column,width=span*(column+1)/in_row-span*column/in_row;
+        Rect key={left,y+n/per_row*(MOBILE_CONTROL_LP+gap),width,MOBILE_CONTROL_LP};
         mobile_theme_key(a,key,actions[n].id,tr(actions[n].name),actions[n].glyph,actions[n].tone,false,
                          ui_free(a)&&(n!=0||*a->previous_desktop_theme));
     }

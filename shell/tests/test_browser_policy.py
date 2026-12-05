@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 SHELL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SHELL))
-from browser_policy import address, sandbox_permission_denied
+from browser_policy import (SANDBOX_OVERRIDE, address, sandbox_impossible, sandbox_permission_denied,
+                            sandbox_policy, tracer)
 
 
 def check_probe():
@@ -43,6 +44,69 @@ def check_probe():
                 assert '--unshare-user' not in argv and '--unshare-all' not in argv
             else:
                 run.assert_not_called()
+    return len(scenarios)
+
+
+def check_preview(root):
+    """WebKit loses its sandbox only in the Android preview's PRoot guest, where no namespace starts."""
+    status = root / 'status'
+    proc = root / 'proc'
+    for pid, name in ((4321, 'proot'), (77, 'strace')):
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / 'comm').write_text(name + '\n')
+    status.write_text('Name:\tpython3\nTracerPid:\t4321\nUid:\t1000\t1000\n')
+    assert tracer(status, proc) == 'proot'
+    status.write_text('Name:\tpython3\nTracerPid:\t77\n')
+    assert tracer(status, proc) == 'strace'
+    status.write_text('Name:\tpython3\nTracerPid:\t0\n')
+    assert tracer(status, proc) == ''
+    status.write_text('Name:\tpython3\nTracerPid:\t999\n')   # the tracer's name cannot be read
+    assert tracer(status, proc) == ''
+    assert tracer(root / 'absent', proc) == ''
+
+    refused = subprocess.CompletedProcess([], 1, stderr=b'bwrap: Creating new namespace failed: Invalid argument\n')
+    denied = subprocess.CompletedProcess([], 1, stderr=b'bwrap: setting up uid map: Permission denied\n')
+    works = subprocess.CompletedProcess([], 0, stderr=b'')
+    preview = {'MAINLINE_SHELL_ANDROID_PREVIEW': '1'}
+    # (environment, tracer, bwrap result or error, expected decision)
+    scenarios = [
+        (preview, 'proot', refused, 'unsandboxed-preview'),
+        (preview, 'proot', denied, 'unsandboxed-preview'),
+        (preview, 'proot', FileNotFoundError('bwrap'), 'unsandboxed-preview'),
+        (preview, 'proot', works, 'sandboxed'),              # a guest with namespaces keeps the sandbox
+        (preview, '', refused, 'sandboxed'),                 # the variable alone proves nothing
+        (preview, '', denied, 'denied'),
+        (preview, 'strace', refused, 'sandboxed'),           # another tracer is not PRoot
+        ({}, 'proot', refused, 'sandboxed'),                 # PRoot outside the preview session
+        ({'MAINLINE_SHELL_ANDROID_PREVIEW': '0'}, 'proot', denied, 'denied'),
+        ({}, '', works, 'sandboxed'),
+        ({}, '', denied, 'denied'),                          # an ordinary system's refusal stays a refusal
+        ({SANDBOX_OVERRIDE: '1'}, '', works, 'sandboxed'),   # an inherited override is dropped
+        ({SANDBOX_OVERRIDE: '1'}, '', denied, 'denied'),
+    ]
+    for environment, traced_by, outcome, expected in scenarios:
+        environ = dict(environment)
+        run = {'side_effect': outcome} if isinstance(outcome, Exception) else {'return_value': outcome}
+        with patch('browser_policy.Path.exists', return_value=False), \
+             patch('browser_policy.tracer', return_value=traced_by), \
+             patch('browser_policy.subprocess.run', **run), \
+             patch('browser_policy.sys.stderr') as log:
+            decision = sandbox_policy(environ)
+            written = ''.join(call.args[0] for call in log.write.call_args_list)
+        assert decision == expected, (environment, traced_by, outcome, decision)
+        if expected == 'unsandboxed-preview':
+            # Stated in the log, with the reason the probe gave.
+            assert environ[SANDBOX_OVERRIDE] == '1'
+            assert 'sandbox and xdg-dbus-proxy are OFF' in written and 'PRoot' in written, written
+        else:
+            assert SANDBOX_OVERRIDE not in environ, (environment, environ)
+            assert ('ignoring' in written) == (SANDBOX_OVERRIDE in environment), written
+    with patch('browser_policy.tracer', return_value='proot'), \
+         patch('browser_policy.subprocess.run', return_value=refused):
+        assert 'Invalid argument' in sandbox_impossible(preview)
+        assert sandbox_impossible({}) == ''
+    # Unpatched, on the system this test runs on: only a real PRoot tracer can switch the sandbox off.
+    assert sandbox_impossible(dict(os.environ, MAINLINE_SHELL_ANDROID_PREVIEW='1')) == '' or tracer() == 'proot'
     return len(scenarios)
 
 
@@ -97,7 +161,10 @@ def check_dispatch(root, binary):
 
 if __name__ == '__main__':
     cases = check_probe()
+    with tempfile.TemporaryDirectory(prefix='mainline-browser-preview-') as name:
+        preview_cases = check_preview(Path(name))
     with tempfile.TemporaryDirectory(prefix='mainline-browser-policy-') as name:
         check_dispatch(Path(name), sys.argv[1] if len(sys.argv)>1 else None)
-    print(json.dumps({'sandbox_probe_cases': cases, 'gio_uri_readback': True, 'invalid_uri_rejected': True,
+    print(json.dumps({'sandbox_probe_cases': cases, 'preview_sandbox_cases': preview_cases,
+                      'gio_uri_readback': True, 'invalid_uri_rejected': True,
                       'missing_handler_reported': True, 'c_fallback_button': len(sys.argv)>1}))

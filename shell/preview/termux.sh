@@ -96,7 +96,9 @@ guest-setup)
     install -Dm644 "$key" /etc/apt/keyrings/mainline-shell.asc
     echo "deb [signed-by=/etc/apt/keyrings/mainline-shell.asc] $base/debian-13-arm64 ./" > /etc/apt/sources.list.d/mainline-shell.list
     apt-get update -o APT::Update::Error-Mode=any
-    apt-get install -y --no-install-recommends mainline-shell weston x11-utils xwayland foot fonts-dejavu-core
+    # gir1.2-vte-2.91: the mobile Terminal's grid. Without it the Terminal tile opens a page naming this package.
+    apt-get install -y --no-install-recommends mainline-shell weston x11-utils xwayland foot fonts-dejavu-core \
+        gir1.2-vte-2.91
     id preview >/dev/null 2>&1 || useradd -m -s /bin/bash preview
     dpkg-query -W mainline-shell
     ;;

@@ -360,6 +360,20 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         find('Wikipedia')
         time.sleep(.36)
         frame('01-start')
+        # One axis for the start page: its search field and shortcut grid run from
+        # the toolbar's left key to its right one, with equal margins at both edges.
+        width = output()['rect']['width']
+        back, menu = control_rect('Back'), control_rect('Browser menu')
+        field = control_rect('Search or type an address', last=True)
+        tiles = {name: control_rect(name) for name in ('YouTube', 'Wikipedia', 'GitHub', 'Google')}
+        assert back.x == field.x == tiles['YouTube'].x == tiles['GitHub'].x == width - menu.x - menu.width, (back.x, field.x)
+        for edge in (field, tiles['Wikipedia'], tiles['Google']):
+            assert edge.x + edge.width == menu.x + menu.width, (edge.x, edge.width, menu.x, menu.width)
+        assert len({tile.width for tile in tiles.values()}) == 1 and tiles['YouTube'].y == tiles['Wikipedia'].y
+        # Before the first visit the Browser has no most visited site to show, and shows none.
+        site = f'127.0.0.1:{server.server_port}'
+        top_sites = Path(env['XDG_DATA_HOME']) / 'mainline-shell/browser/top-sites.json'
+        assert not top_sites.exists() and not controls(site)
         click_control('Search or type an address', last=True, height=48)
         find('Search or type an address', Atspi.Role.ENTRY)
         find('Enter')
@@ -777,8 +791,12 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         find('Clear browsing data')
         wait_for(lambda: (row := probe('/article')) and row.get('cookie') == ['ml_fixture=present'],
                  'test cookie persisted before clearing', session)
+        # Every page so far came from the fixture: it is the one recorded site, without paths.
+        recorded = json.loads(top_sites.read_text())['sites']
+        assert [row['url'] for row in recorded] == [f'http://{site}/'] and recorded[0]['visits'] >= 2, recorded
         click_control('Clear browsing data')
         wait_for(lambda: 'Browsing data cleared' in (result / 'session.log').read_text(), 'WebKit clear acknowledgement', session)
+        assert not top_sites.exists(), 'clearing browsing data erases the visit record'
         click_control('Back', height=48)
         wait_for(lambda: web_frame('21-settings-return', (50, 120, 68)), 'retained WebKit tab from settings', session)
         rotate('0')
@@ -801,10 +819,29 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         find('Open in Files')
         assert not controls('Fixture.txt'), 'removed download must disappear from the live list'
         frame('22-download-trash-return')
+        # The article was loaded again after the data was cleared: the start page offers that
+        # one real site under its shortcuts, in the same grid, and opens it.
+        click_control('Back', height=48)
+        click_control('Start page', height=48)
+        youtube = wait_for(lambda: control_rect('YouTube'), 'start page shortcuts', session)
+        assert json.loads(top_sites.read_text())['sites'][0]['url'] == f'http://{site}/'
+        press(109)  # Page Down: on this compact screen the block lies below the shortcuts' two rows.
+        visited = wait_for(lambda: control_rect(site), 'most visited site on the start page', session)
+        google = control_rect('Google')
+        assert (visited.x, visited.width) == (youtube.x, youtube.width)
+        assert google is None or visited.y > google.y + google.height
+        time.sleep(.36)
+        frame('23-most-visited')
+        seen = len(server.requests)
+        click_control(site)
+        wait_for(lambda: '/' in server.requests[seen:], 'most visited site opened from the start page', session)
         print(json.dumps({'coverage': coverage, 'portrait_css': portrait, 'landscape_css': landscape, 'requests': server.requests,
                           'compact_css': compact, 'fullscreen_css': fullscreen, 'fullscreen_exit': ['Escape', 'page', 'button', 'edge'],
                           'download_bytes': len(PAYLOAD), 'xdg_download_open_trash': True,
-                          'site_cookie_cleared': True, 'cpu_requested': cpu}, indent=2))
+                          'site_cookie_cleared': True, 'most_visited': {'site': site, 'visits_before_clear': recorded[0]['visits'],
+                                                                         'absent_before_first_visit': True, 'cleared': True,
+                                                                         'opened_from_start': True},
+                          'cpu_requested': cpu}, indent=2))
 
 
 def main():

@@ -2,7 +2,72 @@
 #ifndef MAINLINE_MOBILE_BROWSER_H
 #define MAINLINE_MOBILE_BROWSER_H
 
-enum { MOBILE_BROWSER_RADIUS=16, MOBILE_BROWSER_GAP=8, MOBILE_BROWSER_CARD_HEIGHT=196 };
+enum { MOBILE_BROWSER_RADIUS=16, MOBILE_BROWSER_GAP=8, MOBILE_BROWSER_CARD_HEIGHT=196,
+       MOBILE_BROWSER_SHORTCUTS=4, MOBILE_BROWSER_SHORTCUT_HEIGHT=98,
+       /* The start page's most visited sites: the ids after the shortcuts' and the catalog's. */
+       MOBILE_BROWSER_TOP_SITES=4, A_WEB_TOP_SITE=A_WEB_SHORTCUT+5 };
+
+/* The sites the user opens most (2026-12-04, the owner: «at the bottom, the sites you use most»), as the page
+   engine counted them from finished loads (shell/browser_history.py writes top-sites.json into the Browser's
+   private profile). Nothing is made up: with no visit yet there is no list and the start page has no such
+   block. A site already among the shortcuts above is not shown twice. */
+typedef struct { char url[200], host[96]; } MobileBrowserSite;
+static struct {
+    MobileBrowserSite sites[MOBILE_BROWSER_TOP_SITES];
+    int count;
+    uint64_t checked;
+    bool known;
+    struct timespec changed;
+    off_t size;
+} mobile_browser_top;
+
+/* A host as the start page compares and names it: no "www." (web_host) and no mobile "m.". */
+static void mobile_browser_site_host(const char *url,char *out,size_t size){
+    web_host(url,out,size);
+    if(!strncmp(out,"m.",2))memmove(out,out+2,strlen(out+2)+1);
+}
+
+static void mobile_browser_top_load(const char *path){
+    mobile_browser_top.count=0;
+    char *data=desktop_read_json(path);
+    if(!data)return;
+    JsonToken tokens[160];Json j;
+    int list=json_parse(&j,data,tokens,160)>0?json_get(&j,0,"sites"):-1;
+    if(list>=0&&j.tokens[list].type==J_ARRAY){
+        for(int item=list+1;item<j.count&&mobile_browser_top.count<MOBILE_BROWSER_TOP_SITES;item++){
+            if(j.tokens[item].parent!=list||j.tokens[item].type!=J_OBJECT)continue;
+            MobileBrowserSite site={0};
+            if(json_string(&j,json_get(&j,item,"url"),site.url,sizeof(site.url))<0||!json_uint(&j,json_get(&j,item,"visits"),0))continue;
+            if(strncmp(site.url,"https://",8)&&strncmp(site.url,"http://",7))continue;
+            mobile_browser_site_host(site.url,site.host,sizeof(site.host));
+            bool shortcut=!site.host[0];
+            for(int n=0;n<MOBILE_BROWSER_SHORTCUTS&&!shortcut;n++){
+                char host[96];
+                mobile_browser_site_host(web_shortcuts[n].url,host,sizeof(host));
+                shortcut=!strcmp(host,site.host);
+            }
+            if(!shortcut)mobile_browser_top.sites[mobile_browser_top.count++]=site;
+        }
+    }
+    free(data);
+}
+
+/* Read again when the engine has rewritten the list: looked for at most once a second. */
+static void mobile_browser_top_refresh(const App *a){
+    if(mobile_browser_top.known&&a->now<mobile_browser_top.checked+1000)return;
+    mobile_browser_top.checked=a->now;
+    char *path=g_build_filename(g_get_user_data_dir(),"mainline-shell","browser","top-sites.json",NULL);
+    struct stat st;
+    bool present=!lstat(path,&st)&&S_ISREG(st.st_mode);
+    if(!present){mobile_browser_top.count=0;mobile_browser_top.size=-1;}
+    else if(!mobile_browser_top.known||st.st_size!=mobile_browser_top.size||
+            st.st_mtim.tv_sec!=mobile_browser_top.changed.tv_sec||st.st_mtim.tv_nsec!=mobile_browser_top.changed.tv_nsec){
+        mobile_browser_top_load(path);
+        mobile_browser_top.size=st.st_size;mobile_browser_top.changed=st.st_mtim;
+    }
+    mobile_browser_top.known=true;
+    g_free(path);
+}
 
 static bool mobile_browser_fullscreen(const App *a){
     return desktop_mobile_session&&a->screen==WEB_BROWSER&&a->web_fullscreen=='N'&&
@@ -204,7 +269,9 @@ static void mobile_browser_address(App *a,Rect field,int action,bool enabled){
 static void mobile_browser_toolbar(App *a,MobileBrowserLayout page){
     Rect head=page.header;
     int gap=MOBILE_BROWSER_GAP,touch=MOBILE_CONTROL_LP;
-    mobile_browser_plate(a,head,MOBILE_BROWSER_RADIUS);
+    /* The keys and the address field are tiles of their own, the row's full height. A plate under the whole row
+       showed only in the gaps between them, as bright bars above and below (2026-12-04, the owner: «strange
+       squares or bars between the tiles at the top»). */
     bool allowed=!a->web_menu;
     int back=a->web_can_back&&!a->web_mode?A_WEB_HISTORY:A_BACK;
     mobile_browser_key(a,(Rect){head.x,head.y,touch,touch},back,ICON_BACK,tr("Back"),allowed);
@@ -221,11 +288,23 @@ static void mobile_browser_toolbar(App *a,MobileBrowserLayout page){
                        allowed?A_WEB_MENU:A_WEB_MENU_CLOSE,allowed?0:ICON_CLOSE,tr(allowed?"Browser menu":"Close"),true);
 }
 
+/* A card of the start page's grid: COLUMNS of them span the view edge to edge with the grid's gap between. */
+static Rect mobile_browser_start_card(Rect view,int columns,int index,int top){
+    int gap=MOBILE_GRID_GAP_LP,column=index%columns,span=view.w-gap*(columns-1);
+    int left=view.x+span*column/columns+gap*column,width=span*(column+1)/columns-span*column/columns;
+    return (Rect){left,top+index/columns*(MOBILE_BROWSER_SHORTCUT_HEIGHT+gap),width,MOBILE_BROWSER_SHORTCUT_HEIGHT};
+}
+
 static void mobile_browser_start(App *a,Rect view){
-    int gap=MOBILE_GRID_GAP_LP,touch=MOBILE_CONTROL_LP;
-    int columns=view.w>=632?4:2,width=MIN(192,(view.w-gap*(columns-1))/columns),height=98;
-    int rows=(4+columns-1)/columns;
-    a->page_content=140+rows*(height+gap);
+    int gap=MOBILE_GRID_GAP_LP,touch=MOBILE_CONTROL_LP,height=MOBILE_BROWSER_SHORTCUT_HEIGHT;
+    /* One axis for the whole page (2026-12-04, the owner: «the tiles are not centred on the search field and the
+       buttons»): the search field and both grids run from the toolbar's left edge to its right one. */
+    int columns=view.w>=632?4:2;
+    int rows=(MOBILE_BROWSER_SHORTCUTS+columns-1)/columns;
+    mobile_browser_top_refresh(a);
+    int visited=mobile_browser_top.count,visited_rows=(visited+columns-1)/columns;
+    const int heading=44;
+    a->page_content=140+rows*(height+gap)+(visited?heading+visited_rows*(height+gap):0);
     if(!a->web_menu)a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int y=view.y+12-(a->web_menu?0:(int)a->page_scroll);
     bool old_clip=a->clip_active;
@@ -236,16 +315,34 @@ static void mobile_browser_start(App *a,Rect view){
     if(a->web_menu){Rect menu=mobile_browser_layout(a).menu;if(menu.x>view.x)a->clip.w=MIN(view.w,menu.x-view.x);}
     mobile_home_label(a,(Rect){view.x+4,y,view.w-8,34},MOBILE_HOME_TITLE_FONT,1,TEXT,tr("Browser"),false);
     y+=46;
-    mobile_browser_address(a,(Rect){view.x,y,MIN(510,view.w),touch},D_BROWSER_START_ADDRESS,!a->web_menu);
+    mobile_browser_address(a,(Rect){view.x,y,view.w,touch},D_BROWSER_START_ADDRESS,!a->web_menu);
     y+=touch+20;
     static const int tones[]={0,1,2,3};
-    for(int n=0;n<4;n++){
-        Rect card={view.x+n%columns*(width+gap),y+n/columns*(height+gap),width,height};
+    for(int n=0;n<MOBILE_BROWSER_SHORTCUTS;n++){
+        Rect card=mobile_browser_start_card(view,columns,n,y);
         int id=A_WEB_SHORTCUT+n;
         desktop_settings_tile(a,card,id,18,tones[n]);
         desktop_browser_shortcut_icon(a,n,card.x+12,card.y+12,30,ORANGE);
         mobile_home_label(a,(Rect){card.x+12,card.y+47,card.w-24,38},MOBILE_FONT_BODY,1,TEXT,web_shortcuts[n].name,false);
         mobile_browser_register(a,card,id,!a->web_menu,web_shortcuts[n].name);
+    }
+    if(visited){
+        static const char *const titles[LANGUAGE_COUNT]={"Most visited","Найчастіше відвідувані","Am häufigsten besucht",
+            "Más visitados","Les plus visités","Najczęściej odwiedzane"};
+        static const int visited_tones[]={4,5,3,0};
+        y+=rows*(height+gap);
+        mobile_home_label(a,(Rect){view.x+4,y,view.w-8,heading-gap},MOBILE_FONT_LABEL_BOLD,1,MUTED,
+                          mobile_files_label(titles),false);
+        y+=heading;
+        for(int n=0;n<visited;n++){
+            Rect card=mobile_browser_start_card(view,columns,n,y);
+            int id=A_WEB_TOP_SITE+n;
+            desktop_settings_tile(a,card,id,18,visited_tones[n]);
+            icon(a,ICON_BROWSER,card.x+12,card.y+12,30,ORANGE);
+            mobile_home_label(a,(Rect){card.x+12,card.y+47,card.w-24,38},MOBILE_FONT_BODY,1,TEXT,
+                              mobile_browser_top.sites[n].host,false);
+            mobile_browser_register(a,card,id,!a->web_menu,mobile_browser_top.sites[n].host);
+        }
     }
     a->clip_active=old_clip;a->clip=clip;
 }

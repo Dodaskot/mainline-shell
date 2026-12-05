@@ -117,7 +117,8 @@ static void desktop_prefs_load(App*a){
         value=(unsigned)json_uint(&j,json_get(&j,0,"animation"),a->animation);if(value<ANIMATION_COUNT){a->animation=value;a->animate=value!=ANIM_OFF&&a->tr.from&&a->tr.to;}
         static const char*keys[]={"glass_light","glass_height","glass_power","glass_dispersion"};
         for(int k=0;k<GLASS_SETTING_COUNT;k++)glass_setting_set(k,(int)json_uint(&j,json_get(&j,0,keys[k]),glass_setting(k)));
-        glass_style_set((int)json_uint(&j,json_get(&j,0,"glass_style"),GLASS_REAL));
+        /* The shell has one glass: an old file's "glass_style" (the retired «Rainbow» choice) is read past and
+           the next save leaves it out. */
         glass_mirror_wanted=json_bool(&j,json_get(&j,0,"glass_mirror"),1);
         a->glass_gpu=json_bool(&j,json_get(&j,0,"glass_gpu"),true);
         a->glass_motion=json_bool(&j,json_get(&j,0,"glass_motion"),true);
@@ -178,8 +179,8 @@ static void desktop_prefs_save(App*a){
     if(!desktop_state.config_path[0])return;
     desktop_lock_wallpaper(a);
     char data[1024];int length=snprintf(data,sizeof(data),
-        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_dispersion\":%d,\"glass_style\":%d,\"glass_mirror\":%s,\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
-        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_setting(3),glass_light.style,glass_mirror_wanted?"true":"false",a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
+        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_dispersion\":%d,\"glass_mirror\":%s,\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
+        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_setting(3),glass_mirror_wanted?"true":"false",a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
         desktop_state.pins[0],desktop_state.pins[1],desktop_state.pins[2],desktop_state.pins[3]);
     if(length<0||(size_t)length>=sizeof(data)||!strcmp(data,desktop_state.last_config))return;
     char temporary[PATH_LEN];if(snprintf(temporary,sizeof(temporary),"%s.%ld.tmp",desktop_state.config_path,(long)getpid())>=(int)sizeof(temporary))return;
@@ -1345,6 +1346,14 @@ static bool desktop_action(App*a,int id){
         if(id==A_WEB_FILE_OPEN&&a->web_file_sheet>=0&&a->web_file_sheet<a->web_file_count)
             return desktop_download_open(a,a->web_files[a->web_file_sheet].name);
         if(id==A_WEB_CLEAR_DATA&&a->web_fd<0&&!web_open_page(a)){toast(a,"Web engine unavailable");return true;}
+        if(id>=A_WEB_TOP_SITE&&id<A_WEB_TOP_SITE+MOBILE_BROWSER_TOP_SITES){
+            /* A most visited site of the phone's start page, as a shortcut is followed. */
+            int site=id-A_WEB_TOP_SITE;
+            if(mobile_browser_fixed(a)&&web_ntp(a)&&site<mobile_browser_top.count){
+                a->web_mode=0;a->web_menu=false;web_navigate(a,mobile_browser_top.sites[site].url);
+            }
+            return true;
+        }
         if(id!=A_WEB_CATALOG&&id!=A_WEB_SHORTCUT+4&&id!=A_WEB_FLOAT&&web_action(a,id))return true;
     }
     /* The PC's sound mixer is the chrome's Audio panel; the phone keeps its own output sheet. */
@@ -1410,7 +1419,7 @@ static bool desktop_action(App*a,int id){
     if((id>=A_THEME_REMOVE&&id<A_THEME_REMOVE+THEME_FILE_MAX)||(id>=A_TE_COLOR&&id<A_TE_COLOR+EDITOR_ROLES)||(id>=A_THEME_ITEM&&id<A_THEME_ITEM+THEME_COUNT+THEME_FILE_MAX)||(id>=A_LANGUAGE_ITEM&&id<A_LANGUAGE_ITEM+LANGUAGE_COUNT)||
        (id>=A_TERMINAL_THEME_ITEM&&id<A_TERMINAL_THEME_ITEM+TERMINAL_SCHEME_COUNT+THEME_FILE_MAX)||(id>=A_ANIMATION_ITEM&&id<A_ANIMATION_ITEM+ANIMATION_COUNT)||
        (id>=A_NAV_MODE&&id<A_NAV_MODE+3)||(id>=A_EFFECTS&&id<A_EFFECTS+FX_COUNT)||
-       (id>=A_GLASS_DOWN&&id<A_GLASS_DOWN+GLASS_SETTING_COUNT)||(id>=A_GLASS_UP&&id<A_GLASS_UP+GLASS_SETTING_COUNT)||(id>=A_GLASS_STYLE&&id<A_GLASS_STYLE+GLASS_STYLE_COUNT))return false;
+       (id>=A_GLASS_DOWN&&id<A_GLASS_DOWN+GLASS_SETTING_COUNT)||(id>=A_GLASS_UP&&id<A_GLASS_UP+GLASS_SETTING_COUNT))return false;
     if (id == A_FS_RUN_SCRIPT && desktop_mobile_session &&
         g_strcmp0(getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") != 0) return false;
     switch(id){

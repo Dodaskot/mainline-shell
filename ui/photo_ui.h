@@ -190,7 +190,10 @@ static void photo_child(int source,int out,size_t size,uint8_t*shared,size_t cap
 }
 
 /* --- the interface's side ------------------------------------------------------------------------------------ */
-static const PhotoItem*photo_item(const App*a){return a->ph.count>0&&a->ph.at>=0&&a->ph.at<a->ph.count?&a->ph.items[a->ph.at]:NULL;}
+static const PhotoItem*photo_item(const App*a){
+    if(a->ph.folder_on)return a->ph.at>=0&&a->ph.at<a->ph.folder_count?&a->ph.folder_item:NULL;
+    return a->ph.count>0&&a->ph.at>=0&&a->ph.at<a->ph.count?&a->ph.items[a->ph.at]:NULL;
+}
 static void photo_key(const PhotoItem*it,char*out,size_t n){snprintf(out,n,"%s:%s",it->volume,it->path);}
 static void photo_stop_decoder(App*a){
     if(a->ph.pid>0){kill(a->ph.pid,SIGKILL);while(waitpid(a->ph.pid,NULL,0)<0&&errno==EINTR){}}
@@ -207,6 +210,153 @@ static void photo_fail(App*a,const char*why){
 #endif
     copy(a->ph.error,sizeof(a->ph.error),why);a->dirty=true;
     fprintf(stderr,"[recovery-ui:photo] %s\n",why);}
+/* --- a folder's pictures ------------------------------------------------------------------------------------ */
+/* Files reads a folder a batch at a time (FILE_BATCH names round what is on the screen), and the viewer walked that
+   batch only, round and round (2026-12-04, the owner on the phone: «while not every photo has loaded only the loaded
+   ones can be seen, and they go in a circle; every photo of the folder must come into the viewer as it loads, no
+   swipe past the end, older photos on the right, newer on the left»). In the shell the viewer reads the folder
+   itself: a child of its own sends every picture's name, identity and time down a pipe, the list grows while the
+   tapped picture is already shown, and stays in order: the newest first, so Next (a swipe to the left) goes to an
+   older picture. */
+#define PHOTO_FOLDER_MOST 50000        /* pictures of one folder the viewer walks */
+#define PHOTO_FOLDER_PUMP 4096         /* names taken in one turn of the interface's loop */
+typedef struct { uint64_t device_number, inode; int64_t mtime_ns; uint32_t name_bytes, zero; } PhotoFolderRecord;
+static void photo_folder_stop(App*a){
+    if(a->ph.folder_pid>0){
+        kill(a->ph.folder_pid,SIGKILL);while(waitpid(a->ph.folder_pid,NULL,0)<0&&errno==EINTR){}
+        if(a->ph.folder_fd>=0)close(a->ph.folder_fd);
+    }
+    a->ph.folder_pid=0;a->ph.folder_fd=-1;a->ph.folder_have=0;
+}
+/* The viewer walks its fixed list again (the player's photos, one picture, Recovery's Files). */
+static void photo_folder_clear(App*a){
+    photo_folder_stop(a);
+    for(int n=0;n<a->ph.folder_count;n++)free(a->ph.folder[n].name);
+    free(a->ph.folder);a->ph.folder=NULL;a->ph.folder_count=a->ph.folder_cap=0;a->ph.folder_seed=NULL;
+    if(a->ph.folder_on){a->ph.folder_on=false;a->ph.count=0;a->ph.at=0;}
+}
+static bool photo_folder_reading(const App*a){return a->ph.folder_on&&a->ph.folder_pid>0;}
+/* Newest first; pictures of one instant by name, so the order never depends on how the folder was read. */
+static int photo_folder_order(const void*left,const void*right){
+    const PhotoFolderEntry*p=left,*q=right;
+    if(p->mtime_ns!=q->mtime_ns)return p->mtime_ns>q->mtime_ns?-1:1;
+    return strcmp(p->name,q->name);
+}
+/* The entry at AT as an item: its path is the folder's and its name. */
+static void photo_folder_select(App*a){
+    if(!a->ph.folder_on||a->ph.at<0||a->ph.at>=a->ph.folder_count)return;
+    const PhotoFolderEntry*e=&a->ph.folder[a->ph.at];PhotoItem*it=&a->ph.folder_item;
+    it->device_number=e->device_number;it->inode=e->inode;
+    media_copy(it->name,sizeof(it->name),e->name);media_copy(it->volume,sizeof(it->volume),a->ph.folder_volume);
+    snprintf(it->path,sizeof(it->path),"%s%s%s",a->ph.folder_dir,strcmp(a->ph.folder_dir,"/")?"/":"",e->name);
+}
+static bool photo_folder_append(App*a,const char*name,size_t bytes,uint64_t device,uint64_t inode,int64_t mtime_ns){
+    if(!bytes||a->ph.folder_count>=PHOTO_FOLDER_MOST)return false;
+    if(strlen(a->ph.folder_dir)+1+bytes>=sizeof(a->ph.folder_item.path))return false;  /* no path of an item holds it */
+    if(a->ph.folder_seed&&strlen(a->ph.folder_seed)==bytes&&!memcmp(a->ph.folder_seed,name,bytes))return false;
+    if(a->ph.folder_count==a->ph.folder_cap){
+        int cap=a->ph.folder_cap?a->ph.folder_cap*2:128;
+        PhotoFolderEntry*grown=realloc(a->ph.folder,sizeof(*grown)*(size_t)cap);if(!grown)return false;
+        a->ph.folder=grown;a->ph.folder_cap=cap;
+    }
+    char*copy_of=malloc(bytes+1);if(!copy_of)return false;
+    memcpy(copy_of,name,bytes);copy_of[bytes]=0;
+    a->ph.folder[a->ph.folder_count++]=(PhotoFolderEntry){copy_of,device,inode,mtime_ns};
+    return true;
+}
+/* The list in order again after new names; AT follows the picture shown to its new place. */
+static void photo_folder_sort(App*a){
+    const char*shown=a->ph.at>=0&&a->ph.at<a->ph.folder_count?a->ph.folder[a->ph.at].name:NULL;
+    qsort(a->ph.folder,(size_t)a->ph.folder_count,sizeof(*a->ph.folder),photo_folder_order);
+    for(int n=0;shown&&n<a->ph.folder_count;n++)if(a->ph.folder[n].name==shown){a->ph.at=n;break;}
+    a->ph.count=a->ph.folder_count;
+}
+/* What the reader sent so far, in order. */
+static void photo_folder_pump(App*a){
+    if(a->ph.folder_pid<=0)return;
+    bool ended=false;int added=0;
+    while(!ended&&added<PHOTO_FOLDER_PUMP){
+        ssize_t n=read(a->ph.folder_fd,a->ph.folder_buf+a->ph.folder_have,sizeof(a->ph.folder_buf)-a->ph.folder_have);
+        if(n<0&&errno==EINTR)continue;
+        if(n<0&&errno==EAGAIN)break;
+        if(n<=0){ended=true;break;}
+        a->ph.folder_have+=(size_t)n;
+        size_t used=0;
+        for(;;){
+            PhotoFolderRecord r;
+            if(a->ph.folder_have-used<sizeof(r))break;
+            memcpy(&r,a->ph.folder_buf+used,sizeof(r));
+            if(!r.name_bytes||r.name_bytes>NAME_MAX){ended=true;break;}  /* not the reader's record */
+            if(a->ph.folder_have-used<sizeof(r)+r.name_bytes)break;
+            if(photo_folder_append(a,(const char*)a->ph.folder_buf+used+sizeof(r),r.name_bytes,r.device_number,r.inode,r.mtime_ns))added++;
+            used+=sizeof(r)+r.name_bytes;
+        }
+        memmove(a->ph.folder_buf,a->ph.folder_buf+used,a->ph.folder_have-used);a->ph.folder_have-=used;
+    }
+    if(added)photo_folder_sort(a);
+    if(ended){
+        photo_folder_stop(a);
+        fprintf(stderr,"[recovery-ui:photo] folder: %d pictures\n",a->ph.folder_count);
+    }
+    if(added||ended)a->dirty=true;
+}
+#ifdef MAINLINE_SHELL
+/* The reader: the folder's descriptor and the pipe, nothing else of the interface's. */
+static void photo_folder_child(int folder,int out){
+    DIR*d=fdopendir(folder);if(!d)_exit(1);
+    for(struct dirent*e;(e=readdir(d));){
+        if(!picture_file_name(e->d_name))continue;
+        struct stat st;if(fstatat(folder,e->d_name,&st,AT_SYMLINK_NOFOLLOW)||!S_ISREG(st.st_mode))continue;
+        PhotoFolderRecord r={(uint64_t)st.st_dev,(uint64_t)st.st_ino,(int64_t)st.st_mtim.tv_sec*1000000000ll+st.st_mtim.tv_nsec,
+                             (uint32_t)strlen(e->d_name),0};
+        if(!photo_write_all(out,&r,sizeof(r))||!photo_write_all(out,e->d_name,r.name_bytes))_exit(1);
+    }
+    _exit(0);
+}
+/* The tapped picture at once, the rest of its folder as the reader sends it. False leaves the viewer its old list. */
+static bool photo_folder_open(App*a,const FileVolume*v,const FileEntry*e){
+    char dir[sizeof(a->ph.folder_dir)];
+    const char*slash=strrchr(e->path,'/');
+    if(e->path[0]!='/'||!slash||!slash[1]||(size_t)(slash-e->path)>=sizeof(dir))return false;
+    size_t parent=(size_t)(slash-e->path);
+    if(parent){memcpy(dir,e->path,parent);dir[parent]=0;}else copy(dir,sizeof(dir),"/");
+    /* As a picture is opened (desktop_media_fd): beneath the volume, through no link. */
+    int root=open(v->mountpoint,O_PATH|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW);if(root<0)return false;
+    struct open_how how={.flags=O_RDONLY|O_CLOEXEC|O_DIRECTORY,.resolve=RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS};
+    int folder=(int)syscall(SYS_openat2,root,parent?dir+1:".",&how,sizeof(how));
+    close(root);
+    struct stat st;
+    if(folder<0||fstatat(folder,slash+1,&st,AT_SYMLINK_NOFOLLOW)||!S_ISREG(st.st_mode)){if(folder>=0)close(folder);return false;}
+    int pipefd[2];if(pipe2(pipefd,O_CLOEXEC)){close(folder);return false;}
+    photo_folder_clear(a);
+    a->ph.folder_on=true;a->ph.from_queue=false;
+    media_copy(a->ph.folder_volume,sizeof(a->ph.folder_volume),v->id);copy(a->ph.folder_dir,sizeof(a->ph.folder_dir),dir);
+    if(!photo_folder_append(a,slash+1,strlen(slash+1),(uint64_t)st.st_dev,(uint64_t)st.st_ino,
+                            (int64_t)st.st_mtim.tv_sec*1000000000ll+st.st_mtim.tv_nsec)){
+        close(folder);close(pipefd[0]);close(pipefd[1]);photo_folder_clear(a);return false;
+    }
+    a->ph.folder_seed=a->ph.folder[0].name;a->ph.at=0;a->ph.count=1;photo_folder_select(a);
+    pid_t pid=fork();
+    if(pid==0){
+        int source=fcntl(folder,F_DUPFD,8),out=fcntl(pipefd[1],F_DUPFD,8);
+        if(source<0||out<0||dup2(source,3)<0||dup2(out,4)<0)_exit(1);
+        (void)close_range(5,~0u,0);
+        photo_folder_child(3,4);
+    }
+    close(folder);close(pipefd[1]);
+    if(pid<0){close(pipefd[0]);return true;}  /* the tapped picture alone */
+    fcntl(pipefd[0],F_SETFL,fcntl(pipefd[0],F_GETFL)|O_NONBLOCK);
+    a->ph.folder_pid=pid;a->ph.folder_fd=pipefd[0];a->ph.folder_have=0;
+    return true;
+}
+#endif
+
+/* Whether a step by DELTA leads to a picture. A folder has two ends, and neither leads round to the other
+   (2026-12-04, the owner: «when it is the end, no swiping further»); the player's photos stay a ring. */
+static bool photo_can_go(const App*a,int delta){
+    int to=a->ph.at+delta;
+    return a->ph.count>1&&(a->ph.from_queue||(to>=0&&to<a->ph.count));
+}
 static bool photo_open_file(App*a,const PhotoItem*it,int*fd,long long*bytes){
     const FileVolume*v=media_volume(a,it->volume);
     if(!v){copy(a->ph.error,sizeof(a->ph.error),tr("The card of this file is not mounted"));return false;}
@@ -301,8 +451,15 @@ static void photo_pump(App*a){
         if(a->mu.player_fd>=0)photo_ask_player(a);
         else if(a->mu.known&&!a->mu.available&&!a->ph.error[0]){copy(a->ph.error,sizeof(a->ph.error),tr("WebP, HEIC and AVIF pictures open with the player's parts: connect to Wi-Fi"));a->dirty=true;}
     }
+    photo_folder_pump(a);
+    if(photo_folder_reading(a))a->dirty=true;  /* the next names are taken at the next turn */
     if(a->ph.slideshow&&(a->screen==PHOTO_VIEW||(a->screen==PLAYER&&a->mu.tab==2))&&a->ph.count>1&&a->now>=a->ph.next_at&&!a->ph.pid){
-        a->ph.next_at=a->now+PHOTO_SLIDE_MS;a->ph.at=(a->ph.at+1)%a->ph.count;if(a->ph.from_queue)a->ph.queue_at=a->ph.at;photo_load(a);
+        /* The player's photos are shown round and round; a folder's show ends at its oldest picture. */
+        a->ph.next_at=a->now+PHOTO_SLIDE_MS;
+        if(photo_can_go(a,1)){
+            a->ph.at=(a->ph.at+1)%a->ph.count;if(a->ph.from_queue)a->ph.queue_at=a->ph.at;
+            photo_folder_select(a);photo_load(a);
+        }else if(!photo_folder_reading(a)){a->ph.slideshow=false;a->dirty=true;}
     }
     if(a->ph.pid<=0||a->ph.fd<0)return;
     a->dirty=true;  /* the ring turns while it decodes */
@@ -367,6 +524,7 @@ static void photo_from_player(App*a,const char*args,bool failed){
 
 /* The viewer is left: its decoder stopped (the player's photos keep theirs), its view forgotten. */
 static void photo_close(App*a){
+    photo_folder_stop(a);
     a->ph.slideshow=a->ph.from_queue&&a->ph.slideshow;if(!a->ph.from_queue)photo_stop_decoder(a);
     a->ph.zoom=1.f;a->ph.cx=a->ph.cy=-1.f;a->ph.info=false;free(a->ph.view);a->ph.view=NULL;
 }
@@ -434,9 +592,19 @@ static void photo_ring(App*a,int cx,int cy,uint32_t color){
 }
 
 /* --- opening ----------------------------------------------------------------------------------------------- */
-/* The pictures of the folder Files shows (those it has read: up to its batch), the tapped one first shown. */
+/* The tapped picture first shown. The shell walks every picture of its folder (photo_folder_open); Recovery those
+   Files has read (up to its batch). */
 static void photo_open_folder(App*a,int tapped){
     const FileVolume*v=current_volume(a);if(!v)return;
+    photo_folder_clear(a);
+#ifdef MAINLINE_SHELL
+    if(desktop_mode&&!a->preview&&tapped>=0&&tapped<a->file_count&&photo_folder_open(a,v,&a->files[tapped])){
+        a->ph.loading[0]=0;
+        if(a->screen!=PHOTO_VIEW)a->ph.back=a->screen;
+        a->ph.bars=true;a->ph.info=false;a->ph.slideshow=false;photo_view_reset(a);a->ph.shown[0]=0;photo_load(a);screen(a,PHOTO_VIEW);
+        return;
+    }
+#endif
     a->ph.count=0;a->ph.at=0;a->ph.from_queue=false;
     for(int n=0;n<a->file_count&&a->ph.count<PHOTO_ITEMS;n++){
         const FileEntry*e=&a->files[n];if(!file_is_regular(e)||!picture_file_name(e->name))continue;
@@ -451,6 +619,7 @@ static void photo_open_folder(App*a,int tapped){
 /* The player's photos, at AT. */
 static void photo_use_queue(App*a){
     if(a->ph.from_queue&&a->ph.count==a->ph.queue_count)return;
+    photo_folder_clear(a);
     memcpy(a->ph.items,a->ph.queue,sizeof(PhotoItem)*(size_t)a->ph.queue_count);a->ph.count=a->ph.queue_count;
     a->ph.at=a->ph.queue_at<a->ph.count?a->ph.queue_at:0;a->ph.from_queue=true;
 }
@@ -464,8 +633,9 @@ static void photo_enqueue(App*a,const char*volume,const char*path,const char*nam
     toast(a,tr("Added to the player's photos"));a->toast_icon=ICON_IMAGE;
 }
 static void photo_go(App*a,int delta){
-    if(a->ph.count<2)return;
+    if(!photo_can_go(a,delta))return;
     a->ph.at=(a->ph.at+delta+a->ph.count)%a->ph.count;if(a->ph.from_queue)a->ph.queue_at=a->ph.at;
+    photo_folder_select(a);
     a->ph.info=false;photo_load(a);a->ph.next_at=a->now+PHOTO_SLIDE_MS;a->dirty=true;
 }
 
@@ -662,7 +832,7 @@ static void desktop_photo_controls(App *a,Rect toolbar){
     const int icons[]={ICON_BACK,ICON_PREV,ICON_ROTATE,a->ph.slideshow?ICON_PAUSE:ICON_PLAY,ICON_SEARCH,ICON_SEARCH,
                        ICON_NEXT,ICON_EXPAND,ICON_INFO,ICON_QUEUE};
     const int tones[]={3,3,2,0,5,2,3,4,3,0};
-    const bool enabled[]={true,many,loaded,many,loaded&&a->ph.zoom>1.01f,loaded,many,loaded||desktop_photo_expanded,loaded,item&&!a->ph.from_queue};
+    const bool enabled[]={true,photo_can_go(a,-1),loaded,many,loaded&&a->ph.zoom>1.01f,loaded,photo_can_go(a,1),loaded||desktop_photo_expanded,loaded,item&&!a->ph.from_queue};
     const char *labels[]={"Back","Previous","Rotate",a->ph.slideshow?"Pause slideshow":"Slideshow","Zoom out","Zoom in",
                          "Next",desktop_photo_expanded?"Exit full screen":"Full screen","Information","Add to the player"};
     int columns=desktop_photo_columns(toolbar.w);
@@ -861,7 +1031,7 @@ static void render_photo_view(App*a){
     int slots=show_queue?6:5,slot_w=bottom.w/slots;
     for(int k=0;k<5;k++){
         Rect r={bottom.x+k*slot_w,bottom.y,slot_w,bottom.h};int cx=r.x+r.w/2,cy=r.y+r.h/2;
-        bool enabled=acts[k]==A_PH_PREV||acts[k]==A_PH_NEXT||acts[k]==A_PH_SLIDE?a->ph.count>1:shown;
+        bool enabled=acts[k]==A_PH_PREV?photo_can_go(a,-1):acts[k]==A_PH_NEXT?photo_can_go(a,1):acts[k]==A_PH_SLIDE?a->ph.count>1:shown;
         bool on=(acts[k]==A_PH_SLIDE&&a->ph.slideshow)||(acts[k]==A_PH_ZOOM&&a->ph.zoom>1.01f);
         if(seven&&acts[k]==A_PH_SLIDE){bool down=pressed(a,A_PH_SLIDE);
             aero_sphere(a,cx,cy,50,glyphs[k],46,!enabled?0xdfe3e8u:(down?0x7cc0ffu:0x4f9ee8u),!enabled?0x9aa5b3u:(down?0x1258b8u:0x0e4a9cu),0x8fd0ffu,enabled?(down?140u:70u):0u);}
@@ -1009,11 +1179,12 @@ static bool photo_pointer(App*a,bool down,int x,int y,uint64_t now){
         if(!a->ph.dragging&&!a->ph.swiping&&(dx*dx+dy*dy)>18*18){if(a->ph.zoom>1.01f)a->ph.dragging=true;else a->ph.swiping=true;}
         if(a->ph.dragging){float s=photo_fit_scale(a,nx(view.w),nx(view.h))*a->ph.zoom;
             a->ph.cx=a->ph.drag_cx-(float)nx(dx)/s;a->ph.cy=a->ph.drag_cy-(float)nx(dy)/s;a->dirty=true;}
-        if(a->ph.swiping){a->ph.swipe_dx=dx;a->dirty=true;}
+        /* At an end the picture follows the finger a third of the way and comes back: there is nothing beyond. */
+        if(a->ph.swiping){a->ph.swipe_dx=photo_can_go(a,dx<0?1:-1)?dx:dx/3;a->dirty=true;}
         return true;
     }
     a->pointer_down=false;a->pressed_action=0;
-    if(a->ph.swiping){a->ph.swiping=false;int moved=a->ph.swipe_dx;a->ph.swipe_dx=0;a->ph.slideshow=false;
+    if(a->ph.swiping){a->ph.swiping=false;int moved=dx;a->ph.swipe_dx=0;a->ph.slideshow=false;
         if(moved<-110)photo_go(a,1);else if(moved>110)photo_go(a,-1);a->dirty=true;return true;}
     if(a->ph.dragging){a->ph.dragging=false;a->dirty=true;return true;}
     /* a tap: two of them close together zoom in where they were, or back */
@@ -1074,7 +1245,7 @@ static bool photo_action(App*a,int id){
     if(id==A_PH_VIEW&&a->screen==FILE_INFO){
         int index=-1;for(int n=0;n<a->file_count;n++)if(!strcmp(a->files[n].path,a->fs_selected.path))index=n;
         if(index>=0)photo_open_folder(a,index);
-        else{const FileVolume*v=current_volume(a);if(!v)return true;a->ph.count=1;a->ph.at=0;a->ph.from_queue=false;PhotoItem*it=&a->ph.items[0];it->inode=a->fs_selected.inode;it->device_number=a->fs_selected.device_number;
+        else{const FileVolume*v=current_volume(a);if(!v)return true;photo_folder_clear(a);a->ph.count=1;a->ph.at=0;a->ph.from_queue=false;PhotoItem*it=&a->ph.items[0];it->inode=a->fs_selected.inode;it->device_number=a->fs_selected.device_number;
             media_copy(it->name,sizeof(it->name),a->fs_selected.name);media_copy(it->volume,sizeof(it->volume),v->id);media_copy(it->path,sizeof(it->path),a->fs_selected.path);
             a->ph.back=a->screen;a->ph.bars=true;a->ph.info=a->ph.slideshow=false;photo_view_reset(a);a->ph.shown[0]=0;photo_load(a);screen(a,PHOTO_VIEW);}
         return true;
