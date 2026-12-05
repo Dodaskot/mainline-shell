@@ -962,31 +962,54 @@ static void desktop_settings_prompt(App *a){
     desktop_settings_control(a,next,A_FS_PROMPT_NEXT,usable,go,-1);
 }
 
-/* Panels belong to the GTK chrome. Sway passes a tick; the native compositor needs its shell request. */
-static void desktop_settings_chrome_done(GPid pid,gint status,gpointer data){
-    if(pid)g_spawn_close_pid(pid);
-    if(!g_spawn_check_wait_status(status,NULL)&&desktop_settings.app){
+/* Open a shell panel without spawning a D-Bus command line client. */
+#include <gio/gio.h>
+typedef void (*DesktopPanelDone)(gboolean success,gpointer data);
+typedef struct {
+    char *panel;
+    DesktopPanelDone done;
+    gpointer data;
+} DesktopPanelRequest;
+
+static void desktop_settings_chrome_done(gboolean success,gpointer data){
+    if(!success&&desktop_settings.app){
         toast(desktop_settings.app,(const char*)data);
         desktop_settings.app->dirty=true;
     }
 }
 
-/* The chrome owns org.dodaskot.MainlineShell.Desktop on the session bus: Open("editor"), Open("bindings"),
- * Open("audio"). A Sway session hears the panel through a tick instead. done hears whether it opened. */
-static void desktop_settings_chrome_open(App *a,const char *panel,GChildWatchFunc done,gpointer data){
-    GPid pid;
-    char tick[96];
-    snprintf(tick,sizeof(tick),"mainline-desktop-%s",!strcmp(panel,"editor")?"settings":panel);
-    char *direct[]={"gdbus","call","--session","--timeout","4","--dest","org.dodaskot.MainlineShell.Desktop",
-                    "--object-path","/org/dodaskot/MainlineShell/Desktop",
-                    "--method","org.dodaskot.MainlineShell.Desktop1.Open",(char*)panel,NULL};
-    char *sway[]={"swaymsg","-q","-t","send_tick",tick,NULL};
-    char **argv=getenv("MAINLINE_SHELL_DIRECT")?direct:sway;
+static void desktop_settings_panel_finished(DesktopPanelRequest *request,gboolean success){
+    request->done(success,request->data);
+    g_free(request->panel);
+    g_free(request);
+}
+
+static void desktop_settings_panel_reply(GObject *source,GAsyncResult *result,gpointer data){
+    GVariant *reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),result,NULL);
+    gboolean success=reply!=NULL;
+    if(reply)g_variant_unref(reply);
+    desktop_settings_panel_finished(data,success);
+}
+
+static void desktop_settings_panel_bus(GObject *source,GAsyncResult *result,gpointer data){
+    (void)source;
+    DesktopPanelRequest *request=data;
+    GDBusConnection *bus=g_bus_get_finish(result,NULL);
+    if(!bus){desktop_settings_panel_finished(request,FALSE);return;}
+    g_dbus_connection_call(bus,"org.dodaskot.MainlineShell.Desktop",
+        "/org/dodaskot/MainlineShell/Desktop","org.dodaskot.MainlineShell.Desktop1",
+        "Open",g_variant_new("(s)",request->panel),NULL,G_DBUS_CALL_FLAGS_NONE,
+        4000,NULL,desktop_settings_panel_reply,request);
+    g_object_unref(bus);
+}
+
+static void desktop_settings_chrome_open(App *a,const char *panel,DesktopPanelDone done,gpointer data){
     desktop_settings.app=a;
-    if(g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH|G_SPAWN_DO_NOT_REAP_CHILD|G_SPAWN_STDOUT_TO_DEV_NULL|
-                     G_SPAWN_STDERR_TO_DEV_NULL,NULL,NULL,&pid,NULL))
-        g_child_watch_add(pid,done,data);
-    else done(0,1<<8,data);
+    DesktopPanelRequest *request=g_new0(DesktopPanelRequest,1);
+    request->panel=g_strdup(panel);
+    request->done=done;
+    request->data=data;
+    g_bus_get(G_BUS_TYPE_SESSION,NULL,desktop_settings_panel_bus,request);
 }
 
 static void desktop_settings_chrome_panel(App *a,const char *panel,const char *unavailable){
@@ -996,10 +1019,9 @@ static void desktop_settings_chrome_panel(App *a,const char *panel,const char *u
 /* Sound mixer: the chrome's own Audio panel, outputs and each application's volume (render 13), drawn in the
  * shell's glass. Only a session without that chrome falls back to the system's mixer, as before (2026-12-04,
  * render review 13: the row started the host's pavucontrol, an unstyled GTK window). */
-static void desktop_settings_audio_done(GPid pid,gint status,gpointer data){
+static void desktop_settings_audio_done(gboolean success,gpointer data){
     (void)data;
-    if(pid)g_spawn_close_pid(pid);
-    if(!g_spawn_check_wait_status(status,NULL)&&desktop_settings.app){
+    if(!success&&desktop_settings.app){
         (void)desktop_spawn(desktop_settings.app,"role","sound",NULL,NULL);
         desktop_settings.app->dirty=true;
     }

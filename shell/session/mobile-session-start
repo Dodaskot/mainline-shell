@@ -17,11 +17,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' HUP TERM INT
 
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    activation=(WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE)
-    if [[ ${MAINLINE_SHELL_NESTED:-0} == 0 ]]; then activation=(--systemd "${activation[@]}"); fi
-    dbus-update-activation-environment "${activation[@]}" || :
-fi
+activation=(WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE)
+if [[ ${MAINLINE_SHELL_NESTED:-0} == 0 ]]; then activation=(--systemd "${activation[@]}"); fi
+python3 -B "$libdir/activation_environment.py" "${activation[@]}" || :
 
 if [[ ${MAINLINE_SHELL_NESTED:-0} == 0 ]]; then
     python3 -B "$libdir/display_settings.py" --restore
