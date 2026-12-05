@@ -58,7 +58,7 @@ static void recents_note(App*a,enum Screen leaving){
     a->recents[0].screen=leaving;copy(a->recents[0].title,sizeof(a->recents[0].title),tr(title));
     /* The page as it is, drawn again without the navigation, a gesture's hint, a toast or the volume
        panel (2026-11-20: the hold's square and the handle showed in the card). */
-    if(a->screen==leaving){enum Screen kept=a->screen;a->recents_capturing=true;render(a);a->recents_capturing=false;a->screen=kept;}
+    if(a->screen==leaving){enum Screen kept=a->screen;a->recents_capturing=true;page_render(a);a->recents_capturing=false;a->screen=kept;}
     else if(leaving==WEB_BROWSER)web_sync_pixels(a);
     a->recents[0].shot=NULL;a->recents[0].shot=recents_slot(a);
     if(a->recents[0].shot)for(int y=0;y<RECENT_H;y++){

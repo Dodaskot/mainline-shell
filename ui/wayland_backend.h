@@ -2094,6 +2094,12 @@ static void shell_wl_render(App *a){
     if(mapped)a->backdrop=wall;
 }
 
+/* The picture the last page was drawn over, as the canvas has it. */
+static const uint32_t *shell_wl_page_backdrop(const App *a){
+    const ShellReflowBackdrop *backdrop=&shell_wl.reflow_backdrop;
+    return backdrop->mapped?backdrop->pixels:theme_frame_backdrop(a);
+}
+
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
     if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!desktop_leaf_window(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&
        !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&
@@ -2736,7 +2742,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             shell_wl_windows=0;shell_wl_set_overlay(w->mobile);desktop_show(a,2);
         }
         if(shell_wl_panel){
-            shell_wl_panel=0;shell_wl_set_overlay(w->mobile);desktop_show(a,0);render(a);qs_open(a,true);
+            shell_wl_panel=0;shell_wl_set_overlay(w->mobile);desktop_show(a,0);shell_wl_render(a);qs_open(a,true);
         }
         if(shell_wl_caption){shell_wl_caption=0;desktop_caption_maximized=!desktop_caption_maximized;a->dirty=true;}
         if(shell_wl_toggle){

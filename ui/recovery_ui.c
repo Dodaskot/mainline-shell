@@ -3680,6 +3680,21 @@ static bool gg_client_frame(const App*a,unsigned int flags){
     return gg_client_frame_rows(a,flags,0);
 }
 static void render(App*a);
+/* The page drawn outside the frame loop, for what keeps its picture: a transition's ends, the card of the page being
+   left, the frost under the shade. In a Mainline Shell session it is drawn as every standing frame is, over the part
+   of the backdrop its groups will cover (shell_wl_render): a picture drawn over the canvas's own backdrop is shown
+   with the backdrop at the canvas's scale, larger than it stands (2026-12-04, the owner: «the background changes its
+   size for a moment between pages»). */
+#ifdef MAINLINE_SHELL
+static void shell_wl_render(App *a);
+static const uint32_t *shell_wl_page_backdrop(const App *a);
+static void page_render(App*a){if(desktop_mode)shell_wl_render(a);else render(a);}
+/* The backdrop page_render's pictures were drawn over, or NULL where a page carries its ground with it. */
+static const uint32_t *page_backdrop(const App*a){return desktop_mode?shell_wl_page_backdrop(a):NULL;}
+#else
+static void page_render(App*a){render(a);}
+static const uint32_t *page_backdrop(const App*a){(void)a;return NULL;}
+#endif
 static void render_canonical_snapshot(App *a){
     render(a);
     a->dirty=true;
@@ -3692,7 +3707,7 @@ static const uint32_t*frame_shown(App*a){
     if(a->frame_uses_home_gutter)render_canonical_snapshot(a);
     if(!gg_mode||!gg.ready)return a->pixels;
     if(!gg.dense)gg.dense=malloc((size_t)NW*NH*sizeof(uint32_t));
-    if(!gg.dense||!gg_client_frame(a,GG_OUT|(gg_synced?0u:(unsigned int)(GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES)))){if(gg.ready)gg_client_stop(true);render(a);return a->pixels;}
+    if(!gg.dense||!gg_client_frame(a,GG_OUT|(gg_synced?0u:(unsigned int)(GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES)))){if(gg.ready)gg_client_stop(true);page_render(a);return a->pixels;}
     gg_synced=true;
     for(int y=0;y<NH;y++)memcpy(gg.dense+(size_t)y*NW,gg.out+(size_t)y*GG_STRIDE,(size_t)NW*sizeof(uint32_t));
     return gg.dense;
@@ -11836,7 +11851,9 @@ static void transition_start(App*a){
         if(sent){a->tr.source_serial=gg.pending_serial;return;}
         a->tr.need_source=false;
     }
-    render(a);
+    /* the page the transition ends on, over the backdrop its groups will cover (a change of theme left squares
+       round the old theme's tiles: they were laid over the new backdrop with their own in their shadows) */
+    page_render(a);
     if(gg_mode&&gg_modern()&&gg.panel){
         bool old=scanout.force_copy;
         scanout.force_copy=true;
@@ -11925,10 +11942,25 @@ static void transition_zoom(App*a,float t){
         for(int x=x0;x<x1;x++)row[x]=canvas_blend(frosted?canvas_blend(frosted[x],page[x],focus):page[x],row[x],alpha);
     }
 }
+/* What a page holds, laid over the backdrop that stands: a pixel that still is the backdrop it was drawn over is
+   left as the backdrop is here. */
+static void transition_content(uint32_t*restrict out,const uint32_t*restrict page,const uint32_t*restrict ground,int n){
+    for(int i=0;i<n;i++)if(((page[i]^ground[i])&0xffffffu)!=0)out[i]=page[i];
+}
 static void transition_slide(App*a,float t,bool back){
     int moved=(int)(ease_out(t)*(float)NW);moved=moved>NW?NW:moved;
+    /* Over a picture only what the pages hold slides: the picture stands (2026-12-04, the owner: the background
+       must not move between pages). A plain ground slides with its page as before, which shows nothing. */
+    const uint32_t*wall=page_backdrop(a);
     for(int y=0;y<NH;y++){
         uint32_t*out=a->pixels+(size_t)y*NW;const uint32_t*from=a->tr.from+(size_t)y*NW,*to=a->tr.to+(size_t)y*NW;
+        if(wall){
+            const uint32_t*ground=wall+(size_t)y*NW;
+            memcpy(out,ground,(size_t)NW*4u);
+            if(back){transition_content(out,to+(NW-moved)/3,ground+(NW-moved)/3,moved);transition_content(out+moved,from,ground,NW-moved);}
+            else{transition_content(out,from+moved/3,ground+moved/3,NW-moved);transition_content(out+NW-moved,to,ground,moved);}
+            continue;
+        }
         if(back){memcpy(out,to+(NW-moved)/3,(size_t)moved*4u);memcpy(out+moved,from,(size_t)(NW-moved)*4u);}
         else{memcpy(out,from+moved/3,(size_t)(NW-moved)*4u);memcpy(out+NW-moved,to,(size_t)moved*4u);}
     }
