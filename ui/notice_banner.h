@@ -52,7 +52,19 @@ static void banner_tick(ShellWlSurface *s,App *a){
     if(n==0||(n<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR))s->closed=true;
 }
 static void banner_finish(ShellWlSurface *s,App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
-    (void)a;shell_wl_surface_glass_body(s,buffer,grid,18);
+    (void)s;(void)a;
+    uint32_t scale=(uint32_t)((uint64_t)buffer->width*SHELL_SCALE_DENOMINATOR/(uint64_t)MAX(1,grid->surface_width));
+    /* A transient notification can sit over high-contrast content (clock,
+     * editor, browser). Keep the Recovery optical rim and tinted body,
+     * but use a stronger backing for its message. Preserve antialiased
+     * corner coverage; do not turn the notification into a square plate. */
+    shell_wl_desktop_frame(buffer,scale,false,true,false,18);
+    const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
+    if(ui_theme->material==MATERIAL_DAYLIGHT&&ui_effects!=FX_OFF&&!fx_aero()&&
+       !(scene_glass&&!strcmp(scene_glass,"0"))){
+        for(size_t i=0,n=(size_t)buffer->width*buffer->height;i<n;i++)
+            buffer->pixels[i]=shell_wl_frame_coverage(buffer->pixels[i],248u);
+    }
 }
 static const ShellWlSurfaceOps banner_ops={
     .render=banner_render,.finish=banner_finish,.action=banner_action,.tick=banner_tick,.accessible_role=banner_role,
@@ -87,7 +99,13 @@ static bool banners_start(App *a,const char *argument){
     }
     bool mobile=!g_strcmp0(getenv("MAINLINE_SHELL_SESSION_PROFILE"),"mobile");
     int width=420;
-    for(int i=0;i<MS_WL_OUTPUTS;i++){
+    const DesktopClientOutput *chosen=NULL;
+    for(int i=0;i<desktop_client.now.output_count;i++){
+        const DesktopClientOutput *o=&desktop_client.now.outputs[i];
+        if(o->active&&o->width>0&&(!chosen||o->focused))chosen=o;
+    }
+    if(chosen)width=CLAMP(chosen->width-24,160,420);
+    else for(int i=0;i<MS_WL_OUTPUTS;i++){
         ShellWlOutput *o=&shell_wl.outputs[i];
         if(o->handle&&o->width>0&&o->height>0){
             width=CLAMP((o->transform&1?o->height:o->width)/MAX(1,o->scale)-24,160,420);
@@ -96,7 +114,7 @@ static bool banners_start(App *a,const char *argument){
     }
     ShellWlSurfaceSpec spec={
         .role=SHELL_WL_LAYER,.name="mainline-notification-banner",.title="Notification banner",
-        .layer=SHELL_WL_LAYER_OVERLAY,.anchor=SHELL_WL_ANCHOR_TOP|(mobile?0:SHELL_WL_ANCHOR_RIGHT),
+        .output=chosen?chosen->name:NULL,.layer=SHELL_WL_LAYER_OVERLAY,.anchor=SHELL_WL_ANCHOR_TOP|(mobile?0:SHELL_WL_ANCHOR_RIGHT),
         .width=width,.height=102+(row->body[0]?46:0)+(row->action_count?48:0),
         .margin={10,mobile?0:8,0,0},.exclusive_zone=mobile?-1:0,
         .keyboard=SHELL_WL_KEYBOARD_NONE,.exit_on_close=true,.ops=&banner_ops,
@@ -105,6 +123,6 @@ static bool banners_start(App *a,const char *argument){
 }
 static void banners_stop(App *a){(void)a;if(banner.fd>=0)close(banner.fd);}
 static const ShellWlMode banners_mode={
-    "--banners","FD","native notification banner",banners_start,NULL,banners_stop,"Mainline Shell notifications",0,
+    "--banners","FD","native notification banner",banners_start,NULL,banners_stop,"Mainline Shell notifications",SHELL_WL_BIND_DESKTOP,
 };
 #endif
