@@ -20,11 +20,10 @@ LEFT, RIGHT = "HEADLESS-2", "HEADLESS-1"
 FILES = "org.dodaskot.MainlineShell.Files"
 SIZE = (833, 702)
 ID = r"[#@][0-9]+"
+GRID_NAMES = ("Marker.txt", "Row 00-їä.txt")
 
 
 def files_table_masks(path, window, output, headings_only=False):
-    from PIL import Image
-
     # Native 200% crops in the fixed 833×702 lp test window. The row
     # crops avoid separators, scrollbar and any neighboring columns.
     headings = {
@@ -39,15 +38,25 @@ def files_table_masks(path, window, output, headings_only=False):
         "row-actions": (1527, 503, 1580, 539),
     }
     regions = headings if headings_only else headings | cells
+    return files_ink_masks(path, window, output, regions)
+
+
+def files_ink_masks(path, window, output, regions, light_ink=False, coverage=0.5):
+    from PIL import Image
+
     x, y = 2 * (window["x"] - output["x"]), 2 * (window["y"] - output["y"])
     masks = {}
     with Image.open(path) as frame:
         for label, (left, top, right, bottom) in regions.items():
             ink = frame.crop((x + left, y + top, x + right, y + bottom)).convert("L").tobytes()
-            threshold = (min(ink) + median(ink)) / 2
+            if light_ink:
+                ink = bytes(255 - value for value in ink)
+            solid = min(ink)
+            threshold = solid + (1 - coverage) * (median(ink) - solid)
             mask = bytes(value < threshold for value in ink)
             count = sum(mask)
-            assert count > 10, (label, "no painted table text", path)
+            minimum = 3 if label == "grid-actions" else 11
+            assert count >= minimum, (label, "no painted Files ink", path)
             masks[label] = {"ink_pixels": count, "sha256": hashlib.sha256(mask).hexdigest()}
     return masks
 
@@ -107,7 +116,8 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
         fixture_timestamp = 1773500966
         os.utime(marker, (fixture_timestamp, fixture_timestamp))
         for index in range(24):
-            (nested / f"Row {index:02}.txt").touch()
+            name = GRID_NAMES[1] if index == 0 else f"Row {index:02}.txt"
+            (nested / name).touch()
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
     (config / "settings.json").write_text(json.dumps({
@@ -247,9 +257,10 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             capture = artifacts / "200-nested.png"
             run("grim", "-l", "1", "-o", RIGHT, capture)
             stamp = toolbar_samples(nested=True)
+            actual = window(RIGHT)["rect"]
+            output = next(out["rect"] for out in state()["outputs"] if out["name"] == RIGHT)
+            grid_sample(actual, output)
             if theme == "daylight":
-                actual = window(RIGHT)["rect"]
-                output = next(out["rect"] for out in state()["outputs"] if out["name"] == RIGHT)
                 table = files_table_masks(capture, actual, output)
                 (artifacts / "table-ink.json").write_text(json.dumps(table, indent=2) + "\n")
                 result["table_ink"] = table
@@ -272,6 +283,32 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             breadcrumb = open_item("By name", "~/Downloads/By name", "Папка")
             open_item("Home folder", "~", "Actions for Downloads")
             result["nested"] = {"parent_control": breadcrumb, "ink": stamp}
+
+        def grid_sample(actual, output):
+            grid = wait_for(lambda: item("Grid"), "switch Files to grid", files)
+            presented = trace.read_text().count("shell-profile presented frame=")
+            click(grid, actual)
+            list_control = wait_for(lambda: item("List"), "grid layout control ready", files)
+            cards = {name: wait_for(lambda: item(name), f"{name} grid card", files) for name in GRID_NAMES}
+            assert cards[GRID_NAMES[0]][0] < cards[GRID_NAMES[1]][0], cards
+            assert cards[GRID_NAMES[0]][1] == cards[GRID_NAMES[1]][1], cards
+            regions = {name: (2*(x+8), 2*(y+(h+1)//2), 2*(x+w-8), 2*(y+h-5))
+                       for name, (x, y, w, h) in cards.items()}
+            actions = wait_for(lambda: item(f"Actions for {GRID_NAMES[0]}"), "grid actions bounds", files)
+            x, y, w, h = actions
+            regions["grid-actions"] = (2*(x+8), 2*(y+h//4), 2*(x+w-8), 2*(y+3*h//4))
+            wait_for(lambda: trace.read_text().count("shell-profile presented frame=") > presented,
+                     "grid frame presented", files)
+            capture = artifacts / "200-grid.png"
+            run("grim", "-l", "1", "-o", RIGHT, capture)
+            # Compare the solid glyph strokes exactly. Thin antialias edges
+            # composite over slightly different glass samples on the two canvases.
+            result["grid"] = {"cards": cards, "actions": actions,
+                              "ink": files_ink_masks(capture, actual, output, regions,
+                                                     light_ink=theme != "daylight", coverage=0.8)}
+            (artifacts / "grid-ink.json").write_text(json.dumps(result["grid"], indent=2) + "\n")
+            click(list_control, actual)
+            wait_for(lambda: item("Grid") and item(GRID_NAMES[0]), "Files returns to table view", files)
 
         def move_sample(output, numerator, label, previous_frames=0):
             view = wait_for(lambda: window(output), f"native Files on {label}", files)
@@ -311,6 +348,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             assert result["nested"] == reference["nested"], (result["nested"], reference["nested"])
             if theme == "daylight":
                 assert result["table_ink"] == reference["table_ink"], (result["table_ink"], reference["table_ink"])
+            assert result["grid"] == reference["grid"], (result["grid"], reference["grid"])
         elif toolbar_ink:
             low = move_sample(LEFT, 120, "100")
             window_id = str(low["id"])

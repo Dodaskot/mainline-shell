@@ -1036,7 +1036,10 @@ static void desktop_file_browser(App *a){
             surface(a,row,16,(n==selected||entry_selected(a,entry))?PANEL2:PANEL,0);
             if(n==selected)tile_outline(a,row,16,2,ORANGE,220);
             desktop_file_row_icon(a,entry,row.x+16,y+17);
-            raw_text(true);ellipsis(a,row.x+16,y+71,row.w-32,0,TEXT,entry->name);raw_text(false);
+            raw_text(true);
+            if(w7_on())ellipsis(a,row.x+16,y+71,row.w-32,0,TEXT,entry->name);
+            else desktop_file_label(a,row.x+16,y+71,row.w-32,0,TEXT,entry->name,NULL);
+            raw_text(false);
         }else if(workspace){
             row=desktop_files_own_frame?(Rect){38,y,a->fs_select?644:565,stride}:
                 (Rect){38,y+3,a->fs_select?644:596,stride-7};
@@ -1086,8 +1089,11 @@ static void desktop_file_browser(App *a){
                 Rect mark={menu.x+(menu.w-size)/2,menu.y+(menu.h-size)/2,size,size};
                 if(w7_on()||!desktop_file_queue_ink(a,mark,FILE_INK_ROW_MORE,MUTED))
                     desktop_file_more_dots(a,menu,MUTED);
+            }else{
+                Rect mark={menu.x,menu.y+(menu.h-24)/2,menu.w,font_line[0]};
+                if(columns<=1||w7_on()||!desktop_file_queue_label(a,mark,0,TEXT,"…",NULL,true))
+                    centered(a,menu,0,TEXT,"…");
             }
-            else centered(a,menu,0,TEXT,"…");
             char label[320];
             snprintf(label,sizeof(label),tr("Actions for %s"),entry->name);
             register_labeled_button(a,menu,D_FILE_CONTEXT+n,!a->job.pid&&files_browse(a),0,label);
