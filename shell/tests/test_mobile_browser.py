@@ -721,8 +721,10 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         wait_for(lambda: web_frame('11-tab-history', (50, 120, 68)), 'restored article tab', session)
         previous = sum(row.get('page') == ['/'] for row in server.views)
         click_control('Back', height=48)
-        wait_for(lambda: sum(row.get('page') == ['/'] for row in server.views) > previous,
-                 'back restored the first WebKit document', session)
+        # Chromium may restore the page from its back/forward cache without asking the server again:
+        # the restored pixels are the proof, a new request is not required.
+        wait_for(lambda: sum(row.get('page') == ['/'] for row in server.views) > previous
+                 or web_frame('12-page-back', (18, 102, 164)), 'back restored the first document', session)
         wait_for(lambda: web_frame('12-page-back', (18, 102, 164)), 'back history in restored tab', session)
         click_control('Browser menu', height=48)
         find('Close')
