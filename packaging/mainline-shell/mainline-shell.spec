@@ -10,7 +10,7 @@ BuildRequires:  gcc
 BuildRequires:  gcc-c++ cmake qt6-qtdeclarative-devel
 BuildRequires:  make
 BuildRequires:  pkgconfig(libavformat) pkgconfig(libavcodec) pkgconfig(libavutil) pkgconfig(libswscale) pkgconfig(libswresample) pkgconfig(alsa)
-BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(wayland-client) pkgconfig(wayland-server)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(libdrm)
 BuildRequires:  wayland-protocols-devel
@@ -24,7 +24,7 @@ Requires:       sway
 Requires:       swayidle
 Requires:       swaylock
 Requires:       zstd
-Requires:       webkit2gtk4.1
+Requires:       chromium
 Requires:       python3-gobject-base
 Requires:       python3-cairo
 Requires:       gtk3

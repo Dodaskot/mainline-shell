@@ -215,7 +215,7 @@ def open_file(volume_id, expected_token, path):
 
 
 def open_browser(text):
-    from browser_policy import address
+    from web_session import address
     try:
         uri = address(text)
     except ValueError as error:

@@ -5,7 +5,13 @@
  * soon as its rendering fence signals, not at the next 90 Hz tick (a frame whose
  * GPU work ended just after a tick waited a whole period, so frames came 11 and
  * 22 ms apart: ~55 FPS). With a second descriptor (argv[2]) the frame messages
- * F/A go straight to the native UI instead of through the Python session. */
+ * F/A go straight to the native UI instead of through the Python session.
+ *
+ * Mainline Shell (2026-12-05): the page is drawn at the window's own device pixels, any size, so
+ * the shell copies it 1:1 instead of stretching it. The session asks for S<w> <h> <generation>; the
+ * output's scale is 1 and the page's density comes from the engine's device metrics. A slot is half
+ * of fd 5, whatever its size, and each frame names the generation of the size it was drawn for
+ * (F<slot>:<w>x<h>:<generation>): the shell never shows a frame of a size it no longer asked for. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdbool.h>
@@ -22,10 +28,12 @@
 #include <wayland-server.h>
 #include "xdg-shell-server-protocol.h"
 #include "presentation-time-server-protocol.h"
+#include "fractional-scale-v1-server-protocol.h"
+#include "viewporter-server-protocol.h"
 
 /* The page's size (WIDTH x HEIGHT) unless the session asks for another (S<w> <h>: a video in full screen,
  * 1080 x 2400 upright or 2400 x 1080 on its side, 2026-11-20). A slot holds the largest. */
-enum { WIDTH = 1080, HEIGHT = 2058, SCALE = 3, RATE = 90, MAX_PIXELS = 1080 * 2400, BYTES = MAX_PIXELS * 4 };
+enum { WIDTH = 1080, HEIGHT = 2058, RATE = 90, EDGE = 8192 };
 static const uint64_t visible_period = 1000000000 / RATE;
 static const uint64_t hidden_period = 1000000000 / 5;
 
@@ -40,6 +48,11 @@ struct compositor {
     unsigned slots, busy;
     uint64_t period, next_publish, presented, timer_deadline, callback_deadline, next_callback;
     int width, height;   /* the size the session asked for */
+    size_t slot_pixels;  /* half of fd 5 */
+    unsigned generation; /* of that size, 0 before the first */
+    int logical_width, logical_height;  /* the window in the page's own pixels */
+    uint32_t scale120;                  /* device pixels per logical pixel, in 120ths */
+    struct wl_list scales;              /* wp_fractional_scale_v1 resources */
 };
 
 struct surface {
@@ -191,8 +204,14 @@ static void publish_frame(struct compositor *server, struct surface *surface) {
         }
     }
     int fw = server->width, fh = server->height;
-    if (source && width >= fw && height >= fh && stride >= fw * 4) {
-        uint32_t *target = server->frame + slot * MAX_PIXELS;
+    /* The engine rounds its buffer from the logical size and the scale: a pixel either way is the same size. */
+    if (source && abs(width - server->width) <= 2 && abs(height - server->height) <= 2 &&
+        (size_t)width * (size_t)height <= server->slot_pixels) {
+        fw = width;
+        fh = height;
+    }
+    if (source && width == fw && height == fh && stride >= fw * 4) {
+        uint32_t *target = server->frame + slot * server->slot_pixels;
         if (stride == fw * 4) memcpy(target, source, (size_t)fw * fh * 4);
         else {
             for (int y = 0; y < fh; y++)
@@ -200,8 +219,9 @@ static void publish_frame(struct compositor *server, struct surface *surface) {
         }
         /* F<slot>:<w>x<h>: the frame's size travels with it (F:<w>x<h> with one slot). */
         char message[32];
-        int length = server->slots == 2 ? snprintf(message, sizeof(message), "F%u:%dx%d", slot, fw, fh)
-                                        : snprintf(message, sizeof(message), "F:%dx%d", fw, fh);
+        int length = server->generation ? snprintf(message, sizeof(message), "F%u:%dx%d:%u", slot, fw, fh, server->generation)
+                     : server->slots == 2 ? snprintf(message, sizeof(message), "F%u:%dx%d", slot, fw, fh)
+                                          : snprintf(message, sizeof(message), "F:%dx%d", fw, fh);
         if (send(server->frames, message, (size_t)length, MSG_DONTWAIT | MSG_NOSIGNAL) == length) {
             server->busy |= 1U << slot;
             server->presented++;
@@ -256,17 +276,31 @@ static int tick(int fd, uint32_t mask, void *data) {
 }
 
 static void configure(struct surface *surface);
-/* S<w> <h> from the session: the toplevel is configured to that size (in pixels, a multiple of SCALE). */
+/* S<w> <h> [<generation> [<lw> <lh> <scale120>]] from the session: frames of w x h device pixels, a window
+ * of lw x lh logical pixels drawn at scale120/120 (wp_fractional_scale_v1, Mainline 2026-12-05). */
 static bool resize(struct compositor *server, const char *message, ssize_t size) {
     char text[32];
     if (size < 4 || size >= (ssize_t)sizeof(text) || message[0] != 'S') return false;
     memcpy(text, message + 1, (size_t)size - 1);
     text[size - 1] = 0;
-    int w = 0, h = 0;
-    if (sscanf(text, "%d %d", &w, &h) != 2 || w < 300 || h < 300 || w % SCALE || h % SCALE ||
-        (long)w * h > MAX_PIXELS) return false;
+    int w = 0, h = 0, end = 0, lw = 0, lh = 0, more = 0;
+    unsigned generation = 0, scale120 = 120;
+    if (sscanf(text, "%d %d%n", &w, &h, &end) != 2 || w < 16 || h < 16 || w > EDGE || h > EDGE ||
+        (size_t)w * (size_t)h > server->slot_pixels) return false;
+    if (text[end] && (sscanf(text + end, " %u%n", &generation, &more) != 1 || !generation)) return false;
+    end += more;
+    if (text[end] && (sscanf(text + end, " %d %d %u", &lw, &lh, &scale120) != 3 || lw < 1 || lh < 1 ||
+                      lw > w || lh > h || scale120 < 120 || scale120 > 480)) return false;
     server->width = w;
     server->height = h;
+    server->generation = generation;
+    server->logical_width = lw ? lw : w;
+    server->logical_height = lh ? lh : h;
+    if (server->scale120 != scale120) {
+        server->scale120 = scale120;
+        struct wl_resource *scale;
+        wl_resource_for_each(scale, &server->scales) wp_fractional_scale_v1_send_preferred_scale(scale, scale120);
+    }
     struct surface *surface;
     wl_list_for_each(surface, &server->surfaces, link)
         if (surface->role && surface->xdg && !surface->popup && surface->configured) configure(surface);
@@ -337,7 +371,7 @@ static void configure(struct surface *surface) {
     }
     flags[0] = XDG_TOPLEVEL_STATE_FULLSCREEN;
     flags[1] = XDG_TOPLEVEL_STATE_ACTIVATED;
-    xdg_toplevel_send_configure(surface->role, surface->server->width / SCALE, surface->server->height / SCALE, &states);
+    xdg_toplevel_send_configure(surface->role, surface->server->logical_width, surface->server->logical_height, &states);
     xdg_surface_send_configure(surface->xdg, wl_display_next_serial(surface->server->display));
     wl_array_release(&states);
 }
@@ -530,10 +564,10 @@ static void bind_output(struct wl_client *client, void *data, uint32_t version, 
     wl_resource_set_implementation(res, &output_requests, data, finalize_output);
     server->output = res;
     wl_output_send_geometry(res, 0, 0, 63, 94, WL_OUTPUT_SUBPIXEL_UNKNOWN,
-                            "A22x", "Recovery", WL_OUTPUT_TRANSFORM_NORMAL);
-    wl_output_send_mode(res, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, WIDTH, HEIGHT, RATE * 1000);
+                            "Mainline", "Browser", WL_OUTPUT_TRANSFORM_NORMAL);
+    wl_output_send_mode(res, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, server->width, server->height, RATE * 1000);
     if (version >= 2) {
-        wl_output_send_scale(res, SCALE);
+        wl_output_send_scale(res, 1);
         wl_output_send_done(res);
     }
 }
@@ -781,6 +815,51 @@ static void bind_seat(struct wl_client *client, void *data, uint32_t version, ui
     if (version >= 2) wl_seat_send_name(res, "recovery");
 }
 
+/* Fractional scale and viewporter (Mainline, 2026-12-05): the page is drawn at the shell's own density. The
+ * viewport's source and destination change nothing here: the buffer, as drawn, is the frame. */
+static void scale_finalize(struct wl_resource *res) {
+    wl_list_remove(wl_resource_get_link(res));
+}
+static const struct wp_fractional_scale_v1_interface scale_requests = { .destroy = destroy };
+static void get_fractional_scale(struct wl_client *client, struct wl_resource *res, uint32_t id, struct wl_resource *surface) {
+    (void)surface;
+    struct compositor *server = wl_resource_get_user_data(res);
+    struct wl_resource *scale = wl_resource_create(client, &wp_fractional_scale_v1_interface, 1, id);
+    if (!scale) { wl_client_post_no_memory(client); return; }
+    wl_resource_set_implementation(scale, &scale_requests, server, scale_finalize);
+    wl_list_insert(&server->scales, wl_resource_get_link(scale));
+    wp_fractional_scale_v1_send_preferred_scale(scale, server->scale120);
+}
+static const struct wp_fractional_scale_manager_v1_interface scale_manager_requests = {
+    .destroy = destroy, .get_fractional_scale = get_fractional_scale,
+};
+static void bind_fractional(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+    (void)version;
+    struct wl_resource *res = wl_resource_create(client, &wp_fractional_scale_manager_v1_interface, 1, id);
+    if (!res) { wl_client_post_no_memory(client); return; }
+    wl_resource_set_implementation(res, &scale_manager_requests, data, NULL);
+}
+static void viewport_source(struct wl_client *client, struct wl_resource *res, wl_fixed_t x, wl_fixed_t y,
+                            wl_fixed_t w, wl_fixed_t h) {
+    (void)client; (void)res; (void)x; (void)y; (void)w; (void)h;
+}
+static const struct wp_viewport_interface viewport_requests = {
+    .destroy = destroy, .set_source = viewport_source, .set_destination = noop_size,
+};
+static void get_viewport(struct wl_client *client, struct wl_resource *res, uint32_t id, struct wl_resource *surface) {
+    (void)res; (void)surface;
+    struct wl_resource *viewport = wl_resource_create(client, &wp_viewport_interface, 1, id);
+    if (!viewport) { wl_client_post_no_memory(client); return; }
+    wl_resource_set_implementation(viewport, &viewport_requests, NULL, NULL);
+}
+static const struct wp_viewporter_interface viewporter_requests = { .destroy = destroy, .get_viewport = get_viewport };
+static void bind_viewporter(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+    (void)data; (void)version;
+    struct wl_resource *res = wl_resource_create(client, &wp_viewporter_interface, 1, id);
+    if (!res) { wl_client_post_no_memory(client); return; }
+    wl_resource_set_implementation(res, &viewporter_requests, NULL, NULL);
+}
+
 static void bind_shell(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
     struct wl_resource *res = wl_resource_create(client, &xdg_wm_base_interface, version, id);
     if (!res) { wl_client_post_no_memory(client); return; }
@@ -792,11 +871,17 @@ int main(int argc, char **argv) {
     struct compositor server = { .control = atoi(argv[1]), .period = visible_period, .width = WIDTH, .height = HEIGHT };
     server.frames = argc == 3 ? atoi(argv[2]) : server.control;
     wl_list_init(&server.surfaces);
+    wl_list_init(&server.scales);
+    server.scale120 = 120;
+    server.logical_width = server.width;
+    server.logical_height = server.height;
     struct stat st;
     if (server.control < 3 || server.control == 5 || server.frames < 3 || server.frames == 5 ||
         (server.frames != server.control && fstat(server.frames, &st)) || fstat(5, &st) ||
-        (st.st_size != BYTES && st.st_size != 2 * BYTES)) return 65;
-    server.slots = st.st_size / BYTES;
+        st.st_size < 2 * 16 * 16 * 4 || st.st_size % 8) return 65;
+    server.slots = 2;
+    server.slot_pixels = (size_t)st.st_size / 8;
+    if ((size_t)WIDTH * HEIGHT > server.slot_pixels) server.width = server.height = server.logical_width = server.logical_height = 16;
     server.frame = mmap(NULL, st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, 5, 0);
     if (server.frame == MAP_FAILED) return 66;
     server.display = wl_display_create();
@@ -807,8 +892,10 @@ int main(int argc, char **argv) {
         !wl_global_create(server.display, &wl_seat_interface, 5, &server, bind_seat) ||
         !wl_global_create(server.display, &wl_subcompositor_interface, 1, &server, bind_subcompositor) ||
         !wl_global_create(server.display, &wp_presentation_interface, 1, &server, bind_presentation) ||
+        !wl_global_create(server.display, &wp_fractional_scale_manager_v1_interface, 1, &server, bind_fractional) ||
+        !wl_global_create(server.display, &wp_viewporter_interface, 1, &server, bind_viewporter) ||
         (getenv("A22X_WEB_GPU") && !wl_global_create(server.display, &zwp_linux_dmabuf_v1_interface, 3, &server, dma_bind)) ||
-        wl_display_add_socket(server.display, "recovery-wayland")) return 67;
+        wl_display_add_socket(server.display, "mainline-web")) return 67;
     struct wl_event_loop *loop = server.loop = wl_display_get_event_loop(server.display);
     server.timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     if (server.timer < 0 ||

@@ -187,8 +187,8 @@ jobs:
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_floating_scale_fit.py" \
             --stage "$stage" --artifacts "$out/floating-scale-fit"
           if PYTHONPATH="$archive_tests/mainline-shell-$version/shell" /usr/bin/python -B -c \
-            'from browser_policy import sandbox_permission_denied; raise SystemExit(not sandbox_permission_denied())'; then
-            printf '%s\n' 'SKIP WebKit viewport: runner denies the WebKit D-Bus sandbox'
+            'import web_session; raise SystemExit(web_session.engine_path() is not None and web_session.sandbox_policy() != "denied")'; then
+            printf '%s\n' 'SKIP Browser viewport: no Chromium or the runner denies its sandbox'
           else
             /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_browser_viewport.py" \
               --stage "$stage" --artifacts "$out/browser-viewport" --4k

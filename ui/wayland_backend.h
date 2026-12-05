@@ -947,14 +947,32 @@ static Rect shell_wl_browser_viewport(const App *a){
     return mobile_browser_fixed(a)?mobile_browser_page_viewport(a):desktop_browser_page_viewport();
 }
 
+/* The device pixels the page is drawn at for VIEW (surface coordinates), on the grid its frame is copied
+   to (shell_wl_browser_frame): Chromium draws at the output's own density and the copy is 1:1. Larger than
+   a frame slot, the page is drawn smaller and stretched, as before. */
+static void shell_wl_browser_pixels(const App *a,Rect view,int *width,int *height){
+    const ShellWayland *w=&shell_wl;
+    *width=view.w;*height=view.h;
+    if(w->width<=0||w->height<=0||view.w<=0||view.h<=0)return;
+    ShellRasterGrid grid={.surface_width=w->width,.surface_height=w->height};
+    shell_wl_raster_size(w,&grid.width,&grid.height);
+    Rect box=layout_raster_box(&grid,view);
+    if(box.w<view.w||box.h<view.h)return;
+    double fit=MIN(1.,MIN((double)WEB_DESKTOP_SLOT_EDGE/MAX(box.w,box.h),
+                         sqrt((double)web_slot_pixels(a)/((double)box.w*box.h))));
+    *width=MAX(view.w,(int)(box.w*fit));*height=MAX(view.h,(int)(box.h*fit));
+    if((size_t)*width**height>web_slot_pixels(a)){*width=view.w;*height=view.h;}
+}
+
 static bool shell_wl_browser_input_ready(const App *a,Rect box){
     if(mobile_browser_fullscreen(a))return mobile_browser_frame_ready(a,mobile_browser_page_viewport(a));
     return mobile_browser_fixed(a)?!a->web_menu&&mobile_browser_frame_ready(a,box):desktop_browser_input_ready(a,box);
 }
 
 static void shell_wl_browser_coordinates(const App *a,Rect box,double x,double y,int *px,int *py){
-    *px=(int)(CLAMP(x-box.x,0,box.w-1)*(double)a->web_fw/box.w);
-    *py=(int)(CLAMP(y-box.y,0,box.h-1)*(double)a->web_fh/box.h);
+    /* The page's own CSS pixels: the frame itself is in device pixels. */
+    *px=(int)(CLAMP(x-box.x,0,box.w-1)*(double)a->web_css_width/box.w);
+    *py=(int)(CLAMP(y-box.y,0,box.h-1)*(double)a->web_css_height/box.h);
 }
 
 static bool shell_wl_browser_point(App *a,Rect box,double x,double y,char action){
@@ -2607,7 +2625,7 @@ static void shell_wl_browser_fullscreen_frame(const App *a,ShellWlBuffer *buffer
     int width=buffer->width,height=buffer->height;
     if(page){
         Rect target={0,0,width,height};
-        web_copy_picture(buffer->pixels,width,height,page,viewport.w,viewport.h,target,true);
+        web_copy_picture(buffer->pixels,width,height,page,a->web_fw,a->web_fh,target,true);
     }else{
         memset(buffer->pixels,0,(size_t)width*height*sizeof(*buffer->pixels));
     }
@@ -2647,19 +2665,22 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     const uint32_t *source=web_current_frame(a);
     if(!source)return;
     Rect view=shell_wl_browser_viewport(a);
-    view.w=MIN(view.w,a->web_fw);view.h=MIN(view.h,a->web_fh);
     Rect box=layout_raster_box(grid,view);
-    if(box.w<1||box.h<1)return;
+    if(box.w<1||box.h<1||box.w>8192)return;
+    /* Chromium drew the page at these very pixels (shell_wl_browser_pixels): copied 1:1, the engine's
+       rounding of a pixel either way repeating the edge. Only a page larger than a slot is stretched. */
+    int fw=a->web_fw,fh=a->web_fh;
+    bool exact=abs(fw-box.w)<=2&&abs(fh-box.h)<=2;
     int xmap[8192];
-    for(int x=0;x<box.w;x++)xmap[x]=x*view.w/box.w;
+    for(int x=0;x<box.w;x++)xmap[x]=exact?MIN(x,fw-1):x*fw/box.w;
     int radius=mobile?0:MIN(layout_raster_coordinate(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),grid->surface_width,grid->width),MIN(box.w,box.h)/2);
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     for(int y=0;y<box.h;y++){
-        const uint32_t *row=source+(size_t)(y*view.h/box.h)*a->web_fw;
+        const uint32_t *row=source+(size_t)(exact?MIN(y,fh-1):y*fh/box.h)*fw;
         uint32_t *out=buffer->pixels+(size_t)(box.y+y)*buffer->width+box.x;
         int edge=MIN(y,box.h-y-1);
         int inset=edge<radius?(corner?corner->full[edge]:radius):0;
-        if(box.w==view.w)memcpy(out+inset,row+inset,(size_t)(box.w-2*inset)*sizeof(*out));
+        if(exact&&box.w<=fw)memcpy(out+inset,row+inset,(size_t)(box.w-2*inset)*sizeof(*out));
         else for(int x=inset;x<box.w-inset;x++)out[x]=row[xmap[x]];
         for(int x=0;x<inset;x++){
             float coverage=corner?corner->cover[(size_t)edge*radius+x]:canvas_corner_coverage((float)radius,edge,x);
@@ -2844,7 +2865,7 @@ static bool shell_wl_paths(App*a){
     if(lib[0]!='/'){fprintf(stderr,"mainline-shell: MAINLINE_SHELL_LIBDIR must be absolute\n");return false;}
     if(!strcmp(a->filesystem_helper,"/opt/a22x-recovery/filesystem.py"))snprintf(a->filesystem_helper,sizeof(a->filesystem_helper),"%s/files.py",lib);
     if(!strcmp(a->terminal_helper,"/opt/a22x-recovery/terminal.py"))snprintf(a->terminal_helper,sizeof(a->terminal_helper),"%s/terminal.py",lib);
-    if(snprintf(desktop_browser_helper,sizeof(desktop_browser_helper),"%s/browser.py",lib)>=(int)sizeof(desktop_browser_helper))return false;
+    if(snprintf(desktop_browser_helper,sizeof(desktop_browser_helper),"%s/web_launch.py",lib)>=(int)sizeof(desktop_browser_helper))return false;
     if(snprintf(desktop_theme_helper,sizeof(desktop_theme_helper),"%s/theme_store.py",lib)>=(int)sizeof(desktop_theme_helper))return false;
     if(!desktop_helper_path[0]){const char*helper=getenv("MAINLINE_SHELL_HELPER");if(helper&&*helper)copy(desktop_helper_path,sizeof(desktop_helper_path),helper);else snprintf(desktop_helper_path,sizeof(desktop_helper_path),"%s/desktop.py",lib);}
     if(desktop_helper_path[0]!='/'){fprintf(stderr,"mainline-shell: desktop helper path must be absolute\n");return false;}

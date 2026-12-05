@@ -43,7 +43,7 @@ arch|archarm|manjaro|manjaro-arm)
       *--disable-sandbox*) sandbox=--disable-sandbox ;;
     esac
     pacman -Syu --noconfirm --needed $sandbox base-devel git python python-gobject dbus wayland libxkbcommon \
-        wayland-protocols libdrm ffmpeg alsa-lib sway swaylock swayidle squeekboard wl-clipboard webkit2gtk-4.1 python-cairo at-spi2-core pango gtk3 gtk-layer-shell mesa libglvnd glib2 desktop-file-utils cmake qt6-declarative
+        wayland-protocols libdrm ffmpeg alsa-lib sway swaylock swayidle squeekboard wl-clipboard chromium python-cairo at-spi2-core pango gtk3 gtk-layer-shell mesa libglvnd glib2 desktop-file-utils cmake qt6-declarative
     ;;
 *) echo "Unsupported build distribution: $ID" >&2; exit 1 ;;
 esac
@@ -106,7 +106,7 @@ esac
 /usr/bin/mainline-shell --help
 python3 -c 'import gi; gi.require_version("GtkLayerShell", "0.1"); from gi.repository import Gio, GtkLayerShell; assert Gio.AppInfo and GtkLayerShell'
 python3 -B /usr/lib/mainline-shell/desktop.py --help
-python3 -B -c "import sys; sys.path.insert(0, '/usr/lib/mainline-shell'); from browser_policy import address; assert address('example.test') == 'https://example.test'"
+python3 -B -c "import sys; sys.path.insert(0, '/usr/lib/mainline-shell'); from web_session import address; assert address('example.test') == 'https://example.test'"
 python3 -B -c "import sys; sys.path.insert(0, '/usr/lib/mainline-shell'); from browser_downloads import Downloads, name_for; assert name_for('report.bin') == 'report.bin'"
 python3 -B /usr/lib/mainline-shell/files.py --help
 python3 -B /usr/lib/mainline-shell/terminal.py --help

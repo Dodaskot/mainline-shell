@@ -1803,7 +1803,7 @@
       "audit_evidence": "Static source inspection at source_commit; not an individual runtime acceptance result.",
       "intended_shell_action_uk": "Зберегти browser chrome; runtime та input/presentation adapter мають працювати як користувач.",
       "required_integration": "native browser runtime, Wayland or existing controlled browser bridge",
-      "desktop_stage": "Native WebKit downloads in Arch; exact local IPv6 URL handed to sandboxed Epiphany on a Noble seat"
+      "desktop_stage": "Chromium as in the Recovery (shell/web_launch.py, shell/web_session.py, ui/web_compositor.c): page at the output's device pixels, site isolation on the PC, sandbox on except in the PRoot preview"
     },
     {
       "screen": "THEME_EDITOR",

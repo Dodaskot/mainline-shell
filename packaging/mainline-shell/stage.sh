@@ -21,6 +21,8 @@ install -Dm755 "$root/ui/mainline-shell-player" "$lib/mainline-shell-player"
 install -Dm755 "$root/ui/mainline-lock-keyboard.so" "$lib/lock-keyboard.so"
 install -Dm755 "$root/ui/mainline-lock-keyboard-4.so" "$lib/lock-keyboard-4.so"
 install -Dm755 "$root/ui/mainline-shell-glass-gpu" "$lib/glass_gpu"
+# The Browser: Chromium's window in the off-screen compositor (web_launch.py, web_session.py).
+install -Dm755 "$root/ui/mainline-web-compositor" "$lib/mainline-web-compositor"
 for source in "$root"/shell/*.py; do
     [ -f "$source" ] || continue
     install -m644 "$source" "$lib/$(basename "$source")"
@@ -107,7 +109,8 @@ protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
 install -m644 "$protocols/stable/xdg-shell/xdg-shell.xml" "$licenses/wayland-protocols/xdg-shell.xml"
 install -m644 "$protocols/stable/presentation-time/presentation-time.xml" "$licenses/wayland-protocols/presentation-time.xml"
 install -m644 "$protocols/staging/fractional-scale/fractional-scale-v1.xml" \
-    "$protocols/stable/viewporter/viewporter.xml" "$licenses/wayland-protocols/"
+    "$protocols/stable/viewporter/viewporter.xml" \
+    "$protocols/unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml" "$licenses/wayland-protocols/"
 install -Dm644 "$here/README.md" "$share/doc/mainline-shell/README.md"
 for source in "$root"/docs/mainline-shell*.md "$root"/docs/mainline-shell*.json; do
     [ -f "$source" ] || continue

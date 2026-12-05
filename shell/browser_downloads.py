@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: MIT
-"""Receive WebKit files privately, then publish completed files into XDG Downloads."""
+"""Receive the page engine's files privately, then publish completed files into XDG Downloads.
+
+Chromium (web_session.py) writes each download under its GUID into one private staging
+directory inside Downloads (Browser.setDownloadBehavior allowAndName). Only a finished
+regular file leaves it, renamed without replacing anything into the user's Downloads; a
+canceled or interrupted one is removed. Nothing is ever written outside that folder.
+"""
 from contextlib import ExitStack
 import fcntl
 import os
@@ -9,12 +15,12 @@ import stat
 import unicodedata
 import uuid
 
-from gi.repository import GLib
 from files import no_replace
 
 DIRECTORY = os.O_DIRECTORY | os.O_CLOEXEC | os.O_RDONLY | os.O_NOFOLLOW
 STAGE = re.compile(r'^\.mainline-browser-part-[0-9a-f]{32}$')
-PART = 'content'
+GUID = re.compile(r'^[0-9A-Za-z-]{8,64}$')
+MAX_ACTIVE = 64
 
 
 def name_for(suggested):
@@ -23,71 +29,106 @@ def name_for(suggested):
     return raw.encode()[:190].decode('utf-8', 'ignore') or 'download'
 
 
+def downloads_directory(environ=None, home=None):
+    """XDG_DOWNLOAD_DIR from user-dirs.dirs, as GLib reads it; ~/Downloads otherwise."""
+    environ = os.environ if environ is None else environ
+    home = Path(home or Path.home())
+    config = Path(environ.get('XDG_CONFIG_HOME') or home / '.config')
+    try:
+        for line in (config / 'user-dirs.dirs').read_text(encoding='utf-8').splitlines():
+            match = re.fullmatch(r'\s*XDG_DOWNLOAD_DIR\s*=\s*"(.*)"\s*', line)
+            if match:
+                value = match[1].replace('$HOME', str(home))
+                if value.startswith('/') and Path(value) != home:
+                    return Path(value)
+    except (OSError, UnicodeDecodeError):
+        pass
+    return home / 'Downloads'
+
+
 def cleanup(parent, fd, stage):
-    for name in (PART, PART + '.wkdownload'):
+    # Only regular files the engine wrote; an unrecognized entry keeps the directory.
+    for name in os.listdir(fd):
         try:
-            os.unlink(name, dir_fd=fd)
-        except FileNotFoundError:
+            if stat.S_ISREG(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                os.unlink(name, dir_fd=fd)
+        except OSError:
             pass
     try:
-        # Removing only an empty staging directory protects unrecognized files.
         os.rmdir(stage, dir_fd=parent)
     except OSError:
         pass
 
 
-class Transfer:
-    def __init__(self, path, suggested):
-        self.name = name_for(suggested)
-        self.stage = '.mainline-browser-part-' + uuid.uuid4().hex
+class Stage:
+    """The private directory the engine downloads into, locked for this session."""
+
+    def __init__(self, path):
+        self.name = '.mainline-browser-part-' + uuid.uuid4().hex
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         with ExitStack() as undo:
             self.parent = os.open(path, DIRECTORY)
             undo.callback(os.close, self.parent)
             fcntl.flock(self.parent, fcntl.LOCK_EX)
-            os.mkdir(self.stage, 0o700, dir_fd=self.parent)
-            undo.callback(os.rmdir, self.stage, dir_fd=self.parent)
-            self.fd = os.open(self.stage, DIRECTORY, dir_fd=self.parent)
+            os.mkdir(self.name, 0o700, dir_fd=self.parent)
+            undo.callback(os.rmdir, self.name, dir_fd=self.parent)
+            self.fd = os.open(self.name, DIRECTORY, dir_fd=self.parent)
             undo.callback(os.close, self.fd)
             fcntl.flock(self.fd, fcntl.LOCK_EX)
-            self.uri = (path/self.stage/PART).as_uri()
+            self.path = str(path / self.name)
             fcntl.flock(self.parent, fcntl.LOCK_UN)
             undo.pop_all()  # close() owns both descriptors and the staging directory.
 
-    def publish(self):
-        fd = os.open(PART, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.fd)
+    def publish(self, part, suggested):
+        fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.fd)
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError('The completed download is not a regular file')
             os.fsync(fd)
         finally:
             os.close(fd)
-        base = Path(self.name)
+        base = Path(name_for(suggested))
         for n in range(10000):
             candidate = base.name if not n else f'{base.stem} ({n}){base.suffix}'
             try:
-                no_replace(self.fd, PART, self.parent, candidate)
+                no_replace(self.fd, part, self.parent, candidate)
             except FileExistsError:
                 continue
             os.fsync(self.parent)
             return candidate
         raise FileExistsError('No available filename for this download')
 
+    def discard(self, part):
+        try:
+            os.unlink(part, dir_fd=self.fd)
+        except OSError:
+            pass
+
     def close(self):
         try:
-            cleanup(self.parent, self.fd, self.stage)
+            cleanup(self.parent, self.fd, self.name)
         finally:
             os.close(self.fd)
             os.close(self.parent)
 
 
 class Downloads:
-    def __init__(self, send):
+    """The engine's download events (Browser.downloadWillBegin / downloadProgress) as the renderer's
+    P (progress), Y (a finished file's name) and S (a note) messages."""
+
+    def __init__(self, send, path=None):
         self.send = send
-        self.path = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or Path.home()/'Downloads').resolve()
-        self.active = {}
+        self.path = Path(path or downloads_directory()).resolve()
+        self.stage = None
+        self.active = {}  # guid -> [suggested name, percent or None]
         self.last = None
         self.clean_interrupted()
+
+    def directory(self):
+        """Where the engine writes; made on first use."""
+        if self.stage is None:
+            self.stage = Stage(self.path)
+        return self.stage.path
 
     def clean_interrupted(self):
         try:
@@ -118,60 +159,53 @@ class Downloads:
         finally:
             os.close(parent)
 
-    def progress(self, *_):
-        progress = [int(item.get_estimated_progress()*100) for item in self.active]
-        value = '' if not progress else ('-' if min(progress) == 0 else str(min(progress)))
+    def progress(self):
+        values = [value for _, value in self.active.values()]
+        if not values:
+            value = ''
+        elif None in values:
+            value = '-'
+        else:
+            value = str(min(values))
         if value != self.last:
             self.send('P' + value)
             self.last = value
 
-    def start(self, _context, item):
-        self.active[item] = None
-        item.connect('decide-destination', self.destination)
-        item.connect('notify::estimated-progress', self.progress)
-        item.connect('failed', self.failed)
-        item.connect('finished', self.finished)
-        self.progress()
-
-    def destination(self, item, suggested):
-        try:
-            transfer = Transfer(self.path, suggested)
-            self.active[item] = transfer
-            item.set_allow_overwrite(False)
-            item.set_destination(transfer.uri)
-        except (OSError, ValueError):
-            item.cancel()
-        return True
-
-    def failed(self, item, _error):
-        if item not in self.active:
+    def begin(self, guid, suggested):
+        if not isinstance(guid, str) or not GUID.fullmatch(guid) or guid in self.active or len(self.active) >= MAX_ACTIVE:
             return
-        transfer = self.active.pop(item)
-        if transfer:
-            transfer.close()
+        self.active[guid] = [str(suggested or '')[:400], None]
         self.progress()
-        self.send('SDownload failed')
 
-    def finished(self, item):
-        if item not in self.active:  # WebKit emits finished after failed, too.
+    def advance(self, guid, received, total):
+        if guid not in self.active:
             return
-        transfer = self.active.pop(item)
+        valid = isinstance(total, (int, float)) and isinstance(received, (int, float)) and total > 0
+        self.active[guid][1] = min(100, max(0, int(received * 100 // total))) if valid else None
         self.progress()
-        if not transfer:
+
+    def finish(self, guid, completed):
+        if guid not in self.active:
+            return
+        suggested, _ = self.active.pop(guid)
+        self.progress()
+        if not completed:
+            if self.stage:
+                self.stage.discard(guid)
+            self.send('SDownload canceled')
             return
         try:
-            name = transfer.publish()
-        except (OSError, ValueError):
+            name = self.stage.publish(guid, suggested)
+        except (AttributeError, OSError, ValueError):
+            if self.stage:
+                self.stage.discard(guid)
             self.send('SCould not save the download')
         else:
             self.send('Y' + name)
             self.send('SDownloads')
-        finally:
-            transfer.close()
 
     def close(self):
-        for item, transfer in list(self.active.items()):
-            self.active.pop(item, None)
-            item.cancel()
-            if transfer:
-                transfer.close()
+        self.active.clear()
+        if self.stage is not None:
+            stage, self.stage = self.stage, None
+            stage.close()
