@@ -50,6 +50,27 @@ def clipboard_test(binary, build, env):
             sway.terminate()
 
 
+def photo_folder_test(binary, build, env):
+    """Files' viewer walks all 60 pictures of a folder whose first batch holds only 34 of them."""
+    from PIL import Image
+    home = build / 'photo-home'
+    camera = home / 'Camera'
+    camera.mkdir(parents=True)
+    newest = int(time.time()) - 3600
+    for number in range(1, 61):
+        picture = camera / f'IMG{number:04d}.jpg'
+        Image.new('RGB', (48, 64), ((number * 37) % 256, (number * 91) % 256, 160)).save(picture, quality=85)
+        # IMG0001 is the oldest; a minute and a few nanoseconds between neighbours.
+        stamp = (newest - (60 - number) * 60) * 1_000_000_000 + number
+        os.utime(picture, ns=(stamp, stamp))
+    for number in range(30):
+        (camera / f'a-note-{number:02d}.txt').write_text('not a picture\n')
+    (camera / 'zz-folder.jpg').mkdir()             # a folder named as a picture is not one
+    (camera / 'zz-link.jpg').symlink_to('IMG0001.jpg')  # nor is a link to one
+    run([binary, '--photo-folder'], env=dict(env, HOME=str(home)))
+    print('PASS Files -> 60 JPEGs beside 30 other files -> the viewer lists all 60 newest first and stops at both ends')
+
+
 def main():
     if os.geteuid() == 0:
         raise SystemExit('Run the real desktop-service tests as an ordinary user')
@@ -107,6 +128,9 @@ def main():
         run([sys.executable, '-B', ROOT / 'shell/tests/test_archives.py'])
         run([sys.executable, '-B', ROOT / 'shell/tests/test_trash.py'])
         run([binary, '--photo-theme'], env=isolated)
+        photo_folder_test(binary, build, isolated)
+        if '--photo-folder' in sys.argv:
+            return 0
         if '--player' in sys.argv:
             run(['make', '-C', UI, 'mainline-shell-player'])
             from PIL import Image

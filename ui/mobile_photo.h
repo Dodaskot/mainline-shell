@@ -156,9 +156,13 @@ static void render_mobile_photo(App *a){
                         loaded,a->ph.info,false);
     char count[32];
     snprintf(count,sizeof(count),"%d / %d",item?a->ph.at+1:0,a->ph.count);
-    mobile_home_label(a,(Rect){header.x+key+8,header.y,header.w-2*key-70,header.h},MOBILE_FONT_BODY,1,
+    /* The place in the folder is whole whatever its length («148 / 150» ended in an ellipsis in the room made for
+       «3 / 64»); the name takes what is left. */
+    int count_w=(desktop_layout(count,MOBILE_FONT_SECONDARY,-1,1,nx(17),false)->measured*100+nx(100)-1)/nx(100)+8;
+    count_w=CLAMP(count_w,56,MAX(56,header.w-2*key-80));
+    mobile_home_label(a,(Rect){header.x+key+8,header.y,header.w-2*key-14-count_w,header.h},MOBILE_FONT_BODY,1,
                       TEXT,item?item->name:tr("Photos"),false);
-    mobile_home_label(a,(Rect){header.x+header.w-key-60,header.y,56,header.h},MOBILE_FONT_SECONDARY,1,MUTED,count,true);
+    mobile_home_label(a,(Rect){header.x+header.w-key-4-count_w,header.y,count_w,header.h},MOBILE_FONT_SECONDARY,1,MUTED,count,true);
 
     Rect bar=layout.toolbar;
     mobile_photo_plate(a,layout,bar,layout.toolbar_on_output);
@@ -172,7 +176,7 @@ static void render_mobile_photo(App *a){
     int pitch=MIN(76,(bar.w-key)/(slots-1));
     int left=bar.x+(bar.w-key-pitch*(slots-1))/2;
     for(int n=0;n<slots;n++){
-        bool available=n==0||n==2||n==4?a->ph.count>1:n==5?item!=NULL:loaded;
+        bool available=n==0?photo_can_go(a,-1):n==4?photo_can_go(a,1):n==2?a->ph.count>1:n==5?item!=NULL:loaded;
         bool selected=n==2?a->ph.slideshow:n==3&&a->ph.zoom>1.01f;
         mobile_media_button(a,(Rect){left+n*pitch,bar.y,key,key},actions[n],glyphs[n],tones[n],
                             tr(labels[n]),available,selected,false);

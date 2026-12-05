@@ -109,6 +109,7 @@ typedef struct {
 /* Pictures (photo_ui.h, 2026-11-28, the owner): the viewer of Files and the player's Photos. */
 #define PHOTO_ITEMS 96
 typedef struct { char name[192], volume[64], path[1024]; uint64_t device_number, inode; } PhotoItem;
+typedef struct { char *name; uint64_t device_number, inode; int64_t mtime_ns; } PhotoFolderEntry;
 typedef struct {
     PhotoItem items[PHOTO_ITEMS]; int count, at;   /* what the viewer walks through: a folder's pictures, or the player's */
     PhotoItem queue[PHOTO_ITEMS]; int queue_count, queue_at;  /* the player's photos */
@@ -133,6 +134,16 @@ typedef struct {
     bool bars, info, dragging, swiping, slideshow;
     int drag_x, drag_y, swipe_dx; float drag_cx, drag_cy; uint64_t down_at, last_tap, next_at;
     uint32_t *view; int view_w, view_h; uint64_t view_key;  /* the last rendered view, drawn again as it is */
+    /* A folder opened from the shell's Files (2026-12-04, the owner: every picture of the folder, not only those
+       Files has read; the newest on the left, no way past either end). A child of its own reads the folder while
+       the tapped picture is already shown; COUNT grows as its names arrive and AT stays on the picture shown. */
+    bool folder_on;               /* the viewer walks FOLDER, not ITEMS */
+    PhotoFolderEntry *folder; int folder_count, folder_cap;  /* newest first */
+    const char *folder_seed;      /* the tapped picture's name: the reader meets it again */
+    PhotoItem folder_item;        /* the entry at AT, as the viewer's other parts read an item */
+    char folder_volume[64], folder_dir[1024];
+    pid_t folder_pid; int folder_fd;           /* the reader and its pipe; 0 and -1 when it has ended */
+    uint8_t folder_buf[4096]; size_t folder_have;
 } PhotoState;
 
 /* The browser in a window over the other pages (web_ui.h; 2026-11-22, the owner: as Android's freeform
