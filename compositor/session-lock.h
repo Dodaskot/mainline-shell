@@ -150,7 +150,8 @@ static void on_lock_destroy(struct wl_listener *listener, void *data) {
 static void new_lock(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, new_lock);
 	struct wlr_session_lock_v1 *handle = data;
-	if (server->lock) {
+	if (server->lock || ((server->locked || !server->testing) &&
+			!client_is_shell_program(wl_resource_get_client(handle->resource), "mainline-shell"))) {
 		wlr_session_lock_v1_destroy(handle);
 		return;
 	}
