@@ -10,8 +10,12 @@ __pycache__/
 /ui/mainline-shell-player
 /ui/mainline-shell-keyboard
 /ui/mainline-shell-output-modes
+/ui/mainline-web-compositor
+/ui/.web-compositor-test/
 /ui/mainline-lock-keyboard*.so
 /ui/wayland-input-test
 *.a22xtheme
 /ui/font_w7.h
 /ui/app_icons_data.h
+ui/terminal-model-test
+ui/shell-terminal-model-test

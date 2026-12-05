@@ -55,7 +55,7 @@ static void web_close(App *a){
     if(a->web_frames_fd>=0){close(a->web_frames_fd);a->web_frames_fd=-1;}
     if(a->web_map){munmap(a->web_map,web_slot_pixels(a)*sizeof(uint32_t)*WEB_SLOTS);a->web_map=NULL;}
     a->web_slot_pixels=0;a->web_viewport_generation=a->web_frame_generation=0;
-    a->web_viewport_width=a->web_viewport_height=0;
+    a->web_viewport_width=a->web_viewport_height=a->web_css_width=a->web_css_height=0;
     free(a->web_frame);a->web_frame=NULL;
     if(a->web_drag)a->pointer_down=false;
     a->web_visible=a->web_drag=a->web_frame_changed=a->web_pixels_stale=false;a->web_view_sent=false;
@@ -95,7 +95,8 @@ static bool web_start(App *a){
     if(fd<0)return false;
     size_t slots=WEB_SLOT_PIXELS;
 #ifdef MAINLINE_SHELL
-    if(desktop_mode&&desktop_browser_native())slots=WEB_DESKTOP_SLOT_PIXELS;
+    /* The page is drawn at the output's own pixels (Chromium, 2026-12-05): a slot holds a 4K page. */
+    if(desktop_mode)slots=WEB_DESKTOP_SLOT_PIXELS;
 #endif
     size_t map_bytes=slots*sizeof(uint32_t)*WEB_SLOTS;
     if(ftruncate(fd,(off_t)map_bytes)||fcntl(fd,F_ADD_SEALS,F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL)<0||
@@ -119,7 +120,8 @@ static bool web_start(App *a){
         close(3);close(4);close_range(direct>=0?7:6,~0u,0);
 #ifdef MAINLINE_SHELL
         if(desktop_mode){
-            close(6);
+            /* web_launch.py: Chromium in the Recovery's off-screen compositor, whose frame messages
+               come straight to this renderer on fd 6. */
             if(desktop_mobile_session)execl(a->python,a->python,"-B",desktop_browser_helper,"--mobile",(char*)NULL);
             else execl(a->python,a->python,"-B",desktop_browser_helper,(char*)NULL);
             _exit(127);
@@ -164,9 +166,10 @@ static bool web_frame_message(App *a,const char *msg,ssize_t n,int from){
             generation=(unsigned)value;
         }
     }
+    /* The engine rounds its pixels from the CSS size and the scale: a pixel either way is the same size. */
     if(a->web_tab_ack!=a->web_tab_request||
        (generation&&(generation!=a->web_viewport_generation||
-                     fw!=a->web_viewport_width||fh!=a->web_viewport_height))){
+                     abs(fw-a->web_viewport_width)>2||abs(fh-a->web_viewport_height)>2))){
         const char release[]={'A',head==2?msg[1]:0,0};
         web_send_frames(a,from,release);
         return true;
@@ -438,9 +441,12 @@ static Rect web_snapshot_box(const App *a){
     return web_fit_picture((Rect){0,WEB_TOP,CW,web_page_bottom(a)-WEB_TOP},a->web_fw,a->web_fh);
 }
 static void web_picture_coordinates(const App *a,Rect box,int x,int y,int *tx,int *ty){
-    *tx=(x-box.x)*a->web_fw/MAX(1,box.w);
-    *ty=(y-box.y)*a->web_fh/MAX(1,box.h);
-    *tx=CLAMP(*tx,0,a->web_fw-1);*ty=CLAMP(*ty,0,a->web_fh-1);
+    /* A frame of a viewport is in device pixels; the page takes its CSS pixels. */
+    int width=a->web_frame_generation&&a->web_css_width?a->web_css_width:a->web_fw;
+    int height=a->web_frame_generation&&a->web_css_height?a->web_css_height:a->web_fh;
+    *tx=(x-box.x)*width/MAX(1,box.w);
+    *ty=(y-box.y)*height/MAX(1,box.h);
+    *tx=CLAMP(*tx,0,width-1);*ty=CLAMP(*ty,0,height-1);
 }
 
 static void web_copy_picture(uint32_t *dst,size_t stride,int rows,const uint32_t *frame,

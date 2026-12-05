@@ -142,6 +142,23 @@ static ShellLayout layout_leaf_column_window(const App *a,int width,int height){
     return layout;
 }
 
+/* The Terminal window: the caption with its controls at the right; the grid is painted over the frame
+ * (shell_terminal_paint); an open menu is a group of its own where it opened. */
+static ShellLayout layout_terminal_window(int width,int height){
+    ShellLayout layout={0};
+    int page=st_page_width(),controls=st_caption_controls();
+    (void)height;
+    if(page<=0||controls<=0)return layout;
+    layout_box(&layout,(Rect){0,0,controls,DESKTOP_CAPTION_LP},0,0,1.0,0,0);
+    layout_box(&layout,(Rect){controls,0,page-controls,DESKTOP_CAPTION_LP},width-page+controls,0,1.0,0,0);
+    if(st.menu){
+        Rect source=st_menu_canvas();
+        layout_box(&layout,source,st.menu_box.x,st.menu_box.y,1.0,0,0);
+        layout.topmost_first=true;
+    }
+    return layout;
+}
+
 static int layout_list_height(Rect view,int64_t remaining,int minimum){
     return (int)MIN(view.h,MAX(remaining,minimum));
 }
@@ -411,7 +428,8 @@ static ShellLayout layout_home(const App *a,int width,int height,bool home_gutte
         layout_box(&layout,exit,exit.x,exit.y,1.0,0,0);
         return layout;
     }
-    if(mobile_bt_pairing_fixed(a)||mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_link_info_fixed(a)||mobile_file_volumes_fixed(a)||mobile_settings_fixed(a)||mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a)||mobile_text_dialog_fixed(a)||mobile_browser_reflow(a)||mobile_system_fixed(a)){
+    if(shell_terminal_fixed(a)&&shell_terminal_window())return layout_terminal_window(width,height);
+    if((shell_terminal_fixed(a)&&shell_terminal_mobile())||mobile_bt_pairing_fixed(a)||mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_link_info_fixed(a)||mobile_file_volumes_fixed(a)||mobile_settings_fixed(a)||mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a)||mobile_text_dialog_fixed(a)||mobile_browser_reflow(a)||mobile_system_fixed(a)){
         int canvas=mobile_home_width(),content_height=mobile_home_height();
         layout_box(&layout,(Rect){0,0,canvas,content_height},(width-canvas)/2,0,1.0,0,0);
         if(mobile_files_fixed(a)&&desktop_files.menu!=FILE_MENU_NONE)layout.background_scrim=MOBILE_FILES_SCRIM_ALPHA;

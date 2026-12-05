@@ -99,18 +99,19 @@ def exercise(stage, out):
         chrome_log = out / "chrome.log"
         shell = stack.enter_context(process([sys.executable, "-B", Path(__file__).resolve(), "--delayed-chrome", lib, gate],
                                               env, chrome_log))
-        stack.enter_context(process([sys.executable, "-B", lib / "desktop_terminal.py"], env, out / "vte.log"))
-        initial = wait_for(window, "native VTE on center", compositor)
+        stack.enter_context(process([lib.parent.parent / "bin/mainline-shell", "--desktop-page", "terminal"], env,
+                                    out / "terminal.log"))
+        initial = wait_for(window, "native Terminal on center", compositor)
         assert initial["output"] == CENTER, initial
         control("window", str(initial["id"]), "maximize")
         # Observe both reservations before disconnecting. Width alone also
         # succeeds on an output whose panels have not mapped yet.
         expected = dict(x=CENTER_X, y=CENTER_Y + 42, width=2560, height=1440 - 42 - 94)  # panel 38 + its 4 gap
         original = wait_for(lambda: view if (view := window()).get("maximized") and view["rect"] == expected else None,
-                            "initial VTE maximized inside the two reserved panels", compositor)
+                            "initial Terminal maximized inside the two reserved panels", compositor)
         save("01-before-disconnect")
         run("wlr-randr", "--output", CENTER, "--off")
-        wait_for(lambda: window().get("output") in (LEFT, RIGHT), "same VTE evacuated to a portrait output", compositor)
+        wait_for(lambda: window().get("output") in (LEFT, RIGHT), "same Terminal evacuated to a portrait output", compositor)
         gate.touch()
         run("wlr-randr", "--output", CENTER, "--on", "--custom-mode", mode, "--pos", position)
         wait_for(lambda: "Simulating the old GDK monitor origin" in chrome_log.read_text(), "shell sees stale GDK geometry", shell)

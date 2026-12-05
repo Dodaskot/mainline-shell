@@ -80,7 +80,7 @@ typedef struct {
     ShellWlTextOffer pending_offer, selection_offer;
     uint32_t data_manager_name, selection_action_serial;
     size_t copy_length;
-    char copy_text[TEXT_LIMIT];
+    char *copy_text;  /* the selection we own, any length (terminal scrollback) */
     GPid copy_writer;
     guint copy_writer_watch;
     struct zwlr_layer_shell_v1 *layer_shell;
@@ -155,7 +155,8 @@ static void shell_wl_copy_reap(GPid pid,int status,gpointer data){
 static void shell_wl_copy_send(void *data,struct wl_data_source *source,const char *mime,int32_t fd){
     ShellWayland *w=data;
     if(source==w->copy_source&&!w->copy_writer&&
-            (!strcmp(mime,shell_wl_copy_mime)||!strcmp(mime,"text/plain"))){
+            (!strcmp(mime,shell_wl_copy_mime)||!strcmp(mime,"text/plain")||
+             !strcmp(mime,"UTF8_STRING")||!strcmp(mime,"TEXT"))){
         /* An unfed pipe must never block the UI or keep the session alive. */
         pid_t child=fork();
         if(child==0){
@@ -279,25 +280,41 @@ static void shell_wl_clipboard_close(ShellWayland *w){
     w->selection_action_serial=0;
 }
 
-static bool shell_wl_copy_selection(App *a){
+/* The renderer's own clipboard: one wl_data_device per process, no wl-copy or wl-paste.
+ * Any page offers text with shell_wl_offer_text and reads the selection with
+ * shell_wl_receive_text (a nonblocking pipe). The selection needs the serial of a real
+ * key, button or touch press (selection_action_serial). */
+static G_GNUC_UNUSED bool shell_wl_clipboard_ready(void){
+    const ShellWayland *w=&shell_wl;
+    return w->data_device&&w->data_manager;
+}
+static bool shell_wl_offer_text(App *a,const char *text,size_t length){
     ShellWayland *w=&shell_wl;
-    if(!w->mobile)return false;
-    /* A real pointer, touch or keyboard transition authorizes this selection. */
-    if(!w->selection_action_serial||!w->data_device||!w->data_manager){toast(a,"Clipboard unavailable");return true;}
+    if(!w->selection_action_serial||!w->data_device||!w->data_manager){toast(a,"Clipboard unavailable");return false;}
+    char *own=g_try_malloc(length?length:1);
+    if(!own){toast(a,"Clipboard unavailable");return false;}
     struct wl_data_source *source=wl_data_device_manager_create_data_source(w->data_manager);
-    if(!source){toast(a,"Clipboard unavailable");return true;}
+    if(!source){g_free(own);toast(a,"Clipboard unavailable");return false;}
     wl_data_source_add_listener(source,&shell_wl_copy_listener,w);
     wl_data_source_offer(source,shell_wl_copy_mime);
     wl_data_source_offer(source,"text/plain");
+    wl_data_source_offer(source,"UTF8_STRING");
+    wl_data_source_offer(source,"TEXT");
     wl_data_device_set_selection(w->data_device,source,w->selection_action_serial);
     if(w->copy_source)wl_data_source_destroy(w->copy_source);
     w->copy_source=source;
+    memcpy(own,text,length);
+    g_free(w->copy_text);
+    w->copy_text=own;
+    w->copy_length=length;
+    return true;
+}
+
+static bool shell_wl_copy_selection(App *a){
     size_t start,end;
     mobile_text_range(a,&start,&end);
     if(start==end){start=0;end=a->fs_length;}
-    w->copy_length=end-start;
-    memcpy(w->copy_text,a->fs_text+start,w->copy_length);
-    toast(a,"Text copied");
+    if(shell_wl_offer_text(a,a->fs_text+start,end-start))toast(a,"Text copied");
     return true;
 }
 
@@ -930,14 +947,32 @@ static Rect shell_wl_browser_viewport(const App *a){
     return mobile_browser_fixed(a)?mobile_browser_page_viewport(a):desktop_browser_page_viewport();
 }
 
+/* The device pixels the page is drawn at for VIEW (surface coordinates), on the grid its frame is copied
+   to (shell_wl_browser_frame): Chromium draws at the output's own density and the copy is 1:1. Larger than
+   a frame slot, the page is drawn smaller and stretched, as before. */
+static void shell_wl_browser_pixels(const App *a,Rect view,int *width,int *height){
+    const ShellWayland *w=&shell_wl;
+    *width=view.w;*height=view.h;
+    if(w->width<=0||w->height<=0||view.w<=0||view.h<=0)return;
+    ShellRasterGrid grid={.surface_width=w->width,.surface_height=w->height};
+    shell_wl_raster_size(w,&grid.width,&grid.height);
+    Rect box=layout_raster_box(&grid,view);
+    if(box.w<view.w||box.h<view.h)return;
+    double fit=MIN(1.,MIN((double)WEB_DESKTOP_SLOT_EDGE/MAX(box.w,box.h),
+                         sqrt((double)web_slot_pixels(a)/((double)box.w*box.h))));
+    *width=MAX(view.w,(int)(box.w*fit));*height=MAX(view.h,(int)(box.h*fit));
+    if((size_t)*width**height>web_slot_pixels(a)){*width=view.w;*height=view.h;}
+}
+
 static bool shell_wl_browser_input_ready(const App *a,Rect box){
     if(mobile_browser_fullscreen(a))return mobile_browser_frame_ready(a,mobile_browser_page_viewport(a));
     return mobile_browser_fixed(a)?!a->web_menu&&mobile_browser_frame_ready(a,box):desktop_browser_input_ready(a,box);
 }
 
 static void shell_wl_browser_coordinates(const App *a,Rect box,double x,double y,int *px,int *py){
-    *px=(int)(CLAMP(x-box.x,0,box.w-1)*(double)a->web_fw/box.w);
-    *py=(int)(CLAMP(y-box.y,0,box.h-1)*(double)a->web_fh/box.h);
+    /* The page's own CSS pixels: the frame itself is in device pixels. */
+    *px=(int)(CLAMP(x-box.x,0,box.w-1)*(double)a->web_css_width/box.w);
+    *py=(int)(CLAMP(y-box.y,0,box.h-1)*(double)a->web_css_height/box.h);
 }
 
 static bool shell_wl_browser_point(App *a,Rect box,double x,double y,char action){
@@ -984,6 +1019,7 @@ static void shell_wl_pointer_location(double x,double y){
     shell_wl_update_cursor(w,false);
     bool inside=shell_wl_position(x,y,&a->mouse_x,&a->mouse_y);
     a->mouse_shown=inside;a->mouse_moved_at=a->now;a->last_activity=a->now;a->dirty=true;
+    if(shell_terminal_pointer_motion(a,x,y))return;
     if(w->pointer_pressed)pointer(a,true,a->mouse_x,a->mouse_y,a->now);
     else if(!w->touch_count){
         Rect box=shell_wl_browser_viewport(a);
@@ -1072,6 +1108,13 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
     profile_input();
     (void)data;(void)p;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
     if(state==WL_POINTER_BUTTON_STATE_PRESSED)desktop_focus_visible=false;
+    if(!w->resize_press&&!w->pointer_pressed&&!(button==BTN_LEFT&&state==WL_POINTER_BUTTON_STATE_PRESSED&&shell_wl_resize_at(w))){
+        /* the Terminal's grid: selection, the program's mouse and its menu (copying needs this serial) */
+        w->selection_action_serial=serial;
+        bool used=shell_terminal_pointer_button(a,w->pointer_x,w->pointer_y,button,state==WL_POINTER_BUTTON_STATE_PRESSED);
+        w->selection_action_serial=0;
+        if(used)return;
+    }
     if(button==BTN_LEFT){
         if(state==WL_POINTER_BUTTON_STATE_PRESSED){
             shell_wl_cancel_file_confirm_contact(w);
@@ -1125,6 +1168,10 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
                 DESKTOP_BROWSER_TITLE_END;
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
+        if(shell_terminal_fixed(a)&&shell_terminal_window()){
+            int controls=w->width-st_page_width()+st_caption_controls();
+            caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
+        }
         if(desktop_leaf_window(a)){
             int controls=w->width-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
@@ -1160,6 +1207,7 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
     profile_input();
     (void)data;(void)p;(void)time;if(axis!=WL_POINTER_AXIS_VERTICAL_SCROLL)return;
     ShellWayland *w=&shell_wl;App *a=w->app;
+    if(shell_terminal_axis(a,w->pointer_x,w->pointer_y,wl_fixed_to_double(value)))return;
     Rect box=shell_wl_browser_viewport(a);
     if(shell_wl_browser_hit(w,box,w->pointer_x,w->pointer_y)){
         if(shell_wl_browser_input_ready(a,box)){
@@ -1200,6 +1248,7 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
        strip's offset, should the surface grow under the finger (an icon held for its windows) */
     w->touch_offset=w->strip_offset;
     double lx=wl_fixed_to_double(x),ly=wl_fixed_to_double(y)+w->touch_offset;
+    if(shell_terminal_touch(a,0,id,lx,ly)){w->touch_id=id;a->touch_seen=true;a->mouse_shown=false;return;}
     if(shell_wl_browser_hit(w,box,lx,ly)){
         w->touch_id=id;w->browser_touch=true;a->touch_seen=true;a->mouse_shown=false;
         a->pointer_down=a->web_drag=shell_wl_browser_point(a,box,lx,ly,'D');
@@ -1212,6 +1261,11 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
     profile_input();
     (void)data;(void)t;(void)serial;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;
     if(w->touch_count)w->touch_count--;
+    if(shell_terminal_touch(a,2,id,0,0)){
+        if(w->touch_id==id)w->touch_id=-1;
+        if(!w->touch_count){w->touch_blocked=false;w->touch_id=-1;}
+        return;
+    }
     if(w->touch_id==id&&!w->touch_blocked){
         w->touch_id=-1;a->now=milliseconds();
         if(w->browser_touch){
@@ -1230,6 +1284,7 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
 static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
     (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;if(w->touch_id!=id||w->touch_blocked)return;
+    if(shell_terminal_touch(w->app,1,id,wl_fixed_to_double(x),wl_fixed_to_double(y)+w->touch_offset))return;
     if(w->browser_touch){
         if(w->app->web_drag)
             shell_wl_browser_point(w->app,shell_wl_browser_viewport(w->app),wl_fixed_to_double(x),wl_fixed_to_double(y),'M');
@@ -1337,6 +1392,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
     if(shell_wl_file_confirm_key(w,raw_key,key,pressed))return;
+    if(shell_terminal_key(a,w->keys,w->compose,raw_key,pressed))return;
     if(mobile_bt_pairing_fixed(a)&&(key==KEY_ESC||raw_key==KEY_BACK)){
         if(pressed)tap_action(a,A_BT_PAIR_NO);
         return;
@@ -1850,7 +1906,7 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
     else if(!strcmp(interface,wl_seat_interface.name)&&!w->seat){
         /* Version 4 avoids pointer frame events; keyboard repeat_info starts at v4. */
         w->seat_name=name;w->seat=wl_registry_bind(r,name,&wl_seat_interface,version<4?version:4);wl_seat_add_listener(w->seat,&shell_wl_seat_listener,w);
-    }else if(w->mobile&&version>=2&&!strcmp(interface,wl_data_device_manager_interface.name)&&!w->data_manager){
+    }else if(version>=2&&!strcmp(interface,wl_data_device_manager_interface.name)&&!w->data_manager){
         w->data_manager_name=name;
         w->data_manager=wl_registry_bind(r,name,&wl_data_device_manager_interface,2);
     }else if(!strcmp(interface,zwlr_layer_shell_v1_interface.name)&&!w->layer_shell){
@@ -2040,6 +2096,7 @@ static const struct { const char *name,*title,*id; int action,width,height; } de
     {"files","Files","org.dodaskot.MainlineShell.Files",D_OPEN_FILES,1040,712},
     {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
     {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
+    {"terminal","Terminal","org.dodaskot.MainlineShell.Terminal",A_TERMINAL,710,488},
     {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,DSETTINGS_OVERVIEW_W,DSETTINGS_OVERVIEW_H},
     {"home","Home","org.dodaskot.MainlineShell",D_HOME,600,660},
 };
@@ -2228,7 +2285,7 @@ static const uint32_t *shell_wl_page_backdrop(const App *a){
 }
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
-    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!desktop_leaf_window(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&
+    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!desktop_leaf_window(a)&&!shell_terminal_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&
        !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&
        !mobile_photo_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&
        !mobile_browser_fullscreen(a)&&!mobile_bt_pairing_fixed(a))return 0;
@@ -2568,7 +2625,7 @@ static void shell_wl_browser_fullscreen_frame(const App *a,ShellWlBuffer *buffer
     int width=buffer->width,height=buffer->height;
     if(page){
         Rect target={0,0,width,height};
-        web_copy_picture(buffer->pixels,width,height,page,viewport.w,viewport.h,target,true);
+        web_copy_picture(buffer->pixels,width,height,page,a->web_fw,a->web_fh,target,true);
     }else{
         memset(buffer->pixels,0,(size_t)width*height*sizeof(*buffer->pixels));
     }
@@ -2608,19 +2665,22 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     const uint32_t *source=web_current_frame(a);
     if(!source)return;
     Rect view=shell_wl_browser_viewport(a);
-    view.w=MIN(view.w,a->web_fw);view.h=MIN(view.h,a->web_fh);
     Rect box=layout_raster_box(grid,view);
-    if(box.w<1||box.h<1)return;
+    if(box.w<1||box.h<1||box.w>8192)return;
+    /* Chromium drew the page at these very pixels (shell_wl_browser_pixels): copied 1:1, the engine's
+       rounding of a pixel either way repeating the edge. Only a page larger than a slot is stretched. */
+    int fw=a->web_fw,fh=a->web_fh;
+    bool exact=abs(fw-box.w)<=2&&abs(fh-box.h)<=2;
     int xmap[8192];
-    for(int x=0;x<box.w;x++)xmap[x]=x*view.w/box.w;
+    for(int x=0;x<box.w;x++)xmap[x]=exact?MIN(x,fw-1):x*fw/box.w;
     int radius=mobile?0:MIN(layout_raster_coordinate(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),grid->surface_width,grid->width),MIN(box.w,box.h)/2);
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     for(int y=0;y<box.h;y++){
-        const uint32_t *row=source+(size_t)(y*view.h/box.h)*a->web_fw;
+        const uint32_t *row=source+(size_t)(exact?MIN(y,fh-1):y*fh/box.h)*fw;
         uint32_t *out=buffer->pixels+(size_t)(box.y+y)*buffer->width+box.x;
         int edge=MIN(y,box.h-y-1);
         int inset=edge<radius?(corner?corner->full[edge]:radius):0;
-        if(box.w==view.w)memcpy(out+inset,row+inset,(size_t)(box.w-2*inset)*sizeof(*out));
+        if(exact&&box.w<=fw)memcpy(out+inset,row+inset,(size_t)(box.w-2*inset)*sizeof(*out));
         else for(int x=inset;x<box.w-inset;x++)out[x]=row[xmap[x]];
         for(int x=0;x<inset;x++){
             float coverage=corner?corner->cover[(size_t)edge*radius+x]:canvas_corner_coverage((float)radius,edge,x);
@@ -2730,6 +2790,10 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         shell_wl_file_dialog_frame(b,&w->layout,&grid);
+        uint64_t terminal_ns=start_ns?profile_now(CLOCK_MONOTONIC):0;
+        shell_terminal_paint(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
+        if(terminal_ns&&shell_terminal_fixed(a))
+            fprintf(stderr,"shell-profile terminal frame=%u paint_us=%" PRIu64 "\n",w->submitted+1,(profile_now(CLOCK_MONOTONIC)-terminal_ns)/1000);
     }else{
         Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});
         if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,box.x,box.y,box.w,box.h))return false;
@@ -2738,7 +2802,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a)||desktop_apps_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
-        glass_body=glass_body||desktop_browser_fixed(a)||desktop_leaf_window(a);
+        glass_body=glass_body||desktop_browser_fixed(a)||desktop_leaf_window(a)||shell_terminal_fixed(a);
         /* A compositor without frost (a software renderer) exports MAINLINE_SCENE_GLASS=0. */
         const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
         bool frosted=!(scene_glass&&!strcmp(scene_glass,"0"));
@@ -2780,6 +2844,12 @@ static void shell_wl_browser_focus(ShellWayland *w){
         w->browser_focus_pid=a->web_pid;w->browser_focus_sent=focused;
     }
 }
+/* The Terminal page's links to its window (shell_terminal.h). */
+static bool shell_wl_has_keyboard_focus(void){return shell_wl.mobile||shell_wl.keyboard_focused;}
+static void shell_wl_terminal_title(const char *title){
+    if(shell_wl.xdg_toplevel&&title&&g_utf8_validate(title,-1,NULL))xdg_toplevel_set_title(shell_wl.xdg_toplevel,title);
+}
+static void shell_wl_terminal_close(void){shell_wl.closed=true;}
 static void shell_wl_signal(int sig){
     if(sig==SIGRTMIN)shell_wl_apps=1;
     else if(sig==SIGRTMIN+1)shell_wl_windows=1;
@@ -2798,7 +2868,7 @@ static bool shell_wl_paths(App*a){
     if(lib[0]!='/'){fprintf(stderr,"mainline-shell: MAINLINE_SHELL_LIBDIR must be absolute\n");return false;}
     if(!strcmp(a->filesystem_helper,"/opt/a22x-recovery/filesystem.py"))snprintf(a->filesystem_helper,sizeof(a->filesystem_helper),"%s/files.py",lib);
     if(!strcmp(a->terminal_helper,"/opt/a22x-recovery/terminal.py"))snprintf(a->terminal_helper,sizeof(a->terminal_helper),"%s/terminal.py",lib);
-    if(snprintf(desktop_browser_helper,sizeof(desktop_browser_helper),"%s/browser.py",lib)>=(int)sizeof(desktop_browser_helper))return false;
+    if(snprintf(desktop_browser_helper,sizeof(desktop_browser_helper),"%s/web_launch.py",lib)>=(int)sizeof(desktop_browser_helper))return false;
     if(snprintf(desktop_theme_helper,sizeof(desktop_theme_helper),"%s/theme_store.py",lib)>=(int)sizeof(desktop_theme_helper))return false;
     if(!desktop_helper_path[0]){const char*helper=getenv("MAINLINE_SHELL_HELPER");if(helper&&*helper)copy(desktop_helper_path,sizeof(desktop_helper_path),helper);else snprintf(desktop_helper_path,sizeof(desktop_helper_path),"%s/desktop.py",lib);}
     if(desktop_helper_path[0]!='/'){fprintf(stderr,"mainline-shell: desktop helper path must be absolute\n");return false;}

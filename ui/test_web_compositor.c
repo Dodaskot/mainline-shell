@@ -166,9 +166,11 @@ static void ui_take(struct ui *u, int fd, struct client *c) {
         if (fd == u->control_fd && u->frames_fd != u->control_fd) { u->stray++; continue; }
         msg[n] = 0;
         int fw = 0, fh = 0;
-        /* F<slot>:<w>x<h> (2026-11-20: frames carry their size, for the full screen of a video). */
-        if (n < 3 || msg[0] != 'F' || msg[1] < '0' || msg[1] > '1' || sscanf(msg + 2, ":%dx%d", &fw, &fh) != 2 ||
-            fw != WIDTH || fh != HEIGHT) fail("unexpected frame message");
+        unsigned generation = 0;
+        /* F<slot>:<w>x<h>:<generation> (2026-11-20: frames carry their size; Mainline: and its generation). */
+        if (n < 3 || msg[0] != 'F' || msg[1] < '0' || msg[1] > '1' ||
+            sscanf(msg + 2, ":%dx%d:%u", &fw, &fh, &generation) != 3 ||
+            fw != WIDTH || fh != HEIGHT || generation != 2) fail("unexpected frame message");
         int next = msg[1] - '0';
         if (u->slot >= 0 && u->slot != next) {
             const char release[] = {'A', (char)('0' + u->slot)};
@@ -217,7 +219,7 @@ int main(int argc, char **argv) {
     if (u.map == MAP_FAILED) fail("map");
 
     struct client c = {0};
-    struct wl_display *display = wl_display_connect("recovery-wayland");
+    struct wl_display *display = wl_display_connect("mainline-web");
     if (!display) fail("connect");
     struct wl_registry *registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, &c);
@@ -253,11 +255,12 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 2; i++) {
         int height = i == 0 ? 2400 : HEIGHT;
         char resize[32];
-        int length = snprintf(resize, sizeof(resize), "S%d %d", WIDTH, height);
+        /* Mainline: the size's generation travels back with every frame drawn for it. */
+        int length = snprintf(resize, sizeof(resize), "S%d %d %d", WIDTH, height, i + 1);
         c.configured = false;
         if (send(control[0], resize, (size_t)length, MSG_NOSIGNAL) != length) fail("resize request");
         wait_event(display, &c.configured);
-        if (c.width != WIDTH / 3 || c.height != height / 3) fail("resize configure");
+        if (c.width != WIDTH || c.height != height) fail("resize configure");
         check_idle_timer(pid);
     }
 

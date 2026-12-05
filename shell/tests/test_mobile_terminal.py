@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Drive the installed mobile Terminal through Home, a PTY resize and a Wayland clipboard."""
+"""Drive the mobile Terminal page through Home, the Recovery keyboard, PTY resizes and the renderer's clipboard."""
 import argparse
 from contextlib import ExitStack
 import csv
@@ -138,7 +138,7 @@ class TerminalAccessibility:
 
 
 def exercise(stage, control, result):
-    with tempfile.TemporaryDirectory(prefix="ml-mob-vte.", dir="/tmp") as name, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="ml-mob-term.", dir="/tmp") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
@@ -149,7 +149,7 @@ def exercise(stage, control, result):
             env[key] = str(directory)
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2",
                    LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", GDK_BACKEND="wayland",
-                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system", GTK_USE_PORTAL="0")
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system", GTK_USE_PORTAL="0", SHELL="/bin/sh")
         settings = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
         settings.mkdir(mode=0o700)
         (settings / "settings.json").write_text(json.dumps({"theme": "daylight", "effects": 2, "language": 0}))
@@ -160,7 +160,7 @@ def exercise(stage, control, result):
                            "private mobile Wayland display", session)
         env.update(XDG_RUNTIME_DIR=str(display.parent), WAYLAND_DISPLAY=display.name)
         state_dir = display.parent / "mainline-shell"
-        endpoint = wait_for(lambda: next(state_dir.glob("mobile-*.sock"), None), "mobile control socket", session)
+        wait_for(lambda: next(state_dir.glob("mobile-*.sock"), None), "mobile control socket", session)
         renderer = wait_for(lambda: int((state_dir / "shell.pid").read_text()) if (state_dir / "shell.pid").exists() else None,
                             "mobile renderer", session)
 
@@ -170,13 +170,9 @@ def exercise(stage, control, result):
         def state():
             return json.loads(run(control, "state"))
 
-        def terminal():
-            return next((window for window in state()["windows"] if window["app"] == TERMINAL_ID), None)
-
         def screen(label):
             path = result / (label + ".png")
             run("grim", path)
-            (result / (label + ".state.json")).write_text(json.dumps(state(), indent=2))
             trace = work / "pty.json"
             if trace.exists():
                 (result / (label + ".pty.json")).write_text(trace.read_text())
@@ -204,55 +200,39 @@ def exercise(stage, control, result):
 
         def word(label, expected):
             """Centre of the painted word expected, in layout coordinates, or None."""
-            path = screen(label)
-            hit = next((point for text, point in ocr(path) if ocr_text.matches(text, expected)), None)
-            toplevel = terminal()
-            if hit is None and toplevel:
-                # The keyboard grid and the navigation bar below the terminal disturb sparse
-                # segmentation of the whole frame; read the terminal toplevel on its own as well.
-                with Image.open(path) as frame:
-                    full = state()["outputs"][0]["rect"]
-                    sx, sy = frame.width / full["width"], frame.height / full["height"]
-                rect = toplevel["rect"]
-                crop = (round(rect["x"] * sx), round(rect["y"] * sy),
-                        round((rect["x"] + rect["width"]) * sx), round((rect["y"] + rect["height"]) * sy))
-                hit = next((point for text, point in ocr(path, crop) if ocr_text.matches(text, expected)), None)
-            return hit
+            return next((point for text, point in ocr(screen(label)) if ocr_text.matches(text, expected)), None)
 
         accessible = None
 
         def accessibility():
             nonlocal accessible
             if accessible is None:
-                accessible = TerminalAccessibility(renderer, window["pid"], session)
+                accessible = TerminalAccessibility(renderer, renderer, session)
                 stack.callback(accessible.close)
             return accessible
 
-        def painted_button(label, name, text):
-            """Click target of a terminal button whose label is painted inside it.
-
-            AT-SPI gives the button's place; OCR of exactly that rectangle in the
-            composited frame proves its label is visible there, in this orientation."""
-            def ready():
-                x, y, width, height = accessibility().button(name)
-                bounds = terminal()["rect"]
-                left, top = bounds["x"] + x, bounds["y"] + y
-                path = screen(label)
-                with Image.open(path) as frame:
-                    full = state()["outputs"][0]["rect"]
-                    sx, sy = frame.width / full["width"], frame.height / full["height"]
-                crop = (round(left * sx), round(top * sy), round((left + width) * sx), round((top + height) * sy))
-                read = " ".join(text for text, _ in ocr(path, crop, "7"))
-                (result / (label + ".button.txt")).write_text(f"{name}: {(left, top, width, height)}: {read}\n")
-                return (left + width // 2, top + height // 2) if ocr_text.contains(read, text) else None
-
-            return wait_for(ready, f"painted {text!r} on the accessible {name!r} button", session)
+        def button(name, minimum=1):
+            x, y, width, height = accessibility().button(name, minimum)
+            return x + width // 2, y + height // 2
 
         def click(point):
             bounds = state()["outputs"][0]["rect"]
             pointer.send(f"move {point[0]} {point[1]} {bounds['width']} {bounds['height']}")
             pointer.send("press")
             pointer.send("release")
+
+        def type_text(text):
+            rows = {"1234567890-=": 2, "qwertyuiop[]": 16, "asdfghjkl;'": 30, "zxcvbnm,./": 44}
+            shifted = dict(zip('!@#$%^&*()_+{}:"<>?', '1234567890-=[];\',./'))
+            codes = {char: start + index for chars, start in rows.items() for index, char in enumerate(chars)}
+            codes.update({" ": 57, "\n": 28})
+            for char in text:
+                if char in shifted:
+                    press(codes[shifted[char]], 1)
+                elif char.isupper():
+                    press(codes[char.lower()], 1)
+                else:
+                    press(codes[char])
 
         def press(code, mods=0):
             for message in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
@@ -266,6 +246,7 @@ def exercise(stage, control, result):
         wait_for(lambda: state()["outputs"][0]["transform"] == "90", "portrait output", session)
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
+
         def home_terminal():
             # Home's full-width tiles reach below a 640 lp portrait: the wheel brings the second row up.
             hit = word("01-home", "Terminal")
@@ -276,9 +257,10 @@ def exercise(stage, control, result):
             return hit
 
         click(wait_for(home_terminal, "Home Terminal tile", session))
-        window = wait_for(terminal, "mapped Mobile Terminal from Home", session)
-        assert window["focused"] and window["maximized"], window
-        assert wait_for(lambda: word("02-terminal", "Keyboard"), "Mobile Terminal controls", session)
+        assert wait_for(lambda: word("02-terminal", "Terminal"), "Terminal page title", session)
+        button("Keyboard")
+        assert not any(window["app"] in (TERMINAL_ID, "org.dodaskot.MainlineShell.Terminal") for window in state()["windows"]), \
+            "the Terminal is the renderer's page, not a separate client"
 
         keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
@@ -287,121 +269,75 @@ def exercise(stage, control, result):
         child = work / "pty-fixture.py"
         child.write_text(TUI)
         trace = work / "pty.json"
-        owner = stack.enter_context(subprocess.Popen(["wl-copy", "--foreground", "--type", "text/plain;charset=utf-8"],
-                                                     env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                                     stderr=subprocess.DEVNULL))
-        stack.callback(owner.terminate)
-        owner.stdin.write(f"python3 -B {child} {trace}".encode())
-        owner.stdin.close()
-        wait_for(lambda: subprocess.run(["wl-paste", "--no-newline"], env=env, capture_output=True,
-                                        text=True, timeout=4).stdout.startswith("python3 -B"), "Wayland offer", session)
-        press(47, 5)  # Ctrl+Shift+V to paste into VTE.
-        time.sleep(.28)
-        press(28)
+        # Typed on the hardware keyboard: a clipboard client (wl-copy) would be an application window of
+        # its own and take the phone's screen from the page for a moment.
+        type_text(f"python3 -B {child} {trace}\n")
 
         def pty():
             return json.loads(trace.read_text()) if trace.exists() else None
 
         start = wait_for(pty, "foreground PTY probe", session)
         assert start["uid"] == os.getuid() and start["tty"].startswith("/dev/pts/"), start
-        closed_height = terminal()["rect"]["height"]
-        portrait_output = state()["outputs"][0]["rect"]["height"]
-        assert closed_height <= portrait_output - 48, terminal()
-        screen("03-pty-before-ime")
-        click(painted_button("04-keyboard-action", "Keyboard", "Keyboard"))
+        assert start["term"] == "xterm-256color", start
+        screen("03-pty-before-keyboard")
+        click(button("Keyboard"))
         try:
-            wait_for(lambda: terminal()["rect"]["height"] < closed_height - 48, "committed portrait OSK area", session)
             portrait = wait_for(lambda: pty() if pty()["sizes"][-1]["rows"] < start["sizes"][-1]["rows"] else None,
-                                "SIGWINCH on opening the OSK", session)
+                                "SIGWINCH on opening the page keyboard", session)
         except RuntimeError as error:
-            screen("failed-portrait-ime")
-            raise RuntimeError(f"{error}; window={terminal()}, PTY={pty()}") from error
+            screen("failed-portrait-keyboard")
+            raise RuntimeError(f"{error}; PTY={pty()}") from error
         assert portrait["sizes"][-1]["columns"] == start["sizes"][-1]["columns"], portrait
-        open_height = terminal()["rect"]["height"]
-        open_reservation = portrait_output - open_height
-        assert open_height < closed_height - 48, terminal()
-        screen("05-portrait-ime")
+        assert portrait["sizes"][-1]["rows"] >= 4, ("rows above the keyboard", portrait)
+        screen("05-portrait-keyboard")
+        # The Recovery keyboard on the page types into the PTY: its own key w.
+        click(button("w"))
+        wait_for(lambda: "77" in pty()["received"], "a page key typed into the PTY", session)
         run(modes, "--transform", head["name"], "0")
-        landscape_output = wait_for(lambda: state()["outputs"][0]["rect"] if state()["outputs"][0]["transform"] == "normal" else None,
-                                    "landscape output", session)
-        # The bar keeps its strip; the keyboard's five rows shrink to keep under half of the turned output, so
-        # the terminal keeps rows of its own (the old keyboard kept its portrait height and left none).
-        strip = portrait_output - closed_height
-        assert open_reservation - strip >= 200, ("five full rows of keys in portrait", open_reservation, strip)
-        try:
-            wait_for(lambda: terminal()["rect"]["width"] == landscape_output["width"]
-                     and 48 <= terminal()["rect"]["height"] <= landscape_output["height"] - strip - 100
-                     and landscape_output["height"] - strip - terminal()["rect"]["height"] <= landscape_output["height"] // 2 + 12,
-                     "committed visible landscape area above the keys and the bar", session)
-        except RuntimeError as error:
-            screen("failed-landscape")
-            raise RuntimeError(f"{error}; window={terminal()}, PTY={pty()}") from error
-        landscape = wait_for(lambda: pty() if pty()["sizes"][-1]["columns"] > portrait["sizes"][-1]["columns"] else None,
-                             "SIGWINCH on rotation with the OSK visible", session)
+        wait_for(lambda: state()["outputs"][0]["transform"] == "normal", "landscape output", session)
+        landscape = wait_for(lambda: pty() if pty()["sizes"][-1]["columns"] != portrait["sizes"][-1]["columns"] else None,
+                             "SIGWINCH on rotation with the keyboard shown", session)
         assert landscape["sizes"][-1]["rows"] >= 2, landscape
-        assert terminal()["id"] == window["id"] and terminal()["pid"] == window["pid"]
-        screen("06-landscape-ime")
-        click(painted_button("07-keyboard-action", "Keyboard", "Keyboard"))
-        expected = landscape_output["height"] - (portrait_output - closed_height)
-        wait_for(lambda: abs(terminal()["rect"]["height"] - expected) <= 1,
-                 f"committed restored area of {expected} lp", session)
-        restored = wait_for(lambda: pty() if pty()["sizes"][-1]["rows"] > landscape["sizes"][-1]["rows"] else None,
-                            "SIGWINCH on hiding the OSK", session)
-        assert restored["sizes"][-1]["columns"] == landscape["sizes"][-1]["columns"], restored
+        screen("06-landscape-keyboard")
+        click(button("Keyboard"))
+        restored = wait_for(lambda: pty() if pty()["sizes"][-1]["rows"] > landscape["sizes"][-1]["rows"]
+                            or pty()["sizes"][-1]["columns"] > landscape["sizes"][-1]["columns"] else None,
+                            "SIGWINCH on hiding the keyboard", session)
         run(modes, "--transform", head["name"], "90")
-        wait_for(lambda: terminal()["rect"]["width"] == head["rect"]["height"] and terminal()["rect"]["height"] == closed_height,
-                 "committed portrait terminal area", session)
-        returned = wait_for(lambda: pty() if pty()["sizes"][-1]["columns"] == start["sizes"][-1]["columns"] else None,
+        returned = wait_for(lambda: pty() if (pty()["sizes"][-1]["columns"], pty()["sizes"][-1]["rows"]) ==
+                            (start["sizes"][-1]["columns"], start["sizes"][-1]["rows"]) else None,
                             "SIGWINCH on return to portrait", session)
-        assert returned["pid"] == start["pid"] and returned["sizes"][-1]["rows"] == start["sizes"][-1]["rows"]
+        assert returned["pid"] == start["pid"]
         screen("08-portrait-restored")
-        x, y, width, height = accessibility().button("Up", 48)
-        bounds = terminal()["rect"]
-        assert x >= 0 and y >= 0 and x + width <= bounds["width"] and y + height <= bounds["height"], (
-            "Up touch target outside the committed terminal", (x, y, width, height), bounds)
-        click((bounds["x"] + x + width // 2, bounds["y"] + y + height // 2))
+        click(button("Up", 32))
         try:
             arrow = wait_for(lambda: pty() if "1b4f41" in pty()["received"] else None,
                              "Up in application cursor mode (SS3 A)", session)
         except RuntimeError as error:
             screen("failed-application-up")
-            raise RuntimeError(f"{error}; Up={(x, y, width, height)}, window={terminal()}, "
-                               f"PTY={pty()}") from error
+            raise RuntimeError(f"{error}; PTY={pty()}") from error
 
-        press(68, 1)  # Shift+F10 opens the native terminal menu.
-        wait_for(lambda: word("09-context-menu", "Preferences"), "visible terminal context menu", session)
-        # The keyboard menu initially selects Copy. Select all is the third
-        # row. Keep the Wayland popup's keyboard grab for the whole action.
-        press(108)
-        press(108)
-        press(28)
+        click(button("Terminal controls"))
+        wait_for(lambda: word("09-context-menu", "Select"), "visible terminal menu", session)
+        click(button("Select all"))
         screen("09-selection-after-menu")
-
-        def clipboard(*options):
-            try:
-                result = subprocess.run(["wl-paste", *options], env=env, capture_output=True, text=True, timeout=2)
-            except subprocess.TimeoutExpired:
-                return None
-            return result.stdout if MARKER in result.stdout else None
-
-        # A Wayland roundtrip from the test pointer does not mean GTK has
-        # released the popup grab or published the VTE selection yet.
-        wait_for(lambda: clipboard("--primary"), "selected Unicode output", session)
         press(46, 5)  # Ctrl+Shift+C copies without interrupting the PTY child.
+        time.sleep(.2)
+        assert not pty()["received"].endswith("03"), "copy sent Ctrl+C"
+        press(47, 5)  # Ctrl+Shift+V: the renderer's own clipboard gives the copied Unicode back to the PTY.
         try:
-            copied = wait_for(clipboard, "copied Unicode", session)
+            wait_for(lambda: MARKER.encode().hex() in pty()["received"], "copied Unicode pasted back", session)
         except RuntimeError:
             screen("09-copy-failed")
             raise
-        assert copied and pty()["pid"] == start["pid"]
+        assert pty()["pid"] == start["pid"]
         screen("09-unicode-selection")
         os.kill(renderer, signal.SIGUSR2)
         wait_for(lambda: word("10-home-resume", "Favorites"), "Home visibly opened", session)
-        favorites_label = word("10-home-resume", "Favorites")
 
         def resume_row():
-            # Continue follows Favorites (the owner's reference) and may lie below a 640 lp fold: scroll to it,
-            # then the Terminal row is the "Terminal" painted below the "Continue" heading.
+            # Continue follows Favorites and may lie below a 640 lp fold: scroll to it, then the
+            # Terminal row is the "Terminal" painted below the "Continue" heading.
             hits = list(ocr(screen("10-home-resume")))
             heading = next((point for text, point in hits if ocr_text.matches(text, "Continue")), None)
             rows = [point for text, point in hits if ocr_text.matches(text, "Terminal")]
@@ -411,21 +347,27 @@ def exercise(stage, control, result):
                 pointer.send(f"move {bounds['width'] // 2} {bounds['height'] // 2} {bounds['width']} {bounds['height']}")
                 pointer.send("scroll 30")
                 return None
-            return heading, row
+            return row
 
-        continue_label, terminal_label = wait_for(resume_row, "Home Continue gives the terminal a labeled resume row",
-                                                  session)
-        assert favorites_label, "Home visibly opened with Favorites"
-        click(terminal_label)
-        wait_for(lambda: word("11-resumed-terminal", "Keyboard"), "original terminal visibly resumed", session)
-        assert terminal()["id"] == window["id"] and terminal()["pid"] == window["pid"]
-        screen("11-resumed-terminal")
-        click(painted_button("12-exit-action", "Exit terminal", "Exit"))
-        wait_for(lambda: terminal() is None, "mobile terminal closed", session)
-        return {"window": window, "before": start, "portrait_ime": portrait, "landscape_ime": landscape,
+        click(wait_for(resume_row, "Home Continue gives the terminal a resume row", session))
+        button("Keyboard")
+        wait_for(lambda: word("11-resumed-terminal", "Terminal"), "the same terminal visibly resumed", session)
+        assert pty()["pid"] == start["pid"], "the shell kept running behind Home"
+        click(button("Terminal controls"))
+        click(button("Exit terminal"))
+
+        def probe_gone():
+            try:
+                os.kill(start["pid"], 0)
+            except ProcessLookupError:
+                return True
+            return False
+
+        wait_for(probe_gone, "Exit terminal ends the shell and its program", session)
+        screen("12-closed")
+        return {"before": start, "portrait_keyboard": portrait, "landscape_keyboard": landscape,
                 "landscape_after_hide": restored, "returned": returned, "unicode_clipboard": MARKER,
-                "application_up_bytes": arrow["received"], "up_button_lp": [x, y, width, height],
-                "labeled_continue_row": True, "same_window_and_pty": True, "closed": True}
+                "application_up_bytes": arrow["received"], "resumed_same_pty": True, "closed": True}
 
 
 if __name__ == "__main__":
@@ -437,4 +379,4 @@ if __name__ == "__main__":
     args.results.mkdir(parents=True, exist_ok=True)
     receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve())
     (args.results / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
-    print("PASS native mobile Terminal, current-user PTY, SIGWINCH, selection and Unicode clipboard")
+    print("PASS mobile Terminal page, current-user PTY, SIGWINCH, selection and Unicode clipboard")

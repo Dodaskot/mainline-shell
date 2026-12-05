@@ -170,7 +170,7 @@ static Rect mobile_browser_page_viewport(const App *a){
 static bool mobile_browser_frame_ready(const App *a,Rect view){
     return (mobile_browser_fixed(a)||mobile_browser_fullscreen(a))&&a->web_visible&&a->web_frame_generation&&
         a->web_frame_generation==a->web_viewport_generation&&
-        a->web_fw==view.w&&a->web_fh==view.h&&web_page_shown(a);
+        a->web_css_width==view.w&&a->web_css_height==view.h&&web_page_shown(a);
 }
 
 static bool mobile_browser_notice_active(const App *a){
@@ -184,15 +184,19 @@ static bool mobile_browser_live_frame(const App *a){
 static void mobile_browser_request_viewport(App *a){
     if(a->web_fd<0||(!mobile_browser_fixed(a)&&!mobile_browser_fullscreen(a))||a->web_menu||a->web_grid)return;
     Rect view=mobile_browser_page_viewport(a);
-    if(!view.w||!view.h||(view.w==a->web_viewport_width&&view.h==a->web_viewport_height))return;
+    int pixel_width,pixel_height;
+    shell_wl_browser_pixels(a,view,&pixel_width,&pixel_height);
+    if(!view.w||!view.h||(view.w==a->web_css_width&&view.h==a->web_css_height&&
+                          pixel_width==a->web_viewport_width&&pixel_height==a->web_viewport_height))return;
     unsigned next=a->web_viewport_generation+1u;
     if(!next)next=1;
-    char message[48];
-    snprintf(message,sizeof(message),"v%u %d %d",next,view.w,view.h);
+    char message[80];
+    snprintf(message,sizeof(message),"v%u %d %d %d %d",next,view.w,view.h,pixel_width,pixel_height);
     if(web_send(a,message)){
         a->web_viewport_generation=next;
-        a->web_viewport_width=view.w;
-        a->web_viewport_height=view.h;
+        a->web_css_width=view.w;a->web_css_height=view.h;
+        a->web_viewport_width=pixel_width;
+        a->web_viewport_height=pixel_height;
         a->web_x=a->web_y=-1;
     }
 }

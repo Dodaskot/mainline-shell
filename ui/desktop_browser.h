@@ -77,14 +77,18 @@ static Rect desktop_browser_page_viewport(void){
 static void desktop_browser_request_viewport(App *a){
     if(a->web_fd<0||!desktop_browser_fixed(a)||web_slot_pixels(a)!=WEB_DESKTOP_SLOT_PIXELS)return;
     Rect box=desktop_browser_page_viewport();
-    if(!box.w||!box.h||(box.w==a->web_viewport_width&&box.h==a->web_viewport_height))return;
+    int pixel_width,pixel_height;
+    shell_wl_browser_pixels(a,box,&pixel_width,&pixel_height);
+    if(!box.w||!box.h||(box.w==a->web_css_width&&box.h==a->web_css_height&&
+                        pixel_width==a->web_viewport_width&&pixel_height==a->web_viewport_height))return;
     unsigned generation=a->web_viewport_generation+1u;
     if(!generation)generation=1;
-    char command[48];
-    snprintf(command,sizeof(command),"v%u %d %d",generation,box.w,box.h);
+    char command[80];
+    snprintf(command,sizeof(command),"v%u %d %d %d %d",generation,box.w,box.h,pixel_width,pixel_height);
     if(web_send(a,command)){
         a->web_viewport_generation=generation;
-        a->web_viewport_width=box.w;a->web_viewport_height=box.h;
+        a->web_css_width=box.w;a->web_css_height=box.h;
+        a->web_viewport_width=pixel_width;a->web_viewport_height=pixel_height;
         a->web_x=a->web_y=-1;
     }
 }
@@ -95,7 +99,7 @@ static bool desktop_browser_live_frame(const App *a){
 
 static bool desktop_browser_input_ready(const App *a,Rect box){
     return desktop_browser_live_frame(a)&&a->web_frame_generation==a->web_viewport_generation&&
-           a->web_fw==box.w&&a->web_fh==box.h;
+           a->web_css_width==box.w&&a->web_css_height==box.h;
 }
 
 static bool desktop_browser_point(App *a,Rect box,double x,double y,char action){

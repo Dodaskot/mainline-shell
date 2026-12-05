@@ -7,8 +7,8 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
 license=('MIT' 'CC0-1.0')
 depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon'
-         'python' 'python-gobject' 'glib2' 'dbus' 'wl-clipboard' 'webkit2gtk-4.1'
-         'python-cairo' 'gtk3' 'gtk-layer-shell' 'vte3' 'mesa' 'libglvnd' 'wlroots0.20'
+         'python' 'python-gobject' 'glib2' 'dbus' 'chromium'
+         'python-cairo' 'gtk3' 'gtk-layer-shell' 'mesa' 'libglvnd' 'wlroots0.20'
          'json-c' 'gtklock' 'wlr-randr' 'libdrm' 'libxau' 'libinput' 'cairo' 'pixman' 'util-linux'
          'pacman' 'gnupg')
 makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'cmake' 'qt6-declarative')

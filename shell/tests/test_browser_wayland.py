@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise WebKit links, tab history and downloads through the C interface on Wayland."""
+"""Exercise Chromium links, tab history and downloads through the C interface on Wayland."""
 import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,7 +17,7 @@ from PIL import Image
 
 from test_sway_session import ROOT, VirtualPointer, wait_for
 sys.path.insert(0, str(ROOT / 'shell'))
-from browser_policy import sandbox_permission_denied
+import web_session
 
 
 PAYLOAD = bytes(range(256)) * 8192
@@ -81,7 +81,9 @@ def exercise(artifacts, work, server):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), HOME=str(work), XDG_CONFIG_HOME=str(work/'config'),
                XDG_DATA_HOME=str(work/'data'), XDG_CACHE_HOME=str(work/'cache'), WLR_BACKENDS='headless',
                WLR_RENDERER='pixman', WLR_LIBINPUT_NO_DEVICES='1', MAINLINE_SHELL_LIBDIR=str(ROOT/'shell'),
-               GIO_USE_VFS='local', GSETTINGS_BACKEND='memory')
+               GIO_USE_VFS='local', GSETTINGS_BACKEND='memory',
+               # No name resolves but the fixture's own address: the test never reaches another network.
+               MAINLINE_SHELL_BROWSER_HOST_RULES='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
     for key in ('WAYLAND_DISPLAY', 'DISPLAY', 'SWAYSOCK'):
         env.pop(key, None)
     config = work / 'sway.conf'
@@ -116,7 +118,7 @@ def exercise(artifacts, work, server):
             def grid_visible(name, expected):
                 with Image.open(capture(name)) as frame:
                     image = frame.convert('RGB')
-                    # The card interiors carry the thumbnail of each WebKit view.
+                    # The card interiors carry the thumbnail of each page.
                     right = expected[1] if expected[1] is not None else image.getpixel((370, 700))
                     return [image.getpixel((x, 280)) for x in (160, 370)] == [expected[0], right]
 
@@ -130,10 +132,10 @@ def exercise(artifacts, work, server):
             capture('address')
             subprocess.run(['wtype', '-s', '250', '-k', 'Return'], env=env, check=True)
             wait_for(lambda: '/' in server.requests, 'first HTTP request', shell, 16)
-            wait_for(lambda: page_visible('first', (18, 102, 164)), 'first WebKit frame', shell, 14)
+            wait_for(lambda: page_visible('first', (18, 102, 164)), 'first Chromium frame', shell, 14)
             tap(250, 500)
             wait_for(lambda: '/next' in server.requests, 'link opened by pointer', shell)
-            wait_for(lambda: page_visible('second', (50, 120, 68)), 'second WebKit frame', shell, 14)
+            wait_for(lambda: page_visible('second', (50, 120, 68)), 'second Chromium frame', shell, 14)
             def show_grid():
                 tap(586, 130)
                 time.sleep(.45)
@@ -148,7 +150,7 @@ def exercise(artifacts, work, server):
                 tap(x, 150)
 
             tap(250, 500)
-            wait_for(lambda: page_visible('linked-tab', (166, 84, 50)), 'link opened in WebKit', shell)
+            wait_for(lambda: page_visible('linked-tab', (166, 84, 50)), 'link opened in Chromium', shell)
             tap(250, 500)
             wait_for(lambda: page_visible('linked-detail', (156, 129, 46)), 'linked tab detail', shell)
             choose_card(165)
@@ -209,7 +211,8 @@ def exercise(artifacts, work, server):
             result = folder/'Report (1).bin'
             wait_for(result.is_file, 'atomic publication', shell)
             assert result.read_bytes() == PAYLOAD and (folder/'Report.bin').read_bytes() == b'existing file'
-            assert not list(folder.glob('.mainline-browser-part-*'))
+            # The engine's private staging folder stays while it runs, empty; it goes with the Browser.
+            assert not [path for path in folder.glob('.mainline-browser-part-*/*')]
             downloads = wait_for(lambda: frame('Downloads'), 'completed Downloads', shell)
             selected = wait_for(lambda: child(downloads, result.name, Atspi.Role.PUSH_BUTTON),
                                 'downloaded entry in the native browser list', shell)
@@ -223,7 +226,7 @@ def exercise(artifacts, work, server):
             capture('download-in-files')
             return {'download_name': result.name, 'bytes': len(PAYLOAD), 'sha256': hashlib.sha256(PAYLOAD).hexdigest(),
                     'partial_hidden': True, 'existing_preserved': True, 'opened_in_files': True,
-                    'native_page_render': True, 'backend': 'WebKitGTK 4.1 on Wayland',
+                    'native_page_render': True, 'backend': 'Chromium in the off-screen web compositor',
                     'requests': server.requests, 'pixel_colors': ['1266a4', '327844', 'a65432', '9c812e'],
                     'keyboard_shortcuts': ['Alt+Left', 'Alt+Right', 'Ctrl+R', 'F5', 'Ctrl+T', 'Ctrl+W'],
                     'held_shortcut_opened_one_tab': True, 'new_tab_address_focused': True,
@@ -244,8 +247,10 @@ def main():
     parser.add_argument('--artifacts', type=Path, required=True)
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    if sandbox_permission_denied():
-        result = {'native_page_render': False, 'reason': 'system policy refused the WebKit user namespace'}
+    if web_session.engine_path() is None:
+        result = {'native_page_render': False, 'reason': 'Chromium is not installed'}
+    elif web_session.sandbox_policy() == 'denied':
+        result = {'native_page_render': False, 'reason': 'system policy refused the Chromium sandbox'}
     else:
         if not shutil.which('wtype'):
             raise RuntimeError('Install wtype to exercise the virtual Wayland keyboard')

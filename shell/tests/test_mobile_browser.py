@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise a real WebKit page in the private native mobile compositor."""
+"""Exercise a real Chromium page in the private native mobile compositor."""
 import argparse
 from contextlib import ExitStack
-from ctypes import CDLL
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -25,7 +24,10 @@ from gi.repository import Atspi, GLib
 
 from test_motion_wayland import process
 from test_native_bindings import build_input
-from test_sway_session import VirtualPointer, wait_for
+from test_sway_session import ROOT, VirtualPointer, wait_for
+import sys
+sys.path.insert(0, str(ROOT / 'shell'))
+import web_session  # noqa: E402
 
 
 PAGES = {
@@ -191,7 +193,8 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
             env[key] = str(directory)
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / 'lib/mainline-shell'), MAINLINE_SHELL_MOBILE_SCALE='2',
                    LANG='C.UTF-8', LC_ALL='C.UTF-8', GIO_USE_VFS='local', GDK_BACKEND='wayland',
-                   DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={work}/absent-system', GTK_USE_PORTAL='0')
+                   DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={work}/absent-system', GTK_USE_PORTAL='0',
+               MAINLINE_SHELL_BROWSER_HOST_RULES='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
         if cpu:
             env['MAINLINE_SHELL_GPU'] = str(work / 'absent-gles')
         downloads = Path(env['HOME']) / 'Received over Browser'
@@ -429,8 +432,10 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
             wait_for(lambda: probe('/article', 358), 'focused browser clipboard fixture', session)
             wait_for(lambda: web_frame('clipboard-form', (50, 120, 68), settled=True),
                      'clipboard form painted', session)
-            mapped = any(path.is_socket() for path in runtime.glob('ml-web.*/wayland-0'))
-            assert mapped == direct_profile, 'Wrong browser backend for the clipboard regression'
+            mapped = any(path.is_socket() for path in Path(env['XDG_RUNTIME_DIR']).glob('mainline-web.*/mainline-web'))
+            # Chromium always draws on the session's own off-screen display, never the outer one.
+            assert mapped, 'The browser is not on its private display'
+            assert not state()['windows'], state()['windows']
 
             def field(name, value, since=0):
                 return next((row for row in reversed(server.views[since:])
@@ -549,7 +554,7 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
 
         if video:
             private_display = wait_for(
-                lambda: next((path for path in runtime.glob('ml-web.*/wayland-0') if path.is_socket()), None),
+                lambda: next((path for path in runtime.glob('mainline-web.*/mainline-web') if path.is_socket()), None),
                 'mapped Browser on its private display', session)
             assert all(path.stat().st_mode & 0o777 == 0o700 for path in (private_display, private_display.parent))
             assert not state()['windows'], 'The Browser created a window on the outer display'
@@ -571,9 +576,9 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
                 if rgb[channel] > 225 and all(rgb[index] < 30 for index in range(3) if index != channel):
                     return rgb
 
-            library = CDLL('libwebkit2gtk-4.1.so.0')
-            version = tuple(getattr(library, f'webkit_get_{part}_version')() for part in ('major', 'minor', 'micro'))
-            results = {'webkit_version': version}
+            engine = web_session.engine_path()
+            version = subprocess.run([engine, '--version'], capture_output=True, text=True, timeout=20).stdout.strip()
+            results = {'engine_version': version}
             try:
                 for target, button_y in (('div', 220), ('video', 268)):
                     since = len(server.views)
@@ -716,8 +721,10 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         wait_for(lambda: web_frame('11-tab-history', (50, 120, 68)), 'restored article tab', session)
         previous = sum(row.get('page') == ['/'] for row in server.views)
         click_control('Back', height=48)
-        wait_for(lambda: sum(row.get('page') == ['/'] for row in server.views) > previous,
-                 'back restored the first WebKit document', session)
+        # Chromium may restore the page from its back/forward cache without asking the server again:
+        # the restored pixels are the proof, a new request is not required.
+        wait_for(lambda: sum(row.get('page') == ['/'] for row in server.views) > previous
+                 or web_frame('12-page-back', (18, 102, 164)), 'back restored the first document', session)
         wait_for(lambda: web_frame('12-page-back', (18, 102, 164)), 'back history in restored tab', session)
         click_control('Browser menu', height=48)
         find('Close')

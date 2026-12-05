@@ -46,7 +46,9 @@ home-stats-gpu-test: test_home_stats_gpu.c recovery_ui.c json_min.c $(UI_HEADERS
 # wayland-protocols; the phone's build is musl (see docs/browser-fps-20261120.uk.md).
 WAYLAND_PROTOCOLS ?= /usr/share/wayland-protocols
 WL = .web-compositor-test
-web-compositor-test: web_compositor.c web_dmabuf.h test_web_compositor.c
+WEB_COMPOSITOR_PROTOCOLS = $(WL)/xdg-shell-protocol.c $(WL)/linux-dmabuf-protocol.c $(WL)/presentation-time-protocol.c \
+	$(WL)/fractional-scale-protocol.c $(WL)/viewporter-protocol.c
+$(WL)/protocols.stamp:
 	mkdir -p $(WL)
 	wayland-scanner server-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $(WL)/xdg-shell-server-protocol.h
 	wayland-scanner client-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $(WL)/xdg-shell-client-protocol.h
@@ -56,10 +58,19 @@ web-compositor-test: web_compositor.c web_dmabuf.h test_web_compositor.c
 	wayland-scanner server-header $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml $(WL)/presentation-time-server-protocol.h
 	wayland-scanner client-header $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml $(WL)/presentation-time-client-protocol.h
 	wayland-scanner private-code $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml $(WL)/presentation-time-protocol.c
-	$(CC) -std=c17 -O2 -Wall -Wextra -Werror -I$(WL) web_compositor.c $(WL)/xdg-shell-protocol.c $(WL)/linux-dmabuf-protocol.c $(WL)/presentation-time-protocol.c -lwayland-server -o $(WL)/web-compositor
+	wayland-scanner server-header $(WAYLAND_PROTOCOLS)/staging/fractional-scale/fractional-scale-v1.xml $(WL)/fractional-scale-v1-server-protocol.h
+	wayland-scanner private-code $(WAYLAND_PROTOCOLS)/staging/fractional-scale/fractional-scale-v1.xml $(WL)/fractional-scale-protocol.c
+	wayland-scanner server-header $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml $(WL)/viewporter-server-protocol.h
+	wayland-scanner private-code $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml $(WL)/viewporter-protocol.c
+	touch $@
+# The Browser's off-screen compositor (Mainline: Chromium's window, at the shell's density, into fd 5).
+mainline-web-compositor: web_compositor.c web_dmabuf.h $(WL)/protocols.stamp
+	$(CC) -std=c17 -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -I$(WL) web_compositor.c \
+		$(WEB_COMPOSITOR_PROTOCOLS) -lwayland-server -o $@
+web-compositor-test: mainline-web-compositor test_web_compositor.c
 	$(CC) -std=c17 -O2 -Wall -Wextra -Werror -I$(WL) test_web_compositor.c $(WL)/xdg-shell-protocol.c $(WL)/presentation-time-protocol.c -lwayland-client -o $(WL)/test-web-compositor
-	./$(WL)/test-web-compositor ./$(WL)/web-compositor direct
-	./$(WL)/test-web-compositor ./$(WL)/web-compositor relay
+	./$(WL)/test-web-compositor ./mainline-web-compositor direct
+	./$(WL)/test-web-compositor ./mainline-web-compositor relay
 
 integration: a22x-recovery-ui
 	python3 tools/test_integration.py
@@ -88,6 +99,11 @@ usb-ui-integration: a22x-recovery-ui
 terminal-model-test: test_terminal_model.c terminal_model.h
 	$(CC) $(CFLAGS) test_terminal_model.c $(LDFLAGS) -o terminal-model-test $(LDLIBS)
 	./terminal-model-test
+
+.PHONY: shell-terminal-model-test
+shell-terminal-model-test: test_shell_terminal_model.c terminal_model.h
+	$(CC) $(CFLAGS) test_shell_terminal_model.c $(LDFLAGS) -o shell-terminal-model-test $(LDLIBS)
+	./shell-terminal-model-test
 
 terminal-ui-test: test_terminal_ui.c recovery_ui.c json_min.c $(UI_HEADERS)
 	$(CC) $(CFLAGS) test_terminal_ui.c json_min.c $(LDFLAGS) -o terminal-ui-test $(LDLIBS)
@@ -258,9 +274,9 @@ MS_PROTOCOLS = $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol
 	$(MS_WL)/fractional-scale-protocol.c $(MS_WL)/viewporter-protocol.c $(MS_WL)/wlr-output-management-protocol.c
 MS_WL_CFLAGS = $(shell pkg-config --cflags wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk)
 MS_WL_LIBS = $(shell pkg-config --libs wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk)
-MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h $(MS_WL)/protocols.stamp
+MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h shell_terminal.h terminal_pty.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h $(MS_WL)/protocols.stamp
 .PHONY: wayland wayland-clean
-wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes
+wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor
 
 mainline-shell-output-modes: output_modes.c wayland-protocols/wlr-output-management-unstable-v1.xml
 	mkdir -p $(MS_WL)
@@ -311,7 +327,8 @@ mainline-shell-player: ../media/a22x_media.c
 	$(CC) $(CFLAGS) -std=gnu11 -DMAINLINE_SHELL $(shell pkg-config --cflags $(MS_MEDIA_LIBS)) $< $(LDFLAGS) -o $@ $(shell pkg-config --libs $(MS_MEDIA_LIBS)) -pthread
 
 wayland-clean:
-	rm -f mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes
+	rm -f mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor
+	rm -rf $(WL)
 	rm -rf $(MS_WL)
 
 .PHONY: wayland-input-test

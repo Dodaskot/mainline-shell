@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Verify the terminal's clipboard shortcuts in both native keyboard groups."""
+"""Verify the renderer Terminal's clipboard shortcuts and menu in both native keyboard groups."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -18,16 +18,8 @@ from test_native_bindings import build_input
 from test_sway_session import wait_for
 
 
-TERMINAL_MARKER = "VTE-GROUP • Ґанок"
+TERMINAL_MARKER = "PTY-GROUP • Ґанок"
 CLIPBOARD_MARKER = "External Unicode • Єнот 42"
-TERMINAL_FIXTURE = """
-import sys
-from desktop_terminal import Terminal
-
-app = Terminal(sys.argv[1])
-app.shell = "/bin/bash"
-sys.exit(app.run(["mainline-terminal"]))
-"""
 FOREGROUND_FIXTURE = """
 from pathlib import Path
 import signal
@@ -47,13 +39,13 @@ signal.pause()
 
 def exercise(lib, artifacts, group, expected_letter):
     artifacts.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="vte-group-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="term-group-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
         home = runtime / "home"
         home.mkdir()
         (runtime / "foreground.py").write_text(FOREGROUND_FIXTURE)
         (home / ".bashrc").write_text(f"""
-PS1='vte $ '
+PS1='term $ '
 printf '%s\n' '{TERMINAL_MARKER}'
 test -t 0 && test -t 1 && tty > "$ML_PROBE/tty"
 IFS= read -r layout
@@ -72,8 +64,9 @@ python3 "$ML_PROBE/foreground.py" "$ML_PROBE"
                                                  artifacts / "compositor.log"))
         env["WAYLAND_DISPLAY"] = wait_for(lambda: next((s.name for s in runtime.glob("wayland-*") if s.is_socket()), None),
                                           "private direct Wayland output", compositor)
-        terminal = stack.enter_context(process([sys.executable, "-B", "-c", TERMINAL_FIXTURE, home],
-                                               dict(env, PYTHONPATH=str(lib)), artifacts / "terminal.log"))
+        terminal = stack.enter_context(process([lib.parent.parent / "bin/mainline-shell", "--desktop-page", "terminal",
+                                                "--directory", home], dict(env, SHELL="/bin/bash"),
+                                               artifacts / "terminal.log"))
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
@@ -129,12 +122,13 @@ python3 "$ML_PROBE/foreground.py" "$ML_PROBE"
         assert contents("paste") == CLIPBOARD_MARKER, (group, contents("paste"))
         wait_for((runtime / "foreground-ready").exists, "foreground PTY process", terminal)
 
-        key(68, 1)       # Shift+F10
+        key(68, 1)       # Shift+F10: the menu opens on Copy (nothing is selected yet)
         time.sleep(.25)
+        snap("02-menu")
         key(108)
         key(108)
-        key(28)          # Select All
-        wait_for(lambda: TERMINAL_MARKER in clipboard("--primary"), "real VTE selection", terminal)
+        key(28)          # Select all
+        time.sleep(.25)
         snap("02-selection")
         key(46, 5)       # Ctrl+Shift+physical C
 
@@ -157,6 +151,7 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     args = parser.parse_args()
     lib = args.stage.resolve() / "lib/mainline-shell"
+    assert not (lib / "desktop_terminal.py").exists(), "the GTK terminal is not installed"
     proof = {group: exercise(lib, args.artifacts.resolve() / group, index, letter)
              for index, (group, letter) in enumerate((("us", "a"), ("ua", "ф")))}
     (args.artifacts / "receipt.json").write_text(json.dumps(proof, ensure_ascii=False, indent=2) + "\n")

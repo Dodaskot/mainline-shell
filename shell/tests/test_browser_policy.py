@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Browser startup denial and explicit, isolated GIO URI dispatch."""
+"""Chromium's sandbox decision (web_session.sandbox_policy) and explicit, isolated GIO URI dispatch."""
+import io
 import json
 import os
 from pathlib import Path
@@ -8,47 +9,42 @@ import subprocess
 import sys
 import tempfile
 import time
-from unittest.mock import patch
 
 SHELL = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SHELL))
-from browser_policy import (SANDBOX_OVERRIDE, address, sandbox_impossible, sandbox_permission_denied,
-                            sandbox_policy, tracer)
+from web_session import (address, engine_arguments, namespaces_available, sandbox_impossible, sandbox_policy,
+                         setuid_helper, tracer)
 
 
-def check_probe():
-    scenarios = [
-        (False, 1, b'bwrap: setting up uid map: Permission denied', True),
-        (False, 1, b'bwrap: Creating new namespace failed: Operation not permitted', True),
-        (False, 1, b'bwrap: No permissions to create new namespace', True),
-        (False, 1, b'bwrap: No permissions to create a new namespace, likely because the kernel does not allow '
-                   b'non-privileged user namespaces.', True),
-        (False, 1, b"bwrap: Can't mount proc on /newroot/proc: Operation not permitted", True),
-        (False, 1, b"bwrap: Can't open source /usr: Permission denied", False),
-        (False, 1, b'bwrap: Creating new namespace failed: No space left on device', False),
-        (False, -6, b'Failed to fully launch dbus-proxy: Child process exited with code 1', False),
-        (False, 1, b'bwrap: execvp /usr/bin/true: Permission denied', False),
-        (False, 0, b'', False),
-        (False, 1, b'bwrap: execvp /usr/bin/true: No such file or directory', False),
-        (True, 1, b'bwrap: setting up uid map: Permission denied', False),
-    ]
-    for flatpak, code, error, expected in scenarios:
-        result = subprocess.CompletedProcess([], code, stderr=error)
-        with patch('browser_policy.Path.exists', return_value=flatpak), \
-             patch('browser_policy.subprocess.run', return_value=result) as run:
-            assert sandbox_permission_denied() == expected
-            if not flatpak:
-                argv = run.call_args.args[0]
-                assert argv[0] == '/usr/bin/bwrap' and argv[-2:] == ['--', '/usr/bin/true']
-                assert {'--unshare-uts', '--unshare-pid', '--unshare-ipc', '--proc', '--dev'} <= set(argv)
-                assert '--unshare-user' not in argv and '--unshare-all' not in argv
-            else:
-                run.assert_not_called()
-    return len(scenarios)
+def check_probe(root):
+    """The namespace probe answers for this very process, and the setuid helper must really be setuid root."""
+    assert namespaces_available() in (True, False)
+    plain = root / 'chrome-sandbox'
+    plain.write_text('')
+    plain.chmod(0o755)
+    assert setuid_helper((str(plain), str(root / 'absent'))) is None
+    # Chromium's arguments: the PC keeps site isolation, the phone keeps the Recovery's choice; the sandbox
+    # is never switched off by an argument unless the decision says so; host rules only from the test hook.
+    desktop = engine_arguments('/chromium', '/p', '/c', False, environ={})
+    phone = engine_arguments('/chromium', '/p', '/c', True, environ={})
+    assert not any('site-isolation' in a or 'site-per-process' in a or 'IsolateOrigins' in a for a in desktop), desktop
+    assert '--disable-site-isolation-trials' in phone
+    assert '--no-sandbox' not in desktop + phone
+    assert '--no-sandbox' in engine_arguments('/chromium', '/p', '/c', True, sandboxed=False, environ={})
+    assert not any(a.startswith('--host-resolver-rules') for a in desktop)
+    rules = engine_arguments('/chromium', '/p', '/c', False, environ={
+        'MAINLINE_SHELL_BROWSER_HOST_RULES': 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'})
+    assert '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' in rules
+    hostile = engine_arguments('/chromium', '/p', '/c', False, environ={
+        'MAINLINE_SHELL_BROWSER_HOST_RULES': 'x --no-sandbox'})
+    assert not any(a.startswith('--host-resolver-rules') for a in hostile) and '--no-sandbox' not in hostile
+    assert '--remote-debugging-pipe' in desktop and '--remote-debugging-port' not in ' '.join(desktop)
+    assert desktop[-1] == '--user-data-dir=/p'
+    return 9
 
 
 def check_preview(root):
-    """WebKit loses its sandbox only in the Android preview's PRoot guest, where no namespace starts."""
+    """Chromium loses its sandbox only in the Android preview's PRoot guest, where no namespace starts."""
     status = root / 'status'
     proc = root / 'proc'
     for pid, name in ((4321, 'proot'), (77, 'strace')):
@@ -64,47 +60,36 @@ def check_preview(root):
     assert tracer(status, proc) == ''
     assert tracer(root / 'absent', proc) == ''
 
-    refused = subprocess.CompletedProcess([], 1, stderr=b'bwrap: Creating new namespace failed: Invalid argument\n')
-    denied = subprocess.CompletedProcess([], 1, stderr=b'bwrap: setting up uid map: Permission denied\n')
-    works = subprocess.CompletedProcess([], 0, stderr=b'')
     preview = {'MAINLINE_SHELL_ANDROID_PREVIEW': '1'}
-    # (environment, tracer, bwrap result or error, expected decision)
+    # (environment, tracer, user namespaces, setuid helper, expected decision)
     scenarios = [
-        (preview, 'proot', refused, 'unsandboxed-preview'),
-        (preview, 'proot', denied, 'unsandboxed-preview'),
-        (preview, 'proot', FileNotFoundError('bwrap'), 'unsandboxed-preview'),
-        (preview, 'proot', works, 'sandboxed'),              # a guest with namespaces keeps the sandbox
-        (preview, '', refused, 'sandboxed'),                 # the variable alone proves nothing
-        (preview, '', denied, 'denied'),
-        (preview, 'strace', refused, 'sandboxed'),           # another tracer is not PRoot
-        ({}, 'proot', refused, 'sandboxed'),                 # PRoot outside the preview session
-        ({'MAINLINE_SHELL_ANDROID_PREVIEW': '0'}, 'proot', denied, 'denied'),
-        ({}, '', works, 'sandboxed'),
-        ({}, '', denied, 'denied'),                          # an ordinary system's refusal stays a refusal
-        ({SANDBOX_OVERRIDE: '1'}, '', works, 'sandboxed'),   # an inherited override is dropped
-        ({SANDBOX_OVERRIDE: '1'}, '', denied, 'denied'),
+        (preview, 'proot', False, None, 'unsandboxed-preview'),
+        (preview, 'proot', False, '/usr/lib/chromium/chrome-sandbox', 'unsandboxed-preview'),
+        (preview, 'proot', True, None, 'sandboxed'),          # a guest with namespaces keeps the sandbox
+        (preview, '', False, None, 'denied'),                 # the variable alone proves nothing
+        (preview, '', False, '/helper', 'sandboxed'),
+        (preview, 'strace', False, None, 'denied'),           # another tracer is not PRoot
+        ({}, 'proot', False, None, 'denied'),                 # PRoot outside the preview session
+        ({'MAINLINE_SHELL_ANDROID_PREVIEW': '0'}, 'proot', False, None, 'denied'),
+        ({}, '', True, None, 'sandboxed'),
+        ({}, '', False, '/helper', 'sandboxed'),              # Chromium's own setuid sandbox
+        ({}, '', False, None, 'denied'),                      # an ordinary system's refusal stays a refusal
     ]
-    for environment, traced_by, outcome, expected in scenarios:
-        environ = dict(environment)
-        run = {'side_effect': outcome} if isinstance(outcome, Exception) else {'return_value': outcome}
-        with patch('browser_policy.Path.exists', return_value=False), \
-             patch('browser_policy.tracer', return_value=traced_by), \
-             patch('browser_policy.subprocess.run', **run), \
-             patch('browser_policy.sys.stderr') as log:
-            decision = sandbox_policy(environ)
-            written = ''.join(call.args[0] for call in log.write.call_args_list)
-        assert decision == expected, (environment, traced_by, outcome, decision)
+    for environment, traced_by, namespaces, helper, expected in scenarios:
+        log = io.StringIO()
+        decision = sandbox_policy(dict(environment), namespaces=lambda: namespaces, helper=lambda: helper,
+                                  traced=lambda: traced_by, log=log)
+        assert decision == expected, (environment, traced_by, namespaces, helper, decision)
+        written = log.getvalue()
         if expected == 'unsandboxed-preview':
-            # Stated in the log, with the reason the probe gave.
-            assert environ[SANDBOX_OVERRIDE] == '1'
-            assert 'sandbox and xdg-dbus-proxy are OFF' in written and 'PRoot' in written, written
+            # Stated in the log, with the reason.
+            assert 'sandbox is OFF' in written and 'PRoot' in written, written
+        elif expected == 'denied':
+            assert 'sandbox cannot start' in written, written
         else:
-            assert SANDBOX_OVERRIDE not in environ, (environment, environ)
-            assert ('ignoring' in written) == (SANDBOX_OVERRIDE in environment), written
-    with patch('browser_policy.tracer', return_value='proot'), \
-         patch('browser_policy.subprocess.run', return_value=refused):
-        assert 'Invalid argument' in sandbox_impossible(preview)
-        assert sandbox_impossible({}) == ''
+            assert not written, written
+    assert sandbox_impossible(preview, namespaces=lambda: False, traced=lambda: 'proot')
+    assert sandbox_impossible({}, namespaces=lambda: False, traced=lambda: 'proot') == ''
     # Unpatched, on the system this test runs on: only a real PRoot tracer can switch the sandbox off.
     assert sandbox_impossible(dict(os.environ, MAINLINE_SHELL_ANDROID_PREVIEW='1')) == '' or tracer() == 'proot'
     return len(scenarios)
@@ -160,7 +145,8 @@ def check_dispatch(root, binary):
 
 
 if __name__ == '__main__':
-    cases = check_probe()
+    with tempfile.TemporaryDirectory(prefix='mainline-browser-probe-') as name:
+        cases = check_probe(Path(name))
     with tempfile.TemporaryDirectory(prefix='mainline-browser-preview-') as name:
         preview_cases = check_preview(Path(name))
     with tempfile.TemporaryDirectory(prefix='mainline-browser-policy-') as name:
