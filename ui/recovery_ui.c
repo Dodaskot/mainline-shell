@@ -3739,6 +3739,7 @@ static void render(App*a);
 #ifdef MAINLINE_SHELL
 static void shell_wl_render(App *a,bool live);
 static void desktop_settings_snapshot_ink(uint32_t *pixels);
+static void desktop_settings_snapshot_symbols(uint32_t *pixels);
 static const uint32_t *shell_wl_page_backdrop(const App *a);
 static void page_render(App*a){if(desktop_mode)shell_wl_render(a,false);else render(a);}
 /* The backdrop page_render's pictures were drawn over, or NULL where a page carries its ground with it. */
@@ -12019,7 +12020,10 @@ static void transition_arm(App*a,enum TransitionKind kind,unsigned int duration,
     web_sync_pixels(a);  /* a page frame shown from its slot is not in pixels yet */
     memcpy(a->tr.from,transition_source(a),(size_t)NW*NH*sizeof(uint32_t));
 #ifdef MAINLINE_SHELL
-    if(desktop_mode)desktop_settings_snapshot_ink(a->tr.from);
+    if(desktop_mode){
+        desktop_settings_snapshot_ink(a->tr.from);
+        desktop_settings_snapshot_symbols(a->tr.from);
+    }
 #endif
     a->tr.active=false;a->tr.armed=true;a->dirty=true;
 }

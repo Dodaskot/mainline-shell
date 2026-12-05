@@ -351,6 +351,27 @@ static SettingsInk settings_ink[96];
 static unsigned settings_ink_count;
 static bool settings_defer_ink;
 
+typedef struct {
+    Rect box,clip;
+    int glyph;
+    uint32_t color,cover;
+} SettingsSymbol;
+
+static SettingsSymbol settings_symbols[96];
+static unsigned settings_symbol_count;
+
+static bool desktop_settings_queue_symbol(App *a,int glyph,int x,int y,int size,uint32_t color)
+{
+    if(!settings_defer_ink||settings_symbol_count>=G_N_ELEMENTS(settings_symbols))return false;
+    Rect clip=a->clip_active?a->clip:(Rect){0,0,CW,CH};
+    if(x>=clip.x+clip.w||x+size<=clip.x||y>=clip.y+clip.h||y+size<=clip.y)return true;
+    Rect box={x,y,size,size};
+    settings_symbols[settings_symbol_count++]=(SettingsSymbol){
+        .box=box,.clip=clip,.glyph=glyph,.color=color,.cover=glass_icon_cover_tint(a,box),
+    };
+    return true;
+}
+
 static void desktop_settings_label(App *a,Rect box,int font,int lines,uint32_t color,const char *s){
     int step=font==DESKTOP_FONT_SECONDARY?16:font==DESKTOP_FONT_TITLE?21:font==DESKTOP_FONT_CAPTION?25:18;
     if(settings_defer_ink&&settings_ink_count<G_N_ELEMENTS(settings_ink)&&box.w>0&&strlen(s)<PATH_LEN){
@@ -397,6 +418,13 @@ static void desktop_settings_snapshot_ink(uint32_t *pixels)
 }
 
 static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
+    switch(glyph){
+    case ICON_THEME: case ICON_WIFI: case ICON_SUN: case ICON_DISPLAY: case ICON_SPEAKER:
+    case ICON_NAV: case ICON_TUNE: case ICON_BACK: case ICON_SEARCH: case ICON_CLOSE:
+    case ICON_CHECK: case ICON_CHEVRON:
+        if(desktop_settings_queue_symbol(a,glyph,x,y,size,c))return;
+        break;
+    }
     if(glyph==ICON_THEME){
         if(mainline_material_draw_named(a,"appearance-cube",x,y,size,c))return;
         ICON_PATH(24,5,41,15,41,34,24,44,7,34,7,15,24,5);
@@ -463,7 +491,8 @@ static void desktop_settings_row_fixed(App *a,Rect row,int id,int glyph,const ch
         Rect line={title.x,row.y+27,title.w,24};
         desktop_settings_label(a,line,DESKTOP_FONT_SECONDARY,1,MUTED,tr(detail));
     }
-    icon(a,chosen?ICON_CHECK:ICON_CHEVRON,row.x+row.w-30,row.y+(row.h-18)/2,18,chosen?ORANGE:MUTED);
+    desktop_settings_group_icon(a,chosen?ICON_CHECK:ICON_CHEVRON,row.x+row.w-30,row.y+(row.h-18)/2,18,
+                                chosen?ORANGE:MUTED);
 }
 
 static bool desktop_setting_enabled(const DesktopSetting *item){
@@ -568,7 +597,7 @@ static void desktop_settings_header(App *a,const char *title,int glyph){
     Rect pane=desktop_settings_frame(a).pane;
     Rect back={pane.x,pane.y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
     desktop_settings_tile(a,back,A_BACK,12,-1);
-    icon(a,ICON_BACK,back.x+9,back.y+9,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_BACK,back.x+9,back.y+9,22,ORANGE);
     desktop_settings_control(a,back,A_BACK,true,"Back",-1);
     int x=back.x+back.w+DESKTOP_GRID_GAP_LP;
     if(glyph){desktop_settings_group_icon(a,glyph,x,pane.y+9,22,ORANGE);x+=34;}
@@ -580,14 +609,14 @@ static void desktop_settings_search_field(App *a,Rect search){
     Rect field=search;
     if(searching)field.w-=DESKTOP_CONTROL_LP+8;
     desktop_settings_tile(a,field,D_SETTINGS_SEARCH,12,-1);
-    icon(a,ICON_SEARCH,field.x+12,field.y+9,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_SEARCH,field.x+12,field.y+9,22,ORANGE);
     desktop_settings_label(a,(Rect){field.x+44,field.y,field.w-52,field.h},DESKTOP_FONT_BODY,1,
         searching?TEXT:MUTED,searching?desktop_settings.query:tr("Search settings"));
     desktop_settings_control(a,field,D_SETTINGS_SEARCH,true,"Search settings",-1);
     if(searching){
         Rect clear={field.x+field.w+8,field.y,DESKTOP_CONTROL_LP,field.h};
         desktop_settings_tile(a,clear,D_SETTINGS_CLEAR,12,-1);
-        icon(a,ICON_CLOSE,clear.x+9,clear.y+9,22,ORANGE);
+        desktop_settings_group_icon(a,ICON_CLOSE,clear.x+9,clear.y+9,22,ORANGE);
         desktop_settings_control(a,clear,D_SETTINGS_CLEAR,true,"Clear search",-1);
     }
 }
@@ -615,7 +644,7 @@ static void desktop_settings_rail(App *a){
         desktop_settings_group_icon(a,glyph,row.x+12,row.y+(row.h-glyph_size)/2,glyph_size,ORANGE);
         desktop_settings_label(a,(Rect){row.x+50,row.y,row.w-(chosen?58:84),row.h},DESKTOP_FONT_BODY,1,TEXT,
                                tr(settings_groups[group].label));
-        if(!chosen)icon(a,ICON_CHEVRON,row.x+row.w-28,row.y+(row.h-18)/2,18,MUTED);
+        if(!chosen)desktop_settings_group_icon(a,ICON_CHEVRON,row.x+row.w-28,row.y+(row.h-18)/2,18,MUTED);
         desktop_settings_control(a,row,id,true,settings_groups[group].label,-1);
     }
     a->clip_active=previous;
@@ -671,7 +700,8 @@ static void desktop_settings_item(App *a,Rect row,const DesktopSetting *item,int
         if(item->kind==DSETTING_TOGGLE){
             bool on=item->id==D_ROTATION?desktop_rotation_enabled():item->id==D_SETTINGS_MUTE?desktop_sound_muted():false;
             desktop_settings_switch(a,(Rect){row.x+row.w-62,row.y+(row.h-24)/2,46,24},on,enabled);
-        }else if(!slider)icon(a,ICON_CHEVRON,row.x+row.w-30,row.y+(row.h-18)/2,18,enabled?MUTED:LINE);
+        }else if(!slider)desktop_settings_group_icon(a,ICON_CHEVRON,row.x+row.w-30,row.y+(row.h-18)/2,18,
+                                                    enabled?MUTED:LINE);
     }
     if(slider){
         Rect area={row.x+row.w-12-control_w,row.y+(row.h-DESKTOP_CONTROL_LP)/2,control_w,DESKTOP_CONTROL_LP};

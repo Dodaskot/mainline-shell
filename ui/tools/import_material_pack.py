@@ -35,6 +35,17 @@ OWN_IDENTITIES = ("shortcut-", "greeter-", "mainline-shell-logo")
 COMPACT = (16, 18, 20, 22, 24, 27, 30, 33, 36, 40, 44, 48, 54, 60, 66, 72, 80)
 CLEAR = ()
 FONTS = ("MainlineLuma-Regular.ttf", "MainlineLuma-Semibold.ttf")
+# Additional exact pixel sizes of the fixed desktop Settings glyphs. Other
+# surfaces keep the full sets above, with their original material assets.
+SETTINGS_TILES = ("appearance-cube", "display", "nav", "speaker", "sun", "tune", "wifi")
+SETTINGS_EXACT = {
+    28: ("back", "close", "gtk-caption-maximize", "gtk-caption-minimize", "gtk-caption-restore", "search", "tune"),
+    32: SETTINGS_TILES,
+    39: SETTINGS_TILES,
+    42: ("tune",),
+    56: ("tune",),
+    64: SETTINGS_TILES,
+}
 
 
 def sha256(path: Path) -> str:
@@ -67,6 +78,10 @@ def main() -> None:
                 if not source.is_file():
                     raise SystemExit(f"Missing {variant} {size}px artwork: {name}")
                 copy(source, f"{base}/{size}/{name}.png")
+    for size, names_at_size in SETTINGS_EXACT.items():
+        for name in names_at_size:
+            relative = f"icons/compact/png/{size}/{name}.png"
+            copy(pack / relative, relative)
     for font in FONTS:
         copy(pack / "fonts" / font, f"fonts/{font}")
     copy(pack / "fonts/LICENSE.txt", "fonts/LICENSE.txt")
@@ -76,7 +91,8 @@ def main() -> None:
         "pack": {"icons": manifest.get("family"), "version": manifest.get("version"),
                  "source_revision": manifest.get("source_revision"), "release": release},
         "selection": {"artwork": len(names), "excluded_identities": list(OWN_IDENTITIES),
-                      "compact_px": list(COMPACT), "clear_px": list(CLEAR), "fonts": list(FONTS)},
+                      "compact_px": list(COMPACT), "clear_px": list(CLEAR), "fonts": list(FONTS),
+                      "settings_exact_px": {str(size): list(items) for size, items in SETTINGS_EXACT.items()}},
         "licenses": {"icons": "MIT (LICENSE.icons)", "fonts": "Mainline Luma Font License 1.0 (fonts/LICENSE.txt)"},
         "files": files,
     }

@@ -195,10 +195,19 @@ static const MlMaterialIcon *mainline_material_icon(const char *name, int logica
     static MlMaterialCache cache;
     bool compact = mainline_material_compact(logical_size);
     int fit = ml_material_fit_max(root, compact, physical_size, maximum);
-    if ((!fit || (exact && fit != physical_size)) && !compact)
-        fit = ml_material_fit_max(root, compact = true, physical_size, maximum);
-    if (exact && fit != physical_size) return NULL;
-    const MlMaterialIcon *asset = fit ? ml_material_icon_variant(&cache, root, name, fit, compact) : NULL;
+    const MlMaterialIcon *asset = NULL;
+    for (;;) {
+        while (fit && (!exact || fit == physical_size)) {
+            asset = ml_material_icon_variant(&cache, root, name, fit, compact);
+            if (asset || exact) break;
+            /* Some sizes are shipped only for a few glyphs. Keep searching for
+               a fitting asset for this name before falling back to vectors. */
+            fit = ml_material_fit_max(root, compact, physical_size, fit - 1);
+        }
+        if (asset || compact) break;
+        compact = true;
+        fit = ml_material_fit_max(root, compact, physical_size, maximum);
+    }
     FILE *trace = mainline_material_trace();
     if (trace) fprintf(trace, "%s %d %d %s %s\n", name, physical_size, fit, compact ? "compact" : "clear", asset ? "hit" : "miss");
     return asset;

@@ -41,19 +41,32 @@ def files_table_masks(path, window, output, headings_only=False):
     return foreground_masks(path, window, output, regions)
 
 
-def foreground_samples(path, window, output, regions, light_ink=False, coverage=0.5):
+def foreground_samples(path, window, output, regions, light_ink=False, coverage=0.5, local_background=False):
     from PIL import Image
 
     x, y = 2 * (window["x"] - output["x"]), 2 * (window["y"] - output["y"])
     masks = {}
     with Image.open(path) as frame:
         for label, (left, top, right, bottom) in regions.items():
-            ink = frame.crop((x + left, y + top, x + right, y + bottom)).convert("L").tobytes()
+            crop = frame.crop((x + left, y + top, x + right, y + bottom)).convert("L")
+            ink = crop.tobytes()
             if light_ink:
                 ink = bytes(255 - value for value in ink)
-            solid = min(ink)
-            threshold = solid + (1 - coverage) * (median(ink) - solid)
-            mask = bytes(value < threshold for value in ink)
+            if local_background:
+                # The margins beside the label let us remove the glass's horizontal
+                # gradient before comparing glyph coverage between two live frames.
+                contrast = []
+                for start in range(0, len(ink), crop.width):
+                    row = ink[start:start + crop.width]
+                    first, last = median(row[:2]), median(row[-2:])
+                    contrast.extend(first + (last-first) * i / (crop.width-1) - value
+                                    for i, value in enumerate(row))
+                threshold = max(contrast) * coverage
+                mask = bytes(value > threshold for value in contrast)
+            else:
+                solid = min(ink)
+                threshold = solid + (1 - coverage) * (median(ink) - solid)
+                mask = bytes(value < threshold for value in ink)
             count = sum(mask)
             minimum = 3 if label == "grid-actions" else 11
             assert count >= minimum, (label, "no painted foreground", path)

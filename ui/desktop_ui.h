@@ -1101,7 +1101,9 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
     /* The renders' display title (01/05): the name about 1.3 times the body, its glyph about 1.6 times the name's
        capitals (28 lp). */
     const int glyph_size=28,icon_top=(DESKTOP_CAPTION_LP-glyph_size)/2;
+    bool settings=desktop_settings_window_fixed(a);
     if(home)desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    else if(settings)desktop_settings_group_icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
     else icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
     /* The wide Browser's toolbar begins in the caption (DESKTOP_BROWSER_TITLE_END): a name too long for that room
        keeps the title size rather than run under Home or end in an ellipsis. */
@@ -1118,9 +1120,12 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
             if(desktop_pc_glass())desktop_solid_pane(key,12);
         }
         else if(!desktop_caption_key(a,key,12))desktop_settings_tile(a,key,id,12,-1);
-        desktop_caption_icon(a,key,id,22,ink);
+        const int symbol=id==D_CAPTION_CLOSE?FILE_INK_CAPTION_CLOSE:id==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
+            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+        if(!settings||!desktop_settings_queue_symbol(a,symbol,key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,ink))
+            desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
-        else if(desktop_settings_window_fixed(a))
+        else if(settings)
             desktop_settings_control(a,key,id,true,labels[n],-1);
         else if(desktop_browser_start_scrolls(a))desktop_browser_register(a,key,id,true,tr(labels[n]),-1);
         else register_labeled_button(a,key,id,true,0,tr(labels[n]));

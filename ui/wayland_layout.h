@@ -744,6 +744,58 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         cairo_stroke(cr);
         layout_file_ink_path(cr,(const double[]){28,28,41,41},2);
         break;
+    case ICON_CLOSE:
+        layout_file_ink_path(cr,(const double[]){11,11,37,37},2);
+        layout_file_ink_path(cr,(const double[]){37,11,11,37},2);
+        break;
+    case ICON_CHECK:
+        layout_file_ink_path(cr,(const double[]){9,25,19,35,39,13},3);
+        break;
+    case ICON_WIFI:
+        for(int r=8;r<=26;r+=9){
+            cairo_new_sub_path(cr);
+            cairo_arc(cr,24,40,r,5*M_PI/4,7*M_PI/4);
+        }
+        cairo_stroke(cr);
+        cairo_arc(cr,24,40,1.85,0,2*M_PI);
+        cairo_fill(cr);
+        break;
+    case ICON_THEME: /* The Settings Appearance cube. */
+        layout_file_ink_path(cr,(const double[]){24,5,41,15,41,34,24,44,7,34,7,15,24,5},7);
+        layout_file_ink_path(cr,(const double[]){7,15,24,25,41,15},3);
+        layout_file_ink_path(cr,(const double[]){24,25,24,44},2);
+        break;
+    case ICON_DISPLAY:
+    case ICON_SUN:
+        cairo_arc(cr,24,24,8,0,2*M_PI);
+        cairo_stroke(cr);
+        for(int n=0;n<8;n++){
+            double angle=n*M_PI/4,x=cos(angle),y=sin(angle);
+            layout_file_ink_path(cr,(const double[]){24+14*x,24+14*y,24+19*x,24+19*y},2);
+        }
+        break;
+    case ICON_SPEAKER:
+        layout_file_ink_path(cr,(const double[]){8,19,16,19,26,10,26,38,16,29,8,29,8,19},7);
+        cairo_arc(cr,26,24,8,-5*M_PI/18,5*M_PI/18);
+        cairo_stroke(cr);
+        cairo_arc(cr,26,24,15,-5*M_PI/18,5*M_PI/18);
+        cairo_stroke(cr);
+        break;
+    case ICON_NAV:
+        layout_file_ink_path(cr,(const double[]){10,40,38,40},2);
+        layout_file_ink_path(cr,(const double[]){24,30,24,8},2);
+        layout_file_ink_path(cr,(const double[]){15,17,24,8,33,17},3);
+        break;
+    case ICON_TUNE:
+        layout_file_ink_path(cr,(const double[]){6,14,24,14},2);
+        layout_file_ink_path(cr,(const double[]){34,14,42,14},2);
+        cairo_arc(cr,29,14,4,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){6,34,14,34},2);
+        layout_file_ink_path(cr,(const double[]){24,34,42,34},2);
+        cairo_arc(cr,19,34,4,0,2*M_PI);
+        cairo_stroke(cr);
+        break;
     case ICON_CHEVRON:
         layout_file_ink_path(cr,(const double[]){18,10,32,24,18,38},3);
         break;
@@ -820,37 +872,95 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
     }
 }
 
+static bool layout_settings_raster(const ShellLayout *layout,const ShellRasterGrid *grid,Rect box,Rect clip,
+                                   Rect *ink,Bounds *bounds)
+{
+    for(unsigned n=0;n<layout->count;n++){
+        ShellGroup group=layout->groups[n];
+        Rect src=group.source,dst=group.destination;
+        /* The page and the category rail are translated between fixed-size bands. */
+        if(src.w!=dst.w||src.h!=dst.h)continue;
+        int left=MAX(clip.x,src.x),top=MAX(clip.y,src.y);
+        int right=MIN(clip.x+clip.w,src.x+src.w),bottom=MIN(clip.y+clip.h,src.y+src.h);
+        if(MAX(left,box.x)>=MIN(right,box.x+box.w)||MAX(top,box.y)>=MIN(bottom,box.y+box.h))continue;
+        int dx=dst.x-src.x,dy=dst.y-src.y;
+        Rect cut=layout_raster_box(grid,(Rect){left+dx,top+dy,right-left,bottom-top});
+        *bounds=(Bounds){MAX(0,cut.x),MAX(0,cut.y),MIN(grid->width,cut.x+cut.w),MIN(grid->height,cut.y+cut.h)};
+        box.x+=dx;
+        box.y+=dy;
+        *ink=layout_raster_box(grid,box);
+        return true;
+    }
+    return false;
+}
+
 static void layout_settings_ink(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,double scale)
 {
     for(unsigned i=0;i<settings_ink_count;i++){
         const SettingsInk *label=&settings_ink[i];
-        for(unsigned n=0;n<layout->count;n++){
-            ShellGroup group=layout->groups[n];
-            Rect src=group.source,dst=group.destination,box=label->box,clip=label->clip;
-            /* The page and the category rail are translated between fixed-size bands. */
-            if(src.w!=dst.w||src.h!=dst.h)continue;
-            int left=MAX(clip.x,src.x),top=MAX(clip.y,src.y);
-            int right=MIN(clip.x+clip.w,src.x+src.w),bottom=MIN(clip.y+clip.h,src.y+src.h);
-            if(MAX(left,box.x)>=MIN(right,box.x+box.w)||MAX(top,box.y)>=MIN(bottom,box.y+box.h))continue;
-            int dx=dst.x-src.x,dy=dst.y-src.y;
-            Rect cut=layout_raster_box(grid,(Rect){left+dx,top+dy,right-left,bottom-top});
-            Bounds bounds={MAX(0,cut.x),MAX(0,cut.y),MIN(grid->width,cut.x+cut.w),MIN(grid->height,cut.y+cut.h)};
-            box.x+=dx;
-            box.y+=dy;
-            Rect ink=layout_raster_box(grid,box);
-            DesktopText *item=desktop_settings_paint_ink(label,pixels,grid->width,bounds,ink.x,ink.y,ink.w,ink.h,scale);
-            FILE *trace=mainline_material_trace();
-            if(trace&&item->mask){
-                const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
-                gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
-                char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
-                fprintf(trace,"settings-foreground %d %d %d %d %.4f %s %s\n",ink.x,ink.y,ink.w,ink.h,
-                        scale,label->ceramic?"ceramic":"normal",digest);
-                g_free(digest);
-            }
-            break;
+        Rect ink;
+        Bounds bounds;
+        if(!layout_settings_raster(layout,grid,label->box,label->clip,&ink,&bounds))continue;
+        DesktopText *item=desktop_settings_paint_ink(label,pixels,grid->width,bounds,ink.x,ink.y,ink.w,ink.h,scale);
+        FILE *trace=mainline_material_trace();
+        if(trace&&item->mask){
+            const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
+            gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
+            char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
+            fprintf(trace,"settings-foreground %d %d %d %d %.4f %s %s\n",ink.x,ink.y,ink.w,ink.h,
+                    scale,label->ceramic?"ceramic":"normal",digest);
+            g_free(digest);
         }
     }
+}
+
+static void layout_settings_symbols(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid)
+{
+    if(!settings_symbol_count)return;
+    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
+                                                               grid->width,grid->height,grid->width*4);
+    cairo_t *cr=cairo_create(surface);
+    for(unsigned i=0;i<settings_symbol_count;i++){
+        const SettingsSymbol *symbol=&settings_symbols[i];
+        Rect box;
+        Bounds clip;
+        if(!layout_settings_raster(layout,grid,symbol->box,symbol->clip,&box,&clip))continue;
+        int glyph=symbol->glyph;
+        const char *name=mainline_material_icon_name(glyph);
+        switch(glyph){
+        case ICON_THEME: name="appearance-cube"; break;
+        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
+        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
+        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
+        }
+        int size=MIN(box.w,box.h);
+        box=(Rect){box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
+        unsigned level=mainline_material_level(symbol->color);
+        const MlMaterialIcon *asset=level&&name?
+            mainline_material_icon(name,symbol->box.w,size,ML_MATERIAL_MAX_PX,true):NULL;
+        if(asset){
+            cairo_surface_flush(surface);
+            mainline_material_blit(pixels,grid->width,clip,box.x,box.y,asset,level,false,symbol->cover);
+            cairo_surface_mark_dirty(surface);
+        }else{
+            uint32_t color=symbol->cover?mix_rgb(symbol->color,symbol->cover,26):symbol->color;
+            layout_file_ink_vector(cr,clip,box,glyph,NULL,color);
+        }
+        FILE *trace=mainline_material_trace();
+        if(trace)fprintf(trace,"settings-symbol %d %d %d %s %s\n",box.x,box.y,size,
+                         name?name:"caption-close",asset?"exact":"vector");
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+}
+
+static void desktop_settings_snapshot_symbols(uint32_t *pixels)
+{
+    ShellLayout layout={0};
+    layout_box(&layout,(Rect){0,0,CW,CH},0,0,1.0,0,0);
+    ShellRasterGrid grid={.surface_width=CW,.surface_height=CH,.width=NW,.height=NH};
+    layout_settings_symbols(&layout,pixels,&grid);
 }
 
 /* Anchor scrolled foreground to the table's column. Mapping a partially visible cell by itself

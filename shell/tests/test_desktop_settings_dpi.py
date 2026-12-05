@@ -17,6 +17,8 @@ from test_sway_session import wait_for
 SETTINGS = "org.dodaskot.MainlineShell.Settings"
 LABELS = ("Search settings", "Appearance", "Connections", "Screen", "Sound",
           "Input and navigation", "System and session")
+CAPTION = ("Minimize", "Maximize", "Close window")
+CONTROLS = LABELS + CAPTION
 
 
 def exercise(stage, out, reference, gpu, theme, ceramic):
@@ -77,12 +79,12 @@ def exercise(stage, out, reference, gpu, theme, ceramic):
                         found = {}
                         for node in children(frame):
                             name = node.get_name()
-                            if name not in LABELS:
+                            if name not in CONTROLS:
                                 continue
                             r = node.get_extents(Atspi.CoordType.WINDOW)
                             if r.width > 0 and r.height > 0:
                                 found[name] = [r.x, r.y, r.width, r.height]
-                        if all(name in found for name in LABELS):
+                        if all(name in found for name in CONTROLS):
                             return found
             except GLib.Error:
                 return None
@@ -111,6 +113,7 @@ def exercise(stage, out, reference, gpu, theme, ceramic):
             view, buffer, controls = wait_for(settled, f"Settings on {output}, scale {scale}", client, timeout=16)
             assert controls["Search settings"][2:] == [588, 40], controls
             assert all(controls[name][2:] == [288, 60] for name in LABELS[1:]), controls
+            assert all(controls[name][2:] == [40, 40] for name in CAPTION), controls
             return {"window": view, "buffer": buffer, "controls": controls}
 
         phases = {}
@@ -130,14 +133,31 @@ def exercise(stage, out, reference, gpu, theme, ceramic):
         output = next(o for o in state()["outputs"] if o["name"] == right)
         screenshot = out / "settings.png"
         run("grim", "-l", "1", "-o", right, screenshot)
-        regions = {}
-        for name, (x, y, w, h) in controls.items():
+        regions = {"Settings title": (112, 22, 300, 75)}
+        symbols = {"Caption icon": (16, 10, 28)}
+        for name in LABELS:
+            x, y, w, h = controls[name]
             label_start = 38 if name == "Search settings" else 56
             regions[name] = (2 * (x + label_start), 2 * (y + h // 2 - 12),
                              2 * (x + (170 if name == "Search settings" else 252)), 2 * (y + h // 2 + 12))
-        expected_ink = {(2 * (x + (44 if name == "Search settings" else 60)), 2 * y, 2 * h): name
-                        for name, (x, y, _, h) in controls.items()}
+            if name == "Search settings":
+                symbols["Search icon"] = (x + 12, y + 9, 22)
+            else:
+                symbols[f"{name} icon"] = (x + 16, y + (h - 32)//2, 32)
+                symbols[f"{name} chevron"] = (x + w - 30, y + (h - 18)//2, 18)
+        for name in CAPTION:
+            x, y, _, _ = controls[name]
+            symbols[name] = (x + 9, y + 9, 22)
+        expected_ink = {(112, 0, 96): "Settings title"}
+        for name in LABELS:
+            x, y, _, h = controls[name]
+            expected_ink[2 * (x + (44 if name == "Search settings" else 60)), 2 * y, 2 * h] = name
+        expected_symbols = {(x*2, y*2, size*2): name for name, (x, y, size) in symbols.items()}
+        icon_regions = {name: (x*2 - 2, y*2 - 2, (x+size)*2 + 2, (y+size)*2 + 2)
+                        for name, (x, y, size) in symbols.items()}
         ink = {}
+        icons = {}
+        connections_sizes = set()
         ink_scales = set()
         for line in material_trace.read_text().splitlines():
             if line.startswith("settings-foreground "):
@@ -148,16 +168,33 @@ def exercise(stage, out, reference, gpu, theme, ceramic):
                 name = expected_ink.get((int(x), int(y), int(height)))
                 if name:
                     ink[name] = {"rect": list(map(int, (x, y, width, height))), "face": face, "sha256": digest}
+            elif line.startswith("settings-symbol "):
+                _, x, y, size, glyph, kind = line.split()
+                if glyph == "wifi" and kind == "exact":
+                    connections_sizes.add(int(size))
+                name = expected_symbols.get(tuple(map(int, (x, y, size))))
+                if name:
+                    icons[name] = {"glyph": glyph, "size": int(size), "kind": kind}
         assert {int(phase) / 100 for phase in phases} <= ink_scales, ink_scales
-        assert set(ink) == set(LABELS) and all(part["face"] == ("ceramic" if ceramic else "normal")
-                                               for part in ink.values()), ink
+        assert set(ink) == set(expected_ink.values()) and all(part["face"] == ("ceramic" if ceramic else "normal")
+                                                              for part in ink.values()), ink
+        assert set(icons) == set(symbols), icons
+        assert all(item["kind"] == ("vector" if name == "Close window" else "exact")
+                   for name, item in icons.items()), icons
+        assert {32 * int(phase) // 100 for phase in phases} <= connections_sizes, connections_sizes
         return {"gpu": gpu, "theme": theme, "ceramic": ceramic, "output": output, "phases": phases,
-                "controls": controls, "regions": regions, "ink": ink, "ink_scales": sorted(ink_scales)}
+                "controls": controls, "regions": regions, "icon_regions": icon_regions, "icons": icons,
+                "connections_sizes": sorted(connections_sizes),
+                "ink": ink, "ink_scales": sorted(ink_scales)}
 
 
 def painted_samples(result, image):
-    return foreground_samples(image, result["phases"]["200"]["window"]["rect"], result["output"]["rect"],
-                              result["regions"], light_ink=result["theme"] != "daylight", coverage=0.8)
+    window, output = result["phases"]["200"]["window"]["rect"], result["output"]["rect"]
+    light = result["theme"] != "daylight"
+    text = foreground_samples(image, window, output, result["regions"], light_ink=light, coverage=0.8,
+                              local_background=result["gpu"])
+    icons = foreground_samples(image, window, output, result["icon_regions"], light_ink=light, coverage=0.35)
+    return text | icons
 
 
 if __name__ == "__main__":
@@ -183,7 +220,8 @@ if __name__ == "__main__":
         overlap = {name: sum(a & b for a, b in zip(mask, previous[name])) /
                    sum(a | b for a, b in zip(mask, previous[name])) for name, mask in samples.items()}
         result["painted_overlap"] = overlap
-        assert min(overlap.values()) >= (0.90 if args.gpu else 1.0), overlap
-        for key in ("theme", "gpu", "ceramic", "controls", "ink"):
+        assert min(overlap[name] for name in result["ink"]) >= (0.90 if args.gpu else 1.0), overlap
+        assert min(overlap[name] for name in result["icons"]) >= (0.96 if args.gpu else 0.99), overlap
+        for key in ("theme", "gpu", "ceramic", "controls", "ink", "icons"):
             assert result[key] == reference[key], (key, result[key], reference[key])
     receipt.write_text(json.dumps(result, indent=2) + "\n")
