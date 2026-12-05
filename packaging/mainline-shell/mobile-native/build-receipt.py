@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 ARTIFACTS = (
-    'mainline-shell', 'mainline-shell-keyboard', 'mainline-shell-output-modes',
+    'mainline-shell', 'mainline-shell-keyboard', 'mainline-shell-output-modes', 'mainline-shell-audio', 'mainline-web-compositor',
     'mainline-shell-player', 'mainline-shell-glass-gpu', 'mainline-shell-unlock', 'mainline-compositor', 'xdg-shell.xml',
     'presentation-time.xml', 'fractional-scale-v1.xml', 'viewporter.xml',
 )

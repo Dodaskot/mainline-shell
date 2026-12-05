@@ -282,13 +282,18 @@ MS_WL_CFLAGS = $(shell pkg-config --cflags $(MS_WL_PKGS))
 MS_WL_LIBS = $(shell pkg-config --libs $(MS_WL_PKGS)) -ldl
 MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h shell_terminal.h terminal_pty.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h wayland_surface.h surface_glass.h $(wildcard gpu/glass_*.h) desktop_protocol_client.h icon_theme.h icon_raster.h $(wildcard chrome*.h) session_lock.h notice_banner.h session_keyboard_wayland.h polkit-agent.h $(MS_WL)/protocols.stamp
 .PHONY: wayland wayland-clean
-wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-shell-unlock mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor
+wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-shell-unlock mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor mainline-shell-audio
 
 mainline-shell-output-modes: output_modes.c wayland-protocols/wlr-output-management-unstable-v1.xml
 	mkdir -p $(MS_WL)
 	wayland-scanner client-header wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/output-management-client.h
 	wayland-scanner private-code wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/output-management-protocol.c
 	$(CC) $(CFLAGS) -std=gnu11 -I$(MS_WL) $(shell pkg-config --cflags wayland-client) output_modes.c $(MS_WL)/output-management-protocol.c $(LDFLAGS) -o $@ $(shell pkg-config --libs wayland-client)
+
+WP_API := $(shell pkg-config --exists wireplumber-0.5 && echo wireplumber-0.5 || echo wireplumber-0.4)
+WP_COMPAT := $(if $(filter wireplumber-0.4,$(WP_API)),-DMAINLINE_WP04)
+mainline-shell-audio: audio_client.c
+	$(CC) $(CFLAGS) $(WP_COMPAT) -std=gnu11 $(shell pkg-config --cflags $(WP_API) json-c) $< $(LDFLAGS) -o $@ $(shell pkg-config --libs $(WP_API) json-c) -lm
 
 
 $(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v1.xml $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_DESKTOP) $(MS_OVERVIEW) $(MS_SESSION_LOCK)
@@ -335,7 +340,7 @@ mainline-shell-player: ../media/a22x_media.c
 	$(CC) $(CFLAGS) -std=gnu11 -DMAINLINE_SHELL $(shell pkg-config --cflags $(MS_MEDIA_LIBS)) $< $(LDFLAGS) -o $@ $(shell pkg-config --libs $(MS_MEDIA_LIBS)) -pthread
 
 wayland-clean:
-	rm -f mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-shell-unlock mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor
+	rm -f mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-shell-unlock mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor mainline-shell-audio
 	rm -rf $(WL)
 	rm -rf $(MS_WL)
 

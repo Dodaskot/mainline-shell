@@ -9,11 +9,11 @@ license=('MIT' 'CC0-1.0')
 depends=('at-spi2-core' 'zstd' 'pango' 'librsvg' 'ffmpeg' 'alsa-lib' 'glibc' 'pam' 'polkit' 'wayland' 'libxkbcommon'
          'python' 'python-gobject' 'glib2' 'dbus' 'chromium'
          'python-cairo' 'gtk3' 'gtk-layer-shell' 'mesa' 'libglvnd' 'wlroots0.20'
-         'json-c' 'wlr-randr' 'libdrm' 'libxau' 'libinput' 'cairo' 'pixman' 'util-linux'
+         'json-c' 'wireplumber' 'libpng' 'libdrm' 'libxau' 'libinput' 'cairo' 'pixman' 'util-linux'
          'pacman' 'gnupg')
 makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'cmake' 'qt6-declarative')
 optdepends=('xdg-desktop-portal-gtk: GTK file chooser' 'sddm: Mainline graphical greeter'
-            'grim: local screenshots' 'xorg-xwayland: legacy X11 applications' 'wireplumber: audio output and application volume')
+            'xorg-xwayland: legacy X11 applications')
 conflicts=('mainline-shell' 'mainline-shell-git')
 backup=('etc/pam.d/mainline-shell')
 source=("mainline-shell-$pkgver.tar.xz")

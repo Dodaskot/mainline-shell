@@ -20,6 +20,7 @@ install -Dm644 "$root/shell/session/desktop_sleep.py" "$lib/desktop_sleep.py"
 install -Dm644 "$here/pam/mainline-shell" "$dest/etc/pam.d/mainline-shell"
 install -Dm755 "$root/ui/mainline-shell-keyboard" "$lib/mainline-shell-keyboard"
 install -Dm755 "$root/ui/mainline-shell-output-modes" "$lib/mainline-shell-output-modes"
+install -Dm755 "$root/ui/mainline-shell-audio" "$lib/mainline-shell-audio"
 install -Dm755 "$root/ui/mainline-shell-player" "$lib/mainline-shell-player"
 install -Dm755 "$root/ui/mainline-shell-glass-gpu" "$lib/glass_gpu"
 # The Browser: Chromium's window in the off-screen compositor (web_launch.py, web_session.py).

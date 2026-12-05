@@ -39,7 +39,7 @@ doc="$stage/usr/share/doc/$package"
 licenses="$doc/third-party"
 install -d "$stage/DEBIAN" "$libs" "$licenses/wayland-protocols"
 
-for part in mainline-shell mainline-shell-keyboard mainline-shell-output-modes mainline-shell-player mainline-shell-unlock; do
+for part in mainline-shell mainline-shell-keyboard mainline-shell-output-modes mainline-shell-player mainline-shell-unlock mainline-shell-audio mainline-web-compositor; do
     install -m755 "$artifacts/$part" "$lib/$part"
 done
 install -m755 "$artifacts/mainline-shell-glass-gpu" "$lib/glass_gpu"

@@ -12,6 +12,7 @@ __pycache__/
 /ui/mainline-shell-output-modes
 /ui/mainline-web-compositor
 /ui/.web-compositor-test/
+/ui/mainline-shell-audio
 /ui/mainline-lock-keyboard*.so
 /ui/wayland-input-test
 *.a22xtheme

@@ -12,7 +12,7 @@ import sys
 from gi.repository import Gio, GLib
 
 from common import atomic_json, private_directory
-from mobile_session import direct_mobile
+from display_settings import output_helper
 
 SERVICE = 'net.hadess.SensorProxy'
 PATH = '/net/hadess/SensorProxy'
@@ -71,24 +71,14 @@ class Orientation:
         self.claimed = False
         self.base = {}
         self.last = None
-        self.direct = direct_mobile()
-        libdir = Path(os.environ.get('MAINLINE_SHELL_LIBDIR', '/usr/lib/mainline-shell'))
-        self.output_helper = libdir / 'mainline-shell-output-modes'
+        self.output_helper = output_helper()
         self.outputs = []
 
     def active_outputs(self):
-        if self.direct:
-            return self.outputs
-        result = subprocess.run(['swaymsg', '-rt', 'get_outputs'], check=True,
-                                capture_output=True, timeout=2, text=True)
-        return json.loads(result.stdout)
+        return self.outputs
 
     def set_transform(self, name, target):
-        if self.direct:
-            args = [self.output_helper, '--transform', name, str(target)]
-        else:
-            args = ['swaymsg', '-q', 'output', name, 'transform', str(target)]
-        subprocess.run(args, check=True, timeout=2)
+        subprocess.run([self.output_helper, '--transform', name, str(target)], check=True, timeout=2)
 
     def claim(self, want):
         if self.claimed != want:
@@ -148,18 +138,14 @@ def main():
     watcher.connect('changed', config_changed)
     watch = Gio.bus_watch_name(Gio.BusType.SYSTEM, SERVICE, Gio.BusNameWatcherFlags.AUTO_START,
                                monitor.appeared, monitor.vanished)
-    if monitor.direct:
-        command = [monitor.output_helper, '--watch']
-    else:
-        command = ['swaymsg', '-mrt', 'subscribe', '["output","shutdown"]']
+    command = [monitor.output_helper, '--watch']
     events = subprocess.Popen(command, stdout=subprocess.PIPE, bufsize=0)
     def output_changed(_fd, condition):
         line = events.stdout.readline() if condition & GLib.IO_IN else b''
         if not line:
             loop.quit()
             return False
-        if monitor.direct:
-            monitor.outputs = direct_outputs(line)
+        monitor.outputs = direct_outputs(line)
         monitor.update()
         return True
     GLib.io_add_watch(events.stdout.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, output_changed)

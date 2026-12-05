@@ -20,12 +20,10 @@ trap 'exit 0' HUP TERM INT
 # D-Bus-activated GTK applications and portals need the new compositor's
 # socket even on a private nested bus. A nested session never imports into
 # the outer desktop's systemd user manager.
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    set -- WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
-    if [ -n "${DISPLAY:-}" ]; then set -- "$@" DISPLAY; fi
-    if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then set -- --systemd "$@"; fi
-    dbus-update-activation-environment "$@" || :
-fi
+set -- WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+if [ -n "${DISPLAY:-}" ]; then set -- "$@" DISPLAY; fi
+if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then set -- --systemd "$@"; fi
+python3 -B "$libdir/activation_environment.py" "$@" || :
 
 if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then
     "$libdir/mainline-shell" --wayland --polkit &

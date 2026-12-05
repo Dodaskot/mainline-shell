@@ -2,11 +2,9 @@
 # SPDX-License-Identifier: MIT
 set -eu
 libdir=${MAINLINE_SHELL_LIBDIR:?}
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    set -- WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
-    if [ -n "${DISPLAY:-}" ]; then set -- "$@" DISPLAY XAUTHORITY; fi
-    dbus-update-activation-environment "$@" || :
-fi
+set -- WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
+if [ -n "${DISPLAY:-}" ]; then set -- "$@" DISPLAY XAUTHORITY; fi
+python3 -B "$libdir/activation_environment.py" "$@" || :
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$XDG_RUNTIME_DIR/mainline-shell/notifications-$$.sock"
 unset MAINLINE_SHELL_IDLE_PID
 chrome=

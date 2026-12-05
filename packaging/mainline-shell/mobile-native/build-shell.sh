@@ -33,7 +33,7 @@ artifacts="$work/binaries"
 mkdir "$artifacts"
 cp "$build/ui/mainline-shell" "$build/ui/mainline-shell-keyboard" "$build/ui/mainline-shell-output-modes" \
     "$build/ui/mainline-shell-player" "$build/ui/mainline-shell-glass-gpu" \
-    "$build/ui/mainline-shell-unlock" \
+    "$build/ui/mainline-shell-unlock" "$build/ui/mainline-shell-audio" "$build/ui/mainline-web-compositor" \
     "$build/compositor/mainline-compositor" "$protocols/stable/xdg-shell/xdg-shell.xml" \
     "$protocols/stable/presentation-time/presentation-time.xml" \
     "$protocols/staging/fractional-scale/fractional-scale-v1.xml" \

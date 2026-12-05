@@ -56,7 +56,9 @@ jobs:
             sudo sed -i -E 's#^(https?://us-west-2\.ec2\.archive\.ubuntu\.com/ubuntu/?[[:space:]]+)priority:1$#\1priority:4#' "$mirrors"
           fi
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libpam0g-dev libpolkit-agent-1-dev libatk-bridge2.0-dev gir1.2-atspi-2.0 at-spi2-core libpango1.0-dev librsvg2-dev libgtk-3-dev libgtk-layer-shell-dev python3-gi-cairo \
+          wp_dev=libwireplumber-0.5-dev
+          if ! apt-cache show "$wp_dev" >/dev/null 2>&1; then wp_dev=libwireplumber-0.4-dev; fi
+          sudo apt-get install -y --no-install-recommends "$wp_dev" libjson-c-dev libpng-dev build-essential pkg-config libpam0g-dev libpolkit-agent-1-dev libatk-bridge2.0-dev gir1.2-atspi-2.0 at-spi2-core libpango1.0-dev librsvg2-dev libgtk-3-dev libgtk-layer-shell-dev python3-gi-cairo \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libasound2-dev ffmpeg \
             libwayland-dev libxkbcommon-dev libdrm-dev wayland-protocols \
             python3 python3-gi gir1.2-glib-2.0 gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
