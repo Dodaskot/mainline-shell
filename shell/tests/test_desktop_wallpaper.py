@@ -126,6 +126,12 @@ def qualify(stage, output, report_only):
             def window(kind):
                 return next((entry for entry in state()["windows"] if entry["app"] == f"org.dodaskot.MainlineShell.{kind}"
                              and entry["rect"]["width"] > 0), None)
+            def focus_settings(client):
+                entry = window("Settings")
+                assert entry and entry["pid"] == client.pid
+                run(lib / "mainline-desktop-control", "window", str(entry["id"]), "focus")
+                wait_for(lambda: (current := window("Settings")) and current["id"] == entry["id"]
+                         and current["focused"], "Settings foreground for the screenshot", client)
             def click_item(client, kind, name):
                 def chosen():
                     node = items(client.pid).get(name)
@@ -195,9 +201,9 @@ def qualify(stage, output, report_only):
                         return None if any(item["pid"] == entry["pid"] for item in state()["windows"]) else 0
                 return Spawned()
             time.sleep(.9)
-            yield scene, launch, click_item, key, capture, spawned
+            yield scene, launch, click_item, key, capture, spawned, focus_settings
 
-    with session("first") as (scene, launch, pick, key, capture, spawned):
+    with session("first") as (scene, launch, pick, key, capture, spawned, focus_settings):
         initial = scene("a-default")
         initial_prefs = json.loads(settings.read_text())
         (output / "settings-before.json").write_text(json.dumps(initial_prefs, indent=2))
@@ -222,10 +228,31 @@ def qualify(stage, output, report_only):
             pick(picker, "Files", "Set as background")
             wait_for(lambda: (settings.parent / "wallpaper.png").exists() or json.loads(settings.read_text()).get("theme") != "daylight",
                      "persisted wallpaper save", client)
+            if not report_only:
+                # The separate Files picker may return to its folder after applying the image.
+                wait_for(lambda: picker.poll() is not None or "Search in folder" in items(picker.pid),
+                         "the photo chooser finished applying the wallpaper", client)
+
+                def wallpaper_controls():
+                    controls = items(client.pid)
+                    names = ("Choose a photo", "Use theme wallpaper")
+                    try:
+                        if all(name in controls and controls[name].get_state_set().contains(Atspi.StateType.SHOWING)
+                               for name in names):
+                            return list(names)
+                    except GLib.Error:
+                        pass
+                    return None
+
+                results["wallpaper_controls_after_apply"] = wait_for(
+                    wallpaper_controls, "Wallpaper page after Set as background", client)
             time.sleep(1.3)
+            if not report_only:
+                focus_settings(client)
+                capture("returned-to-wallpaper")
         changed = scene("b-reopened")
     wallpaper = settings.parent / "wallpaper.png"
-    with session("restart") as (scene, launch, pick, key, capture, _):
+    with session("restart") as (scene, launch, pick, key, capture, *_):
         restarted = scene("c-restarted")
         final_prefs = json.loads(settings.read_text())
         (output / "settings-after.json").write_text(json.dumps(final_prefs, indent=2))
