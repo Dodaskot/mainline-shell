@@ -804,29 +804,52 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
     bool strong=desktop_text_strong_use(part->strong);
     DesktopText *item=desktop_layout_scaled(part->label,font,part->box.w,1,box.h,part->centered,scale);
     desktop_text_strong_use(strong);
-    cairo_surface_t *mask=desktop_layout_mask(item);
-    if(!mask)return;
-    const uint8_t *alpha=cairo_image_surface_get_data(mask);
-    int stride=cairo_image_surface_get_stride(mask),height=cairo_image_surface_get_height(mask);
-    int width=MIN(box.w,cairo_image_surface_get_width(mask));
     int dx=font==0?text_fonts.small_dx:font==1?text_fonts.title_dx:0;
     int dy=font==0?text_fonts.small_dy:font==1?text_fonts.title_dy:0;
     int x0=box.x+(int)lround(dx*scale/1.5);
     int y0=box.y+(int)lround(dy*scale/1.5);
     bool ceramic=mainline_material_ceramic(font);
-    for(int y=MAX(y0,clip.y0);y<MIN(y0+height,clip.y1);y++)for(int x=MAX(x0,clip.x0);x<MIN(x0+width,clip.x1);x++){
-        int mx=x-x0,my=y-y0;
-        unsigned coverage=alpha[(size_t)my*stride+mx];
-        if(!coverage)continue;
-        uint32_t color=ceramic?ml_material_ceramic_ink(alpha,stride,height,mx,my,part->color):part->color;
-        uint32_t *target=pixels+(size_t)y*grid->width+x;
-        *target=canvas_blend(*target,color,coverage);
-    }
+    desktop_paint_raster_text(pixels,grid->width,clip,x0,y0,box.w,part->color,item,ceramic);
     FILE *trace=mainline_material_trace();
-    if(trace&&part->role){
-        char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,(gsize)stride*height);
+    if(trace&&part->role&&item->mask){
+        const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
+        gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
+        char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
         fprintf(trace,"files-foreground %s %d %d %s %s\n",part->role,box.w,box.h,ceramic?"ceramic":"normal",digest);
         g_free(digest);
+    }
+}
+
+static void layout_settings_ink(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,double scale)
+{
+    for(unsigned i=0;i<settings_ink_count;i++){
+        const SettingsInk *label=&settings_ink[i];
+        for(unsigned n=0;n<layout->count;n++){
+            ShellGroup group=layout->groups[n];
+            Rect src=group.source,dst=group.destination,box=label->box,clip=label->clip;
+            /* The page and the category rail are translated between fixed-size bands. */
+            if(src.w!=dst.w||src.h!=dst.h)continue;
+            int left=MAX(clip.x,src.x),top=MAX(clip.y,src.y);
+            int right=MIN(clip.x+clip.w,src.x+src.w),bottom=MIN(clip.y+clip.h,src.y+src.h);
+            if(MAX(left,box.x)>=MIN(right,box.x+box.w)||MAX(top,box.y)>=MIN(bottom,box.y+box.h))continue;
+            int dx=dst.x-src.x,dy=dst.y-src.y;
+            Rect cut=layout_raster_box(grid,(Rect){left+dx,top+dy,right-left,bottom-top});
+            Bounds bounds={MAX(0,cut.x),MAX(0,cut.y),MIN(grid->width,cut.x+cut.w),MIN(grid->height,cut.y+cut.h)};
+            box.x+=dx;
+            box.y+=dy;
+            Rect ink=layout_raster_box(grid,box);
+            DesktopText *item=desktop_settings_paint_ink(label,pixels,grid->width,bounds,ink.x,ink.y,ink.w,ink.h,scale);
+            FILE *trace=mainline_material_trace();
+            if(trace&&item->mask){
+                const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
+                gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
+                char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
+                fprintf(trace,"settings-foreground %d %d %d %d %.4f %s %s\n",ink.x,ink.y,ink.w,ink.h,
+                        scale,label->ceramic?"ceramic":"normal",digest);
+                g_free(digest);
+            }
+            break;
+        }
     }
 }
 

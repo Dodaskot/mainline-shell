@@ -38,10 +38,10 @@ def files_table_masks(path, window, output, headings_only=False):
         "row-actions": (1527, 503, 1580, 539),
     }
     regions = headings if headings_only else headings | cells
-    return files_ink_masks(path, window, output, regions)
+    return foreground_masks(path, window, output, regions)
 
 
-def files_ink_masks(path, window, output, regions, light_ink=False, coverage=0.5):
+def foreground_samples(path, window, output, regions, light_ink=False, coverage=0.5):
     from PIL import Image
 
     x, y = 2 * (window["x"] - output["x"]), 2 * (window["y"] - output["y"])
@@ -56,9 +56,15 @@ def files_ink_masks(path, window, output, regions, light_ink=False, coverage=0.5
             mask = bytes(value < threshold for value in ink)
             count = sum(mask)
             minimum = 3 if label == "grid-actions" else 11
-            assert count >= minimum, (label, "no painted Files ink", path)
-            masks[label] = {"ink_pixels": count, "sha256": hashlib.sha256(mask).hexdigest()}
+            assert count >= minimum, (label, "no painted foreground", path)
+            masks[label] = mask
     return masks
+
+
+def foreground_masks(path, window, output, regions, light_ink=False, coverage=0.5):
+    samples = foreground_samples(path, window, output, regions, light_ink, coverage)
+    return {name: {"ink_pixels": sum(mask), "sha256": hashlib.sha256(mask).hexdigest()}
+            for name, mask in samples.items()}
 
 
 def dialog_caret_columns(before, after, window, output, field):
@@ -323,7 +329,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             # Compare the solid glyph strokes exactly. Thin antialias edges
             # composite over slightly different glass samples on the two canvases.
             result["grid"] = {"cards": cards, "actions": actions,
-                              "ink": files_ink_masks(capture, actual, output, regions,
+                              "ink": foreground_masks(capture, actual, output, regions,
                                                      light_ink=theme != "daylight", coverage=0.8)}
             (artifacts / "grid-ink.json").write_text(json.dumps(result["grid"], indent=2) + "\n")
             grid_search_sample(actual, output)
@@ -339,7 +345,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             def capture_ink(label):
                 capture = artifacts / f"200-grid-search-{label}.png"
                 run("grim", "-l", "1", "-o", RIGHT, capture)
-                return files_ink_masks(capture, actual, output, region,
+                return foreground_masks(capture, actual, output, region,
                                        light_ink=theme != "daylight", coverage=0.8)["search"]
 
             placeholder = capture_ink("placeholder")
@@ -365,7 +371,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             assert len(columns) == 4 and columns[1] == columns[0] + 1 and columns[3] == columns[2] + 1, columns
             assert columns[2] - columns[1] > 4, columns
             ex, ey, ew, eh = entry_box
-            entry_ink = files_ink_masks(moved_frame, actual, output, {
+            entry_ink = foreground_masks(moved_frame, actual, output, {
                 "entry": (2*(ex+8), 2*(ey+5), 2*(ex+min(140,ew-8)), 2*(ey+eh-5))},
                 light_ink=theme != "daylight", coverage=0.8)["entry"]
             assert Atspi.Text.set_caret_offset(entry, len(query))
@@ -430,7 +436,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                         cx, cy = 2*x+w, 2*y+h
                         regions[name] = (cx-24, cy-24, cx+24, cy+24)
                     output_rect = next(out["rect"] for out in state()["outputs"] if out["name"] == output)
-                    result["caption"] = {"controls": caption, "ink": files_ink_masks(
+                    result["caption"] = {"controls": caption, "ink": foreground_masks(
                         capture, view["rect"], output_rect, regions, light_ink=theme != "daylight", coverage=0.8)}
                     (artifacts / "caption-ink.json").write_text(json.dumps(result["caption"], indent=2) + "\n")
             return view

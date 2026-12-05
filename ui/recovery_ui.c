@@ -3737,9 +3737,10 @@ static void render(App*a);
    with the backdrop at the canvas's scale, larger than it stands (2026-12-04, the owner: «the background changes its
    size for a moment between pages»). */
 #ifdef MAINLINE_SHELL
-static void shell_wl_render(App *a);
+static void shell_wl_render(App *a,bool live);
+static void desktop_settings_snapshot_ink(uint32_t *pixels);
 static const uint32_t *shell_wl_page_backdrop(const App *a);
-static void page_render(App*a){if(desktop_mode)shell_wl_render(a);else render(a);}
+static void page_render(App*a){if(desktop_mode)shell_wl_render(a,false);else render(a);}
 /* The backdrop page_render's pictures were drawn over, or NULL where a page carries its ground with it. */
 static const uint32_t *page_backdrop(const App*a){return desktop_mode?shell_wl_page_backdrop(a):NULL;}
 #else
@@ -12016,7 +12017,11 @@ static void transition_arm(App*a,enum TransitionKind kind,unsigned int duration,
     a->tr.need_source=scanout.bound&&!a->tr.active&&!gg.published;
     a->tr.source_serial=a->tr.destination_serial=0;a->tr.started=milliseconds();a->tr.kind=kind;a->tr.duration=duration;a->tr.origin=origin;a->tr.glyph=glyph;a->tr.cx=cx;a->tr.cy=cy;a->tr.blur=false;a->tr.page_from=a->tr.page_to=-1;
     web_sync_pixels(a);  /* a page frame shown from its slot is not in pixels yet */
-    memcpy(a->tr.from,transition_source(a),(size_t)NW*NH*sizeof(uint32_t));a->tr.active=false;a->tr.armed=true;a->dirty=true;
+    memcpy(a->tr.from,transition_source(a),(size_t)NW*NH*sizeof(uint32_t));
+#ifdef MAINLINE_SHELL
+    if(desktop_mode)desktop_settings_snapshot_ink(a->tr.from);
+#endif
+    a->tr.active=false;a->tr.armed=true;a->dirty=true;
 }
 static bool transition_soft_frames(App*a){
     if(!a->tr.soft_from)a->tr.soft_from=malloc((size_t)NW*NH*sizeof(uint32_t));

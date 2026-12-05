@@ -2375,7 +2375,7 @@ static bool shell_wl_mobile_rebased(const App *a){
     return desktop_mobile_session&&!mobile_photo_fixed(a)&&!(mobile_player_fixed(a)&&a->mu.full)&&
         !mobile_browser_fullscreen(a);
 }
-static void shell_wl_render(App *a){
+static void shell_wl_render(App *a,bool live){
     ShellWayland *w=&shell_wl;
     ShellReflowBackdrop *backdrop=&w->reflow_backdrop;
     uint32_t *wall=a->backdrop;
@@ -2437,7 +2437,11 @@ static void shell_wl_render(App *a){
     desktop_file_ink_count=0;
     desktop_file_dialog_entry_deferred=false;
     desktop_file_defer_ink=true;
+    settings_ink_count=0;
+    settings_defer_ink=live&&desktop_settings_window_fixed(a)&&!w7_on()&&!a->toast_until&&
+        !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
     render(a);
+    settings_defer_ink=false;
     desktop_file_defer_ink=false;
     a->painting_home_gutter=false;
     if(mapped)a->backdrop=wall;
@@ -2479,7 +2483,7 @@ static uint64_t shell_wl_gpu_warm_up(App *a, uint64_t deadline){
         if(poll(&hello,1,0)<=0&&a->now<deadline)return deadline;
         if(!gg_client_receive_hello(0))return 0;
         gg.warming=false;
-        shell_wl_render(a);
+        shell_wl_render(a,false);
         a->dirty=true;
         ShellWayland *w=&shell_wl;
         ShellLayout layout=layout_home(a,w->page.width,w->page.height,a->frame_uses_home_gutter);
@@ -2978,7 +2982,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
             pixels=gg.out;stride=GG_STRIDE;gg_synced=true;
         }else{
             fprintf(stderr,"mainline-shell: GPU helper failed; CPU material fallback\n");
-            shell_wl_render(a);pixels=a->pixels;
+            shell_wl_render(a,true);pixels=a->pixels;
             w->page.layout=layout_home(a,w->page.width,w->page.height,a->frame_uses_home_gutter);
         }
     }
@@ -2999,6 +3003,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         if(desktop_file_reflow_list(a))
             layout_file_foreground(a,&w->page.layout,b->pixels,&grid);
         layout_files_ink(&w->page.layout,b->pixels,&grid);
+        if(!transition)layout_settings_ink(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR);
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         if(file_dialog){
@@ -3358,7 +3363,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             shell_wl_windows=0;shell_wl_set_overlay(w->mobile);desktop_show(a,2);
         }
         if(shell_wl_panel){
-            shell_wl_panel=0;shell_wl_set_overlay(w->mobile);desktop_show(a,0);shell_wl_render(a);qs_open(a,true);
+            shell_wl_panel=0;shell_wl_set_overlay(w->mobile);desktop_show(a,0);shell_wl_render(a,false);qs_open(a,true);
         }
         if(shell_wl_caption){shell_wl_caption=0;desktop_caption_maximized=!desktop_caption_maximized;a->dirty=true;}
         if(shell_wl_toggle){
@@ -3422,7 +3427,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             if(!light_only){
                 if(a->tr.armed)transition_start(a);
                 transition=a->tr.active&&transition_frame(a,a->now);
-                if(!transition)shell_wl_render(a);
+                if(!transition)shell_wl_render(a,true);
             }
             gg_light_dirty=false;
             if(!shell_wl_present(a,light_only,transition)){rc=1;break;}

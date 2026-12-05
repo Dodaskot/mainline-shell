@@ -206,6 +206,24 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
                          cairo_image_surface_get_height(item->mask), cairo_image_surface_get_data(item->mask), color);
 }
 
+static void desktop_paint_raster_text(uint32_t *pixels,int pitch,Bounds clip,int x0,int y0,
+                                      int width,uint32_t ink,DesktopText *item,bool ceramic)
+{
+    cairo_surface_t *mask=desktop_layout_mask(item);
+    if(!mask)return;
+    const uint8_t *alpha=cairo_image_surface_get_data(mask);
+    int stride=cairo_image_surface_get_stride(mask),height=cairo_image_surface_get_height(mask);
+    width=MIN(width,cairo_image_surface_get_width(mask));
+    for(int y=MAX(y0,clip.y0);y<MIN(y0+height,clip.y1);y++)for(int x=MAX(x0,clip.x0);x<MIN(x0+width,clip.x1);x++){
+        int mx=x-x0,my=y-y0;
+        unsigned coverage=alpha[(size_t)my*stride+mx];
+        if(!coverage)continue;
+        uint32_t color=ceramic?ml_material_ceramic_ink(alpha,stride,height,mx,my,ink):ink;
+        uint32_t *target=pixels+(size_t)y*pitch+x;
+        *target=canvas_blend(*target,color,coverage);
+    }
+}
+
 static DesktopText *desktop_single_line(const char *s, int font, int width)
 {
     static const int height[] = {28, 36, 46, 64, 28, 28, 18, 16, 21, 20, 18};
