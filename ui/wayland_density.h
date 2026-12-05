@@ -19,7 +19,7 @@
 #include "wlr-output-management-client-protocol.h"
 
 enum { DENSITY_PROBE_HEADS = 16 };
-typedef struct { bool enabled; double scale; } DensityHead;
+typedef struct { bool enabled; double scale; char name[64]; } DensityHead;
 typedef struct {
     struct zwlr_output_manager_v1 *manager;
     struct zwlr_output_head_v1 *proxies[DENSITY_PROBE_HEADS];
@@ -29,7 +29,7 @@ typedef struct {
 } DensityProbe;
 
 static void density_head_name(void *data, struct zwlr_output_head_v1 *head, const char *name)
-{ (void)data; (void)head; (void)name; }
+{ (void)head; DensityHead *h = data; snprintf(h->name, sizeof(h->name), "%s", name ? name : ""); }
 static void density_head_description(void *data, struct zwlr_output_head_v1 *head, const char *text)
 { (void)data; (void)head; (void)text; }
 static void density_head_size(void *data, struct zwlr_output_head_v1 *head, int32_t width, int32_t height)
@@ -62,7 +62,7 @@ static void density_manager_head(void *data, struct zwlr_output_manager_v1 *mana
     DensityProbe *probe = data;
     if (probe->count >= DENSITY_PROBE_HEADS) { zwlr_output_head_v1_destroy(head); return; }
     int n = probe->count++;
-    probe->heads[n] = (DensityHead){ false, 1.0 };
+    probe->heads[n] = (DensityHead){ false, 1.0, "" };
     probe->proxies[n] = head;
     zwlr_output_head_v1_add_listener(head, &density_head_listener, &probe->heads[n]);
 }
@@ -89,8 +89,8 @@ static const struct wl_registry_listener density_registry_listener = {
     .global = density_global, .global_remove = density_global_remove,
 };
 
-/* The smallest scale of the enabled outputs, or 0 when they cannot be read. */
-static double density_output_scale(void)
+/* The smallest scale of the enabled outputs (or of the one named OUTPUT), or 0 when they cannot be read. */
+static double density_output_scale(const char *output)
 {
     const char *socket = getenv("WAYLAND_DISPLAY");
     if (!socket || !*socket) return 0;
@@ -104,7 +104,8 @@ static double density_output_scale(void)
     double least = 0;
     if (probe.done)
         for (int n = 0; n < probe.count; n++)
-            if (probe.heads[n].enabled && (least == 0 || probe.heads[n].scale < least)) least = probe.heads[n].scale;
+            if (probe.heads[n].enabled && (!output || !strcmp(output, probe.heads[n].name)) &&
+                (least == 0 || probe.heads[n].scale < least)) least = probe.heads[n].scale;
     for (int n = 0; n < probe.count; n++) zwlr_output_head_v1_destroy(probe.proxies[n]);
     if (probe.manager) zwlr_output_manager_v1_destroy(probe.manager);
     wl_registry_destroy(registry);
@@ -112,7 +113,8 @@ static double density_output_scale(void)
     return least;
 }
 
-static void canvas_choose_density(void)
+/* OUTPUT: a renderer for one output (--chrome) draws at that output's density; NULL: every output's least. */
+static void canvas_choose_density_for(const char *output)
 {
     const char *forced = getenv("MAINLINE_SHELL_CANVAS_DENSITY"), *profile = getenv("MAINLINE_SHELL_SESSION_PROFILE");
     const char *mobile = getenv("MAINLINE_SHELL_MOBILE_SCALE");
@@ -122,10 +124,11 @@ static void canvas_choose_density(void)
     else if (profile && !strcmp(profile, "mobile") && mobile && *mobile) {
         half = atoi(mobile) >= 2 ? 4 : 3; why = "MAINLINE_SHELL_MOBILE_SCALE";
     } else {
-        double scale = density_output_scale();
+        double scale = density_output_scale(output);
         if (scale > 0) { half = scale >= 1.75 ? 4 : 3; why = "outputs"; }
     }
     canvas_set_density(half);
     if (half != 3) fprintf(stderr, "mainline-shell: canvas density %.1fx (%s)\n", canvas_unit, why);
 }
+static __attribute__((unused)) void canvas_choose_density(void) { canvas_choose_density_for(NULL); }
 #endif
