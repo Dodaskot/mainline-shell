@@ -17387,6 +17387,14 @@ int main(int argc,char**argv){
         /* A22X_W7_TILT=DEGREES (2026-11-29): the light turned as by the phone's tilt, for pictures of the reflection moving */
         {const char*tilt=getenv("A22X_W7_TILT");if(tilt){glass_live.azimuth=glass_light.azimuth+(float)atof(tilt);glass_live.stamp++;}}
         render(a);
+        /* A22X_GPU_STRESS=N (a preview's): N more small tiles of glass laid in a grid over the page, through the
+           page's own path, for checking a page of more panes than one sheet of the helper's light cells holds. */
+        {const char*stress=getenv("A22X_GPU_STRESS");int more=stress?atoi(stress):0;
+            if(gg_mode&&more>0){int side=46,gap=6,columns=(CW-24)/(side+gap);
+                for(int n=0;n<more;n++){Rect r={12+n%columns*(side+gap),90+n/columns*(side+gap),side,side};
+                    int tone=fx_tone;fx_tone=n%6;glass_inlay=true;
+                    liquid_glass(a,r,12,true,ui_theme->tile_fill[n%6],ui_theme->tile_fill[n%6],fx_light()?120u:92u);
+                    glass_close_inlay(a,r,(Rect){0});fx_tone=tone;}}}
         if(gg_mode){
             if(gg_client_frame(a,GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT)){for(int y=0;y<NH;y++)memcpy(a->pixels+(size_t)y*NW,gg.out+(size_t)y*GG_STRIDE,(size_t)NW*sizeof(uint32_t));
                 fprintf(stderr,"[recovery-ui:gpu] panes=%d upload_us=%u draw_us=%u\n",gg_count,gg.last.upload_us,gg.last.draw_us);
