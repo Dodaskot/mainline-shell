@@ -21,8 +21,7 @@ if not (source_dir / "desktop.py").exists():
 from common import ShellError
 from controls import Controls
 from desktop import applications, session_capabilities
-from desktop_native_bindings import NativeImporter, SKIPPED, apply_native, native_profile_path
-import desktop_shortcuts as shortcuts
+from desktop_key_editor import KeyEditor
 from desktop_state import DEFAULT_PANEL, Profiles, WaylandDesktop, mode_tuple, read_settings
 import desktop_update
 
@@ -50,6 +49,7 @@ class Panel:
         self.born = time.monotonic()
         self.last_profile = None
         self.undo_profile = None
+        self.key_editor = None
         self.queue = deque()
         self.writer = self.reader = 0
         self.channel, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -204,8 +204,6 @@ class Desktop:
 
     def open(self, panel, kind, **fields):
         self.dismiss_others(panel)
-        if kind == "bindings":
-            self.bindings(panel)
         panel.send("open", kind=kind, **fields)
         if kind == "updates" and not self.update:
             self.start_update("check")
@@ -388,39 +386,16 @@ class Desktop:
                 self.send_update(panel)
         self.background(self.updater, work, done)
 
-    def bindings(self, panel, name="", operation="read", text=None):
-        active, profiles = shortcuts.load_profiles()
-        if not profiles:
-            current = read_settings(native_profile_path()).get("text")
-            profiles = {"Default": current if isinstance(current, str) else shortcuts.default_text(True)}
-        name = name or active or next(iter(profiles))
-        report = ""
-        if operation == "apply":
-            if not isinstance(name, str) or not 0 < len(name) <= 64 or any(ord(ch) < 32 for ch in name):
-                raise ValueError("Invalid keyboard profile name")
-            if name not in profiles and len(profiles) >= shortcuts.MAX_PROFILES:
-                raise ValueError("Too many keyboard profiles")
-            imported = NativeImporter().from_text(text)
-            problems = [d for d in imported.diagnostics if d.code not in SKIPPED]
-            if problems:
-                raise ValueError(problems[0].display() + " " + problems[0].detail)
-            apply_native(self.direct.control, imported)
-            profiles[name] = text
-            shortcuts.save_profiles(name, profiles)
-        elif name not in profiles:
-            raise ValueError("Unknown keyboard profile")
-        if operation == "import":
-            config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-            sources = [(d, config / d / "config") for d in ("i3", "sway") if (config / d / "config").is_file()]
-            if not sources:
-                raise ValueError("No i3 or Sway configuration found")
-            imported = NativeImporter().import_files(sources)
-            report = "\n".join(item.display() + " " + item.code + " " + item.detail for item in imported.diagnostics)
-            if any(d.code == "source_unreadable" for d in imported.diagnostics):
-                raise ValueError(report)
-            text = imported.render()
-        panel.send("bindings", config=dict(name=name, names=list(profiles), text=text if text is not None else profiles[name],
-                                           diagnostics=report))
+    def bindings(self, panel, command=None):
+        if panel.key_editor is None or command is None:
+            panel.key_editor = KeyEditor()
+        feedback = ""
+        if command is not None:
+            try:
+                feedback = panel.key_editor.change(self.direct.control, command)
+            except ERRORS as error:
+                feedback = str(error)
+        panel.send("bindings", config=panel.key_editor.document(), feedback=feedback)
 
     def request(self, panel, req):
         if req.get("op") == "popup-opened":
@@ -468,12 +443,9 @@ class Desktop:
                 self.direct.apply_display_profiles({name: {"transform": output["transform"]}})
                 raise
         elif action == "bindings-get":
-            self.bindings(panel, value)
-        elif action == "bindings-import":
-            self.bindings(panel, operation="import")
-        elif action == "bindings-apply":
-            draft = json.loads(value) if isinstance(value, str) else value
-            self.bindings(panel, draft["name"], "apply", draft["text"])
+            self.bindings(panel)
+        elif action == "bindings-edit":
+            self.bindings(panel, json.loads(value))
         elif action == "open" and value in BUS_PANELS:
             self.open(panel, value)
         else:
