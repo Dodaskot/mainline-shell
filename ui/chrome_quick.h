@@ -167,7 +167,7 @@ static void chrome_audio_sheet(void){
     if(!chrome_audio.stream_count)chrome_note(tr("No applications are playing audio"));
     for(int n=0;n<chrome_audio.stream_count;n++){
         ChromeAudioNode *node=&chrome_audio.streams[n];
-        Rect row=chrome_next_row(52);
+        Rect row=chrome_next_row(46);
         if(!chrome_row_visible(row))continue;
         int mute_width=MIN(46,row.w/3);
         Rect volume={row.x,row.y,MAX(1,row.w-mute_width-6),row.h};

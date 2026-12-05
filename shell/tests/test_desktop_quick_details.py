@@ -278,6 +278,7 @@ def run(artifacts, compositor_dir=COMP, theme="graphite", mixed=False):
             label = stream["name"]
             level = size(visible(left, "Audio", label))
             mute = size(visible(left, "Audio", f"Mute · {label}"))
+            assert level.height == 46 and mute.height == 40, "stream controls must fit without clipping"
             assert level.y <= mute.y < level.y + level.height and level.x + level.width <= mute.x
             assert mute.y + mute.height <= pane.height and level.y + level.height <= pane.height
         slider = visible(left, "Audio", app["name"]).get_value_iface()
