@@ -130,11 +130,10 @@ static void scene_glass_window(struct mainline_toplevel *window) {
 			!strcmp(id, "org.dodaskot.MainlineShell.Files") ||
 			!strcmp(id, "org.dodaskot.MainlineShell.Browser") ||
 			!strcmp(id, "org.dodaskot.MainlineShell.Settings") ||
-			!strcmp(id, "org.dodaskot.MainlineShell.Player");
-		/* The VTE client is a Python application. Its ID selects only a
-		 * local cosmetic effect. It grants no buffer access or protocol. */
-		if ((!native || !client_is_shell_program(wl_resource_get_client(window->surface->resource),
-				"mainline-shell")) && strcmp(id, "org.dodaskot.MainlineShell.Terminal")) {
+			!strcmp(id, "org.dodaskot.MainlineShell.Player") ||
+			!strcmp(id, "org.dodaskot.MainlineShell.Terminal");
+		if (!native || !client_is_shell_program(wl_resource_get_client(window->surface->resource),
+				"mainline-shell")) {
 			return;
 		}
 	}

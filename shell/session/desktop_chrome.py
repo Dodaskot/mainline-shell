@@ -580,8 +580,6 @@ class Desktop:
                 self.action(f"focus output {bar.name}")
         if key in BUILTINS or key == "home":
             arguments = ["mainline-shell", "--desktop-page", key]
-            if key == "terminal":
-                arguments = [sys.executable, "-B", str(Path(__file__).with_name("desktop_terminal.py"))]
             subprocess.Popen(arguments, stdin=subprocess.DEVNULL, start_new_session=True)
         elif key in self.apps:
             if not self.apps[key].launch([], None):
@@ -632,8 +630,7 @@ class Desktop:
             return
         pid = int(process)
         live, _ = windows_in(self.sway.request("get_tree"), self.windows)
-        if not any(w.pid == pid and w.app.casefold() in NATIVE_APP_IDS and NATIVE_APP_IDS[w.app.casefold()] != "terminal"
-                   for w in live):
+        if not any(w.pid == pid and w.app.casefold() in NATIVE_APP_IDS for w in live):
             return
         descriptor = os.pidfd_open(pid)
         try:

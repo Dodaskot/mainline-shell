@@ -24,7 +24,6 @@ Requires:       sway
 Requires:       swayidle
 Requires:       swaylock
 Requires:       zstd
-Requires:       wl-clipboard
 Requires:       webkit2gtk4.1
 Requires:       python3-gobject-base
 Requires:       python3-cairo

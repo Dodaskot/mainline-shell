@@ -48,20 +48,10 @@ fi
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$runtime/notifications-$$.sock"
 export MAINLINE_SHELL_ROTATION_STATE="$runtime/rotation-$$.json"
 export MAINLINE_SHELL_MOBILE_CONTROL="$runtime/mobile-$$.sock"
-# The Terminal tile opens the Mainline VTE terminal in every mobile session,
-# the Android preview included: Recovery's own shell page cannot observe its
-# descendants under PRoot and only reported TERMINAL_UNAVAILABLE there. A
-# system without VTE gets the terminal's own page naming the missing package
-# ("notice"); only a system without GTK for Python keeps the old page.
+# The Terminal tile opens the renderer's own Terminal page: its PTY belongs to
+# the renderer, so it runs under PRoot too (Recovery's supervisor could not
+# observe its descendants there and only reported TERMINAL_UNAVAILABLE).
 unset MAINLINE_SHELL_MOBILE_VTE
-if [[ -f $libdir/desktop_terminal.py ]]; then
-    if python3 -B -c 'import gi; gi.require_version("Vte", "2.91"); from gi.repository import Vte' >/dev/null 2>&1; then
-        export MAINLINE_SHELL_MOBILE_VTE=1
-    elif python3 -B -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' >/dev/null 2>&1; then
-        export MAINLINE_SHELL_MOBILE_VTE=notice
-        echo "Mainline Shell: VTE 2.91 for Python (gir1.2-vte-2.91) is not installed; Terminal will say so." >&2
-    fi
-fi
 unset MAINLINE_SHELL_OSK_LAYOUT_FILE
 if osk_layout=$(mktemp "$runtime/osk-layout.XXXXXXXX"); then
     export MAINLINE_SHELL_OSK_LAYOUT_FILE=$osk_layout

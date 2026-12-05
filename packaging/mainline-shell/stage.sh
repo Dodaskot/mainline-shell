@@ -65,9 +65,7 @@ if [ "$profile" = desktop ]; then
 else
     install -m644 "$root/shell/session/navigation.py" "$lib/navigation.py"
     if [ "$profile" = mobile-direct ]; then
-        install -m644 "$root/shell/session/desktop_terminal.py" \
-            "$root/shell/session/desktop_widgets.py" "$root/shell/session/desktop_state.py" "$lib/"
-        python3 "$root/shell/session/build_theme_assets.py" --terminal-only "$root/ui" "$lib"
+        install -m644 "$root/shell/session/desktop_widgets.py" "$root/shell/session/desktop_state.py" "$lib/"
     else
         install -m755 "$root/shell/session/session-start" "$lib/session-start"
         install -Dm644 "$root/shell/session/sway.conf" "$share/mainline-shell/sway.conf"
