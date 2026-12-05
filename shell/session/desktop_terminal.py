@@ -12,9 +12,15 @@ import sys
 
 import gi
 
-gi.require_version("Vte", "2.91")
+try:
+    gi.require_version("Vte", "2.91")
+    from gi.repository import Vte
+except (ValueError, ImportError):
+    # No VTE in this system: the mobile session's Terminal says so in a page
+    # of its own (MobileTerminalNotice); the desktop window has no grid to show.
+    Vte = None
 from desktop_widgets import STRONG_TEXT, Gdk, Gtk, Pango, caption_button, icon, label, mark, style
-from gi.repository import Gio, GLib, Vte
+from gi.repository import Gio, GLib
 
 source_dir = Path(__file__).resolve().parent
 if not (source_dir / "desktop.py").exists():
@@ -114,7 +120,7 @@ TERMINAL_FRAME = b"""
 """
 
 
-class GlassTerminal(Vte.Terminal):
+class GlassTerminal(Vte.Terminal if Vte else Gtk.DrawingArea):
     glass = False
 
     def do_draw(self, context):
@@ -485,6 +491,102 @@ MOBILE_TERMINAL_FRAME = b"""
 """
 
 
+def mobile_button(title, action, tint, glyph=None):
+    widget = Gtk.Button(label=title if glyph is None else None)
+    if glyph is not None:
+        widget.add(mark(icon(glyph, 22), "ml-accent"))
+    widget.get_accessible().set_name(title)
+    widget.set_tooltip_text(title)
+    widget.set_focus_on_click(False)
+    widget.connect("clicked", lambda *_: action())
+    return mark(widget, "ml-mobile-command", "ml-" + tint)
+
+
+def mobile_window(application, title):
+    """The mobile Terminal's undecorated page window and whether it can be translucent."""
+    window = mark(Gtk.ApplicationWindow(application=application, title=title), "ml-window", "ml-mobile-terminal")
+    window.set_decorated(False)
+    window.set_default_size(360, 640)
+    screen = window.get_screen()
+    visual = screen.get_rgba_visual()
+    translucent = visual is not None and screen.is_composited()
+    if translucent:
+        window.set_visual(visual)
+    provider = Gtk.CssProvider()
+    provider.load_from_data(MOBILE_TERMINAL_FRAME)
+    Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
+    return window, translucent
+
+
+def mobile_caption(title, subtitle, close):
+    caption = mark(Gtk.Box(spacing=5), "ml-mobile-caption")
+    caption.pack_start(close, False, False, 0)
+    caption.pack_start(mark(icon("terminal", 22), "ml-accent"), False, False, 0)
+    titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+    titles.pack_start(mark(label(title, xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-mobile-title"),
+                      False, False, 0)
+    titles.pack_start(mark(label(subtitle, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR),
+                           "ml-mobile-subtitle"), False, False, 0)
+    caption.pack_start(titles, True, True, 0)
+    return caption
+
+
+class MobileTerminalNotice(Gtk.Application):
+    """The mobile Terminal page of a system without VTE: what is missing and how to get it.
+
+    The mobile session opens this instead of Recovery's shell page, which is not
+    part of the shell and cannot run under the Android preview at all.
+    """
+    PACKAGE = "gir1.2-vte-2.91"
+
+    def __init__(self):
+        super().__init__(application_id=MOBILE_TERMINAL_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.base = settings_dir()
+        self.window = None
+
+    tr = Terminal.tr
+
+    def do_activate(self):
+        if self.window is not None:
+            self.window.present()
+            return
+        title = self.tr("Terminal", "Термінал")
+        self.window, translucent = mobile_window(self, title)
+        shell = read_settings(self.base / "settings.json")
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style(shell),
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        if translucent and shell.get("theme") == "daylight" and shell.get("effects") != 0:
+            self.window.get_style_context().add_class("ml-terminal-glass")
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=6)
+        close = mobile_button(self.tr("Close terminal", "Закрити термінал"), self.window.close,
+                              "lavender", "go-previous-symbolic")
+        page.pack_start(mobile_caption(title, self.tr("Not available", "Недоступний"), close), False, False, 0)
+        notice = mark(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14), "ml-mobile-grid")
+        notice.get_accessible().set_name(self.tr("Terminal is not available", "Термінал недоступний"))
+        heading = self.tr("The terminal component is not installed", "Компонент термінала не встановлено")
+        reason = self.tr(
+            "Terminal draws its text grid with VTE, and this system does not have VTE for Python.",
+            "Термінал малює свою текстову сітку через VTE, а в цій системі немає VTE для Python.")
+        remedy = self.tr(
+            f"Install the package {self.PACKAGE} (vte3 on Arch Linux), then open Terminal again.",
+            f"Встановіть пакет {self.PACKAGE} (vte3 в Arch Linux) і відкрийте Термінал знову.")
+        notice.pack_start(mark(label(heading, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR),
+                               "ml-mobile-title"), False, False, 0)
+        for text in (reason, remedy):
+            line = label(text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            line.set_selectable(True)
+            notice.pack_start(line, False, False, 0)
+        page.pack_start(notice, False, False, 0)
+        footer = Gtk.Box(homogeneous=True, spacing=5)
+        footer.pack_start(mobile_button(self.tr("Close", "Закрити"), self.window.close, "apricot"), True, True, 0)
+        page.pack_end(footer, False, False, 0)
+        viewport = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      vscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
+        viewport.add(page)
+        self.window.add(viewport)
+        self.window.show_all()
+
+
 class MobileTerminal(Terminal):
     def __init__(self, directory):
         super().__init__(directory)
@@ -493,44 +595,19 @@ class MobileTerminal(Terminal):
         self.preferences = self.base / "mobile-terminal.json"
 
     def button(self, title, action, tint, glyph=None):
-        widget = Gtk.Button(label=title if glyph is None else None)
-        if glyph is not None:
-            widget.add(mark(icon(glyph, 22), "ml-accent"))
-        widget.get_accessible().set_name(title)
-        widget.set_tooltip_text(title)
-        widget.set_focus_on_click(False)
-        widget.connect("clicked", lambda *_: action())
-        return mark(widget, "ml-mobile-command", "ml-" + tint)
+        return mobile_button(title, action, tint, glyph)
 
     def do_activate(self):
         if self.term is not None:
             self.window.present()
             return
         title = self.tr("Terminal", "Термінал")
-        self.window = mark(Gtk.ApplicationWindow(application=self, title=title), "ml-window", "ml-mobile-terminal")
-        self.window.set_decorated(False)
-        self.window.set_default_size(360, 640)
-        screen = self.window.get_screen()
-        visual = screen.get_rgba_visual()
-        self.rgba_visual = visual is not None and screen.is_composited()
-        if self.rgba_visual:
-            self.window.set_visual(visual)
-        provider = Gtk.CssProvider()
-        provider.load_from_data(MOBILE_TERMINAL_FRAME)
-        Gtk.StyleContext.add_provider_for_screen(screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
+        self.window, self.rgba_visual = mobile_window(self, title)
 
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=6)
-        caption = mark(Gtk.Box(spacing=5), "ml-mobile-caption")
-        caption.pack_start(self.button(self.tr("Close terminal", "Закрити термінал"),
-                                       self.window.close, "lavender", "go-previous-symbolic"), False, False, 0)
-        caption.pack_start(mark(icon("terminal", 22), "ml-accent"), False, False, 0)
-        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
-        titles.pack_start(mark(label(title, xalign=0, ellipsize=Pango.EllipsizeMode.END), "ml-mobile-title"),
-                          False, False, 0)
-        subtitle = self.tr("Current user session", "Сеанс поточного користувача")
-        titles.pack_start(mark(label(subtitle, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR),
-                               "ml-mobile-subtitle"), False, False, 0)
-        caption.pack_start(titles, True, True, 0)
+        caption = mobile_caption(title, self.tr("Current user session", "Сеанс поточного користувача"),
+                                 self.button(self.tr("Close terminal", "Закрити термінал"),
+                                             self.window.close, "lavender", "go-previous-symbolic"))
         self.controls = self.button(self.tr("Terminal controls", "Керування терміналом"),
                                     self.open_controls, "lavender", "sliders")
         caption.pack_end(self.controls, False, False, 0)
@@ -631,11 +708,16 @@ def main():
     args = parser.parse_args()
     if not args.directory.is_dir():
         parser.error("Choose an existing working directory")
+    # The Android preview is a direct mobile session too: its Terminal is this one.
     if args.mobile and (os.environ.get("MAINLINE_SHELL_DIRECT") != "1" or
-                        os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") != "mobile" or
-                        os.environ.get("MAINLINE_SHELL_ANDROID_PREVIEW") == "1"):
+                        os.environ.get("MAINLINE_SHELL_SESSION_PROFILE") != "mobile"):
         parser.error("The mobile terminal requires a direct mobile session")
     GLib.set_prgname(MOBILE_TERMINAL_ID if args.mobile else "org.dodaskot.MainlineShell.Terminal")
+    if Vte is None:
+        if not args.mobile:
+            sys.exit("Mainline Terminal needs VTE 2.91 for Python (gir1.2-vte-2.91, or vte3 on Arch Linux)")
+        print("Mainline Terminal: VTE 2.91 for Python is not installed; showing the notice page", file=sys.stderr)
+        return MobileTerminalNotice().run(["mainline-terminal"])
     instance = (MobileTerminal if args.mobile else Terminal)(str(args.directory.resolve()))
     return instance.run(["mainline-terminal"])
 

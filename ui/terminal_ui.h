@@ -340,9 +340,12 @@ static const char mobile_terminal_app_id[] = "org.dodaskot.MainlineShell.MobileT
 
 static bool terminal_mobile_vte(App *a) {
     /* Explicit file actions still send their reviewed command to the original PTY. */
+    /* The session start found VTE ("1") or, without it, GTK for the terminal's own page that names the missing
+       package ("notice"): either way the mobile Terminal is that program, in the Android preview too, never
+       Recovery's shell page (2026-12-04, the owner's phone: «LOCAL SHELL / TERMINAL_UNAVAILABLE»). */
+    const char *vte = getenv("MAINLINE_SHELL_MOBILE_VTE");
     if (!desktop_mobile_session || a->terminal_command[0] ||
-        g_strcmp0(getenv("MAINLINE_SHELL_MOBILE_VTE"), "1") != 0 ||
-        g_strcmp0(getenv("MAINLINE_SHELL_ANDROID_PREVIEW"), "1") == 0) return false;
+        (g_strcmp0(vte, "1") != 0 && g_strcmp0(vte, "notice") != 0)) return false;
     for (int index = 0; index < wayland_window_count(); ++index) {
         if (!strcmp(wayland_window_app_id(index), mobile_terminal_app_id) &&
             wayland_window_activate(index)) return true;
