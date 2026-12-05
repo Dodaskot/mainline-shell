@@ -237,12 +237,19 @@ def exercise(stage, output, mode, gpu, system_only):
                     samples[name] = tuple(round(channel) for channel in ImageStat.Stat(body).mean)
                 return samples
 
+        def settled():
+            first = window()["rect"]
+            time.sleep(.3)
+            return first if window()["rect"] == first else None
+
         original = wait_for(window, "Settings toplevel", client)
         if system_only:
             for name in ("Search settings", *GROUPS):
                 key(15)
                 wait_for(lambda: focused(name), name, client)
             key(28)
+            geometry(("System information",))
+            category = wait_for(settled, "the window fitted to System and session", client)
             click("System information")
             panel = "2560 × 1440" if mode == "qhd" else "1080 × 1920"
             def verify_system():
@@ -250,10 +257,6 @@ def exercise(stage, output, mode, gpu, system_only):
                 return all(value in description for value in (panel, "Wayland surface", os.uname().release))
             wait_for(verify_system, "live display geometry and kernel version", client)
             # A floating window grows to fit the page it opened (Animations: Off jumps at once).
-            def settled():
-                first = window()["rect"]
-                time.sleep(.3)
-                return first if window()["rect"] == first else None
             fitted = wait_for(settled, "the window fitted to System information", client)
             if mode == "qhd":
                 assert fitted["width"] > original["rect"]["width"] and fitted["height"] > original["rect"]["height"], \
@@ -281,6 +284,11 @@ def exercise(stage, output, mode, gpu, system_only):
                                  json.loads(control("state"))["windows"]), "real Files toplevel", client)
             control("window", str(original["id"]), "focus")
             click("Back")  # System information returns to System and session.
+            # AT-SPI exposes the controls before the compositor commits the smaller window.
+            # Wait for its previous size before translating Power's coordinates to the output.
+            wait_for(lambda: (rect := window()["rect"])["width"] == category["width"] and
+                     rect["height"] == category["height"],
+                     "restored System and session size", client)
             click("Power")
             names = ("Lock session", "Suspend", "Log out", "Restart", "Power off")
             power = geometry(names)
