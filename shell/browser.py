@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from browser_downloads import Downloads
 from browser_history import History
-from browser_policy import address, sandbox_permission_denied
+from browser_policy import address, sandbox_policy
 from common import ShellError, private_directory
 
 
@@ -166,9 +166,10 @@ CLIPBOARD_SCRIPT = '''globalThis.mainlinePaste = (() => {
 
 
 class Browser:
-    def __init__(self, mobile=False, mapped=False):
+    def __init__(self, mobile=False, mapped=False, sandboxed=True):
         self.mobile = mobile
         self.mapped = mapped
+        self.sandboxed = sandboxed
         self.socket = socket.socket(fileno=0)
         self.frames = mmap.mmap(5, 0)
         self.slot_size = len(self.frames) // 2
@@ -204,7 +205,8 @@ class Browser:
         self.profile = private_directory(Path(GLib.get_user_data_dir())/'mainline-shell/browser')
         self.data = Web.WebsiteDataManager(base_data_directory=str(self.profile), base_cache_directory=str(self.cache))
         self.context = Web.WebContext.new_with_website_data_manager(self.data)
-        self.context.set_sandbox_enabled(True)
+        # Off only in the Android preview's PRoot guest (browser_policy.sandbox_impossible).
+        self.context.set_sandbox_enabled(self.sandboxed)
         self.context.get_cookie_manager().set_persistent_storage(str(self.profile/'cookies.sqlite'), Web.CookiePersistentStorage.SQLITE)
         self.downloads = Downloads(self.send)
         # The start page's most visited sites: the user's own finished loads.
@@ -675,7 +677,8 @@ if __name__ == '__main__':
     os.umask(0o077)
     if os.geteuid() == 0:
         sys.exit('Run the browser in a user session')
-    if sandbox_permission_denied():
+    sandbox = sandbox_policy()
+    if sandbox == 'denied':
         # The renderer uses this exit status even when WebKit cannot start a child.
         sys.exit(78)
     mobile = "--mobile" in sys.argv[1:]
@@ -689,7 +692,9 @@ if __name__ == '__main__':
         gi.require_version('WebKit2', '4.1')
         from gi.repository import Gdk, GLib, Gtk, WebKit2 as Web
 
-        browser = Browser(mobile=mobile, mapped=mapped)
+        browser = Browser(mobile=mobile, mapped=mapped, sandboxed=sandbox == 'sandboxed')
+        if sandbox != 'sandboxed':
+            browser.send('SSite isolation is off in the Android preview')
         try:
             Gtk.main()
         finally:
