@@ -6,6 +6,12 @@ if [ "$(id -u)" -eq 0 ]; then
     echo "Mainline Shell must run as your desktop user, not root." >&2
     exit 1
 fi
+if [ "${1:-}" = --desktop ]; then shift; set -- --direct "$@"; fi
+if [ "$#" -eq 0 ]; then
+    bindir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    if [ -x "$bindir/mainline-shell-mobile" ]; then exec "$bindir/mainline-shell-mobile"; fi
+    set -- --direct
+fi
 if [ "${1:-}" = --direct ]; then
     # Pin this entire login to one installation. A panel update may move
     # "current" while the compositor and its existing clients are running.
@@ -65,88 +71,5 @@ if [ "${1:-}" = --direct ]; then
     wait "$session_pid"
     exit $?
 fi
-backend=sway
-profile=sway.conf
-if [ "${1:-}" = --desktop ]; then
-    shift
-    MAINLINE_SHELL_DESKTOP=1
-    export MAINLINE_SHELL_DESKTOP
-    profile=desktop-sway.conf
-    backend=${MAINLINE_SHELL_COMPOSITOR:-sway}
-fi
-command -v "$backend" >/dev/null 2>&1 || { echo "Install Sway to start this session." >&2; exit 1; }
-config=${MAINLINE_SHELL_SESSION_CONFIG:-/usr/share/mainline-shell/$profile}
-[ -r "$config" ] || { echo "Missing Mainline Shell session configuration: $config" >&2; exit 1; }
-profile_dir=
-cleanup_profile() {
-    if [ -n "$profile_dir" ]; then
-        unlink "$profile_dir/keys.conf" 2>/dev/null || :
-        unlink "$profile_dir/desktop.conf" 2>/dev/null || :
-        rmdir "$profile_dir" 2>/dev/null || :
-    fi
-}
-if [ "${MAINLINE_SHELL_DESKTOP:-0}" = 1 ]; then
-    lib=${MAINLINE_SHELL_LIBDIR:-/usr/lib/mainline-shell}
-    MAINLINE_SHELL_DESKTOP_CONFIG=$config
-    config=$(python3 -B "$lib/desktop_bindings.py" --launch-config "$config" --runtime "${XDG_RUNTIME_DIR:?}")
-    profile_dir=$(dirname -- "$config")
-    MAINLINE_SHELL_DESKTOP_RUNTIME=$profile_dir
-    export MAINLINE_SHELL_DESKTOP_CONFIG MAINLINE_SHELL_DESKTOP_RUNTIME
-    trap cleanup_profile EXIT
-fi
-# A nested preview has its own bus and must not replace the outer session's
-# systemd/DBus activation environment.
-if [ -n "${WAYLAND_DISPLAY-}" ] || [ -n "${DISPLAY-}" ]; then
-    MAINLINE_SHELL_NESTED=1
-else
-    MAINLINE_SHELL_NESTED=0
-fi
-XDG_CURRENT_DESKTOP=Sway:Mainline
-XDG_SESSION_DESKTOP=mainline-shell
-XDG_SESSION_TYPE=wayland
-MAINLINE_SHELL_SESSION=1
-export MAINLINE_SHELL_NESTED XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE MAINLINE_SHELL_SESSION
-if [ "$MAINLINE_SHELL_NESTED" -eq 1 ]; then
-    # D-Bus-activated services (in particular AT-SPI) publish sockets in the
-    # daemon's runtime directory. Give this compositor and its bus one of their own.
-    outer_runtime=${XDG_RUNTIME_DIR:?A user runtime directory is required}
-    nested_runtime=$(mktemp -d "$outer_runtime/ml-sway.XXXXXXXX")
-    cleanup_runtime() {
-        # The document portal can outlive the session bus briefly. Its mounted
-        # filesystem must never be traversed when deleting the private runtime.
-        n=0
-        while [ -d "$nested_runtime" ]; do
-            find "$nested_runtime" -xdev -depth -delete 2>/dev/null && break
-            n=$((n + 1))
-            if [ "$n" -ge 5 ]; then
-                echo "Mainline Shell: could not remove private runtime $nested_runtime" >&2
-                break
-            fi
-            sleep 1
-        done
-    }
-    trap 'cleanup_runtime; cleanup_profile' EXIT
-    set -- "$backend" --config "$config" "$@"
-    case ${WAYLAND_DISPLAY-} in
-        /*) set -- env "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" "$@" ;;
-        ?*) set -- env "WAYLAND_DISPLAY=$outer_runtime/$WAYLAND_DISPLAY" "$@" ;;
-    esac
-    if [ -n "${DISPLAY-}" ]; then set -- env "DISPLAY=$DISPLAY" "$@"; fi
-    # Sway needs its parent display. Activated clients get the new display from
-    # session-start after Sway has created it. Audio still belongs to the login.
-    unset WAYLAND_DISPLAY DISPLAY AT_SPI_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS SWAYSOCK I3SOCK
-    export XDG_RUNTIME_DIR="$nested_runtime" PIPEWIRE_RUNTIME_DIR="${PIPEWIRE_RUNTIME_DIR:-$outer_runtime}"
-    export PULSE_RUNTIME_PATH="${PULSE_RUNTIME_PATH:-$outer_runtime/pulse}"
-    dbus-run-session -- "$@"
-    exit $?
-fi
-if [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
-    set -- dbus-run-session -- "$backend" --config "$config" "$@"
-else
-    set -- "$backend" --config "$config" "$@"
-fi
-if [ -n "$profile_dir" ]; then
-    "$@"
-else
-    exec "$@"
-fi
+echo "Usage: mainline-shell-session [--direct|--desktop] [--headless-test]" >&2
+exit 2

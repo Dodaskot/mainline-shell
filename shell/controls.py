@@ -140,11 +140,12 @@ class Controls:
             runtime = os.environ.get("XDG_RUNTIME_DIR")
             if not display or not runtime or not (Path(runtime) / display).is_socket():
                 return None
-        else:
-            compositor = os.environ.get("SWAYSOCK")
-            socket_path = control_endpoint() if direct_mobile() else Path(compositor) if compositor else None
+        elif direct_mobile():
+            socket_path = control_endpoint()
             if os.environ.get("MAINLINE_SHELL_SESSION") != "1" or not socket_path or not socket_path.is_socket():
                 return None
+        else:
+            return None
         available = {"logout": True}
         if os.environ.get("MAINLINE_SHELL_NESTED") != "0":
             return available
@@ -176,7 +177,7 @@ class Controls:
                 lib = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", "/usr/lib/mainline-shell"))
                 subprocess.run([lib / "mainline-desktop-control", "logout"], check=True, timeout=5)
             else:
-                subprocess.run(["swaymsg", "-q", "exit"], check=True, timeout=5)
+                raise ValueError("This compositor does not provide Mainline logout")
         elif action == "switch":
             # Keep applications running behind the acquired compositor lock.
             lock()

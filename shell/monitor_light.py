@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Hardware luminance of the active Sway output through the user's DDC service."""
+"""Hardware luminance of the active Mainline output through the user's DDC service."""
 import base64
 import hashlib
 import json
@@ -33,10 +33,12 @@ def call(method, params):
 
 
 def focused_edid():
-    if not os.environ.get("SWAYSOCK"):
+    if os.environ.get("MAINLINE_SHELL_DIRECT") != "1":
         return None
-    outputs = json.loads(subprocess.run(["swaymsg", "-rt", "get_outputs"], check=True,
-                         capture_output=True, text=True, timeout=2).stdout)
+    control = Path(os.environ.get("MAINLINE_SHELL_LIBDIR", "/usr/lib/mainline-shell")) / "mainline-desktop-control"
+    state = json.loads(subprocess.run([control, "state"], check=True,
+                       capture_output=True, text=True, timeout=2).stdout)
+    outputs = state["outputs"]
     selected = [o["name"] for o in outputs if o.get("active") and o.get("focused") and o.get("power", True)]
     if len(selected) != 1 or not re.fullmatch(r"[a-zA-Z0-9_-]+", selected[0]):
         return None

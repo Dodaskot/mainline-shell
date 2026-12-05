@@ -51,9 +51,8 @@ def search_text(text):
 
 
 def session_capabilities():
-    sway = os.environ.get("SWAYSOCK")
     mobile = direct_mobile()
-    dedicated = os.environ.get("MAINLINE_SHELL_SESSION") == "1" and (mobile or bool(sway and Path(sway).is_socket()))
+    dedicated = os.environ.get("MAINLINE_SHELL_SESSION") == "1" and os.environ.get("MAINLINE_SHELL_DIRECT") == "1"
     notices = os.environ.get("MAINLINE_SHELL_NOTIFICATIONS_SOCKET")
     bundled = Path(os.environ.get("MAINLINE_SHELL_LIBDIR") or "/usr/lib/mainline-shell") / "mainline-shell-keyboard"
     keyboard = os.access(bundled, os.X_OK)
@@ -61,7 +60,8 @@ def session_capabilities():
         control = control_endpoint()
         keyboard = keyboard and control is not None and control.is_socket()
     else:
-        keyboard = keyboard or bool(shutil.which("squeekboard") or shutil.which("wvkbd-mobintl"))
+        # The mobile control socket is the currently supported keyboard route.
+        keyboard = False
     return {"applications": True, "user_files": True, "user_terminal": True,
             "external_locker": not android_owns_lock() and bool(shutil.which("swaylock") or shutil.which("gtklock")),
             "notification_server": dedicated and bool(notices and Path(notices).is_socket()),
@@ -152,20 +152,9 @@ def window_icons(app_ids):
     return {"ok": True, "mode": "desktop", "schema": "mainline.shell.window-icons.v1", "icons": items}
 
 
-def application_workspace():
-    # This is session policy, not arbitrary command construction. Other
-    # compositors simply use their normal activation policy.
-    if (os.environ.get("MAINLINE_SHELL_SESSION") == "1" and os.environ.get("MAINLINE_SHELL_DESKTOP") != "1"
-            and os.environ.get("SWAYSOCK") and shutil.which("swaymsg")):
-        run = subprocess.run(["swaymsg", "-t", "command", 'workspace "2: Apps"'],
-                             stdin=subprocess.DEVNULL, capture_output=True, timeout=3, check=False)
-        require(run.returncode == 0, "WORKSPACE_FAILED", "The compositor could not show the applications workspace")
-
-
 def launch(identifier: str):
     apps = applications()
     require(identifier in apps, "APP_UNAVAILABLE", "The application is no longer in the desktop catalog")
-    application_workspace()
     require(apps[identifier].launch([], None), "LAUNCH_FAILED", "The desktop application could not be launched")
     return {"ok": True, "mode": "desktop", "operation": "launch", "app_id": identifier}
 
@@ -176,13 +165,11 @@ def role(name: str):
         from gi.repository import GLib
         folder = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or Path.home() / "Downloads")
         folder.mkdir(parents=True, exist_ok=True)
-        application_workspace()
         require(Gio.AppInfo.launch_default_for_uri(folder.as_uri(), None), "LAUNCH_FAILED", "Could not open Downloads")
         return {"ok": True, "mode": "desktop", "operation": "launch"}
     if name == "browser":
         app = Gio.AppInfo.get_default_for_uri_scheme("https")
         require(app is not None, "APP_UNAVAILABLE", "Choose a default web browser in the system settings")
-        application_workspace()
         require(app.launch([], None), "LAUNCH_FAILED", "The web browser could not be launched")
         return {"ok": True, "mode": "desktop", "operation": "launch", "app_id": app.get_id()}
     candidates = {
@@ -209,7 +196,6 @@ def open_file(volume_id, expected_token, path):
     require(current['type'] == 'file', 'NOT_REGULAR', 'Choose a regular file')
     with file_fd(selected, path):
         uri = (Path(selected['mountpoint']) / path.lstrip('/')).as_uri()
-        application_workspace()
         require(gio().AppInfo.launch_default_for_uri(uri, None), 'LAUNCH_FAILED', 'No application could open this file')
     return {'ok': True, 'mode': 'desktop', 'operation': 'open-file'}
 
@@ -224,7 +210,6 @@ def open_browser(text):
     from gi.repository import GLib
     app = Gio.AppInfo.get_default_for_uri_scheme(uri.split(':', 1)[0].lower())
     require(app is not None, 'APP_UNAVAILABLE', 'Choose a default web browser in the system settings')
-    application_workspace()
     try:
         require(app.launch_uris([uri], None), 'LAUNCH_FAILED', 'The system browser could not open this page')
     except GLib.Error as error:
@@ -263,7 +248,7 @@ def main(argv=None):
             if direct_mobile():
                 send_action(b"keyboard-toggle")
             else:
-                subprocess.run(["swaymsg", "-q", "-t", "send_tick", "mainline-keyboard"], timeout=4, check=True)
+                raise ShellError("UNAVAILABLE", "System keyboard unavailable in this session")
             value = {"ok": True, "mode": "desktop", "operation": "keyboard-toggle"}
         else: value = lock()
     except (ShellError, OSError, subprocess.SubprocessError) as error:

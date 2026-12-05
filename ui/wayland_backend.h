@@ -1938,20 +1938,11 @@ static bool desktop_caption_action(App*a,int id){
         return true;
     }
     if(id!=D_CAPTION_MIN&&id!=D_CAPTION_MAX&&id!=D_DESKTOP_PANELS)return false;
-    if(getenv("MAINLINE_SHELL_DIRECT")){
-        if(id==D_CAPTION_MIN)xdg_toplevel_set_minimized(shell_wl.xdg_toplevel);
-        else if(id==D_CAPTION_MAX){
-            if(desktop_caption_maximized)xdg_toplevel_unset_maximized(shell_wl.xdg_toplevel);
-            else xdg_toplevel_set_maximized(shell_wl.xdg_toplevel);
-        }
-        return true;
+    if(id==D_CAPTION_MIN)xdg_toplevel_set_minimized(shell_wl.xdg_toplevel);
+    else if(id==D_CAPTION_MAX){
+        if(desktop_caption_maximized)xdg_toplevel_unset_maximized(shell_wl.xdg_toplevel);
+        else xdg_toplevel_set_maximized(shell_wl.xdg_toplevel);
     }
-    if(!getenv("MAINLINE_SHELL_DESKTOP"))return true;
-    char payload[96];
-    if(id==D_DESKTOP_PANELS)snprintf(payload,sizeof(payload),"mainline-desktop-settings");
-    else snprintf(payload,sizeof(payload),"mainline-desktop-window-%s:%ld",id==D_CAPTION_MIN?"minimize":"maximize",(long)getpid());
-    char *args[]={"swaymsg","-q","-t","send_tick",payload,NULL};
-    if(!g_spawn_async(NULL,args,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))toast(a,"The compositor action is unavailable");
     return true;
 }
 static const struct xdg_toplevel_listener shell_wl_xdg_toplevel_listener={
