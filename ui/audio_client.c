@@ -16,6 +16,7 @@ struct operation {
     gboolean ok;
 };
 
+#ifndef MAINLINE_WP04
 static void loaded(GObject *source, GAsyncResult *result, gpointer data) {
     struct operation *op = data;
     g_autoptr(GError) error = NULL;
@@ -23,6 +24,8 @@ static void loaded(GObject *source, GAsyncResult *result, gpointer data) {
     if (error) fprintf(stderr, "%s\n", error->message);
     g_main_loop_quit(op->loop);
 }
+
+#endif
 
 static void activated(GObject *source, GAsyncResult *result, gpointer data) {
     struct operation *op = data;
@@ -56,9 +59,17 @@ static gboolean timed_out(gpointer data) {
 static WpPlugin *plugin(WpCore *core, struct operation *op, const char *name) {
     g_autofree char *module = g_strdup_printf("libwireplumber-module-%s", name);
     op->ok = FALSE;
+#ifdef MAINLINE_WP04
+    g_autoptr(GError) error = NULL;
+    if (!wp_core_load_component(core, module, "module", NULL, &error)) {
+        if (error) fprintf(stderr, "%s\n", error->message);
+        return NULL;
+    }
+#else
     wp_core_load_component(core, module, "module", NULL, NULL, NULL, loaded, op);
     g_main_loop_run(op->loop);
     if (!op->ok) return NULL;
+#endif
     WpPlugin *result = wp_plugin_find(core, name);
     if (!result) return NULL;
     if (!strcmp(name, "mixer-api")) g_object_set(result, "scale", 1, NULL);
@@ -147,7 +158,11 @@ int main(int argc, char **argv) {
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
     struct operation op = {loop, FALSE};
     guint timer = g_timeout_add(3500, timed_out, NULL);
+#ifdef MAINLINE_WP04
+    g_autoptr(WpCore) core = wp_core_new(NULL, NULL);
+#else
     g_autoptr(WpCore) core = wp_core_new(NULL, NULL, NULL);
+#endif
     if (!wp_core_connect(core)) return 1;
     g_autoptr(WpPlugin) defaults = plugin(core, &op, "default-nodes-api");
     g_autoptr(WpPlugin) mixer = plugin(core, &op, "mixer-api");

@@ -6,14 +6,14 @@ pkgdesc='Wayland shell and Sway session for Linux phones and computers'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
 license=('MIT' 'OFL-1.1' 'Apache-2.0' 'custom:BitstreamVera')
-depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon' 'python' 'python-gobject' 'glib2' 'dbus' 'sway' 'swayidle' 'swaylock' 'wl-clipboard' 'webkit2gtk-4.1' 'python-cairo' 'gtk3' 'gtk-layer-shell' 'mesa' 'libglvnd')
+depends=('at-spi2-core' 'zstd' 'pango' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon' 'python' 'python-gobject' 'glib2' 'dbus' 'sway' 'swayidle' 'swaylock' 'wl-clipboard' 'webkit2gtk-4.1' 'python-cairo' 'gtk3' 'gtk-layer-shell' 'mesa' 'libglvnd' 'wireplumber' 'json-c')
 makedepends=('gtk3' 'gcc' 'make' 'pkgconf' 'wayland-protocols' 'libdrm' 'cmake' 'qt6-declarative')
 optdepends=('squeekboard: optional input method and automatic keyboard'
             'qt6-declarative: Mainline sign-in theme for SDDM Qt 6'
             'foot: external terminal shortcut' 'networkmanager: network controls'
             'ddcutil-service: external monitor brightness over DDC/CI'
             'pipewire-alsa: route the native player through the session audio server'
-            'bluez: Bluetooth service' 'wireplumber: audio controls'
+            'bluez: Bluetooth service'
             'upower: battery charge and status' 'iio-sensor-proxy: rotation on built-in displays'
             'udisks2: removable filesystem mount and unmount' 'polkit-kde-agent: graphical authorization prompts'
             'gtklock>=4: themed session lock with an on-screen keyboard'

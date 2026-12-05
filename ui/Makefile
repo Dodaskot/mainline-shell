@@ -268,8 +268,10 @@ mainline-shell-output-modes: output_modes.c wayland-protocols/wlr-output-managem
 	wayland-scanner private-code wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/output-management-protocol.c
 	$(CC) $(CFLAGS) -std=gnu11 -I$(MS_WL) $(shell pkg-config --cflags wayland-client) output_modes.c $(MS_WL)/output-management-protocol.c $(LDFLAGS) -o $@ $(shell pkg-config --libs wayland-client)
 
+WP_API := $(shell pkg-config --exists wireplumber-0.5 && echo wireplumber-0.5 || echo wireplumber-0.4)
+WP_COMPAT := $(if $(filter wireplumber-0.4,$(WP_API)),-DMAINLINE_WP04)
 mainline-shell-audio: audio_client.c
-	$(CC) $(CFLAGS) -std=gnu11 $(shell pkg-config --cflags wireplumber-0.5 json-c) $< $(LDFLAGS) -o $@ $(shell pkg-config --libs wireplumber-0.5 json-c) -lm
+	$(CC) $(CFLAGS) $(WP_COMPAT) -std=gnu11 $(shell pkg-config --cflags $(WP_API) json-c) $< $(LDFLAGS) -o $@ $(shell pkg-config --libs $(WP_API) json-c) -lm
 
 MS_KEYBOARD_LIBS = gtk-layer-shell-0 gdk-wayland-3.0 gtk+-3.0 wayland-client xkbcommon fontconfig
 mainline-shell-keyboard: session_keyboard.c keyboard_rows.h wayland-protocols/virtual-keyboard-unstable-v1.xml

@@ -6,6 +6,7 @@ License:        MIT AND OFL-1.1 AND Apache-2.0 AND Bitstream-Vera
 URL:            https://github.com/Dodaskot/mainline-shell
 Source0:        mainline-shell-%{version}.tar.xz
 BuildRequires:  pkgconfig(gtk-layer-shell-0) pkgconfig(gtk+-3.0) pkgconfig(pangocairo) pkgconfig(atk-bridge-2.0)
+BuildRequires:  pkgconfig(wireplumber-0.5) pkgconfig(json-c)
 BuildRequires:  gcc
 BuildRequires:  gcc-c++ cmake qt6-qtdeclarative-devel
 BuildRequires:  make
@@ -20,6 +21,7 @@ Requires:       python3
 Requires:       python3-gobject
 Requires:       /usr/bin/gio
 Requires:       /usr/bin/dbus-run-session
+Requires:       wireplumber
 Requires:       sway
 Requires:       swayidle
 Requires:       swaylock
@@ -44,7 +46,6 @@ Suggests:       gtklock >= 4
 Suggests:       NetworkManager-wifi
 Suggests:       bluez
 Suggests:       pipewire-alsa
-Suggests:       wireplumber
 
 %description
 Reuses Mainline Recovery's drawing code, themes and widgets in an ordinary

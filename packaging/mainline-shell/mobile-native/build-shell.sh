@@ -32,7 +32,7 @@ PKG_CONFIG_PATH="$private/usr/$triplet/pkgconfig:$private/usr/share/pkgconfig" \
 artifacts="$work/binaries"
 mkdir "$artifacts"
 cp "$build/ui/mainline-shell" "$build/ui/mainline-shell-keyboard" "$build/ui/mainline-shell-output-modes" \
-    "$build/ui/mainline-shell-player" "$build/ui/mainline-shell-glass-gpu" \
+    "$build/ui/mainline-shell-audio" "$build/ui/mainline-shell-player" "$build/ui/mainline-shell-glass-gpu" \
     "$build/ui/mainline-lock-keyboard.so" "$build/ui/mainline-lock-keyboard-4.so" \
     "$build/compositor/mainline-compositor" "$protocols/stable/xdg-shell/xdg-shell.xml" \
     "$protocols/stable/presentation-time/presentation-time.xml" \

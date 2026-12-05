@@ -18,12 +18,14 @@ debian|ubuntu|mobian)
         sleep 15
         apt-get update -qq -o Acquire::Retries=3 -o APT::Update::Error-Mode=any
     }
-    apt-get install -y --no-install-recommends build-essential pkg-config libatk-bridge2.0-dev libpango1.0-dev libgtk-3-dev libgtk-layer-shell-dev libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libswscale-dev libasound2-dev libwayland-dev libxkbcommon-dev libdrm-dev \
+    wp_dev=libwireplumber-0.5-dev
+    if ! apt-cache show "$wp_dev" >/dev/null 2>&1; then wp_dev=libwireplumber-0.4-dev; fi
+    apt-get install -y --no-install-recommends "$wp_dev" libjson-c-dev libpng-dev build-essential pkg-config libatk-bridge2.0-dev libpango1.0-dev libgtk-3-dev libgtk-layer-shell-dev libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libswscale-dev libasound2-dev libwayland-dev libxkbcommon-dev libdrm-dev \
         wayland-protocols python3 debhelper dpkg-dev apt-utils gnupg git ca-certificates xz-utils \
         libegl1 libgles2 libglib2.0-bin sway desktop-file-utils cmake qt6-declarative-dev
     ;;
 fedora)
-    dnf -y install "pkgconfig(atk-bridge-2.0)" "pkgconfig(pangocairo)" "pkgconfig(gtk-layer-shell-0)" "pkgconfig(gtk+-3.0)" "pkgconfig(libavformat)" "pkgconfig(libavcodec)" "pkgconfig(libavutil)" "pkgconfig(libswscale)" "pkgconfig(libswresample)" "pkgconfig(alsa)" gcc make pkgconf-pkg-config wayland-devel libxkbcommon-devel libdrm-devel \
+    dnf -y install "pkgconfig(wireplumber-0.5)" "pkgconfig(json-c)" "pkgconfig(libpng)" "pkgconfig(atk-bridge-2.0)" "pkgconfig(pangocairo)" "pkgconfig(gtk-layer-shell-0)" "pkgconfig(gtk+-3.0)" "pkgconfig(libavformat)" "pkgconfig(libavcodec)" "pkgconfig(libavutil)" "pkgconfig(libswscale)" "pkgconfig(libswresample)" "pkgconfig(alsa)" gcc make pkgconf-pkg-config wayland-devel libxkbcommon-devel libdrm-devel \
         wayland-protocols-devel python3 rpm-build rpm-sign createrepo_c gnupg2 git tar xz findutils glib2 sway \
         libglvnd-egl libglvnd-gles desktop-file-utils gcc-c++ cmake qt6-qtdeclarative-devel
     ;;
@@ -43,7 +45,7 @@ arch|archarm|manjaro|manjaro-arm)
       *--disable-sandbox*) sandbox=--disable-sandbox ;;
     esac
     pacman -Syu --noconfirm --needed $sandbox base-devel git python python-gobject dbus wayland libxkbcommon \
-        wayland-protocols libdrm ffmpeg alsa-lib sway swaylock swayidle squeekboard wl-clipboard webkit2gtk-4.1 python-cairo at-spi2-core pango gtk3 gtk-layer-shell mesa libglvnd glib2 desktop-file-utils cmake qt6-declarative
+        wayland-protocols libdrm wireplumber json-c libpng ffmpeg alsa-lib sway swaylock swayidle squeekboard wl-clipboard webkit2gtk-4.1 python-cairo at-spi2-core pango gtk3 gtk-layer-shell mesa libglvnd glib2 desktop-file-utils cmake qt6-declarative
     ;;
 *) echo "Unsupported build distribution: $ID" >&2; exit 1 ;;
 esac
@@ -121,6 +123,7 @@ test -r /usr/share/xdg-desktop-portal/mainline-portals.conf
 command -v wl-copy
 command -v wl-paste
 test -r /usr/share/dbus-1/services/org.a11y.Bus.service
+test -x /usr/lib/mainline-shell/mainline-shell-audio
 test -x /usr/lib/mainline-shell/mainline-shell-output-modes
 test -x /usr/lib/mainline-shell/mainline-shell-keyboard
 desktop-file-validate /usr/share/wayland-sessions/mainline-shell.desktop
