@@ -697,9 +697,25 @@ static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color
         cairo_stroke(cr);
         layout_file_ink_path(cr,(const double[]){28,28,41,41},2);
         break;
+    case ICON_CHEVRON:
+        layout_file_ink_path(cr,(const double[]){18,10,32,24,18,38},3);
+        break;
     case FILE_INK_SORT_CHEVRON:
         cairo_set_line_width(cr,6);
         layout_file_ink_path(cr,(const double[]){6,15,24,33,42,15},3);
+        break;
+    case FILE_INK_NEW_FOLDER:
+        layout_file_ink_path(cr,(const double[]){5,36,5,10,18,10,23,16,40,16,40,36,5,36},7);
+        cairo_set_line_width(cr,2.8);
+        layout_file_ink_path(cr,(const double[]){37,25,37,42},2);
+        layout_file_ink_path(cr,(const double[]){28,34,45,34},2);
+        break;
+    case FILE_INK_MORE:
+        for(int i=-1;i<=1;i++){
+            cairo_new_sub_path(cr);
+            cairo_arc(cr,24+i*(52./3.),24,4,0,2*M_PI);
+        }
+        cairo_fill(cr);
         break;
     case FILE_INK_GRID:
         for(int i=0;i<4;i++)cairo_rectangle(cr,2+(i%2)*26,3+(i/2)*26,18,17);
@@ -712,31 +728,32 @@ static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color
     cairo_restore(cr);
 }
 
-static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Rect box,DesktopFileInk part){
-    const int font=1;
-    const double scale=(double)box.h/part.box.h;
-    const char *label=tr(part.label);
-    DesktopText *item=desktop_layout_scaled(label,font,part.box.w,1,box.h,false,scale);
+static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Rect box,const DesktopFileInk *part){
+    const int font=part->font;
+    const double scale=(double)box.h/part->box.h;
+    DesktopText *item=desktop_layout_scaled(part->label,font,part->box.w,1,box.h,part->centered,scale);
     cairo_surface_t *mask=desktop_layout_mask(item);
     if(!mask)return;
     const uint8_t *alpha=cairo_image_surface_get_data(mask);
     int stride=cairo_image_surface_get_stride(mask),height=cairo_image_surface_get_height(mask);
     int width=MIN(box.w,cairo_image_surface_get_width(mask));
-    int x0=box.x+(int)lround(text_fonts.title_dx*scale/1.5);
-    int y0=box.y+(int)lround(text_fonts.title_dy*scale/1.5);
+    int dx=font==1?text_fonts.title_dx:text_fonts.small_dx;
+    int dy=font==1?text_fonts.title_dy:text_fonts.small_dy;
+    int x0=box.x+(int)lround(dx*scale/1.5);
+    int y0=box.y+(int)lround(dy*scale/1.5);
     bool ceramic=mainline_material_ceramic(font);
     for(int y=MAX(y0,0);y<MIN(y0+height,grid->height);y++)for(int x=MAX(x0,0);x<MIN(x0+width,grid->width);x++){
         int mx=x-x0,my=y-y0;
         unsigned coverage=alpha[(size_t)my*stride+mx];
         if(!coverage)continue;
-        uint32_t color=ceramic?ml_material_ceramic_ink(alpha,stride,height,mx,my,part.color):part.color;
+        uint32_t color=ceramic?ml_material_ceramic_ink(alpha,stride,height,mx,my,part->color):part->color;
         uint32_t *target=pixels+(size_t)y*grid->width+x;
         *target=canvas_blend(*target,color,coverage);
     }
     FILE *trace=mainline_material_trace();
     if(trace){
         char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,(gsize)stride*height);
-        fprintf(trace,"files-foreground %s %d %d %s %s\n",part.role,box.w,box.h,ceramic?"ceramic":"normal",digest);
+        fprintf(trace,"files-foreground %s %d %d %s %s\n",part->role,box.w,box.h,ceramic?"ceramic":"normal",digest);
         g_free(digest);
     }
 }
@@ -750,30 +767,37 @@ static void layout_file_toolbar_foreground(const ShellLayout *layout,uint32_t *p
                                                                grid->width,grid->height,grid->width*4);
     cairo_t *cr=cairo_create(surface);
     for(unsigned i=0;i<desktop_file_ink_count;i++){
-        DesktopFileInk part=desktop_file_ink[i];
+        const DesktopFileInk *part=&desktop_file_ink[i];
         Rect logical;
-        if(!layout_control(layout,part.box,&logical))continue;
+        if(!layout_control(layout,part->box,&logical))continue;
         Rect box=layout_raster_box(grid,logical);
         if(box.w<1||box.h<1)continue;
         cairo_surface_flush(surface);
-        if(part.glyph==FILE_INK_TEXT){
+        if(part->glyph==FILE_INK_TEXT){
             layout_file_ink_text(pixels,grid,box,part);
             cairo_surface_mark_dirty(surface);
             continue;
         }
-        const char *name=part.glyph==FILE_INK_LIST?"list-view":part.glyph==FILE_INK_GRID?"grid-view":
-                         part.glyph==FILE_INK_SORT_CHEVRON?"sort-chevron":mainline_material_icon_name(part.glyph);
+        const int glyph=part->glyph;
+        const bool flat=glyph==FILE_INK_SORT_CHEVRON||glyph==FILE_INK_MORE||glyph==FILE_INK_NEW_FOLDER;
+        const char *name=mainline_material_icon_name(glyph);
+        switch(glyph){
+        case FILE_INK_LIST: name="list-view"; break;
+        case FILE_INK_GRID: name="grid-view"; break;
+        case FILE_INK_SORT_CHEVRON: name="sort-chevron"; break;
+        case FILE_INK_MORE: name="folder-actions"; break;
+        case FILE_INK_NEW_FOLDER: name="new-folder-icon"; break;
+        }
         const int size=MIN(box.w,box.h);
         const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
-        unsigned level=mainline_material_level(part.color);
-        const MlMaterialIcon *asset=level&&part.glyph!=FILE_INK_SORT_CHEVRON?
+        unsigned level=mainline_material_level(part->color);
+        const MlMaterialIcon *asset=level&&!flat?
             mainline_material_icon(name,MIN(logical.w,logical.h),size,ML_MATERIAL_MAX_PX,true):NULL;
-        /* The dropdown indicator was a flat stroke, while the search artwork sits under glass. */
-        uint32_t cover=desktop_pc_glass()&&part.glyph!=FILE_INK_SORT_CHEVRON?PANEL2:0;
+        uint32_t cover=desktop_pc_glass()&&!flat?PANEL2:0;
         if(asset){
             mainline_material_blit(pixels,grid->width,bounds,icon_box.x,icon_box.y,asset,level,false,cover);
             cairo_surface_mark_dirty(surface);
-        }else layout_file_ink_vector(cr,icon_box,part.glyph,cover?mix_rgb(part.color,cover,32u):part.color);
+        }else layout_file_ink_vector(cr,icon_box,glyph,cover?mix_rgb(part->color,cover,32u):part->color);
         FILE *trace=mainline_material_trace();
         if(trace)fprintf(trace,"files-foreground %s %d %d %s\n",name,box.w,box.h,asset?"exact":"vector");
     }

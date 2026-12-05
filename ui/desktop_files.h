@@ -723,6 +723,54 @@ static int desktop_file_transfer_done(App *a,const Json *doc){
     return J_FS_LIST;
 }
 
+enum {
+    FILE_INK_TEXT=-1, FILE_INK_GRID=-2, FILE_INK_LIST=-3, FILE_INK_SORT_CHEVRON=-4,
+    FILE_INK_NEW_FOLDER=-5, FILE_INK_MORE=-6
+};
+typedef struct {
+    Rect box;
+    int glyph,font;
+    uint32_t color;
+    bool centered;
+    const char *role;
+    char label[PATH_LEN];
+} DesktopFileInk;
+static DesktopFileInk desktop_file_ink[16];
+static unsigned desktop_file_ink_count;
+static bool desktop_file_defer_ink;
+
+static DesktopFileInk *desktop_file_queue_ink(const App *a,Rect box,int glyph,uint32_t color){
+    if(!desktop_file_defer_ink||!desktop_files_own_frame||!desktop_file_workspace(a)||
+       desktop_file_ink_count>=G_N_ELEMENTS(desktop_file_ink))return NULL;
+    DesktopFileInk *part=&desktop_file_ink[desktop_file_ink_count++];
+    part->box=box;
+    part->glyph=glyph;
+    part->color=color;
+    return part;
+}
+
+static bool desktop_file_queue_label(const App *a,Rect box,int font,uint32_t color,const char *label,
+                                     const char *role,bool centered){
+    DesktopFileInk *part=desktop_file_queue_ink(a,box,FILE_INK_TEXT,color);
+    if(!part)return false;
+    part->font=font;
+    part->role=role;
+    part->centered=centered;
+    copy(part->label,sizeof(part->label),tr(label));
+    return true;
+}
+
+static void desktop_file_label(App *a,int x,int y,int width,int font,uint32_t color,
+                               const char *label,const char *role){
+    if(width>0&&!desktop_file_queue_label(a,(Rect){x,y,width,font_line[font]},font,color,label,role,false))
+        ellipsis(a,x,y,width,font,color,label);
+}
+
+static void desktop_file_breadcrumb_separator(App *a,int x){
+    if(!desktop_file_queue_ink(a,(Rect){x,226,20,20},ICON_CHEVRON,MUTED))
+        icon(a,ICON_CHEVRON,x,226,20,MUTED);
+}
+
 static void desktop_file_breadcrumb(App *a){
     FileVolume *volume=current_volume(a);
     const char *root=volume&&volume->label[0]?volume->label:tr("Volume");
@@ -733,30 +781,43 @@ static void desktop_file_breadcrumb(App *a){
     surface(a,(Rect){28,204,664,64},20,PANEL,0);
     raw_text(true);
     int font=desktop_files_own_frame?1:0;
-    int root_width=at_root?564:desktop_files_own_frame?CLAMP(text_width(root,font)+26,178,240):178;
-    ellipsis(a,x+16,224,root_width-26,font,TEXT,root);
+    int root_width=at_root?564:178;
+    if(!at_root&&desktop_files_own_frame){
+        /* The control's start and end stay at the same logical coordinates across outputs. */
+        DesktopText *layout=desktop_layout_scaled(root,font,-1,1,font_line[font],false,1.5);
+        root_width=CLAMP((int)ceil(layout->measured/1.5)+26,178,240);
+    }
+    desktop_file_label(a,x+16,224,root_width-26,font,TEXT,root,"breadcrumb-root");
     raw_text(false);
     if(!at_root)register_labeled_button(a,(Rect){x,204,root_width,64},D_FILE_HOME,files_browse(a),0,root);
     x+=root_width;
     if(!at_root){
-        const char *leaf=strrchr(a->fs_path,'/')+1;
+        const char *last_slash=strrchr(a->fs_path,'/');
+        const char *leaf=last_slash?last_slash+1:a->fs_path;
         if(leaf>a->fs_path+1){
             char parent[PATH_LEN];
             copy(parent,sizeof(parent),a->fs_path);
             parent_path(parent);
-            icon(a,ICON_CHEVRON,x+2,226,20,MUTED);
+            desktop_file_breadcrumb_separator(a,x+2);
             raw_text(true);
-            ellipsis(a,x+30,224,146,0,TEXT,strrchr(parent,'/')+1);
+            const char *parent_slash=strrchr(parent,'/');
+            const char *parent_label=parent_slash?parent_slash+1:parent;
+            desktop_file_label(a,x+30,224,146,0,TEXT,parent_label,"breadcrumb-parent");
             raw_text(false);
-            register_labeled_button(a,(Rect){x,204,180,64},D_FILE_PARENT,files_browse(a),0,strrchr(parent,'/')+1);
+            register_labeled_button(a,(Rect){x,204,180,64},D_FILE_PARENT,files_browse(a),0,parent_label);
             x+=180;
         }
-        icon(a,ICON_CHEVRON,x+2,226,20,MUTED);
-        raw_text(true);ellipsis(a,x+30,224,590-x-32,0,TEXT,leaf);raw_text(false);
+        desktop_file_breadcrumb_separator(a,x+2);
+        raw_text(true);
+        desktop_file_label(a,x+30,224,590-x-32,0,TEXT,leaf,"breadcrumb-leaf");
+        raw_text(false);
     }
-    surface(a,(Rect){604,204,88,64},19,PANEL,D_FILE_PATH);
-    centered(a,(Rect){604,204,88,64},0,TEXT,"Edit");
-    register_labeled_button(a,(Rect){604,204,88,64},D_FILE_PATH,ui_free(a)&&files_browse(a),0,tr("Edit folder path"));
+    Rect edit={604,204,88,64};
+    surface(a,edit,19,PANEL,D_FILE_PATH);
+    if(!desktop_file_queue_label(a,(Rect){edit.x,edit.y+(edit.h-24)/2,edit.w,font_line[0]},0,
+                                 TEXT,"Edit","breadcrumb-edit",true))
+        centered(a,edit,0,TEXT,"Edit");
+    register_labeled_button(a,edit,D_FILE_PATH,ui_free(a)&&files_browse(a),0,tr("Edit folder path"));
 }
 
 static int desktop_file_entry_index(const App *a){
@@ -830,26 +891,6 @@ static void desktop_file_preview_draw(App *a){
     button(a,(Rect){left+16,top+306,width-32,38},"Open",D_FILE_PREVIEW_OPEN,ui_free(a),false,0);
 }
 
-enum { FILE_INK_TEXT=-1, FILE_INK_GRID=-2, FILE_INK_LIST=-3, FILE_INK_SORT_CHEVRON=-4 };
-typedef struct { Rect box; int glyph; uint32_t color; const char *label,*role; } DesktopFileInk;
-static DesktopFileInk desktop_file_ink[7];
-static unsigned desktop_file_ink_count;
-static bool desktop_file_defer_ink;
-
-static bool desktop_file_queue_ink(const App *a,Rect box,int glyph,uint32_t color){
-    if(!desktop_file_defer_ink||!desktop_files_own_frame||!desktop_file_workspace(a)||
-       desktop_file_ink_count>=G_N_ELEMENTS(desktop_file_ink))return false;
-    desktop_file_ink[desktop_file_ink_count++]=(DesktopFileInk){.box=box,.glyph=glyph,.color=color};
-    return true;
-}
-
-static bool desktop_file_queue_label(const App *a,Rect box,uint32_t color,const char *label,const char *role){
-    if(!desktop_file_queue_ink(a,box,FILE_INK_TEXT,color))return false;
-    DesktopFileInk *part=&desktop_file_ink[desktop_file_ink_count-1];
-    part->label=label;part->role=role;
-    return true;
-}
-
 static void desktop_file_view_button(App *a,Rect r){
     static const char *const grid[LANGUAGE_COUNT]={"Grid","Сітка","Raster","Cuadrícula","Grille","Siatka"};
     static const char *const list[LANGUAGE_COUNT]={"List","Список","Liste","Lista","Liste","Lista"};
@@ -893,8 +934,7 @@ static void desktop_file_browser(App *a){
         uint32_t symbol_ink=terminal_on?ORANGE:MUTED,label_ink=terminal_on?TEXT:MUTED;
         if(!desktop_file_queue_ink(a,symbol,ICON_TERMINAL,symbol_ink))
             icon(a,ICON_TERMINAL,symbol.x,symbol.y,symbol.w,symbol_ink);
-        if(!desktop_file_queue_label(a,label,label_ink,"Terminal","label"))
-            ellipsis(a,label.x,label.y,label.w,desktop_files_own_frame?1:0,label_ink,"Terminal");
+        desktop_file_label(a,label.x,label.y,label.w,desktop_files_own_frame?1:0,label_ink,"Terminal","label");
         register_labeled_button(a,terminal,D_FILE_TERMINAL,terminal_on,0,tr("Terminal"));
         desktop_file_view_button(a,(Rect){324,toolbar_y,76,toolbar_height});
         bool new_folder=!a->job.pid&&files_writable(a)&&!a->fs_select;
@@ -904,16 +944,20 @@ static void desktop_file_browser(App *a){
             fx_tone=1;
             desktop_tile_surface(a,key,22,A_FS_MKDIR);
             fx_tone=previous_tone;
-            icon(a,A_FILES,key.x+18,key.y+(key.h-32)/2,32,ORANGE);
-            vector_line(a,key.x+44,key.y+key.h/2+2,key.x+44,key.y+key.h/2+14,2,ORANGE);
-            vector_line(a,key.x+38,key.y+key.h/2+8,key.x+50,key.y+key.h/2+8,2,ORANGE);
-            ellipsis(a,key.x+58,key.y+(key.h-26)/2,key.w-66,0,TEXT,"New folder");
+            Rect new_folder_icon={key.x+18,key.y+(key.h-32)/2,34,34};
+            if(!desktop_file_queue_ink(a,new_folder_icon,FILE_INK_NEW_FOLDER,ORANGE)){
+                icon(a,A_FILES,new_folder_icon.x,new_folder_icon.y,32,ORANGE);
+                vector_line(a,key.x+44,key.y+key.h/2+2,key.x+44,key.y+key.h/2+14,2,ORANGE);
+                vector_line(a,key.x+38,key.y+key.h/2+8,key.x+50,key.y+key.h/2+8,2,ORANGE);
+            }
+            desktop_file_label(a,key.x+58,key.y+(key.h-26)/2,key.w-66,0,TEXT,"New folder","new-folder-label");
             register_labeled_button(a,key,A_FS_MKDIR,true,0,tr("New folder"));
         }else button(a,key,"New folder",A_FS_MKDIR,new_folder,true,0);
     }
     Rect more={608,toolbar_y,84,toolbar_height};
     surface(a,more,24,PANEL,D_FILE_OPTIONS);
-    desktop_file_more_dots(a,more,TEXT);
+    if(!desktop_file_queue_ink(a,(Rect){more.x+(more.w-36)/2,more.y+(more.h-36)/2,36,36},FILE_INK_MORE,TEXT))
+        desktop_file_more_dots(a,more,TEXT);
     register_labeled_button(a,more,D_FILE_OPTIONS,!a->job.pid,0,tr("Folder actions"));
     desktop_file_breadcrumb(a);
 
@@ -933,9 +977,7 @@ static void desktop_file_browser(App *a){
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid&&!a->fs_select,0,tr("Search in folder"));
     surface(a,sort,23,PANEL,D_FILE_SORT);
     const char *sort_label=a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name";
-    Rect sort_text={sort.x+16,sort.y+22,sort.w-46,36};
-    if(!desktop_file_queue_label(a,sort_text,TEXT,sort_label,"sort-label"))
-        ellipsis(a,sort_text.x,sort_text.y,sort_text.w,desktop_files_own_frame?1:0,TEXT,sort_label);
+    desktop_file_label(a,sort.x+16,sort.y+22,sort.w-46,desktop_files_own_frame?1:0,TEXT,sort_label,"sort-label");
     int cx=sort.x+sort.w-20,cy=sort.y+sort.h/2;
     if(!desktop_file_queue_ink(a,(Rect){cx-8,cy-8,16,16},FILE_INK_SORT_CHEVRON,MUTED)){
         vector_line(a,cx-6,cy-3,cx,cy+3,2,MUTED);vector_line(a,cx,cy+3,cx+6,cy-3,2,MUTED);

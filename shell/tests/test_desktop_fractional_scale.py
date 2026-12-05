@@ -56,7 +56,8 @@ def committed_buffers(trace):
     return frames
 
 
-def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_reference=None, ceramic=False):
+def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_reference=None, ceramic=False,
+             theme="daylight"):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -66,9 +67,14 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
     home = Path(os.environ["HOME"])
     (home / "Downloads").mkdir()
     (home / "Downloads" / "Scale check.txt").write_text("Fractional-scale fixture.\n")
+    nested = home / "Downloads" / "By name" / "Папка"
+    nested.mkdir(parents=True)
+    (nested / "Marker.txt").touch()
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
-    (config / "settings.json").write_text('{"theme":"daylight","language":0,"animation":5,"glass_motion":false}')
+    (config / "settings.json").write_text(json.dumps({
+        "theme": theme, "language": 0, "animation": 5, "glass_motion": False,
+    }))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if helper else "0",
                WLR_HEADLESS_OUTPUTS="2", GDK_BACKEND="wayland", GTK_USE_PORTAL="0")
@@ -77,7 +83,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                     "org.a11y.Status", "IsEnabled", "<true>"], env=env, capture_output=True, check=True, timeout=4)
     Atspi.init()
     root = Atspi.get_desktop(0)
-    result = {"helper": helper, "fallback": fallback, "outputs": [], "phases": {}}
+    result = {"helper": helper, "fallback": fallback, "theme": theme, "outputs": [], "phases": {}}
     with ExitStack() as stack:
         server = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"], env,
                                               artifacts / "compositor.log"))
@@ -135,39 +141,73 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                 return None
             boxes = []
             for index in range(window.get_child_count()):
-                child = window.get_child_at_index(index)
-                if child and child.get_name() == name:
-                    box = child.get_extents(Atspi.CoordType.WINDOW)
-                    if box.width > 0 and box.height > 0:
-                        boxes.append([box.x, box.y, box.width, box.height])
+                try:
+                    child = window.get_child_at_index(index)
+                    if child and child.get_name() == name:
+                        box = child.get_extents(Atspi.CoordType.WINDOW)
+                        if box.width > 0 and box.height > 0:
+                            boxes.append([box.x, box.y, box.width, box.height])
+                except GLib.Error as error:
+                    if "/org/a11y/atspi/accessible/" in error.message and "does not exist" in error.message:
+                        # The renderer retired a child while this poll was reading it. Retry the tree.
+                        return None
+                    raise
             return min(boxes, key=lambda box: box[0], default=None)
 
         def folder(path):
             window = page()
             return window and window.get_description() == path
 
-        def click(box, actual):
+        def click(box, actual, clicks=1):
             x, y = box[0] + box[2] // 2, box[1] + box[3] // 2
             outputs = [entry["rect"] for entry in state()["outputs"] if entry["active"]]
             width = max(r["x"] + r["width"] for r in outputs)
             height = max(r["y"] + r["height"] for r in outputs)
             pointer.send(f"move {actual['x'] + x} {actual['y'] + y} {width} {height}")
-            pointer.send("press")
-            pointer.send("release")
+            for _ in range(clicks):
+                pointer.send("press")
+                pointer.send("release")
 
-        def toolbar_samples():
-            ink = {}
+        def toolbar_samples(nested=False):
+            ink, frame = {}, {}
             for line in material_trace.read_text().splitlines():
                 if fields := re.fullmatch(r"files-foreground ([^ ]+) (\d+) (\d+) (.+)", line):
-                    ink[fields[1]] = {"size": [int(fields[2]), int(fields[3])], "paint": fields[4]}
-            labels = {"label", "sort-label"}
-            icons = {"back", "terminal", "grid-view", "search", "sort-chevron"}
+                    role = fields[1]
+                    if role == "back":
+                        frame = {}
+                    frame[role] = {"size": [int(fields[2]), int(fields[3])], "paint": fields[4]}
+                    if role == "sort-chevron":
+                        ink = frame.copy()
+            labels = {"label", "sort-label", "breadcrumb-root", "breadcrumb-edit"}
+            icons = {"back", "terminal", "grid-view", "search", "sort-chevron", "folder-actions"}
+            if theme == "daylight":
+                labels.add("new-folder-label")
+                icons.add("new-folder-icon")
+            if nested:
+                labels.update({"breadcrumb-parent", "breadcrumb-leaf"})
+                icons.add("chevron")
             assert set(ink) == labels | icons, ink
             font_material = "ceramic" if ceramic else "normal"
             assert all(re.fullmatch(rf"{font_material} [0-9a-f]{{64}}", ink[name]["paint"]) for name in labels), ink
             assert all(ink[name]["paint"] in {"exact", "vector"} for name in icons), ink
             assert ink["sort-chevron"]["paint"] == "vector", ink
             return ink
+
+        def nested_sample():
+            def open_item(name, path, ready, clicks=1):
+                target = wait_for(lambda: item(name), f"{name} accessible bounds", files)
+                click(target, window(RIGHT)["rect"], clicks)
+                wait_for(lambda: folder(path) and item(ready), f"{path} loaded", files)
+                return target
+
+            open_item("Downloads", "~/Downloads", "By name")
+            open_item("By name", "~/Downloads/By name", "Папка", clicks=2)
+            open_item("Папка", "~/Downloads/By name/Папка", "Marker.txt", clicks=2)
+            run("grim", "-l", "1", "-o", RIGHT, artifacts / "200-nested.png")
+            stamp = toolbar_samples(nested=True)
+            breadcrumb = open_item("By name", "~/Downloads/By name", "Папка")
+            open_item("Home folder", "~", "Actions for Downloads")
+            result["nested"] = {"parent_control": breadcrumb, "ink": stamp}
 
         def move_sample(output, numerator, label, previous_frames=0):
             view = wait_for(lambda: window(output), f"native Files on {label}", files)
@@ -199,9 +239,12 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
         if toolbar_reference:
             move_sample(RIGHT, 240, "200")
             result["outputs"] = state()["outputs"]
-            baseline = json.loads(toolbar_reference.read_text())["phases"]["200"]
+            nested_sample()
+            reference = json.loads(toolbar_reference.read_text())
+            baseline = reference["phases"]["200"]
             actual = result["phases"]["200"]
             assert actual["ink"] == baseline["ink"] and actual["controls"] == baseline["controls"], (actual, baseline)
+            assert result["nested"] == reference["nested"], (result["nested"], reference["nested"])
         elif toolbar_ink:
             low = move_sample(LEFT, 120, "100")
             window_id = str(low["id"])
@@ -235,6 +278,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             choose_sort("By name")
             wait_for(lambda: toolbar_samples()["sort-label"] == original_sort, "By name ink restored", files)
             result["sort_change"] = {"By name": original_sort, "Newest first": newest_sort}
+            nested_sample()
             sample_after(LEFT, 120, "100-after-unplug", "wlr-randr", "--output", RIGHT, "--off")
             run("wlr-randr", "--output", RIGHT, "--on", "--custom-mode", right_mode + "@60Hz",
                 "--scale", "2", "--transform", "90", "--pos", f"{right_x},0")
@@ -289,6 +333,7 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--helper", action="store_true", help="use the packaged GPU glass helper")
     parser.add_argument("--ceramic", action="store_true", help="require Ceramic ink in the Files toolbar check")
+    parser.add_argument("--theme", default="daylight", choices=("daylight", "graphite", "aurora", "amoled"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fallback", action="store_true", help="expect a compositor without fractional-scale")
     mode.add_argument("--toolbar-ink", action="store_true", help="check the final Files toolbar raster across a DPI change and hotplug")
@@ -298,4 +343,4 @@ if __name__ == "__main__":
         parser.error("--ceramic needs a toolbar ink check")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.helper, args.fallback, args.toolbar_ink,
-             args.toolbar_ink_reference, args.ceramic)
+             args.toolbar_ink_reference, args.ceramic, args.theme)
