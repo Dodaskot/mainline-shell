@@ -76,12 +76,6 @@ export MAINLINE_SHELL_ROTATION_STATE
 python3 -B "$libdir/orientation.py" &
 rotation_pid=$!
 
-if [ "${MAINLINE_SHELL_DESKTOP:-0}" = 1 ]; then
-    python3 -B "$libdir/desktop_chrome.py" &
-    navigation_pid=$!
-    wait "$navigation_pid"
-    exit $?
-fi
 
 python3 -B "$libdir/display_settings.py" --restore
 
