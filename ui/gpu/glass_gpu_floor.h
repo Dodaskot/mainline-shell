@@ -6,7 +6,7 @@
    resolution. No display buffer is bound while producing this atlas. */
 static const char*GG_LOWER_VS=
     "layout(location=0) in vec4 a_box;layout(location=1) in vec4 a_clip;layout(location=2) in vec4 a_prm;layout(location=3) in vec4 a_tint;layout(location=4) in vec4 a_glow;\n"
-    "layout(location=5) in vec4 a_look;uniform vec3 eyeDelta;flat out int cellPass;flat out vec2 fluxShape;flat out vec4 look;\n"
+    "layout(location=5) in vec4 a_look;uniform vec3 eyeDelta;uniform float lowerRows;flat out int cellPass;flat out vec2 fluxShape;flat out vec4 look;\n"
     "out vec2 pixel;flat out vec4 box,prm,tint,glow,lowerClip;\n"
     "void main(){\n"
     "    cellPass=gl_VertexID/6;look=a_look;int v=gl_VertexID%6;vec2 c=vec2(float(v==1||v==2||v==4),float(v>=2&&v!=3));\n"
@@ -24,7 +24,7 @@ static const char*GG_LOWER_VS=
     "}\n"
     "  if(cellPass==1){float pad=1.25*1.22*a_prm.y*a_prm.z;pixel=mix(a_box.xy-pad,a_box.zw+pad,c);}\n"
     "    vec2 cell=vec2(gl_InstanceID%8+8*cellPass,gl_InstanceID/8);\n"
-    "    gl_Position=vec4((cell+c)/vec2(16.,12.)*2.-1.,0.,1.);\n"
+    "    gl_Position=vec4((cell+c)/vec2(16.,lowerRows)*2.-1.,0.,1.);\n"
     "    if(a_prm.w<=1.5||(cellPass==1&&fluxShape.y<=0.))gl_Position=vec4(2.,2.,0.,1.);\n"
     "    box=a_box;prm=a_prm;tint=a_tint;glow=a_glow;lowerClip=a_clip;\n"
     "}\n";

@@ -178,7 +178,7 @@ static int serve_scanout(int sock,int mem){
                     g.readable=(m->flags&GG_READABLE)!=0;
                     g.lighting.guide_valid=false;g.lighting.enabled=(m->flags&GG_DYNAMIC_LIGHT)!=0;
                 }
-                if(m->flags&GG_NEW_PANES)gg_panes(&g,sh->panes,(int)sh->pane_count);
+                if(m->flags&GG_NEW_PANES)gg_panes(&g,sh->panes,(int)sh->pane_count,sh->optical_scale);
                 uint64_t t1=now_us();bool measured=(m->flags&GG_MEASURE)&&g.timer_ready;if(measured)gg_timer_begin(&g);
                 if(external){
                     ext.last_lease[m->target_index]=m->lease;ext.last_serial=m->serial;

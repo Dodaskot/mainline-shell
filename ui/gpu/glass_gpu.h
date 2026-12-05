@@ -148,12 +148,14 @@ typedef struct{float w,h,r,b;int x,y,cw,ch;}GgGeometryEntry;
 #define GG_GEOMETRY_W 1024
 #define GG_GEOMETRY_H 2048
 #define GG_GEOMETRY_ENTRIES 192
+#define GG_LEVELS 24
 typedef struct{
     void*egl_lib,*gl_lib;GgEGLDisplay display;GgEGLContext context;bool started,dmabuf;
     int variant;                  /* which variant of a shader is being compiled: GG_PLAIN, GG_ROOT_V (a root pane's rim), GG_INTERIOR (a pane's flat middle) */
     bool shared;int shared_fd[GG_SLOTS];GgEGLImage shared_image[GG_SLOTS];GgGLuint under2,room;int under_cur;   /* FRAME, UNDER and the OUTs are the interface's own memory, imported: no upload, no read back */
     GgGLuint out_tex[2],out_fbo[2];int out;                    /* the two OUTs as what is drawn into, and which this frame goes to */
     float view_shift[2],eye_delta[3];
+    float optical;   /* the material's pixels per canvas pixel (GgShared.optical_scale); the panes in the buffer are in the material's */
     int stride;float flip;        /* a row of the shared frames, pixels; -1: drawn top down, straight into OUT */
     int out_rows,out_cols;
     uint8_t *readback;
@@ -171,12 +173,13 @@ typedef struct{
     bool readable;int readable_count,readable_light;GgGLuint prog_readable,prog_copy,prog_shadow,prog_glass,prog_root,prog_in,prog_inlay,prog_inlay_flat,prog_root_cached;bool root_cache_attempted,lower_attempted,geometry_all;
     GgGLuint geometry;bool geometry_enabled;int geometry_count,geometry_x,geometry_y,geometry_row;
     GgGeometryEntry geometry_entry[GG_GEOMETRY_ENTRIES];
-    struct{GgGLint printPower,L,power,mode,env0,env1,mat0,mat1,matb,matc,matd,mate,matf,matg,eta,lite,hh,sun,nf,roomView,crownBeam,viewShift,entrySlope,eyeDelta,flatView,flatSlope,roomFront,roomTangent,roomUp,crownNormal,crownAxisU,crownAxisV;}u[8];   /* of prog_shadow, prog_glass, prog_root, prog_in */
-    GgGLint transfer_weights[3][4],transfer_on,u_shadow,lower_active;
+    struct{GgGLint printPower,L,power,mode,env0,env1,mat0,mat1,matb,matc,matd,mate,matf,matg,eta,lite,hh,sun,nf,roomView,crownBeam,viewShift,entrySlope,eyeDelta,flatView,flatSlope,roomFront,roomTangent,roomUp,crownNormal,crownAxisU,crownAxisV,res,geoScale;}u[8];   /* of prog_shadow, prog_glass, prog_root, prog_in */
+    GgGLint transfer_weights[3][4],transfer_on,u_shadow,lower_active,lower_base,lower_rows_shadow,lower_rows_light;
     char renderer[96],version[64],error[160];
     bool inlaid[GG_PANES];
     int roots,buttons;            /* the vertex buffer holds the roots, then the buttons */
-    int root_batch_end[GG_PANES];
+    /* The panes of a level never overlap; a pane over an earlier one is a level above it (gg_panes). */
+    int levels,root_end[GG_LEVELS],button_end[GG_LEVELS],lower_rows;
 }Gg;
 
 /* The panes' vertex attributes: box, clip, prm, tint, glow, and (body, band, rim, hot). */
@@ -208,10 +211,11 @@ static bool gg_load(Gg*g){
    2026-11-30: on the Mali-G57 a pane's pixel cost five times a copied one before any of its sums, and most of a
    pane is its flat middle). LITE: the light's direction along the screen, how far a lift of one pixel throws a shadow,
    and the light's height. */
-/* Finite penumbra support, measured from the rounded silhouette in native pixels. */
-#define GG_SHADOW_REACH "float shadowReach(float lift){return clamp(16.+1.2*lift,20.,52.); }\n"
+/* Finite penumbra support, measured from the rounded silhouette in the material's pixels: as far as Recovery
+   f03433d throws a button's shadow at the lowest light it is fitted for (the lift's throw and its blur). */
+#define GG_SHADOW_REACH "float shadowReach(float lift){return clamp(12.+1.65*lift,20.,56.); }\n"
 static const char*GG_VS=
-    "flat out highp int lowerCell;flat out vec2 fluxShape;uniform vec3 eyeDelta;\n"
+    "flat out highp int lowerCell;flat out vec2 fluxShape;uniform vec3 eyeDelta;uniform int lowerBase;\n"
     "layout(location=0) in vec4 a_box;layout(location=1) in vec4 a_clip;layout(location=2) in vec4 a_prm;layout(location=3) in vec4 a_tint;layout(location=4) in vec4 a_glow;layout(location=5) in vec4 a_look;layout(location=6) in vec4 a_geo;\n"
     "uniform vec2 res;uniform float mode,flip,power;uniform vec3 L,env0,env1,flatView;uniform vec4 mat0,mat1,matb,matc,lite;\n"
     "#ifdef INTERIOR\n"
@@ -230,7 +234,7 @@ static const char*GG_VS=
     " {vec2 v=aspect/vec2(6.14712623,4.65691381)-1.;float delta=dot(v,v);if(delta<best){best=delta;fluxShape.x=3.;}}\n"
     " fluxShape.y=1.-smoothstep(.025,.20,best);\n"
     "}\n"
-    "  lowerCell=gl_InstanceID;vec4 b=a_box;\n"
+    "  lowerCell=gl_InstanceID+lowerBase;vec4 b=a_box;\n"
     "  if(mode==1.){\n"
     /* The receiver fades to the blend identity at this signed distance.
        Its entire rounded support fits in this rectangle at every light pose. */
@@ -344,11 +348,11 @@ static const char*GG_VS=
        appears centred and the residual directional image tends to zero. */ \
     "    float orient=smoothstep(.012,.34,lite.z);vec3 axialImage=col;\n" \
     "    if(orient<1.){vec2 axial=pn+.52*bend;\n" \
-    "      float zenith=.045*exp(-1.6*dot(axial,axial))*clamp(power,0.,1.)*(1.-.45*ink);\n" \
+    "      float zenith=.14*exp(-1.6*dot(axial,axial))*clamp(power,0.,1.)*(1.-.45*ink);\n" \
     "      axialImage=mix(col,env1,zenith);if(orient==0. && roomView.w==0.)return axialImage;}\n" \
     "     vec2 scatterAt=p+.5*profile.x*(viewShift+bend*.18);\n" \
     "     vec3 through=sideTransmission(scatterAt,box,profile,sun,eta);\n" \
-    "     col+=.32*clamp(power,0.,1.)*(1.-.52*ink)*(1.-.53*clamp(col,0.,1.))*through;\n" \
+    "     col+=.56*clamp(power,0.,1.)*(1.-.52*ink)*(1.-.53*clamp(col,0.,1.))*through;\n" \
     "    float grazing=1.-smoothstep(.15,.80,sun.z);\n" \
     /* The reflected image of a finite area source moves across the face.
        At low elevation the tile lies almost wholly inside its projected cone. */ \
@@ -441,7 +445,7 @@ static const char*GG_VS=
        The incidence term uses Snell at the coating, at three wavelengths. */ \
     "    float pathPhase=18.34*(474.91-141.49*lowerSide-122.20*front)*sqrt(1.-.45*(1.-sun.z*sun.z));\n" \
     "    vec3 lowerFilm=.5+.5*cos(pathPhase/vec3(610.,550.,465.));\n" \
-    "    vec3 broadImage=mix(col,env1*(.31+.69*lowerFilm),.12*spectralImage);\n" \
+    "    vec3 broadImage=mix(col,env1*(.31+.69*lowerFilm),0.266*spectralImage);\n" \
     /* Multiple reflections inside a lossless coating give the Airy transmission
        below. Thickness in nm belongs to the polished surface.
        Its apparent spectrum changes with the refracted viewing angle. The
@@ -454,7 +458,7 @@ static const char*GG_VS=
     "      vec3 passBand=1./(1.+.855904*(1.-cos(phase)));\n" \
     "      float rayAngle=(lowerAngle-.039505)/1.452433;\n" \
     "      float shoulderImage=exp(-rayAngle*rayAngle)*lowerAperture*(1.-window)*strength;\n" \
-    "      vec3 coated=mix(col,env1*mix(vec3(1.),passBand,.998391),.49*shoulderImage);\n" \
+    "      vec3 coated=mix(col,env1*mix(vec3(1.),passBand,.998391),.812364*shoulderImage);\n" \
     "      col=mix(broadImage,coated,sqrt(normalXY2));\n" \
     "    }else col=broadImage;\n" \
     "    if(orient<1.)col=mix(axialImage,col,orient);if(exposure<=0.||roomView.w<=0.)return col;vec3 directImage=col;\n" \
@@ -480,13 +484,13 @@ static const char*GG_VS=
     "            room=mix(mix(col,sides,min(1.,w.x+w.y)),room,aperture);\n" \
     "        }\n" \
     "    }\n" \
-    "    float image=exposure*roomGrazing*(.19+.055*roomFlood-.07*ink);\n" \
+    "    float image=exposure*roomGrazing*(.45+.12*roomFlood-.16*ink);\n" \
     "    col=mix(col,room,image);\n" \
     "    float fringe=smoothstep(.04,1.08,dot(lens,lens));\n" \
     "    float film=400.+85.*dot(field,roomDir)+38.*roomZ;\n" \
     "    vec3 coating=.5+.5*cos(18.34*film/vec3(610.,550.,465.));\n" \
     "    vec3 source=env1*mix(vec3(1.),.36+.64*coating,.38+.46*fringe);\n" \
-    "    col=mix(col,source,exposure*(.045+.065*roomGrazing)*(1.-.46*ink));return roomView.w==1.?col:mix(directImage,col,roomView.w);\n" \
+    "    col=mix(col,source,exposure*(.19+.23*roomGrazing)*(1.-.46*ink));return roomView.w==1.?col:mix(directImage,col,roomView.w);\n" \
     "}\n"
 /* A pane's flat middle: FRAME + clear * (UNDER * (FLAT_A - 1) + FLAT_B + the wide highlight), as the glass's whole
    shader has it there. */
@@ -567,13 +571,13 @@ static const char*GG_COPY_FS=
    touches the page and softer the farther from it (a penumbra); the contact's dark line all round, more away from the
    light; and inside the shadow, by the far edge, the pool of light that glass lets through and gathers, in the glass's
    colour. Laid as  page * (1 - dark) + pool. */
-_Static_assert(GG_PANES <= 8 * 12, "one private light cell per pane");
+_Static_assert(GG_LOWER_CELLS == 8 * 12, "one private light cell per pane of a batch");
 #include "glass_gpu_floor.h"
 static const char*GG_SHADOW_FS=
     "precision highp float;precision mediump sampler2D;\n"
     "in vec2 uv;flat in vec4 box,prm,tint,glow,look,sampleBox,sceneClip;out vec4 o;\n"
     "flat in vec2 fluxShape;uniform float transferOn;\n"
-    "flat in highp int lowerCell;uniform sampler2D lowerLighting;uniform float lowerActive;\n"
+    "flat in highp int lowerCell;uniform sampler2D lowerLighting;uniform float lowerActive,lowerRows;\n"
     "uniform sampler2D under,frame;\n"
     "uniform vec2 res;uniform vec4 lite,matf,crownBeam;uniform vec3 L,eta,eyeDelta;uniform float shadow,power;\n"
     GG_SIDE_TRANSMISSION
@@ -607,7 +611,9 @@ static const char*GG_SHADOW_FS=
     "vec4 shadowCoverage(vec4 optical,vec2 p,float self){\n"
     "  vec2 inside=min(p-sceneClip.xy,sceneClip.zw-p);float reach=shadowReach(glow.a);\n"
     "  float viewport=smoothstep(0.,min(reach,30.),min(inside.x,inside.y));\n"
-    "  float penumbra=1.-smoothstep(.20*reach,reach,self);\n"
+    /* The donor's shadow as it is near the pane; its far light and shade end without an edge (its own support was a
+       rectangle, seen as a square of lighter page round a group of tiles). */
+    "  float penumbra=1.-smoothstep(.45*reach,reach,self);\n"
     "  return mix(vec4(0.,0.,0.,1.),optical,viewport*penumbra);}\n"
     "void main(){vec2 p=uv*res;float self=sdb(p,box,prm.x);if(self<0.||self>=shadowReach(glow.a))discard;\n"
     "  vec3 sideSpill=vec3(0.),sideGain=vec3(0.);\n"
@@ -680,7 +686,7 @@ static const char*GG_SHADOW_FS=
     "          vec2 pos=(p+eyeSlope*seam-box.xy+1.32*seam)/(box.zw-box.xy+2.64*seam);\n"
     "          pos=clamp(pos,.5/vec2(64.,40.),1.-.5/vec2(64.,40.));\n"
     "          vec2 cell=vec2(lowerCell%8,lowerCell/8);\n"
-    "          vec4 illumination=texture(lowerLighting,(cell+pos)/vec2(16.,12.));\n"
+    "          vec4 illumination=texture(lowerLighting,(cell+pos)/vec2(16.,lowerRows));\n"
     "          backing+=(1.-ink.a)*(2.*illumination.rgb-illumination.a*backing);\n"
     "      }else backing=mix(backing,mix(glow.rgb,vec3(1.),.66),.26);\n"
     "      spill+=mirror*backing;\n"
@@ -691,7 +697,7 @@ static const char*GG_SHADOW_FS=
     "        vec2 st=(p-box.xy+1.25*thickness)/(box.zw-box.xy+2.5*thickness);\n"
     "        st=clamp(st,.5/vec2(64.,40.),1.-.5/vec2(64.,40.));\n"
     "        vec2 cell=vec2(8+lowerCell%8,lowerCell/8);\n"
-    "        vec3 value=(255.*texture(lowerLighting,(cell+st)/vec2(16.,12.)).rgb-128.)/127.;\n"
+    "        vec3 value=(255.*texture(lowerLighting,(cell+st)/vec2(16.,lowerRows)).rgb-128.)/127.;\n"
     "        vec3 rgb=PX(texture(frame,uv)).rgb,lit=rgb*(1.+value*abs(value));\n"
     "        vec3 ratio=lit/max(rgb,vec3(.00001));ratio=mix(vec3(1.),ratio,step(vec3(.00001),rgb));\n"
     "        float retain=min(1.,min(ratio.r,min(ratio.g,ratio.b)));\n"
@@ -699,6 +705,9 @@ static const char*GG_SHADOW_FS=
     "        if(fluxMix>=1.){o=shadowCoverage(sideReceiver(fluxResult,uv,sideGain,sideSpill),p,self);return;}\n"
     "    }\n"
     "\n"
+    "    vec2 offset=-lite.xy*up;float reach=10.+.65*up;\n"
+    "    vec2 low=box.xy+min(offset,vec2(0.))-reach,high=box.zw+max(offset,vec2(0.))+reach;\n"
+    "    if(fluxShape.y>.999 && (any(lessThan(p,low))||any(greaterThan(p,high)))){o=shadowCoverage(sideReceiver(mix(vec4(underside,1.-mirror),fluxResult,fluxMix),uv,sideGain,sideSpill),p,self);return;}\n"
     "    vec2 q=p-(box.xy+box.zw)*.5;\n"
     "    vec2 arc=sign(q)*max(abs(q)-((box.zw-box.xy)*.5-prm.x),0.);\n"
     "    vec2 outward=arc/max(length(arc),.001);\n"
@@ -768,7 +777,7 @@ static const char*GG_GLASS_FS=
     "#define PLAIN_BUTTON (prm.w<1.5)\n#define HAS_TINT (tint.a>0.||INLAID)\n"
     "precision highp float;precision mediump sampler2D;\n"
     "in vec2 uv;flat in vec4 box,prm,geo,sampleBox,sceneClip;flat in mediump vec4 tint,glow,look;flat in mediump vec3 flat_a,flat_b;flat in vec3 sig;out mediump vec4 o;\n"
-    "uniform sampler2D frame,under,geometry,surround;uniform vec2 res;uniform float power;\n"   /* the vertex shader's too: the same precision */
+    "uniform sampler2D frame,under,geometry,surround;uniform vec2 res;uniform float power,geoScale;\n"   /* the vertex shader's too: the same precision */
     "uniform vec3 env0,env1,eta,hh3,sun;uniform vec4 mat0,mat1,matb,matc,matd,mate,matg,lite;uniform vec2 nf;\n"   /* lite: the light along the screen, a lift's throw, its height; hh3: the half vector of the light and the eye; sun: the light's direction for the mirrored room; nf: the flat face's two glints (what a rim's are less); mat0: fresnel0 glint sheen caustic; mat1: rim edge_dark band shade; matb: band_at band_soft inner band_near; matc: wall */
     "float sdb(vec2 p,vec4 b,float r,out vec2 g){vec2 c=(b.xy+b.zw)*.5,h=(b.zw-b.xy)*.5-r,q=abs(p-c)-h;"
     "  vec2 s=sign(p-c);vec2 m=max(q,0.);float out_=length(m);float in_=min(max(q.x,q.y),0.);"
@@ -820,7 +829,7 @@ static const char*GG_GLASS_FS=
     "#else\n"
     "  if(geo.z>0.){\n"
     "#endif\n"
-    "    vec2 local=min(p-box.xy,box.zw-p);ivec2 at=ivec2(geo.xy+clamp(floor(local),vec2(0.),geo.zw-1.));vec4 shape=texelFetch(geometry,at,0);\n"
+    "    vec2 local=min(p-box.xy,box.zw-p);ivec2 at=ivec2(geo.xy+clamp(floor(local*geoScale),vec2(0.),geo.zw-1.));vec4 shape=texelFetch(geometry,at,0);\n"
     "    D=shape.w*B;\n"
     "#ifdef RIM_ONLY\n"
     "    if(D>=B){discard;}\n"
@@ -1154,13 +1163,6 @@ static const char*GG_GLASS_FS=
     "    vec3 iridescence=coating*coating;\n"
     "    col+=reflected*(iridescence-.35)*(1.-smoothstep(.72,1.,D/B));\n"
     "    col=faceReflection(col,p,N.xy,ink/.80,vec2(T,prm.x),hh/max(T,.001));\n"
-    /* Ambient light on the two sides of the bevel remains when the moving
-       source leaves the face. Keep it confined to the shoulder. */
-    "    float bevel=1.-smoothstep(.0,.68,D/B),lip=exp2(-abs(d-1.6)*.58);\n"
-    "    float skySide=.5+.5*dot(G,vec2(-.45,-.893));\n"
-    "    col*=1.-bevel*(.08+.07*(1.-skySide));\n"
-    "    vec3 ambientRim=mix(tint.rgb,vec3(.78,.84,.88),.72);\n"
-    "    col=mix(col,ambientRim,lip*(.16+.15*skySide)+bevel*.07);\n"
     "    }else col=mix(col,vec3(1.),clamp(windowLight,0.,1.));\n"
     "  }\n"
     "#endif\n"
@@ -1306,7 +1308,7 @@ static bool gg_share(Gg*g,int memfd,uint64_t first,uint64_t slot);
 static void gg_configure_material(Gg *g,int k,GgGLuint program){
     gg_glUseProgram(program);gg_glUniform2f(gg_glGetUniformLocation(program,"res"),(float)g->w,(float)g->h);gg_glUniform1f(gg_glGetUniformLocation(program,"flip"),g->flip);
 #define GG_U(name) g->u[k].name=gg_glGetUniformLocation(program,#name)
-        GG_U(printPower);GG_U(L);GG_U(power);GG_U(mode);GG_U(env0);GG_U(env1);GG_U(mat0);GG_U(mat1);GG_U(matb);GG_U(matc);GG_U(matd);GG_U(mate);GG_U(matf);GG_U(matg);GG_U(eta);GG_U(roomView);GG_U(lite);GG_U(crownBeam);GG_U(viewShift);GG_U(entrySlope);GG_U(eyeDelta);GG_U(roomFront);GG_U(roomTangent);GG_U(roomUp);GG_U(crownNormal);GG_U(crownAxisU);GG_U(crownAxisV);GG_U(flatView);GG_U(flatSlope);GG_U(sun);GG_U(nf);g->u[k].hh=gg_glGetUniformLocation(program,"hh3");
+        GG_U(res);GG_U(geoScale);GG_U(printPower);GG_U(L);GG_U(power);GG_U(mode);GG_U(env0);GG_U(env1);GG_U(mat0);GG_U(mat1);GG_U(matb);GG_U(matc);GG_U(matd);GG_U(mate);GG_U(matf);GG_U(matg);GG_U(eta);GG_U(roomView);GG_U(lite);GG_U(crownBeam);GG_U(viewShift);GG_U(entrySlope);GG_U(eyeDelta);GG_U(roomFront);GG_U(roomTangent);GG_U(roomUp);GG_U(crownNormal);GG_U(crownAxisU);GG_U(crownAxisV);GG_U(flatView);GG_U(flatSlope);GG_U(sun);GG_U(nf);g->u[k].hh=gg_glGetUniformLocation(program,"hh3");
 #undef GG_U
         gg_glUniform1i(gg_glGetUniformLocation(program,"under"),1);gg_glUniform1i(gg_glGetUniformLocation(program,"surround"),3);gg_glUniform1i(gg_glGetUniformLocation(program,"printLayer"),4);
         gg_glUniform1i(gg_glGetUniformLocation(program,"printLight"),8);gg_glUniform1i(gg_glGetUniformLocation(program,"roomPanels"),5);gg_glUniform1i(gg_glGetUniformLocation(program,"lowerLighting"),6);
@@ -1319,7 +1321,7 @@ static void gg_lower_setup(Gg *g){
     g->lower_attempted=true;
     g->prog_lower=gg_program(g,GG_LOWER_VS,GG_LOWER_FS);
     if(g->prog_lower){
-        g->lower_light=gg_texture(16*64,12*40,NULL,GG_GL_LINEAR);
+        g->lower_rows=GG_LOWER_CELLS/8;g->lower_light=gg_texture(16*64,g->lower_rows*40,NULL,GG_GL_LINEAR);
         gg_glGenFramebuffers(1,&g->lower_fbo);gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,g->lower_fbo);
         gg_glFramebufferTexture2D(GG_GL_FRAMEBUFFER,GG_GL_COLOR_ATTACHMENT0,GG_GL_TEXTURE_2D,g->lower_light,0);
         if(gg_glCheckFramebufferStatus(GG_GL_FRAMEBUFFER)!=GG_GL_FRAMEBUFFER_COMPLETE || gg_glGetError())g->prog_lower=0;
@@ -1327,6 +1329,7 @@ static void gg_lower_setup(Gg *g){
     if(!g->prog_lower)return;
     gg_configure_material(g,6,g->prog_lower);
     gg_glUniform1i(gg_glGetUniformLocation(g->prog_lower,"transferTable"),7);
+    g->lower_rows_light=gg_glGetUniformLocation(g->prog_lower,"lowerRows");
     const float scale=g->print_light?1.f:0.f;
     gg_glUniform4f(gg_glGetUniformLocation(g->prog_lower,"receiverStep"),
                    scale*gg_receiver_step[0],scale*gg_receiver_step[1],
@@ -1427,7 +1430,7 @@ static bool gg_start_shared(Gg*g,int w,int h,int stride,int memfd,uint64_t first
     for(int k=0;k<8;k++)if(ps[k])gg_configure_material(g,k,ps[k]);
     gg_glUseProgram(g->prog_shadow);
     g->transfer_on=gg_glGetUniformLocation(g->prog_shadow,"transferOn");
-    g->lower_active=gg_glGetUniformLocation(g->prog_shadow,"lowerActive");g->u_shadow=gg_glGetUniformLocation(g->prog_shadow,"shadow");
+    g->lower_active=gg_glGetUniformLocation(g->prog_shadow,"lowerActive");g->lower_base=gg_glGetUniformLocation(g->prog_shadow,"lowerBase");g->lower_rows_shadow=gg_glGetUniformLocation(g->prog_shadow,"lowerRows");g->u_shadow=gg_glGetUniformLocation(g->prog_shadow,"shadow");
     gg_timer_setup(g);gg_glViewport(0,0,w,h);g->started=true;return true;
 }
 static bool gg_start(Gg*g,int w,int h){return gg_start_shared(g,w,h,w,-1,0,0);}
@@ -1448,31 +1451,43 @@ static void gg_upload(Gg*g,const uint32_t*frame,const uint32_t*under,const uint3
     if(under){gg_glBindTexture(GG_GL_TEXTURE_2D,g->under);gg_glTexSubImage2D(GG_GL_TEXTURE_2D,0,0,0,g->w,g->h,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,under);}
 }
 /* The panes of the page, in the order the page drew them: the roots first in the buffer, then the buttons. */
-static void gg_panes(Gg*g,const GgPane*panes,int count){
+static void gg_panes(Gg*g,const GgPane*panes,int count,float optical){
+    if(!(optical>.25f&&optical<4.f)||g->readable)optical=1.f;
+    if(optical!=g->optical){g->optical=optical;g->geometry_count=g->geometry_x=g->geometry_y=g->geometry_row=0;}
     if(g->readable){
         g->readable_count=count;
         gg_glBindBuffer(GG_GL_ARRAY_BUFFER,g->vbo);
         gg_glBufferData(GG_GL_ARRAY_BUFFER,(intptr_t)((size_t)count*sizeof(*panes)),panes,GG_GL_DYNAMIC_DRAW);
         return;
     }
-    static GgPane sorted[GG_PANES];int n=0;g->roots=g->buttons=0;
-    for(int i=0;i<count&&n<GG_PANES;i++)if(panes[i].kind<.5f){sorted[n++]=panes[i];g->roots++;}
-    for(int i=0;i<count&&n<GG_PANES;i++)if(panes[i].kind>=.5f){g->inlaid[g->buttons]=panes[i].kind>1.5f;sorted[n++]=panes[i];g->buttons++;}
-    /* Finish the rim and interior of an underlying sheet before drawing any
-       root on top of it. Disjoint roots still use one pair of instanced draws. */
-    int first_root=0;
-    for(int i=1;i<g->roots;i++){
-        const float*b=sorted[i].box;
-        for(int j=first_root;j<i;j++){
-            const float*a=sorted[j].box;
-            if(a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3]){
-                g->root_batch_end[first_root]=i;first_root=i;break;
-            }
+    /* A pane that lies over an earlier one is a level above it: a sheet over a page's tiles, a tile on a tile. The
+       panes of one level never overlap, so a level is a few instanced draws and the page's order is kept between
+       levels. The donor's pages have two: the containers, then their buttons. */
+    static GgPane sorted[GG_PANES];static unsigned char level[GG_PANES];int n=0;g->roots=g->buttons=0;g->levels=0;
+    if(count>GG_PANES)count=GG_PANES;
+    for(int i=0;i<count;i++){
+        const GgPane*p=&panes[i];int l=0;
+        float x0=fmaxf(p->box[0],p->clip[0]),y0=fmaxf(p->box[1],p->clip[1]),x1=fminf(p->box[2],p->clip[2]),y1=fminf(p->box[3],p->clip[3]);
+        for(int j=0;j<i;j++){
+            if(level[j]<l)continue;
+            const GgPane*q=&panes[j];
+            if(fmaxf(q->box[0],q->clip[0])<x1&&x0<fminf(q->box[2],q->clip[2])&&fmaxf(q->box[1],q->clip[1])<y1&&y0<fminf(q->box[3],q->clip[3]))l=level[j]+1;
         }
+        if(l>GG_LEVELS-1)l=GG_LEVELS-1;
+        level[i]=(unsigned char)l;if(l>=g->levels)g->levels=l+1;
     }
-    if(g->roots)g->root_batch_end[first_root]=g->roots;
+    for(int l=0;l<g->levels;l++){for(int i=0;i<count;i++)if(level[i]==l&&panes[i].kind<.5f){sorted[n++]=panes[i];g->roots++;}g->root_end[l]=g->roots;}
+    for(int l=0;l<g->levels;l++){for(int i=0;i<count;i++)if(level[i]==l&&panes[i].kind>=.5f){g->inlaid[g->buttons]=panes[i].kind>1.5f;sorted[n++]=panes[i];g->buttons++;}g->button_end[l]=g->buttons;}
     gg_geometry_panes(g,sorted,n);
     if(g->buttons&&!g->lower_attempted)gg_lower_setup(g);
+    /* A cell of the lower surfaces' light for every button: the atlas grows by whole sheets of GG_LOWER_CELLS. */
+    if(g->prog_lower&&g->buttons>g->lower_rows*8){
+        g->lower_rows=(g->buttons+GG_LOWER_CELLS-1)/GG_LOWER_CELLS*(GG_LOWER_CELLS/8);
+        gg_glActiveTexture(GG_GL_TEXTURE0+6);gg_glBindTexture(GG_GL_TEXTURE_2D,g->lower_light);
+        gg_glPixelStorei(GG_GL_UNPACK_ROW_LENGTH,0);
+        gg_glTexImage2D(GG_GL_TEXTURE_2D,0,GG_GL_RGBA8,16*64,g->lower_rows*40,0,GG_GL_RGBA,GG_GL_UNSIGNED_BYTE,NULL);
+        gg_glActiveTexture(GG_GL_TEXTURE0);
+    }
     g->geometry_all=g->roots&&g->geometry_enabled&&g->prog_inlay;
     for(int i=0;i<n;i++)if(sorted[i].spare[2]<=0.f){g->geometry_all=false;break;}
     if(g->geometry_all&&!g->root_cache_attempted){
@@ -1483,6 +1498,11 @@ static void gg_panes(Gg*g,const GgPane*panes,int count){
         if(g->prog_root_cached)gg_configure_material(g,5,g->prog_root_cached);
     }
     g->geometry_all=g->geometry_all&&g->prog_root_cached!=0;
+    /* The material's measures are layout pixels of the 1.5x canvas. A denser canvas hands its panes over in its own
+       pixels; here they become the material's, and RES with them, so each fragment still is one canvas pixel. */
+    if(optical!=1.f)for(int i=0;i<n;i++){GgPane*p=&sorted[i];
+        for(int k=0;k<4;k++){p->box[k]*=optical;p->clip[k]*=optical;}
+        p->radius*=optical;p->bevel*=optical;p->glow[3]*=optical;}
     gg_glBindBuffer(GG_GL_ARRAY_BUFFER,g->vbo);gg_glBufferData(GG_GL_ARRAY_BUFFER,(intptr_t)((size_t)n*sizeof(GgPane)),sorted,GG_GL_DYNAMIC_DRAW);
 }
 static void gg_pane_offset(int first){
@@ -1548,6 +1568,16 @@ static void gg_print_light(Gg *g,float azimuth,float elevation){
         g->print_elevation=elevation;
     }
     gg_glActiveTexture(GG_GL_TEXTURE0);
+}
+/* The light under every button of the page, each in its own cell of the atlas (gl_InstanceID). */
+static void gg_lower_pass(Gg*g,GgGLuint target,int viewport_y,int width,int height_px){
+    if(g->out_rows)gg_glDisable(GG_GL_SCISSOR_TEST);
+    gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,g->lower_fbo);gg_glViewport(0,0,16*64,g->lower_rows*40);
+    gg_pane_offset(g->roots);gg_glUseProgram(g->prog_lower);gg_glUniform1f(g->lower_rows_light,(float)g->lower_rows);
+    gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,12,g->buttons);gg_pane_offset(0);
+    gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,target);gg_glViewport(0,viewport_y,width,height_px);
+    if(g->out_rows)gg_glEnable(GG_GL_SCISSOR_TEST);
+    gg_glActiveTexture(GG_GL_TEXTURE0+6);gg_glBindTexture(GG_GL_TEXTURE_2D,g->lower_light);gg_glActiveTexture(GG_GL_TEXTURE0);
 }
 static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,float power,GgGLuint target,int viewport_y,int width,int height_px){
     float az=azimuth*3.14159265f/180.f,el=height*3.14159265f/180.f,lx=sinf(az)*cosf(el),ly=-cosf(az)*cosf(el),lz=sinf(el);
@@ -1622,7 +1652,9 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
         panel_world[axis][2]=elevS*v[0]+elevC*v[2];
     }
     GgGLuint ps[8]={g->prog_shadow,g->prog_glass,g->prog_root,g->prog_in,g->prog_inlay,g->prog_root_cached,g->prog_lower,g->prog_inlay_flat};
-    for(int k=0;k<8;k++){if(!ps[k])continue;gg_glUseProgram(ps[k]);gg_glUniform3f(g->u[k].L,lx,ly,lz);gg_glUniform1f(g->u[k].power,power);gg_glUniform1f(g->u[k].mode,k==0?1.f:(k==3?3.f:2.f));
+    float optical=g->optical>0.f?g->optical:1.f;
+    for(int k=0;k<8;k++){if(!ps[k])continue;gg_glUseProgram(ps[k]);gg_glUniform3f(g->u[k].L,lx,ly,lz);
+        gg_glUniform2f(g->u[k].res,(float)g->w*optical,(float)g->h*optical);if(g->u[k].geoScale>=0)gg_glUniform1f(g->u[k].geoScale,1.f/optical);gg_glUniform1f(g->u[k].power,power);gg_glUniform1f(g->u[k].mode,k==0?1.f:(k==3?3.f:2.f));
         gg_glUniform4f(g->u[k].roomView,room_x,room_y,rz,room_weight);gg_glUniform4f(g->u[k].lite,ux,uy,ce/(se>.25f?se:.25f),acosf(hz));gg_glUniform3f(g->u[k].hh,hx,hy,hz);gg_glUniform3f(g->u[k].sun,lx,ly,lz);gg_glUniform3f(g->u[k].eyeDelta,g->eye_delta[0],g->eye_delta[1],g->eye_delta[2]);gg_glUniform2f(g->u[k].entrySlope,lx*flatRay,ly*flatRay);
         gg_glUniform1f(g->u[k].printPower,g->print_light?fmaxf(0.f,fminf(1.f,power))*GG_PRINT_STEP:0.f);
         gg_glUniform2f(g->u[k].viewShift,g->view_shift[0],g->view_shift[1]);gg_glUniform4f(g->u[k].crownBeam,wx*beamSlope,wy*beamSlope,wx,wy);gg_glUniform2f(g->u[k].nf,f128*f32,f16*f8);
@@ -1662,63 +1694,46 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
         }
         gg_glActiveTexture(GG_GL_TEXTURE0+7);gg_glBindTexture(GG_GL_TEXTURE_2D,g->transfer);gg_glActiveTexture(GG_GL_TEXTURE0);
     }
-    if(g->prog_lower && g->buttons && !(gg_skip&4)){
-        if(g->out_rows)gg_glDisable(GG_GL_SCISSOR_TEST);
-        gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,g->lower_fbo);gg_glViewport(0,0,16*64,12*40);
-        gg_pane_offset(g->roots);gg_glUseProgram(g->prog_lower);
-        gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,12,g->buttons);gg_pane_offset(0);
-        gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,target);gg_glViewport(0,viewport_y,width,height_px);
-        if(g->out_rows)gg_glEnable(GG_GL_SCISSOR_TEST);
-        gg_glActiveTexture(GG_GL_TEXTURE0+6);gg_glBindTexture(GG_GL_TEXTURE_2D,g->lower_light);gg_glActiveTexture(GG_GL_TEXTURE0);
-    }
+    if(g->prog_lower && g->buttons && !(gg_skip&4))gg_lower_pass(g,target,viewport_y,width,height_px);
     }
     /* Paint the page before the roots. Their transparent corners expose the
        current composition, which may contain a previously drawn root. */
     if(!(gg_skip&1)){gg_glUseProgram(g->prog_copy);gg_glDrawArrays(GG_GL_TRIANGLES,0,3);}
-    if(g->roots&&!(gg_skip&2)){
-        for(int first=0;first<g->roots;first=g->root_batch_end[first]){
-            int count=g->root_batch_end[first]-first;
-            if(first)gg_pane_offset(first);
-            gg_glUseProgram(g->geometry_all?g->prog_root_cached:g->prog_root);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,count);
-            gg_glUseProgram(g->prog_in);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,18,count);
+    if(g->buttons){gg_glUseProgram(g->prog_shadow);gg_glUniform1f(g->u_shadow,look->shadow);gg_glUniform1f(g->lower_active,g->prog_lower?1.f:0.f);gg_glUniform1f(g->lower_rows_shadow,(float)g->lower_rows);}
+    for(int l=0,root=0,button=0;l<g->levels;root=g->root_end[l],button=g->button_end[l],l++){
+        int roots=g->root_end[l]-root,end=g->button_end[l];
+        /* a level's roots: a root's shader throws no fragment of its face away, so its rim and flat finish it */
+        if(roots&&!(gg_skip&2)){
+            gg_pane_offset(root);
+            gg_glUseProgram(g->geometry_all?g->prog_root_cached:g->prog_root);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,roots);
+            gg_glUseProgram(g->prog_in);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,18,roots);
         }
-        gg_pane_offset(0);
-    }
-    if(g->buttons){
-        /* the buttons' data begin after the roots': the attributes' offsets moved to them */
-        gg_pane_offset(g->roots);
-        gg_glUseProgram(g->prog_shadow);gg_glUniform1f(g->u_shadow,look->shadow);gg_glUniform1f(g->lower_active,g->prog_lower?1.f:0.f);
-        if(!(gg_skip&4)){gg_glEnable(GG_GL_BLEND);gg_glBlendFunc(GG_GL_ONE,GG_GL_SRC_ALPHA);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,24,g->buttons);gg_glDisable(GG_GL_BLEND);}
-        if(!(gg_skip&8)){
-            if(g->prog_inlay){
-                for(int first=0;first<g->buttons;){
-                    int end=first+1;while(end<g->buttons&&g->inlaid[end]==g->inlaid[first])end++;
-                    if(g->inlaid[first]&&g->prog_inlay_flat){
-                        /* Pair the complementary draws per pane to retain
-                           the original order even when pane boxes overlap.
-                           All eight quads are needed: strips include a one
-                           pixel flat margin as well as the corner squares. */
-                        for(int pane=first;pane<end;pane++){
-                            gg_pane_offset(g->roots+pane);
-                            gg_glUseProgram(g->prog_inlay);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,1);
-                            gg_glUseProgram(g->prog_inlay_flat);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,1);
-                        }
-                    }else{
-                        gg_pane_offset(g->roots+first);
-                        gg_glUseProgram(g->inlaid[first]?g->prog_inlay:g->prog_glass);
-                        gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,end-first);
-                    }
-                    first=end;
-                }
-                gg_pane_offset(g->roots);
-            }else{
-                gg_glUseProgram(g->prog_glass);
-                gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,g->buttons);
+        if(end==button)continue;
+        /* then its buttons (their data begin after the roots'): all their shadows under all their glass */
+        gg_pane_offset(g->roots+button);
+        if(!(gg_skip&4)){
+            gg_glUseProgram(g->prog_shadow);gg_glUniform1i(g->lower_base,button);
+            gg_glEnable(GG_GL_BLEND);gg_glBlendFunc(GG_GL_ONE,GG_GL_SRC_ALPHA);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,24,end-button);gg_glDisable(GG_GL_BLEND);
+        }
+        if(gg_skip&8)continue;
+        if(g->prog_inlay){
+            for(int first=button;first<end;){
+                int last=first+1;while(last<end&&g->inlaid[last]==g->inlaid[first])last++;
+                gg_pane_offset(g->roots+first);
+                gg_glUseProgram(g->inlaid[first]?g->prog_inlay:g->prog_glass);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,last-first);
+                /* The complementary flat of the split inlay: all eight quads are needed, the strips include a one
+                   pixel flat margin as well as the corner squares. A level's panes do not overlap. */
+                if(g->inlaid[first]&&g->prog_inlay_flat){gg_glUseProgram(g->prog_inlay_flat);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,last-first);}
+                first=last;
             }
-            gg_glUseProgram(g->prog_in);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,18,g->buttons);
+            gg_pane_offset(g->roots+button);
+        }else{
+            gg_glUseProgram(g->prog_glass);
+            gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,48,end-button);
         }
-        gg_pane_offset(0);
+        gg_glUseProgram(g->prog_in);gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,18,end-button);
     }
+    gg_pane_offset(0);
 }
 static bool gg_lighting_setup(Gg*g){
     if(g->lighting.attempted)return g->lighting.program!=0;
