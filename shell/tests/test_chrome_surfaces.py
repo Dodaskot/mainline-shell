@@ -206,13 +206,16 @@ def run_test(stage, out):
         receipt["frames_after"] = frames()
         assert not marker.exists(), "the chrome example launched an external desktop entry"
         control("window", str(settings["id"]), "maximize")
-        def maximized_rect():
+        top_edge = 4 + top["size"][1]
+        work_area = {"x": 0, "y": top_edge, "width": LOGICAL[0], "height": bottom - top_edge}
+
+        def fills_work_area():
             windows = json.loads(control("state"))["windows"]
-            return next((w["rect"] for w in windows if w["id"] == settings["id"] and w["maximized"]), None)
-        rect = wait_for(maximized_rect, "maximized settings geometry", chrome)
-        assert rect["y"] >= 4 + top["size"][1], rect
-        assert rect["y"] + rect["height"] <= bottom, rect
-        receipt["maximized_rect"] = rect
+            return any(w["id"] == settings["id"] and w["maximized"] and w["rect"] == work_area
+                       for w in windows)
+
+        wait_for(fills_work_area, "Settings to fill the space between panel and dock", chrome)
+        receipt["maximized_rect"] = work_area
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False, default=str))
     print("chrome surfaces: PASS")
 
