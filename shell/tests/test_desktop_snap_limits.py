@@ -114,7 +114,7 @@ def exercise(artifacts, compositor, chrome):
             return [image.getpixel((4, 8)), image.getpixel((center, image.height - 14))]
 
         wait_for(lambda: accessible("Open dock"), "GTK panel accessible", desktop)
-        receipt = {"scope": "private native headless Wayland, GTK overview and hard-minimum XDG SHM clients"}
+        receipt = {"scope": "private native headless Wayland, native overview and hard-minimum XDG SHM clients"}
         expected = []
         for label, minimum in (("width", (460, 420)), ("height", (220, 812))):
             run(control, "focus-output", NARROW)

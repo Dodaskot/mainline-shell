@@ -144,6 +144,7 @@ static bool overview_update_image(struct overview_view *view, struct overview_im
 			return false;
 		}
 		image->scene->point_accepts_input = snapshot_accepts_input;
+		wlr_scene_buffer_set_filter_mode(image->scene, WLR_SCALE_FILTER_BILINEAR);
 	}
 	double scale_x = (double)slot->width / source->current.width;
 	double scale_y = (double)slot->height / source->current.height;

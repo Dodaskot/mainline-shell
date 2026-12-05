@@ -45,6 +45,7 @@ typedef struct {
 static struct {
     struct mainline_desktop_v1 *proxy;
     uint32_t global,version;
+    bool last_success;
     bool wanted,ready,pending,again;  /* again: a change came while a snapshot was being collected */
     unsigned revision;
     DesktopClientSnapshot now,next;
@@ -86,7 +87,7 @@ static void desktop_client_changed(void *data,struct mainline_desktop_v1 *proxy)
     desktop_client.pending=true;mainline_desktop_v1_get_state(proxy);
 }
 static void desktop_client_result(void *data,struct mainline_desktop_v1 *proxy,uint32_t success){
-    (void)data;(void)proxy;(void)success;
+    (void)data;(void)proxy;desktop_client.last_success=success!=0;
 }
 static void desktop_client_shortcut(void *data,struct mainline_desktop_v1 *proxy,const char *output,const char *action){
     (void)data;(void)proxy;(void)output;(void)action;

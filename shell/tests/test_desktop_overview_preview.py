@@ -108,6 +108,28 @@ def exercise(artifacts, stage, renderer):
                 return box
             return wait_for(check, name, server, timeout=8)
 
+        def native_panels():
+            # Restrict inspection to the headless compositor's own descendants.
+            # A working image alone cannot distinguish the old GDK bridge.
+            stack = [server.pid]
+            panels = {}
+            while stack:
+                pid = stack.pop()
+                proc = Path("/proc") / str(pid)
+                try:
+                    stack.extend(int(pid) for pid in (proc / f"task/{pid}/children").read_text().split())
+                    argv = (proc / "cmdline").read_bytes().split(b"\0")
+                    if b"--chrome" not in argv or not (proc / "exe").samefile(lib / "mainline-shell"):
+                        continue
+                    libs = (proc / "maps").read_text()
+                    assert "libgtk-" not in libs and "mainline-overview-bridge" not in libs
+                    panels[argv[argv.index(b"--chrome") + 1].decode()] = pid
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+            return panels if set(panels) == {"HEADLESS-1", "HEADLESS-2"} else None
+
+        result["panel_pids"] = wait_for(native_panels, "one native renderer per output", server)
+        assert not (lib / "mainline-overview-bridge.so").exists()
         result["external_registry_filtered"] = b"mainline_overview_v1" not in run("wayland-info")
         assert result["external_registry_filtered"]
         run("wlr-randr", "--output", OUTPUT, "--custom-mode", "2560x1440@60Hz", "--pos", "0,0",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Drive a real SSD window through the GTK overview's keyboard and AT-SPI actions."""
+"""Drive a real SSD window through the native overview's keyboard and AT-SPI actions."""
 import argparse
 from contextlib import ExitStack, closing
 import json
@@ -160,7 +160,7 @@ def exercise(artifacts, stage):
         close = f"Close {TITLE}"
         tab_to(maximize)
         capture("overview-keyboard-focus")
-        key(57)  # Space activates the focused GTK button.
+        key(57)  # Space activates the focused overview button.
         wait_for(lambda: window()["maximized"] and has_focus(resize), "maximize and preserved focus", desktop)
         capture("overview-maximized")
         activate(resize)
