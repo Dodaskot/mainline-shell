@@ -324,11 +324,15 @@ def exercise(stage, control, result):
         run(modes, "--transform", head["name"], "0")
         landscape_output = wait_for(lambda: state()["outputs"][0]["rect"] if state()["outputs"][0]["transform"] == "normal" else None,
                                     "landscape output", session)
-        expected = landscape_output["height"] - open_reservation
+        # The bar keeps its strip; the keyboard's five rows shrink to keep under half of the turned output, so
+        # the terminal keeps rows of its own (the old keyboard kept its portrait height and left none).
+        strip = portrait_output - closed_height
+        assert open_reservation - strip >= 200, ("five full rows of keys in portrait", open_reservation, strip)
         try:
             wait_for(lambda: terminal()["rect"]["width"] == landscape_output["width"]
-                     and abs(terminal()["rect"]["height"] - expected) <= 1,
-                     f"committed visible landscape area of {expected} lp", session)
+                     and 48 <= terminal()["rect"]["height"] <= landscape_output["height"] - strip - 100
+                     and landscape_output["height"] - strip - terminal()["rect"]["height"] <= landscape_output["height"] // 2 + 12,
+                     "committed visible landscape area above the keys and the bar", session)
         except RuntimeError as error:
             screen("failed-landscape")
             raise RuntimeError(f"{error}; window={terminal()}, PTY={pty()}") from error

@@ -204,7 +204,10 @@ def exercise(stage, control, result):
 
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
-        pointer.send(f"move {round(width * 3.5 / 6)} {height - 23} {width} {height}")
+        # Space is the wide key of the fifth row, which stands on the bar's 92 lp strip.
+        keys = height - 92 - landscape["client"]["size"][1]
+        assert 100 <= keys <= height // 2 + 12, ("five rows of keys under half of the turned output", keys)
+        pointer.send(f"move {round(width * .47)} {round(height - 92 - keys / 10)} {width} {height}")
         pointer.send("press")
         pointer.send("release")
         wait_for(lambda: client()["text"] == "  this selection", "Space replaces the selected text", session)

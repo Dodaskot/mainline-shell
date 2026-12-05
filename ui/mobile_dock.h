@@ -353,7 +353,8 @@ static int mobile_dock_key_width(int limit) {
     int widest = 0;
     for (int tab = TAB_OVERVIEW; tab <= TAB_SYSTEMS; tab++)
         widest = MAX(widest, canvas_units(desktop_single_line(desktop_tab_label(tab), MOBILE_FONT_LABEL_BOLD, -1)->measured));
-    return CLAMP(widest + 28, MOBILE_DOCK_KEY_MIN_LP, limit);
+    /* room for the word; a short one still gets a key of a quarter of a narrow bar, 96 lp of a wide one */
+    return MAX(widest + 24, MIN(MOBILE_DOCK_KEY_MIN_LP, limit));
 }
 
 static float mobile_dock_scroll_max(const MobileDock *d) {

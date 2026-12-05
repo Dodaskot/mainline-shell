@@ -31,9 +31,12 @@ def exercise(stage, artifacts, gpu, ukrainian):
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"theme": "daylight", "language": int(ukrainian), "effects": 2,
                                     "animation": 5, "glass_motion": False}) + "\n")
-    labels = ("Домівка", "Вікна", "Активувати", "Закрити", "Вікон: {}", "Немає відкритих вікон", "Очистити все") \
-        if ukrainian else ("Home", "Windows", "Focus", "Close", "Windows: {}", "No application windows", "Clear all")
-    home_label, windows_label, focus_label, close_label, count_label, empty_label, clear_label = labels
+    labels = ("Домівка", "Вікна", "Активувати", "Закрити", "Вікон: {}", "Немає відкритих вікон", "Очистити все",
+              "Програми") \
+        if ukrainian else ("Home", "Windows", "Focus", "Close", "Windows: {}", "No application windows", "Clear all",
+                           "Apps")
+    home_label, windows_label, focus_label, close_label, count_label, empty_label, clear_label, apps_label = labels
+    catalog_label = "Програми" if ukrainian else "Applications"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_HELPER=str(lib / "desktop.py"),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", MAINLINE_SHELL_PROFILE="1",
                MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile", XKB_DEFAULT_LAYOUT="us",
@@ -123,8 +126,12 @@ def exercise(stage, artifacts, gpu, ukrainian):
             shell.send_signal(signal.SIGRTMIN + 1)
             return page(windows_label)
 
+        # The bar is Home, the open applications and Apps: the overview has no key there. Apps' Windows tile
+        # opens it for a tap, the keyboard and a screen reader; a swipe up from the bar lifts it (below).
         home = page(home_label)
-        tap(window_button(home, windows_label), (360, 800))
+        assert named(home, windows_label) is None, "the bar offers no Windows key"
+        tap(window_button(home, apps_label), (360, 800))
+        tap(window_button(page(catalog_label), windows_label), (360, 800))
         empty = page(windows_label)
         wait_for(lambda: empty.get_description() == empty_label, "empty overview", shell)
         capture("empty", (360, 800))
@@ -177,7 +184,7 @@ def exercise(stage, artifacts, gpu, ukrainian):
             def sample():
                 found, middle = cards(frame, size)
                 clear = named(frame, clear_label)
-                nav = named(frame, windows_label)
+                nav = named(frame, home_label)  # the bar's Home key: the bar stands under the overview
                 if len(found) != 8 or middle is None or clear is None or nav is None:
                     return None
                 card, close = found[middle]
@@ -272,7 +279,7 @@ def exercise(stage, artifacts, gpu, ukrainian):
 
         # The overview rises out of the navigation under a swipe up; a finger that comes back down sinks it back.
         home = page(home_label)
-        key_box = box(window_button(home, windows_label))
+        key_box = box(window_button(home, apps_label))  # anywhere on the bar: here from its Apps key
         start = (key_box[0] + key_box[2] // 2, key_box[1] + key_box[3] // 2)
         pointer.send(f"move {start[0]} {start[1]} 360 800")
         pointer.send("press")

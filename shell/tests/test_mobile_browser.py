@@ -290,12 +290,19 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
             nodes = controls(name)
             return nodes[-1 if last else 0].get_extents(Atspi.CoordType.WINDOW) if nodes else None
 
-        def click_control(name, *, last=False, height=None, hold=0):
+        def click_control(name, *, last=False, height=None, minimum=None, hold=0):
             def ready():
                 rect = control_rect(name, last)
+                if rect and minimum is not None:
+                    return rect if rect.height >= minimum and rect.width >= minimum else None
                 return rect if rect and (height is None or rect.height == height and rect.width >= height) else None
-            target = name if height is None else f'{name} with a {height} lp target'
-            rect = wait_for(ready, target, session)
+            target = name if height is None and minimum is None else f'{name} with a {height or minimum} lp target'
+            try:
+                rect = wait_for(ready, target, session)
+            except RuntimeError as error:
+                rect = control_rect(name, last)
+                actual = (rect.x, rect.y, rect.width, rect.height) if rect else None
+                raise RuntimeError(f'{error}; {name} is at {actual}') from error
             click(rect.x + rect.width//2, rect.y + rect.height//2, hold)
 
         def resize(width, height):
@@ -377,7 +384,7 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         rotate('270')
         wait_for(lambda: text_expected(url), 'address after rotation 270°', session)
         frame('04-address-landscape-270')
-        click_control('Enter', height=48)
+        click_control('Enter', minimum=48)  # a key of the Recovery's keyboard: every row one height, a full target
         def loaded_or_blocked():
             if loaded := probe('/', 598):
                 return 'webview', loaded

@@ -538,11 +538,12 @@ static void mobile_keyboard_letters(App *a,const char *row,int x,int y,int width
 static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
     (void)row_height;
     const int pad=4,inner=panel.w-2*pad,gap=CLAMP(inner*6/MOBILE_KEYBOARD_SHARE,2,6);
-    /* a key is never much taller than the Recovery's (70 points on a 61-point letter): a side keyboard's panel
-       may be taller than its narrow keys want, and then the rows rest on its lower edge */
+    /* a key is never much taller than the Recovery's (70 points on a 61-point letter) once it is a full touch
+       target: a side keyboard's panel may be taller than its narrow keys want, and then the rows rest on its
+       lower edge */
     int letter=(inner-9*gap)/10;
     int fill=(panel.h-2*pad-(MOBILE_KEYBOARD_ROWS-1)*MOBILE_KEY_GAP)/MOBILE_KEYBOARD_ROWS;
-    int height=MAX(16,MIN(fill,letter*5/4)),step=height+MOBILE_KEY_GAP;
+    int height=MAX(16,MIN(fill,MAX(MOBILE_CONTROL_LP,letter*5/4))),step=height+MOBILE_KEY_GAP;
     int used=MOBILE_KEYBOARD_ROWS*step-MOBILE_KEY_GAP+2*pad;
     panel.y+=panel.h-used;panel.h=used;
     if(a->screen==WEB_BROWSER){
@@ -555,7 +556,9 @@ static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
     int x=panel.x+pad,y=panel.y+pad;
     for(int n=0;n<3;n++)mobile_keyboard_letters(a,rows[n],x,y+n*step,inner,height,gap);
     /* Shift, the last letters, Delete */
-    int shift=inner*74/MOBILE_KEYBOARD_SHARE,erase=inner*102/MOBILE_KEYBOARD_SHARE,row=y+3*step;
+    /* Delete and Enter stay full touch targets on a narrow side keyboard, at their neighbours' cost */
+    const int target=MIN(MOBILE_CONTROL_LP,inner/5);
+    int shift=inner*74/MOBILE_KEYBOARD_SHARE,erase=MAX(target,inner*102/MOBILE_KEYBOARD_SHARE),row=y+3*step;
     bool tight=shift<56;
     mobile_keyboard_key(a,(Rect){x,row,shift,height},A_KB_SHIFT,0,a->kb_shift?(tight?"⇧":"ABC"):(tight?"⇧":tr("Shift")),
                         tr("Shift"),a->kb_shift);
@@ -563,7 +566,7 @@ static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
     mobile_keyboard_key(a,(Rect){x+inner-erase,row,erase,height},A_KB_BACKSPACE,ICON_ERASE,NULL,tr("Backspace"),false);
     /* the layout, the symbols, Space, the full stop, Enter */
     int language=inner*88/MOBILE_KEYBOARD_SHARE,symbols=inner*80/MOBILE_KEYBOARD_SHARE;
-    int dot=inner*72/MOBILE_KEYBOARD_SHARE,enter=inner*108/MOBILE_KEYBOARD_SHARE;
+    int dot=inner*72/MOBILE_KEYBOARD_SHARE,enter=MAX(target,inner*108/MOBILE_KEYBOARD_SHARE);
     int space=inner-language-symbols-dot-enter-4*gap,at=x;
     row=y+4*step;
     raw_text(true);

@@ -333,10 +333,12 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                                      f'Last capture: {state.get("capture_size")}. '
                                      f'{ocr_language} OCR: {state.get("ocr", "no frame at expected size")!r}')
 
-            tap(206, 1150)
-            await_frame('02-apps', (1080, 2408), ('Anwendungen', 'Anwendungen suchen'),
+            # The bar: Home at its left end, Apps at its right, the open applications between them.
+            tap(472, 1150)
+            # The page's title names it once: no second "Anwendungen" caption under the search.
+            await_frame('02-apps', (1080, 2408), ('Anwendungen suchen',),
                         header='Apps', forbidden=('Favoriten',))
-            tap(80, 1150)
+            tap(68, 1150)
             await_frame('03-home-return', (1080, 2408), ('Favoriten', 'Dateien'))
             tap(95, 450)  # the full-width Files tile below the clock card, the search and the Favorites heading
             files = ('Dateien', 'Persönlicher Ordner', 'Im Ordner suchen', 'Nach Name',

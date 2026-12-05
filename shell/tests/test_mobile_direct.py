@@ -73,10 +73,13 @@ def exercise_landscape_panel(renderer, session, width, click, screenshot, scroll
     click(*center(home, "Panel"))
     panel = page("Panel")
     time.sleep(.4)  # The shade position changes during its 240 ms open animation.
-    controls = {name: center(panel, name) for name in ("Controls", "Notifications", "Windows", "Home")}
+    controls = {name: center(panel, name) for name in ("Controls", "Notifications", "Apps", "Home")}
     landscape = fixed_controls(panel)
     screenshot("landscape-panel-controls")
-    assert controls["Windows"][0] < width * .45, ("navigation must stay left", controls)
+    # The bar is Home and Apps (and the open applications between them): no Windows or Panel key.
+    assert controls["Apps"][0] < width * .45 and controls["Home"][0] < width * .45, ("navigation must stay left", controls)
+    assert controls["Home"][1] < controls["Apps"][1], ("Home tops the column, Apps ends it", controls)
+    assert named(panel, "Windows") is None, "the bar offers no Windows key"
     assert controls["Controls"][0] > width * .55 and controls["Notifications"][0] > width * .62, (
         "Panel tabs must be on the right", controls)
 
@@ -381,8 +384,13 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     screenshot("apps-logical-portrait")
 
     tap(apps, "Search applications", Atspi.Role.ENTRY)
-    keyboard = element(apps, "Enter")
-    assert box(keyboard)[3] == 48, box(keyboard)
+    # The Recovery's keyboard: five rows of one height, Shift and Delete beside the last letters, a wide Space.
+    keys = {name: box(element(apps, name)) for name in ("1", "q", "a", "Shift", "z", "Backspace", "EN", "Space", ".", "Enter")}
+    assert len({extent[3] for extent in keys.values()}) == 1 and keys["Enter"][3] >= 48, keys
+    assert keys["1"][1] < keys["q"][1] < keys["a"][1] < keys["z"][1] < keys["Space"][1], keys
+    assert keys["Shift"][1] == keys["z"][1] == keys["Backspace"][1] and keys["Shift"][0] < keys["z"][0] < keys["Backspace"][0], keys
+    assert keys["EN"][1] == keys["Space"][1] == keys["."][1] == keys["Enter"][1], keys
+    assert keys["Space"][2] >= 3 * keys["q"][2] and keys["Backspace"][2] > keys["Shift"][2] > keys["q"][2], keys
     tap(apps, "q")
     wait_for(lambda: Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1) == "q",
              "typed launcher query", session)
@@ -398,7 +406,8 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     assert Atspi.Text.get_caret_offset(search) == 1
     keyboard = element(apps, "Enter")
     ime_action = box(keyboard)
-    assert ime_action[3] == 48 and ime_action[0] > landscape_search[0] + landscape_search[2], ime_action
+    # Beside the results in a short landscape every row shares the height left, Enter's too.
+    assert ime_action[3] == box(element(apps, "q"))[3] >= 24 and ime_action[0] > landscape_search[0] + landscape_search[2], ime_action
     screenshot("apps-ime-landscape")
     tap(apps, "w")
     wait_for(lambda: Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1) == "qw",
@@ -473,7 +482,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
                 return None
             search, tile, key, submit = map(box, (field, result, first_key, enter))
             fits = tile[0] + tile[2] <= key[0] if side else tile[1] + tile[3] <= key[1]
-            if not fits or search[3] != 48 or submit[3] != 48 or tile[3] < 48:
+            if not fits or search[3] != 48 or submit[3] != key[3] or submit[3] < 24 or tile[3] < 48:
                 return None
             if Atspi.Text.get_text(field, 0, -1) != "ter" or Atspi.Text.get_caret_offset(field) != 3:
                 return None
@@ -517,7 +526,8 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
                 return bounds if len({rect[0] for rect in bounds}) == columns else None
 
             bounds = wait_for(reflowed, f"six 60 lp language choices in {columns} columns", session)
-            assert named(page, "Apps") is None and named(page, "Panel") is None
+            # the language page has no bar; the status row's Panel key is the Panel's one key now
+            assert named(page, "Apps") is None and named(page, "Home") is None
             return bounds
 
         resize(360, 800)
@@ -757,8 +767,22 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         window = wait_for(lambda: next(iter(windows()), None), "external toplevel", session)
         assert window["app"] == "org.mainline.MobileFixture" and window["maximized"], window
         subprocess.run([control, "window", str(window["id"]), "fullscreen"], env=env, check=True, timeout=3)
-        wait_for(lambda: screenshot("external-fullscreen", "Apps Windows Panel"),
-                 "mobile edge above fullscreen", session)
+        # One bar under the application, where it stands on every page: Home at the left, Apps at the right.
+        bar_y = height - 52
+        home_key, apps_key, icon = (56, bar_y), (width - 56, bar_y), (width // 2, bar_y)
+        def bar_under_application(name):
+            if not screenshot(name, "Apps", segmentation=11):
+                return False
+            with Image.open(result / f"{name}.png") as image:
+                # the application ends where the bar's strip begins; nothing of a second bar lies above it
+                strip = round(92 * image.height / height)
+                above = image.getpixel((image.width // 4, image.height - strip - 6))[:3]
+                ground = image.getpixel((6, image.height - strip + 6))[:3]
+                return max(above) < 90 and min(ground) > 150
+
+        wait_for(lambda: bar_under_application("external-fullscreen"), "the bar under a fullscreen application", session)
+        bar = wait_for(lambda: windows()[0]["rect"], "window laid out above the bar", session)
+        assert bar["height"] == height - 92, bar
         time.sleep(1.7)
         assert sensor_reads(axis, .8) == 0, "covered shell still sampled IIO"
 
@@ -798,19 +822,76 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                      "window activation", session)
             assert windows()[0]["id"] == window["id"] and windows()[0]["fullscreen"]
 
-        pages = ((45, "home", "Favorites"), (135, "apps", "Applications"),
-                 (225, "windows", "Clear all"), (315, "panel", "Notifications"))
-        for x, name, text in pages:
-            click(x, 610)
-            wait_for(lambda: screenshot(f"external-{name}", text), f"{name} from fullscreen", session)
-            resume()
+        def shell_frame(name):
+            from gi.repository import Atspi, GLib
+            try:
+                desktop = Atspi.get_desktop(0)
+                app = next((child for i in range(desktop.get_child_count())
+                            if (child := desktop.get_child_at_index(i)) and child.get_name() == "Mainline Shell"), None)
+                if app is None:
+                    return None
+                app.clear_cache()
+                frame = app.get_child_at_index(0)
+                frame.clear_cache()
+                return frame if frame.get_name() == name else None
+            except GLib.Error:
+                return None
 
-        move(98, 610)
+        def shell_control(frame_name, name):
+            from gi.repository import Atspi, GLib
+            frame = shell_frame(frame_name)
+            try:
+                for i in range(frame.get_child_count() if frame else 0):
+                    child = frame.get_child_at_index(i)
+                    if child and child.get_name() == name and child.get_role() != Atspi.Role.FRAME:
+                        area = child.get_extents(Atspi.CoordType.WINDOW)
+                        if area.width > 1 and area.height > 1:
+                            return area
+            except GLib.Error:
+                return None
+            return None
+
+        # The bar's two keys open their pages over the application; its icon returns to it.
+        for point, name, text in ((home_key, "home", "Favorites"), (apps_key, "apps", "Search applications")):
+            click(*point)
+            wait_for(lambda: screenshot(f"external-{name}", text), f"{name} from fullscreen", session)
+            click(*icon)
+            wait_for(lambda: screenshot(f"external-{name}-returned", "External client running"),
+                     f"the application's icon returns from {name}", session)
+            assert windows()[0]["id"] == window["id"] and windows()[0]["fullscreen"]
+
+        # The Panel has no key in the bar: Home's status readings are its key (and the top edge its gesture).
+        click(*home_key)
+        status = wait_for(lambda: shell_control("Home", "Panel"), "the status row's Panel key", session)
+        click(status.x + status.width // 2, status.y + status.height // 2)
+        wait_for(lambda: screenshot("external-panel", "Notifications"), "Panel from Home's status row", session)
+        resume()
+
+        # A hold on the application's icon stands its windows above the icon; a card returns to its window.
+        move(*icon)
         pointer.send("press")
-        move(99, 580)
-        move(100, 520)
+        card = wait_for(lambda: shell_control("Home", "Focus: Mobile fixture"), "the held icon's window card", session)
         pointer.send("release")
-        wait_for(lambda: screenshot("external-swipe", "Applications"), "upward swipe from fullscreen", session)
+        assert abs(card.x + (card.width + 58) // 2 - icon[0]) <= 4 and card.y + card.height <= bar_y - 32, (
+            "the cards stand above their icon", (card.x, card.y, card.width, card.height))
+        assert shell_control("Home", "Close: Mobile fixture"), "a card carries its Close key"
+        screenshot("external-held-windows")
+        with Image.open(result / "external-held-windows.png") as image:
+            # the application still shows around the cards, under a light shade
+            assert max(image.getpixel((image.width // 4, image.height // 3))[:3]) < 90, "application behind the cards"
+        click(card.x + card.width // 2, card.y + card.height // 2)
+        wait_for(lambda: shell_control("Home", "Focus: Mobile fixture") is None, "the cards leave", session)
+        wait_for(lambda: screenshot("external-held-returned", "External client running"), "a card's window", session)
+        assert windows()[0]["rect"]["height"] == height - 92, windows()[0]
+
+        # A swipe up from the bar lifts the window overview out of it.
+        move(98, bar_y)
+        pointer.send("press")
+        for step in range(1, 13):
+            move(98, bar_y - 8 * step)
+            time.sleep(.04)
+        pointer.send("release")
+        wait_for(lambda: screenshot("external-swipe", "Clear all"), "upward swipe from the bar", session)
         wait_for(lambda: sensor_reads(axis, .3), "visible shell resumed IIO", session)
         resume()
 
@@ -822,23 +903,32 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                 x, y = image.width // 4, round(image.height * .76)
                 return min(image.getpixel((x, y))[:3]) > 120
         wait_for(keyboard_visible, "system keyboard", session)
-        click(45, 493)
+        # The keys stand on the bar, which has not moved: the window gives up the keys' height only.
+        with Image.open(result / "keyboard.png") as image:
+            assert min(image.getpixel((6, image.height - round(92 * image.height / height) + 6))[:3]) > 150, "bar under the keys"
+        keys = wait_for(lambda: height - 92 - windows()[0]["rect"]["height"] or None, "room made for the keys", session)
+        assert 250 <= keys <= 330, keys
+        # Five rows of one height, as the Recovery's: the letters' first row is the second, the layout key
+        # begins the fifth.
+        row = keys / 5
+        letters, layout_key = round(height - 92 - keys + 1.5 * row), (29, round(height - 92 - .5 * row))
+        click(45, letters)
         data = wait_for(lambda: typed.read_bytes(), "phone OSK key in external PTY", session)
         assert data.isalpha(), data
-        click(width // 4, height - 40)
+        click(*layout_key)
         wait_for(lambda: screenshot("keyboard-uk-selected", "UK", segmentation=11),
                  "Ukrainian keyboard drawn", session)
-        click(15, height - 135)
+        click(15, letters)
         ukrainian = data + "й".encode()
         wait_for(lambda: typed.read_bytes() == ukrainian, "Ukrainian key after selecting UK", session)
         action(b"keyboard-toggle")
         wait_for(lambda: not keyboard_visible("keyboard-hidden"), "system keyboard hidden", session)
         action(b"keyboard-toggle")
         wait_for(lambda: keyboard_visible("keyboard-reopened-uk"), "keyboard reopened in the same window", session)
-        click(15, height - 135)
+        click(15, letters)
         layout_persisted = ukrainian + "й".encode()
         wait_for(lambda: typed.read_bytes() == layout_persisted, "Ukrainian key after reopening", session)
-        click(width // 4, height - 40)
+        click(*layout_key)
         wait_for(lambda: screenshot("keyboard-en-selected", "EN", segmentation=11),
                  "English keyboard drawn", session)
         action(b"keyboard-toggle")
@@ -855,7 +945,7 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         assert [w["app"] for w in windows() if w["focused"]] == ["org.mainline.MobileAlternate"]
         action(b"keyboard-toggle")
         wait_for(lambda: keyboard_visible("alternate-keyboard"), "alternate keyboard", session)
-        click(45, 493)
+        click(45, letters)
         alternate_key = wait_for(lambda: alternate_typed.read_bytes(), "OSK input in alternate PTY", session)
         assert alternate_key.isalpha(), alternate_key
         assert typed.read_bytes() == layout_persisted, (layout_persisted, typed.read_bytes())
@@ -868,8 +958,8 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         replacement = wait_for(lambda: renderer() if renderer() not in (first_renderer, None) else None,
                                "replacement mobile renderer", session)
         assert foot.poll() is None and windows()[0]["id"] == window["id"]
-        wait_for(lambda: screenshot("external-after-restart", "Apps Windows Panel"),
-                 "navigation after renderer restart", session)
+        wait_for(lambda: bar_under_application("external-after-restart"), "the bar after renderer restart", session)
+        assert windows()[0]["rect"]["height"] == height - 92, windows()[0]
 
         action(b"logout")
         assert session.wait(timeout=12) == 0
@@ -878,7 +968,8 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                 "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
                 "initial_output_before_session_start": initial,
                 "landscape_panel": landscape_panel, "home_apps": home_apps,
-                "pages": [name for _, name, _ in pages], "external_swipe": True, "external_osk": data.decode(),
+                "pages": ["home", "apps", "panel", "windows"], "bar": {"strip": 92, "keys": keys, "held_windows": True},
+                "external_swipe": True, "external_osk": data.decode(),
                 "fullscreen_and_window_id_preserved": True, "keyboard_layout_persisted": True, "alternate_visible_and_typed": alternate_key.decode(),
                 "iio": {"visible": "reads", "covered": "paused", "returned": "reads"}}
 
