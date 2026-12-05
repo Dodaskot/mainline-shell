@@ -1121,6 +1121,10 @@ static void touch_frame(struct wl_listener *listener, void *data) {
 	wlr_seat_touch_notify_frame(server->seat);
 }
 
+#ifdef MAINLINE_TEST_ROTATION_TOUCH
+#include "rotation-touch-fixture.h"
+#endif
+
 static void reset_cursor_mode(struct mainline_server *server) {
 
 	if (server->cursor_mode == MAINLINE_CURSOR_RESIZE && server->grabbed_toplevel &&
@@ -2141,6 +2145,9 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 			wl_list_for_each(item, &config->heads, link) {
 				struct wlr_output *output = item->state.output;
 				if (item->state.enabled) {
+					if (server->mobile) {
+						mobile_rotation_cancel_touches(find_output(server, output));
+					}
 					bool fresh = wlr_output_layout_get(server->output_layout, output) == NULL;
 					struct wlr_output_layout_output *entry = wlr_output_layout_add(server->output_layout, output, item->state.x, item->state.y);
 					struct wlr_scene_output *scene = wlr_scene_get_scene_output(server->scene, output);
@@ -3362,6 +3369,9 @@ int main(int argc, char *argv[]) {
 	unsetenv("SWAYSOCK");
 	unsetenv("I3SOCK");
 	unsetenv("DISPLAY");
+#ifdef MAINLINE_TEST_ROTATION_TOUCH
+	rotation_touch_fixture_init(&server, event_loop);
+#endif
 	start_xwayland(&server, compositor);
 	if (!server.mobile) {
 		server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);

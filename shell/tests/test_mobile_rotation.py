@@ -47,7 +47,7 @@ def image_error(frame, expected):
     return max(ImageStat.Stat(ImageChops.difference(a,b)).mean)
 
 
-def exercise(stage, out, scale, lock_during_preview=False):
+def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None):
     out.mkdir(parents=True, exist_ok=True)
     log = out/'session.log'
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
@@ -63,6 +63,13 @@ def exercise(stage, out, scale, lock_during_preview=False):
                MAINLINE_SHELL_GPU='0', MAINLINE_SHELL_PROFILE='1', MAINLINE_TEST_ROTATION_TRACE='1',
                WLR_RENDERER='pixman', XDG_DATA_DIRS=str(stage/'share')+':/usr/local/share:/usr/share',
                DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={runtime}/absent-system')
+    if touch_compositor:
+        compositor = lib/'mainline-compositor'
+        compositor.unlink()
+        compositor.symlink_to(touch_compositor)
+        touch_fifo = runtime/'rotation-touch'
+        os.mkfifo(touch_fifo,0o600)
+        env['MAINLINE_TEST_ROTATION_TOUCH_FIFO'] = str(touch_fifo)
     receipt = {'scale': scale, 'captures': {}, 'pass': False}
 
     def save():
@@ -182,6 +189,45 @@ def exercise(stage, out, scale, lock_during_preview=False):
             receipt.setdefault('handoffs',{})[settled_tag] = dict(matched, capture=after, output_frames=later)
             save()
 
+        def verify_touch_transitions(old, pid, labels):
+            def touch(command):
+                with os.fdopen(os.open(touch_fifo, os.O_WRONLY | os.O_NONBLOCK), 'wb') as stream:
+                    stream.write(command.encode())
+
+            def events(offset):
+                suffix = renderer_trace.read_bytes()[offset:].decode(errors='replace')
+                return re.findall(r'wl_touch[#@]\d+\.(down|motion|up|cancel)\(', suffix)
+
+            receipt['touch_transitions'] = []
+            for name, transform, logical in (('90',1,LANDSCAPE),('normal',0,PORTRAIT),
+                                              ('270',3,LANDSCAPE),('normal',0,PORTRAIT)):
+                step = len(receipt['touch_transitions'])
+                preview_tag = f'touch-{step}-{name}-preview'
+                settled_tag = f'touch-{step}-{name}-settled'
+                trace_start = renderer_trace.stat().st_size
+                touch('down 0.48 0.48\n')
+                wait_for(lambda: events(trace_start)==['down'], 'existing Shell touch contact', session)
+                with delay_renderer(pid, session):
+                    rotate(name)
+                    preview(preview_tag,old,logical,transform)
+                    sent = log.stat().st_size
+                    touch('motion 0.51 0.51\nup\n')
+                    wait_for(lambda: b'rotation touch fixture up\n' in log.read_bytes()[sent:],
+                             'original contact moved and lifted before renderer resume', session)
+                old = visible(settled_tag,logical,labels)
+                verify_handoff(preview_tag,settled_tag,logical,labels)
+                observed = events(trace_start)
+                assert observed == ['down','cancel'], observed
+                receipt['touch_transitions'].append({'transform': name, 'preview': preview_tag,
+                                                      'settled': settled_tag, 'events': observed})
+                save()
+
+            trace_start = renderer_trace.stat().st_size
+            touch('down 0.1222 0.9551\nup\n')
+            visible('home-after-touch-rotation',PORTRAIT,('Favorites','Files'))
+            assert events(trace_start) == ['down','up'], events(trace_start)
+            receipt['touch_input_restored'] = True
+
         def verify_lock_transition(old, pid):
             binary = stage/'lib/mainline-shell/mainline-shell'
 
@@ -274,8 +320,11 @@ def exercise(stage, out, scale, lock_during_preview=False):
                 rotate('normal')
                 visible('portrait-final',PORTRAIT,files)
                 verify_handoff('90-settled-after-present','portrait-final',PORTRAIT,files)
-                tap(pointer,66,1150,PORTRAIT)
-                visible('home-after-rotation',PORTRAIT,('Favorites','Files'))
+                if touch_compositor:
+                    verify_touch_transitions(visible('files-before-active-touch',PORTRAIT,files), pid, files)
+                else:
+                    tap(pointer,66,1150,PORTRAIT)
+                    visible('home-after-rotation',PORTRAIT,('Favorites','Files'))
                 if lock_during_preview:
                     tap(pointer,95,450,PORTRAIT)
                     verify_lock_transition(visible('files-before-lock',PORTRAIT,files), pid)
@@ -291,6 +340,9 @@ if __name__ == '__main__':
     parser.add_argument('--artifacts',type=Path,required=True)
     parser.add_argument('--scale',type=int,required=True,choices=(1,2))
     parser.add_argument('--lock-during-preview',action='store_true',help='also lock a stalled native mobile session')
+    parser.add_argument('--touch-compositor',type=Path,
+                        help='also test active touches with the .protocols/mobile-rotation-touch test compositor')
     args = parser.parse_args()
-    exercise(args.stage.resolve(),args.artifacts.resolve(),args.scale,args.lock_during_preview)
+    exercise(args.stage.resolve(),args.artifacts.resolve(),args.scale,args.lock_during_preview,
+             args.touch_compositor.resolve() if args.touch_compositor else None)
     print(f'PASS mobile rotation preview and recovery at {args.scale*100}%')

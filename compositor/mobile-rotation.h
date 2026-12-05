@@ -83,6 +83,36 @@ static bool mobile_rotation_preserves_mode(const struct wlr_output *handle,
 		state->custom_mode.height == handle->height && state->custom_mode.refresh == handle->refresh;
 }
 
+static bool mobile_rotation_owns_touches(struct wlr_seat *seat, struct wlr_surface *source) {
+	struct wlr_touch_point *point;
+	wl_list_for_each(point, &seat->touch_state.touch_points, link) {
+		if (point->surface != source) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void mobile_rotation_cancel_touches(struct mainline_output *output) {
+	if (!output || !output->rotation_source) {
+		return;
+	}
+	struct mainline_server *server = output->server;
+	if (wlr_seat_touch_has_grab(server->seat) || !mobile_rotation_owns_touches(server->seat, output->rotation_source)) {
+		return;
+	}
+	struct wlr_seat_client *client = NULL;
+	struct wlr_touch_point *point;
+	wl_list_for_each(point, &server->seat->touch_state.touch_points, link) {
+		server->contacts[point->touch_id].device = NULL;
+		client = point->client;
+	}
+	if (client) {
+		/* The old coordinates only belong to the previous orientation. */
+		wlr_seat_touch_notify_cancel(server->seat, client);
+	}
+}
+
 static void mobile_rotation_start(struct mainline_output *output,
 		const struct wlr_output_state *state){
 	struct mainline_server *server = output->server;
@@ -102,7 +132,7 @@ static void mobile_rotation_start(struct mainline_output *output,
 	mobile_rotation_finish(output);
 	if (!preserves_mode || !swaps_axes || server->locked || wl_list_length(&server->outputs) != 1 ||
 			handle->transform > WL_OUTPUT_TRANSFORM_270 || target > WL_OUTPUT_TRANSFORM_270 ||
-			wlr_seat_pointer_has_grab(server->seat) || wlr_seat_touch_num_points(server->seat)) {
+			wlr_seat_pointer_has_grab(server->seat) || wlr_seat_touch_has_grab(server->seat)) {
 		return;
 	}
 	struct wlr_box old;
@@ -117,7 +147,8 @@ static void mobile_rotation_start(struct mainline_output *output,
 		if (role->output != handle || !source->mapped || !source->buffer ||
 				role->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY ||
 				role->current.exclusive_zone != -1 || strcmp(role->namespace, "mainline-shell") != 0 ||
-				source->current.width != old.width || source->current.height != old.height) {
+				source->current.width != old.width || source->current.height != old.height ||
+				!mobile_rotation_owns_touches(server->seat, source)) {
 			continue;
 		}
 		struct wlr_shm_attributes shm;
