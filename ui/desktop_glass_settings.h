@@ -51,7 +51,7 @@ static void render_desktop_glass_settings(App *a){
     Rect view=desktop_glass_viewport(a);
     const int gap=DESKTOP_GRID_GAP_LP,row_height=DESKTOP_CONTROL_LP,step=DESKTOP_GLASS_ROW_LP;
     bool wide=view.w>=DESKTOP_GLASS_WIDE_LP;
-    int performance_height=wide?64:112,sample_height=wide?112:144;
+    int performance_height=wide?64:112,sample_height=wide?112:84;
     int adjust_height=GLASS_SETTING_COUNT*step+8,toggle_height=3*step+8;
     a->page_content=performance_height+sample_height+adjust_height+toggle_height+row_height+gap*4+8;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
@@ -74,25 +74,11 @@ static void render_desktop_glass_settings(App *a){
     y+=performance_height+gap;
     Rect sample={view.x,y,view.w,sample_height};
     desktop_settings_tile(a,sample,0,16,-1);
-    int styles_w=wide?170:view.w-24;
-    int sample_room=wide?view.w-styles_w-48:view.w-24;
-    int tile_width=MIN(104,(sample_room-16)/3),tile_h=wide?84:56;
+    /* The sample alone: the shell has one glass, and the «Realistic glass / Rainbow» choice that stood beside it
+       is retired (2026-12-04, the owner: «outdated options»). */
+    int tile_width=MIN(104,(view.w-24-16)/3),tile_h=wide?84:56;
     for(int n=0;n<3;n++)
         desktop_settings_tile(a,(Rect){sample.x+14+n*(tile_width+8),y+14,tile_width,tile_h},0,18,n);
-    if(wide)line(a,sample.x+view.w-styles_w-26,y+16,sample.x+view.w-styles_w-26,y+sample_height-16,1,LINE);
-    static const char *styles[]={"Realistic glass","Rainbow"};
-    for(int i=0;i<GLASS_STYLE_COUNT;i++){
-        Rect mode=wide?(Rect){sample.x+view.w-12-styles_w,y+12+i*(row_height+8),styles_w,row_height}:
-                       (Rect){sample.x+12+i*((view.w-32)/2+8),y+tile_h+28,(view.w-32)/2,row_height};
-        bool chosen=glass_light.style==i;
-        if(chosen)desktop_settings_glow(a,mode,12,3);
-        desktop_settings_tile(a,mode,A_GLASS_STYLE+i,12,chosen?3:-1);
-        int cx=mode.x+20,cy=mode.y+mode.h/2;
-        vector_circle(a,cx,cy,9,2,chosen?ORANGE:MUTED);
-        if(chosen)vector_circle(a,cx,cy,5,5,ORANGE);
-        desktop_glass_label(a,mode,38,styles[i],TEXT);
-        desktop_settings_control(a,mode,A_GLASS_STYLE+i,true,styles[i],mode.y-origin);
-    }
 
     y+=sample_height+gap;
     Rect adjust={view.x,y,view.w,adjust_height};
@@ -100,7 +86,7 @@ static void render_desktop_glass_settings(App *a){
     static const char *titles[]={"Light direction","Light height","Light strength","Rainbow amount"};
     static const char *keys[]={"Light direction","Light height","Light strength","Rainbow"};
     static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH,ICON_TUNE};
-    bool changed=!a->glass_motion||!glass_mirror_wanted||glass_light.style!=GLASS_REAL;
+    bool changed=!a->glass_motion||!glass_mirror_wanted;
     for(int k=0;k<GLASS_SETTING_COUNT;k++){
         int row_y=y+4+k*step;
         if(k)line(a,view.x+12,row_y-4,view.x+view.w-12,row_y-4,1,LINE);

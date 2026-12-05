@@ -2929,7 +2929,7 @@ msgid "GitHub"
 msgstr ""
 
 msgid "Glass on the GPU"
-msgstr ""
+msgstr "Verre sur le GPU"
 
 msgid "Glass sample"
 msgstr "Échantillon de verre"
@@ -6946,7 +6946,7 @@ msgid "The full installer status was not confirmed. Refresh before choosing an o
 msgstr "L'état complet de l'installateur n'a pas été confirmé. Actualisez avant de choisir une opération."
 
 msgid "The GPU renderer failed: drawn by the CPU"
-msgstr ""
+msgstr "Le rendu GPU a échoué : dessiné par le CPU"
 
 msgid "The header differs from the usual A22x boot layout"
 msgstr "L'en-tête diffère de la disposition de démarrage habituelle de l'A22x"
@@ -7888,7 +7888,7 @@ msgid "This BOOT already has another root: remove it first."
 msgstr "Ce BOOT a déjà un autre root : retirez-le d’abord."
 
 msgid "This build has no GPU renderer"
-msgstr ""
+msgstr "Cette version n'a pas de moteur de rendu GPU"
 
 msgid "This build of the recovery has no APatch"
 msgstr "Cette version du recovery ne contient pas APatch"

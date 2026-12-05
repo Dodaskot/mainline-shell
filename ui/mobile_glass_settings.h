@@ -4,7 +4,6 @@
 
 enum {
     MOBILE_GLASS_SAMPLE_LP = 156,
-    MOBILE_GLASS_OPTION_LP = 52,
     MOBILE_GLASS_ADJUST_LP = 70,
     MOBILE_GLASS_SWITCH_LP = 60,
 };
@@ -47,11 +46,39 @@ static bool mobile_glass_slider_pointer(App *a,bool down,int x,int y){
     return true;
 }
 
-static void mobile_glass_option(App *a,Rect row,int id,const char *label,bool selected,int tone,int offset){
+static void mobile_glass_option(App *a,Rect row,int id,const char *label,bool selected,int tone,int font,int offset){
     desktop_settings_tile(a,row,id,16,selected?tone:-1);
     if(selected)mobile_state_glow(a,row,16,tone);
-    mobile_home_label(a,(Rect){row.x+4,row.y,row.w-8,row.h},MOBILE_FONT_BODY,2,TEXT,tr(label),true);
+    mobile_home_label(a,(Rect){row.x+4,row.y,row.w-8,row.h},font,2,TEXT,tr(label),true);
     desktop_settings_control(a,row,id,true,label,offset);
+}
+
+/* The quality keys' widths in a row TOTAL wide, and the face their names are set in. Equal keys while every name
+   fits one; in a narrow landscape column a long name takes the room a short one leaves («Вимк.» beside
+   «Збалансовано»), and the smaller face before any word is broken in two (2026-12-04, the owner: «the text does
+   not change in landscape»: it read «Збалансов-ано»). */
+static int mobile_glass_option_widths(int total,int gap,int widths[FX_COUNT]){
+    const int room=total-gap*(FX_COUNT-1),inset=12;
+    static const int fonts[]={MOBILE_FONT_BODY,MOBILE_FONT_SECONDARY};
+    for(unsigned f=0;f<G_N_ELEMENTS(fonts);f++){
+        int need[FX_COUNT],sum=0,widest=0;
+        for(int n=0;n<FX_COUNT;n++){
+            int measured=desktop_layout(tr(effects_names[n]),fonts[f],-1,1,nx(mobile_label_step(fonts[f])),false)->measured;
+            need[n]=(measured*100+nx(100)-1)/nx(100)+inset;
+            sum+=need[n];widest=MAX(widest,need[n]);
+        }
+        if(widest<=room/FX_COUNT){
+            for(int n=0;n<FX_COUNT;n++)widths[n]=room*(n+1)/FX_COUNT-room*n/FX_COUNT;
+            return fonts[f];
+        }
+        if(sum<=room){
+            int spare=room-sum;
+            for(int n=0;n<FX_COUNT;n++)widths[n]=need[n]+spare*(n+1)/FX_COUNT-spare*n/FX_COUNT;
+            return fonts[f];
+        }
+    }
+    for(int n=0;n<FX_COUNT;n++)widths[n]=room*(n+1)/FX_COUNT-room*n/FX_COUNT;
+    return MOBILE_FONT_SECONDARY;
 }
 
 static void mobile_glass_sample(App *a,Rect preview){
@@ -89,15 +116,34 @@ static void mobile_glass_adjusters(App *a,Rect card,Rect view){
     }
 }
 
+/* A switch's name and the note under it are whole in up to two lines each; the row grows for them. In a
+   landscape column «Світло стежить за телефоном» ended in an ellipsis in its one line. */
+enum { MOBILE_GLASS_SWITCH_TEXT_INSET = 45, MOBILE_GLASS_SWITCH_TEXT_OUTSET = 64 };
+static int mobile_glass_switch_lines(const char *text,int font,int row_width){
+    if(!text)return 0;
+    int width=row_width-MOBILE_GLASS_SWITCH_TEXT_INSET-MOBILE_GLASS_SWITCH_TEXT_OUTSET;
+    return desktop_layout(tr(text),font,width,2,nx(mobile_label_step(font)),false)->lines;
+}
+static int mobile_glass_switch_height(const char *name,const char *detail,int row_width){
+    int lines=mobile_glass_switch_lines(name,MOBILE_FONT_BODY,row_width);
+    int notes=mobile_glass_switch_lines(detail,MOBILE_FONT_SECONDARY,row_width);
+    return MAX(MOBILE_GLASS_SWITCH_LP,8+20*lines+(notes?3+17*notes:0)+8);
+}
+
 static void mobile_glass_switch(App *a,Rect row,Rect view,int id,int glyph,int tone,const char *name,
                                 const char *detail,bool on,bool enabled){
     desktop_settings_tile(a,row,id,17,tone);
     icon(a,glyph,row.x+12,row.y+(row.h-24)/2,24,enabled?ORANGE:MUTED);
     Rect toggle={row.x+row.w-60,row.y+(row.h-26)/2,47,26};
-    mobile_home_label(a,(Rect){row.x+45,row.y,toggle.x-row.x-49,detail?34:row.h},
-                      MOBILE_FONT_BODY,detail?1:2,enabled?TEXT:MUTED,tr(name),false);
-    if(detail)mobile_home_label(a,(Rect){row.x+45,row.y+29,toggle.x-row.x-49,26},
-                               MOBILE_FONT_SECONDARY,1,MUTED,tr(detail),false);
+    int text_x=row.x+MOBILE_GLASS_SWITCH_TEXT_INSET,text_w=row.w-MOBILE_GLASS_SWITCH_TEXT_INSET-MOBILE_GLASS_SWITCH_TEXT_OUTSET;
+    int lines=mobile_glass_switch_lines(name,MOBILE_FONT_BODY,row.w);
+    int notes=mobile_glass_switch_lines(detail,MOBILE_FONT_SECONDARY,row.w);
+    /* The name and its note as one block in the middle of the row. */
+    int block=20*lines+(notes?3+17*notes:0),top=row.y+(row.h-block)/2;
+    mobile_home_label(a,(Rect){text_x,detail?top:row.y,text_w,detail?20*lines:row.h},
+                      MOBILE_FONT_BODY,2,enabled?TEXT:MUTED,tr(name),false);
+    if(detail)mobile_home_label(a,(Rect){text_x,top+20*lines+3,text_w,17*notes},
+                               MOBILE_FONT_SECONDARY,2,MUTED,tr(detail),false);
     flat_fill(a,toggle,13,on&&enabled?ORANGE:LINE);
     vector_circle(a,toggle.x+(on&&enabled?34:13),toggle.y+13,10,10,ui_theme->knob);
     desktop_settings_control(a,row,id,enabled,name,row.y-view.y+(int)a->page_scroll);
@@ -111,47 +157,54 @@ static void render_mobile_glass_settings(App *a){
     bool columns=view.w>=594&&desktop_file_output_width>desktop_file_output_height;
     int left=columns?(view.w-gap)/2:view.w;
     int right=view.w-(columns?left+gap:0);
-    int upper=touch+MOBILE_GLASS_SAMPLE_LP+MOBILE_GLASS_OPTION_LP+2*gap;
-    int lower=GLASS_SETTING_COUNT*MOBILE_GLASS_ADJUST_LP+3*MOBILE_GLASS_SWITCH_LP+touch+4*gap;
+    /* Quality and the sample. The shell has one glass: the «Realistic glass / Rainbow» pair that stood under the
+       sample is retired (2026-12-04, the owner: «outdated options»), with its "glass_style" in the settings. */
+    int upper=touch+MOBILE_GLASS_SAMPLE_LP+gap;
+    bool sensor=desktop_motion_present();
+    DesktopSensorState state=desktop_motion_state();
+    const char *motion=!sensor?"No motion sensor found":state==DESKTOP_SENSOR_BUSY?"Sensor busy: screen rotation only":
+        state==DESKTOP_SENSOR_LIVE||!a->glass_motion?NULL:"Waiting for sensor data";
+    bool gpu=desktop_gpu_available();
+    const char *gpu_text=!gpu?"This build has no GPU renderer":gg.failed?"The GPU renderer failed: drawn by the CPU":NULL;
+    const struct {int id,glyph,tone;const char *name,*detail;bool on,enabled;} switches[]={
+        {A_GLASS_MIRROR,ICON_LAYERS,2,"Reflection on the glass",NULL,glass_mirror_wanted,true},
+        {A_GLASS_MOTION,ICON_PHONE,3,"Light follows the phone",motion,a->glass_motion&&sensor,sensor},
+        {A_GLASS_GPU,ICON_CPU,4,"Glass on the GPU",gpu_text,gg.ready,gpu},
+    };
+    int switch_heights[G_N_ELEMENTS(switches)],switches_height=0;
+    for(unsigned n=0;n<G_N_ELEMENTS(switches);n++){
+        switch_heights[n]=mobile_glass_switch_height(switches[n].name,switches[n].detail,right);
+        switches_height+=switch_heights[n]+gap;
+    }
+    int lower=GLASS_SETTING_COUNT*MOBILE_GLASS_ADJUST_LP+gap+switches_height+touch;
     a->page_content=columns?MAX(upper,lower):upper+gap+lower;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int y=view.y-(int)a->page_scroll;
     Rect saved=a->clip;bool clipped=a->clip_active;
     a->clip=view;a->clip_active=true;
 
-    int option_x=view.x;
+    int option_x=view.x,option_widths[FX_COUNT];
+    int option_font=mobile_glass_option_widths(left,gap,option_widths);
     for(int n=0;n<FX_COUNT;n++){
-        int width=(left-gap*(FX_COUNT-1))*(n+1)/FX_COUNT-(left-gap*(FX_COUNT-1))*n/FX_COUNT;
-        mobile_glass_option(a,(Rect){option_x,y,width,touch},A_EFFECTS+n,effects_names[n],
-                            ui_effects==(unsigned)n,1,0);
-        option_x+=width+gap;
+        mobile_glass_option(a,(Rect){option_x,y,option_widths[n],touch},A_EFFECTS+n,effects_names[n],
+                            ui_effects==(unsigned)n,1,option_font,0);
+        option_x+=option_widths[n]+gap;
     }
     mobile_glass_sample(a,(Rect){view.x,y+touch+gap,left,MOBILE_GLASS_SAMPLE_LP});
-    static const char *styles[]={"Realistic glass","Rainbow"};
-    int style_y=y+touch+MOBILE_GLASS_SAMPLE_LP+2*gap,half=(left-gap)/2;
-    for(int n=0;n<GLASS_STYLE_COUNT;n++){
-        mobile_glass_option(a,(Rect){view.x+n*(half+gap),style_y,half,MOBILE_GLASS_OPTION_LP},
-                            A_GLASS_STYLE+n,styles[n],glass_light.style==n,n?5:0,style_y-y);
-    }
 
     int x=view.x+(columns?left+gap:0);
     if(!columns)y+=upper+gap;
     mobile_glass_adjusters(a,(Rect){x,y,right,GLASS_SETTING_COUNT*MOBILE_GLASS_ADJUST_LP},view);
     y+=GLASS_SETTING_COUNT*MOBILE_GLASS_ADJUST_LP+gap;
-    Rect row={x,y,right,MOBILE_GLASS_SWITCH_LP};
-    mobile_glass_switch(a,row,view,A_GLASS_MIRROR,ICON_LAYERS,2,"Reflection on the glass",NULL,glass_mirror_wanted,true);
-    row.y+=row.h+gap;
-    bool sensor=desktop_motion_present();
-    DesktopSensorState state=desktop_motion_state();
-    const char *motion=!sensor?"No motion sensor found":state==DESKTOP_SENSOR_BUSY?"Sensor busy: screen rotation only":
-        state==DESKTOP_SENSOR_LIVE||!a->glass_motion?NULL:"Waiting for sensor data";
-    mobile_glass_switch(a,row,view,A_GLASS_MOTION,ICON_PHONE,3,"Light follows the phone",motion,a->glass_motion&&sensor,sensor);
-    row.y+=row.h+gap;
-    bool gpu=desktop_gpu_available();
-    const char *gpu_text=!gpu?"This build has no GPU renderer":gg.failed?"The GPU renderer failed: drawn by the CPU":NULL;
-    mobile_glass_switch(a,row,view,A_GLASS_GPU,ICON_CPU,4,"Glass on the GPU",gpu_text,gg.ready,gpu);
-    row.y+=row.h+gap;row.h=touch;
-    bool changed=!a->glass_motion||!glass_mirror_wanted||glass_light.style!=GLASS_REAL;
+    Rect row={x,y,right,0};
+    for(unsigned n=0;n<G_N_ELEMENTS(switches);n++){
+        row.h=switch_heights[n];
+        mobile_glass_switch(a,row,view,switches[n].id,switches[n].glyph,switches[n].tone,switches[n].name,
+                            switches[n].detail,switches[n].on,switches[n].enabled);
+        row.y+=row.h+gap;
+    }
+    row.h=touch;
+    bool changed=!a->glass_motion||!glass_mirror_wanted;
     for(int field=0;field<GLASS_SETTING_COUNT;field++)changed|=glass_setting(field)!=glass_ranges[field].initial;
     desktop_settings_tile(a,row,A_GLASS_RESET,16,5);
     icon(a,ICON_ROTATE,row.x+12,row.y+12,24,changed?ORANGE:MUTED);
