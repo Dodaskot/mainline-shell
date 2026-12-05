@@ -273,6 +273,13 @@ def run(artifacts, compositor_dir=COMP, theme="graphite", mixed=False):
 
         def stream_state():
             return next(row for row in audio.snapshot()["rows"] if row["id"] == app["id"])
+        pane = size(visible(left, "Audio"))
+        for stream in (app, second):
+            label = stream["name"]
+            level = size(visible(left, "Audio", label))
+            mute = size(visible(left, "Audio", f"Mute · {label}"))
+            assert level.y <= mute.y < level.y + level.height and level.x + level.width <= mute.x
+            assert mute.y + mute.height <= pane.height and level.y + level.height <= pane.height
         slider = visible(left, "Audio", app["name"]).get_value_iface()
         assert slider.set_current_value(37)
         observe(lambda: stream_state()["percent"] == 37, "real stream volume changed")

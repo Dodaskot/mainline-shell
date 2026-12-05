@@ -122,12 +122,17 @@ static void chrome_audio_sheet(void){
     if(!chrome_audio.stream_count)chrome_note(tr("No applications are playing audio"));
     for(int n=0;n<chrome_audio.stream_count;n++){
         ChromeAudioNode *node=&chrome_audio.streams[n];
+        Rect row=chrome_next_row(52);
+        if(!chrome_row_visible(row))continue;
+        int mute_width=MIN(46,row.w/3);
+        Rect volume={row.x,row.y,MAX(1,row.w-mute_width-6),row.h};
+        Rect mute={row.x+row.w-mute_width,row.y+3,mute_width,row.h-6};
         char cmd[96],label[256];
         snprintf(cmd,sizeof(cmd),"audio stream %s %s",node->id,node->serial);
-        chrome_slider(node->name,cmd,node->percent,true);
+        chrome_control_tile(volume,node->name,node->name,NULL,0,4,"level",cmd,SHELL_WL_ROLE_SLIDER,node->percent,true);
         snprintf(cmd,sizeof(cmd),"audio mute %s %s %d",node->id,node->serial,!node->muted);
         snprintf(label,sizeof(label),"%s · %s",tr(node->muted?"Unmute":"Mute"),node->name);
-        chrome_row_named(label,label,NULL,ICON_MUTE,3,"control",cmd,SHELL_WL_ROLE_BUTTON,-1,true);
+        chrome_control_tile(mute,"",label,NULL,node->muted?ICON_MUTE:ICON_SPEAKER,3,"control",cmd,SHELL_WL_ROLE_BUTTON,-1,true);
     }
 }
 static void chrome_notice_sheet(void){
