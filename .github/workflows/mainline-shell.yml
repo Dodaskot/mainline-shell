@@ -56,11 +56,11 @@ jobs:
             sudo sed -i -E 's#^(https?://us-west-2\.ec2\.archive\.ubuntu\.com/ubuntu/?[[:space:]]+)priority:1$#\1priority:4#' "$mirrors"
           fi
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libatk-bridge2.0-dev gir1.2-atspi-2.0 at-spi2-core libpango1.0-dev librsvg2-dev libgtk-3-dev libgtk-layer-shell-dev python3-gi-cairo \
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libpam0g-dev libpolkit-agent-1-dev libatk-bridge2.0-dev gir1.2-atspi-2.0 at-spi2-core libpango1.0-dev librsvg2-dev libgtk-3-dev libgtk-layer-shell-dev python3-gi-cairo \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libasound2-dev ffmpeg \
             libwayland-dev libxkbcommon-dev libdrm-dev wayland-protocols \
             python3 python3-gi gir1.2-glib-2.0 gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 \
-            sway swayidle swaylock wvkbd wl-clipboard dbus-daemon weston grim foot zstd wtype python3-pil \
+            sway wvkbd wl-clipboard dbus-daemon weston grim foot zstd wtype python3-pil \
             cmake qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick-controls \
             qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-workerscript
       - name: Check the Mainline sign-in screen

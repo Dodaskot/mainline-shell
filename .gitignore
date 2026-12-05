@@ -19,3 +19,5 @@ __pycache__/
 /ui/app_icons_data.h
 ui/terminal-model-test
 ui/shell-terminal-model-test
+
+/ui/mainline-shell-unlock

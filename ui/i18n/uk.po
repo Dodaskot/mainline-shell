@@ -10185,3 +10185,21 @@ msgstr "Непідтримувана прив’язка"
 
 msgid "Unavailable in this session"
 msgstr "Недоступно в цьому сеансі"
+
+msgid "Authentication required"
+msgstr "Потрібна автентифікація"
+
+msgid "Authentication failed. Try again."
+msgstr "Не вдалося автентифікуватися. Спробуйте ще раз."
+
+msgid "Authentication unavailable"
+msgstr "Автентифікація недоступна"
+
+msgid "Authenticate"
+msgstr "Автентифікуватися"
+
+msgid "Select an account to authenticate"
+msgstr "Виберіть обліковий запис"
+
+msgid "Waiting for authentication"
+msgstr "Очікування автентифікації"

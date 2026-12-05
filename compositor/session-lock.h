@@ -129,6 +129,8 @@ static void on_unlock(struct wl_listener *listener, void *data) {
 	struct mainline_lock *lock = wl_container_of(listener, lock, unlock);
 	struct mainline_server *server = lock->server;
 	server->locked = false;
+	server->idle_blanked = server->idle_requested = false;
+	mainline_idle_activity(server);
 	xwayland_update_seat(server);
 	wlr_scene_node_set_enabled(&server->lock_backgrounds->node, false);
 	wlr_scene_node_set_enabled(&server->lock_surfaces->node, false);
@@ -150,7 +152,8 @@ static void on_lock_destroy(struct wl_listener *listener, void *data) {
 static void new_lock(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, new_lock);
 	struct wlr_session_lock_v1 *handle = data;
-	if (server->lock) {
+	if (server->lock || ((server->locked || !server->testing) &&
+			!client_is_shell_program(wl_resource_get_client(handle->resource), "mainline-shell"))) {
 		wlr_session_lock_v1_destroy(handle);
 		return;
 	}
@@ -178,7 +181,7 @@ static void new_lock(struct wl_listener *listener, void *data) {
 	binding_cancel(server);
 	desktop_changed(server);
 	wlr_scene_node_set_enabled(&server->lock_backgrounds->node, true);
-	wlr_scene_node_set_enabled(&server->lock_surfaces->node, true);
+	wlr_scene_node_set_enabled(&server->lock_surfaces->node, !server->idle_blanked);
 	reset_cursor_mode(server);
 	wlr_seat_pointer_end_grab(server->seat);
 	wlr_seat_keyboard_end_grab(server->seat);
@@ -210,7 +213,7 @@ static void launch_locker(struct mainline_server *server) {
 	}
 	const char *library = getenv("MAINLINE_SHELL_LIBDIR");
 	char helper[PATH_MAX];
-	int length = snprintf(helper, sizeof(helper), "%s/desktop.py", library ? library : "/usr/lib/mainline-shell");
+	int length = snprintf(helper, sizeof(helper), "%s/mainline-shell", library ? library : "/usr/lib/mainline-shell");
 	if (length < 0 || (size_t)length >= sizeof(helper) || helper[0] != '/') {
 		wlr_log(WLR_ERROR, "Invalid path to the session locker helper");
 		return;
@@ -220,7 +223,7 @@ static void launch_locker(struct mainline_server *server) {
 		wlr_log(WLR_ERROR, "Could not start the session locker");
 	} else if (!child) {
 		reset_child_signals();
-		execlp("python3", "python3", "-B", helper, "lock", (void *)NULL);
+		execl(helper, helper, "--wayland", "--lock", (void *)NULL);
 		perror("Mainline session locker");
 		_exit(127);
 	} else {
@@ -228,4 +231,68 @@ static void launch_locker(struct mainline_server *server) {
 	}
 }
 
+/* Keep the compositor's black security plane mapped while blanked. Do not
+ * disable a wl_output here: that would remove lock surfaces and could expose
+ * newly added outputs during resume. Hardware DPMS is a separate backend job. */
+static uint64_t mainline_idle_now(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+static unsigned mainline_idle_seconds(struct mainline_server *server) {
+	if (server->testing) {
+		const char *v = getenv("MAINLINE_TEST_IDLE_SECONDS");
+		long n = v ? strtol(v, NULL, 10) : 0;
+		return n > 0 && n <= 60 ? (unsigned)n : 0;
+	}
+	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	char path[PATH_MAX];
+	int n = config && *config ? snprintf(path,sizeof(path),"%s/mainline-shell/settings.json",config) :
+		snprintf(path,sizeof(path),"%s/.config/mainline-shell/settings.json",home ? home : "");
+	static const unsigned seconds[] = {30,60,120,300,600,0};
+	unsigned index = 2;
+	if (n > 0 && (size_t)n < sizeof(path)) {
+		struct json_object *root = json_object_from_file(path), *value;
+		if (root) {
+			if (json_object_object_get_ex(root,"timeout",&value) && json_object_is_type(value,json_type_int)) {
+				int i = json_object_get_int(value);
+				if (i >= 0 && i < 6) index = (unsigned)i;
+			}
+			json_object_put(root);
+		}
+	}
+	return seconds[index];
+}
+static void mainline_idle_blank(struct mainline_server *server,bool blank) {
+	if (!server->locked || blank == server->idle_blanked) return;
+	server->idle_blanked = blank;
+	wlr_scene_node_set_enabled(&server->lock_surfaces->node,!blank);
+	struct mainline_output *output;
+	wl_list_for_each(output,&server->outputs,link) wlr_output_schedule_frame(output->wlr_output);
+	if (blank) wlr_seat_pointer_notify_clear_focus(server->seat);
+	else process_cursor_motion(server,0);
+}
+static bool mainline_idle_activity(struct mainline_server *server) {
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier,server->seat);
+	if (!server->idle_timer) return false;
+	bool waking = server->idle_blanked;
+	server->idle_last = mainline_idle_now();
+	server->idle_requested = false;
+	mainline_idle_blank(server,false);
+	if (server->locked && !server->lock) launch_locker(server);
+	wl_event_source_timer_update(server->idle_timer,1000);
+	return waking;
+}
+static int mainline_idle_tick(void *data) {
+	struct mainline_server *server = data;
+	unsigned seconds = mainline_idle_seconds(server);
+	if (seconds && mainline_idle_now()-server->idle_last >= (uint64_t)seconds*1000) {
+		server->idle_requested = true;
+		if (!server->lock) launch_locker(server);
+		/* Blank only after the compositor has presented the black plane. */
+		if (server->lock && server->lock->acknowledged) mainline_idle_blank(server,true);
+	}
+	wl_event_source_timer_update(server->idle_timer,1000);
+	return 0;
+}
 #endif

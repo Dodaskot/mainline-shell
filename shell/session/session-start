@@ -28,40 +28,13 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
 fi
 
 if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then
-    # Debian multiarch, Fedora libexec and Arch's lib paths differ.
-    for agent in /usr/lib/polkit-kde-authentication-agent-1 \
-                 /usr/libexec/polkit-kde-authentication-agent-1 \
-                 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 \
-                 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
-                 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
-                 /usr/libexec/polkit-gnome-authentication-agent-1; do
-        if [ -x "$agent" ]; then
-            "$agent" &
-            agent_pid=$!
-            break
-        fi
-    done
-    if [ -z "$agent_pid" ]; then
-        echo 'Mainline Shell: install a Polkit graphical authentication agent to authorize system actions.' >&2
-    fi
-fi
-
-if [ "${MAINLINE_SHELL_NESTED:-0}:${MAINLINE_SHELL_ANDROID_PREVIEW:-0}" = "1:1" ]; then
-    echo "Mainline Shell preview uses the Android screen lock." >&2
-elif command -v swayidle >/dev/null && { command -v swaylock >/dev/null || command -v gtklock >/dev/null; }; then
-    # --daemonize returns only when the compositor has acquired the lock.
-    lock_command='mainline-shell --lock'
-    if [ "${MAINLINE_SHELL_NESTED:-0}" = 0 ]; then
-        swayidle -w timeout 300 "$lock_command" lock "$lock_command" before-sleep "$lock_command" &
-    else
-        # The outer login session owns logind and physical sleep events.
-        DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null swayidle -w timeout 300 "$lock_command" &
-    fi
+    "$libdir/mainline-shell" --wayland --polkit &
+    agent_pid=$!
+    python3 -B "$libdir/desktop_sleep.py" &
     idle_pid=$!
-    MAINLINE_SHELL_IDLE_PID=$idle_pid
-    export MAINLINE_SHELL_IDLE_PID
-else
-    echo 'Mainline Shell: install swayidle and swaylock for idle and pre-sleep locking.' >&2
+    export MAINLINE_SHELL_IDLE_PID=$idle_pid
+elif [ "${MAINLINE_SHELL_ANDROID_PREVIEW:-0}" = 1 ]; then
+    echo "Mainline Shell preview uses the Android screen lock." >&2
 fi
 
 # This supervisor belongs to the dedicated compositor. Nested sessions have

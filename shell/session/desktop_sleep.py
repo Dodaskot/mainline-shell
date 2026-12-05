@@ -37,6 +37,12 @@ class SleepDelay:
             os.close(self.inhibitor)
             self.inhibitor = None
 
+    def lock_requested(self, *_):
+        try:
+            lock()
+        except (ShellError, OSError) as error:
+            print(f"Mainline Shell could not acknowledge session lock: {error}", file=sys.stderr)
+
     def prepare(self, _bus, _sender, _path, _interface, _member, parameters):
         preparing, = parameters.unpack()
         if not preparing:
@@ -61,6 +67,15 @@ def main():
                                             lambda *_: delay.acquire(), lambda *_: delay.close())
     subscription = bus.signal_subscribe(LOGIN, MANAGER, "PrepareForSleep", PATH, None,
                                         Gio.DBusSignalFlags.NONE, delay.prepare)
+    lock_subscription = None
+    try:
+        session, = bus.call_sync(LOGIN, PATH, MANAGER, "GetSessionByPID",
+                                 GLib.Variant("(u)", (os.getpid(),)), GLib.VariantType.new("(o)"),
+                                 Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack()
+        lock_subscription = bus.signal_subscribe(LOGIN, LOGIN + ".Session", "Lock", session, None,
+                                                 Gio.DBusSignalFlags.NONE, delay.lock_requested)
+    except GLib.Error as error:
+        print(f"Mainline Shell logind Lock subscription: {error}", file=sys.stderr)
     loop = GLib.MainLoop()
     bus.connect("closed", lambda *_: loop.quit())
     for signum in (signal.SIGINT, signal.SIGTERM):
@@ -69,6 +84,8 @@ def main():
         loop.run()
     finally:
         bus.signal_unsubscribe(subscription)
+        if lock_subscription is not None:
+            bus.signal_unsubscribe(lock_subscription)
         Gio.bus_unwatch_name(watch)
         delay.close()
 

@@ -6,16 +6,16 @@ pkgdesc='Mainline Shell desktop session with its own Wayland compositor'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
 license=('MIT' 'CC0-1.0')
-depends=('at-spi2-core' 'zstd' 'pango' 'librsvg' 'ffmpeg' 'alsa-lib' 'glibc' 'wayland' 'libxkbcommon'
+depends=('at-spi2-core' 'zstd' 'pango' 'librsvg' 'ffmpeg' 'alsa-lib' 'glibc' 'pam' 'polkit' 'wayland' 'libxkbcommon'
          'python' 'python-gobject' 'glib2' 'dbus' 'chromium'
          'python-cairo' 'gtk3' 'gtk-layer-shell' 'mesa' 'libglvnd' 'wlroots0.20'
-         'json-c' 'gtklock' 'wlr-randr' 'libdrm' 'libxau' 'libinput' 'cairo' 'pixman' 'util-linux'
+         'json-c' 'wlr-randr' 'libdrm' 'libxau' 'libinput' 'cairo' 'pixman' 'util-linux'
          'pacman' 'gnupg')
 makedepends=('base-devel' 'gtk3' 'pkgconf' 'wayland-protocols' 'cmake' 'qt6-declarative')
 optdepends=('xdg-desktop-portal-gtk: GTK file chooser' 'sddm: Mainline graphical greeter'
-            'polkit-kde-agent: interactive authorization for desktop system actions'
             'grim: local screenshots' 'xorg-xwayland: legacy X11 applications' 'wireplumber: audio output and application volume')
 conflicts=('mainline-shell' 'mainline-shell-git')
+backup=('etc/pam.d/mainline-shell')
 source=("mainline-shell-$pkgver.tar.xz")
 sha256sums=('@SOURCE_SHA256@')
 

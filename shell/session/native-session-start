@@ -13,23 +13,11 @@ chrome=
 agent_pid=
 sleep_pid=
 if [ "${MAINLINE_SHELL_NESTED:-1}" = 0 ]; then
-    for agent in /usr/lib/polkit-kde-authentication-agent-1 \
-                 /usr/libexec/polkit-kde-authentication-agent-1 \
-                 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 \
-                 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
-                 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
-                 /usr/libexec/polkit-gnome-authentication-agent-1; do
-        if [ -x "$agent" ]; then
-            "$agent" &
-            agent_pid=$!
-            break
-        fi
-    done
-    if command -v gtklock >/dev/null; then
-        python3 -B "$libdir/desktop_sleep.py" &
-        sleep_pid=$!
-        export MAINLINE_SHELL_IDLE_PID=$sleep_pid
-    fi
+    "$libdir/mainline-shell" --wayland --polkit &
+    agent_pid=$!
+    python3 -B "$libdir/desktop_sleep.py" &
+    sleep_pid=$!
+    export MAINLINE_SHELL_IDLE_PID=$sleep_pid
 fi
 python3 -B "$libdir/notifications.py" &
 notifications=$!

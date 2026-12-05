@@ -248,7 +248,7 @@ def exercise(args, artifacts):
 
         if args.locker:
             locker_log = artifacts / "lock.log"
-            locker = stack.enter_context(process([args.locker], dict(env, WAYLAND_DEBUG="client"), locker_log))
+            locker = stack.enter_context(process([args.locker, "--wayland", "--lock"], dict(env, WAYLAND_DEBUG="client"), locker_log))
             wait_for(lambda: re.search(r"ext_session_lock_v1[@#]\d+\.locked\(", locker_log.read_text()),
                      "ext-session-lock acknowledgement", locker)
             paused("locked")
@@ -261,8 +261,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "ui/mainline-shell")
     parser.add_argument("--gpu", type=Path, default=ROOT / "ui/mainline-shell-glass-gpu")
-    parser.add_argument("--locker", default=shutil.which("swaylock"),
-                        help="foreground ext-session-lock client (default: swaylock if available)")
+    parser.add_argument("--locker", default=str(ROOT / "ui/mainline-shell"),
+                        help="native foreground session locker")
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:

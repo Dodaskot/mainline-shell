@@ -18,7 +18,7 @@ import subprocess
 import sys
 import unicodedata
 
-from locker import android_owns_lock, lock
+from locker import android_owns_lock, lock, native_locker_available
 from common import ShellError, atomic_json, require, result_error, runtime_directory
 from mobile_session import control_endpoint, direct_mobile, send_action
 
@@ -63,7 +63,7 @@ def session_capabilities():
     else:
         keyboard = keyboard or bool(shutil.which("squeekboard") or shutil.which("wvkbd-mobintl"))
     return {"applications": True, "user_files": True, "user_terminal": True,
-            "external_locker": not android_owns_lock() and bool(shutil.which("swaylock") or shutil.which("gtklock")),
+            "external_locker": native_locker_available(),
             "notification_server": dedicated and bool(notices and Path(notices).is_socket()),
             "system_keyboard": dedicated and keyboard}
 

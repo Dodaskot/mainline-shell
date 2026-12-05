@@ -177,7 +177,7 @@ def exercise(artifacts, stage, renderer):
         run(control, "focus-output", OUTPUT)
         key(15, 64)
         wait_color("qhd-overview-before-lock", PALETTE[1])
-        with process(["gtklock"], dict(env, WAYLAND_DEBUG="client"), artifacts / "locker.log") as locker:
+        with process([lib / "mainline-shell","--wayland","--lock"], dict(env, WAYLAND_DEBUG="client"), artifacts / "locker.log") as locker:
             wait_for(lambda: ".locked()" in (artifacts / "locker.log").read_text(),
                      "ext-session-lock acknowledgement", locker)
             for color in PALETTE:

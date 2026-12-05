@@ -101,7 +101,7 @@ typedef struct {
     ShellWlSurface *owner;
 } ShellWlBuffer;
 
-typedef enum { SHELL_WL_ROLE_NONE, SHELL_WL_TOPLEVEL, SHELL_WL_LAYER } ShellWlRole;
+typedef enum { SHELL_WL_ROLE_NONE, SHELL_WL_TOPLEVEL, SHELL_WL_LAYER, SHELL_WL_SESSION_LOCK } ShellWlRole;
 /* The values of zwlr_layer_surface_v1 and zwlr_layer_shell_v1. */
 enum { SHELL_WL_ANCHOR_TOP=1, SHELL_WL_ANCHOR_BOTTOM=2, SHELL_WL_ANCHOR_LEFT=4, SHELL_WL_ANCHOR_RIGHT=8 };
 enum { SHELL_WL_LAYER_BACKGROUND=0, SHELL_WL_LAYER_BOTTOM=1, SHELL_WL_LAYER_TOP=2, SHELL_WL_LAYER_OVERLAY=3 };
@@ -137,6 +137,7 @@ typedef struct {
     const char *name;           /* layer namespace, or the toplevel's app_id */
     const char *title;          /* toplevel title and the accessible frame's name */
     const char *output;         /* connector name (wl_output.name); NULL: the compositor chooses */
+    struct ext_session_lock_v1 *lock; /* required for SHELL_WL_SESSION_LOCK */
     uint32_t layer,anchor,keyboard;
     int width,height;           /* logical size asked for; 0 along a stretched edge */
     int exclusive_zone;
@@ -155,6 +156,7 @@ struct ShellWlSurface {
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *xdg_toplevel;
     struct zwlr_layer_surface_v1 *layer_surface;
+    struct ext_session_lock_surface_v1 *lock_surface;
     struct wp_fractional_scale_v1 *fractional_scale;
     struct wp_viewport *viewport;
     uint32_t preferred_scale;
@@ -279,6 +281,11 @@ static void shell_wl_made_configured(ShellWlSurface *s,int width,int height){
     shell_wl_surface_rescale(s);
     if(s->spec.ops&&s->spec.ops->configure)s->spec.ops->configure(s,shell_wl.app,width,height);
 }
+static void shell_wl_made_lock_configure(void *data,struct ext_session_lock_surface_v1 *lock,uint32_t serial,uint32_t width,uint32_t height){
+    ext_session_lock_surface_v1_ack_configure(lock,serial);
+    shell_wl_made_configured(data,(int)width,(int)height);
+}
+static const struct ext_session_lock_surface_v1_listener shell_wl_made_lock_listener={.configure=shell_wl_made_lock_configure};
 static void shell_wl_made_layer_configure(void *data,struct zwlr_layer_surface_v1 *layer,uint32_t serial,uint32_t width,uint32_t height){
     ShellWlSurface *s=data;zwlr_layer_surface_v1_ack_configure(layer,serial);
     shell_wl_made_configured(s,(int)width,(int)height);
@@ -376,7 +383,8 @@ SHELL_WL_API ShellWlSurface *shell_wl_surface_create(const ShellWlSurfaceSpec *s
     }
     if(spec->role==SHELL_WL_LAYER&&!w->layer_shell){fprintf(stderr,"mainline-shell: layer-shell unavailable\n");return NULL;}
     if(spec->role==SHELL_WL_TOPLEVEL&&!w->wm)return NULL;
-    if(spec->role!=SHELL_WL_LAYER&&spec->role!=SHELL_WL_TOPLEVEL)return NULL;
+    if(spec->role==SHELL_WL_SESSION_LOCK&&(!spec->lock||!output))return NULL;
+    if(spec->role!=SHELL_WL_LAYER&&spec->role!=SHELL_WL_TOPLEVEL&&spec->role!=SHELL_WL_SESSION_LOCK)return NULL;
     ShellWlSurface *s=calloc(1,sizeof(*s));
     if(!s)return NULL;
     s->spec=*spec;
@@ -403,6 +411,14 @@ SHELL_WL_API ShellWlSurface *shell_wl_surface_create(const ShellWlSurfaceSpec *s
         if(!s->layer_surface){wl_surface_destroy(s->surface);free(s);return NULL;}
         zwlr_layer_surface_v1_add_listener(s->layer_surface,&shell_wl_made_layer_listener,s);
         shell_wl_surface_apply(s);
+    }else if(spec->role==SHELL_WL_SESSION_LOCK){
+        s->lock_surface=ext_session_lock_v1_get_lock_surface(spec->lock,s->surface,output->handle);
+        if(!s->lock_surface){
+            if(s->fractional_scale)wp_fractional_scale_v1_destroy(s->fractional_scale);
+            if(s->viewport)wp_viewport_destroy(s->viewport);
+            wl_surface_destroy(s->surface);free(s);return NULL;
+        }
+        ext_session_lock_surface_v1_add_listener(s->lock_surface,&shell_wl_made_lock_listener,s);
     }else{
         s->xdg_surface=xdg_wm_base_get_xdg_surface(w->wm,s->surface);
         xdg_surface_add_listener(s->xdg_surface,&shell_wl_made_xdg_listener,s);
@@ -411,7 +427,8 @@ SHELL_WL_API ShellWlSurface *shell_wl_surface_create(const ShellWlSurfaceSpec *s
         xdg_toplevel_set_title(s->xdg_toplevel,s->title);
         xdg_toplevel_set_app_id(s->xdg_toplevel,s->name);
     }
-    wl_surface_commit(s->surface);
+    /* ext-session-lock forbids commits before the first configure. */
+    if(spec->role!=SHELL_WL_SESSION_LOCK)wl_surface_commit(s->surface);
     wl_display_flush(w->display);
     w->surfaces[slot]=s;
     accessible_surface_added(s);
@@ -433,6 +450,7 @@ SHELL_WL_API void shell_wl_surface_destroy(ShellWlSurface *s){
     accessible_surface_removed(s);
     if(s->frame)wl_callback_destroy(s->frame);
     for(int n=0;n<MS_WL_BUFFERS;n++)shell_wl_buffer_free(&s->buffers[n]);
+    if(s->lock_surface)ext_session_lock_surface_v1_destroy(s->lock_surface);
     if(s->layer_surface)zwlr_layer_surface_v1_destroy(s->layer_surface);
     if(s->xdg_toplevel)xdg_toplevel_destroy(s->xdg_toplevel);
     if(s->xdg_surface)xdg_surface_destroy(s->xdg_surface);

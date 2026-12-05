@@ -3083,7 +3083,7 @@ static int shell_wl_mode_run(App *a,unsigned smoke_frames){
             for(int n=0;n<MS_WL_SURFACES;n++)shell_wl_surface_damage(shell_wl.surfaces[n]);}}
         if(mode->tick)mode->tick(a);
         shell_wl_surfaces_tick(a);
-        if(!shell_wl_surfaces_count()){fprintf(stderr,"mainline-shell: no surface left\n");break;}
+        if(!shell_wl_surfaces_count()&&strcmp(mode->option,"--lock")&&strcmp(mode->option,"--polkit")){fprintf(stderr,"mainline-shell: no surface left\n");break;}
         if(!shell_wl_surfaces_present(a)){rc=1;break;}
         accessible_sync_surfaces();
         if(smoke_frames){

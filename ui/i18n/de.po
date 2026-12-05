@@ -10053,3 +10053,21 @@ msgstr "Nicht unterstütztes Tastenkürzel"
 
 msgid "Unavailable in this session"
 msgstr "In dieser Sitzung nicht verfügbar"
+
+msgid "Authentication required"
+msgstr "Authentifizierung erforderlich"
+
+msgid "Authentication failed. Try again."
+msgstr "Authentifizierung fehlgeschlagen. Erneut versuchen."
+
+msgid "Authentication unavailable"
+msgstr "Authentifizierung nicht verfügbar"
+
+msgid "Authenticate"
+msgstr "Authentifizieren"
+
+msgid "Select an account to authenticate"
+msgstr "Konto zur Authentifizierung auswählen"
+
+msgid "Waiting for authentication"
+msgstr "Warten auf Authentifizierung"

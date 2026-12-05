@@ -3393,3 +3393,9 @@ Regular
 This definition wins over
 Unsupported binding
 Unavailable in this session
+Authenticate
+Authentication failed. Try again.
+Authentication required
+Authentication unavailable
+Select an account to authenticate
+Waiting for authentication

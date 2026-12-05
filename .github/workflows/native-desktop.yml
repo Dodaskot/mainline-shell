@@ -87,9 +87,8 @@ jobs:
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_update_login.py"
           cmp "$archive_tests/mainline-shell-$version/shell/session/wallpaper-daylight.png" "$lib/wallpaper-daylight.png"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_sleep.py"
-          GDK_BACKEND=x11 xvfb-run -a /usr/bin/python -B \
-            "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_lock_cover.py" \
-            "$lib/lock-keyboard.so" "$lib/lock-keyboard-4.so"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_session_lock.py" \
+            --binary "$lib/mainline-shell" --compositor "$lib/mainline-compositor" --artifacts "$out/session-lock"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_monitor_geometry_recovery.py" \
             --stage "$stage" --artifacts "$out/monitor-geometry-recovery"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_popup_output_loss.py" \

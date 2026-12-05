@@ -14,7 +14,7 @@ from gi.repository import Gio, GLib
 from audio_controls import AudioControls, volume
 from bluez import Bluetooth
 from common import ShellError
-from locker import lock
+from locker import lock, native_locker_available
 from mobile_session import control_endpoint, direct_mobile, send_action
 from wireless import Wireless, ssid_label
 import orientation
@@ -160,7 +160,7 @@ class Controls:
                 seat = os.environ.get("XDG_SEAT_PATH", "")
                 if (seat and GLib.Variant.is_object_path(seat)
                         and os.environ.get("XDG_SEAT") == session["Seat"][0]
-                        and (shutil.which("swaylock") or shutil.which("gtklock"))):
+                        and native_locker_available()):
                     if self.properties(DISPLAY_MANAGER, seat, DISPLAY_MANAGER + ".Seat").get("CanSwitch"):
                         available["switch"] = True
         except UNAVAILABLE:

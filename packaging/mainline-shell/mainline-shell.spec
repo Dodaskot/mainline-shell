@@ -7,6 +7,7 @@ URL:            https://github.com/Dodaskot/mainline-shell
 Source0:        mainline-shell-%{version}.tar.xz
 BuildRequires:  pkgconfig(gtk-layer-shell-0) pkgconfig(gtk+-3.0) pkgconfig(pangocairo) pkgconfig(atk-bridge-2.0) pkgconfig(librsvg-2.0) pkgconfig(gio-unix-2.0)
 BuildRequires:  gcc
+BuildRequires:  pam-devel polkit-devel
 BuildRequires:  gcc-c++ cmake qt6-qtdeclarative-devel
 BuildRequires:  make
 BuildRequires:  pkgconfig(libavformat) pkgconfig(libavcodec) pkgconfig(libavutil) pkgconfig(libswscale) pkgconfig(libswresample) pkgconfig(alsa)
@@ -15,14 +16,13 @@ BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(libdrm)
 BuildRequires:  wayland-protocols-devel
 BuildRequires:  python3
+Requires:       polkit
 Requires:       at-spi2-core
 Requires:       python3
 Requires:       python3-gobject
 Requires:       /usr/bin/gio
 Requires:       /usr/bin/dbus-run-session
 Requires:       sway
-Requires:       swayidle
-Requires:       swaylock
 Requires:       zstd
 Requires:       chromium
 Requires:       python3-gobject-base
@@ -35,11 +35,9 @@ Recommends:     mesa-dri-drivers
 Recommends:     udisks2
 Recommends:     upower
 Recommends:     iio-sensor-proxy
-Recommends:     polkit-kde
 Recommends:     xdg-desktop-portal-gtk
 Recommends:     xdg-desktop-portal-wlr
 Recommends:     foot
-Suggests:       gtklock >= 4
 Suggests:       NetworkManager-wifi
 Suggests:       bluez
 Suggests:       pipewire-alsa
@@ -64,6 +62,7 @@ flashing and disk-formatting services are not installed.
 sh packaging/mainline-shell/stage.sh "%{buildroot}" /usr
 
 %files
+%config(noreplace) /etc/pam.d/mainline-shell
 %{_bindir}/mainline-shell
 %{_bindir}/mainline-shell-session
 /usr/lib/mainline-shell/
