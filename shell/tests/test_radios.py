@@ -62,6 +62,18 @@ def service():
             props[BSS, AP]["HwAddress"] = V("s", "00:02:03:04:05:07")
         if os.environ.get("MAINLINE_TEST_REPLACE_RADIOS") and name == "StartDiscovery":
             bt[MOUSE][BT_DEVICE]["Address"] = V("s", "09:02:03:04:05:07")
+        if name == "RequestScan" and os.environ.get("MAINLINE_TEST_DENSE_SCAN"):
+            # Populate the fake NM service only on a user-requested scan. This
+            # lets the real panel grow from one network to its scroll limit.
+            paths = [BSS]
+            for i in range(1, 32):
+                path = f"{MANAGER}/AccessPoint/{i + 1}"
+                if (path, AP) not in props:
+                    props[path, AP] = dict(props[BSS, AP], Ssid=V("ay", f"Fixture network {i:02d}".encode()),
+                                           HwAddress=V("s", f"02:00:00:00:00:{i:02x}"), Strength=V("y", 80))
+                    register(path, AP)
+                paths.append(path)
+            props[WLAN, WIRELESS]["AccessPoints"] = V("ao", paths)
         if name == "StartDiscovery":
             discovery_owner = sender
         elif name == "StopDiscovery":

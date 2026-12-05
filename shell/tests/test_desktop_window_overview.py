@@ -29,9 +29,11 @@ def exercise(artifacts, stage):
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
 
-    lib = stage / "lib/mainline-shell" if stage else ROOT / "compositor"
-    chrome = lib / "desktop_chrome.py" if stage else ROOT / "shell/session/desktop_chrome.py"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    if stage is None:
+        from run_desktop_preview import source_desktop_stage
+        stage = source_desktop_stage(runtime)
+    lib = stage / "lib/mainline-shell"
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     settings.mkdir(parents=True, mode=0o700)
     (settings / "settings.json").write_text('{"theme":"graphite","language":0,"animation":"off"}')
@@ -49,9 +51,7 @@ def exercise(artifacts, stage):
     Atspi.init()
     root = Atspi.get_desktop(0)
     with ExitStack() as stack:
-        args = [lib / "mainline-compositor", "--headless-test"]
-        if stage:
-            args.extend(["--", lib / "native-session-start"])
+        args = [lib / "mainline-compositor", "--headless-test", "--", lib / "native-session-start"]
         server = stack.enter_context(process(args, env, artifacts / "compositor.log"))
         env["WAYLAND_DISPLAY"] = wait_for(lambda: next((path.name for path in runtime.glob("wayland-*")
                                                         if path.is_socket()), None), "private Wayland socket", server)
@@ -65,8 +65,6 @@ def exercise(artifacts, stage):
         command("wlr-randr", "--output", primary, "--custom-mode", "1281x800@60Hz", "--scale", "1", "--pos", "0,0",
                 "--output", secondary, "--custom-mode", "2560x1600@60Hz", "--scale", "2", "--pos", "1281,0")
         command(control, "focus-output", primary)
-        desktop = server if stage else stack.enter_context(
-            process([sys.executable, "-B", chrome], env, artifacts / "desktop.log"))
         foot_trace = artifacts / "foot.log"
 
         def foot(app, title, log, preferred="server"):
@@ -136,23 +134,23 @@ def exercise(artifacts, stage):
             command("grim", "-o", output, artifacts / f"{name}.png")
 
         wait_for(window, TITLE, server)
-        wait_for(lambda: item("Open dock"), "desktop chrome accessibility registration", desktop)
+        wait_for(lambda: item("Open dock"), "desktop chrome accessibility registration", server)
         assert ".configure(2)" in "".join(line for line in foot_trace.read_text().splitlines()
                                          if "zxdg_toplevel_decoration_v1" in line)
 
         def overview():
             key(15, 64)  # Super+Tab
-            wait_for(lambda: item("Window overview"), "overview accessible frame", desktop)
-            wait_for(lambda: has_focus("All displays"), "overview initial keyboard focus", desktop)
+            wait_for(lambda: item("Window overview"), "overview accessible frame", server)
+            wait_for(lambda: has_focus("All displays"), "overview initial keyboard focus", server)
 
         overview()
         tab_to(f"Focus {TITLE}")
         key(68, 1)  # Shift+F10 opens the card's action menu.
         wait_for(lambda: (entry := item("Activate")) and entry.get_role() == Atspi.Role.MENU_ITEM,
-                 "keyboard opens overview card actions", desktop)
+                 "keyboard opens overview card actions", server)
         capture("overview-context-menu")
         key(1)
-        wait_for(lambda: has_focus(f"Focus {TITLE}"), "closing card actions restores focus", desktop)
+        wait_for(lambda: has_focus(f"Focus {TITLE}"), "closing card actions restores focus", server)
         maximize = f"Maximize {TITLE}"
         resize = f"Restore size of {TITLE}"
         restore = f"Restore {TITLE}"
@@ -161,22 +159,22 @@ def exercise(artifacts, stage):
         tab_to(maximize)
         capture("overview-keyboard-focus")
         key(57)  # Space activates the focused overview button.
-        wait_for(lambda: window()["maximized"] and has_focus(resize), "maximize and preserved focus", desktop)
+        wait_for(lambda: window()["maximized"] and has_focus(resize), "maximize and preserved focus", server)
         capture("overview-maximized")
         activate(resize)
-        wait_for(lambda: not window()["maximized"] and has_focus(maximize), "restore size via AT-SPI", desktop)
+        wait_for(lambda: not window()["maximized"] and has_focus(maximize), "restore size via AT-SPI", server)
         tab_to(minimize, mods=1)  # Shift+Tab
         key(28)
-        wait_for(lambda: window()["hidden"] and has_focus(restore), "minimize and focus the restore action", desktop)
+        wait_for(lambda: window()["hidden"] and has_focus(restore), "minimize and focus the restore action", server)
         capture("overview-minimized")
         key(28)
         wait_for(lambda: window()["focused"] and not window()["hidden"] and not item(restore),
-                 "restore and transfer keyboard focus to the application", desktop)
+                 "restore and transfer keyboard focus to the application", server)
         overview()
         tab_to(close)
         activate(close)
         wait_for(lambda: not window() and has_focus("All displays"),
-                 "close the actual window and keep overview keyboard focus", desktop)
+                 "close the actual window and keep overview keyboard focus", server)
         key(1)
 
         left, right = APP + ".left", APP + ".right"
@@ -209,7 +207,7 @@ def exercise(artifacts, stage):
             return wait_for(poll, f"{side} half of {output}, expected {expected}", server, timeout=8)
 
         overview()
-        snap_button = wait_for(lambda: item("Snap left Left Terminal"), "visible snap button", desktop)
+        snap_button = wait_for(lambda: item("Snap left Left Terminal"), "visible snap button", server)
         box = snap_button.get_extents(Atspi.CoordType.WINDOW)
         frame = item("Window overview").get_extents(Atspi.CoordType.WINDOW)
         capture("snap-overview-actions")
@@ -311,35 +309,35 @@ def exercise(artifacts, stage):
 
         def menu_from_shortcut(code=57, mods=8, title="Right Terminal"):
             key(code, mods)
-            wait_for(lambda: item("Window actions") and has_focus(f"Minimize {title}"), "focused window actions", desktop)
+            wait_for(lambda: item("Window actions") and has_focus(f"Minimize {title}"), "focused window actions", server)
 
         menu_from_shortcut()
         capture("window-menu-alt-space-4k", secondary)
         key(108)  # Down selects Maximize.
-        wait_for(lambda: has_focus("Maximize Right Terminal"), "menu arrow focus", desktop)
+        wait_for(lambda: has_focus("Maximize Right Terminal"), "menu arrow focus", server)
         time.sleep(.20)
         capture("window-menu-arrow-focus-4k", secondary)
         key(28)
-        wait_for(lambda: window(right)["maximized"] and not item("Window actions"), "menu maximize and dismiss", desktop)
+        wait_for(lambda: window(right)["maximized"] and not item("Window actions"), "menu maximize and dismiss", server)
         menu_from_shortcut()
         activate("Restore size Right Terminal", Atspi.Role.MENU_ITEM)
-        wait_for(lambda: not window(right)["maximized"] and not item("Window actions"), "menu AT-SPI restore", desktop)
+        wait_for(lambda: not window(right)["maximized"] and not item("Window actions"), "menu AT-SPI restore", server)
 
         manage("fullscreen")
         wait_for(lambda: window(right)["fullscreen"], "right client fullscreen", server)
         time.sleep(.18)
         menu_from_shortcut()
         activate("Exit fullscreen Right Terminal", Atspi.Role.MENU_ITEM)
-        wait_for(lambda: not window(right)["fullscreen"] and not item("Window actions"), "menu exits fullscreen", desktop)
+        wait_for(lambda: not window(right)["fullscreen"] and not item("Window actions"), "menu exits fullscreen", server)
         menu_from_shortcut()
         key(28)
-        wait_for(lambda: window(right)["hidden"] and not item("Window actions"), "menu minimizes its target", desktop)
+        wait_for(lambda: window(right)["hidden"] and not item("Window actions"), "menu minimizes its target", server)
         manage("focus")
         wait_for(lambda: window(right)["focused"] and not window(right)["hidden"], "same client restored", server)
 
         menu_from_shortcut()
         key(1)
-        wait_for(lambda: not item("Window actions"), "Escape closes window actions", desktop)
+        wait_for(lambda: not item("Window actions"), "Escape closes window actions", server)
         right_log = artifacts / "snap-right-client.log"
         last_key = right_log.read_text().count(", 30, 1)")
         key(30)
@@ -353,16 +351,16 @@ def exercise(artifacts, stage):
         assert not item("Window actions")
         menu_from_shortcut(67, 64)  # Super+F9 overrides the default shortcut.
         key(1)
-        wait_for(lambda: not item("Window actions"), "custom shortcut menu dismissed", desktop)
+        wait_for(lambda: not item("Window actions"), "custom shortcut menu dismissed", server)
 
         client = window(right)["rect"]
         pointer_move(client["x"] + 45, client["y"] - caption // 2)
         pointer.send("right-press")
         pointer.send("right-release")
-        wait_for(lambda: has_focus("Minimize Right Terminal"), "right-click real server caption", desktop)
+        wait_for(lambda: has_focus("Minimize Right Terminal"), "right-click real server caption", server)
         capture("window-menu-right-click-4k", secondary)
         activate("Close Right Terminal", Atspi.Role.MENU_ITEM)
-        wait_for(lambda: not window(right) and not item("Window actions"), "menu closes only its target", desktop)
+        wait_for(lambda: not window(right) and not item("Window actions"), "menu closes only its target", server)
         assert window(left)["id"] == initial_left["id"]
 
         csd_app = APP + ".csd"
@@ -373,7 +371,7 @@ def exercise(artifacts, stage):
         assert ".configure(1)" in "".join(line for line in csd_trace.read_text().splitlines()
                                          if "zxdg_toplevel_decoration_v1" in line)
         activate("Close Client Decorated Terminal", Atspi.Role.MENU_ITEM)
-        wait_for(lambda: not window(csd_app), "menu manages a CSD window", desktop)
+        wait_for(lambda: not window(csd_app), "menu manages a CSD window", server)
         (artifacts / "window-menu-receipt.json").write_text(json.dumps({
             "outputs": outputs, "keyboard_maximize": True, "atspi_restore_and_close": True,
             "escape_returns_input_to_same_wayland_client": True, "profile_shortcut_precedence": True,
