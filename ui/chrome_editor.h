@@ -131,7 +131,9 @@ static void chrome_editor_render(void){
             }
         }
     }
-    chrome_row("Apply to all displays",tr(editor.all?"On":"Off"),ICON_MONITOR,3,"edit-all","",true);
+    const char *scope=tr("Apply to all displays");
+    chrome_row_named(scope,scope,tr(editor.all?"On":"Off"),ICON_MONITOR,editor.all?2:3,"edit-all","",
+                     editor.all?SHELL_WL_ROLE_TOGGLE_ON:SHELL_WL_ROLE_TOGGLE,-1,true);
     chrome_pair("Apply","edit-apply","",true,"Undo","edit-undo","",true);
     chrome_row("Reset",NULL,ICON_ROTATE,1,"edit-reset","",true);
 }

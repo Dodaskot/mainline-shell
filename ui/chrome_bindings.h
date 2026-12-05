@@ -149,7 +149,7 @@ static void chrome_bindings_render(void){
         }else chrome_note(tr("None"));
         chrome_row("Apply",NULL,ICON_CHECK,2,"kbd-command","apply",true);
     }else{
-        chrome_row_named(chrome_keys.name,tr("Keyboard profile"),NULL,ICON_KEYBOARD,3,"kbd-view","names",
+        chrome_row_named(tr("Keyboard profile"),tr("Keyboard profile"),chrome_keys.name,ICON_KEYBOARD,3,"kbd-view","names",
                          SHELL_WL_ROLE_BUTTON,-1,true);
         chrome_pair("New profile","kbd-command","new",chrome_keys.names<32,
                     "Copy profile","kbd-command","copy",chrome_keys.names<32);
