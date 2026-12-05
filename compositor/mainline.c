@@ -1740,8 +1740,10 @@ static bool arrange_layers(struct mainline_output *output) {
 			}
 			if (surface->surface->mapped) {
 				wlr_scene_layer_surface_v1_configure(layer->scene, &full, &usable);
-				bool hide = fullscreen && !server->mobile &&
-					(dock || surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+				/* The dock's scene tree floats over fullscreen as well. Keep the
+				 * window at the full output size, and hide the other top panels. */
+				bool hide = fullscreen && !server->mobile && !dock &&
+					surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
 				bool stale_rotation = output->rotation_source == surface->surface && !output->rotation_snapshot;
 				wlr_scene_node_set_enabled(&layer->scene->tree->node, !hide && !stale_rotation);
 			} else if (surface->initial_commit) {

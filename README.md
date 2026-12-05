@@ -44,7 +44,7 @@ The direct desktop session also supports legacy X11 applications when wlroots ha
 
 ## Use the shell
 
-On mobile, the bottom navigation opens Home, Apps, Windows and Panel. Home opens pinned tools and resumes recent tasks. A short power-button press locks the native mobile session. On a desktop, each display has a top panel and a visible glass dock. The dock stays above application windows and grows as you open apps. Scroll arrows appear when the icons exceed the available width. Fullscreen hides the dock on that display. Open Configure panel to switch to a gesture handle or set a display’s rotation. In Files, use a row menu or long press to select items, then use Copy or Move and paste into the destination folder. Move uses an atomic rename within a filesystem.
+On mobile, the bottom navigation opens Home, Apps, Windows and Panel. Home opens pinned tools and resumes recent tasks. A short power-button press locks the native mobile session. On a desktop, each display has a top panel and a visible glass dock. The dock stays above application windows, including fullscreen windows, and grows as you open apps. Scroll arrows appear when the icons exceed the available width. Fullscreen hides the top panel on that display. Open Configure panel to switch to a gesture handle or set a display’s rotation. In Files, use a row menu or long press to select items, then use Copy or Move and paste into the destination folder. Move uses an atomic rename within a filesystem.
 
 The native desktop supports the GTK FileChooser portal. With Grim installed, Super+Print saves an image of the focused display in your private runtime directory. Portal screen sharing and screenshots are unavailable in this preview. A separate Sway login uses its own portal configuration.
 

@@ -97,7 +97,7 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     else chrome_menu_render();
     a->clip_active=false;
     int top=chrome.fullscreen?0:chrome.top_height+4;
-    int bottom=chrome.fullscreen?0:chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
+    int bottom=chrome_dock_extent();
     int cap=MAX(1,MIN(chrome_sheets[idx].height,chrome.height-top-bottom-16));
     int want=CLAMP(sheet.y-sheet.view.y+frame+(cp.feedback[0]?34:0),MIN(context?60:118,cap),cap);
     if(s->spec.height!=want)shell_wl_surface_set_size(s,s->spec.width,want);
@@ -342,7 +342,7 @@ static void chrome_popup_open(const char *kind){
     if(chrome_kind("dock-menu"))for(int k=0;k<chrome.item_count;k++)if(!strcmp(chrome.items[k].key,chrome_context_key))
         snprintf(title,sizeof(title),"%s actions",chrome.items[k].name);
     int top=chrome.fullscreen?0:chrome.top_height+4;
-    int bottom=chrome.fullscreen?0:chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
+    int bottom=chrome_dock_extent();
     int w=MAX(1,MIN(chrome_sheets[i].width,chrome.width-24)),h=MAX(1,MIN(chrome_sheets[i].height,chrome.height-top-bottom-16));
     bool power_anchor=chrome_kind("power")&&chrome_anchor_x>=0;
     bool anchored=(strstr(kind,"-menu")||power_anchor)&&chrome_anchor_x>=0;

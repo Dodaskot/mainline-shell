@@ -148,8 +148,13 @@ def exercise(artifacts, compositor, chrome):
         manage("Alpha", "fullscreen")
         wait_for(lambda: window("Alpha")["fullscreen"] and window("Alpha")["rect"]["width"] == WIDTH,
                  "Alpha commits fullscreen size", server)
-        alpha = capture(LEFT, "01-alpha-fullscreen")
-        assert panel_pixels(alpha) == [COLORS["Alpha"]] * 2 and gtk_fullscreen() == [LEFT]
+        def fullscreen_with_handle():
+            image = capture(LEFT, "01-alpha-fullscreen")
+            top, bottom = panel_pixels(image)
+            return image if top == COLORS["Alpha"] and bottom != COLORS["Alpha"] else None
+
+        alpha = wait_for(fullscreen_with_handle, "fullscreen covers the top panel and leaves the dock handle visible", server)
+        assert gtk_fullscreen() == [LEFT]
 
         open_client("Gamma", RIGHT)
         neighbor_state = state()
@@ -228,7 +233,7 @@ def exercise(artifacts, compositor, chrome):
                   "beta_panels_visible": all(pixel != COLORS["Alpha"] for pixel in panel_pixels(beta_frame)),
                   "gtk_foreground_fullscreen_set": beta_fullscreen == [] and alpha_fullscreen == [LEFT],
                   "stationary_pointer_delivered_to_beta": pointer_on_beta,
-                  "returned_alpha_covers_panels": panel_pixels(restored) == panel_pixels(alpha)}
+                  "returned_alpha_covers_top_panel_with_dock_handle": panel_pixels(restored) == panel_pixels(alpha)}
         receipt = {"scope": "private native headless Wayland, native overview and real GTK XDG clients",
                    "checks": checks, "beta_state": beta_state, "neighbor_state": neighbor_state,
                    "gtk_fullscreen_by_focus": {"Beta": beta_fullscreen, "Alpha": alpha_fullscreen},

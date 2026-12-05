@@ -415,7 +415,7 @@ static void chrome_overview_tick(ShellWlSurface *s,App *a){
     int desired=count?69+MIN(2,rows)*207+(rows>1?8:0)+(rows>2?34:0):116;
     if(chrome_overview.rejected)desired+=34;
     if(chrome_overview.menu)desired=353;
-    int reserve=chrome.fullscreen?0:chrome.top_height+4+(chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP);
+    int reserve=(chrome.fullscreen?0:chrome.top_height+4)+chrome_dock_extent();
     shell_wl_surface_set_size(s,width,MAX(1,MIN(desired,chrome.height-reserve-16)));
     if(chrome_overview.revision!=desktop_client.revision)shell_wl_surface_damage(s);
 }

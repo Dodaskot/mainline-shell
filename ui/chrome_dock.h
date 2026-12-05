@@ -18,6 +18,10 @@ static void chrome_dock_overview(bool show,bool commit);
 
 static const char *chrome_search_label(void){return tr("Search apps (Super+Space)");}
 
+static int chrome_dock_extent(void){
+    return chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
+}
+
 static ChromeDockLayout chrome_dock_layout(int width){
     int slot=chrome.item_width+CHROME_DOCK_PAD;
     int search=46,windows=chrome.item_width;
@@ -328,7 +332,7 @@ static void chrome_dock_open(void){
         return;
     }
     if(chrome.keyboard){chrome_dock_close();return;}
-    if(chrome.fullscreen){chrome_popup_open("launcher");return;}
+    if(chrome.fullscreen&&!chrome.gesture){chrome_popup_open("launcher");return;}
     int w=chrome_dock_layout(0).width;
     if(chrome_contact.preview&&chrome.raised){
         /* The held tile already occupies its final rectangle. Enable the very same
