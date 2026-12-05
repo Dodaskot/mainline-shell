@@ -2931,15 +2931,16 @@ static bool glass_inlay;
 #ifdef MAINLINE_SHELL
 enum{GLASS_PROFILE_GRAPHITE=MATERIAL_AMOLED+1};
 #endif
+static bool gg_mode;       /* this frame's liquid glass is the GPU's (defined with the helper's client below) */
 static int glass_theme_profile(void){
     if(ui_effects==FX_OFF||fx_aero()||(ui_effects==FX_BALANCED&&glass_light.style!=GLASS_REAL))return 0;
 #ifdef MAINLINE_SHELL
     /* Graphite's built-in profile uses the neutral dark material without changing the theme-file format. */
     if(desktop_mode&&ui_theme==&themes[0])return GLASS_PROFILE_GRAPHITE;
-    /* Maximum: a theme that names no material (an imported one, one made in the editor from nothing) is glass too.
+    /* Maximum on the GPU: a theme that names no material (an imported one, one made in the editor from nothing) is glass too.
        Its optical profile is read from its ground, not from its name: a light ground takes Daylight's class, a
        black one AMOLED's, another dark one Aurora's (gg_theme picks the look; the tiles keep the theme's colours). */
-    if(ui_effects==FX_MAX&&ui_theme->material==MATERIAL_GENERIC)
+    if(gg_mode&&ui_effects==FX_MAX&&ui_theme->material==MATERIAL_GENERIC)
         return fx_light()?MATERIAL_DAYLIGHT:(luma(BG)<10?MATERIAL_AMOLED:MATERIAL_AURORA);
 #endif
     return ui_theme->material;
