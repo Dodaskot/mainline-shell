@@ -62,6 +62,7 @@ static int test_clipboard_source(App *a){
     clipboard.receiving=clipboard.paste=true;
     clipboard.fd=channel[0];
     clipboard.cursor=a->fs_cursor;
+    mobile_text_range(a,&clipboard.start,&clipboard.end);
     clipboard.deadline=milliseconds()+5000;
     copy(clipboard.original,sizeof(clipboard.original),a->fs_text);
     return channel[1];
