@@ -680,7 +680,7 @@ enum { HOME_COLUMN_PAINT_PAD = 48, HOME_COLUMN_GUTTER = 2 * HOME_COLUMN_PAINT_PA
 static DesktopHomeRows desktop_home_rows(const App *a){
     DesktopHomeRows rows={
         .files=desktop_file_resume_name(),
-        .terminal=terminal_session_open(a),
+        .terminal=terminal_session_open(a)||shell_terminal_alive(),
     };
     rows.visible=rows.files||rows.terminal||
                  (wayland_has_window_management()&&wayland_window_count()>0);
@@ -1158,6 +1158,10 @@ static void desktop_caption(App *a)
         desktop_fixed_caption(a,"Browser",ICON_BROWSER,desktop_browser_caption_controls(),false);
         return;
     }
+    if(shell_terminal_fixed(a)){
+        desktop_fixed_caption(a,"Terminal",ICON_TERMINAL,st_caption_controls(),false);
+        return;
+    }
     const char *title = !strcmp(desktop_window_page, "files") ? "Files" :
         !strcmp(desktop_window_page, "browser") ? "Browser" :
         !strcmp(desktop_window_page, "player") ? "Player" :
@@ -1210,6 +1214,7 @@ static void desktop_caption(App *a)
 }
 static bool desktop_action(App*a,int id){
     if(desktop_window_page&&desktop_caption_action(a,id))return true;
+    if(shell_terminal_action(a,id))return true;
     if(desktop_mobile_session&&mobile_dock_action(a,id))return true;
     /* Home, Apps and the overview asked from the bar under an external application: the shell comes forward. */
     if(mobile_dock_alone&&((id>=A_TAB&&id<A_TAB+TAB_COUNT)||id==A_NAV_HOME||id==A_NAV_TERMINAL||id==D_HOME||

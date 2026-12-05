@@ -58,6 +58,9 @@ static uint32_t terminal_color(uint32_t color){
     if(color==TM_DEFAULT_FG)return terminal_scheme_fg();
     if(color==TM_DEFAULT_BG)return terminal_scheme_bg();
     const uint32_t*palette=terminal_scheme_palette();
+#ifdef MAINLINE_SHELL
+    if((color>>24)==(TM_INDEXED>>24)){static const uint32_t ansi[16]=TM_ANSI_PALETTE;return palette?palette[color&15u]:ansi[color&15u];}
+#endif
     if(palette){static const uint32_t colors[16]=TM_ANSI_PALETTE;for(unsigned int n=0;n<16;n++)if(color==colors[n])return palette[n];}
     return color;
 }
@@ -98,7 +101,11 @@ static void terminal_draw_grid(App*a){
         int y=view.y+(int)((int64_t)row*TERMINAL_CELL_H-a->terminal_scroll);if(y>=view.y+view.h)break;
         const TmLine*line=tm_line(&a->terminal,row);if(!line)break;
         for(unsigned col=0;col<TERMINAL_COLS;col++){
+#ifdef MAINLINE_SHELL
+            const TmCell*c=tm_cell(line,col);if(!c->width)continue;
+#else
             const TmCell*c=&line->cells[col];if(!c->width)continue;
+#endif
             int x=view.x+(int)col*TERMINAL_CELL_W,width=(int)c->width*TERMINAL_CELL_W;
             uint32_t fg=terminal_color(c->fg),bg=terminal_color(c->bg);if(c->flags&TM_INVERSE){uint32_t swap=fg;fg=bg;bg=swap;}
             if(c->flags&TM_DIM)fg=((fg&0xfefefeu)>>1)+((bg&0xfefefeu)>>1);
@@ -336,39 +343,15 @@ static void terminal_queue(App*a,const void*bytes,size_t length){
     memcpy(a->terminal_input+a->terminal_input_length,bytes,length);a->terminal_input_length+=length;a->dirty=true;
 }
 #ifdef MAINLINE_SHELL
+/* The GTK terminal's application id: a session may still list such a window. Mainline Shell's own
+   terminal is a page of the renderer now (shell_terminal.h). */
 static const char mobile_terminal_app_id[] = "org.dodaskot.MainlineShell.MobileTerminal";
-
-static bool terminal_mobile_vte(App *a) {
-    /* Explicit file actions still send their reviewed command to the original PTY. */
-    /* The session start found VTE ("1") or, without it, GTK for the terminal's own page that names the missing
-       package ("notice"): either way the mobile Terminal is that program, in the Android preview too, never
-       Recovery's shell page (2026-12-04, the owner's phone: «LOCAL SHELL / TERMINAL_UNAVAILABLE»). */
-    const char *vte = getenv("MAINLINE_SHELL_MOBILE_VTE");
-    if (!desktop_mobile_session || a->terminal_command[0] ||
-        (g_strcmp0(vte, "1") != 0 && g_strcmp0(vte, "notice") != 0)) return false;
-    for (int index = 0; index < wayland_window_count(); ++index) {
-        if (!strcmp(wayland_window_app_id(index), mobile_terminal_app_id) &&
-            wayland_window_activate(index)) return true;
-    }
-    const char *lib = getenv("MAINLINE_SHELL_LIBDIR");
-    if (!lib || lib[0] != '/') return false;
-    char *program = g_build_filename(lib, "desktop_terminal.py", NULL);
-    char *argv[] = {a->python, "-B", program, "--mobile", NULL};
-    bool started = g_file_test(program, G_FILE_TEST_IS_REGULAR) &&
-        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
-    g_free(program);
-    if (started) wayland_home_hide();
-    return started;
-}
 #endif
 
 static bool terminal_action(App*a,int id){
     if(id==A_TERMINAL){
         if(a->job.pid)return true;
         if(a->fs_dirty||a->fs_new_file){files_problem(a,"UNSAVED_EDITS","Save or explicitly discard the edited text before opening a shell that can change storage.",FILE_EDIT);return true;}
-#ifdef MAINLINE_SHELL
-        if(terminal_mobile_vte(a))return true;
-#endif
         /* Opened again while the old shell closes: the new one starts when it has gone. */
         if(a->terminal_close_requested||a->terminal_expected==2){a->terminal_autostart=true;screen(a,TERMINAL);return true;}
         a->terminal_left=a->terminal_left_busy=false;
@@ -404,6 +387,9 @@ static bool terminal_action(App*a,int id){
     return true;
 }
 static void terminal_pump(App*a){
+#ifdef MAINLINE_SHELL
+    shell_terminal_tick(a);
+#endif
     if(a->preview||a->job.pid||(!terminal_screen(a)&&!a->terminal_left))return;
     if(a->terminal_close_requested){a->terminal_close_requested=false;start_terminal_job(a,J_TERM_STOP);a->terminal_close_requested=a->job.pid!=0;return;}
     if(a->terminal_pending){if(milliseconds()<a->terminal_pending_after)return;int kind=a->terminal_pending;a->terminal_pending=J_NONE;a->terminal_pending_after=0;start_terminal_job(a,kind);return;}

@@ -1001,6 +1001,7 @@ static void shell_wl_pointer_location(double x,double y){
     shell_wl_update_cursor(w,false);
     bool inside=shell_wl_position(x,y,&a->mouse_x,&a->mouse_y);
     a->mouse_shown=inside;a->mouse_moved_at=a->now;a->last_activity=a->now;a->dirty=true;
+    if(shell_terminal_pointer_motion(a,x,y))return;
     if(w->pointer_pressed)pointer(a,true,a->mouse_x,a->mouse_y,a->now);
     else if(!w->touch_count){
         Rect box=shell_wl_browser_viewport(a);
@@ -1089,6 +1090,13 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
     profile_input();
     (void)data;(void)p;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
     if(state==WL_POINTER_BUTTON_STATE_PRESSED)desktop_focus_visible=false;
+    if(!w->resize_press&&!w->pointer_pressed&&!(button==BTN_LEFT&&state==WL_POINTER_BUTTON_STATE_PRESSED&&shell_wl_resize_at(w))){
+        /* the Terminal's grid: selection, the program's mouse and its menu (copying needs this serial) */
+        w->selection_action_serial=serial;
+        bool used=shell_terminal_pointer_button(a,w->pointer_x,w->pointer_y,button,state==WL_POINTER_BUTTON_STATE_PRESSED);
+        w->selection_action_serial=0;
+        if(used)return;
+    }
     if(button==BTN_LEFT){
         if(state==WL_POINTER_BUTTON_STATE_PRESSED){
             shell_wl_cancel_file_confirm_contact(w);
@@ -1142,6 +1150,10 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
                 DESKTOP_BROWSER_TITLE_END;
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
         }
+        if(shell_terminal_fixed(a)&&shell_terminal_window()){
+            int controls=w->width-st_page_width()+st_caption_controls();
+            caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
+        }
         if(desktop_leaf_window(a)){
             int controls=w->width-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
@@ -1177,6 +1189,7 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
     profile_input();
     (void)data;(void)p;(void)time;if(axis!=WL_POINTER_AXIS_VERTICAL_SCROLL)return;
     ShellWayland *w=&shell_wl;App *a=w->app;
+    if(shell_terminal_axis(a,w->pointer_x,w->pointer_y,wl_fixed_to_double(value)))return;
     Rect box=shell_wl_browser_viewport(a);
     if(shell_wl_browser_hit(w,box,w->pointer_x,w->pointer_y)){
         if(shell_wl_browser_input_ready(a,box)){
@@ -1217,6 +1230,7 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
        strip's offset, should the surface grow under the finger (an icon held for its windows) */
     w->touch_offset=w->strip_offset;
     double lx=wl_fixed_to_double(x),ly=wl_fixed_to_double(y)+w->touch_offset;
+    if(shell_terminal_touch(a,0,id,lx,ly)){w->touch_id=id;a->touch_seen=true;a->mouse_shown=false;return;}
     if(shell_wl_browser_hit(w,box,lx,ly)){
         w->touch_id=id;w->browser_touch=true;a->touch_seen=true;a->mouse_shown=false;
         a->pointer_down=a->web_drag=shell_wl_browser_point(a,box,lx,ly,'D');
@@ -1229,6 +1243,11 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
     profile_input();
     (void)data;(void)t;(void)serial;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;
     if(w->touch_count)w->touch_count--;
+    if(shell_terminal_touch(a,2,id,0,0)){
+        if(w->touch_id==id)w->touch_id=-1;
+        if(!w->touch_count){w->touch_blocked=false;w->touch_id=-1;}
+        return;
+    }
     if(w->touch_id==id&&!w->touch_blocked){
         w->touch_id=-1;a->now=milliseconds();
         if(w->browser_touch){
@@ -1247,6 +1266,7 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
 static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
     (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;if(w->touch_id!=id||w->touch_blocked)return;
+    if(shell_terminal_touch(w->app,1,id,wl_fixed_to_double(x),wl_fixed_to_double(y)+w->touch_offset))return;
     if(w->browser_touch){
         if(w->app->web_drag)
             shell_wl_browser_point(w->app,shell_wl_browser_viewport(w->app),wl_fixed_to_double(x),wl_fixed_to_double(y),'M');
@@ -1354,6 +1374,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
     if(shell_wl_file_confirm_key(w,raw_key,key,pressed))return;
+    if(shell_terminal_key(a,w->keys,w->compose,raw_key,pressed))return;
     if(mobile_bt_pairing_fixed(a)&&(key==KEY_ESC||raw_key==KEY_BACK)){
         if(pressed)tap_action(a,A_BT_PAIR_NO);
         return;
@@ -2057,6 +2078,7 @@ static const struct { const char *name,*title,*id; int action,width,height; } de
     {"files","Files","org.dodaskot.MainlineShell.Files",D_OPEN_FILES,1040,712},
     {"browser","Browser","org.dodaskot.MainlineShell.Browser",D_BROWSER,1120,720},
     {"player","Player","org.dodaskot.MainlineShell.Player",D_MEDIA,710,620},
+    {"terminal","Terminal","org.dodaskot.MainlineShell.Terminal",A_TERMINAL,710,488},
     {"settings","Settings","org.dodaskot.MainlineShell.Settings",D_SETTINGS,DSETTINGS_OVERVIEW_W,DSETTINGS_OVERVIEW_H},
     {"home","Home","org.dodaskot.MainlineShell",D_HOME,600,660},
 };
@@ -2245,7 +2267,7 @@ static const uint32_t *shell_wl_page_backdrop(const App *a){
 }
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
-    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!desktop_leaf_window(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&
+    if((!desktop_files_own_frame||!desktop_file_workspace(a))&&!desktop_leaf_window(a)&&!shell_terminal_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&
        !mobile_settings_fixed(a)&&!mobile_settings_leaf_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_panel_fixed(a)&&!mobile_player_fixed(a)&&
        !mobile_photo_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&
        !mobile_browser_fullscreen(a)&&!mobile_bt_pairing_fixed(a))return 0;
@@ -2747,6 +2769,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         shell_wl_file_dialog_frame(b,&w->layout,&grid);
+        shell_terminal_paint(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
     }else{
         Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});
         if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,box.x,box.y,box.w,box.h))return false;
@@ -2755,7 +2778,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a)||desktop_apps_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
-        glass_body=glass_body||desktop_browser_fixed(a)||desktop_leaf_window(a);
+        glass_body=glass_body||desktop_browser_fixed(a)||desktop_leaf_window(a)||shell_terminal_fixed(a);
         /* A compositor without frost (a software renderer) exports MAINLINE_SCENE_GLASS=0. */
         const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
         bool frosted=!(scene_glass&&!strcmp(scene_glass,"0"));
@@ -2797,6 +2820,12 @@ static void shell_wl_browser_focus(ShellWayland *w){
         w->browser_focus_pid=a->web_pid;w->browser_focus_sent=focused;
     }
 }
+/* The Terminal page's links to its window (shell_terminal.h). */
+static bool shell_wl_has_keyboard_focus(void){return shell_wl.mobile||shell_wl.keyboard_focused;}
+static void shell_wl_terminal_title(const char *title){
+    if(shell_wl.xdg_toplevel&&title&&g_utf8_validate(title,-1,NULL))xdg_toplevel_set_title(shell_wl.xdg_toplevel,title);
+}
+static void shell_wl_terminal_close(void){shell_wl.closed=true;}
 static void shell_wl_signal(int sig){
     if(sig==SIGRTMIN)shell_wl_apps=1;
     else if(sig==SIGRTMIN+1)shell_wl_windows=1;

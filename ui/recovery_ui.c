@@ -940,6 +940,13 @@ static void desktop_file_discard_clipboard(void);
 static bool desktop_action(App*a,int action);
 static bool desktop_caption_action(App*a,int action);
 static void desktop_caption(App*a);
+static bool shell_terminal_fixed(const App*a);
+static void shell_terminal_render(App*a);
+static bool shell_terminal_action(App*a,int id);
+static void shell_terminal_tick(App*a);
+static bool shell_terminal_alive(void);
+static int st_caption_controls(void);
+static const char *shell_terminal_directory;  /* --directory: where a Terminal's shell starts */
 static bool desktop_radio_action(App*,int);
 static bool desktop_wifi_request(App*,int);
 static bool desktop_initialize(App*a);
@@ -8286,6 +8293,7 @@ static void render(App*a){
     }
     if(desktop_settings_window_fixed(a))render_desktop_settings_page(a);
     else if(mobile_system_fixed(a))render_mobile_system(a);
+    else if(shell_terminal_fixed(a))shell_terminal_render(a);
     else if(desktop_mode&&(a->screen==POWER||a->screen==POWER_MENU||a->screen==POWER_CONFIRM))desktop_power_render(a);
     else
 #endif
@@ -8327,7 +8335,7 @@ static void render(App*a){
     if(!media_window&&!a->locked&&a->screen!=SPLASH&&a->screen!=POWER_MENU&&a->screen!=PHOTO_VIEW&&!(a->screen==WEB_BROWSER&&a->web_fullscreen)){
         footer(a);fx_flush(a);render_job_banner(a);fx_flush(a);render_task(a);fx_flush(a);
 #ifdef MAINLINE_SHELL
-        if(!desktop_apps_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a)&&
+        if(!desktop_apps_fixed(a)&&!shell_terminal_fixed(a)&&!mobile_home_fixed(a)&&!mobile_files_fixed(a)&&!mobile_link_info_fixed(a)&&!mobile_file_volumes_fixed(a)&&!mobile_settings_fixed(a)&&!mobile_notices_history_fixed(a)&&!mobile_theme_fixed(a)&&!mobile_text_fixed(a)&&!mobile_text_dialog_fixed(a)&&!mobile_browser_reflow(a)&&!mobile_system_fixed(a)&&
            !desktop_settings_window_fixed(a))
 #endif
         {render_tab_bar(a);fx_flush(a);if(!a->recents_capturing)render_nav(a);}
@@ -17393,7 +17401,7 @@ static void sample_system(App*a){
 }
 static void usage(FILE*f){
 #ifdef MAINLINE_SHELL
-    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|settings|settings-displays|settings-wallpaper [--wallpaper-pick]\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
+    fputs("Mainline Shell: --shell (desktop layer) | --wayland (preview window)\n  --desktop-page home|files|browser|player|terminal|settings|settings-displays|settings-wallpaper [--wallpaper-pick] [--directory DIR]\n  --shell-helper PATH --smoke-frames N --gpu HELPER\n  XDG_RUNTIME_DIR, MAINLINE_SHELL_LIBDIR, MAINLINE_SHELL_GPU\n",f);
 #endif
     fputs("A22x native recovery UI\n  --device | --fixture-root DIR\n  --repository DIR (repeat up to 6) --backend FILE --python FILE\n  --workdir PRIVATE_DIR --fb /dev/fb0 --input /dev/input/eventN\n  --storage-helper FILE (device mode; Python helper inventory|mount|umount)\n  --filesystem-helper FILE (mount/browser/editor backend)\n  --management-helper FILE (USB SSH status and diagnostic export)\n  --display-helper FILE (reported panel refresh status and 60/90 Hz selection)\n  --usb-files-helper FILE (explicit mounted-volume MTP sharing)\n  --terminal-helper FILE (explicit local PTY shell)\n  --distro-helper FILE (reviewed ARM64 bundle install and system switch)\n  --install-helper FILE (reviewed BOOT / fixed stock image installer)\n  --profile-render (log aggregate kinetic frame costs)\n  --allow-power-actions (exit 200=system, 201=off, 202=recovery, 203=Download)\n  --preview home|backup|plan|device-restore|restore|storage|system|files|file-browser|file-editor|file-confirm|file-locked|file-info|file-symlink|file-permissions|power|download-confirm|tools|tools-export|display|display-unavailable|file-scroll|volume-scroll|editor-scroll|text-scroll|linux-prepare|linux-plan|linux-space-blocked|linux-wipe|linux-restore|usb-files|usb-active|usb-unavailable|terminal|terminal-unicode|terminal-scroll|terminal-ready|terminal-close|systems|systems-scroll|systems-unmounted|systems-pending|systems-import|systems-switch|systems-resume|systems-manifest\n  --press ACTION (with --preview: that control's action held down)\n"
         "  --light AZIMUTH[,HEIGHT[,POWER]] (with --preview: where the glass's light stands, degrees; as the phone's turn would put it)\n  --gpu HELPER [--gpu-libs DIR] (with --preview: the maximum's glass by the GPU helper, gpu/glass_gpu)\n     --render OUTPUT.ppm (720x1600) | --render-native OUTPUT.ppm (1080x2408)\n  --workflow inventory|backup-linux|backup-android|verify-first|restore-first|files-scroll|files-roundtrip|files-stale-write|files-large-read|files-metadata|files-stale-metadata|files-link|files-link-escape|files-copy-tree|files-stale-tree|tools-status|tools-export|tools-stale-export|tools-no-volume|display-roundtrip|display-unsupported|display-no-service|display-not-applied|display-set-error|volumes-motion|files-fling-60|files-fling-90|files-editor-motion|linux-backup|linux-wipe|linux-restore|linux-prep-stale|usb-roundtrip|usb-stale-start|usb-stale-stop\n     (regular-file fixtures only; uses the real backend and confirmation flow)\n  --self-test\n",f);}
@@ -17401,6 +17409,7 @@ static void usage(FILE*f){
 #include "desktop_ui.h"
 #include "desktop_controls.h"
 #include "desktop_clipboard.h"
+#include "shell_terminal.h"
 #include "desktop_notifications.h"
 #include "desktop_panel.h"
 #include "wayland_backend.h"
@@ -17427,11 +17436,16 @@ int main(int argc,char**argv){
             /* Settings' own pages for the desktop menu: settings-displays, settings-wallpaper. */
             if(n+1<argc&&desktop_settings_deep_link(argv[n+1])){desktop_window_page="settings";n++;desktop_mode=true;continue;}
             if(n+1>=argc||!desktop_window_index(argv[n+1])){
-                fprintf(stderr,"Choose home, files, browser, player or settings for --desktop-page\n");return 2;
+                fprintf(stderr,"Choose home, files, browser, player, terminal or settings for --desktop-page\n");return 2;
             }
             desktop_window_page=argv[++n];desktop_mode=true;continue;
         }
         if(!strcmp(arg,"--wallpaper-pick")){desktop_files_wallpaper_pick=true;continue;}
+        /* the folder a Terminal window's shell starts in (Files' Open in terminal, the menu's New window) */
+        if(!strcmp(arg,"--directory")){
+            if(n+1>=argc||argv[n+1][0]!='/'){fprintf(stderr,"--directory needs an absolute folder\n");return 2;}
+            shell_terminal_directory=argv[++n];continue;
+        }
         if(!strcmp(arg,"--shell-helper")||!strcmp(arg,"--smoke-frames")){
             if(n+1>=argc){fprintf(stderr,"Missing Wayland argument value\n");return 2;}
             const char*v=argv[++n];

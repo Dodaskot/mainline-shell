@@ -1179,14 +1179,23 @@ static bool desktop_file_action(App *a,int id){
     }
     if(id==D_FILE_TERMINAL){
         FileVolume *volume=current_volume(a);
-        const char *lib=getenv("MAINLINE_SHELL_LIBDIR");
-        if(ui_free(a)&&!a->fs_select&&volume&&volume->mounted&&lib&&lib[0]=='/'){
+        if(ui_free(a)&&!a->fs_select&&volume&&volume->mounted){
             char *directory=g_build_filename(volume->mountpoint,a->fs_path,NULL);
-            char *script=g_build_filename(lib,"desktop_terminal.py",NULL);
-            char *argv[]={"python3","-B",script,"--directory",directory,NULL};
-            if(!g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))
-                toast(a,"Could not start the terminal");
-            g_free(script);
+            if(desktop_mobile_session&&!desktop_window_page){
+                /* the phone's Terminal page: a new shell starts there, a running one is taken there */
+                static char folder[PATH_MAX];
+                copy(folder,sizeof(folder),directory);
+                if(shell_terminal_alive()){
+                    char *quoted=g_shell_quote(folder);
+                    snprintf(a->terminal_command,sizeof(a->terminal_command),"cd %s\n",quoted);
+                    g_free(quoted);
+                }else shell_terminal_directory=folder;
+                tap_action(a,A_TERMINAL);
+            }else{
+                char *argv[]={"mainline-shell","--desktop-page","terminal","--directory",directory,NULL};
+                if(!g_spawn_async(NULL,argv,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL))
+                    toast(a,"Could not start the terminal");
+            }
             g_free(directory);
         }
         return true;
