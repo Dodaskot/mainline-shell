@@ -72,20 +72,19 @@ def exercise(stage, out):
         return [rect.x, rect.y, rect.width, rect.height]
 
     def overview_bounds(item):
-        # Updates moved into Quick settings and All displays left the dock.
-        # The window overview is a captioned tile with the item height.
+        # Updates has its own icon, next to the captioned window overview.
         dock_window = item.get_parent()
         while dock_window and dock_window.get_role() not in (Atspi.Role.FRAME, Atspi.Role.WINDOW):
             dock_window = dock_window.get_parent()
         if not dock_window:
             return None
-        if find("Updates", Atspi.Role.PUSH_BUTTON, dock_window) or find("All displays", Atspi.Role.TOGGLE_BUTTON, dock_window):
-            return None
+        updates = find("Updates", Atspi.Role.PUSH_BUTTON, dock_window)
         overview = find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, dock_window)
-        if not overview:
+        if not updates or not overview or find("All displays", Atspi.Role.TOGGLE_BUTTON, dock_window):
             return None
         button = dimensions(overview)
-        if button[2] >= 44 and button[3] >= 40:
+        update = dimensions(updates)
+        if button[2] >= 44 and button[3] >= 40 and update[2] >= 32 and update[3] >= 40 and update[0] + update[2] <= button[0]:
             return button
         return None
 
@@ -108,7 +107,7 @@ def exercise(stage, out):
             previous = find("Previous dock items", Atspi.Role.PUSH_BUTTON, scroll)
             following = find("More dock items", Atspi.Role.PUSH_BUTTON, scroll)
             left_node = previous or find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, scroll)
-            right_node = following or find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, scroll)
+            right_node = following or find("Updates", Atspi.Role.PUSH_BUTTON, scroll)
             if not left_node or not right_node:
                 return None  # The layer can disappear between AT-SPI requests.
             left, right = dimensions(left_node), dimensions(right_node)
@@ -208,7 +207,7 @@ def exercise(stage, out):
 
         def expect_overview(output):
             wait_for(lambda: (value := dock(output)) and value["overview"],
-                     f"{output} dock keeps a captioned overview tile and no Updates or All displays", chrome, timeout=4)
+                     f"{output} dock keeps separate Updates and captioned overview buttons", chrome, timeout=4)
 
         def window(identity):
             return next((entry for entry in state()["windows"] if entry["id"] == identity), {})
