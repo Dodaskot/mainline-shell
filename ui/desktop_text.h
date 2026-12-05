@@ -149,7 +149,17 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
        surrounding atlas. Its A8 rows feed the existing glass ink compositor. */
     if (!item->mask) {
         int width = MIN(item->width >= 0 ? nx(item->width) : item->measured + 4, NW);
-        int height = MIN(item->lines * item->spacing, NH);
+        int height = item->lines * item->spacing;
+        /* A line box tighter than the face cut the tails off its last line: a caption's 26 lp title in a
+           30 lp line lost the bottom of the g in «Light and glass» (2026-12-04, the owner's phone). The
+           mask holds the ink below the last baseline; no line moves. */
+        if (item->lines > 0 && height > 0) {
+            PangoRectangle ink;
+            pango_layout_line_get_pixel_extents(pango_layout_get_line_readonly(item->layout, item->lines - 1), &ink, NULL);
+            int below = ink.y + ink.height + (int)ceil(item->heavy / 2) + 1;
+            height = MAX(height, item->baseline + (item->lines - 1) * item->spacing + below);
+        }
+        height = MIN(height, NH);
         if (width < 1 || height < 1) return;
         item->mask = cairo_image_surface_create(CAIRO_FORMAT_A8, width, height);
         cairo_t *cr = cairo_create(item->mask);
