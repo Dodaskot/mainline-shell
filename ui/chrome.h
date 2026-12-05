@@ -179,7 +179,13 @@ static void chrome_top_render(ShellWlSurface *s,App *a){
             Rect key={centre.x+n*(button+gap),centre.y+(height-34)/2,button,34};
             int id=CHROME_WORKSPACE+chrome.workspaces[n];
             bool active=chrome.workspaces[n]==chrome.active_workspace;
-            desktop_settings_tile(a,key,id,17,active?3:-1);
+            if(!active&&glass_max_gpu()){
+                /* At 34 lp a neutral PANEL is below the page's card threshold. This workspace
+                   control is a button: use Recovery's inlaid button material at its actual size. */
+                glass_inlay=true;
+                surface(a,key,17,PANEL2,id);
+                glass_close_inlay(a,key,(Rect){0});
+            }else desktop_settings_tile(a,key,id,17,active?3:-1);
             char number[16],name[96];
             snprintf(number,sizeof(number),"%d",chrome.workspaces[n]);
             /* the GTK panel's accessible name, word for word (desktop_chrome.py workspace_label) */
