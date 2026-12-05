@@ -1348,6 +1348,9 @@ static void rectangle(App *a,Rect r,uint32_t color){
     canvas_rect(a->pixels,canvas_bounds(a),x0,y0,x1,y1,color,255);
 }
 static void fx_discard(void);
+/* Counts every change of the picture the page is drawn over: the theme's backdrop made again, or its copy laid out
+   for another set of groups (wayland_backend.h). What is cut from the picture once is cut again when it moves on. */
+static unsigned frame_backdrop_serial;
 static const uint32_t *theme_frame_backdrop(const App *a){
 #ifdef MAINLINE_SHELL
     /* Daylight Files uses a palette backing. The desktop paints the wallpaper below this XDG surface. */
@@ -3972,13 +3975,16 @@ static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     if(ui_effects!=FX_OFF)glass_edge(a,key,radius,2,0,0xffffffu,light?200u:80u,light?110u:30u);
     return light?(down?0xa00f25u:0xc4192fu):0xffdfe3u;
 }
-/* The theme's backdrop blurred, once per theme: the frost the phone's panes lie on. */
+/* The theme's backdrop blurred, once per picture: the frost the phone's panes lie on. The picture is another one
+   when the theme's own changes (a photo set as the background of the theme in use keeps the theme) and when the
+   page's groups are laid over other parts of it (frame_backdrop_serial). */
 static const uint32_t *pane_frost(App*a){
-    static uint32_t *frost;static const void *frost_theme;static const uint32_t *frost_wall;
+    static uint32_t *frost;static const void *frost_theme;static const uint32_t *frost_wall;static unsigned frost_serial;
     const uint32_t *wall=theme_frame_backdrop(a);
     if(!wall)return NULL;
     if(!frost&&!(frost=malloc((size_t)NW*NH*sizeof(uint32_t))))return NULL;
-    if(frost_theme!=(const void*)ui_theme||frost_wall!=wall){canvas_blur(frost,wall);frost_theme=ui_theme;frost_wall=wall;}
+    if(frost_theme!=(const void*)ui_theme||frost_wall!=wall||frost_serial!=frame_backdrop_serial){
+        canvas_blur(frost,wall);frost_theme=ui_theme;frost_wall=wall;frost_serial=frame_backdrop_serial;}
     return frost;
 }
 /* Glass's iridescent rim (the owner's render of the phone's home page): rose at the top left, lavender at the top
@@ -6077,7 +6083,7 @@ static void theme_backdrop(App*a){
         int w=t->backdrop_w?(int)t->backdrop_w:BACKDROP_W,h=t->backdrop_h?(int)t->backdrop_h:BACKDROP_H;
         uint8_t*soft=editor_blur(t->backdrop,w,h,t->blur);
         canvas_backdrop(a->backdrop,soft?soft:t->backdrop,w,h);
-        a->backdrop_revision++;
+        a->backdrop_revision++;frame_backdrop_serial++;
         free(soft);
     }
 }

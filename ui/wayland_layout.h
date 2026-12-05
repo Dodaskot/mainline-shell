@@ -654,25 +654,29 @@ static int layout_floor_ratio(int64_t numerator,int denominator){
 
 /* Paint each movable group over the wallpaper it will actually cover.
  * The native canvas and its glass helpers flatten shadow and refraction into
- * RGB, so composing them over a different wallpaper would paste old color. */
+ * RGB, so composing them over a different wallpaper would paste old color.
+ * GRID is the buffer layout_compose will fill: at a fractional scale it is
+ * not the surface times an integer. A group that reaches past the buffer
+ * takes the nearest wallpaper pixel there. */
 static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wall,
-                                       uint32_t *mapped,int width,int height,int scale){
-    if(width<=0||height<=0||scale<=0||layout->count>G_N_ELEMENTS(layout->groups))return false;
+                                       uint32_t *mapped,const ShellRasterGrid *grid){
+    const int width=grid->width,height=grid->height;
+    if(width<=0||height<=0||grid->surface_width<=0||grid->surface_height<=0||
+       layout->count>G_N_ELEMENTS(layout->groups))return false;
     for(unsigned i=0;i<layout->count;i++){
         ShellGroup g=layout->groups[i];
-        Rect s=g.source,d=g.destination;
+        Rect s=g.source,d=layout_raster_box(grid,g.destination);
         if(s.x<0||s.y<g.paint_before||s.w<=0||s.h<=0||s.x>CW-s.w||s.y>CH-s.h-g.paint_after||
-           d.x<0||d.y<0||d.w<=0||d.h<=0||d.x>width/scale-d.w||d.y>height/scale-d.h)return false;
+           d.w<=0||d.h<=0)return false;
     }
     memcpy(mapped,wall,(size_t)NW*NH*sizeof(*mapped));
     for(unsigned i=0;i<layout->count;i++){
         ShellGroup group=layout->groups[i];
-        Rect d=group.destination,s=group.source;
-        d.x*=scale;d.y*=scale;d.w*=scale;d.h*=scale;
+        Rect d=layout_raster_box(grid,group.destination),s=group.source;
         int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[CANVAS_MAX_WIDTH];
         for(int x=0;x<sw;x++){
             int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
-            xmap[x]=dx*NW/width;
+            xmap[x]=CLAMP(dx,0,width-1)*NW/width;
         }
         for(int y=-nx(group.paint_before);y<sh+nx(group.paint_after);y++){
             int dy=d.y+layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh);
