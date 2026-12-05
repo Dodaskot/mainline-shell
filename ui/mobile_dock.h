@@ -60,7 +60,7 @@ static bool mobile_dock_alone;
 static struct {
     char app[192], name[160];
     uint8_t state;              /* 0 free, 1 wanted, 2 asked, 3 drawn from the theme, 4 has none */
-    uint8_t rgba[MOBILE_DOCK_ICON_PX * MOBILE_DOCK_ICON_PX * 4];
+    char path[PATH_LEN];        /* the theme's file, rastered at each cell's own size (icon_raster.h) */
 } mobile_dock_icons[MOBILE_DOCK_ICONS];
 static struct { pid_t pid; char path[PATH_LEN]; uint64_t started; } mobile_dock_job;
 
@@ -178,15 +178,9 @@ static void mobile_dock_icons_accept(const Json *j) {
         int slot = mobile_dock_icon_slot(app, false);
         if (slot < 0) continue;
         jstring(j, i, "name", mobile_dock_icons[slot].name, sizeof(mobile_dock_icons[slot].name));
-        int raster = json_get(j, i, "icon_rgba");
-        if (raster < 0 || j->tokens[raster].type != J_STRING) continue;
-        JsonToken t = j->tokens[raster];
-        int length = t.end - t.start;
-        if (length != (int)((sizeof(mobile_dock_icons[slot].rgba) + 2) / 3 * 4)) continue;
-        int state = 0;
-        guint save = 0;
-        if (g_base64_decode_step(j->text + t.start, (gsize)length, mobile_dock_icons[slot].rgba, &state, &save) ==
-            sizeof(mobile_dock_icons[slot].rgba)) mobile_dock_icons[slot].state = 3;
+        jstring(j, i, "icon_path", mobile_dock_icons[slot].path, sizeof(mobile_dock_icons[slot].path));
+        if (mobile_dock_icons[slot].path[0] == '/' && icon_raster(mobile_dock_icons[slot].path, nx(MOBILE_DOCK_ICON_LP)))
+            mobile_dock_icons[slot].state = 3;
     }
 }
 
@@ -249,28 +243,18 @@ static void mobile_dock_cell_round(uint8_t *cell, int width, int height, float x
     }
 }
 
-/* The theme's 72-pixel icon laid into the cell at SIZE pixels, filtered. */
-static void mobile_dock_cell_icon(uint8_t *cell, int width, int height, int left, int top, int size, const uint8_t *icon) {
+/* The theme's icon laid into the cell, rastered at exactly SIZE pixels (icon_raster.h). */
+static void mobile_dock_cell_icon(uint8_t *cell, int width, int height, int left, int top, int size, const char *path) {
+    const uint8_t *icon = icon_raster(path, size);
+    if (!icon) return;
     for (int y = 0; y < size; y++) {
         int cy = top + y;
         if (cy < 0 || cy >= height) continue;
-        float sy = ((float)y + .5f) * MOBILE_DOCK_ICON_PX / (float)size - .5f;
-        int y0 = CLAMP((int)floorf(sy), 0, MOBILE_DOCK_ICON_PX - 1), y1 = MIN(y0 + 1, MOBILE_DOCK_ICON_PX - 1);
-        float fy = CLAMP(sy - (float)y0, 0.f, 1.f);
         for (int x = 0; x < size; x++) {
             int cx = left + x;
             if (cx < 0 || cx >= width) continue;
-            float sx = ((float)x + .5f) * MOBILE_DOCK_ICON_PX / (float)size - .5f;
-            int x0 = CLAMP((int)floorf(sx), 0, MOBILE_DOCK_ICON_PX - 1), x1 = MIN(x0 + 1, MOBILE_DOCK_ICON_PX - 1);
-            float fx = CLAMP(sx - (float)x0, 0.f, 1.f), sum[4] = {0};
-            const uint8_t *taps[4] = {icon + 4 * (y0 * MOBILE_DOCK_ICON_PX + x0), icon + 4 * (y0 * MOBILE_DOCK_ICON_PX + x1),
-                                      icon + 4 * (y1 * MOBILE_DOCK_ICON_PX + x0), icon + 4 * (y1 * MOBILE_DOCK_ICON_PX + x1)};
-            float weights[4] = {(1.f - fx) * (1.f - fy), fx * (1.f - fy), (1.f - fx) * fy, fx * fy};
-            for (int k = 0; k < 4; k++) {
-                float alpha = (float)taps[k][3] / 255.f * weights[k];
-                sum[0] += (float)taps[k][0] * alpha; sum[1] += (float)taps[k][1] * alpha;
-                sum[2] += (float)taps[k][2] * alpha; sum[3] += alpha * 255.f;
-            }
+            const uint8_t *s = icon + 4 * ((size_t)y * size + x);
+            float alpha = (float)s[3] / 255.f, sum[4] = {s[0] * alpha, s[1] * alpha, s[2] * alpha, (float)s[3]};
             unsigned source = (unsigned)lroundf(sum[3]);
             if (!source) continue;
             uint8_t *p = cell + 4 * (cy * width + cx);
@@ -320,7 +304,7 @@ static void mobile_dock_cell(App *a, const MobileDock *d, Rect cell, const Mobil
     int size = nx(MOBILE_DOCK_ICON_LP), left = (width - size) / 2, top = (height - size) / 2 - nx(3);
     int slot = mobile_dock_icon_slot(app->app, true);
     if (slot >= 0 && mobile_dock_icons[slot].state == 3)
-        mobile_dock_cell_icon(pixels, width, height, left, top, size, mobile_dock_icons[slot].rgba);
+        mobile_dock_cell_icon(pixels, width, height, left, top, size, mobile_dock_icons[slot].path);
     else mobile_dock_cell_plain(pixels, width, height, left, top, size, app->app);
     /* the mark under an application: a short bar under the one in front, a dot under the others */
     float mark = (app->active ? 16.f : 5.f) * unit, thick = 4.f * unit, bottom = (float)height - 3.f * unit;
@@ -474,7 +458,7 @@ static void mobile_dock_popup(App *a, const MobileDock *d, int held) {
         static uint8_t small[64 * 64 * 4];
         int size = MIN(nx(28), 64);
         memset(small, 0, (size_t)size * (size_t)size * 4u);
-        if (slot_icon >= 0 && mobile_dock_icons[slot_icon].state == 3) mobile_dock_cell_icon(small, size, size, 0, 0, size, mobile_dock_icons[slot_icon].rgba);
+        if (slot_icon >= 0 && mobile_dock_icons[slot_icon].state == 3) mobile_dock_cell_icon(small, size, size, 0, 0, size, mobile_dock_icons[slot_icon].path);
         else mobile_dock_cell_plain(small, size, size, 0, 0, size, app->app);
         for (int p = 0; p < size * size; p++) {
             uint8_t *q = small + 4 * p;

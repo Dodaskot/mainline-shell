@@ -93,12 +93,13 @@ def catalog(query="", page=0, limit=512, icons=False):
         item = {"id": identifier, "name": app.get_display_name(), "description": app.get_description() or "",
                 "icon": icon.to_string() if icon else ""}
         if icon and icons:
-            from launcher_icons import icon_theme, raster
+            # The file only: the renderer rasters it at the device's pixels (ui/icon_raster.h).
+            from launcher_icons import icon_file, icon_theme
             if theme is None:
                 theme = icon_theme()
-            pixels = raster(theme, icon)
-            if pixels:
-                item["icon_rgba"] = pixels
+            path = icon_file(theme, icon)
+            if path:
+                item["icon_path"] = path
         items.append(item)
     os_name = "Linux"
     try:
@@ -121,7 +122,7 @@ def window_icons(app_ids):
     """
     require(1 <= len(app_ids) <= 24, "INVALID_PAGE", "Name up to 24 applications")
     Gio = gio()
-    from launcher_icons import icon_theme, raster
+    from launcher_icons import icon_file, icon_theme
     theme = icon_theme()
     entries = {}
     for app in Gio.AppInfo.get_all():
@@ -144,9 +145,9 @@ def window_icons(app_ids):
             choices.append(Gio.ThemedIcon.new("utilities-terminal"))
         choices.append(Gio.ThemedIcon.new("application-x-executable"))
         for icon in choices:
-            pixels = raster(theme, icon)
-            if pixels:
-                item["icon_rgba"] = pixels
+            path = icon_file(theme, icon)
+            if path:
+                item["icon_path"] = path
                 break
         items.append(item)
     return {"ok": True, "mode": "desktop", "schema": "mainline.shell.window-icons.v1", "icons": items}
