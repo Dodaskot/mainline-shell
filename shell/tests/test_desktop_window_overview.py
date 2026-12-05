@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -365,9 +366,22 @@ def exercise(artifacts, stage):
 
         csd_app = APP + ".csd"
         csd_trace = artifacts / "window-menu-csd-client.log"
-        foot(csd_app, "Client Decorated Terminal", csd_trace, preferred="client")
-        wait_for(lambda: (entry := window(csd_app)) and entry["focused"], "client-decorated window", server)
-        menu_from_shortcut(67, 64, "Client Decorated Terminal")
+        # Queue the shortcut and new toplevel snapshot on their independent
+        # sockets before the output renderer resumes. A busy frame can produce
+        # the same ordering when a shortcut follows the first client commit.
+        panel = item(f"Mainline Shell panel — {secondary}")
+        renderer = panel.get_process_id()
+        assert renderer > 0 and (Path(f"/proc/{renderer}/exe")).samefile(lib / "mainline-shell")
+        os.kill(renderer, signal.SIGSTOP)
+        try:
+            foot(csd_app, "Client Decorated Terminal", csd_trace, preferred="client")
+            wait_for(lambda: (entry := window(csd_app)) and entry["focused"], "client-decorated window", server)
+            key(67, 64)
+            time.sleep(.20)
+        finally:
+            os.kill(renderer, signal.SIGCONT)
+        wait_for(lambda: has_focus("Minimize Client Decorated Terminal"),
+                 "window menu awaits the newly mapped CSD client snapshot", server)
         assert ".configure(1)" in "".join(line for line in csd_trace.read_text().splitlines()
                                          if "zxdg_toplevel_decoration_v1" in line)
         activate("Close Client Decorated Terminal", Atspi.Role.MENU_ITEM)
