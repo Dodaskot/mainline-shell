@@ -172,10 +172,14 @@ def exercise(stage, out):
         assert target and target != prior["app"], (target, prior)
         node = next(node for node in focused() if node.get_name() == target)
         viewport = node.get_parent()
-        while viewport and viewport.get_role() != Atspi.Role.SCROLL_PANE:
+        while viewport and viewport.get_role() != Atspi.Role.FRAME:
             viewport = viewport.get_parent()
         assert viewport is not None, target
         item = node.get_extents(Atspi.CoordType.WINDOW)
+        controls = {button.get_name(): button for button in nodes(viewport)}
+        before_cue = controls["Previous dock items"].get_extents(Atspi.CoordType.WINDOW)
+        after_cue = controls["More dock items"].get_extents(Atspi.CoordType.WINDOW)
+        assert before_cue.x + before_cue.width <= item.x and item.x + item.width <= after_cue.x, (target, item, before_cue, after_cue)
         area = viewport.get_extents(Atspi.CoordType.WINDOW)
         assert area.x <= item.x and item.x + item.width <= area.x + area.width, (target, item, area)
         overflow = shot("03-portrait-overflow-focus")
@@ -206,8 +210,16 @@ def exercise(stage, out):
         time.sleep(.2)
         full = shot("04-fullscreen")
         key(32, 64)
-        wait_for(lambda: ("Search apps and actions", "text") in focus_nodes(),
-                 "launcher fallback above local fullscreen", desktop)
+        def launcher_focus():
+            for node in focused():
+                if node.get_name() == "Search apps and actions" and node.get_role() in (Atspi.Role.ENTRY, Atspi.Role.TEXT):
+                    return True
+            return False
+        try:
+            wait_for(launcher_focus, "launcher fallback above local fullscreen", desktop)
+        except RuntimeError:
+            (out / "fullscreen-focus.json").write_text(json.dumps(focus_nodes(), indent=2))
+            raise
         fullscreen_launcher = shot("05-fullscreen-with-launcher")
         assert ImageChops.difference(full, fullscreen_launcher).getbbox()
         key(1)

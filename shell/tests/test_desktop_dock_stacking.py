@@ -177,13 +177,16 @@ def exercise(stage, out):
                 keyboard.stdin.flush()
                 assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ok'
 
-        def buttons(name):
-            boxes = sorted(control_box(node) for node in visible(name, Atspi.Role.PUSH_BUTTON))
-            return boxes if len(boxes) == 2 and boxes[0][0] > 1 and boxes[1][0] > boxes[0][0] else None
+        def bounds_on_output(name, output):
+            for node in visible(name, Atspi.Role.PUSH_BUTTON):
+                app = node.get_application()
+                if app and app.get_name() == f'Mainline Shell panel — {output}':
+                    return control_box(node)
+            return None
 
         def dock_point(name, output):
-            boxes = wait_for(lambda: buttons(name), f'dock controls for {name}', chrome)
-            fw, fh, x, y, width, height = boxes[output == LEFT]
+            fw, fh, x, y, width, height = wait_for(lambda: bounds_on_output(name, output),
+                                                   f'dock control {name} on {output}', chrome)
             width_out, height_out = (LARGE_WIDTH, LARGE_HEIGHT) if output == LEFT else (NARROW_WIDTH, NARROW_HEIGHT)
             origin_x = 0 if output == LEFT else LARGE_WIDTH
             # The fixed dock floats DOCK_GAP above the output edge and reserves its frame and the gap.

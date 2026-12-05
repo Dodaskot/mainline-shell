@@ -151,8 +151,9 @@ def run_test(stage, out):
         top, dock = found["Top panel"], found["Dock"]
         assert top["role"] == "frame" and dock["role"] == "frame", found
         assert top["size"] == [LOGICAL[0] - 8, 42], top
-        assert list(top["buttons"])[:3] == ["Workspace 1 · Windows 0 · Active", "Workspace 2 · Windows 0",
+        assert [name for name in top["buttons"] if name.startswith("Workspace ")] == ["Workspace 1 · Windows 0 · Active", "Workspace 2 · Windows 0",
                                             "Workspace 3 · Windows 0"], top["buttons"]
+        assert any(node["role"] == "label" for node in top["buttons"].values()), top["buttons"]
         assert {"Power", "Notifications", "Quick settings"} <= top["buttons"].keys(), top["buttons"]
         assert list(dock["buttons"]) == ["Search apps (Super+Space)", "Home", "Apps", "Files", "Settings",
                                         "External probe", "Windows (Super+Tab)"], dock["buttons"]
@@ -169,6 +170,14 @@ def run_test(stage, out):
             time.sleep(.15)
             pointer.send("press")
             pointer.send("release")
+
+        # A physical click in the same panel control toggles an open sheet in place.
+        qx, qy, qw, qh = top["buttons"]["Quick settings"]["rect"]
+        quick = (4 + qx + qw // 2, 4 + qy + qh // 2)
+        click(*quick)
+        wait_for(lambda: "Quick settings" in frames(), "panel opens Quick settings", chrome)
+        click(*quick)
+        wait_for(lambda: "Quick settings" not in frames(), "second panel click dismisses Quick settings", chrome)
 
         def active_workspace():
             state = json.loads(control("state"))
