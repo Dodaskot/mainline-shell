@@ -402,10 +402,11 @@ class Desktop:
 
         self.background(self.updater, desktop_system_updates.check, done)
 
-    def start_system_update(self):
+    def start_system_update(self, panel):
         if self.system_busy or self.update_busy == "install" or not self.system_update.get("can_install"):
             return
         try:
+            self.direct.focus(panel.name)
             runner = str(Path(desktop_system_updates.__file__).resolve())
             self.system_terminal = subprocess.Popen([self.shell, "--desktop-page", "terminal"],
                 env=dict(os.environ, SHELL=runner), stdin=subprocess.DEVNULL, start_new_session=True)
@@ -479,7 +480,7 @@ class Desktop:
             if value == "check":
                 self.check_system_updates()
         elif action == "system-update" and value == "install":
-            self.start_system_update()
+            self.start_system_update(panel)
         elif action in ("profile", "profile-all"):
             profile = json.loads(value) if isinstance(value, str) else value
             if not isinstance(profile, dict):

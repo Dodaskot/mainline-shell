@@ -97,8 +97,15 @@ def _channel():
     try:
         settings = json.loads(config.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        try:
+            release = platform.freedesktop_os_release()
+        except OSError:
+            return None
+        family = {release.get("ID", ""), *release.get("ID_LIKE", "").split()}
         keyring = Path(__file__).with_name("desktop-update-keyring.gpg")
-        return Channel(DEFAULT_SOURCE, keyring, None) if keyring.is_file() else None
+        if platform.machine() == ARCH and family & {"arch", "archarm", "manjaro", "archlinuxarm"} and keyring.is_file():
+            return Channel(DEFAULT_SOURCE, keyring, None)
+        return None
     if not isinstance(settings, dict) or not all(isinstance(settings.get(key), str) and settings[key]
                                                  for key in ("source", "keyring")):
         raise UpdateError(f"Set source and keyring in {config}.")

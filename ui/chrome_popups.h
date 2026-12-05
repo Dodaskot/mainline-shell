@@ -117,7 +117,7 @@ static bool chrome_popup_action(ShellWlSurface *s,App *a,int id){
     }
     else if(!strcmp(cmd,"close"))chrome_popup_close();
     else if(!strcmp(cmd,"search")||!strcmp(cmd,"filter"))cp.search=true;
-    else if(!strcmp(cmd,"launch")||!strcmp(cmd,"power")||!strcmp(cmd,"pin")||!strcmp(cmd,"unpin")){
+    else if(!strcmp(cmd,"launch")||!strcmp(cmd,"power")||!strcmp(cmd,"pin")||!strcmp(cmd,"unpin")||!strcmp(cmd,"system-update")){
         chrome_ipc_action(cmd,v);chrome_popup_close();
     }else if(!strcmp(cmd,"save-layout")||!strcmp(cmd,"update"))chrome_ipc_action(cmd,v);
     else if(!strcmp(cmd,"window")){
