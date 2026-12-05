@@ -56,7 +56,7 @@ def committed_buffers(trace):
     return frames
 
 
-def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_reference=None):
+def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_reference=None, ceramic=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -102,6 +102,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
         material_trace = artifacts / "files-material.log"
         if toolbar_ink or toolbar_reference:
             env["MAINLINE_MATERIAL_TRACE"] = str(material_trace)
+            env["MAINLINE_MATERIAL_TEXT"] = "ceramic" if ceramic else "normal"
         files = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "files"],
                                             dict(env, MAINLINE_SHELL_SIZE="833x702", WAYLAND_DEBUG="client",
                                                  MAINLINE_SHELL_PROFILE="1"), trace))
@@ -154,6 +155,20 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             pointer.send("press")
             pointer.send("release")
 
+        def toolbar_samples():
+            ink = {}
+            for line in material_trace.read_text().splitlines():
+                if fields := re.fullmatch(r"files-foreground ([^ ]+) (\d+) (\d+) (.+)", line):
+                    ink[fields[1]] = {"size": [int(fields[2]), int(fields[3])], "paint": fields[4]}
+            labels = {"label", "sort-label"}
+            icons = {"back", "terminal", "grid-view", "search", "sort-chevron"}
+            assert set(ink) == labels | icons, ink
+            font_material = "ceramic" if ceramic else "normal"
+            assert all(re.fullmatch(rf"{font_material} [0-9a-f]{{64}}", ink[name]["paint"]) for name in labels), ink
+            assert all(ink[name]["paint"] in {"exact", "vector"} for name in icons), ink
+            assert ink["sort-chevron"]["paint"] == "vector", ink
+            return ink
+
         def move_sample(output, numerator, label, previous_frames=0):
             view = wait_for(lambda: window(output), f"native Files on {label}", files)
             desired = {"shm": tuple(size * 2 for size in SIZE) if fallback
@@ -178,14 +193,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             result["phases"][label] = {"geometry": view["rect"], "frame": frame, "controls": {
                 "Back": back, "New folder": control_box}}
             if toolbar_ink or toolbar_reference:
-                ink = {}
-                for line in material_trace.read_text().splitlines():
-                    if fields := re.fullmatch(r"files-foreground ([^ ]+) (\d+) (\d+) (.+)", line):
-                        ink[fields[1]] = {"size": [int(fields[2]), int(fields[3])], "paint": fields[4]}
-                assert set(ink) == {"label", "back", "terminal", "grid-view"}, ink
-                assert all(ink[name]["paint"] in {"exact", "vector"} for name in ink if name != "label"), ink
-                assert re.fullmatch(r"(normal|ceramic) [0-9a-f]{64}", ink["label"]["paint"]), ink
-                result["phases"][label]["ink"] = ink
+                result["phases"][label]["ink"] = toolbar_samples()
             return view
 
         if toolbar_reference:
@@ -207,6 +215,26 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             sample_after(RIGHT, 150, "125", control, "window", window_id, "move", RIGHT)
             sample_after(RIGHT, 180, "150", "wlr-randr", "--output", RIGHT, "--scale", "1.5")
             sample_after(RIGHT, 240, "200", "wlr-randr", "--output", RIGHT, "--scale", "2")
+            original_sort = result["phases"]["200"]["ink"]["sort-label"]
+
+            def choose_sort(name):
+                sort = wait_for(lambda: item("Sort by"), "Sort by accessible bounds", files)
+                click(sort, window(RIGHT)["rect"])
+                option = wait_for(lambda: item(name), f"{name} in the sort menu", files)
+                click(option, window(RIGHT)["rect"])
+                wait_for(lambda: not item(name) and item("Actions for Downloads"), f"{name} applied", files)
+
+            def changed_sort():
+                stamp = toolbar_samples()["sort-label"]
+                return stamp if stamp != original_sort else None
+
+            choose_sort("Newest first")
+            newest_sort = wait_for(changed_sort, "Newest first rendered at 200%", files)
+            assert newest_sort["size"] == original_sort["size"], (newest_sort, original_sort)
+            run("grim", "-l", "1", "-o", RIGHT, artifacts / "200-newest.png")
+            choose_sort("By name")
+            wait_for(lambda: toolbar_samples()["sort-label"] == original_sort, "By name ink restored", files)
+            result["sort_change"] = {"By name": original_sort, "Newest first": newest_sort}
             sample_after(LEFT, 120, "100-after-unplug", "wlr-randr", "--output", RIGHT, "--off")
             run("wlr-randr", "--output", RIGHT, "--on", "--custom-mode", right_mode + "@60Hz",
                 "--scale", "2", "--transform", "90", "--pos", f"{right_x},0")
@@ -260,11 +288,14 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--helper", action="store_true", help="use the packaged GPU glass helper")
+    parser.add_argument("--ceramic", action="store_true", help="require Ceramic ink in the Files toolbar check")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fallback", action="store_true", help="expect a compositor without fractional-scale")
     mode.add_argument("--toolbar-ink", action="store_true", help="check the final Files toolbar raster across a DPI change and hotplug")
     mode.add_argument("--toolbar-ink-reference", type=Path, help="compare a fresh uniform 200%% run with the mixed-DPI results.json")
     args = parser.parse_args()
+    if args.ceramic and not (args.toolbar_ink or args.toolbar_ink_reference):
+        parser.error("--ceramic needs a toolbar ink check")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.helper, args.fallback, args.toolbar_ink,
-             args.toolbar_ink_reference)
+             args.toolbar_ink_reference, args.ceramic)

@@ -692,6 +692,15 @@ static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color
         layout_file_ink_path(cr,(const double[]){12,18,19,24,12,30},3);
         layout_file_ink_path(cr,(const double[]){23,29,34,29},2);
         break;
+    case ICON_SEARCH:
+        cairo_arc(cr,19,19,13,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){28,28,41,41},2);
+        break;
+    case FILE_INK_SORT_CHEVRON:
+        cairo_set_line_width(cr,6);
+        layout_file_ink_path(cr,(const double[]){6,15,24,33,42,15},3);
+        break;
     case FILE_INK_GRID:
         for(int i=0;i<4;i++)cairo_rectangle(cr,2+(i%2)*26,3+(i/2)*26,18,17);
         cairo_stroke(cr);
@@ -706,7 +715,7 @@ static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color
 static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Rect box,DesktopFileInk part){
     const int font=1;
     const double scale=(double)box.h/part.box.h;
-    const char *label=tr("Terminal");
+    const char *label=tr(part.label);
     DesktopText *item=desktop_layout_scaled(label,font,part.box.w,1,box.h,false,scale);
     cairo_surface_t *mask=desktop_layout_mask(item);
     if(!mask)return;
@@ -727,7 +736,7 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
     FILE *trace=mainline_material_trace();
     if(trace){
         char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,(gsize)stride*height);
-        fprintf(trace,"files-foreground label %d %d %s %s\n",box.w,box.h,ceramic?"ceramic":"normal",digest);
+        fprintf(trace,"files-foreground %s %d %d %s %s\n",part.role,box.w,box.h,ceramic?"ceramic":"normal",digest);
         g_free(digest);
     }
 }
@@ -752,14 +761,15 @@ static void layout_file_toolbar_foreground(const ShellLayout *layout,uint32_t *p
             cairo_surface_mark_dirty(surface);
             continue;
         }
-        const char *name=part.glyph==FILE_INK_LIST?"list-view":
-                         part.glyph==FILE_INK_GRID?"grid-view":mainline_material_icon_name(part.glyph);
+        const char *name=part.glyph==FILE_INK_LIST?"list-view":part.glyph==FILE_INK_GRID?"grid-view":
+                         part.glyph==FILE_INK_SORT_CHEVRON?"sort-chevron":mainline_material_icon_name(part.glyph);
         const int size=MIN(box.w,box.h);
         const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
         unsigned level=mainline_material_level(part.color);
-        const MlMaterialIcon *asset=level?mainline_material_icon(name,MIN(logical.w,logical.h),size,
-                                                                 ML_MATERIAL_MAX_PX,true):NULL;
-        uint32_t cover=desktop_pc_glass()?PANEL2:0;
+        const MlMaterialIcon *asset=level&&part.glyph!=FILE_INK_SORT_CHEVRON?
+            mainline_material_icon(name,MIN(logical.w,logical.h),size,ML_MATERIAL_MAX_PX,true):NULL;
+        /* The dropdown indicator was a flat stroke, while the search artwork sits under glass. */
+        uint32_t cover=desktop_pc_glass()&&part.glyph!=FILE_INK_SORT_CHEVRON?PANEL2:0;
         if(asset){
             mainline_material_blit(pixels,grid->width,bounds,icon_box.x,icon_box.y,asset,level,false,cover);
             cairo_surface_mark_dirty(surface);

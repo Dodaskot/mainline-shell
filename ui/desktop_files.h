@@ -830,16 +830,23 @@ static void desktop_file_preview_draw(App *a){
     button(a,(Rect){left+16,top+306,width-32,38},"Open",D_FILE_PREVIEW_OPEN,ui_free(a),false,0);
 }
 
-enum { FILE_INK_TEXT=-1, FILE_INK_GRID=-2, FILE_INK_LIST=-3 };
-typedef struct { Rect box; int glyph; uint32_t color; } DesktopFileInk;
-static DesktopFileInk desktop_file_ink[4];
+enum { FILE_INK_TEXT=-1, FILE_INK_GRID=-2, FILE_INK_LIST=-3, FILE_INK_SORT_CHEVRON=-4 };
+typedef struct { Rect box; int glyph; uint32_t color; const char *label,*role; } DesktopFileInk;
+static DesktopFileInk desktop_file_ink[7];
 static unsigned desktop_file_ink_count;
 static bool desktop_file_defer_ink;
 
 static bool desktop_file_queue_ink(const App *a,Rect box,int glyph,uint32_t color){
     if(!desktop_file_defer_ink||!desktop_files_own_frame||!desktop_file_workspace(a)||
        desktop_file_ink_count>=G_N_ELEMENTS(desktop_file_ink))return false;
-    desktop_file_ink[desktop_file_ink_count++]=(DesktopFileInk){box,glyph,color};
+    desktop_file_ink[desktop_file_ink_count++]=(DesktopFileInk){.box=box,.glyph=glyph,.color=color};
+    return true;
+}
+
+static bool desktop_file_queue_label(const App *a,Rect box,uint32_t color,const char *label,const char *role){
+    if(!desktop_file_queue_ink(a,box,FILE_INK_TEXT,color))return false;
+    DesktopFileInk *part=&desktop_file_ink[desktop_file_ink_count-1];
+    part->label=label;part->role=role;
     return true;
 }
 
@@ -886,7 +893,7 @@ static void desktop_file_browser(App *a){
         uint32_t symbol_ink=terminal_on?ORANGE:MUTED,label_ink=terminal_on?TEXT:MUTED;
         if(!desktop_file_queue_ink(a,symbol,ICON_TERMINAL,symbol_ink))
             icon(a,ICON_TERMINAL,symbol.x,symbol.y,symbol.w,symbol_ink);
-        if(!desktop_file_queue_ink(a,label,FILE_INK_TEXT,label_ink))
+        if(!desktop_file_queue_label(a,label,label_ink,"Terminal","label"))
             ellipsis(a,label.x,label.y,label.w,desktop_files_own_frame?1:0,label_ink,"Terminal");
         register_labeled_button(a,terminal,D_FILE_TERMINAL,terminal_on,0,tr("Terminal"));
         desktop_file_view_button(a,(Rect){324,toolbar_y,76,toolbar_height});
@@ -914,8 +921,10 @@ static void desktop_file_browser(App *a){
     Rect search=desktop_file_search_box(a);
     Rect sort={search.x+search.w+12,286,details_toggle?168:220,70};
     desktop_tile_surface(a,search,23,A_FS_QUERY);
-    icon(a,ICON_SEARCH,48,305,34,ORANGE);
-    glass_close_inlay(a,search,(Rect){48,305,34,34});
+    Rect search_icon={48,305,34,34};
+    if(!desktop_file_queue_ink(a,search_icon,ICON_SEARCH,ORANGE))
+        icon(a,ICON_SEARCH,search_icon.x,search_icon.y,search_icon.w,ORANGE);
+    glass_close_inlay(a,search,search_icon);
     if(!reflow_list&&a->fs_query[0]){
         raw_text(true);ellipsis(a,99,307,search.w-84,0,TEXT,a->fs_query);raw_text(false);
     }else if(!reflow_list){
@@ -923,9 +932,12 @@ static void desktop_file_browser(App *a){
     }
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid&&!a->fs_select,0,tr("Search in folder"));
     surface(a,sort,23,PANEL,D_FILE_SORT);
-    ellipsis(a,sort.x+16,sort.y+22,sort.w-46,desktop_files_own_frame?1:0,TEXT,a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name");
-    {   /* a drop-down: the chevron points down */
-        int cx=sort.x+sort.w-20,cy=sort.y+sort.h/2;
+    const char *sort_label=a->fs_filters.sort?browser_sort_short[a->fs_filters.sort]:"By name";
+    Rect sort_text={sort.x+16,sort.y+22,sort.w-46,36};
+    if(!desktop_file_queue_label(a,sort_text,TEXT,sort_label,"sort-label"))
+        ellipsis(a,sort_text.x,sort_text.y,sort_text.w,desktop_files_own_frame?1:0,TEXT,sort_label);
+    int cx=sort.x+sort.w-20,cy=sort.y+sort.h/2;
+    if(!desktop_file_queue_ink(a,(Rect){cx-8,cy-8,16,16},FILE_INK_SORT_CHEVRON,MUTED)){
         vector_line(a,cx-6,cy-3,cx,cy+3,2,MUTED);vector_line(a,cx,cy+3,cx+6,cy-3,2,MUTED);
     }
     register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid&&!a->fs_select,0,tr(desktop_file_sort_label));
