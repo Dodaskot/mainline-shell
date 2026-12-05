@@ -82,11 +82,11 @@ while :; do
             fi
             sleep .02
         done
-        echo "Mainline Shell mobile navigation did not publish its control socket." >&2
+        echo "Mainline Shell mobile control did not publish its control socket." >&2
         exit 1
     ) &
     ui_pid=$!
-    python3 -B "$libdir/navigation.py" --mobile "$ui_pid" &
+    python3 -B "$libdir/mobile_control.py" "$ui_pid" &
     navigation_pid=$!
     wait -n -p stopped "$ui_pid" "$navigation_pid"
     if [[ ${stopped:-} == "$ui_pid" ]]; then ui_pid=; fi
@@ -101,7 +101,7 @@ while :; do
     if (( SECONDS - started >= 60 )); then failures=0; fi
     (( ++failures ))
     if (( failures >= 3 )); then
-        echo "Mainline Shell mobile renderer or navigation stopped repeatedly." >&2
+        echo "Mainline Shell mobile renderer or control stopped repeatedly." >&2
         exit 1
     fi
     sleep "$failures"

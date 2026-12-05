@@ -7502,6 +7502,9 @@ static void keyboard_key(App*a,Rect r,uint32_t cp){
 }
 /* The phone shell's keyboard was drawn this frame (mobile_draw_keyboard): its keys rise in the bubble too. */
 static bool mobile_keys_shown;
+#ifdef MAINLINE_SHELL
+static bool session_keyboard_active;
+#endif
 /* The pressed key, large and in a circle above the finger that covers it. */
 static void key_bubble(App*a){
 #ifdef MAINLINE_SHELL
@@ -17410,10 +17413,12 @@ static void usage(FILE*f){
 #include "chrome.h"
 #include "session_lock.h"
 #include "notice_banner.h"
+#include "session_keyboard_wayland.h"
 static const ShellWlMode *const shell_wl_modes[]={
     &chrome_mode,      /* --chrome OUTPUT: panel and dock of one output (direction A) */
     &lock_mode,        /* --lock: session lock (direction C) */
     &banners_mode,     /* --banners: notification banners (direction B) */
+    &keyboard_mode,
 };
 static void shell_wl_modes_usage(FILE*f){
     for(unsigned k=0;k<G_N_ELEMENTS(shell_wl_modes);k++)

@@ -258,13 +258,13 @@ MS_VIEWPORTER = $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml
 MS_DESKTOP = ../compositor/mainline-desktop-v1.xml
 MS_OVERVIEW = ../compositor/mainline-overview-v1.xml
 MS_SESSION_LOCK = $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml
-MS_PROTOCOLS = $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol.c $(MS_WL)/wlr-layer-shell-protocol.c $(MS_WL)/wlr-foreign-toplevel-protocol.c $(MS_WL)/mainline-window-light-v1.c \
+MS_PROTOCOLS = $(MS_WL)/virtual-keyboard-protocol.c $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol.c $(MS_WL)/wlr-layer-shell-protocol.c $(MS_WL)/wlr-foreign-toplevel-protocol.c $(MS_WL)/mainline-window-light-v1.c \
 	$(MS_WL)/fractional-scale-protocol.c $(MS_WL)/viewporter-protocol.c $(MS_WL)/wlr-output-management-protocol.c \
 	$(MS_WL)/mainline-desktop-v1-protocol.c $(MS_WL)/mainline-overview-v1-protocol.c $(MS_WL)/ext-session-lock-v1-protocol.c
 MS_WL_PKGS = wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk gio-unix-2.0 librsvg-2.0
 MS_WL_CFLAGS = $(shell pkg-config --cflags $(MS_WL_PKGS))
 MS_WL_LIBS = $(shell pkg-config --libs $(MS_WL_PKGS)) -ldl
-MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h wayland_surface.h surface_glass.h $(wildcard gpu/glass_*.h) desktop_protocol_client.h icon_theme.h icon_raster.h chrome.h session_lock.h notice_banner.h $(MS_WL)/protocols.stamp
+MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h wayland_surface.h surface_glass.h $(wildcard gpu/glass_*.h) desktop_protocol_client.h icon_theme.h icon_raster.h chrome.h session_lock.h notice_banner.h session_keyboard_wayland.h $(MS_WL)/protocols.stamp
 .PHONY: wayland wayland-clean
 wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-lock-keyboard.so mainline-lock-keyboard-4.so mainline-shell-keyboard mainline-shell-output-modes
 
@@ -274,20 +274,15 @@ mainline-shell-output-modes: output_modes.c wayland-protocols/wlr-output-managem
 	wayland-scanner private-code wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/output-management-protocol.c
 	$(CC) $(CFLAGS) -std=gnu11 -I$(MS_WL) $(shell pkg-config --cflags wayland-client) output_modes.c $(MS_WL)/output-management-protocol.c $(LDFLAGS) -o $@ $(shell pkg-config --libs wayland-client)
 
-MS_KEYBOARD_LIBS = gtk-layer-shell-0 gdk-wayland-3.0 gtk+-3.0 wayland-client xkbcommon fontconfig
-mainline-shell-keyboard: session_keyboard.c keyboard_rows.h wayland-protocols/virtual-keyboard-unstable-v1.xml
-	mkdir -p $(MS_WL)
-	wayland-scanner client-header wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-client.h
-	wayland-scanner private-code wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-protocol.c
-	$(CC) $(CFLAGS) -I$(MS_WL) $(shell pkg-config --cflags $(MS_KEYBOARD_LIBS)) session_keyboard.c $(MS_WL)/virtual-keyboard-protocol.c $(LDFLAGS) -o $@ $(shell pkg-config --libs $(MS_KEYBOARD_LIBS))
-
 mainline-lock-keyboard.so: GTKLOCK_ABI_MAJOR = 5
 mainline-lock-keyboard-4.so: GTKLOCK_ABI_MAJOR = 4
 mainline-lock-keyboard.so mainline-lock-keyboard-4.so: lock_keyboard.c keyboard_rows.h lock_labels.h lock_cover.h lock_status.h font_data.h clock_font.h
 	$(CC) $(CFLAGS) -DGTKLOCK_ABI_MAJOR=$(GTKLOCK_ABI_MAJOR) -fPIC -shared lock_keyboard.c $(LDFLAGS) -o $@ $(shell pkg-config --cflags --libs gtk+-3.0)
 
-$(MS_WL)/protocols.stamp: Makefile $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_DESKTOP) $(MS_OVERVIEW) $(MS_SESSION_LOCK)
+$(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v1.xml $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_DESKTOP) $(MS_OVERVIEW) $(MS_SESSION_LOCK)
 	mkdir -p $(MS_WL)
+	wayland-scanner client-header wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-client.h
+	wayland-scanner private-code wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-protocol.c
 	wayland-scanner client-header $(MS_DESKTOP) $(MS_WL)/mainline-desktop-v1-client-protocol.h
 	wayland-scanner private-code $(MS_DESKTOP) $(MS_WL)/mainline-desktop-v1-protocol.c
 	wayland-scanner client-header $(MS_OVERVIEW) $(MS_WL)/mainline-overview-v1-client-protocol.h
@@ -312,8 +307,13 @@ $(MS_WL)/protocols.stamp: Makefile $(WAYLAND_PROTOCOLS)/stable/presentation-time
 	wayland-scanner private-code $(MS_VIEWPORTER) $(MS_WL)/viewporter-protocol.c
 	touch $@
 
-mainline-shell: $(MS_RENDERER_DEPS)
-	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -I$(MS_WL) $(MS_WL_CFLAGS) recovery_ui.c json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
+$(MS_WL)/recovery-ui.o: $(MS_RENDERER_DEPS)
+	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -Dmain=mainline_shell_run -I$(MS_WL) $(MS_WL_CFLAGS) -c recovery_ui.c -o $@
+
+# Separate ELF identity for the compositor's virtual-keyboard authorization.
+mainline-shell-keyboard: MS_ENTRY = -DMAINLINE_SHELL_KEYBOARD
+mainline-shell mainline-shell-keyboard: wayland_entry.c $(MS_WL)/recovery-ui.o
+	$(CC) $(CFLAGS) -std=c11 $(MS_ENTRY) -I$(MS_WL) $(MS_WL_CFLAGS) wayland_entry.c $(MS_WL)/recovery-ui.o json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
 
 mainline-shell-glass-gpu: gpu/glass_gpu.c $(wildcard gpu/*.h)
 	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL gpu/glass_gpu.c $(LDFLAGS) -o $@ -ldl -lm
