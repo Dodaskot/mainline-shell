@@ -160,9 +160,30 @@ static const char *icon_theme_name(void){
     return name;
 }
 
+/* Answers already found, so a surface redrawn for a new window list does not walk the themes again. */
+enum { ICON_THEME_ANSWERS=128 };
+static struct { char name[208]; int size,scale; char path[PATH_MAX]; bool found; } icon_theme_answers[ICON_THEME_ANSWERS];
+static unsigned icon_theme_answer_next;
+
+static bool icon_theme_search(const char *name,int size,int scale,char *out,size_t out_size);
 /* The file of icon NAME (a theme name, or an absolute path) for SIZE x SCALE device pixels. */
 static bool icon_theme_lookup(const char *name,int size,int scale,char *out,size_t out_size){
-    if(!name||!*name||size<=0)return false;
+    if(!name||!*name||size<=0||strlen(name)>=sizeof(icon_theme_answers[0].name))return false;
+    for(unsigned n=0;n<ICON_THEME_ANSWERS;n++)
+        if(icon_theme_answers[n].size==size&&icon_theme_answers[n].scale==scale&&!strcmp(icon_theme_answers[n].name,name)){
+            if(icon_theme_answers[n].found)copy(out,out_size,icon_theme_answers[n].path);
+            return icon_theme_answers[n].found;
+        }
+    char path[PATH_MAX]="";
+    bool found=icon_theme_search(name,size,scale,path,sizeof(path));
+    unsigned slot=icon_theme_answer_next++%ICON_THEME_ANSWERS;
+    copy(icon_theme_answers[slot].name,sizeof(icon_theme_answers[slot].name),name);
+    icon_theme_answers[slot].size=size;icon_theme_answers[slot].scale=scale;icon_theme_answers[slot].found=found;
+    copy(icon_theme_answers[slot].path,sizeof(icon_theme_answers[slot].path),path);
+    if(found)copy(out,out_size,path);
+    return found;
+}
+static bool icon_theme_search(const char *name,int size,int scale,char *out,size_t out_size){
     if(name[0]=='/'){if(!icon_theme_file(name))return false;copy(out,out_size,name);return true;}
     if(strchr(name,'/')||strlen(name)>200)return false;
     scale=MAX(1,scale);
@@ -194,7 +215,33 @@ static bool icon_theme_gicon(GIcon *icon,int size,char *out,size_t out_size){
 /* The desktop entry of a window's app_id or a desktop ID (with or without .desktop): its ID, name and icon file.
    As desktop.py window_icons: the entry with that ID, StartupWMClass or last component, else the app_id as an
    icon name, else application-x-executable. */
+static bool icon_theme_app_search(const char *app_id,int size,char *id,size_t id_size,char *name,size_t name_size,char *icon,size_t icon_size);
+/* Desktop entries of the windows seen: the full scan of the entries runs once for an app_id. */
+enum { ICON_THEME_APPS=64 };
+static struct { char app_id[192],id[256],name[192],icon[PATH_MAX]; int size; bool used; } icon_theme_apps[ICON_THEME_APPS];
+static unsigned icon_theme_app_next;
 static __attribute__((unused)) bool icon_theme_app(const char *app_id,int size,char *id,size_t id_size,char *name,size_t name_size,char *icon,size_t icon_size){
+    if(!app_id||strlen(app_id)>=sizeof(icon_theme_apps[0].app_id))
+        return icon_theme_app_search(app_id,size,id,id_size,name,name_size,icon,icon_size);
+    for(unsigned n=0;n<ICON_THEME_APPS;n++){
+        if(!icon_theme_apps[n].used||icon_theme_apps[n].size!=size||strcmp(icon_theme_apps[n].app_id,app_id))continue;
+        if(id)copy(id,id_size,icon_theme_apps[n].id);
+        if(name)copy(name,name_size,icon_theme_apps[n].name);
+        copy(icon,icon_size,icon_theme_apps[n].icon);
+        return icon[0]!=0;
+    }
+    unsigned slot=icon_theme_app_next++%ICON_THEME_APPS;
+    bool found=icon_theme_app_search(app_id,size,icon_theme_apps[slot].id,sizeof(icon_theme_apps[slot].id),
+                                     icon_theme_apps[slot].name,sizeof(icon_theme_apps[slot].name),
+                                     icon_theme_apps[slot].icon,sizeof(icon_theme_apps[slot].icon));
+    copy(icon_theme_apps[slot].app_id,sizeof(icon_theme_apps[slot].app_id),app_id);
+    icon_theme_apps[slot].size=size;icon_theme_apps[slot].used=true;
+    if(id)copy(id,id_size,icon_theme_apps[slot].id);
+    if(name)copy(name,name_size,icon_theme_apps[slot].name);
+    copy(icon,icon_size,icon_theme_apps[slot].icon);
+    return found;
+}
+static bool icon_theme_app_search(const char *app_id,int size,char *id,size_t id_size,char *name,size_t name_size,char *icon,size_t icon_size){
     if(id)id[0]=0;
     if(name)name[0]=0;
     icon[0]=0;

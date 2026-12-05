@@ -23,6 +23,29 @@ def base_dirs():
     return [home / ".icons", data_home / "icons", *(item / "icons" for item in data_dirs)], data_dirs
 
 
+_LISTINGS = {}
+
+
+def listing(directory):
+    """The file names of DIRECTORY (a string), read once: a theme has hundreds of directories."""
+    names = _LISTINGS.get(directory)
+    if names is None:
+        try:
+            names = frozenset(os.listdir(directory))
+        except OSError:
+            names = frozenset()
+        _LISTINGS[directory] = names
+    return names
+
+
+def candidate(directory, name, extension):
+    file = f"{name}.{extension}"
+    if file not in listing(str(directory)):
+        return None
+    path = directory / file
+    return path if usable(path) else None
+
+
 def usable(path):
     try:
         info = path.stat()
@@ -115,25 +138,38 @@ def distance(entry, size, scale):
     return 0
 
 
+def theme_index(theme, bases):
+    """Every icon file of THEME by name, in the spec's order (directory, base directory, extension): built once from
+    the directory listings, as GTK's icon-theme.cache would give it."""
+    index = getattr(theme, "index", None)
+    if index is not None:
+        return index
+    index = {}
+    for number, entry in enumerate(theme.dirs):
+        for base in bases:
+            location = os.path.join(base, theme.name, entry["path"])
+            found = {}
+            for file in listing(location):
+                stem, dot, extension = file.rpartition(".")
+                if dot and extension in EXTENSIONS:
+                    found.setdefault(stem, []).append(extension)
+            for stem, extensions in found.items():
+                for extension in sorted(extensions, key=EXTENSIONS.index):
+                    index.setdefault(stem, []).append((number, os.path.join(location, f"{stem}.{extension}")))
+    theme.index = index
+    return index
+
+
 def lookup_in(theme, name, size, scale, bases):
-    for entry in theme.dirs:
-        if not matches(entry, size, scale):
-            continue
-        for base in bases:
-            for extension in EXTENSIONS:
-                path = base / theme.name / entry["path"] / f"{name}.{extension}"
-                if usable(path):
-                    return path
+    candidates = theme_index(theme, bases).get(name, ())
+    for number, path in candidates:
+        if matches(theme.dirs[number], size, scale) and usable(Path(path)):
+            return Path(path)
     best, closest = None, None
-    for entry in theme.dirs:
-        gap = distance(entry, size, scale)
-        if closest is not None and gap >= closest:
-            continue
-        for base in bases:
-            for extension in EXTENSIONS:
-                path = base / theme.name / entry["path"] / f"{name}.{extension}"
-                if (closest is None or gap < closest) and usable(path):
-                    best, closest = path, gap
+    for number, path in candidates:
+        gap = distance(theme.dirs[number], size, scale)
+        if (closest is None or gap < closest) and usable(Path(path)):
+            best, closest = Path(path), gap
     return best
 
 
@@ -204,8 +240,8 @@ class IconTheme:
                 return found
         for directory in self.data_dirs:
             for extension in EXTENSIONS:
-                path = directory / "pixmaps" / f"{name}.{extension}"
-                if usable(path):
+                path = candidate(directory / "pixmaps", name, extension)
+                if path:
                     return path
         return None
 
