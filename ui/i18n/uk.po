@@ -10182,3 +10182,6 @@ msgstr "Ця прив’язка має пріоритет над"
 
 msgid "Unsupported binding"
 msgstr "Непідтримувана прив’язка"
+
+msgid "Unavailable in this session"
+msgstr "Недоступно в цьому сеансі"

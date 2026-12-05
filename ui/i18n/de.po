@@ -10050,3 +10050,6 @@ msgstr "Diese Definition hat Vorrang vor"
 
 msgid "Unsupported binding"
 msgstr "Nicht unterstütztes Tastenkürzel"
+
+msgid "Unavailable in this session"
+msgstr "In dieser Sitzung nicht verfügbar"
