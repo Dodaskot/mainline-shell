@@ -176,10 +176,14 @@ static void chrome_power_sheet(void){
         {"Log out","logout",D_LOGOUT,1,controls.logout_available,true},{"Restart","reboot",ICON_ROTATE,2,controls.restart_available,true},
         {"Power off","poweroff",A_POWER,3,controls.poweroff_available,true}};
     for(unsigned n=0;n<G_N_ELEMENTS(choices);n++){
-        Rect r=chrome_next_row(48);
+        const char *detail=choices[n].enabled?NULL:tr("Unavailable in this session");
+        Rect r=chrome_next_row(detail?55:48);
         if(chrome_row_visible(r)){
             ChromeControl *c=chrome_control(r,choices[n].ask?"ask-power":"power",choices[n].value,SHELL_WL_ROLE_BUTTON,-1);
-            if(c)mobile_power_row(sheet.app,r,tr(choices[n].label),c->id,choices[n].glyph,choices[n].tone,choices[n].enabled);
+            if(c){
+                if(detail)copy(c->description,sizeof(c->description),detail);
+                mobile_power_row(sheet.app,r,tr(choices[n].label),c->id,choices[n].glyph,choices[n].tone,choices[n].enabled,detail);
+            }
         }
         if(cp.confirm[0]&&!strcmp(cp.confirm,choices[n].value)){
             chrome_note(tr(desktop_power_warning));

@@ -123,12 +123,15 @@ static void mobile_power_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
     ICON_PATH(34,16,42,24,34,32);
 }
 
-static void mobile_power_row(App *a,Rect r,const char *label,int action,int glyph,int tone,bool enabled){
+static void mobile_power_row(App *a,Rect r,const char *label,int action,int glyph,int tone,bool enabled,const char *detail){
     desktop_settings_tile(a,r,action,16,tone);
     mobile_power_icon(a,glyph,r.x+12,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
     icon(a,ICON_CHEVRON,r.x+r.w-29,r.y+(r.h-18)/2,18,MUTED);
-    mobile_home_label(a,(Rect){r.x+48,r.y,r.w-82,r.h},MOBILE_FONT_BODY,2,
-                      enabled?TEXT:MUTED,tr(label),false);
+    if(detail){
+        mobile_home_label(a,(Rect){r.x+48,r.y+3,r.w-82,26},MOBILE_FONT_BODY,1,MUTED,tr(label),false);
+        mobile_home_label(a,(Rect){r.x+48,r.y+27,r.w-82,r.h-29},MOBILE_FONT_SECONDARY,1,MUTED,detail,false);
+    }else mobile_home_label(a,(Rect){r.x+48,r.y,r.w-82,r.h},MOBILE_FONT_BODY,2,
+                            enabled?TEXT:MUTED,tr(label),false);
     register_labeled_button(a,r,action,enabled,0,tr(label));
 }
 
@@ -155,7 +158,7 @@ static void render_mobile_power(App *a,Rect view){
     for(int n=0;n<count;n++){
         Rect row={view.x+(n%columns)*(width+gap),y+(n/columns)*stride,width,MOBILE_SYSTEM_ROW_LP};
         if(row.y>=view.y+view.h||row.y+row.h<=view.y)continue;
-        mobile_power_row(a,row,options[n].label,options[n].action,options[n].glyph,options[n].tone,options[n].enabled);
+        mobile_power_row(a,row,options[n].label,options[n].action,options[n].glyph,options[n].tone,options[n].enabled,NULL);
     }
     if(unavailable){
         Rect note={view.x+6,y+rows*stride,view.w-12,key};
