@@ -388,6 +388,7 @@ static void mobile_dock_layout(App *a, MobileDock *d, Rect bar, bool column) {
         d->slot = MOBILE_DOCK_SLOT_LP; d->room = d->strip.w;
     }
     d->content = d->count * d->slot;
+    if (mobile_dock.column != column) { mobile_dock.scroll = 0.f; mobile_dock.fling_at = 0; mobile_dock.dragging = false; }
     mobile_dock.strip = d->strip; mobile_dock.column = column;
     mobile_dock.room = d->room; mobile_dock.content = d->content; mobile_dock.count = d->count;
     mobile_dock.scroll = mobile_dock_scroll_now(a, d);

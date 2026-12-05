@@ -622,7 +622,7 @@ static struct {
 
 static bool mobile_files_back_out(App *a){
     if(!desktop_mobile_session||!mobile_files_entry.set||a->screen!=FILE_BROWSER||a->fs_select||
-       desktop_files.menu!=FILE_MENU_NONE||browser_filtered(a)||a->job.pid)return false;
+       desktop_files.menu!=FILE_MENU_NONE||browser_filtered(a))return false;
     const FileVolume *volume=current_volume(a);
     if(!volume||strcmp(volume->id,mobile_files_entry.volume)||strcmp(a->fs_path,mobile_files_entry.path))return false;
     /* still the folder that page opened: nothing of Files' lies between them on the trail */
