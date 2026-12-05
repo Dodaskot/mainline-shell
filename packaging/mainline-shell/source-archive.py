@@ -28,6 +28,7 @@ def selected(name: str) -> bool:
             'aur/PKGBUILD', 'aur/.SRCINFO', 'aur-kit.py', 'debian/control', 'debian/rules',
             'debian/changelog', 'debian/copyright', 'debian/source/format',
             'desktop/PKGBUILD.in', 'desktop/build-arch.sh',
+            'pam/mainline-shell',
             'mobile-native/README.md', 'mobile-native/control.in', 'mobile-native/sources.sha256',
             'mobile-native/fetch-sources.sh', 'mobile-native/build-private.sh', 'mobile-native/build-deb.sh',
             'mobile-native/build-shell.sh', 'mobile-native/build-receipt.py',
