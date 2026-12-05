@@ -224,12 +224,28 @@ def exercise(stage, control, result):
         wait_for(lambda: not state()["windows"][0]["fullscreen"], "fullscreen exits to mobile maximization", session)
         maximized = capture("landscape-restored-maximized", selection=False, fullscreen=False)
         assert maximized["window"]["maximized"] and maximized["client"]["text"] == "  this selection"
+        # The external app owns the output except for the bottom bar and
+        # transparent top edge. A downward edge swipe raises the native panel.
+        pointer.send(f"move {width//2} 4 {width} {height}")
+        pointer.send("press")
+        for y in (16, 36, 64, 96, 128):
+            pointer.send(f"move {width//2} {y} {width} {height}")
+        pointer.send("release")
+
+        def panel_visible():
+            path = result / "external-edge-panel.png"
+            subprocess.run(["grim", path], env=env, check=True, timeout=3)
+            text = subprocess.run(["tesseract", str(path), "stdout", "--psm", "11"],
+                                  capture_output=True, text=True, timeout=5).stdout.lower()
+            return "brightness" in text or "airplane" in text or "bluetooth" in text
+
+        wait_for(panel_visible, "top edge raises Panel over external app", session)
         assert fixture.poll() is None
         keyboard_or_logout(b"logout")
         assert session.wait(timeout=12) == 0
         return {"portrait": before, "portrait_osk": portrait, "portrait_270_osk": reverse, "landscape_osk": landscape,
                 "scaled_osk": scaled, "landscape_typed_osk": typed, "landscape_restored": restored,
-                "restored_maximized": maximized, "keyboard_delivered": "Space"}
+                "restored_maximized": maximized, "keyboard_delivered": "Space", "external_edge_panel": True}
 
 
 if __name__ == "__main__":
