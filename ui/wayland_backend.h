@@ -3035,8 +3035,9 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         fprintf(stderr,"shell-profile submit frame=%u draw_us=%" PRIu64 " helper_us=%" PRIu64 " copy_us=%" PRIu64 " compose_us=%" PRIu64 " light_only=%d\n",
             w->page.submitted+1,(start_ns-shell_profile.draw_ns)/1000,(read_ns-start_ns)/1000,(copy_ns-read_ns)/1000,(composed-copy_ns)/1000,light_only);
         if(read_ns!=start_ns)
-            fprintf(stderr,"shell-profile glass frame=%u upload_us=%u draw_us=%u requested_rows=%u\n",
-                w->page.submitted+1,gg.last.upload_us,gg.last.draw_us,rows?rows:(unsigned)NH);
+            fprintf(stderr,"shell-profile glass frame=%u upload_us=%u draw_us=%u requested_rows=%u light_stamp=%u light=%a,%a,%a\n",
+                    w->page.submitted+1,gg.last.upload_us,gg.last.draw_us,rows?rows:(unsigned)NH,
+                    glass_live.stamp,(double)glass_live.azimuth,(double)glass_live.height_exact,(double)glass_live.power_exact);
         profile_commit(w->page.surface,w->page.submitted+1);
     }
     if(b->alpha&&w->mobile)shell_wl_cut_out_cards(b,w);
