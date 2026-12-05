@@ -29,7 +29,7 @@ static void desktop_system_update_output(App *a){
     char name[128]="";
     for(unsigned n=0;n<MS_WL_OUTPUTS;n++){
         const ShellWlOutput *output=&shell_wl.outputs[n];
-        if(!output->entered||output->width<=0||output->height<=0)continue;
+        if(!((shell_wl.page.entered>>n)&1u)||output->width<=0||output->height<=0)continue;
         bool rotated=(output->transform&1)!=0;
         snprintf(name,sizeof(name),"%d × %d%s%s",rotated?output->height:output->width,
                  rotated?output->width:output->height,output->connector[0]?"  ·  ":"",output->connector);
@@ -38,10 +38,10 @@ static void desktop_system_update_output(App *a){
     for(unsigned n=0;n<a->sys_row_count;n++){
         SysRow *row=&a->sys_rows[n];
         if(!strcmp(row->label,"Display"))copy(row->value,sizeof(row->value),name[0]?name:tr("Display unavailable"));
-        if(!strcmp(row->label,"Wayland surface")&&shell_wl.width>0&&shell_wl.height>0){
+        if(!strcmp(row->label,"Wayland surface")&&shell_wl.page.width>0&&shell_wl.page.height>0){
             int raster_width,raster_height;
             unsigned scale=shell_wl_raster_size(&shell_wl,&raster_width,&raster_height);
-            snprintf(row->value,sizeof(row->value),"%d × %d  ·  %u%%",shell_wl.width,shell_wl.height,
+            snprintf(row->value,sizeof(row->value),"%d × %d  ·  %u%%",shell_wl.page.width,shell_wl.page.height,
                      (scale*100+SHELL_SCALE_DENOMINATOR/2)/SHELL_SCALE_DENOMINATOR);
         }
     }
@@ -67,11 +67,11 @@ static void desktop_system_read(App *a){
     char *distro=g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME);
     desktop_system_row(a,"Operating system",distro?distro:desktop_state.os_name);
     g_free(distro);
-    if(shell_wl.surface)desktop_system_row(a,"Session","Mainline Shell · Wayland");
+    if(shell_wl.page.surface)desktop_system_row(a,"Session","Mainline Shell · Wayland");
     struct utsname kernel;
     bool have_kernel=uname(&kernel)==0;
     if(have_kernel)desktop_system_row(a,"Architecture",kernel.machine);
-    if(shell_wl.surface)desktop_system_row(a,"Display",tr("Display unavailable"));
+    if(shell_wl.page.surface)desktop_system_row(a,"Display",tr("Display unavailable"));
     FILE *cpu=fopen("/proc/cpuinfo","re");
     char line[512];
     if(cpu){
@@ -106,7 +106,7 @@ static void desktop_system_read(App *a){
         desktop_system_row(a,"Logical CPUs online",line);
     }
     desktop_system_row(a,"Available memory",available);
-    if(shell_wl.surface)desktop_system_row(a,"Wayland surface",tr("Unavailable"));
+    if(shell_wl.page.surface)desktop_system_row(a,"Wayland surface",tr("Unavailable"));
     desktop_system_update_output(a);
     if(desktop_own_glass_frame)desktop_system_read_storage();
 }
