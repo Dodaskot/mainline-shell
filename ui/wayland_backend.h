@@ -50,7 +50,8 @@ typedef struct {
 } ShellReflowBackdrop;
 #include "wayland_surface.h"
 /* Protocols a mode (shell_modes, recovery_ui.c) binds besides the connection's own. */
-enum { SHELL_WL_BIND_DESKTOP=1, SHELL_WL_BIND_OVERVIEW=2, SHELL_WL_BIND_SESSION_LOCK=4 };
+#include "virtual-keyboard-client.h"
+enum { SHELL_WL_BIND_DESKTOP=1, SHELL_WL_BIND_OVERVIEW=2, SHELL_WL_BIND_SESSION_LOCK=4, SHELL_WL_BIND_VIRTUAL_KEYBOARD=8 };
 /* The connection, and the page's own state beside its surface (shell_wl.page). */
 typedef struct ShellWayland {
     App *app;
@@ -61,6 +62,7 @@ typedef struct ShellWayland {
     bool extra_surfaces;                               /* bind what made surfaces need (viewporter, fractional) */
     unsigned mode_globals;                             /* SHELL_WL_BIND_*: the protocols a mode asked for */
     struct ext_session_lock_manager_v1 *session_lock_manager;
+    struct zwp_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
     struct mainline_overview_v1 *overview;
     ShellReflowBackdrop reflow_backdrop;
     struct wl_display *display;
@@ -1995,6 +1997,9 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
         w->toplevel_manager=wl_registry_bind(r,name,&zwlr_foreign_toplevel_manager_v1_interface,version<3?version:3);
         zwlr_foreign_toplevel_manager_v1_add_listener(w->toplevel_manager,&shell_wl_toplevel_listener,w);
     }
+    else if((w->mode_globals&SHELL_WL_BIND_VIRTUAL_KEYBOARD)&&!w->virtual_keyboard_manager&&!strcmp(interface,zwp_virtual_keyboard_manager_v1_interface.name)){
+        w->virtual_keyboard_manager=wl_registry_bind(r,name,&zwp_virtual_keyboard_manager_v1_interface,1);
+    }
     else if(desktop_client_global(r,name,interface,version)){}
     else if((w->mode_globals&SHELL_WL_BIND_SESSION_LOCK)&&!w->session_lock_manager&&!strcmp(interface,ext_session_lock_manager_v1_interface.name)){
         w->session_lock_manager=wl_registry_bind(r,name,&ext_session_lock_manager_v1_interface,1);
@@ -2216,6 +2221,7 @@ static bool shell_wl_open(App*a,bool layer){
     const char*profile=getenv("MAINLINE_SHELL_PROFILE");shell_profile.enabled=profile&&!strcmp(profile,"1");
     const char*session=getenv("MAINLINE_SHELL_SESSION_PROFILE"),*direct=getenv("MAINLINE_SHELL_DIRECT");
     w->mobile=desktop_mobile_session=layer&&session&&!strcmp(session,"mobile")&&direct&&!strcmp(direct,"1");
+    w->extra_surfaces=w->mobile;
     const char*size=getenv("MAINLINE_SHELL_SIZE");int sw,sh;
     unsigned page=desktop_window_index(desktop_window_page);
     desktop_own_glass_frame=!layer&&page&&direct&&!strcmp(direct,"1")&&(!session||strcmp(session,"mobile"));
@@ -2994,6 +3000,7 @@ static void shell_wl_close(void){
     shell_wl_surfaces_close();
     desktop_client_close();
     if(w->session_lock_manager)ext_session_lock_manager_v1_destroy(w->session_lock_manager);
+    if(w->virtual_keyboard_manager)zwp_virtual_keyboard_manager_v1_destroy(w->virtual_keyboard_manager);
     if(w->overview)mainline_overview_v1_destroy(w->overview);
     if(w->data_manager)wl_data_device_manager_destroy(w->data_manager);
     if(w->page.frame)wl_callback_destroy(w->page.frame);
@@ -3101,6 +3108,51 @@ static int shell_wl_mode_run(App *a,unsigned smoke_frames){
     shell_wl_close();
     return rc;
 }
+/* A transparent top-edge gesture catcher only while an external app is
+ * in front. It reserves no work area and never receives keyboard focus. */
+static ShellWlSurface *mobile_panel_edge;
+static bool mobile_edge_down;
+static double mobile_edge_x,mobile_edge_y;
+static void mobile_edge_render(ShellWlSurface *s,App *a){
+    (void)a;
+    shell_wl_surface_strip(s,0,0,MIN(s->width,CW),s->height);
+}
+static void mobile_edge_finish(ShellWlSurface *s,App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
+    (void)s;(void)a;(void)grid;
+    memset(buffer->pixels,0,(size_t)buffer->width*buffer->height*sizeof(uint32_t));
+}
+static bool mobile_edge_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent event,double x,double y,uint32_t button){
+    (void)s;(void)a;
+    if(event==SHELL_WL_PRESS&&(!button||button==BTN_LEFT)){
+        mobile_edge_down=true;mobile_edge_x=x;mobile_edge_y=y;
+    }else if(event==SHELL_WL_CANCEL||event==SHELL_WL_LEAVE){
+        mobile_edge_down=false;
+    }else if(event==SHELL_WL_RELEASE){
+        if(mobile_edge_down&&y-mobile_edge_y>=32&&y-mobile_edge_y>fabs(x-mobile_edge_x))
+            shell_wl_panel=1;
+        mobile_edge_down=false;
+    }
+    return true;
+}
+static void mobile_edge_closed(ShellWlSurface *s,App *a){
+    (void)s;(void)a;mobile_panel_edge=NULL;mobile_edge_down=false;
+}
+static const ShellWlSurfaceOps mobile_edge_ops={
+    .render=mobile_edge_render,.finish=mobile_edge_finish,.pointer=mobile_edge_pointer,.closed=mobile_edge_closed,
+};
+static void mobile_edge_update(bool wanted){
+    if(wanted&&!mobile_panel_edge){
+        ShellWlSurfaceSpec spec={
+            .role=SHELL_WL_LAYER,.name="mainline-panel-edge",.title="Panel gesture edge",
+            .layer=SHELL_WL_LAYER_OVERLAY,.anchor=SHELL_WL_ANCHOR_TOP|SHELL_WL_ANCHOR_LEFT|SHELL_WL_ANCHOR_RIGHT,
+            .height=12,.exclusive_zone=-1,.keyboard=SHELL_WL_KEYBOARD_NONE,.ops=&mobile_edge_ops,
+        };
+        mobile_panel_edge=shell_wl_surface_create(&spec);
+    }else if(!wanted&&mobile_panel_edge){
+        shell_wl_surface_destroy(mobile_panel_edge);
+        mobile_panel_edge=NULL;mobile_edge_down=false;
+    }
+}
 static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_helper,const char*gpu_libs){
     if(geteuid()==0){fprintf(stderr,"mainline-shell: run the Wayland session as an ordinary user\n");return 2;}
     if(shell_wl_mode)return shell_wl_mode_run(a,smoke_frames);
@@ -3180,6 +3232,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             }
             if(alone!=mobile_dock_alone){mobile_dock_alone=alone;a->focus=-1;a->dirty=true;}
             if(shell_wl_geometry_wanted(w)!=w->geometry)a->dirty=true;
+            mobile_edge_update(alone&&!a->locked);
         }
         if(shell_wl_home){
             shell_wl_home=0;shell_wl_set_overlay(w->mobile);tap_action(a,A_NAV_HOME);a->dirty=true;

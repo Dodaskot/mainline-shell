@@ -44,7 +44,7 @@ static const struct { const char *key,*label,*page,*app_id; int glyph,tone; } ch
     {"apps","Apps",NULL,"org.dodaskot.MainlineShell.Apps",ICON_LAYERS,3},
     {"files","Files","files","org.dodaskot.MainlineShell.Files",A_FILES,2},
     {"browser","Browser","browser","org.dodaskot.MainlineShell.Browser",ICON_BROWSER,4},
-    {"terminal","Terminal",NULL,"org.dodaskot.MainlineShell.Terminal",ICON_TERMINAL,3},
+    {"terminal","Terminal","terminal","org.dodaskot.MainlineShell.Terminal",ICON_TERMINAL,3},
     {"player","Player","player","org.dodaskot.MainlineShell.Player",ICON_PLAY_OUTLINE,5},
     {"settings","Settings","settings","org.dodaskot.MainlineShell.Settings",ICON_TUNE,3},
 };

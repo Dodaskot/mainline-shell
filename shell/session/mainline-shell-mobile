@@ -36,16 +36,10 @@ set -- "$libdir/mainline-compositor" "$@" -- "$libdir/mobile-session-start"
 if [ "$MAINLINE_SHELL_NESTED" -eq 0 ]; then
     # Hold the low-level inhibitor for the whole login. The compositor can
     # handle a physical power key only after logind transfers that authority.
-    command -v systemd-inhibit >/dev/null 2>&1 || {
-        echo "The native mobile session needs systemd-inhibit to handle the power button." >&2
-        exit 1
-    }
     if [ -z "${DBUS_SESSION_BUS_ADDRESS-}" ]; then
         set -- dbus-run-session -- "$@"
     fi
-    exec systemd-inhibit --what=handle-power-key --mode=block --who="Mainline Shell" \
-        --why="Lock the mobile session on a short power-button press" \
-        env MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK=1 "$@"
+    exec python3 "$libdir/mobile_inhibit.py" "$@"
 fi
 
 # Give this compositor and D-Bus-activated services their own runtime. The

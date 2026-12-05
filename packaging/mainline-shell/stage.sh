@@ -62,7 +62,11 @@ if [ "$profile" = desktop ]; then
     install -Dm644 "$root/shell/session/mainline-shell-desktop.desktop" "$share/wayland-sessions/mainline-shell-desktop.desktop"
     install -Dm644 "$root/compositor/LICENSE.tinywl" "$share/licenses/mainline-shell/LICENSE.tinywl"
 else
-    install -m644 "$root/shell/session/navigation.py" "$lib/navigation.py"
+    if [ "$profile" = mobile-direct ]; then
+        install -m644 "$root/shell/session/mobile_control.py" "$root/shell/session/mobile_inhibit.py" "$lib/"
+    else
+        install -m644 "$root/shell/session/navigation.py" "$lib/navigation.py"
+    fi
     if [ "$profile" = mobile-direct ]; then
         install -m644 "$root/shell/session/desktop_widgets.py" "$root/shell/session/desktop_state.py" "$lib/"
     else

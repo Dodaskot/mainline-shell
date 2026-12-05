@@ -557,7 +557,7 @@ static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
     }else desktop_settings_tile(a,panel,0,16,-1);
     a->keyboard_count=0;mobile_keys_shown=true;
     const char *rows[4];
-    keyboard_layout_rows(rows,a->kb_symbols,a->kb_uk,false);
+    keyboard_layout_rows(rows,a->kb_symbols,a->kb_uk,session_keyboard_active);
     int x=panel.x+pad,y=panel.y+pad;
     for(int n=0;n<3;n++)mobile_keyboard_letters(a,rows[n],x,y+n*step,inner,height,gap);
     /* Shift, the last letters, Delete */
