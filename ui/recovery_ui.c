@@ -1578,6 +1578,18 @@ static inline unsigned int drop_level(float d,float reach,unsigned int strength)
     if(d>=reach)return 0u;
     float s=(d+reach)/(2.f*reach);return (unsigned int)((float)strength*(1.f-s*s*(3.f-2.f*s))+.5f);
 }
+/* One row of a shadow: LEVEL from FIRST to LAST, laid beside the caster's own shape, whose inside keeps clear. */
+static void drop_row(uint32_t*pixels,int y,int first,int last,int l,int t,int r,int bt,float own,const uint8_t*level,uint32_t color){
+    if(last<=first)return;
+    uint32_t*row=pixels+(size_t)y*NW;
+    if(y<t||y>=bt){canvas_span_alpha(row+first,level+first,last-first,color);return;}
+    float fy=(float)y+.5f,ky=fy<(float)t+own?(float)t+own-fy:(fy>(float)bt-own?fy-((float)bt-own):0.f);
+    int inset=ky>0.f?(int)ceilf(own-sqrtf(fmaxf(0.f,own*own-ky*ky))):0,kl=l+inset,kr=r-inset;
+    if(kl>last)kl=last;
+    if(kr<first)kr=first;
+    if(kl>first)canvas_span_alpha(row+first,level+first,kl-first,color);
+    if(last>kr)canvas_span_alpha(row+kr,level+kr,last-kr,color);
+}
 /* A pane's contact shadow, or in a light colour its halo (2026-11-29, the owner: «convex, with shadows, higher»):
    the rounded shape (L, T, R, B) with corners of RAD moved by (DX, DY), as soft as BLUR native pixels, STRENGTH of
    255 where whole, kept out of the shape itself (a glass button shows no shadow inside itself). The distance is taken
@@ -1585,57 +1597,63 @@ static inline unsigned int drop_level(float d,float reach,unsigned int strength)
    down, the shadow of a square: under a pill or a round tile it filled the square corners outside the curve with
    its whole strength, a dark blot at each corner, and it ended at a twentieth of its strength in a line (2026-12-04,
    the owner: «the shadows are crooked, the outer corners are smeared with black»). Only the band round the shape is
-   worked out: the rows above and below its straight run take one level each. */
+   worked out: beside its straight sides one run across serves every row, and a row round its corners is worked out
+   once for itself and its mirror below. */
 static void canvas_drop_shadow(uint32_t*pixels,Bounds b,int l,int t,int r,int bt,float rad,int dx,int dy,int blur,uint32_t color,unsigned int strength){
     if(blur<2)blur=2;
     if(blur>64)blur=64;
     if(r<=l||bt<=t||!strength)return;
-    int sl=l+dx,st=t+dy,sr=r+dx,sb=bt+dy,x0=sl-blur,x1=sr+blur,y0=st-blur,y1=sb+blur;
+    if(strength>255u)strength=255u;
+    int sl=l+dx,st=t+dy,sr=r+dx,sb=bt+dy,x0=sl-blur,x1=sr+blur;
     if(x0<b.x0)x0=b.x0;
     if(x1>b.x1)x1=b.x1;
-    if(y0<b.y0)y0=b.y0;
-    if(y1>b.y1)y1=b.y1;
-    if(x1<=x0||y1<=y0)return;
+    if(x1<=x0||st-blur>=b.y1||sb+blur<=b.y0)return;
     float half_w=(float)(sr-sl)*.5f,half_h=(float)(sb-st)*.5f,round=fmaxf(0.f,fminf(rad,fminf(half_w,half_h)));
     float cx=(float)sl+half_w,cy=(float)st+half_h,flat_x=half_w-round,flat_y=half_h-round,reach=(float)blur;
     /* the caster's own corners, as its fill rounds them */
     float own=fmaxf(0.f,fminf(rad,fminf((float)(r-l),(float)(bt-t))*.5f));
-    static uint8_t much[CANVAS_MAX_WIDTH];
-    for(int y=y0;y<y1;y++){
+    static uint8_t across[CANVAS_MAX_WIDTH],much[CANVAS_MAX_WIDTH];
+    /* beside the shape's straight sides every row has the same run across: worked out once */
+    int af=x1,al=x0;
+    for(int x=x0;x<x1;x++){
+        unsigned int level=drop_level(fabsf((float)x+.5f-cx)-flat_x-round,reach,strength);
+        across[x]=(uint8_t)level;
+        if(level){if(x<af)af=x;al=x+1;}
+    }
+    /* the pixels of a row above or below the straight run: [x0,m0) and [m1,x1) round a corner, between them one level */
+    int m0=(int)ceilf(cx-flat_x-.5f),m1=(int)floorf(cx+flat_x+.5f);
+    m0=m0<x0?x0:(m0>x1?x1:m0);m1=m1<m0?m0:(m1>x1?x1:m1);
+    for(int y=st-blur;y<sb+blur;y++){
         float qy=fabsf((float)y+.5f-cy)-flat_y;
-        if(qy-round>=reach)continue;
-        int parts[2][2]={{x0,x1},{x1,x1}};
-        if(y>=t&&y<bt){
-            /* the caster's own row: its inside keeps clear */
-            float fy=(float)y+.5f,ky=fy<(float)t+own?(float)t+own-fy:(fy>(float)bt-own?fy-((float)bt-own):0.f);
-            int inset=ky>0.f?(int)ceilf(own-sqrtf(fmaxf(0.f,own*own-ky*ky))):0,kl=l+inset,kr=r-inset;
-            parts[0][1]=kl<x0?x0:(kl>x1?x1:kl);parts[1][0]=kr<x0?x0:(kr>x1?x1:kr);
+        int mirror=st+sb-1-y;
+        if(qy<=0.f){
+            if(y<b.y0||y>=b.y1)continue;
+            unsigned int level=drop_level(qy-round,reach,strength);
+            if(level>=strength){drop_row(pixels,y,af,al,l,t,r,bt,own,across,color);continue;}
+            /* a shape lower than its shadow is soft: nowhere more than this row's own level */
+            for(int x=af;x<al;x++)much[x]=across[x]<level?across[x]:(uint8_t)level;
+            drop_row(pixels,y,af,al,l,t,r,bt,own,much,color);
+            continue;
         }
-        uint32_t*row=pixels+(size_t)y*NW;
-        for(int p=0;p<2;p++){int a0=parts[p][0],a1=parts[p][1];
-            if(a1<=a0)continue;
-            int first=a1,last=a0;
-            /* above and below the straight run of the cast shape the distance is the row's own: one level */
-            int m0=a0,m1=a0;
-            if(qy>=0.f){
-                m0=(int)ceilf(cx-flat_x-.5f);m1=(int)floorf(cx+flat_x+.5f);
-                m0=m0<a0?a0:(m0>a1?a1:m0);m1=m1<m0?m0:(m1>a1?a1:m1);
-                if(m1>m0){
-                    unsigned int level=drop_level(qy-round,reach,strength);
-                    memset(much+m0,(int)level,(size_t)(m1-m0));
-                    if(level){first=m0;last=m1;}
-                }
-            }
-            for(int x=a0;x<a1;x++){
-                if(x==m0&&m1>m0){x=m1-1;continue;}
-                float qx=fabsf((float)x+.5f-cx)-flat_x,d;
-                if(qx>0.f&&qy>0.f)d=sqrtf(qx*qx+qy*qy)-round;
-                else d=(qx>qy?qx:qy)-round;
-                unsigned int level=drop_level(d,reach,strength);
-                much[x]=(uint8_t)level;
-                if(level){if(x<first)first=x;if(x>=last)last=x+1;}
-            }
-            if(last>first)canvas_span_alpha(row+first,much+first,last-first,color);}
+        /* a row round the corners is the same as its mirror below the shape: worked out for both at once */
+        if(y>mirror)break;
+        bool upper=y>=b.y0&&y<b.y1,lower=mirror!=y&&mirror>=b.y0&&mirror<b.y1;
+        if(!upper&&!lower)continue;
+        int first=x1,last=x0;
+        if(m1>m0){
+            unsigned int level=drop_level(qy-round,reach,strength);
+            memset(much+m0,(int)level,(size_t)(m1-m0));
+            if(level){first=m0;last=m1;}
+        }
+        for(int x=x0;x<x1;x++){
+            if(x==m0&&m1>m0){x=m1-1;continue;}
+            float qx=fabsf((float)x+.5f-cx)-flat_x;
+            unsigned int level=drop_level((qx>0.f?sqrtf(qx*qx+qy*qy):qy)-round,reach,strength);
+            much[x]=(uint8_t)level;
+            if(level){if(x<first)first=x;if(x>=last)last=x+1;}
+        }
+        if(upper)drop_row(pixels,y,first,last,l,t,r,bt,own,much,color);
+        if(lower)drop_row(pixels,mirror,first,last,l,t,r,bt,own,much,color);
     }
 }
 /* A colour and an alpha for each pixel. */
