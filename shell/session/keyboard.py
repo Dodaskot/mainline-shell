@@ -128,6 +128,12 @@ class Keyboard:
             return
         self.reserve(visible)
 
+    def preferences_changed(self):
+        """The bundled keyboard takes the shell's theme: tell it the settings changed."""
+        if (self.fallback and os.path.basename(self.fallback) == 'mainline-shell-keyboard'
+                and self.process and self.process.poll() is None):
+            self.process.send_signal(signal.SIGUSR1)
+
     def check_fallback(self, child):
         if child is not self.process:
             return False
