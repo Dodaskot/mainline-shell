@@ -17409,9 +17409,11 @@ static void usage(FILE*f){
 /* Renderer modes without a page (wayland_surface.h): each direction adds its header and one row. */
 #include "chrome.h"
 #include "session_lock.h"
+#include "polkit_agent.h"
 #include "notice_banner.h"
 static const ShellWlMode *const shell_wl_modes[]={
     &chrome_mode,      /* --chrome OUTPUT: panel and dock of one output (direction A) */
+    &polkit_mode,
     &lock_mode,        /* --lock: session lock (direction C) */
     &banners_mode,     /* --banners: notification banners (direction B) */
 };

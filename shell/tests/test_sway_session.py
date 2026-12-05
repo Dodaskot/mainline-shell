@@ -86,118 +86,6 @@ def verify_portals(renderer_pid):
     return bus, request
 
 
-def verify_idle_lock(renderer_pid, command, window, pointer, visible, trace, session):
-    # Select only the session supervisor's own swayidle child.
-    status = Path(f"/proc/{renderer_pid}/status").read_text().splitlines()
-    parent = int(next(line.split()[1] for line in status if line.startswith("PPid:")))
-    children = Path(f"/proc/{parent}/task/{parent}/children").read_text().split()
-    idle = [int(pid) for pid in children if Path(f"/proc/{pid}/comm").read_text().strip() == "swayidle"]
-    assert len(idle) == 1, f"expected one session-owned idle daemon, found {idle}"
-    command('workspace "2: Apps"')
-    command(f'[con_id={window["id"]}] fullscreen enable')
-    # swayidle's documented SIGUSR1 forces the same idle state transition as inactivity.
-    os.kill(idle[0], signal.SIGUSR1)
-    def locked():
-        return trace.exists() and any("ext_session_lock_v1" in line and ".locked()" in line
-                                      for line in trace.read_text().splitlines())
-    wait_for(locked, "compositor ext-session-lock acknowledgement", session)
-    pointer.click(75, 940)
-    time.sleep(.25)
-    assert visible() == "2: Apps", "the underlying Home affordance accepted input while locked"
-
-
-def verify_lock_key_input(artifacts, pointer, snap, palette, *, mobile=False):
-    import gi
-    gi.require_version("GdkPixbuf", "2.0")
-    from gi.repository import GdkPixbuf
-
-    def load(name):
-        image = GdkPixbuf.Pixbuf.new_from_file(str(artifacts / name))
-        data, stride, channels = image.get_pixels(), image.get_rowstride(), image.get_n_channels()
-        def pixel(x, y):
-            pos = y * stride + x * channels
-            return data[pos:pos + 3]
-        return pixel, image.get_width(), image.get_height()
-
-    def spans(pixel, width, y, color):
-        starts = []
-        begin = None
-        for x in range(width):
-            if pixel(x, y) == color:
-                if begin is None:
-                    begin = x
-            elif begin is not None:
-                if x - begin >= 10:
-                    starts.append((begin, x))
-                begin = None
-        return starts
-
-    panel, accent = palette[1].to_bytes(3, 'big'), palette[3].to_bytes(3, 'big')
-    pixel, width, height = load('locked.png')
-
-    def tap(x, y):
-        pointer.send(f'move {x} {y} {width} {height}')
-        pointer.send('press')
-        pointer.send('release')
-
-    unlock_bottom = max(y for y in range(height) if any(b-a>=100 for a,b in spans(pixel,width,y,accent)))
-    if mobile:
-        # The mobile form places Keyboard immediately right of Unlock.
-        for y in range(unlock_bottom - 10, unlock_bottom - 28, -1):
-            unlock = [(a, b) for a, b in spans(pixel, width, y, accent) if b-a >= 100]
-            if not unlock:
-                continue
-            toggle = [(a, b) for a, b in spans(pixel, width, y, panel) if a > unlock[-1][1] and b-a >= 48]
-            if toggle:
-                tap(sum(toggle[0]) // 2, y)
-                break
-        else:
-            raise AssertionError('The mobile keyboard toggle is outside the lock surface')
-    else:
-        # The legacy locker places Keyboard in a full-width panel below Unlock.
-        for y in range(unlock_bottom+1,height):
-            toggle = [(a,b) for a,b in spans(pixel,width,y,panel) if b-a>=100]
-            if toggle:
-                tap(sum(toggle[0])//2, y+8)
-                break
-        else:
-            raise AssertionError('The keyboard toggle is outside the lock surface')
-    time.sleep(.25)
-    snap("locked-keyboard.png")
-    pixel, width, height = load("locked-keyboard.png")
-    for y in range(height):
-        keys = spans(pixel, width, y, panel)
-        if len(keys) == 10:
-            break
-    else:
-        raise AssertionError("The secure keyboard did not open on the locked output")
-    # The rounded top edge of each key is narrower than its usable interior.
-    for sample_y in range(y+1, min(height,y+11)):
-        samples = spans(pixel,width,sample_y,panel)
-        if len(samples)==10 and samples[-1][1]-samples[0][0] > keys[-1][1]-keys[0][0]:
-            keys = samples
-    for entry_y in range(y):
-        edge = [start for start, end in spans(pixel, width, entry_y, accent) if end-start >= 100]
-        if edge:
-            break
-    else:
-        raise AssertionError("Could not locate the locker's password entry")
-
-    def bright_samples(pixel):
-        return sum(min(pixel(x, yy)) > 150 for yy in range(entry_y + 12, entry_y + 37)
-                   for x in range(edge[0], edge[0] + 52))
-    before = bright_samples(pixel)
-    for key in (keys[0], keys[4], keys[9]):
-        tap(sum(key)//2, y+9)
-        time.sleep(.10)
-    time.sleep(1.2)  # GTK themes may briefly reveal the last typed character.
-    snap("locked-keyboard-input.png")
-    after, _, _ = load("locked-keyboard-input.png")
-    assert bright_samples(after) > before + 25, "Tapping the locker's keys did not fill its masked entry"
-    return {'size':[width,height], 'numeric_row_width':keys[-1][1]-keys[0][0],
-            'number_key_width':min(b-a for a,b in keys)}
-
-
 class VirtualPointer:
     def __init__(self, work, env):
         xml = ROOT / 'ui/wayland-protocols/wlr-virtual-pointer-unstable-v1.xml'
@@ -235,7 +123,7 @@ class VirtualPointer:
         self.process.stdout.close()
 
 
-def exercise(artifacts, binary, portals=False, idle_lock=False):
+def exercise(artifacts, binary, portals=False):
     with tempfile.TemporaryDirectory(prefix="mainline-session-") as tmp:
         work = Path(tmp)
         runtime = work / "runtime"
@@ -244,13 +132,11 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
         libdir.mkdir()
         (libdir / "mainline-shell").symlink_to(binary)
         (libdir / "mainline-shell-keyboard").symlink_to(ROOT / "ui/mainline-shell-keyboard")
-        for module in ("lock-keyboard.so", "lock-keyboard-4.so"):
-            (libdir / module).symlink_to(ROOT / "ui" / ("mainline-" + module))
         for source in (ROOT / "shell").glob("*.py"):
             (libdir / source.name).symlink_to(source)
         for file in ("terminal.py", "operation_lock.py", "theme_codec.py"):
             (libdir / file).symlink_to(ROOT / file)
-        for file in ("navigation.py", "keyboard.py", "session-start", "lock.ui"):
+        for file in ("navigation.py", "keyboard.py", "session-start"):
             (libdir / file).symlink_to(ROOT / "shell/session" / file)
         # Bind the shipped config's single install path to this test staging root.
         config = work / "sway.conf"
@@ -272,22 +158,6 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
             portal_dir = work / "data/xdg-desktop-portal"
             portal_dir.mkdir(parents=True)
             shutil.copyfile(ROOT / "shell/session/mainline-portals.conf", portal_dir / "mainline-portals.conf")
-        if idle_lock:
-            config_dir = work / "config/mainline-shell"
-            config_dir.mkdir(parents=True, mode=0o700)
-            (config_dir / "settings.json").write_text(json.dumps({"theme": "aurora"}))
-            backend = "gtklock" if shutil.which("gtklock") else "swaylock"
-            locker = shutil.which(backend)
-            if not locker or not shutil.which("swayidle"):
-                raise RuntimeError("--idle-lock requires swayidle and a compositor locker in PATH")
-            trace = artifacts / "lock-protocol.log"
-            test_bin = work / "bin"
-            test_bin.mkdir()
-            wrapper = test_bin / backend
-            wrapper.write_text("#!/bin/sh\nexec env WAYLAND_DEBUG=client " + shlex.quote(locker) +
-                               ' "$@" 2>' + shlex.quote(str(trace)) + "\n")
-            wrapper.chmod(0o700)
-            env["PATH"] = str(test_bin) + ":" + env["PATH"]
         checks = []
         client = None
         pointer = None
@@ -319,10 +189,6 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
                         return 0
                 pid = wait_for(renderer, "layer shell readiness", session)
                 env["WAYLAND_DISPLAY"] = next(p.name for p in runtime.glob("wayland-*") if p.is_socket())
-                if idle_lock and backend == "gtklock":
-                    subprocess.run([sys.executable, "-B", ROOT / "shell/tests/test_lock_keyboard.py",
-                                    libdir / "lock-keyboard.so", libdir / "lock-keyboard-4.so"], env=env, check=True, stdout=log)
-                    checks.append("inside-locker GTK keypad edited synthetic Unicode text in a masked entry")
                 pointer = VirtualPointer(work, env)
                 assert visible() == "1: Home", visible()
                 checks.append("session entry created Home and started the layer shell")
@@ -419,51 +285,35 @@ def exercise(artifacts, binary, portals=False, idle_lock=False):
                 wait_for(lambda: renderer() not in (0, pid), "replacement renderer", session)
                 assert client.poll() is None and view()["id"] == window["id"]
                 checks.append("renderer restarted and external window survived")
-                if idle_lock:
-                    settings = json.loads((work / "config/mainline-shell/settings.json").read_text())
-                    assert settings["theme"] == "aurora" and settings["lock_palette"][0] == 0x080f1f
-                    wallpaper = runtime / "mainline-shell/lock-wallpaper.png"
-                    assert wallpaper.read_bytes().startswith(b"\x89PNG") and not wallpaper.stat().st_mode & 0o077
-                    verify_idle_lock(renderer(), command, window, pointer, visible, trace, session)
-                    snap("locked.png")
-                    if backend == "gtklock":
-                        verify_lock_key_input(artifacts, pointer, snap, settings["lock_palette"])
-                        checks.append("buttons on the compositor lock surface entered three synthetic masked characters")
-                    checks.append("swayidle triggered " + backend + ", compositor acquired ext-session-lock and blocked Home input")
                 command(f'[con_id={window["id"]}] kill')
                 client.wait(timeout=5)
                 checks.append("compositor closed the external client")
-                if idle_lock:
-                    subprocess.run(["swaymsg", "-s", env["SWAYSOCK"], "exit"], env=env,
-                                   stdout=log, stderr=log, timeout=3)
-                else:
-                    # The restarted renderer is on Home. Exercise the visible
-                    # logout and its cancellation before closing this compositor.
-                    command('workspace "1: Home"')
-                    wait_for(lambda: heading("restarted-home.png") == home_title,
-                             "first visible Home frame from the replacement renderer", session)
-                    def open_settings():
-                        pointer.click(445,73)
-                        time.sleep(.6)
-                        return heading("settings.png") != home_title
-                    wait_for(open_settings, "Settings after returning to Home", session)
-                    def click_page(x, y, image):
-                        pointer.click(x, y)
-                        time.sleep(.45)  # let the page transition finish
-                        return heading(image)
-                    settings_title = heading("settings.png")
-                    session_title = click_page(270, 570, "session-settings.png")
-                    assert session_title != settings_title
-                    power_title = click_page(270, 280, "power.png")
-                    assert power_title != settings_title, "Settings did not open Power"
-                    confirm_title = click_page(270, 356, "logout-confirm.png")
-                    assert confirm_title != power_title, "Power did not open logout confirmation"
-                    assert click_page(270, 690, "logout-cancel.png") == power_title, "Cancel did not return to Power"
-                    assert click_page(270, 356, "logout-reopened.png") == confirm_title, "Logout confirmation did not reopen"
-                    pointer.click(270, 776)
+                # The restarted renderer is on Home. Exercise the visible
+                # logout and its cancellation before closing this compositor.
+                command('workspace "1: Home"')
+                wait_for(lambda: heading("restarted-home.png") == home_title,
+                         "first visible Home frame from the replacement renderer", session)
+                def open_settings():
+                    pointer.click(445,73)
+                    time.sleep(.6)
+                    return heading("settings.png") != home_title
+                wait_for(open_settings, "Settings after returning to Home", session)
+                def click_page(x, y, image):
+                    pointer.click(x, y)
+                    time.sleep(.45)  # let the page transition finish
+                    return heading(image)
+                settings_title = heading("settings.png")
+                session_title = click_page(270, 570, "session-settings.png")
+                assert session_title != settings_title
+                power_title = click_page(270, 280, "power.png")
+                assert power_title != settings_title, "Settings did not open Power"
+                confirm_title = click_page(270, 356, "logout-confirm.png")
+                assert confirm_title != power_title, "Power did not open logout confirmation"
+                assert click_page(270, 690, "logout-cancel.png") == power_title, "Cancel did not return to Power"
+                assert click_page(270, 356, "logout-reopened.png") == confirm_title, "Logout confirmation did not reopen"
+                pointer.click(270, 776)
                 assert session.wait(timeout=12) == 0
-                checks.append("locked compositor closed through IPC" if idle_lock else
-                              "Settings > Power > Log out canceled once and confirmed from the C interface")
+                checks.append("Settings > Power > Log out canceled once and confirmed from the C interface")
                 pointer.close()
                 pointer = None
             finally:
@@ -485,9 +335,8 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--binary", type=Path, default=ROOT / "ui/mainline-shell")
     parser.add_argument("--portals", action="store_true", help="exercise installed desktop and GTK portals")
-    parser.add_argument("--idle-lock", action="store_true", help="verify real swayidle and compositor session locking")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    receipt = exercise(args.artifacts.resolve(), args.binary.resolve(), args.portals, args.idle_lock)
+    receipt = exercise(args.artifacts.resolve(), args.binary.resolve(), args.portals)
     (args.artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt, indent=2))

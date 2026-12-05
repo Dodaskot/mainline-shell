@@ -10,7 +10,7 @@
 #include <pwd.h>
 
 /* Kept until direction B replaces the banner placeholder. */
-static void placeholder_card(App *a,Rect card,const char *title,const char *note,int close_action){
+static __attribute__((unused)) void placeholder_card(App *a,Rect card,const char *title,const char *note,int close_action){
     desktop_settings_tile(a,(Rect){card.x+12,card.y+12,card.w-24,card.h-24},0,22,-1);
     desktop_settings_label(a,(Rect){card.x+32,card.y+20,card.w-120,30},DESKTOP_FONT_TITLE,1,TEXT,title);
     desktop_settings_label(a,(Rect){card.x+32,card.y+52,card.w-120,card.h-72},DESKTOP_FONT_SECONDARY,2,MUTED,note);
@@ -24,7 +24,7 @@ static void placeholder_card(App *a,Rect card,const char *title,const char *note
 enum { LK_OPEN=76000, LK_SUBMIT, LK_BACK, LK_ERASE, LK_KEYBOARD, LK_SHIFT, LK_LANG, LK_SYMBOLS, LK_CHAR=77000 };
 typedef struct {
     struct ext_session_lock_v1 *protocol;
-    bool accepted,finished,opened,keyboard,shift,uk,symbols,prompt,echo,success,terminal;
+    bool accepted,finished,opened,keyboard,shift,uk,symbols,prompt,echo,success,terminal,notice_error;
     bool ready_reported;
     int fd;
     pid_t pid;
@@ -34,9 +34,16 @@ typedef struct {
     bool dragging;
 } SessionLock;
 static SessionLock sl={.fd=-1,.pid=-1};
+/* The agent is another process/mode. Share only the renderer and input;
+ * the polkit session and the compositor lock are never interchangeable. */
+static bool lock_agent_mode,lock_agent_select;
+static char lock_agent_message[1024],lock_agent_identity[160];
+static void (*lock_agent_submit)(void),(*lock_agent_cancel)(void),(*lock_agent_next)(void);
+enum { LK_IDENTITY=76020 };
+
 
 static void lock_damage_all(void){
-    for(int n=0;n<MS_WL_SURFACES;n++)if(shell_wl.surfaces[n]&&shell_wl.surfaces[n]->spec.role==SHELL_WL_SESSION_LOCK)
+    for(int n=0;n<MS_WL_SURFACES;n++)if(shell_wl.surfaces[n]&&(shell_wl.surfaces[n]->spec.role==SHELL_WL_SESSION_LOCK||lock_agent_mode))
         shell_wl_surface_damage(shell_wl.surfaces[n]);
 }
 static void lock_clear(void){explicit_bzero(sl.secret,sizeof(sl.secret));}
@@ -49,6 +56,7 @@ static void lock_child_close(void){
 static void lock_failure(const char *message){
     lock_child_close();
     copy(sl.notice,sizeof(sl.notice),message);
+    sl.notice_error=true;
     sl.retry_at=milliseconds()+1000;
     lock_damage_all();
 }
@@ -122,7 +130,7 @@ static void lock_auth_poll(void){
             if(packet[0]=='P'||packet[0]=='Q'){
                 lock_clear();sl.echo=packet[0]=='Q';sl.prompt=true;
                 copy(sl.message,sizeof(sl.message),valid);
-            }else copy(sl.notice,sizeof(sl.notice),valid);
+            }else {copy(sl.notice,sizeof(sl.notice),valid);sl.notice_error=packet[0]=='E';}
             g_free(valid);
         }else{lock_failure("Authentication unavailable");return;}
         lock_damage_all();
@@ -139,11 +147,11 @@ static void lock_auth_poll(void){
         lock_authenticated();return;
     }
     sl.success=sl.terminal=false;sl.retry_at=milliseconds()+1000;
-    copy(sl.notice,sizeof(sl.notice),"Authentication failed. Try again.");
+    copy(sl.notice,sizeof(sl.notice),"Authentication failed. Try again.");sl.notice_error=true;
     lock_damage_all();
 }
 static void lock_append(const char *text){
-    if(!sl.prompt||!text||!*text||!g_utf8_validate(text,-1,NULL))return;
+    if(lock_agent_select||!sl.prompt||!text||!*text||!g_utf8_validate(text,-1,NULL))return;
     for(const char *p=text;*p;p=g_utf8_next_char(p))if(g_unichar_iscntrl(g_utf8_get_char(p)))return;
     size_t n=strlen(sl.secret),m=strlen(text);
     if(n+m<sizeof(sl.secret)){memcpy(sl.secret+n,text,m+1);lock_damage_all();}
@@ -215,7 +223,8 @@ static void lock_btn(App *a,Rect r,const char *label,int action,bool enabled,boo
 }
 static void lock_round(App *a,int x,int y,int radius,int cp,const char *name,int action,bool enabled){
     Rect r={x-radius,y-radius,2*radius,2*radius};
-    veil(a,r,radius,pressed(a,action)?ORANGE:PANEL2,235);
+    if(cp>0)veil(a,r,radius,pressed(a,action)?ORANGE:PANEL2,235);
+    else if(pressed(a,action))veil(a,r,radius,ORANGE,120);
     if(cp>0){char label[5];utf8_encode((uint32_t)cp,label);lock_large_text(a,r,MAX(14,radius),TEXT,label);}
     else if(action==LK_ERASE)icon(a,ICON_ERASE,x-radius/2,y-radius/2,radius,TEXT);
     else if(action==LK_KEYBOARD)icon(a,ICON_KEYBOARD,x-radius/2,y-radius/2,radius,TEXT);
@@ -239,12 +248,14 @@ static void lock_keyboard_draw(App *a,Rect r,int y,int row_h){
     for(int i=0;i<6;i++)lock_btn(a,(Rect){r.x+12+i*w,y+4*row_h,w-3,row_h-5},labels[i],actions[i],sl.prompt,false);
 }
 static void lock_render(ShellWlSurface *s,App *a){
-    int w=MIN(s->width,660),h=MIN(s->height,MIN(1450,canvas_units(NH)-32));
+    bool compact=sl.opened&&!sl.keyboard&&!lock_agent_mode&&s->width>=s->height;
+    int w=MIN(s->width,compact?440:660),h=MIN(s->height,MIN(compact?310:1450,canvas_units(NH)-32));
     int x=(s->width-w)/2,y=(s->height-h)/2;
     Rect r=shell_wl_surface_strip(s,x,y,w,h);
     if(!r.w||!r.h)return;
     lock_fill_strip(s,a,r,x,y);
     int cy=r.y,mid=r.x+w/2;
+    if(compact)surface(a,r,24,PANEL,0);
     if(!sl.opened){
         char now[16],date[96];clock_text(a,now,sizeof(now),date,sizeof(date));
         int size=MIN(112,MIN(w/4,h/5)),top=cy+h/7;
@@ -253,40 +264,63 @@ static void lock_render(ShellWlSurface *s,App *a){
         lock_label(a,(Rect){r.x+8,top+size+76,w-16,38},0,TEXT,date);
         int yy=cy+h-100;
         vector_line(a,mid-16,yy+14,mid,yy,3,TEXT);vector_line(a,mid,yy,mid+16,yy+14,3,TEXT);
-        lock_btn(a,(Rect){r.x+MAX(8,(w-280)/2),yy+28,MIN(280,w-16),52},"Swipe up to unlock",LK_OPEN,true,false);
+        Rect swipe={r.x+MAX(8,(w-280)/2),yy+28,MIN(280,w-16),52};
+        lock_label(a,swipe,0,TEXT,tr("Swipe up to unlock"));
+        register_labeled_button(a,swipe,LK_OPEN,true,0,tr("Swipe up to unlock"));
         return;
     }
-    int margin=12, title=cy+8;
-    lock_label(a,(Rect){r.x+margin,title,w-2*margin,48},1,TEXT,tr("Enter password"));
+    int margin=12, title=cy+(h>750?58:8);
+    lock_label(a,(Rect){r.x+margin,title,w-2*margin,48},1,TEXT,tr(lock_agent_mode?"Authentication required":"Enter password"));
+    if(lock_agent_mode){
+        lock_label(a,(Rect){r.x+margin,title+48,w-2*margin,34},0,TEXT,lock_agent_message);
+        title+=35;
+        if(lock_agent_select)lock_btn(a,(Rect){r.x+margin,title+48,w-2*margin,42},lock_agent_identity,LK_IDENTITY,true,false);
+        else lock_label(a,(Rect){r.x+margin,title+48,w-2*margin,34},0,MUTED,lock_agent_identity);
+        title+=49;
+    }
     lock_label(a,(Rect){r.x+margin,title+48,w-2*margin,34},0,MUTED,sl.message[0]?sl.message:tr("Enter password"));
-    int dot_y=title+105;
+    int dot_y=title+115;
+    Rect field={r.x+margin,dot_y-27,w-2*margin,54};
+    surface(a,field,27,PANEL2,0);
     if(sl.echo)lock_label(a,(Rect){r.x+margin,dot_y-16,w-2*margin,34},0,TEXT,sl.secret);
     else (void)secret_dots(a,sl.secret,mid,dot_y,MIN(22,MAX(8,(w-32)/16)),6,16,false);
-    if(sl.notice[0])lock_label(a,(Rect){r.x+margin,dot_y+14,w-2*margin,34},0,RED,tr(sl.notice));
-    int bottom=cy+h-58, keypad=dot_y+50,available=bottom-keypad-8;
-    if(sl.keyboard||h<420){
+    if(sl.notice[0])lock_label(a,(Rect){r.x+margin,dot_y+30,w-2*margin,34},0,sl.notice_error?RED:MUTED,tr(sl.notice));
+    int bottom=cy+h-58, keypad=dot_y+75,available=bottom-keypad-8;
+    if(compact){
+        lock_btn(a,(Rect){r.x+margin,keypad,w-2*margin,38},"Keyboard",LK_KEYBOARD,sl.prompt,false);
+    }else if(available<55){
+        /* Small modes must not place keys over the submit button. */
+    }else if(lock_agent_select){
+        lock_label(a,(Rect){r.x+margin,keypad,w-2*margin,48},0,TEXT,tr("Select an account to authenticate"));
+    }else if(sl.keyboard||h<420){
         int row_h=MAX(10,MIN(54,available/5));
         lock_keyboard_draw(a,r,keypad,row_h);
     }else{
         int pitch=MIN((w-32)/3,available/4),radius=MAX(8,pitch*42/100);
         int py=keypad+(available-4*pitch)/2+pitch/2;
+        if(ui_theme->shadow_strength)for(int n=0;n<10;n++){
+            int col=n<9?n%3:1,row=n<9?n/3:3;
+            canvas_disc_shadow(a->pixels,canvas_bounds(a),nx(mid+(col-1)*pitch),nx(py+row*pitch),
+                (float)radius*canvas_unit,PAD_SHADOW_SPREAD,PAD_SHADOW_DROP,ui_theme->shadow,ui_theme->shadow_strength/2);
+        }
         for(int n=0;n<12;n++){
             int xx=mid+(n%3-1)*pitch,yy=py+n/3*pitch;
             if(n==9){lock_round(a,xx,yy,radius,0,"Keyboard",LK_KEYBOARD,sl.prompt);continue;}
-            if(n==11){lock_round(a,xx,yy,radius,0,"Erase",LK_ERASE,sl.prompt);continue;}
+            if(n==11){lock_round(a,xx,yy,radius,0,"Backspace",LK_ERASE,sl.prompt);continue;}
             int digit=n==10?0:n+1;char label[2]={(char)('0'+digit),0};
             lock_round(a,xx,yy,radius,'0'+digit,label,LK_CHAR+'0'+digit,sl.prompt);
         }
     }
     int half=(w-30)/2;
-    lock_btn(a,(Rect){r.x+12,bottom,half,48},"Back",LK_BACK,true,false);
-    lock_btn(a,(Rect){r.x+18+half,bottom,half,48},"Unlock",LK_SUBMIT,sl.prompt,true);
+    lock_btn(a,(Rect){r.x+12,bottom,half,48},lock_agent_mode?"Cancel":"Back",LK_BACK,true,false);
+    lock_btn(a,(Rect){r.x+18+half,bottom,half,48},lock_agent_mode?"Authenticate":"Unlock",LK_SUBMIT,sl.prompt||lock_agent_select,true);
 }
 static bool lock_action(ShellWlSurface *s,App *a,int action){
     (void)s;(void)a;
     if(action==LK_OPEN)session_lock_open();
-    else if(action==LK_BACK)lock_cover();
-    else if(action==LK_SUBMIT)session_lock_submit();
+    else if(action==LK_BACK){if(lock_agent_mode)lock_agent_cancel();else lock_cover();}
+    else if(action==LK_SUBMIT){if(lock_agent_mode)lock_agent_submit();else session_lock_submit();}
+    else if(action==LK_IDENTITY&&lock_agent_mode&&lock_agent_select)lock_agent_next();
     else if(action==LK_ERASE)lock_erase();
     else if(action==LK_KEYBOARD)sl.keyboard=!sl.keyboard;
     else if(action==LK_SHIFT)sl.shift=!sl.shift;
@@ -303,10 +337,10 @@ static bool lock_key(ShellWlSurface *s,App *a,uint32_t key,xkb_keysym_t symbol,b
         if(symbol==XKB_KEY_Tab||symbol==XKB_KEY_ISO_Left_Tab)return false;
         session_lock_open();return true;
     }
-    if(symbol==XKB_KEY_Escape){lock_cover();return true;}
+    if(symbol==XKB_KEY_Escape){if(lock_agent_mode)lock_agent_cancel();else lock_cover();return true;}
     if(symbol==XKB_KEY_Return||symbol==XKB_KEY_KP_Enter){
         if(s->focus>=0)return false;
-        session_lock_submit();return true;
+        if(lock_agent_mode)lock_agent_submit();else session_lock_submit();return true;
     }
     if(symbol==XKB_KEY_BackSpace){lock_erase();return true;}
     if(symbol==XKB_KEY_Tab||symbol==XKB_KEY_ISO_Left_Tab||symbol==XKB_KEY_Left||symbol==XKB_KEY_Right||

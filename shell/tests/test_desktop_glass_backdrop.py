@@ -195,7 +195,7 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
                 time.sleep(.65)
                 before_lock = capture("before-lock")
                 assert any(high > 0 for low, high in before_lock.getextrema())
-                with process(["gtklock"], env, output / "locker.log") as locker:
+                with process([lib / "mainline-shell","--wayland","--lock"], env, output / "locker.log") as locker:
                     time.sleep(.7)
                     if locker.poll() is not None:
                         raise AssertionError(("locker exited", locker.returncode))
@@ -232,7 +232,7 @@ if __name__ == "__main__":
         parser.add_argument("method", choices=("gles2", "no-blur", "pixman", "effects-off", "imported-theme"))
         parser.add_argument("--drm-device", type=Path)
         parser.add_argument("--compare", type=Path, help="Result from an equal-scale plain-alpha run")
-        parser.add_argument("--lock", action="store_true", help="Test failed locker coverage with installed gtklock")
+        parser.add_argument("--lock", action="store_true", help="Test failed locker coverage with the native session locker")
         parser.add_argument("--mode", default="1600x1200@60Hz", help="Physical headless output mode for the test")
         args = parser.parse_args()
         exercise(args.stage.resolve(), args.output.resolve(), args.transform, args.scale, args.method,

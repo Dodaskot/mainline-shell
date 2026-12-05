@@ -9,7 +9,7 @@ Install the following build dependencies from the normal Debian 13 archive.
 ```sh
 sudo apt install build-essential binutils curl hwdata libasound2-dev libatk-bridge2.0-dev \
     libavcodec-dev libavformat-dev libavutil-dev libdisplay-info-dev libegl-dev libffi-dev \
-    libgbm-dev libgles-dev libgtk-3-dev libgtk-layer-shell-dev libinput-dev libjson-c-dev \
+    libgbm-dev libgles-dev libpam0g-dev libpolkit-agent-1-dev libgtk-3-dev libgtk-layer-shell-dev libinput-dev libjson-c-dev \
     libpango1.0-dev libseat-dev libswresample-dev libswscale-dev libudev-dev libwayland-dev \
     libxkbcommon-dev libxml2 libexpat1 meson ninja-build pkg-config python3 wayland-protocols
 ```

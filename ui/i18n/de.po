@@ -9600,3 +9600,21 @@ msgstr "Text"
 
 msgid "Hold to move to Trash"
 msgstr "Halten, um in den Papierkorb zu verschieben"
+
+msgid "Authentication required"
+msgstr "Authentifizierung erforderlich"
+
+msgid "Authentication failed. Try again."
+msgstr "Authentifizierung fehlgeschlagen. Erneut versuchen."
+
+msgid "Authentication unavailable"
+msgstr "Authentifizierung nicht verfügbar"
+
+msgid "Authenticate"
+msgstr "Authentifizieren"
+
+msgid "Select an account to authenticate"
+msgstr "Konto zur Authentifizierung auswählen"
+
+msgid "Waiting for authentication"
+msgstr "Warten auf Authentifizierung"

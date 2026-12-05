@@ -3224,3 +3224,9 @@ Ln %u, Col %u
 Mode
 Text
 Hold to move to Trash
+Authenticate
+Authentication failed. Try again.
+Authentication required
+Authentication unavailable
+Select an account to authenticate
+Waiting for authentication

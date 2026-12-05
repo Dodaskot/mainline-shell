@@ -182,6 +182,40 @@ def exercise(out, binary, compositor):
                     locker.kill();locker.wait(timeout=5)
                 input_process.stdin.close()
                 input_process.wait(timeout=5)
+        # The idle timeout is internal to the compositor, not an external
+        # daemon. Only the headless test option can shorten it to three seconds.
+        env["MAINLINE_TEST_IDLE_SECONDS"] = "3"
+        with process([compositor, "--headless-test"], env, out / "idle-compositor.log") as server:
+            env["WAYLAND_DISPLAY"] = wait_for(lambda: next((s.name for s in runtime.glob("wayland-*") if s.is_socket()), None), "idle display", server)
+            assert can_focus()
+            wait_for(lambda: not can_focus(), "idle initiated session lock", server, timeout=9)
+            time.sleep(2)
+            def black():
+                with Image.open(capture("idle-black")) as image:
+                    return image.convert("RGB").getextrema() == ((0,0),(0,0),(0,0))
+            assert black(), "idle did not blank the secure scene"
+            inp = subprocess.Popen([keyboard],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env)
+            try:
+                assert inp.stdout.readline().strip() == "ready"
+                def key(code):
+                    for state in (1,0):
+                        inp.stdin.write(f"k {code} {state}\n")
+                        inp.stdin.flush()
+                        assert inp.stdout.readline().strip()=="ok"
+                key(28)
+                def visible():
+                    with Image.open(capture("idle-wake")) as frame:
+                        return frame.convert("RGB").getextrema() != ((0,0),(0,0),(0,0))
+                wait_for(visible,"wake revealed lock cover",server)
+                assert not can_focus(), "wake unlocked session"
+                key(28);time.sleep(.8)
+                for code in (2,3,4,5,28):key(code)
+                wait_for(can_focus,"correct password after idle wake",server,timeout=7)
+            finally:
+                inp.stdin.close();inp.wait(timeout=5)
+        result=json.loads((out/"result.json").read_text())
+        result["idle"]="locked, black, wake still locked, correct PAM unlock"
+        (out/"result.json").write_text(json.dumps(result,indent=2)+"\n")
     print("PASS private PAM success/failure, native two-output lock, helper and renderer crash fail closed")
 
 if __name__ == "__main__":

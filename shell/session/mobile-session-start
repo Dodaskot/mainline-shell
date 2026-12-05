@@ -25,24 +25,11 @@ fi
 
 if [[ ${MAINLINE_SHELL_NESTED:-0} == 0 ]]; then
     python3 -B "$libdir/display_settings.py" --restore
-    for agent in /usr/lib/polkit-kde-authentication-agent-1 \
-                 /usr/libexec/polkit-kde-authentication-agent-1 \
-                 /usr/lib/*/libexec/polkit-kde-authentication-agent-1 \
-                 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 \
-                 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
-                 /usr/libexec/polkit-gnome/polkit-gnome-authentication-agent-1; do
-        if [[ -x $agent ]]; then
-            "$agent" &
-            agent_pid=$!
-            break
-        fi
-    done
-    if command -v swayidle >/dev/null && { command -v gtklock >/dev/null || command -v swaylock >/dev/null; }; then
-        lock_command='python3 -B "$MAINLINE_SHELL_LIBDIR/desktop.py" lock'
-        swayidle -w timeout 300 "$lock_command" lock "$lock_command" before-sleep "$lock_command" &
-        idle_pid=$!
-        export MAINLINE_SHELL_IDLE_PID=$idle_pid
-    fi
+    "$libdir/mainline-shell" --wayland --polkit &
+    agent_pid=$!
+    python3 -B "$libdir/desktop_sleep.py" &
+    idle_pid=$!
+    export MAINLINE_SHELL_IDLE_PID=$idle_pid
 fi
 
 export MAINLINE_SHELL_NOTIFICATIONS_SOCKET="$runtime/notifications-$$.sock"

@@ -2,15 +2,15 @@ Source: mainline-shell
 Section: x11
 Priority: optional
 Maintainer: Dodaskot <86083703+Dodaskot@users.noreply.github.com>
-Build-Depends: libatk-bridge2.0-dev, libpango1.0-dev, librsvg2-dev, libgtk-3-dev, libgtk-layer-shell-dev, libavcodec-dev, libavformat-dev, libavutil-dev, libswscale-dev, libswresample-dev, libasound2-dev, debhelper-compat (= 13), pkg-config, libwayland-dev, libxkbcommon-dev, libdrm-dev, wayland-protocols, python3, cmake, qt6-declarative-dev
+Build-Depends: libpam0g-dev, libpolkit-agent-1-dev, libatk-bridge2.0-dev, libpango1.0-dev, librsvg2-dev, libgtk-3-dev, libgtk-layer-shell-dev, libavcodec-dev, libavformat-dev, libavutil-dev, libswscale-dev, libswresample-dev, libasound2-dev, debhelper-compat (= 13), pkg-config, libwayland-dev, libxkbcommon-dev, libdrm-dev, wayland-protocols, python3, cmake, qt6-declarative-dev
 Standards-Version: 4.7.0
 Homepage: https://github.com/Dodaskot/mainline-shell
 Rules-Requires-Root: no
 
 Package: mainline-shell
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, at-spi2-core, python3, python3-gi, gir1.2-glib-2.0, libglib2.0-bin, dbus-daemon, sway, swayidle, swaylock, zstd, wl-clipboard, gir1.2-webkit2-4.1, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-gtklayershell-0.1, libegl1, libgles2
-Recommends: squeekboard | wvkbd, gtklock (>= 4), libgl1-mesa-dri, foot, udisks2, upower, iio-sensor-proxy, fonts-dejavu-core, dbus-user-session, polkit-kde-agent-1 | policykit-1-gnome, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr
+Depends: ${shlibs:Depends}, ${misc:Depends}, at-spi2-core, python3, python3-gi, gir1.2-glib-2.0, libglib2.0-bin, dbus-daemon, sway, polkitd, zstd, wl-clipboard, gir1.2-webkit2-4.1, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-gtklayershell-0.1, libegl1, libgles2
+Recommends: squeekboard | wvkbd, libgl1-mesa-dri, foot, udisks2, upower, iio-sensor-proxy, fonts-dejavu-core, dbus-user-session, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr
 Suggests: network-manager, bluez, wireplumber, pipewire-alsa, x-www-browser
 Description: Recovery UI adapted to Wayland (development preview)
  Reuses the existing Mainline Recovery drawing code, themes and widgets inside

@@ -39,16 +39,17 @@ doc="$stage/usr/share/doc/$package"
 licenses="$doc/third-party"
 install -d "$stage/DEBIAN" "$libs" "$licenses/wayland-protocols"
 
-for part in mainline-shell mainline-shell-keyboard mainline-shell-output-modes mainline-shell-player; do
+for part in mainline-shell mainline-shell-keyboard mainline-shell-output-modes mainline-shell-player mainline-shell-unlock; do
     install -m755 "$artifacts/$part" "$lib/$part"
 done
 install -m755 "$artifacts/mainline-shell-glass-gpu" "$lib/glass_gpu"
-install -m644 "$artifacts/mainline-lock-keyboard.so" "$lib/lock-keyboard.so"
-install -m644 "$artifacts/mainline-lock-keyboard-4.so" "$lib/lock-keyboard-4.so"
+install -Dm644 "$here/../pam/mainline-shell" "$stage/etc/pam.d/mainline-shell"
+printf '/etc/pam.d/mainline-shell\n' > "$stage/DEBIAN/conffiles"
+install -m644 "$root/shell/session/desktop_sleep.py" "$lib/desktop_sleep.py"
 install -m755 "$artifacts/mainline-compositor" "$root/shell/session/mobile-session-start" "$lib/"
 install -m644 "$root"/shell/*.py "$root"/archive_members.py "$root"/file_types.py \
     "$root"/theme_codec.py "$root"/terminal.py "$root"/operation_lock.py "$lib/"
-install -m644 "$root/shell/session/lock.ui" "$root/shell/session/keyboard.py" "$root/shell/session/navigation.py" "$lib/"
+install -m644 "$root/shell/session/keyboard.py" "$root/shell/session/navigation.py" "$lib/"
 install -m644 "$root/shell/session/desktop_terminal.py" "$root/shell/session/desktop_widgets.py" \
     "$root/shell/session/desktop_state.py" "$root/shell/session/desktop_material.py" "$lib/"
 # Mainline Soft Glass icons and Mainline Luma: found in materials/ beside the Shell's library.
@@ -81,7 +82,7 @@ for soname in libwayland-client.so.0 libwayland-server.so.0 libxkbcommon.so.0; d
     install -m644 "$work/$libpath/$soname" "$libs/$soname"
 done
 
-for binary in "$lib"/mainline-shell* "$lib/mainline-compositor" "$lib/glass_gpu" "$lib"/*.so "$libs"/*; do
+for binary in "$lib"/mainline-shell* "$lib/mainline-compositor" "$lib/glass_gpu" "$libs"/*; do
     readelf -h "$binary" | grep -Eq 'Machine:[[:space:]]+AArch64$'
     tags=$(readelf -d "$binary")
     case "$binary" in

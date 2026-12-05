@@ -103,7 +103,7 @@ class DeviceControls(unittest.TestCase):
     def test_suspend_rechecks_active_seat_and_our_pre_sleep_inhibitor(self):
         uid = os.getuid()
         slot = {"Active": True, "Seat": ("seat0", "/seat"), "Remote": False}
-        holds = [("sleep", "swayidle", "lock before sleep", "delay", uid, 123)]
+        holds = [("sleep", "Mainline Shell", "lock before sleep", "delay", uid, 123)]
         writes = []
         permission = "challenge"
         def call(service, path, interface, method, params=None, *, write=False):
@@ -178,7 +178,7 @@ class DeviceControls(unittest.TestCase):
             env = {"MAINLINE_SHELL_SESSION": "1", "MAINLINE_SHELL_NESTED": "0", "SWAYSOCK": name,
                    "XDG_SEAT": "seat3", "XDG_SEAT_PATH": seat}
             with patch.dict(os.environ, env), patch.object(self.backend, "properties", side_effect=properties), \
-                 patch.object(self.backend, "call", side_effect=call), patch.object(controls.shutil, "which", return_value="/bin/swaylock"), \
+                 patch.object(self.backend, "call", side_effect=call), patch.object(controls, "native_locker_available", return_value=True), \
                  patch.object(controls, "lock", side_effect=lambda: actions.append("lock")):
                 self.backend.change(["power", "switch"])
                 self.assertEqual(actions, ["lock", "SwitchToGreeter"])
