@@ -179,7 +179,7 @@ static void chrome_power_sheet(void){
         Rect r=chrome_next_row(48);
         if(chrome_row_visible(r)){
             ChromeControl *c=chrome_control(r,choices[n].ask?"ask-power":"power",choices[n].value,SHELL_WL_ROLE_BUTTON,-1);
-            if(c)mobile_power_row(sheet.app,r,choices[n].label,c->id,choices[n].glyph,choices[n].tone,choices[n].enabled);
+            if(c)mobile_power_row(sheet.app,r,tr(choices[n].label),c->id,choices[n].glyph,choices[n].tone,choices[n].enabled);
         }
         if(cp.confirm[0]&&!strcmp(cp.confirm,choices[n].value)){
             chrome_note(tr(desktop_power_warning));

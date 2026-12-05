@@ -23,6 +23,22 @@ static void chrome_menu_render(void){
         chrome_window_command(w,"Close","Закрити",MAINLINE_DESKTOP_V1_WINDOW_ACTION_CLOSE,ICON_CLOSE);
         return;
     }
+    if(chrome_kind("panel-menu")){
+        chrome_link("Configure panel",ICON_TUNE,"editor");
+        chrome_link("Keyboard shortcuts",ICON_KEYBOARD,"bindings");
+        if(desktop_client.now.workspace_count)chrome_row("All workspaces",NULL,ICON_WINDOWS,2,"workspace-list","",true);
+        if(cp.confirm[0]){
+            for(int n=0;n<desktop_client.now.workspace_count;n++){
+                const DesktopClientWorkspace *ws=&desktop_client.now.workspaces[n];
+                if(strcmp(ws->output,chrome.output))continue;
+                char number[16],label[128];snprintf(number,sizeof(number),"%u",ws->number);
+                snprintf(label,sizeof(label),"%s %u · %s %u%s",ui_language==1?"Робочий стіл":tr("Workspace"),ws->number,
+                         ui_language==1?"Вікон":tr("Windows"),ws->window_count,ws->active?(ui_language==1?" · Активний":tr(" · Active")):"");
+                chrome_row_named(label,label,NULL,ICON_WINDOWS,ws->active?2:0,"workspace",number,SHELL_WL_ROLE_MENU_ITEM,-1,true);
+            }
+        }
+        return;
+    }
     if(chrome_kind("desktop-menu")){
         chrome_row("Terminal",NULL,ICON_TERMINAL,3,"launch","terminal",true);
         chrome_row("Files",NULL,A_FILES,2,"launch","files",true);

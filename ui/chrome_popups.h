@@ -18,7 +18,7 @@ static const struct {
     {"launcher","Applications",710,462,ICON_LAYERS,true},{"overview","Window overview",710,460,ICON_WINDOWS,true},
     {"updates","Mainline Shell updates",416,370,ICON_ROTATE,false},{"editor","Configure panel",620,630,ICON_TUNE,false},
     {"bindings","Keyboard shortcuts",650,658,ICON_KEYBOARD,false},{"desktop-menu","Desktop",310,536,ICON_HOME,false},
-    {"panel-menu","Top panel",290,215,ICON_TUNE,false},{"dock-menu","Dock",310,410,ICON_LAYERS,false},
+    {"panel-menu","Top panel",320,534,ICON_TUNE,false},{"dock-menu","Dock",310,410,ICON_LAYERS,false},
     {"window-menu","Window actions",276,214,ICON_WINDOWS,false}};
 static int chrome_sheet_index(const char *kind){
     for(unsigned i=0;i<G_N_ELEMENTS(chrome_sheets);i++)if(!strcmp(kind,chrome_sheets[i].kind))return (int)i;
@@ -111,6 +111,10 @@ static bool chrome_popup_action(ShellWlSurface *s,App *a,int id){
     ChromeControl *c=chrome_find_control(id);if(!c)return false;
     ChromeControl active=*c;const char *cmd=active.command,*v=active.value;
     if(!strcmp(cmd,"open"))chrome_popup_open(v);
+    else if(!strcmp(cmd,"workspace-list"))cp.confirm[0]=cp.confirm[0]?0:'1';
+    else if(!strcmp(cmd,"workspace")){
+        desktop_client_select_workspace(chrome.output,(uint32_t)strtoul(v,NULL,10));chrome_popup_close();
+    }
     else if(!strcmp(cmd,"close"))chrome_popup_close();
     else if(!strcmp(cmd,"search")||!strcmp(cmd,"filter"))cp.search=true;
     else if(!strcmp(cmd,"launch")||!strcmp(cmd,"power")||!strcmp(cmd,"pin")||!strcmp(cmd,"unpin")){
@@ -267,6 +271,7 @@ static void chrome_popup_close(void){
 }
 static void chrome_popup_open(const char *kind){
     if(chrome_kind(kind)&&cp.closing){
+        if(chrome_kind("overview")){chrome_overview_reset();cp.surface->focus=-1;}
         cp.closing=false;cp.motion_from=cp.opacity;cp.motion_start=milliseconds();
         shell_wl_surface_set_input(cp.surface,NULL,-1);
         shell_wl_surface_set_keyboard(cp.surface,SHELL_WL_KEYBOARD_EXCLUSIVE);
