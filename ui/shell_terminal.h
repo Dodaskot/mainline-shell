@@ -17,7 +17,7 @@
 enum {
     ST_MENU=57000, ST_COPY, ST_PASTE, ST_SELECT_ALL, ST_NEW_WINDOW, ST_ZOOM_IN, ST_ZOOM_OUT, ST_ZOOM_RESET,
     ST_KEYBOARD, ST_MENU_CLOSE,
-    ST_MENU_ITEMS=7,
+    ST_MENU_ITEMS=8,
     ST_FONT_DEFAULT=11, ST_FONT_MIN=7, ST_FONT_MAX=30,
     ST_SCROLLBACK_DEFAULT=10000,
     ST_PASTE_LIMIT=1<<20,
@@ -772,8 +772,13 @@ static bool shell_terminal_touch(App *a,int phase,int32_t id,double x,double y){
 static const struct { int action; const char *label; } st_menu_items[ST_MENU_ITEMS]={
     {ST_COPY,"Copy"},{ST_PASTE,"Paste"},{ST_SELECT_ALL,"Select all"},{ST_NEW_WINDOW,"New window"},
     {ST_ZOOM_IN,"Larger text"},{ST_ZOOM_OUT,"Smaller text"},{ST_ZOOM_RESET,"Normal size"},
+    {A_TERM_CLOSE,"Exit terminal"},
 };
-static bool st_menu_item_shown(int n){return st_menu_items[n].action!=ST_NEW_WINDOW||shell_terminal_window();}
+/* a window has its own Close; the phone's page ends its shell from the menu */
+static bool st_menu_item_shown(int n){
+    int action=st_menu_items[n].action;
+    return (action!=ST_NEW_WINDOW||shell_terminal_window())&&(action!=A_TERM_CLOSE||!shell_terminal_window());
+}
 static bool st_menu_item_enabled(int n){
     int action=st_menu_items[n].action;
     if(action==ST_COPY)return st.selected;
@@ -804,6 +809,7 @@ static void st_menu_activate(App *a,int action){
     case ST_ZOOM_IN:st_zoom(a,1);break;
     case ST_ZOOM_OUT:st_zoom(a,-1);break;
     case ST_ZOOM_RESET:st_zoom(a,0);break;
+    case A_TERM_CLOSE:shell_terminal_stop();if(shell_terminal_window())shell_wl_terminal_close();else screen(a,came_from(a,HOME));break;
     default:break;
     }
 }
@@ -892,7 +898,7 @@ static void st_mobile_render(App *a){
     if(st.keyboard)veil(a,keyboard,14,ORANGE,40u);
     icon(a,ICON_TERMINAL,head.x+key+8,head.y+(key-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
     mobile_caption_title(a,(Rect){head.x+key+8+MOBILE_ICON_LP+8,head.y,keyboard.x-head.x-key-24-MOBILE_ICON_LP,key},
-                         st.title[0]?st.title:tr("Terminal"));
+                         tr("Terminal"));
     /* the grid's pane: its text is painted over the frame at the output's pixels */
     st.glass=ui_terminal->follow_theme&&ui_effects!=FX_OFF&&!fx_aero();
     if(layout.box.h>=40){
@@ -920,7 +926,8 @@ static void st_mobile_render(App *a){
     }
     if(layout.keyboard.h){a->kb_drawn=true;mobile_draw_keyboard(a,layout.keyboard,layout.key_height);}
     if(st.menu){
-        st.menu_box=layout.menu;
+        int offset=(desktop_file_output_width-mobile_home_width())/2;
+        st.menu_box=(Rect){layout.menu.x+offset,layout.menu.y,layout.menu.w,layout.menu.h};
         st_menu_draw(a,layout.menu);
     }
     mobile_text_navigation(a);
@@ -1065,6 +1072,14 @@ static void shell_terminal_paint(App *a,uint32_t *pixels,int width,int height,do
     if(clip.x0>=clip.x1||clip.y0>=clip.y1)return;
     uint32_t default_bg=terminal_scheme_bg(),default_fg=terminal_scheme_fg();
     bool window=shell_terminal_window();
+    /* an open menu lies over the grid: its composed pixels are laid back after the grid */
+    Bounds hole={0,0,0,0};uint32_t *kept=NULL;
+    if(st.menu){
+        hole=(Bounds){MAX(0,(int)floor(st.menu_box.x*scale)),MAX(0,(int)floor(st.menu_box.y*scale)),
+                      MIN(width,(int)ceil((st.menu_box.x+st.menu_box.w)*scale)),MIN(height,(int)ceil((st.menu_box.y+st.menu_box.h)*scale))};
+        if(hole.x1>hole.x0&&hole.y1>hole.y0&&(kept=malloc((size_t)(hole.x1-hole.x0)*(hole.y1-hole.y0)*sizeof(*kept))))
+            for(int y=hole.y0;y<hole.y1;y++)memcpy(kept+(size_t)(y-hole.y0)*(hole.x1-hole.x0),pixels+(size_t)y*width+hole.x0,(size_t)(hole.x1-hole.x0)*sizeof(*kept));
+    }
     if(window&&!st.glass)st_fill_rounded(pixels,width,clip,vx0,vy0,vx1,vy1,(int)lround(12*scale),default_bg);
     int gx=vx0+st.pad,gy=vy0+st.pad;
     Bounds grid={clip.x0,clip.y0,MIN(clip.x1,gx+(int)t->cols*st.cell_w+st.pad),MIN(clip.y1,gy+(int)t->rows*st.cell_h+st.pad)};
@@ -1122,6 +1137,10 @@ static void shell_terminal_paint(App *a,uint32_t *pixels,int width,int height,do
         int top=vy0+st.pad+(int)((int64_t)(track-bar)*(history-st.scroll)/history);
         int w=MAX(2,(int)lround(3*scale)),x=vx1-w-MAX(1,(int)lround(2*scale));
         st_fill_rounded(pixels,width,clip,x,top,x+w,top+bar,w/2,mix_rgb(default_fg,default_bg,st.scroll?96u:180u));
+    }
+    if(kept){
+        for(int y=hole.y0;y<hole.y1;y++)memcpy(pixels+(size_t)y*width+hole.x0,kept+(size_t)(y-hole.y0)*(hole.x1-hole.x0),(size_t)(hole.x1-hole.x0)*sizeof(*kept));
+        free(kept);
     }
     (void)a;
 }

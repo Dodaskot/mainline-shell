@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Verify Terminal frame clipping and PTY geometry on an isolated Wayland output."""
+"""Verify the renderer Terminal window's frame, glass and PTY geometry on an isolated Wayland output."""
 
 import argparse
 from contextlib import ExitStack
@@ -17,44 +17,6 @@ from private_bus import start_private_test
 from test_motion_wayland import process
 from test_sway_session import wait_for
 
-
-TERMINAL_FIXTURE = """
-import json
-from pathlib import Path
-import sys
-
-from desktop_terminal import Terminal
-from gi.repository import GLib, Gtk
-
-work = Path(sys.argv[1])
-app = Terminal(str(work))
-app.shell = str(work / "pty")
-
-def metrics():
-    if not app.term or not app.window.get_mapped():
-        return True
-    header = app.window.get_titlebar()
-    buttons = [
-        [child.get_allocated_width(), child.get_allocated_height()]
-        for child in header.get_children()
-        if child.get_style_context().has_class("ml-caption-button")
-    ]
-    output = work / "widgets"
-    temporary = output.with_suffix(".tmp")
-    temporary.write_text(json.dumps({
-        "caption": header.get_allocated_height(),
-        "caption_text": [child.get_text() for child in header.get_children()
-                         if isinstance(child, Gtk.Label) and child.get_visible()],
-        "buttons": buttons,
-        "cell": [app.term.get_char_width(), app.term.get_char_height()],
-        "grid": [app.term.get_column_count(), app.term.get_row_count()],
-    }))
-    temporary.replace(output)
-    return True
-
-GLib.timeout_add(70, metrics)
-sys.exit(app.run(["mainline-terminal"]))
-"""
 
 PTY_FIXTURE = """#!/usr/bin/env python3
 import os
@@ -76,7 +38,7 @@ def dimensions():
     temporary.replace(p)
 
 print(f"{chr(27)}]0;Live PTY title{chr(7)}", end="")
-print("VTE frame probe: live PTY", flush=True)
+print("Terminal frame probe: live PTY", flush=True)
 signal.signal(signal.SIGWINCH, resize)
 while True:
     if changed:
@@ -127,7 +89,7 @@ Gtk.main()
 def exercise(stage, artifacts, mode, scale, theme):
     lib = stage / "lib/mainline-shell"
     artifacts.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="vte-frame-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="term-frame-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
         config = runtime / "config" / "mainline-shell"
         config.mkdir(parents=True)
@@ -138,7 +100,6 @@ def exercise(stage, artifacts, mode, scale, theme):
         colour = runtime / "background"
         colour.write_text("#172c53")
         proof = runtime / "pty-size"
-        widgets = runtime / "widgets"
         env = dict(os.environ, XDG_RUNTIME_DIR=private, HOME=private, XDG_CONFIG_HOME=str(config.parent),
                    XDG_CACHE_HOME=str(runtime / "cache"), XDG_DATA_HOME=str(runtime / "data"),
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system",
@@ -158,8 +119,9 @@ def exercise(stage, artifacts, mode, scale, theme):
         run("wlr-randr", "--output", "HEADLESS-1", "--custom-mode", f"{mode}@60Hz", "--scale", str(scale))
         stack.enter_context(process([sys.executable, "-B", "-c", BACKGROUND_FIXTURE, colour],
                                     env, artifacts / "background.log"))
-        terminal = stack.enter_context(process([sys.executable, "-B", "-c", TERMINAL_FIXTURE, runtime],
-                                               env, artifacts / "terminal.log"))
+        terminal = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "terminal",
+                                                "--directory", runtime], dict(env, SHELL=str(pty)),
+                                               artifacts / "terminal.log"))
 
         def window():
             return next((entry for entry in json.loads(run(control, "state"))["windows"]
@@ -172,15 +134,17 @@ def exercise(stage, artifacts, mode, scale, theme):
                 return frame.convert("RGB")
 
         def synchronized_metrics(condition):
-            if widgets.is_file() and proof.is_file():
-                state = json.loads(widgets.read_text())
-                if condition(state) and state["grid"] == list(map(int, proof.read_text().split())):
+            """The PTY's size as the shell's program reads it (columns, rows), once CONDITION holds."""
+            if proof.is_file():
+                state = {"grid": list(map(int, proof.read_text().split()))}
+                if condition(state):
                     return state
             return None
 
-        floating = wait_for(window, "visible VTE terminal", terminal)
+        floating = wait_for(window, "visible Terminal window", terminal)
+        assert floating["app"] == "org.dodaskot.MainlineShell.Terminal", floating
         wait_for(lambda: window()["title"] == "Live PTY title", "real OSC title in Wayland metadata", terminal)
-        before = wait_for(lambda: synchronized_metrics(lambda state: len(state["buttons"]) == 3),
+        before = wait_for(lambda: synchronized_metrics(lambda state: state["grid"][0] >= 60 and state["grid"][1] >= 18),
                           "initial grid allocated and reflected in PTY", terminal)
         expected_a, expected_b = (23, 44, 83), (169, 99, 65)
         first = wait_for(lambda: frame if (frame := capture("floating-navy")).getpixel((2, 2)) == expected_a else None,
@@ -232,11 +196,7 @@ def exercise(stage, artifacts, mode, scale, theme):
         snapped_corner = corner_to_backdrop(capture("snapped"), window()["rect"])
         if theme == "daylight":
             assert max(maximized_corner, snapped_corner) < 30, (maximized_corner, snapped_corner)
-        for state in (before, maximized, restored, snapped):
-            assert state["caption"] == 48 and state["buttons"] == [[40, 40]] * 3, state
-            assert state["caption_text"] == ["Terminal"], state
-            assert state["cell"] == before["cell"], state
-        assert "Theme parsing error" not in (artifacts / "terminal.log").read_text()
+        assert "desktop_terminal" not in (artifacts / "terminal.log").read_text()
 
     evidence = {"output": mode, "scale": scale, "theme": theme, "floating": before, "maximized": maximized,
                 "restored": restored, "snapped": snapped, "corner_delta": delta(corner), "glass_body_delta": delta(center),

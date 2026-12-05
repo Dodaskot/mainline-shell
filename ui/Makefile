@@ -89,6 +89,11 @@ terminal-model-test: test_terminal_model.c terminal_model.h
 	$(CC) $(CFLAGS) test_terminal_model.c $(LDFLAGS) -o terminal-model-test $(LDLIBS)
 	./terminal-model-test
 
+.PHONY: shell-terminal-model-test
+shell-terminal-model-test: test_shell_terminal_model.c terminal_model.h
+	$(CC) $(CFLAGS) test_shell_terminal_model.c $(LDFLAGS) -o shell-terminal-model-test $(LDLIBS)
+	./shell-terminal-model-test
+
 terminal-ui-test: test_terminal_ui.c recovery_ui.c json_min.c $(UI_HEADERS)
 	$(CC) $(CFLAGS) test_terminal_ui.c json_min.c $(LDFLAGS) -o terminal-ui-test $(LDLIBS)
 
