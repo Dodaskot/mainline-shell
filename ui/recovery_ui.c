@@ -2936,6 +2936,11 @@ static int glass_theme_profile(void){
 #ifdef MAINLINE_SHELL
     /* Graphite's built-in profile uses the neutral dark material without changing the theme-file format. */
     if(desktop_mode&&ui_theme==&themes[0])return GLASS_PROFILE_GRAPHITE;
+    /* Maximum: a theme that names no material (an imported one, one made in the editor from nothing) is glass too.
+       Its optical profile is read from its ground, not from its name: a light ground takes Daylight's class, a
+       black one AMOLED's, another dark one Aurora's (gg_theme picks the look; the tiles keep the theme's colours). */
+    if(ui_effects==FX_MAX&&ui_theme->material==MATERIAL_GENERIC)
+        return fx_light()?MATERIAL_DAYLIGHT:(luma(BG)<10?MATERIAL_AMOLED:MATERIAL_AURORA);
 #endif
     return ui_theme->material;
 }
@@ -3247,7 +3252,11 @@ static const GgTheme*gg_theme(void){
     static const GgTheme amoled={{{0.f,0.f,0.f},{.50f,.50f,.50f},.02f,6.f,.10f,0.6f,1.f,.50f,.6f,0.f,0.05f,0.55f,0.65f,.02f,0.125f,0.f,0.6f,0.7f,0.06f,3.f,0.f,0.02f,0.18f,1.2f,3.f,1.f,0.1625f,.12f,.30f,3.f,6.5f,3.625f},.30f,.60f,.30f,.50f,0.f,0u,{0x0c111du,0x1e1912u,0x0c1c17u,0x1b1128u,0x082121u,0x251217u},0u,{0,0x423b2du,0x0a3a38u,0,0,0},0u,0.f,0.f};
     static const GgTheme light={{{.74f,.76f,.82f},{1.f,1.f,1.f},.03f,3.f,0.1f,0.4f,0.5f,.30f,.6f,.22f,0.f,.15f,.60f,.03f,0.f,0.f,.60f,0.5f,0.06f,3.f,0.f,0.02f,0.18f,1.f,3.f,.8f,0.2f,.12f,.35f,2.6f,0.f,1.5f},.25f,.55f,.35f,.40f,.3f,0u,{0,0,0,0,0,0},0u,{0,0,0,0,0,0},0u,0.f,0.f};
     static const GgTheme dark={{{.03f,.04f,.06f},{.70f,.80f,.90f},.03f,6.f,.10f,0.6f,1.f,.50f,.6f,0.f,0.05f,0.55f,0.65f,.04f,0.125f,0.f,0.6f,0.7f,0.06f,3.f,0.f,0.02f,0.18f,1.2f,3.f,1.f,0.1625f,.12f,.30f,3.f,6.5f,3.625f},.15f,.55f,.25f,.45f,0.f,0u,{0,0,0,0,0,0},0u,{0,0,0,0,0,0},0u,0.f,0.f};
-    const GgTheme*th=ui_theme->material==MATERIAL_DAYLIGHT?&daylight:(ui_theme->material==MATERIAL_AURORA?&aurora:(ui_theme->material==MATERIAL_AMOLED?&amoled:(fx_light()?&light:&dark)));
+    /* A theme of no named material: the neutral light or dark glass in its own colours; on a black ground AMOLED's
+       optics (its dim room, its thin light) with the theme's own tile colours. */
+    static GgTheme black;
+    if(!black.look.glint){black=dark;black.look=amoled.look;black.root_body=amoled.root_body;black.button_body=amoled.button_body;black.plain_body=amoled.plain_body;black.card_body=amoled.card_body;}
+    const GgTheme*th=ui_theme->material==MATERIAL_DAYLIGHT?&daylight:(ui_theme->material==MATERIAL_AURORA?&aurora:(ui_theme->material==MATERIAL_AMOLED?&amoled:(fx_light()?&light:(ui_effects==FX_MAX&&luma(BG)<10?&black:&dark))));
     /* A22X_GG_TUNE="index:value,..." (a preview's): numbers of the look (GgLook's floats in their order) set from
        outside, for fitting a theme's glass to its reference without building each try */
     const char*tune=getenv("A22X_GG_TUNE");
@@ -3269,6 +3278,10 @@ static bool gg_preview_matte;
 static bool gg_matte_page(void){return gg_preview_matte||gg_readable();}
 static bool gg_mode;       /* this frame's liquid glass is the GPU's */
 static int gg_count;       /* the panes noted in this frame */
+static bool gg_art[GG_PANES];  /* a pane has its own symbol under its glass (glass_art_under) */
+/* Maximum with the GPU helper: every raised pane of the PC and the phone is the physical glass of Recovery f03433d
+   (2026-12-04, the owner). Without the helper, and in Balanced, the clean CPU material stays. */
+static bool glass_max_gpu(void){return gg_mode&&ui_effects==FX_MAX&&!gg_matte_page()&&gg_count<GG_PANES;}
 static bool gg_synced;     /* the helper has this frame's page, panes and what lies under them */
 static bool gg_light_dirty;/* only the light moved: the helper draws again, the CPU draws nothing */
 static bool gg_wanted=true;/* the setting «glass on the GPU» */
@@ -3605,7 +3618,11 @@ static bool gg_hand_part(const App*a,unsigned int flags,unsigned int out_rows,un
             gg_room_rows=room_rows;
         }
     }
-    if(flags&GG_NEW_PANES){memcpy(gg.sh->panes,gg.panes,(size_t)gg_count*sizeof(GgPane));gg.sh->pane_count=(uint32_t)gg_count;gg.sh->look=gg_theme()->look;}
+    if(flags&GG_NEW_PANES){memcpy(gg.sh->panes,gg.panes,(size_t)gg_count*sizeof(GgPane));gg.sh->pane_count=(uint32_t)gg_count;gg.sh->look=gg_theme()->look;
+        gg.sh->optical_scale=ui_effects==FX_MAX?1.f/canvas_ratio:1.f;
+        if(getenv("A22X_GPU_PANES")){static int dumped=-1;if(dumped!=gg_count){dumped=gg_count;
+            fprintf(stderr,"gg-panes count=%d unit=%.2f\n",gg_count,(double)canvas_unit);
+            for(int k=0;k<gg_count;k++){const GgPane*q=&gg.panes[k];fprintf(stderr,"gg-pane %d kind=%d box=%.0f,%.0f,%.0f,%.0f radius=%.1f bevel=%.1f thick=%.3f tint=%.3f,%.3f,%.3f,%.2f lift=%.1f body=%.2f\n",k,(int)q->kind,(double)q->box[0],(double)q->box[1],(double)q->box[2],(double)q->box[3],(double)q->radius,(double)q->bevel,(double)q->thick,(double)q->tint[0],(double)q->tint[1],(double)q->tint[2],(double)q->tint[3],(double)q->glow[3],(double)q->body);}}}}
     if(flags&GG_UPLOAD_UNDER){gg.under_sent=gg.under==gg.unders[1];
         if(!gg_cpu_end(&gg.cpu,gg.under_sent?4u:1u)){gg_client_stop(true);return false;}
         if(gg.under_sent)flags|=GG_UNDER_SECOND;}
@@ -3798,28 +3815,41 @@ static void gg_pane(App*a,Rect r,int radius,bool nested,uint32_t tone,unsigned i
     Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);
     int cx0=x0>b.x0?x0:b.x0,cy0=y0>b.y0?y0:b.y0,cx1=x1<b.x1?x1:b.x1,cy1=y1<b.y1?y1:b.y1;
     if(cx1<=cx0||cy1<=cy0)return;
-    if(gg_count>=GG_PANES){
-        canvas_rounded(a->pixels,b,x0,y0,x1,y1,(float)radius*canvas_unit,tone_alpha?tone:PANEL,tone_alpha?tone:PANEL,210u);
-        return;
-    }
+    if(gg_count>=GG_PANES)return;  /* never reached from liquid_glass (gg_room) */
+    /* The material's pixel measures were fitted on the 1.5x canvas: Maximum keeps a pane's rim, drop and lift the
+       same share of it at every density (the helper turns the panes into those pixels: GgShared.optical_scale). */
+    float fit=ui_effects==FX_MAX?canvas_ratio:1.f;
     bool inlaid=glass_inlay&&nested;
     int w=x1-x0,h=y1-y0,m=w<h?w:h;float rad=(float)radius*canvas_unit;if(rad>(float)m*.5f)rad=(float)m*.5f;
     GgPane*p=&gg.panes[gg_count++];memset(p,0,sizeof(*p));
+#ifdef MAINLINE_SHELL
+    gg_art[gg_count-1]=false;
+#endif
     p->box[0]=(float)x0;p->box[1]=(float)y0;p->box[2]=(float)x1;p->box[3]=(float)y1;
     /* what may be drawn of it: the page's view, not the pane's own box within it; its shadow falls outside its box (a
        shadow clipped to its pane's box was never seen: 2026-11-30, a pressed tile's lift changed no pixel round it) */
     p->clip[0]=(float)b.x0;p->clip[1]=(float)b.y0;p->clip[2]=(float)b.x1;p->clip[3]=(float)b.y1;
     p->radius=rad;p->thick=.9f;p->kind=nested?(float)GG_BUTTON:(float)GG_ROOT;
     /* the rim as the references draw it: a button's about an eighth of its smaller side (the CPU's convex buttons have .24) */
-    p->bevel=nested?fminf((float)m*.13f,26.f):fminf((float)m*GLASS_BEVEL,28.f);
+    p->bevel=nested?fminf((float)m*.13f,26.f*fit):fminf((float)m*GLASS_BEVEL,28.f*fit);
     /* a tile that stands on the page itself (the tools' page): a button's rim, not a container's; with the wider one
        its name stood on the rim's bright line (2026-11-30, seen on the phone) */
-    bool button_like=nested||(m>=120&&m<200&&(w>h?w:h)<420);
-    if(button_like&&!nested)p->bevel=fminf((float)m*.13f,26.f);
+    bool button_like=nested||((float)m>=120.f*fit&&(float)m<200.f*fit&&(float)(w>h?w:h)<420.f*fit);
+    if(button_like&&!nested)p->bevel=fminf((float)m*.13f,26.f*fit);
     /* a button is a drop of glass (2026-11-30, the owner: «a sharp turn where the rim meets the flat; it must be a
        drop, the turn not seen»): its face curves in from the edge over GG_DROP of its smaller side, as high as the
        narrow rim was, so its slope dies away slowly and no line shows where it ends */
-    if(button_like){float narrow=p->bevel,wide=fminf((float)m*gg_drop(),gg_drop_most());if(wide>narrow){p->thick=.9f*narrow/wide*gg_drop_high();p->bevel=wide;}}
+    if(button_like){float narrow=p->bevel,wide=fminf((float)m*gg_drop(),gg_drop_most()*fit);
+#ifdef MAINLINE_SHELL
+        /* The donor's tiles have corners of at least .575 of their drop, so the face's contours stay round down to
+           the flat. The Shell's tiles are larger with smaller corners: a drop wider than that folds into a mitre,
+           seen as a dark wedge in each corner and a streak along its diagonal (2026-12-04). */
+        if(ui_effects==FX_MAX){float round=fmaxf(rad*1.74f,6.f*fit);wide=fminf(wide,round);if(narrow>round){p->bevel=narrow=round;}
+            /* and their symbols stand 16 units from their corner, inside Recovery's 64-pixel drop: bent out of
+               shape under the glass. The Shell's drop ends at 40, where a symbol is only gently curved. */
+            if(desktop_mode)wide=fminf(wide,40.f*fit);}
+#endif
+        if(wide>narrow){p->thick=.9f*narrow/wide*gg_drop_high();p->bevel=wide;}}
     if(inlaid){p->kind=GG_INLAID_BUTTON;p->thick*=1.45f;}
     const GgTheme*th=gg_theme();uint32_t tint=tone_alpha?tone:(nested?(th->plain?th->plain:PANEL):(th->root?th->root:PANEL));
     if(tone_alpha&&fx_tone>=0&&fx_tone<6&&th->tone[fx_tone])tint=th->tone[fx_tone];  /* the tone's glass as the reference has it */
@@ -3830,7 +3860,7 @@ static void gg_pane(App*a,Rect r,int radius,bool nested,uint32_t tone,unsigned i
     p->body=nested?(tone_alpha?(fx_glow?th->card_body:th->button_body):th->plain_body):th->root_body;  /* a card's glass is set by fx_glow, a tile's by fx_tone */p->band=nested?1.f:.6f;p->rim=1.f;p->hot=nested?1.f:.5f;
     uint32_t lit=glow?glow:(tone_alpha?tint:0xffffffu);
     p->glow[0]=(float)(lit>>16&255u)/255.f;p->glow[1]=(float)(lit>>8&255u)/255.f;p->glow[2]=(float)(lit&255u)/255.f;
-    p->glow[3]=nested&&r.h>=70?fminf((float)h*.13f,24.f):0.f;
+    p->glow[3]=nested&&r.h>=70?fminf((float)h*.13f,24.f*fit):0.f;
 #ifdef MAINLINE_SHELL
     if(gg_readable()&&glass_theme_profile()==GLASS_PROFILE_GRAPHITE)p->rim=1.65f;
 #endif
@@ -3858,7 +3888,7 @@ static void gg_pane(App*a,Rect r,int radius,bool nested,uint32_t tone,unsigned i
         /* the root that holds it is a group's container: one restrained border, the volume is its buttons' */
         for(int k=gg_count-2;k>=0;k--){GgPane*c=&gg.panes[k];
             if(c->kind<.5f&&c->box[0]<=p->box[0]&&c->box[1]<=p->box[1]&&c->box[2]>=p->box[2]&&c->box[3]>=p->box[3]){
-                float cm=fminf(c->box[2]-c->box[0],c->box[3]-c->box[1]);c->bevel=fminf(cm*GLASS_BEVEL,12.f);c->band=.25f;c->rim=.6f;c->hot=.25f;break;}}
+                float cm=fminf(c->box[2]-c->box[0],c->box[3]-c->box[1]);c->bevel=fminf(cm*GLASS_BEVEL,12.f*fit);c->band=.25f;c->rim=.6f;c->hot=.25f;break;}}
     }
 }
 
@@ -3907,6 +3937,37 @@ static void glass_inlay_art(App*a,Rect tile,Rect art){
             if(under[x]!=frame[x])continue;
             under[x]^=0xff000000u;
             frame[x]|=0xff000000u;
+        }
+    }
+}
+/* --- a tile's symbol lies under its glass (2026-12-04, the owner: «icons under the glass, text over it») ---------
+   The Shell's tiles close their inlay before their content (desktop_settings_tile), so their icons stood on the
+   glass. In Maximum on the GPU a symbol drawn onto an inlaid pane is moved at once into what the glass bends
+   (UNDER, as glass_inlay_art moves a chip): only the symbol's own pixels, so a veil or a press laid on the tile
+   stays whole. Text is not a symbol and stays over the glass. STATE: a control's state (a check, a chevron, a
+   cross) stays over the glass too once its tile has its own symbol, or when the tile is no key of that glyph. */
+static void glass_art_under(App*a,Rect art,bool state){
+    if(!glass_max_gpu()||!gg_count)return;
+    float x0=(float)nx(art.x),y0=(float)nx(art.y),x1=(float)nx(art.x+art.w),y1=(float)nx(art.y+art.h);
+    int k=gg_count-1;
+    for(;k>=0;k--){const GgPane*q=&gg.panes[k];
+        if(q->box[0]<=x0+1.f&&q->box[1]<=y0+1.f&&q->box[2]>=x1-1.f&&q->box[3]>=y1-1.f)break;}
+    if(k<0||gg.panes[k].kind<(float)GG_INLAID_BUTTON)return;
+    const GgPane*p=&gg.panes[k];
+    if(state&&(gg_art[k]||fmaxf(p->box[2]-p->box[0],p->box[3]-p->box[1])>3.f*fmaxf(x1-x0,y1-y0)))return;
+    gg_art[k]=true;
+    Bounds b=canvas_bounds(a);
+    int left=(int)fmaxf((float)b.x0,fmaxf(p->box[0],x0)),right=(int)fminf((float)b.x1,fminf(p->box[2],x1));
+    int top=(int)fmaxf((float)b.y0,fmaxf(p->box[1],y0)),bottom=(int)fminf((float)b.y1,fminf(p->box[3],y1));
+    for(int y=top;y<bottom;y++){
+        uint32_t*frame=a->pixels+(size_t)y*NW;
+        uint32_t*under=gg.under+(size_t)y*GG_STRIDE;
+        int from=left>optical_span[y].left?left:optical_span[y].left,to=right<optical_span[y].right?right:optical_span[y].right;
+        for(int x=from;x<to;x++){
+            const CanvasInk*ink=&optical_ink[y][x];
+            if(!optical_ink_matches(ink,frame[x])||((ink->base^frame[x])&0xffffffu))continue;  /* text, or no ink */
+            under[x]=frame[x]|0xff000000u;   /* printed artwork, wholly there */
+            frame[x]|=0xff000000u;           /* the front surface is clear over it */
         }
     }
 }
@@ -4026,7 +4087,7 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
 static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint32_t tint_bottom,unsigned int tint_alpha){
     if(fx_aero()){aero_pane(a,r,radius,nested,tint_top,tint_bottom,tint_alpha);return;}
     fx_begin(a,r);
-    if(nested&&(desktop_pc_glass()||desktop_mobile_clean())){
+    if(nested&&(desktop_pc_glass()||desktop_mobile_clean())&&!glass_max_gpu()){
         uint32_t white=0xffffffu;bool light=fx_light();
         if(fx_tone>=0&&fx_tone<6){
             uint32_t tone=ui_theme->tile_fill[fx_tone];
@@ -4142,10 +4203,28 @@ static uint32_t accent_ink(void){
    so the accent's own ink stays readable on it. */
 static bool desktop_pointer_over(const App*a,Rect r);
 static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed_down);
+#ifdef MAINLINE_SHELL
+/* The accent as Maximum's GPU glass: the material of the tiles with the accent's own colour kept, so its ink reads
+   (Recovery's chosen action: surface()). SOFT: the accent's container. */
+static void accent_glass(App*a,Rect r,int radius,bool soft){
+    uint32_t top,bottom,ink,old_glow=fx_glow;accent_colors(&top,&bottom,&ink);(void)ink;
+    if(soft){top=mix_rgb(top,PANEL,fx_light()?178u:150u);bottom=mix_rgb(bottom,PANEL,fx_light()?178u:150u);}
+    int panes_before=gg_count;bool inlay=glass_inlay;
+    glass_inlay=true;fx_glow=ORANGE;liquid_glass(a,r,radius,true,top,bottom,180u);fx_glow=old_glow;glass_inlay=inlay;
+    if(gg_mode&&gg_count==panes_before+1){GgPane*p=&gg.panes[gg_count-1];
+        if(p->kind==GG_INLAID_BUTTON&&p->box[0]==nx(r.x)&&p->box[1]==nx(r.y)&&
+           p->box[2]==nx(r.x+r.w)&&p->box[3]==nx(r.y+r.h)){
+            p->body=.90f;for(int k=0;k<3;k++)p->tint[k]=(float)((bottom>>(16-8*k))&255u)/255.f;}}
+}
+#endif
 static void accent_fill(App*a,Rect r,int radius,bool soft){
     if(fx_aero()){aero_accent(a,r,radius,soft);return;}
     uint32_t top,bottom,ink;accent_colors(&top,&bottom,&ink);(void)ink;
     bool light=fx_light(),max=ui_effects==FX_MAX;
+#ifdef MAINLINE_SHELL
+    /* Maximum on the GPU: the accent is coloured glass, as Recovery's chosen and primary controls are (rounded()). */
+    if(glass_max_gpu()&&r.w>=32&&r.h>=32){accent_glass(a,r,radius,soft);return;}
+#endif
     fx_over(a,r);
     if(soft){unsigned int keep=light?178u:150u;top=mix_rgb(top,PANEL,keep);bottom=mix_rgb(bottom,PANEL,keep);}
     Bounds b=canvas_bounds(a);int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
@@ -4212,8 +4291,13 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
     if(color==PANEL&&ui_effects!=FX_OFF&&r.w>=40&&r.h>=40){glass_surface(a,r,radius,fx_nested);return;}
     /* the accent and its container as their gradient, a plain button as glass (2026-11-28, the owner) */
     if(ui_effects!=FX_OFF&&r.w>=24&&r.h>=24){
-        if(gg_mode&&gg_modern()&&r.h>=40&&r.w>=40&&(color==PANEL2||color==ORANGE||color==ORANGE_DARK)){
+        /* Maximum on the GPU: smaller panes too (a pill, a segment's choice, a key of 32 units) */
+        int least=glass_max_gpu()?32:40;
+        if(gg_mode&&gg_modern()&&r.h>=least&&r.w>=least&&(color==PANEL2||color==ORANGE||color==ORANGE_DARK)){
             bool selected=color!=PANEL2;uint32_t top=color,bottom=color,ink;
+#ifdef MAINLINE_SHELL
+            if(selected&&desktop_mode&&glass_max_gpu()){accent_glass(a,r,radius,color==ORANGE_DARK);return;}
+#endif
             if(selected){accent_colors(&top,&bottom,&ink);if(color==ORANGE_DARK)bottom=mix_rgb(bottom,PANEL,155);}
             uint32_t saved=fx_glow;fx_glow=bottom;
             liquid_glass(a,r,radius,true,top,bottom,selected?225u:170u);fx_glow=saved;return;
@@ -4603,8 +4687,9 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     /* a theme's own picture of it (aero_ui.h, Windows 7's look): in its place */
     if(w7_icon(a,id,x,y,size,c!=MUTED))return;
 #ifdef MAINLINE_SHELL
+    bool state=id==ICON_CHEVRON||id==ICON_CHECK||id==ICON_CLOSE||id==ICON_BACK;
     /* Mainline Soft Glass artwork of the exact size, else the vector below (mainline_material_native.h) */
-    if(mainline_material_draw_icon(a,id,x,y,size,c))return;
+    if(mainline_material_draw_icon(a,id,x,y,size,c)){glass_art_under(a,(Rect){x,y,size,size},state);return;}
     bool previous_symbols=optical_symbols;
     optical_symbols=true;
 #endif
@@ -4714,6 +4799,7 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     }
 #ifdef MAINLINE_SHELL
     optical_symbols=previous_symbols;
+    glass_art_under(a,(Rect){x,y,size,size},state);
 #endif
 }
 /* 2026-11-20 (a tester: holding to confirm was slow and annoying): a hold of 2 or 3 seconds is one

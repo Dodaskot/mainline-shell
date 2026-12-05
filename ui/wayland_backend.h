@@ -2486,6 +2486,31 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     }
 }
 
+/* Maximum's glass throws its shade and light as far as Recovery's does, past the few units a layout group keeps
+   round its tiles. A group's band is composed over the wallpaper it will cover in the window, so what crossed its
+   edge was cut square. Each pane is kept to the group that carries it: the shader fades a shadow toward its
+   pane's clip, and samples the scene within it. */
+static void shell_wl_glass_groups(const ShellLayout *layout){
+    if(!gg_mode||ui_effects!=FX_MAX||!layout->count)return;
+    for(int k=0;k<gg_count;k++){
+        GgPane *p=&gg.panes[k];
+        /* the last group that holds the whole pane; a pane the layout cuts across several (a stretched field)
+           keeps all of them */
+        float held[4]={0},across[4]={0};bool inside=false,any=false;
+        for(int i=(int)layout->count-1;i>=0&&!inside;i--){
+            ShellGroup g=layout->groups[i];Rect s=g.source;
+            float x0=(float)nx(s.x),y0=(float)nx(s.y-g.paint_before),x1=(float)nx(s.x+s.w),y1=(float)nx(s.y+s.h+g.paint_after);
+            if(p->box[2]<=x0||p->box[0]>=x1||p->box[3]<=y0||p->box[1]>=y1)continue;
+            if(p->box[0]>=x0&&p->box[1]>=y0&&p->box[2]<=x1&&p->box[3]<=y1){held[0]=x0;held[1]=y0;held[2]=x1;held[3]=y1;inside=true;break;}
+            if(!any){across[0]=x0;across[1]=y0;across[2]=x1;across[3]=y1;any=true;}
+            else{across[0]=fminf(across[0],x0);across[1]=fminf(across[1],y0);across[2]=fmaxf(across[2],x1);across[3]=fmaxf(across[3],y1);}
+        }
+        const float *group=inside?held:(any?across:NULL);
+        if(!group)continue;
+        p->clip[0]=fmaxf(p->clip[0],group[0]);p->clip[1]=fmaxf(p->clip[1],group[1]);
+        p->clip[2]=fminf(p->clip[2],group[2]);p->clip[3]=fminf(p->clip[3],group[3]);
+    }
+}
 static bool shell_wl_present(App*a,bool light_only,bool transition){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
@@ -2500,6 +2525,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
        pane list here would paint the destination glass over moving content. */
     if(gg_mode&&gg.ready&&!transition){
         unsigned flags=light_only?GG_OUT:GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES|GG_OUT;
+        if(!light_only)shell_wl_glass_groups(&w->layout);
         if(gg_client_frame_part(a,flags,rows,shell_wl_glass_cols(&w->layout,rows))){
             if(start_ns)read_ns=profile_now(CLOCK_MONOTONIC);
             pixels=gg.out;stride=GG_STRIDE;gg_synced=true;
