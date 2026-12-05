@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Check the first presented frames while a real mobile renderer is delayed."""
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import subprocess
 import time
@@ -14,6 +15,7 @@ import time
 from PIL import Image, ImageChops, ImageStat
 from private_bus import start_private_test
 from test_mobile_cold_start import private_session, rotation_dark_tiles, screencopy_ready_ns, traced_renderer_libdir
+from test_session_lock import process
 from test_sway_session import VirtualPointer, wait_for
 
 PORTRAIT = (540, 1204)
@@ -45,7 +47,7 @@ def image_error(frame, expected):
     return max(ImageStat.Stat(ImageChops.difference(a,b)).mean)
 
 
-def exercise(stage, out, scale):
+def exercise(stage, out, scale, lock_during_preview=False):
     out.mkdir(parents=True, exist_ok=True)
     log = out/'session.log'
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
@@ -180,6 +182,53 @@ def exercise(stage, out, scale):
             receipt.setdefault('handoffs',{})[settled_tag] = dict(matched, capture=after, output_frames=later)
             save()
 
+        def verify_lock_transition(old, pid):
+            binary = stage/'lib/mainline-shell/mainline-shell'
+
+            def painted_lock(tag):
+                capture(tag,LANDSCAPE,'none',1)
+                words = subprocess.check_output(['tesseract',out/f'{tag}.png','stdout','--psm','11'],
+                                                stderr=subprocess.DEVNULL,text=True,timeout=4).casefold()
+                assert 'search in folder' not in words, (tag,words)
+                return 'swipe up to unlock' in words
+
+            with ExitStack() as stack:
+                with delay_renderer(pid, session):
+                    trace_start = renderer_trace.stat().st_size
+                    rotate('90')
+                    preview('before-lock-preview',old,LANDSCAPE,1)
+                    before = receipt['captures']['before-lock-preview']['commit']
+                    read, write = os.pipe()
+                    try:
+                        lock_env = dict(env, MAINLINE_LOCK_READY_FD=str(write), WAYLAND_DEBUG='client')
+                        locker = stack.enter_context(process([binary,'--wayland','--lock'], lock_env,
+                                                             out/'lock-wayland.log', pass_fds=(write,)))
+                        assert select.select([read], [], [], 5)[0] and os.read(read, 1) == b'L', 'lock acknowledgement missing'
+                    finally:
+                        os.close(read)
+                        os.close(write)
+                    wait_for(lambda: painted_lock('locked-90'), 'lock cover replaced the stalled preview', locker)
+                    # The normal output-management client cannot reconfigure a locked session.
+                    denied = subprocess.run(['wlr-randr','--output','HEADLESS-1','--transform','270'],
+                                            env=dict(env,WAYLAND_DEBUG='client'),capture_output=True,text=True,timeout=5)
+                    (out/'locked-output-request.log').write_text(denied.stderr)
+                    assert denied.returncode != 0 and re.search(r'zwlr_output_configuration_v1[#@]\d+\.failed\(\)', denied.stderr)
+                # The resumed Shell can commit its new layout under the lock.
+                width, height = (value*scale for value in LANDSCAPE)
+                buffer_commit = re.compile(
+                    rf'create_buffer\(new id (wl_buffer[#@]\d+), 0, {width}, {height}, [^\n]+\).*?'
+                    r'(wl_surface[#@]\d+)\.attach\(\1, [^\n]+\).*?\2\.commit\(\)', re.DOTALL)
+                wait_for(lambda: buffer_commit.search(renderer_trace.read_bytes()[trace_start:].decode(errors='replace')),
+                         'resumed Shell committed under the lock', session)
+                wait_for(lambda: painted_lock('locked-after-resume'), 'lock cover after renderer resume', locker)
+
+            after = receipt['captures']['locked-90']['commit']
+            frames = [(int(seq),kind) for seq,_,_,_,kind in OUTPUT_COMMIT.findall(log.read_text()) if before <= int(seq) <= after]
+            assert frames[0][1] == 'preview' and frames[-1][1] == 'none' and all(kind != 'fallback' for _,kind in frames), frames
+            receipt['lock_transition'] = {'acknowledged': True, 'preview_commit': before, 'first_locked_capture': after,
+                                          'output_frames': frames, 'locked_output_change_denied': True,
+                                          'resumed_commit_under_lock': True}
+
         try:
             w,h = PORTRAIT
             command('wlr-randr','--output','HEADLESS-1','--custom-mode',f'{w*scale}x{h*scale}@60Hz','--scale',str(scale))
@@ -227,6 +276,9 @@ def exercise(stage, out, scale):
                 verify_handoff('90-settled-after-present','portrait-final',PORTRAIT,files)
                 tap(pointer,66,1150,PORTRAIT)
                 visible('home-after-rotation',PORTRAIT,('Favorites','Files'))
+                if lock_during_preview:
+                    tap(pointer,95,450,PORTRAIT)
+                    verify_lock_transition(visible('files-before-lock',PORTRAIT,files), pid)
             receipt['pass'] = True
         finally:
             save()
@@ -238,6 +290,7 @@ if __name__ == '__main__':
     parser.add_argument('--stage',type=Path,required=True)
     parser.add_argument('--artifacts',type=Path,required=True)
     parser.add_argument('--scale',type=int,required=True,choices=(1,2))
+    parser.add_argument('--lock-during-preview',action='store_true',help='also lock a stalled native mobile session')
     args = parser.parse_args()
-    exercise(args.stage.resolve(),args.artifacts.resolve(),args.scale)
+    exercise(args.stage.resolve(),args.artifacts.resolve(),args.scale,args.lock_during_preview)
     print(f'PASS mobile rotation preview and recovery at {args.scale*100}%')
