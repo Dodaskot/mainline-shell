@@ -57,28 +57,8 @@ static void clipboard_start(App *a, bool paste) {
         copy(clipboard.original,sizeof(clipboard.original),a->fs_text);
         return;
     }
-    fd = memfd_create("mainline-clipboard", MFD_CLOEXEC);
-    if (fd < 0) {toast(a,"Clipboard unavailable"); return;}
-    size_t start=clipboard.start,end=clipboard.end;
-    if(start==end){start=0;end=a->fs_length;}
-    if (!paste && (write(fd,a->fs_text+start,end-start)!=(ssize_t)(end-start) || lseek(fd,0,SEEK_SET)<0)) {
-        close(fd); toast(a,"Could not copy text"); return;
-    }
-    pid_t child = fork();
-    if (!child) {
-        if (dup2(fd,paste?STDOUT_FILENO:STDIN_FILENO)<0) _exit(126);
-        (void)close_range(3,~0u,0);
-        if (paste) {
-            struct rlimit max_size={TEXT_LIMIT+1,TEXT_LIMIT+1};
-            if (setrlimit(RLIMIT_FSIZE,&max_size)<0) _exit(126);
-            execlp("wl-paste","wl-paste","--no-newline","--type","text",(char*)NULL);
-        } else execlp("wl-copy","wl-copy","--type","text/plain;charset=utf-8",(char*)NULL);
-        _exit(127);
-    }
-    if (child<0) {close(fd); toast(a,"Clipboard unavailable"); return;}
-    clipboard.pid=child; clipboard.fd=fd; clipboard.paste=paste;
-    clipboard.deadline=milliseconds()+5000; clipboard.cursor=a->fs_cursor;
-    if (paste) copy(clipboard.original,sizeof(clipboard.original),a->fs_text);
+    /* The renderer owns its clipboard (wl_data_device); no helper programs. */
+    if (paste) toast(a,"Clipboard unavailable");
 }
 
 static void clipboard_cancel_browser(void) {

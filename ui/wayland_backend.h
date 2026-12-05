@@ -80,7 +80,7 @@ typedef struct {
     ShellWlTextOffer pending_offer, selection_offer;
     uint32_t data_manager_name, selection_action_serial;
     size_t copy_length;
-    char copy_text[TEXT_LIMIT];
+    char *copy_text;  /* the selection we own, any length (terminal scrollback) */
     GPid copy_writer;
     guint copy_writer_watch;
     struct zwlr_layer_shell_v1 *layer_shell;
@@ -155,7 +155,8 @@ static void shell_wl_copy_reap(GPid pid,int status,gpointer data){
 static void shell_wl_copy_send(void *data,struct wl_data_source *source,const char *mime,int32_t fd){
     ShellWayland *w=data;
     if(source==w->copy_source&&!w->copy_writer&&
-            (!strcmp(mime,shell_wl_copy_mime)||!strcmp(mime,"text/plain"))){
+            (!strcmp(mime,shell_wl_copy_mime)||!strcmp(mime,"text/plain")||
+             !strcmp(mime,"UTF8_STRING")||!strcmp(mime,"TEXT"))){
         /* An unfed pipe must never block the UI or keep the session alive. */
         pid_t child=fork();
         if(child==0){
@@ -279,25 +280,41 @@ static void shell_wl_clipboard_close(ShellWayland *w){
     w->selection_action_serial=0;
 }
 
-static bool shell_wl_copy_selection(App *a){
+/* The renderer's own clipboard: one wl_data_device per process, no wl-copy or wl-paste.
+ * Any page offers text with shell_wl_offer_text and reads the selection with
+ * shell_wl_receive_text (a nonblocking pipe). The selection needs the serial of a real
+ * key, button or touch press (selection_action_serial). */
+static G_GNUC_UNUSED bool shell_wl_clipboard_ready(void){
+    const ShellWayland *w=&shell_wl;
+    return w->data_device&&w->data_manager;
+}
+static bool shell_wl_offer_text(App *a,const char *text,size_t length){
     ShellWayland *w=&shell_wl;
-    if(!w->mobile)return false;
-    /* A real pointer, touch or keyboard transition authorizes this selection. */
-    if(!w->selection_action_serial||!w->data_device||!w->data_manager){toast(a,"Clipboard unavailable");return true;}
+    if(!w->selection_action_serial||!w->data_device||!w->data_manager){toast(a,"Clipboard unavailable");return false;}
+    char *own=g_try_malloc(length?length:1);
+    if(!own){toast(a,"Clipboard unavailable");return false;}
     struct wl_data_source *source=wl_data_device_manager_create_data_source(w->data_manager);
-    if(!source){toast(a,"Clipboard unavailable");return true;}
+    if(!source){g_free(own);toast(a,"Clipboard unavailable");return false;}
     wl_data_source_add_listener(source,&shell_wl_copy_listener,w);
     wl_data_source_offer(source,shell_wl_copy_mime);
     wl_data_source_offer(source,"text/plain");
+    wl_data_source_offer(source,"UTF8_STRING");
+    wl_data_source_offer(source,"TEXT");
     wl_data_device_set_selection(w->data_device,source,w->selection_action_serial);
     if(w->copy_source)wl_data_source_destroy(w->copy_source);
     w->copy_source=source;
+    memcpy(own,text,length);
+    g_free(w->copy_text);
+    w->copy_text=own;
+    w->copy_length=length;
+    return true;
+}
+
+static bool shell_wl_copy_selection(App *a){
     size_t start,end;
     mobile_text_range(a,&start,&end);
     if(start==end){start=0;end=a->fs_length;}
-    w->copy_length=end-start;
-    memcpy(w->copy_text,a->fs_text+start,w->copy_length);
-    toast(a,"Text copied");
+    if(shell_wl_offer_text(a,a->fs_text+start,end-start))toast(a,"Text copied");
     return true;
 }
 
@@ -1850,7 +1867,7 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
     else if(!strcmp(interface,wl_seat_interface.name)&&!w->seat){
         /* Version 4 avoids pointer frame events; keyboard repeat_info starts at v4. */
         w->seat_name=name;w->seat=wl_registry_bind(r,name,&wl_seat_interface,version<4?version:4);wl_seat_add_listener(w->seat,&shell_wl_seat_listener,w);
-    }else if(w->mobile&&version>=2&&!strcmp(interface,wl_data_device_manager_interface.name)&&!w->data_manager){
+    }else if(version>=2&&!strcmp(interface,wl_data_device_manager_interface.name)&&!w->data_manager){
         w->data_manager_name=name;
         w->data_manager=wl_registry_bind(r,name,&wl_data_device_manager_interface,2);
     }else if(!strcmp(interface,zwlr_layer_shell_v1_interface.name)&&!w->layer_shell){

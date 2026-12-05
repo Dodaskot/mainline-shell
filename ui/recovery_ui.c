@@ -755,6 +755,8 @@ static void clipboard_start(App *a,bool paste);
 static bool shell_wl_browser_can_paste(const App *a);
 static bool shell_wl_copy_selection(App *a);
 static bool shell_wl_receive_text(int *fd);
+static bool shell_wl_offer_text(App *a,const char *text,size_t length);
+static bool shell_wl_clipboard_ready(void);
 static void clipboard_leave_editor(void);
 static void notices_tick(App *a);
 static void notices_render(App *a);
