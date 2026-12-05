@@ -89,19 +89,29 @@ def exercise(stage, out):
             return button
         return None
 
+    def dock_frames(name):
+        app = find(f"Mainline Shell panel — {name}", Atspi.Role.APPLICATION, visible=False)
+        return [node for node in nodes(app) if node.get_role() == Atspi.Role.FRAME and node.get_name() == "Dock"]
+
+    def collapsed(name):
+        try:
+            frames = dock_frames(name)
+            return len(frames) == 1 and find("Open dock", Atspi.Role.PUSH_BUTTON, frames[0]) is not None
+        except GLib.Error:
+            return False
+
     def dock(name):
         try:
-            app = find(f"Mainline Shell panel — {name}", Atspi.Role.APPLICATION, visible=False)
-            if not app:
-                return None
-            frames = [node for node in nodes(app) if node.get_role() == Atspi.Role.FRAME and node.get_name() == "Dock"]
-            scroll = next((frame for frame in frames if find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, frame)), None)
+            scroll = next((frame for frame in dock_frames(name) if find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, frame)), None)
             if not scroll:
                 return None
             previous = find("Previous dock items", Atspi.Role.PUSH_BUTTON, scroll)
             following = find("More dock items", Atspi.Role.PUSH_BUTTON, scroll)
-            left = dimensions(previous or find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, scroll))
-            right = dimensions(following or find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, scroll))
+            left_node = previous or find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, scroll)
+            right_node = following or find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, scroll)
+            if not left_node or not right_node:
+                return None  # The layer can disappear between AT-SPI requests.
+            left, right = dimensions(left_node), dimensions(right_node)
             start = left[0] + left[2]
             viewport = [start, 0, right[0] - start, dimensions(scroll)[3]]
             buttons = [node for node in nodes(scroll) if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name().startswith(APP[name] + ".")]
@@ -169,7 +179,7 @@ def exercise(stage, out):
                     return target
             return wait_for(lambda: button(name), name, chrome)
         def choose(name, selection):
-            target = selection.lower() if name == "Density" else selection
+            target = selection
             for _ in range(4):
                 widget = scroll_to(name)
                 initial = widget.get_description()
@@ -267,7 +277,7 @@ def exercise(stage, out):
         choose("Bottom dock", "Show on gesture or click")
         click("Apply")
         editor_close()
-        wait_for(lambda: not dock(PORTRAIT), "portrait dock collapsed", chrome)
+        wait_for(lambda: collapsed(PORTRAIT), "portrait dock collapsed", chrome)
         maximized = maximize(PORTRAIT)
         key(32, 64)  # Super+D reveals the gesture dock.
         large = expect_width(PORTRAIT, 72)
@@ -307,7 +317,7 @@ def exercise(stage, out):
         assert viewport[0] <= active_bounds[0] and active_bounds[0] + active_bounds[2] <= viewport[0] + viewport[2]
         capture("05-portrait-overflow-focus", (PORTRAIT,))
         key(1)
-        wait_for(lambda: not dock(PORTRAIT) and window(maximized["id"])["focused"],
+        wait_for(lambda: collapsed(PORTRAIT) and window(maximized["id"])["focused"],
                  "Escape restores the portrait client", chrome)
         settings_saved = json.loads(profile.read_text())
         assert {(item["density"], item["dock_mode"]) for item in settings_saved["panels"].values()} == {
