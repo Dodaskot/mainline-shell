@@ -11963,7 +11963,8 @@ static void transition_zoom(App*a,float t){
 /* What a page holds, laid over the backdrop that stands: a pixel that still is the backdrop it was drawn over is
    left as the backdrop is here. */
 static void transition_content(uint32_t*restrict out,const uint32_t*restrict page,const uint32_t*restrict ground,int n){
-    for(int i=0;i<n;i++)if(((page[i]^ground[i])&0xffffffu)!=0)out[i]=page[i];
+    /* every pixel is written, the page's or the one already there: no branch, so the loop is vectorized */
+    for(int i=0;i<n;i++){uint32_t p=page[i],held=(uint32_t)0-(uint32_t)(((p^ground[i])&0xffffffu)!=0);out[i]=(p&held)|(out[i]&~held);}
 }
 static void transition_slide(App*a,float t,bool back){
     int moved=(int)(ease_out(t)*(float)NW);moved=moved>NW?NW:moved;
