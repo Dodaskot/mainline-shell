@@ -335,8 +335,13 @@ class Desktop:
 
     def launch(self, panel, key):
         self.direct.focus(panel.name)
-        if key in BUILTINS:
-            subprocess.Popen([self.shell, "--desktop-page", key], stdin=subprocess.DEVNULL, start_new_session=True)
+        if key in BUILTINS or key in {"settings-displays", "settings-wallpaper"}:
+            args = [self.shell, "--desktop-page", key]
+            # The native Terminal replaces the separately packaged terminal app.
+            terminal = self.direct.control.with_name("desktop_terminal.py")
+            if key == "terminal" and terminal.is_file():
+                args = [sys.executable, "-B", str(terminal)]
+            subprocess.Popen(args, stdin=subprocess.DEVNULL, start_new_session=True)
         elif key in self.apps:
             if not self.apps[key].launch([], None):
                 raise OSError("Could not launch the desktop application")
