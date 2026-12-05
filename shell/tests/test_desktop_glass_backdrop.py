@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 from private_bus import start_private_test
 from test_motion_wayland import process
@@ -34,8 +34,12 @@ def contrast(frame, x, y, width):
     pixels = [frame.getpixel((column, y))[0] for column in range(x, x + width)]
     return statistics.mean(abs(right - left) for left, right in zip(pixels, pixels[1:]))
 
+def crop_delta(first, second, box):
+    return max(ImageStat.Stat(ImageChops.difference(first.crop(box), second.crop(box))).mean)
 
-def exercise(stage, output, transform, scale, method, drm_device, compare, lock, mode):
+
+def exercise(stage, output, transform, scale, method, drm_device, compare, lock, mode, theme="daylight",
+             chrome_panes=False):
     output.mkdir(parents=True, exist_ok=True)
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
@@ -43,7 +47,7 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
     (home / "Documents").mkdir(parents=True)
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(mode=0o700, parents=True)
-    settings = {"theme": "daylight", "language": 0, "animation": 5, "effects": 2, "glass_motion": False}
+    settings = {"theme": theme, "language": 0, "animation": 5, "effects": 2, "glass_motion": False}
     if method == "effects-off":
         settings["effects"] = 0
     elif method == "imported-theme":
@@ -122,6 +126,16 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
                 if baseline and method == "gles2":
                     plain = baseline["results"][page]["fx_contrast"]
                     assert results[page]["fx_contrast"] < plain * 0.7, (page, results[page], plain)
+                if chrome_panes and page == "settings":
+                    assert width == 640, rect
+                    # The empty inside of Connections and the minimize key, clear of their ink and glints.
+                    left, top = rect["x"], rect["y"]
+                    probes = {"connections_tile": (left+380, top+142, left+424, top+148),
+                              "caption_key": (left+520, top+15, left+527, top+19)}
+                    for role, box in probes.items():
+                        delta = crop_delta(first, second, box)
+                        assert delta >= 16, (role, delta, box)
+                        results[page][role] = {"box": box, "background_color_delta": delta}
                 pattern.send_signal(signal.SIGUSR1)
                 time.sleep(.45)
                 if page != "files" or method not in {"gles2", "pixman", "no-blur"}:
@@ -156,6 +170,33 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
                 results["files_maximized"] = sample
                 pattern.send_signal(signal.SIGUSR1)
                 time.sleep(.45)
+        if chrome_panes:
+            pattern.terminate()
+            pattern.wait(timeout=5)
+            paper = config / "wallpaper.png"
+            colors = ((18, 54, 117), (220, 92, 40))
+            probe = (360, 20, 480, 28)
+
+            def set_paper(color):
+                temporary = paper.with_name("next-wallpaper.png")
+                Image.new("RGB", (64, 64), color).save(temporary)
+                temporary.replace(paper)
+
+            set_paper(colors[0])
+            chrome = stack.enter_context(process([sys.executable, "-B", lib / "desktop_chrome.py"],
+                                                 env, output / "chrome.log"))
+
+            def chrome_frame(label, color):
+                shot = capture(label)
+                return shot if shot.getpixel((450, 64)) == color and shot.getpixel((450, 24)) != color else None
+
+            first = wait_for(lambda: chrome_frame("topbar-a", colors[0]), "top bar over first wallpaper", chrome)
+            set_paper(colors[1])
+            second = wait_for(lambda: chrome_frame("topbar-b", colors[1]), "top bar over second wallpaper", chrome)
+            delta = crop_delta(first, second, probe)
+            assert delta >= 16, (probe, delta)
+            results["topbar"] = {"box": probe, "background_color_delta": delta}
+
         locked = {}
         if lock:
             args = [stage / "bin/mainline-shell", "--desktop-page", "terminal"]
@@ -180,7 +221,7 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
                 final = capture("while-locked-lower-client-repaint")
                 assert final.getextrema() == ((0, 0), (0, 0), (0, 0))
                 locked = {"crash_output_extrema": final.getextrema()}
-        result = {"size": pattern_frame.size, "transform": transform, "scale": float(scale),
+        result = {"size": pattern_frame.size, "transform": transform, "scale": float(scale), "theme": theme,
                   "method": method, "results": results, "lock": locked}
         compositor_log = (output / "compositor.log").read_text()
         result["gles2_filter_drawn"] = "Live scene glass via GLES2" in compositor_log
@@ -201,8 +242,13 @@ if __name__ == "__main__":
         parser.add_argument("method", choices=("gles2", "no-blur", "pixman", "effects-off", "imported-theme"))
         parser.add_argument("--drm-device", type=Path)
         parser.add_argument("--compare", type=Path, help="Result from an equal-scale plain-alpha run")
-        parser.add_argument("--lock", action="store_true", help="Test failed locker coverage with the native session locker")
+        flags = parser.add_mutually_exclusive_group()
+        flags.add_argument("--lock", action="store_true", help="Test failed locker coverage with the native session locker")
+        flags.add_argument("--chrome-panes", action="store_true", help="Measure the Settings tiles, caption keys and top bar")
+        parser.add_argument("--theme", choices=("daylight", "graphite", "aurora", "amoled"), default="daylight")
         parser.add_argument("--mode", default="1600x1200@60Hz", help="Physical headless output mode for the test")
         args = parser.parse_args()
+        if args.chrome_panes and (args.scale != "1" or args.transform != "normal" or args.method != "gles2"):
+            parser.error("--chrome-panes uses a native, unrotated 100% GLES2 scene")
         exercise(args.stage.resolve(), args.output.resolve(), args.transform, args.scale, args.method,
-                 args.drm_device, args.compare, args.lock, args.mode)
+                 args.drm_device, args.compare, args.lock, args.mode, args.theme, args.chrome_panes)

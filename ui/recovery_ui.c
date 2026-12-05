@@ -4122,14 +4122,15 @@ static void glass_iris_rim(App*a,Rect r,int radius,int width,unsigned strength){
         }
     }
 }
-static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,uint32_t glow){
+static void desktop_pane_shade(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,
+                              uint32_t glow,bool caption){
     bool light=fx_light();Bounds b=canvas_bounds(a);uint32_t white=0xffffffu;
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     bool over=desktop_pointer_over(a,r),down=over&&a->pointer_down;
     /* The phone's three looks (2026-12-04, the owner): Balanced is frost, its pane the backdrop blurred under its
        tone; Maximum is glass, clearer, with an iridescent rim and a brighter gloss. The PC keeps one material. */
-    /* glass is for panes of a tile's size: on a button or a field its rim would read as an outline */
-    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u,glass=ui_effects==FX_MAX&&alpha<255u&&r.h>=56&&r.w>=96;
+    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u;
+    bool glass=ui_effects==FX_MAX&&alpha<255u&&(caption||(r.h>=56&&r.w>=96));
     /* the PC's window is frosted by the compositor already: its Maximum panes take the glass's rim and gloss */
     const uint32_t *frost=frosted?pane_frost(a):NULL;
     fx_over(a,r);
@@ -4155,13 +4156,17 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     if(glass){
         /* a thick bevel: the iridescent rim outside, a broad band of light inside it, brightest at the top */
         /* a dark ground keeps only a hint of the colours: bright rims there are neon outlines */
-        glass_iris_rim(a,r,radius,canvas_px(4),light?255u:64u);
-        glass_edge(a,r,radius,canvas_px(5),canvas_px(4),white,light?150u:26u,light?70u:6u);
-        glass_edge(a,r,radius,canvas_px(2),canvas_px(4),white,light?235u:60u,light?110u:14u);
+        int rim=caption?2:4;
+        glass_iris_rim(a,r,radius,canvas_px(rim),light?255u:64u);
+        glass_edge(a,r,radius,canvas_px(rim+1),canvas_px(rim),white,light?150u:48u,light?70u:12u);
+        glass_edge(a,r,radius,canvas_px(2),canvas_px(rim),white,light?235u:86u,light?110u:24u);
         return;
     }
     /* the rim: light all round, brightest at the top, never a dark line */
     glass_edge(a,r,radius,canvas_px(2),0,white,light?(over?255u:225u):(over?150u:100u),light?(over?170u:120u):(over?70u:34u));
+}
+static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,uint32_t glow){
+    desktop_pane_shade(a,r,radius,top,bottom,alpha,glow,false);
 }
 static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint32_t tint_bottom,unsigned int tint_alpha){
     if(fx_aero()){aero_pane(a,r,radius,nested,tint_top,tint_bottom,tint_alpha);return;}

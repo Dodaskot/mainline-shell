@@ -189,7 +189,7 @@ def exercise(stage, out):
                                                    f'dock control {name} on {output}', chrome)
             width_out, height_out = (LARGE_WIDTH, LARGE_HEIGHT) if output == LEFT else (NARROW_WIDTH, NARROW_HEIGHT)
             origin_x = 0 if output == LEFT else LARGE_WIDTH
-            # The fixed dock floats DOCK_GAP above the output edge and reserves its frame and the gap.
+            # The fixed dock floats DOCK_GAP above the output edge.
             return (origin_x + (width_out-fw)//2 + x + width//2, height_out-DOCK_GAP-fh+y+height//2), fh+DOCK_GAP
 
         def local(point, output):
@@ -274,15 +274,16 @@ def exercise(stage, out):
 
         manage(overlap, 'focus')
         manage(overlap, 'maximize')
-        expected = {'x': 0, 'y': TOP, 'width': LARGE_WIDTH, 'height': LARGE_HEIGHT-TOP-dock_height}
+        expected = {'x': 0, 'y': TOP, 'width': LARGE_WIDTH, 'height': LARGE_HEIGHT-TOP}
         maximized = wait_for(lambda: entry if (entry := window(overlap))['maximized'] and entry['rect'] == expected else None,
-                             'maximized workarea leaves permanent dock reservation', compositor)
+                             'maximized client fills the output below the top bar', compositor)
         expanded = snapshot(LEFT, '05-maximized-workarea')
-        # The fixed dock casts a 14-pixel soft shadow upwards onto the client.
-        assert expanded.getpixel((LARGE_WIDTH//2, LARGE_HEIGHT-dock_height-20)) == COLOURS[overlap]
+        for side in (12, LARGE_WIDTH-12):
+            assert expanded.getpixel((side,left_dock[1])) == COLOURS[overlap]
+            assert expanded.getpixel((side,LARGE_HEIGHT-2)) == COLOURS[overlap]
         assert expanded.getpixel(left_dock) != COLOURS[overlap]
         click(left_dock)
-        wait_for(loaded_popup, 'visible dock button remains clickable beside a maximized client', chrome)
+        wait_for(loaded_popup, 'visible dock button remains clickable over a maximized client', chrome)
         keyboard_key(1)
         wait_for(lambda: not loaded_popup(), 'dismiss maximized overview', chrome)
         focused_key(logs[overlap], 32, 'd')

@@ -99,14 +99,14 @@ def exercise(stage, out):
         initial = wait_for(window, "external client on centre", compositor)
         assert initial["output"] == CENTER, initial
         control("window", str(initial["id"]), "maximize")
-        # Observe both reservations before disconnecting. Width alone also
-        # succeeds on an output whose panels have not mapped yet.
-        top, bottom, caption = 38 + 4, 84 + 10, 38
+        # Observe the top reservation before disconnecting. Width alone also
+        # succeeds on an output whose panel has not mapped yet.
+        top, caption = 38 + 4, 38
         # The control protocol returns Foot's client area below its compositor-drawn title bar.
-        expected = dict(x=CENTER_X, y=CENTER_Y + top + caption, width=2560, height=1440 - top - caption - bottom)
+        expected = dict(x=CENTER_X, y=CENTER_Y + top + caption, width=2560, height=1440 - top - caption)
         try:
             original = wait_for(lambda: view if (view := window()).get("maximized") and view["rect"] == expected else None,
-                                "initial client maximized inside the two reserved panels", compositor)
+                                "initial client maximized under the reserved top panel", compositor)
         except RuntimeError:
             save("unexpected-work-area")
             raise
@@ -118,7 +118,7 @@ def exercise(stage, out):
         save("02-output-disconnected")
         run("wlr-randr", "--output", CENTER, "--on", "--custom-mode", mode, "--pos", position)
         restored = wait_for(lambda: view if (view := window()).get("rect") == expected else None,
-                            "restored window obeys the output profile and both reservations", compositor)
+                            "restored window obeys the output profile and top reservation", compositor)
         replacements = wait_for(lambda: found if set(found := panels()) == set(original_panels) else None,
                                 "new renderer for reconnected output", shell)
         assert replacements[CENTER] != original_panels[CENTER]

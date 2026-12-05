@@ -110,7 +110,7 @@ struct caption_visual {
 };
 
 struct caption_palette {
-	uint32_t text, accent, glass, shade, rim;
+	uint32_t text, accent, glass, shade, rim, translucent;
 };
 
 struct mainline_contact {

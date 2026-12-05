@@ -2508,11 +2508,12 @@ static uint32_t shell_wl_frame_coverage(uint32_t pixel,unsigned coverage){
 static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body,bool frosted,int radius_lp){
     int width=buffer->width,height=buffer->height;
     uint32_t *pixels=buffer->pixels;
-    bool daylight=ui_theme->material==MATERIAL_DAYLIGHT&&ui_effects!=FX_OFF&&!fx_aero();
+    bool glass=ui_effects!=FX_OFF&&!fx_aero();
+    bool daylight=ui_theme->material==MATERIAL_DAYLIGHT&&glass;
     int radius=square?0:MIN((int)shell_wl_scaled_extent(radius_lp,scale),MIN(width,height)/2);
     bool tinted=radius&&daylight&&glass_body;
-    /* Only the compositor's frost may show the stack behind; without it the body stays solid. */
-    unsigned body_alpha=tinted&&frosted?226u:255u;
+    /* With scene glass, let the live stack show through every theme, including its tiles. */
+    unsigned body_alpha=!square&&glass&&glass_body&&frosted?(ui_effects==FX_MAX?190u:218u):255u;
     if(tinted){
         /* The approved desktop's iridescent body (sampled from references/01-files.png):
            rose at the top left, lavender at the top right, aqua down the left, a blue
@@ -2542,10 +2543,11 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
             }
         }
     }
-    if(radius&&!daylight&&ui_effects!=FX_OFF&&!fx_aero()){
+    if(radius&&!daylight&&glass){
         Bounds bounds={0,0,width,height};
         Rect outer={0,0,width,height};
-        glass_root_rim(pixels,width,bounds,outer,(float)radius,(int)shell_wl_scaled_extent(2,scale));
+        glass_root_rim(pixels,width,bounds,outer,(float)radius,
+                       (int)shell_wl_scaled_extent(ui_effects==FX_MAX?3:2,scale));
     }
 
     /* The canvas's top byte represents optical coverage. XDG needs premultiplied surface alpha. */
@@ -2576,9 +2578,7 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
 
 /* Keep the decoded picture opaque inside its own viewport. The window and
  * the inlaid controls still use the common rounded ARGB frame. */
-/* Daylight's frame tints every pixel near the ground and lets the stack show through the whole body: a light caption
-   key or card became the ground again. The panes listed this frame (desktop_solid_pane) are copied before the frame
-   and laid back opaque after it, inside their rounded shape, as the compositor draws its own caption keys (Terminal). */
+/* Keep these panes' pigment through Daylight's tint, with the same live backdrop as the rest of the window. */
 typedef struct {Rect shape,copy;float radius;uint32_t *pixels;} ShellWlSolidPane;
 static int shell_wl_solid_panes_save(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid,
                                       ShellWlSolidPane keys[DESKTOP_SOLID_PANES_MAX]){
@@ -2601,7 +2601,7 @@ static int shell_wl_solid_panes_save(ShellWlBuffer *buffer,const ShellLayout *la
     return count;
 }
 
-static void shell_wl_solid_panes_restore(ShellWlBuffer *buffer,ShellWlSolidPane *keys,int count){
+static void shell_wl_solid_panes_restore(ShellWlBuffer *buffer,ShellWlSolidPane *keys,int count,unsigned alpha){
     for(int k=0;k<count;k++){
         ShellWlSolidPane *key=&keys[k];
         Rect s=key->shape,c=key->copy;
@@ -2613,7 +2613,7 @@ static void shell_wl_solid_panes_restore(ShellWlBuffer *buffer,ShellWlSolidPane 
             float dy=py<radius?radius-py:(py>s.h-radius?py-(s.h-radius):0.f);
             if(dx>0.f&&dy>0.f)cover=CLAMP(radius+.5f-sqrtf(dx*dx+dy*dy),0.f,1.f);
             if(cover<=0.f)continue;
-            uint32_t source=key->pixels[(size_t)(y-c.y)*(size_t)c.w+(size_t)(x-c.x)]|0xff000000u;
+            uint32_t source=shell_wl_premultiply(key->pixels[(size_t)(y-c.y)*(size_t)c.w+(size_t)(x-c.x)],alpha);
             uint32_t *target=&buffer->pixels[(size_t)y*buffer->width+x];
             if(cover>=1.f){*target=source;continue;}
             uint32_t out=0;
@@ -2922,7 +2922,8 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         ShellWlSolidPane solid_panes[DESKTOP_SOLID_PANES_MAX];
         int solid_pane_count=w->page.layout.count?shell_wl_solid_panes_save(b,&w->page.layout,&grid,solid_panes):0;
         shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body,frosted,aero_corner(DESKTOP_FRAME_RADIUS_LP));
-        shell_wl_solid_panes_restore(b,solid_panes,solid_pane_count);
+        unsigned pane_alpha=!w->square_frame&&glass_body&&frosted?(ui_effects==FX_MAX?208u:228u):255u;
+        shell_wl_solid_panes_restore(b,solid_panes,solid_pane_count,pane_alpha);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->page.layout,&grid);
     }
     if(!fullscreen_web)shell_wl_browser_frame(a,b,&grid);

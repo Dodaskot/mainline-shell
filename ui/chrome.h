@@ -198,7 +198,8 @@ static void chrome_update_sizes(void){
     shell_wl_surface_set_size(chrome.top,0,chrome.top_height);
     shell_wl_surface_set_exclusive_zone(chrome.top,chrome.top_height);
     shell_wl_surface_set_size(chrome.dock,chrome.gesture?MIN(144,chrome.width):w,h);
-    shell_wl_surface_set_exclusive_zone(chrome.dock,h);
+    /* A visible dock floats above windows. Only the thin gesture handle reserves space. */
+    shell_wl_surface_set_exclusive_zone(chrome.dock,chrome.gesture?h:-1);
     shell_wl_surface_set_margin(chrome.dock,0,0,chrome.gesture?0:CHROME_DOCK_GAP,0);
     if(!chrome.keyboard)shell_wl_surface_set_keyboard(chrome.dock,chrome.gesture?SHELL_WL_KEYBOARD_NONE:SHELL_WL_KEYBOARD_ON_DEMAND);
     if(chrome.raised&&!chrome_contact.preview&&!chrome_morph.began){
@@ -208,7 +209,8 @@ static void chrome_update_sizes(void){
     bool shadow=!chrome.gesture&&ui_effects!=FX_OFF;
     if(shadow&&!chrome.shadow){
         ShellWlSurfaceSpec spec={.role=SHELL_WL_LAYER,.name="mainline-dock-shadow",.title=tr("Dock shadow"),.output=chrome.output,
-            .layer=SHELL_WL_LAYER_TOP,.anchor=SHELL_WL_ANCHOR_BOTTOM,.width=w+36,.height=14,
+            .layer=SHELL_WL_LAYER_TOP,.anchor=SHELL_WL_ANCHOR_BOTTOM,.width=w+36,.height=14,.exclusive_zone=-1,
+            .margin={0,0,CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP,0},
             .ops=&chrome_shadow_ops};
         chrome.shadow=shell_wl_surface_create(&spec);
         shell_wl_surface_set_input(chrome.shadow,NULL,0);
@@ -297,7 +299,7 @@ static bool chrome_start(App *a,const char *output){
         .anchor=SHELL_WL_ANCHOR_TOP|SHELL_WL_ANCHOR_LEFT|SHELL_WL_ANCHOR_RIGHT,.height=chrome.top_height,
         .exclusive_zone=chrome.top_height,.margin={CHROME_TOP_GAP,CHROME_TOP_GAP,0,CHROME_TOP_GAP},.exit_on_close=true,.ops=&chrome_top_ops};
     ShellWlSurfaceSpec dock={.role=SHELL_WL_LAYER,.name="mainline-handle",.title=tr("Dock"),.output=output,.layer=SHELL_WL_LAYER_TOP,
-        .anchor=SHELL_WL_ANCHOR_BOTTOM,.width=chrome_dock_layout(0).width,.height=CHROME_DOCK_HEIGHT,.exclusive_zone=CHROME_DOCK_HEIGHT,
+        .anchor=SHELL_WL_ANCHOR_BOTTOM,.width=chrome_dock_layout(0).width,.height=CHROME_DOCK_HEIGHT,.exclusive_zone=-1,
         .margin={0,0,CHROME_DOCK_GAP,0},.keyboard=SHELL_WL_KEYBOARD_ON_DEMAND,.exit_on_close=true,.ops=&chrome_dock_ops};
     /* On a cold GPU the first panel can take appreciably longer than the wallpaper.
        Submit both controls before exposing the opaque desktop for the first time. */

@@ -1082,19 +1082,14 @@ static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){
     ICON_PATH(29,29,43,29,43,43,29,43,29,29);
 }
 
-/* A caption key in Balanced and Maximum: a light, nearly opaque body at rest, as on the compositor's own captions
-   (Terminal) and the renders 00/01/05, so the three keys read on the window's glass. The pointer makes it glow in
-   the accent's light (desktop_pane_glass); Close glows red instead (desktop_close_glow). Daylight's frame tints and
-   lets the stack show through the whole body, which pulled a light key back into the ground: the key is listed so
-   the frame keeps it as drawn (desktop_solid_pane). Returns false where the window's material draws its keys
-   itself (Minimal, Aero). */
+/* Use a narrow bevel on the caption keys. Preserve their pigment through the frame's tint. */
 static bool desktop_caption_key(App *a,Rect key,int radius){
     if(!desktop_pc_glass())return false;
     bool light=fx_light(),over=desktop_pointer_over(a,key);uint32_t white=0xffffffu;
     uint32_t top=light?mix_rgb(PANEL2,white,170u):mix_rgb(PANEL2,white,44u),bottom=light?mix_rgb(PANEL2,white,90u):mix_rgb(PANEL2,white,16u);
     /* hovered, the key takes a breath of the accent and glows in it, as the dock's tiles do */
     if(over){top=mix_rgb(top,ORANGE,light?22u:40u);bottom=mix_rgb(bottom,ORANGE,light?44u:64u);}
-    desktop_pane_glass(a,key,radius,top,bottom,light?244u:232u,over?ORANGE:0u);
+    desktop_pane_shade(a,key,radius,top,bottom,light?208u:194u,over?ORANGE:0u,true);
     desktop_solid_pane(key,radius);
     return true;
 }
