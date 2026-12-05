@@ -558,7 +558,7 @@ SHELL_WL_API void shell_wl_surface_glass_body(ShellWlSurface *s,ShellWlBuffer *b
     const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
     bool frosted=ui_effects!=FX_OFF&&!(scene_glass&&!strcmp(scene_glass,"0"));
     uint32_t scale=(uint32_t)((uint64_t)buffer->width*SHELL_SCALE_DENOMINATOR/(uint64_t)MAX(1,grid->surface_width));
-    shell_wl_desktop_frame(buffer,scale,false,true,frosted,radius);
+    shell_wl_desktop_frame(buffer,scale,false,true,false,frosted,radius);
 }
 
 /* The canvas strips of S into its buffer: 1:1 where the buffer's density is the canvas's, filtered otherwise. */

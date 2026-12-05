@@ -10,7 +10,7 @@ import select
 import subprocess
 import time
 
-from PIL import Image
+from PIL import Image, ImageStat
 from private_bus import start_private_test
 from test_motion_wayland import process
 from test_native_bindings import build_input
@@ -18,6 +18,16 @@ from test_sway_session import VirtualPointer, wait_for
 
 LEFT, CENTER, RIGHT = 'HEADLESS-1', 'HEADLESS-2', 'HEADLESS-3'
 FILES = 'org.dodaskot.MainlineShell.Files'
+
+
+def top_rim_luminance(frame, left, top, width):
+    """Sample the groove, inner highlight and fill in the same central strip."""
+    gray = frame.crop((left+width//3,top,left+width*2//3,top+14)).convert('L')
+    return {
+        'groove': round(ImageStat.Stat(gray.crop((0,2,gray.width,3))).mean[0],1),
+        'highlight': round(ImageStat.Stat(gray.crop((0,4,gray.width,5))).mean[0],1),
+        'fill': round(ImageStat.Stat(gray.crop((0,10,gray.width,14))).mean[0],1),
+    }
 
 
 def exercise(stage, out, gpu):
@@ -145,7 +155,8 @@ def exercise(stage, out, gpu):
             o=output(display)['rect']
             left,top=win['x']-o['x'],win['y']-o['y']
             xs=(left+30,left+win['width']-30)
-            ys=(top+90,top+win['height']-55)
+            # The floating dock can overlap both lower samples on portrait snaps.
+            ys=(top+90,top+win['height']-112)
             corners=[(x,y) for x in xs for y in ys]
             values=[]
             for point in corners:
@@ -177,10 +188,32 @@ def exercise(stage, out, gpu):
             receipt['geometry'][tag]={'output':display,'window':view,'controls':controls,'scrim':scrim}
             save()
 
+        def verify_folder_rim():
+            folder=receipt['geometry']['folder-floating']
+            view, field=folder['window'], folder['controls']['Folder name']
+            o=output(CENTER)['rect']
+            x,y=view['x']-o['x'],view['y']-o['y']
+            # The folder field is inset by (16, 74) inside its fixed-lp dialog.
+            with Image.open(out/f'folder-floating-before-{CENTER}.png') as frame:
+                outer=top_rim_luminance(frame,x,y,view['width'])
+            with Image.open(out/f'folder-floating-dialog-{CENTER}.png') as frame:
+                dialog=top_rim_luminance(frame,x+field['x']-16,y+field['y']-74,field['width']+32)
+            receipt['rim_luminance']={'window':outer,'folder_dialog':dialog}
+            save()
+            for role, tone in receipt['rim_luminance'].items():
+                assert tone['highlight']-tone['groove']>=35, (role,tone)
+                assert tone['highlight']-tone['fill']>=16, (role,tone)
+
         try:
             wait_for(lambda:window() and window()['focused'],'Files focused',files)
             until_file('Actions for Documents')
             open_control('Documents',place=True)
+            until_file('Actions for other.txt')
+            measure('folder-floating',CENTER,'New folder','Folder name','Create folder')
+            verify_folder_rim()
+            wait_focused('Folder name',Atspi.Role.ENTRY)
+            assert field_text('Folder name')==''
+            key(1)
             until_file('Actions for other.txt')
             filter_actions=('File type · All types','Modified · Any date','Sort by · Name','Clear filters')
             measure('search-floating',CENTER,'Search in folder','Search in folder','Apply',filter_actions)

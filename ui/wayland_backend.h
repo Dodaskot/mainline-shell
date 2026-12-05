@@ -2507,9 +2507,17 @@ static float shell_wl_rim_lobe(float depth,float center,float half_width){
     return MAX(0.f,1.f-fabsf(depth-center)/half_width);
 }
 
+static float shell_wl_rim_depth(int x,int y,int radius,float logical_per_pixel){
+    float px=(float)x+.5f,py=(float)y+.5f;
+    float cx=MAX(0.f,radius-px),cy=MAX(0.f,radius-py);
+    float depth=cx>0.f&&cy>0.f?radius-sqrtf(cx*cx+cy*cy):MIN(px,py);
+    return depth*logical_per_pixel;
+}
+
 /* The inner highlight sits behind a narrow, more transmissive groove.
  * A rounded distance keeps both bands the same width around each corner. */
-static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radius,uint32_t scale,unsigned body_alpha){
+static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radius,uint32_t scale,
+                                   unsigned body_alpha,bool files_frame){
     const float logical_per_pixel=(float)SHELL_SCALE_DENOMINATOR/(float)scale;
     const int thickness=(int)ceilf(DESKTOP_FRAME_RIM_LP/logical_per_pixel);
     const float inverse_alpha=1.f/body_alpha,inverse_width=1.f/MAX(1,width-1);
@@ -2526,18 +2534,17 @@ static void shell_wl_daylight_rim(uint32_t *pixels,int width,int height,int radi
         uint32_t aqua=shell_wl_premultiply(canvas_mix(0xbdebf3u,0xffefb9u,warm),body_alpha);
         uint32_t *line=pixels+(size_t)y*width;
         for(int x=first;x<last;x++){
-            float px=(float)x+.5f,py=(float)edge_y+.5f;
-            float cx=MAX(0.f,radius-px),cy=MAX(0.f,radius-py);
-            float depth=cx>0.f&&cy>0.f?radius-sqrtf(cx*cx+cy*cy):MIN(px,py);
-            float lp=depth*logical_per_pixel;
+            float lp=shell_wl_rim_depth(x,edge_y,radius,logical_per_pixel);
             if(lp<-.65f||lp>=DESKTOP_FRAME_RIM_LP)continue;
             float groove=shell_wl_rim_lobe(lp,2.1f,1.55f);
             float shoulder=shell_wl_rim_lobe(lp,4.65f,1.85f);
             float pigment=.72f*shell_wl_rim_lobe(lp,1.6f,2.6f);
             float shine=(.84f+.14f*(1.f-vertical))*shoulder;
-            float shading=.18f*groove+.13f*shell_wl_rim_lobe(lp,7.f,2.f);
+            float shading=(files_frame?.29f:.18f)*groove+
+                          (files_frame?.20f:.13f)*shell_wl_rim_lobe(lp,7.f,2.f);
             float edge=(.30f+.28f*(1.f-vertical))*shell_wl_rim_lobe(lp,.48f,.92f);
-            unsigned alpha=body_alpha==255?255u:(unsigned)(body_alpha-48.f*groove+28.f*shoulder+.5f);
+            unsigned alpha=body_alpha==255?255u:(unsigned)CLAMP(
+                body_alpha-48.f*groove+(files_frame?45.f:28.f)*shoulder+.5f,0.f,255.f);
             float alpha_ratio=alpha*inverse_alpha;
             float across=x*inverse_width;
             for(int side=0;side<2;side++){
@@ -2561,7 +2568,8 @@ static uint32_t shell_wl_frame_coverage(uint32_t pixel,unsigned coverage){
     return (shell_wl_premultiply(pixel,coverage)&0xffffffu)|(alpha<<24);
 }
 
-static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body,bool frosted,int radius_lp){
+static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool square,bool glass_body,bool files_frame,
+                                    bool frosted,int radius_lp){
     int width=buffer->width,height=buffer->height;
     uint32_t *pixels=buffer->pixels;
     bool glass=ui_effects!=FX_OFF&&!fx_aero();
@@ -2570,6 +2578,7 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
     bool tinted=radius&&daylight&&glass_body;
     /* With scene glass, let the live stack show through every theme, including its tiles. */
     unsigned body_alpha=!square&&glass&&glass_body&&frosted?(ui_effects==FX_MAX?190u:218u):255u;
+    if(daylight&&files_frame&&body_alpha<255)body_alpha=ui_effects==FX_MAX?208u:228u;
     if(tinted){
         /* The approved desktop's iridescent body (sampled from references/01-files.png):
            rose at the top left, lavender at the top right, aqua down the left, a blue
@@ -2611,7 +2620,7 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
     if(body_alpha==255)for(size_t i=0;i<count;i++)pixels[i]|=0xff000000u;
     else for(size_t i=0;i<count;i++)pixels[i]=shell_wl_premultiply(pixels[i],body_alpha);
     if(!radius)return;
-    if(daylight)shell_wl_daylight_rim(pixels,width,height,radius,scale,body_alpha);
+    if(daylight)shell_wl_daylight_rim(pixels,width,height,radius,scale,body_alpha,files_frame);
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     for(int y=0;y<radius;y++){
         uint32_t *top=pixels+(size_t)y*width,*bottom=pixels+(size_t)(height-1-y)*width;
@@ -2728,25 +2737,28 @@ static bool shell_wl_frost_behind_dialog(uint32_t *pixels,int width,int height,d
     return true;
 }
 
-static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid,
-                                       bool context_menu){
-    if(!layout->file_dialog)return;
+static void shell_wl_file_dialog_scrim(ShellWlBuffer *buffer,const ShellRasterGrid *grid){
     int width=buffer->width,height=buffer->height;
     /* Minimal (Material) keeps the plain scrim: no effects there. Frosted, the window is dimmed only half as much,
        so the dialog still stands in front and the frost reaches every side (a lift toward white was undone by
        Daylight's frame, which tints whatever is near the ground back into it). */
     double density=(double)width/MAX(1,grid->surface_width);
-    bool frosted=!context_menu&&ui_effects!=FX_OFF&&shell_wl_frost_behind_dialog(buffer->pixels,width,height,density);
+    bool frosted=ui_effects!=FX_OFF&&shell_wl_frost_behind_dialog(buffer->pixels,width,height,density);
     uint32_t scrim=fx_light()?0x15152cu:0;
     unsigned opacity=frosted?(fx_light()?26:60):(fx_light()?54:82);
-    if(!context_menu)
-        for(int y=0;y<height;y++)canvas_span(buffer->pixels+(size_t)y*width,0,width,scrim,opacity);
+    for(int y=0;y<height;y++)canvas_span(buffer->pixels+(size_t)y*width,0,width,scrim,opacity);
+}
 
+static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid,
+                                       bool context_menu,bool daylight_modal){
+    int width=buffer->width,height=buffer->height;
     ShellGroup group=layout->groups[layout->count-1];
     Rect box=layout_raster_box(grid,group.destination);
     if(box.w<1||box.h<1)return;
     int sample_width=nx(group.source.w),sample_height=nx(group.source.h);
     int radius=MIN(layout_raster_coordinate(context_menu?16:DESKTOP_FRAME_RADIUS_LP,grid->surface_width,width),MIN(box.w,box.h)/2);
+    float logical_per_pixel=(float)grid->surface_width/(float)width;
+    int rim=(int)ceilf(DESKTOP_FRAME_RIM_LP/logical_per_pixel);
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     int left=MAX(0,-box.x),right=MIN(box.w,width-box.x);
     ShellRasterSample columns[8192];
@@ -2757,6 +2769,9 @@ static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *
         const uint32_t *bottom=desktop_file_dialog_pixels+(size_t)row.high*NW;
         uint32_t *out=buffer->pixels+(size_t)(box.y+y)*width;
         int edge_y=MIN(y,box.h-1-y);
+        float vertical=(float)y/MAX(1,box.h-1);
+        uint32_t left_ink=canvas_mix(0xe4ccffu,0xa9e7f2u,vertical);
+        uint32_t right_ink=canvas_mix(0xd0cefbu,0xffddb4u,vertical);
         for(int x=left;x<right;x++){
             int edge_x=MIN(x,box.w-1-x);
             float coverage=1.f;
@@ -2769,7 +2784,28 @@ static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *
             uint32_t lower=layout_lerp(bottom[col.low],bottom[col.high],col.weight);
             uint32_t color=layout_lerp(upper,lower,row.weight);
             uint32_t *target=&out[box.x+x];
-            *target=canvas_blend(*target,color,(unsigned)(coverage*(context_menu&&ui_effects!=FX_OFF?236.f:255.f)+.5f));
+            if(!daylight_modal){
+                *target=canvas_blend(*target,color,(unsigned)(coverage*(context_menu&&ui_effects!=FX_OFF?236.f:255.f)+.5f));
+                continue;
+            }
+            /* The dialog sits above the frosted window. Keep its controls clear
+             * and let more of the window show through the rim's narrow groove. */
+            float alpha=232.f;
+            if(edge_x<rim||edge_y<rim||(edge_x<radius&&edge_y<radius)){
+                float depth=shell_wl_rim_depth(edge_x,edge_y,radius,logical_per_pixel);
+                float groove=shell_wl_rim_lobe(depth,2.1f,1.55f);
+                float shoulder=shell_wl_rim_lobe(depth,4.65f,1.85f);
+                float falloff=shell_wl_rim_lobe(depth,7.f,2.f);
+                float edge=shell_wl_rim_lobe(depth,.48f,.92f);
+                uint32_t tint=canvas_mix(left_ink,right_ink,(float)x/MAX(1,box.w-1));
+                color=canvas_mix(color,tint,.76f*groove+.22f*shoulder);
+                color=canvas_mix(color,ui_theme->shadow,.30f*groove+.21f*falloff);
+                color=canvas_mix(color,0xffffffu,MAX(.74f*edge,.98f*shoulder));
+                alpha+=23.f*shoulder-65.f*groove;
+            }
+            unsigned source_alpha=(unsigned)(coverage*alpha+.5f);
+            unsigned composite_alpha=source_alpha+((*target>>24)*(255u-source_alpha)+127u)/255u;
+            *target=(canvas_blend(*target,color,source_alpha)&0xffffffu)|(composite_alpha<<24);
         }
     }
 }
@@ -2947,6 +2983,11 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     }
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
     bool fullscreen_web=mobile_browser_fullscreen(a);
+    bool files_frame=desktop_files_own_frame&&desktop_file_workspace(a);
+    bool file_dialog=w->page.layout.file_dialog;
+    bool context_menu=desktop_file_fixed_menu(a)&&desktop_files.menu!=FILE_MENU_SORT;
+    bool daylight_modal=file_dialog&&files_frame&&desktop_file_fixed_dialog(a)&&
+                        ui_theme->material==MATERIAL_DAYLIGHT&&ui_effects!=FX_OFF&&!fx_aero();
     if(fullscreen_web){
         shell_wl_browser_fullscreen_frame(a,b,&grid,pixels,stride);
     }else if(w->page.layout.count){
@@ -2959,7 +3000,10 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         layout_file_toolbar_foreground(&w->page.layout,b->pixels,&grid);
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
-        shell_wl_file_dialog_frame(b,&w->page.layout,&grid,desktop_file_fixed_menu(a)&&desktop_files.menu!=FILE_MENU_SORT);
+        if(file_dialog){
+            if(!context_menu)shell_wl_file_dialog_scrim(b,&grid);
+            if(!daylight_modal)shell_wl_file_dialog_frame(b,&w->page.layout,&grid,context_menu,false);
+        }
         uint64_t terminal_ns=start_ns?profile_now(CLOCK_MONOTONIC):0;
         shell_terminal_paint(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         if(terminal_ns&&shell_terminal_fixed(a))
@@ -2969,7 +3013,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,box.x,box.y,box.w,box.h))return false;
     }
     if(desktop_own_glass_frame){
-        bool glass_body=desktop_files_own_frame&&desktop_file_workspace(a);
+        bool glass_body=files_frame;
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a)||desktop_apps_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
         glass_body=glass_body||desktop_browser_fixed(a)||desktop_leaf_window(a)||shell_terminal_fixed(a);
@@ -2979,11 +3023,12 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         shell_wl_browser_footer(a,b,&grid);
         ShellWlSolidPane solid_panes[DESKTOP_SOLID_PANES_MAX];
         int solid_pane_count=w->page.layout.count?shell_wl_solid_panes_save(b,&w->page.layout,&grid,solid_panes):0;
-        shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body,frosted,aero_corner(DESKTOP_FRAME_RADIUS_LP));
+        shell_wl_desktop_frame(b,raster_scale,w->square_frame,glass_body,files_frame,frosted,aero_corner(DESKTOP_FRAME_RADIUS_LP));
         unsigned pane_alpha=!w->square_frame&&glass_body&&frosted?(ui_effects==FX_MAX?208u:228u):255u;
         shell_wl_solid_panes_restore(b,solid_panes,solid_pane_count,pane_alpha);
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->page.layout,&grid);
     }
+    if(daylight_modal)shell_wl_file_dialog_frame(b,&w->page.layout,&grid,false,true);
     if(!fullscreen_web)shell_wl_browser_frame(a,b,&grid);
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
