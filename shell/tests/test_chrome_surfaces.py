@@ -8,12 +8,15 @@ and mainline_overview_v1 admitted by the executable's inode), and no process sta
   test_chrome_surfaces.py --stage STAGE_USR --artifacts DIR
 """
 import argparse
+import io
 from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
 import subprocess
 import time
+
+from PIL import Image, ImageChops
 
 from private_bus import start_private_test
 from test_motion_wayland import process
@@ -22,6 +25,51 @@ from test_sway_session import VirtualPointer, wait_for
 OUTPUT = "HEADLESS-1"
 APP = f"Mainline Shell panel — {OUTPUT}"
 LOGICAL = (1280, 720)
+
+
+def check_dock_materials(config, dock_size, env, out, chrome):
+    # Compare only the dock. Neither the minute in the panel nor the background can
+    # make a material look different. Restore the first mode and require its exact pixels.
+    settings = config / "settings.json"
+    original = json.loads(settings.read_text())
+
+    def crop(image):
+        scale = image.width / LOGICAL[0]
+        width, height = dock_size
+        x = (LOGICAL[0] - width) // 2
+        y = LOGICAL[1] - height - 10
+        return image.convert("RGB").crop(tuple(round(n * scale) for n in (x, y, x + width, y + height)))
+
+    def current():
+        ppm = subprocess.check_output(["grim", "-o", OUTPUT, "-t", "ppm", "-"], env=env, timeout=8)
+        with Image.open(io.BytesIO(ppm)) as image:
+            return crop(image)
+
+    with Image.open(out / "chrome.png") as image:
+        maximum = crop(image)
+    log = (out / "chrome.log").read_text()
+    fallback = "using CPU material" in log
+    if fallback:
+        # Missing EGL is expected on some builders; shader, draw and allocation failures are regressions.
+        assert not os.environ.get("MAINLINE_TEST_REQUIRE_SURFACE_GLASS"), log
+        assert any(message in log for message in ("no EGL display", "no GLES 3 context", "no EGL/GLES library")), log
+    else:
+        assert "Recovery surface glass on " in log, log
+    # Off remains visibly distinct even on CPU-only builders.
+    effects = 0 if fallback else 1
+    settings.write_text(json.dumps(dict(original, effects=effects)))
+
+    def switched():
+        pixels = current()
+        diff = ImageChops.difference(maximum, pixels).convert("L")
+        return pixels if sum(diff.histogram()[9:]) > maximum.width * maximum.height // 20 else None
+
+    other = wait_for(switched, "dock material change", chrome)
+    maximum.save(out / "dock-maximum.png")
+    other.save(out / ("dock-off.png" if fallback else "dock-balanced.png"))
+    settings.write_text(json.dumps(original))
+    wait_for(lambda: not ImageChops.difference(maximum, current()).getbbox(), "restored dock pixels", chrome)
+    return "cpu-fallback" if fallback else "recovery-gles"
 
 
 def run_test(stage, out):
@@ -104,6 +152,7 @@ def run_test(stage, out):
         children = subprocess.run(["pgrep", "-P", str(chrome.pid)], capture_output=True, text=True).stdout.split()
         assert not children, children
         subprocess.run(["grim", "-o", OUTPUT, out / "chrome.png"], env=env, check=True, timeout=8)
+        receipt["material"] = check_dock_materials(config, dock["size"], env, out, chrome)
 
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
 

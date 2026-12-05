@@ -55,6 +55,8 @@
  *      right zones of a bar). Strips start on the surface's ground (BG). Buttons registered while drawing become
  *      the surface's own buttons (s->buttons), with their accessible labels. The canvas density is the process's
  *      (canvas_unit); a strip lands 1:1 on the buffer when the output's scale equals it and is filtered otherwise.
+ *      A standalone mode at Maximum uses the Recovery GLES material in-process when GPU glass is enabled.
+ *      Its strips share a GPU context, their pane list and optical inputs reset for every submission.
  *      ops.finish (optional) post-processes the composed buffer; shell_wl_surface_glass_body() gives the body the
  *      material of the renderer's windows: rounded, tinted and translucent over the compositor's frost
  *      (scene-glass.h finds the body by the namespace), solid in Minimal or without frost.
@@ -472,14 +474,17 @@ SHELL_WL_API void shell_wl_surface_set_input(ShellWlSurface *s,const Rect *rects
 
 /* A strip of the shared canvas for the frame being drawn: WIDTH x HEIGHT layout units shown at (X, Y) of the
    surface. Strips stack down the canvas with a gap for shadows; each starts on the ground. */
+#include "surface_glass.h"
 enum { SHELL_WL_STRIP_GAP=16 };
 SHELL_WL_API Rect shell_wl_surface_strip(ShellWlSurface *s,int x,int y,int width,int height){
     width=CLAMP(width,0,CW);
     int top=s->strip_rows+SHELL_WL_STRIP_GAP;
     if(s->layout.count>=G_N_ELEMENTS(s->layout.groups)||top+height+SHELL_WL_STRIP_GAP>canvas_units(NH)||width<=0||height<=0)
         return (Rect){0,top,0,0};
-    for(int y=nx(top-SHELL_WL_STRIP_GAP);y<MIN(NH,nx(top+height+SHELL_WL_STRIP_GAP));y++)
+    for(int y=nx(top-SHELL_WL_STRIP_GAP);y<MIN(NH,nx(top+height+SHELL_WL_STRIP_GAP));y++){
         canvas_span(shell_wl.surface_canvas+(size_t)y*NW,0,NW,BG,255);
+        if(gg_mode)canvas_span(gg.under+(size_t)y*GG_STRIDE,0,NW,BG,255);
+    }
     Rect source={0,top,width,height};
     s->layout.groups[s->layout.count++]=(ShellGroup){.source=source,.destination={x,y,width,height}};
     s->strip_rows=top+height;
@@ -577,8 +582,24 @@ static bool shell_wl_surface_draw(ShellWlSurface *s,App *a){
     a->mouse_x=cx;a->mouse_y=cy;
     /* the strips of the last frame give the pointer's place in this one; the focus is drawn by index */
     if(s->focus>=0&&s->focus<s->button_count)a->focus=s->focus;
-    s->layout=(ShellLayout){0};s->strip_rows=0;
-    s->spec.ops->render(s,a);
+    /* Standalone modes own their optical ink and pane list. A surface embedded beside an App page
+       leaves its retained GPU frame intact. All standalone surfaces reuse a single GLES context. */
+    bool optics=shell_wl_mode&&!w->page.surface&&surface_glass_begin(a);
+    uint32_t *saved_under=gg.under;
+    for(;;){
+        a->button_count=0;s->layout=(ShellLayout){0};s->strip_rows=0;
+        if(optics){
+            gg.under=surface_glass.under;gg_mode=true;gg_count=0;
+            optical_begin(a->pixels);
+        }
+        s->spec.ops->render(s,a);
+        if(!optics)break;
+        shell_wl_glass_groups(&s->layout);
+        bool ok=surface_glass_finish(a,MIN(NH,nx(s->strip_rows+SHELL_WL_STRIP_GAP)));
+        optical_begin(NULL);gg_mode=false;gg.under=saved_under;
+        if(ok)break;
+        optics=false;  /* redo this surface with its CPU material, including its foreground */
+    }
     s->button_count=MIN(a->button_count,MS_WL_SURFACE_BUTTONS);
     memcpy(s->buttons,a->buttons,(size_t)s->button_count*sizeof(Button));
     for(int i=0;i<s->button_count;i++)copy(s->labels[i],sizeof(s->labels[i]),a->accessible_labels[i]);
@@ -715,6 +736,7 @@ SHELL_WL_API bool shell_wl_surfaces_busy(void){
 }
 static void shell_wl_surfaces_close(void){
     for(int n=0;n<MS_WL_SURFACES;n++)if(shell_wl.surfaces[n])shell_wl_surface_destroy(shell_wl.surfaces[n]);
+    surface_glass_close();
     free(shell_wl.surface_canvas);shell_wl.surface_canvas=NULL;
 }
 #endif
