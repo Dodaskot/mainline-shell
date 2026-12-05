@@ -169,6 +169,8 @@ def exercise(stage, out, ukrainian):
                 wait_for(lambda: matching_result(result_name), "current query window card", chrome)
                 assert not named(result_name.replace(TITLES[0], TITLES[1]))
                 capture(invoking, "search-result")
+                key(108)
+                wait_for(lambda: named(result_name, Atspi.StateType.FOCUSED), "Down focuses the selected card", chrome)
             # The fast path sends Enter before another accessibility call or a capture.
             key(28)  # Enter activates the selected command.
 
@@ -188,6 +190,19 @@ def exercise(stage, out, ukrainian):
         assert any(line.rstrip().endswith(f".configure({mode})") and "zxdg_toplevel_decoration_v1#" in line
                    for line in local_trace.read_text().splitlines())
         adjacent_before = capture(adjacent, "adjacent-before")
+        key(57, 64)
+        search_name = "Пошук програм і дій" if ukrainian else "Search apps and actions"
+        first, second = ("Файли", "Браузер") if ukrainian else ("Files", "Browser")
+        wait_for(lambda: named(search_name, Atspi.StateType.FOCUSED), "new launcher entry", chrome)
+        key(108)
+        wait_for(lambda: named(first, Atspi.StateType.FOCUSED), "Down focuses the first result", chrome)
+        key(106)
+        wait_for(lambda: named(second, Atspi.StateType.FOCUSED) and matching_result(second),
+                 "Right changes the selected and focused card", chrome)
+        key(103)
+        wait_for(lambda: named(search_name, Atspi.StateType.FOCUSED), "Up returns to the search entry", chrome)
+        key(1)
+        wait_for(lambda: not named(search_name), "closed launcher", chrome)
         open_actions()
         reported_focus = named(minimize, Atspi.StateType.FOCUSED) is not None
         capture(invoking, "window-actions")

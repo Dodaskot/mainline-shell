@@ -18,7 +18,8 @@ static struct {
     char *query,*window_title;
     uint32_t window;
     unsigned language;
-    bool apps_changed;
+    bool apps_changed,focus_card;
+    int selection,pending_focus,columns;
     char pin[APP_ID_LEN];
 } launcher;
 
@@ -127,6 +128,7 @@ static void launcher_search(void){
     if(!g_strcmp0(cp.query,launcher.query))return;
     g_clear_pointer(&launcher.query,g_free);
     launcher.query=g_strdup(cp.query);
+    launcher.selection=0;
     g_clear_pointer(&launcher.matches,g_ptr_array_unref);
     launcher.matches=g_ptr_array_new();
     char *q=launcher_fold(cp.query);
@@ -154,7 +156,7 @@ static void launcher_activate(ChromeLauncherEntry *item){
 
 static void chrome_launcher_submit(void){
     launcher_search();
-    if(launcher.matches->len)launcher_activate(g_ptr_array_index(launcher.matches,0));
+    if(launcher.matches->len)launcher_activate(g_ptr_array_index(launcher.matches,launcher.selection));
 }
 
 static bool chrome_launcher_context(const char *cmd,const char *value){
@@ -162,6 +164,11 @@ static bool chrome_launcher_context(const char *cmd,const char *value){
     copy(launcher.pin,sizeof(launcher.pin),value);
     cp.search=false;cp.scroll=0;
     return true;
+}
+
+static bool launcher_targets(const ChromeLauncherEntry *item,const char *cmd,const char *value){
+    if(item->window)return !strcmp(cmd,"launcher-window")&&item->window==g_ascii_strtoull(value,NULL,10);
+    return !strcmp(cmd,"launcher-entry")&&!strcmp(item->key,value);
 }
 
 static bool chrome_launcher_action(const char *cmd,const char *value){
@@ -177,25 +184,66 @@ static bool chrome_launcher_action(const char *cmd,const char *value){
     launcher_search();
     for(guint i=0;i<launcher.matches->len;i++){
         ChromeLauncherEntry *item=g_ptr_array_index(launcher.matches,i);
-        if(item->window?!strcmp(cmd,"launcher-window")&&item->window==g_ascii_strtoull(value,NULL,10):
-            !strcmp(cmd,"launcher-entry")&&!strcmp(item->key,value)){
+        if(launcher_targets(item,cmd,value)){
             launcher_activate(item);break;
         }
     }
     return true;
 }
 
-static bool __attribute__((unused)) chrome_launcher_selected(const char *cmd,const char *value){
-    if(!launcher.matches||!launcher.matches->len)return false;
-    ChromeLauncherEntry *item=g_ptr_array_index(launcher.matches,0);
-    return item->window?!strcmp(cmd,"launcher-window")&&item->window==g_ascii_strtoull(value,NULL,10):
-        !strcmp(cmd,"launcher-entry")&&!strcmp(item->key,value);
+static bool chrome_launcher_selected(const char *cmd,const char *value){
+    return launcher.matches&&launcher.matches->len&&
+        launcher_targets(g_ptr_array_index(launcher.matches,launcher.selection),cmd,value);
+}
+
+static bool chrome_launcher_key(ShellWlSurface *s,xkb_keysym_t sym){
+    if(launcher.pin[0])return false;
+    bool search=cp.search;
+    ChromeControl *focus=s->focus>=0&&s->focus<s->button_count?chrome_find_control(s->buttons[s->focus].action):NULL;
+    if(launcher.focus_card&&(sym==XKB_KEY_Return||sym==XKB_KEY_KP_Enter)){
+        chrome_launcher_submit();return true;
+    }
+    if(search&&sym!=XKB_KEY_Down)return false;
+    if(!search&&!launcher.focus_card&&(!focus||focus->role!=SHELL_WL_ROLE_LIST_ITEM))return false;
+    if(sym!=XKB_KEY_Left&&sym!=XKB_KEY_Right&&sym!=XKB_KEY_Up&&sym!=XKB_KEY_Down)return false;
+    launcher_search();
+    if(!launcher.matches->len)return false;
+    int index=launcher.selection,columns=MAX(1,launcher.columns);
+    if(!search){
+        if(sym==XKB_KEY_Up&&index<columns){
+            for(int i=0;i<s->button_count;i++){
+                ChromeControl *c=chrome_find_control(s->buttons[i].action);
+                if(c&&!strcmp(c->command,"search")){
+                    s->focus=i;cp.search=true;cp.scroll=0;launcher.focus_card=false;return true;
+                }
+            }
+        }
+        int step=sym==XKB_KEY_Left?-1:sym==XKB_KEY_Right?1:sym==XKB_KEY_Up?-columns:columns;
+        index=CLAMP(index+step,0,(int)launcher.matches->len-1);
+    }
+    /* Horizontally adjacent cards share a row under the fixed search field. */
+    const int row_top=50+(index/columns)*125;
+    int scroll=MIN(cp.scroll,row_top-50);
+    scroll=MAX(scroll,row_top+119-sheet.view.h);
+    cp.scroll=CLAMP(scroll,0,cp.extent);
+    launcher.selection=index;launcher.focus_card=true;cp.search=false;
+    desktop_focus_visible=true;
+    return true;
+}
+
+static int chrome_launcher_restore_focus(int previous){
+    if(!launcher.pending_focus)return previous;
+    int id=launcher.pending_focus;launcher.pending_focus=0;
+    return id;
 }
 
 static void chrome_launcher_render(void){
     const char *search=overview_string("Search apps and actions","Пошук програм і дій");
     const char *refresh=overview_string("Refresh applications","Оновити програми");
     launcher_search();
+    ShellWlSurface *s=cp.surface;
+    if(!s->button_count){launcher.selection=0;launcher.focus_card=false;launcher.pending_focus=0;}
+    int focus=!launcher.focus_card&&!cp.search&&s->focus>=0&&s->focus<s->button_count?s->buttons[s->focus].action:0;
     if(launcher.pin[0]){
         const char *pin=overview_string("Pin to dock","Закріпити в доці");
         const char *cancel=tr("Cancel");
@@ -211,6 +259,7 @@ static void chrome_launcher_render(void){
                         ICON_SEARCH,-1,"search","",SHELL_WL_ROLE_SEARCH,-1,true);
     chrome_control_tile(reload,"",refresh,NULL,ICON_ROTATE,3,"launcher-refresh","",SHELL_WL_ROLE_BUTTON,-1,true);
     const int columns=MAX(1,(row.w+8)/140),width=(row.w+8)/columns-8;
+    launcher.columns=columns;
     for(guint start=0;start<launcher.matches->len;start+=(unsigned)columns){
         Rect line=chrome_next_row(119);
         if(line.y<field.y+field.h+4||!chrome_row_visible(line))continue;
@@ -222,6 +271,11 @@ static void chrome_launcher_render(void){
             ChromeControl *control=chrome_control(box,item->window?"launcher-window":"launcher-entry",
                 item->window?id:item->key,SHELL_WL_ROLE_LIST_ITEM,-1);
             if(!control)continue;
+            int index=(int)start+col;
+            if(focus==control->id)launcher.selection=index;
+            if(launcher.focus_card&&index==launcher.selection){
+                launcher.pending_focus=control->id;launcher.focus_card=false;
+            }
             DesktopApp app={0};
             if(item->info&&item->icon_size!=nx(36)){
                 item->icon_size=nx(36);
