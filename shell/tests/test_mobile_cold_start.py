@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import unicodedata
+from xml.etree import ElementTree
 
 from PIL import Image, ImageStat
 
@@ -32,6 +33,39 @@ def screencopy_ready_ns(trace):
     assert ready, ('missing screencopy timestamp', trace)
     hi, lo, ns = map(int, ready.groups())
     return ((hi << 32) | lo) * 10**9 + ns
+
+
+def font_paths(paths):
+    observed = []
+    for path in paths:
+        entry = {'path': str(path)}
+        try:
+            target = path.resolve(strict=True)
+            stat = target.stat()
+            entry.update(resolved=str(target), inode=stat.st_ino, size=stat.st_size,
+                         modified_ns=stat.st_mtime_ns, readable=os.access(target, os.R_OK))
+        except OSError as error:
+            entry['error'] = error.strerror
+        observed.append(entry)
+    return observed
+
+
+def first_frame_trace(text):
+    result = {}
+    submit = re.search(r'^shell-profile submit frame=1 [^\n]*', text, re.M)
+    if submit:
+        result['submit'] = submit[0]
+        commit = re.search(r'\[\s*([\d.]+)\][^\n]* -> wl_surface#\d+\.commit\(\)', text[submit.end():])
+        if commit:
+            result['wayland_commit_log_ms'] = float(commit[1])
+    presented = re.search(r'shell-profile presented frame=1 .*commit_us=(\d+).*present_ns=(\d+)', text)
+    if presented:
+        commit_us, present_ns = map(int, presented.groups())
+        result.update(present_ns=present_ns, commit_to_present_us=commit_us,
+                      profiled_commit_ns=present_ns-commit_us*1000)
+    result['font_warnings'] = [line for line in text.splitlines()
+                               if 'Pango-WARNING' in line and ('font' in line or 'file not found' in line)]
+    return result
 
 
 @contextmanager
@@ -115,6 +149,12 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             boundary['trace_bytes'] = renderer_log.stat().st_size
         return boundary
 
+    def screencopy(path, env, timeout, observation):
+        run = subprocess.run(['grim', path], env=dict(env, WAYLAND_DEBUG='client') if trace_renderer else env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=timeout, check=True)
+        if trace_renderer:
+            observation['screencopy_ready_ns'] = screencopy_ready_ns(run.stderr)
+
     def body_crop(source):
         with Image.open(source) as image:
             return image.crop((0, 0, image.width, image.height * 3 // 4)).convert('L')
@@ -183,9 +223,30 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             (trip / '.draft-hidden.txt').write_text('Hidden scratch\n')
             (Path(env['HOME']) / 'Downloads').mkdir()
 
+            startup = receipt['startup'] = {'samples': []}
+            paths = None
+            if trace_renderer:
+                root = Path(env.get('MAINLINE_MATERIAL_ASSETS') or Path(env['MAINLINE_SHELL_LIBDIR'])/'materials')
+                paths = [root/'fonts'/f'MainlineLuma-{style}.ttf' for style in ('Regular', 'Semibold')]
+                if fontconfig:
+                    paths.append(fontconfig)
+                    for directory in ElementTree.parse(fontconfig).iterfind('dir'):
+                        path = Path((directory.text or '').strip())
+                        if path.is_absolute():
+                            paths.append(path)
+                            paths.extend(sorted(p for p in path.glob('*') if p.suffix.lower() in ('.ttf', '.otf', '.ttc')))
+                startup['fonts_before_launch'] = font_paths(paths)
+
             began = time.monotonic()
+            startup['launch_ns'] = round(began*10**9)
             deadline = began + STARTUP_LIMIT
+            startup['deadline_ns'] = round(deadline*10**9)
             child = stack.enter_context(private_session([stage / 'bin' / binary, '--headless-test'], env, log))
+            if paths is not None:
+                def before_teardown():
+                    startup['before_teardown'] = capture_boundary()
+                    startup['fonts_before_teardown'] = font_paths(paths)
+                stack.callback(before_teardown)
             runtime = Path(env['XDG_RUNTIME_DIR'])
             display = None
             while display is None and child.poll() is None and time.monotonic() < deadline:
@@ -193,6 +254,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                 if display is None:
                     time.sleep(.025)
             assert display is not None, 'private Wayland display was not available within 8 seconds'
+            startup['display_ready_ns'] = time.monotonic_ns()
             env.update(XDG_RUNTIME_DIR=str(display.parent), WAYLAND_DISPLAY=display.name)
 
             def command(*args, timeout=5):
@@ -205,19 +267,33 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             visible = None
             while child.poll() is None and time.monotonic() < deadline:
                 remaining = max(.01, deadline - time.monotonic())
+                observation = {'capture_begin': capture_boundary()}
+                startup['samples'].append(observation)
                 try:
-                    command('grim', pending, timeout=remaining)
+                    screencopy(pending, env, remaining, observation)
                 except subprocess.TimeoutExpired:
+                    observation['capture_timeout'] = True
                     pending.unlink(missing_ok=True)
                     break
+                finally:
+                    observation['capture_end'] = capture_boundary()
                 pending.replace(sample)
                 captured = time.monotonic()
                 body = body_crop(sample)
                 luma = ImageStat.Stat(body).mean[0]
-                if (captured < deadline and body.size == (1080, 1806) and luma > 100
-                        and check_frame(sample, '01-home', home_labels)):
-                    visible = round((captured - began) * 1000)
-                    break
+                observation.update(body_size=body.size, body_luma=round(luma, 2))
+                if captured < deadline and body.size == (1080, 1806) and luma > 100:
+                    observation['ocr_begin_ns'] = time.monotonic_ns()
+                    try:
+                        observation['visible'] = check_frame(sample, '01-home', home_labels)
+                    except subprocess.TimeoutExpired:
+                        observation['ocr_timeout'] = True
+                        raise
+                    finally:
+                        observation['ocr_end_ns'] = time.monotonic_ns()
+                    if observation['visible']:
+                        visible = round((captured - began) * 1000)
+                        break
                 receipt['last_rejected_body_luma'] = round(luma, 2)
                 time.sleep(.1)
             if visible is None:
@@ -226,9 +302,16 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                 missing = receipt['frames'].get('01-home', {}).get('missing', home_labels)
                 raise AssertionError(f'no complete German Home within {STARTUP_LIMIT}s; missing {missing}')
             receipt['first_visible_ms'] = visible
-            words = subprocess.check_output(['tesseract', result / '01-home-body.png', 'stdout',
-                                             '-l', ocr_language, '--psm', '11', 'tsv'],
-                                            stderr=subprocess.DEVNULL, text=True, timeout=8)
+            layout_ocr = startup['layout_ocr'] = {'begin_ns': time.monotonic_ns()}
+            try:
+                words = subprocess.check_output(['tesseract', result / '01-home-body.png', 'stdout',
+                                                 '-l', ocr_language, '--psm', '11', 'tsv'],
+                                                stderr=subprocess.DEVNULL, text=True, timeout=8)
+            except subprocess.TimeoutExpired:
+                layout_ocr['timeout'] = True
+                raise
+            finally:
+                layout_ocr['end_ns'] = time.monotonic_ns()
             cards = {row['text']: (int(row['left']), int(row['top']))
                      for row in csv.DictReader(words.splitlines(), delimiter='\t')
                      if row['text'] in ('Dateien', 'Browser', 'Terminal', 'Player')}
@@ -274,9 +357,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                         samples.append(observation)
                     try:
                         if transform and trace_renderer:
-                            copy = subprocess.run(['grim', pending], env=dict(env, WAYLAND_DEBUG='client'),
-                                                  capture_output=True, text=True, timeout=remaining, check=True)
-                            observation['screencopy_ready_ns'] = screencopy_ready_ns(copy.stderr)
+                            screencopy(pending, env, remaining, observation)
                         else:
                             command('grim', pending, timeout=remaining)
                     except subprocess.TimeoutExpired:
@@ -362,6 +443,8 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             await_frame('07-files-return', (1080, 2408), files, transform='normal')
             receipt['pass'] = True
     finally:
+        if 'startup' in receipt and renderer_log.exists():
+            receipt['startup']['renderer_first_frame'] = first_frame_trace(renderer_log.read_text(errors='replace'))
         (result / 'receipt.json').write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + '\n')
 
 
