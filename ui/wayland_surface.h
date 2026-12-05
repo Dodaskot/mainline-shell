@@ -166,7 +166,8 @@ struct ShellWlSurface {
     int button_count,focus,hover,pressed;
     uint64_t pressed_at;
     double pointer_x,pointer_y;
-    int touch_id;
+    GSList *touch_ids;           /* contacts that went down on this surface */
+    int touch_id;                /* contact driving the control; -1 after a multi-touch cancel */
     void *accessible;           /* AtkObject: this surface's frame */
 };
 
@@ -412,7 +413,7 @@ static void shell_wl_surface_release_input(ShellWlSurface *s){
     ShellWayland *w=&shell_wl;
     if(w->pointer_focus==s)w->pointer_focus=NULL;
     if(w->keyboard_focus==s)w->keyboard_focus=NULL;
-    if(w->touch_focus==s)w->touch_focus=NULL;
+    g_clear_pointer(&s->touch_ids,g_slist_free);
 }
 
 SHELL_WL_API void shell_wl_surface_destroy(ShellWlSurface *s){

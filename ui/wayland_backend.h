@@ -56,7 +56,7 @@ typedef struct ShellWayland {
     App *app;
     ShellWlSurface page;
     ShellWlSurface *surfaces[MS_WL_SURFACES];          /* made with shell_wl_surface_create() */
-    ShellWlSurface *pointer_focus,*keyboard_focus,*touch_focus;
+    ShellWlSurface *pointer_focus,*keyboard_focus;
     uint32_t *surface_canvas;                          /* the shared canvas made surfaces draw in */
     bool extra_surfaces;                               /* bind what made surfaces need (viewporter, fractional) */
     unsigned mode_globals;                             /* SHELL_WL_BIND_*: the protocols a mode asked for */
@@ -1188,15 +1188,34 @@ static const struct wl_pointer_listener shell_wl_pointer_listener={
     .enter=shell_wl_pointer_enter,.leave=shell_wl_pointer_leave,.motion=shell_wl_pointer_motion,
     .button=shell_wl_pointer_button,.axis=shell_wl_pointer_axis
 };
+/* Wayland only names the surface on down. Later events identify the contact by ID. */
+static ShellWlSurface *shell_wl_touch_surface(int32_t id){
+    gpointer key=GINT_TO_POINTER(id);
+    if(g_slist_find(shell_wl.page.touch_ids,key))return &shell_wl.page;
+    for(int n=0;n<MS_WL_SURFACES;n++){
+        ShellWlSurface *s=shell_wl.surfaces[n];
+        if(s&&g_slist_find(s->touch_ids,key))return s;
+    }
+    return NULL;
+}
+
 static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,struct wl_surface*surface,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
     (void)data;(void)t;(void)serial;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;
     desktop_focus_visible=false;
     ShellWlSurface *target=shell_wl_surface_of(surface);
+    if(!target||target->closed)return;
+    target->touch_ids=g_slist_prepend(target->touch_ids,GINT_TO_POINTER(id));
     if(shell_wl_surface_made(target)){
-        /* one contact at a time on a made surface; a second one cancels the first */
-        if(w->touch_focus){shell_wl_surface_pointer(w->touch_focus,SHELL_WL_CANCEL,0,0,0);w->touch_focus=NULL;return;}
-        w->touch_focus=target;target->touch_id=id;
+        /* A second finger cancels this surface's gesture until both fingers lift. */
+        if(target->touch_ids->next){
+            if(target->touch_id!=-1){
+                target->touch_id=-1;
+                shell_wl_surface_pointer(target,SHELL_WL_CANCEL,0,0,0);
+            }
+            return;
+        }
+        target->touch_id=id;
         shell_wl_surface_pointer(target,SHELL_WL_PRESS,wl_fixed_to_double(x),wl_fixed_to_double(y),0);
         return;
     }
@@ -1221,8 +1240,12 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
 static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,int32_t id){
     profile_input();
     (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;
-    if(w->touch_focus&&w->touch_focus->touch_id==id){
-        ShellWlSurface *target=w->touch_focus;w->touch_focus=NULL;target->touch_id=-1;
+    ShellWlSurface *target=shell_wl_touch_surface(id);
+    if(!target)return;
+    target->touch_ids=g_slist_remove(target->touch_ids,GINT_TO_POINTER(id));
+    if(shell_wl_surface_made(target)){
+        if(target->touch_id!=id||target->closed)return;
+        target->touch_id=-1;
         w->selection_action_serial=serial;
         shell_wl_surface_pointer(target,SHELL_WL_RELEASE,target->pointer_x,target->pointer_y,0);
         w->selection_action_serial=0;
@@ -1247,8 +1270,12 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
 static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
     (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;
-    if(w->touch_focus&&w->touch_focus->touch_id==id){
-        shell_wl_surface_pointer(w->touch_focus,SHELL_WL_MOTION,wl_fixed_to_double(x),wl_fixed_to_double(y),0);return;
+    ShellWlSurface *target=shell_wl_touch_surface(id);
+    if(!target||target->closed)return;
+    if(shell_wl_surface_made(target)){
+        if(target->touch_id==id)
+            shell_wl_surface_pointer(target,SHELL_WL_MOTION,wl_fixed_to_double(x),wl_fixed_to_double(y),0);
+        return;
     }
     if(w->touch_id!=id||w->touch_blocked)return;
     if(w->browser_touch){
@@ -1262,10 +1289,18 @@ static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int3
 static void shell_wl_touch_frame(void*data,struct wl_touch*t){(void)data;(void)t;}
 static void shell_wl_touch_cancel(void*data,struct wl_touch*t){
     (void)data;(void)t;
-    if(shell_wl.touch_focus){
-        ShellWlSurface *target=shell_wl.touch_focus;shell_wl.touch_focus=NULL;target->touch_id=-1;
-        shell_wl_surface_pointer(target,SHELL_WL_CANCEL,0,0,0);
-    }shell_wl.touch_id=-1;shell_wl.touch_count=0;shell_wl.touch_blocked=false;
+    for(int n=0;n<MS_WL_SURFACES;n++){
+        ShellWlSurface *target=shell_wl.surfaces[n];
+        if(!target||!target->touch_ids)continue;
+        g_clear_pointer(&target->touch_ids,g_slist_free);
+        if(target->touch_id!=-1){
+            target->touch_id=-1;
+            shell_wl_surface_pointer(target,SHELL_WL_CANCEL,0,0,0);
+        }
+    }
+    if(!shell_wl.page.touch_ids)return;
+    g_clear_pointer(&shell_wl.page.touch_ids,g_slist_free);
+    shell_wl.touch_id=-1;shell_wl.touch_count=0;shell_wl.touch_blocked=false;
     shell_wl.browser_touch=false;
     shell_wl_settle_shade(shell_wl.app);
     cancel_pointer(shell_wl.app);shell_wl.app->pointer_requires_release=false;
@@ -2874,6 +2909,7 @@ static bool shell_wl_paths(App*a){
 static void shell_wl_close(void){
     ShellWayland*w=&shell_wl;
     shell_wl_clipboard_close(w);
+    g_clear_pointer(&w->page.touch_ids,g_slist_free);
     shell_wl_surfaces_close();
     desktop_client_close();
     if(w->session_lock_manager)ext_session_lock_manager_v1_destroy(w->session_lock_manager);
