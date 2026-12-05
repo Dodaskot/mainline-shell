@@ -201,6 +201,9 @@ struct mainline_server {
 
 	struct wlr_seat *seat;
 	struct wlr_idle_notifier_v1 *idle_notifier;
+	struct wl_event_source *idle_timer;
+	uint64_t idle_last;
+	bool idle_blanked, idle_requested;
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
 	struct wl_listener pointer_focus_change;
@@ -397,6 +400,8 @@ static void focus_lock_surface(struct mainline_server *server, struct wlr_surfac
 static void arrange_lock(struct mainline_output *output);
 static void finish_lock_if_presented(struct mainline_server *server);
 static void launch_locker(struct mainline_server *server);
+static bool mainline_idle_activity(struct mainline_server *server);
+static int mainline_idle_tick(void *data);
 static void capture_output(struct mainline_server *server);
 static bool binding_key(struct mainline_keyboard *keyboard, const struct wlr_keyboard_key_event *event);
 static bool keyboard_inhibited(const struct mainline_server *server);
@@ -611,10 +616,15 @@ static void keyboard_handle_key(
 
 	struct mainline_keyboard *keyboard =
 		wl_container_of(listener, keyboard, key);
-	wlr_idle_notifier_v1_notify_activity(keyboard->server->idle_notifier, keyboard->server->seat);
+	bool waking = mainline_idle_activity(keyboard->server);
 	struct mainline_server *server = keyboard->server;
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *seat = server->seat;
+	if (waking) {
+		if (event->keycode < KEY_CNT && event->state == WL_KEYBOARD_KEY_STATE_PRESSED)
+			keyboard->reserved[event->keycode] = true;
+		return;
+	}
 	if (server->power_button_lock && event->keycode == KEY_POWER) {
 		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !keyboard->power_down) {
 			keyboard->power_down = true;
@@ -1024,7 +1034,7 @@ static void touch_absolute_to_layout_coords(struct mainline_server *server,
 
 static void touch_down(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, touch_down);
-	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	if (mainline_idle_activity(server)) return;
 	struct wlr_touch_down_event *event = data;
 	int slot = 0;
 	while (slot < 32 && server->contacts[slot].device) {
@@ -1059,7 +1069,7 @@ static void touch_down(struct wl_listener *listener, void *data) {
 
 static void touch_motion(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, touch_motion);
-	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	mainline_idle_activity(server);
 	struct wlr_touch_motion_event *event = data;
 	int slot = locate_contact(server, event->touch, event->touch_id);
 	if (slot >= 0) {
@@ -1087,7 +1097,7 @@ static void touch_motion(struct wl_listener *listener, void *data) {
 
 static void touch_up(struct wl_listener *listener, void *data) {
 	struct mainline_server *server = wl_container_of(listener, server, touch_up);
-	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	mainline_idle_activity(server);
 	struct wlr_touch_up_event *event = data;
 	int slot = locate_contact(server, event->touch, event->touch_id);
 	if (slot >= 0) {
@@ -1274,7 +1284,7 @@ static void server_cursor_motion(struct wl_listener *listener, void *data) {
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
-	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	mainline_idle_activity(server);
 
 	/* A mobile parent Wayland pointer already supplies the position through
 	 * motion_absolute. Its relative-pointer event describes the same move. */
@@ -1292,7 +1302,7 @@ static void server_cursor_motion_absolute(
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
-	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	mainline_idle_activity(server);
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x,
 		event->y);
 	process_cursor_motion(server, event->time_msec);
@@ -1425,7 +1435,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
-	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	if (mainline_idle_activity(server)) return;
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 		caption_accessibility_clear_focus(server);
 	}
@@ -1489,7 +1499,7 @@ static void server_cursor_axis(struct wl_listener *listener, void *data) {
 	struct mainline_server *server =
 		wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
-	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+	mainline_idle_activity(server);
 
 	wlr_seat_pointer_notify_axis(server->seat,
 			event->time_msec, event->orientation, event->delta,
@@ -3342,11 +3352,17 @@ int main(int argc, char *argv[]) {
 		}
 	}
 
+	if ((!testing && (!getenv("MAINLINE_SHELL_ANDROID_PREVIEW") || strcmp(getenv("MAINLINE_SHELL_ANDROID_PREVIEW"),"1"))) ||
+			(testing && getenv("MAINLINE_TEST_IDLE_SECONDS"))) {
+		server.idle_timer = wl_event_loop_add_timer(event_loop, mainline_idle_tick, &server);
+		if (server.idle_timer) mainline_idle_activity(&server);
+	}
 	wlr_log(WLR_INFO, "Mainline compositor ready on WAYLAND_DISPLAY=%s", socket);
 	if (!caption_accessibility_run(&server)) {
 		wl_display_run(server.wl_display);
 	}
 
+	if (server.idle_timer) wl_event_source_remove(server.idle_timer);
 	cancel_screenshot(&server);
 	if (server.screenshot_pid) {
 		unlink(server.screenshot_path);
