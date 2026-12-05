@@ -52,7 +52,7 @@ typedef struct {
     ShellLayout layout;
     int width,height,raster_width,raster_height;
     unsigned int revision;
-    bool mapped;
+    bool mapped,stale;
 } ShellReflowBackdrop;
 typedef struct {
     App *app;
@@ -2063,18 +2063,28 @@ static void shell_wl_render(App *a){
             (void)shell_wl_raster_size(w,&grid.width,&grid.height);
             if(!backdrop->pixels)backdrop->pixels=malloc((size_t)NW*NH*sizeof(*backdrop->pixels));
             if(backdrop->pixels){
-                rebuilt=backdrop->width!=w->width||backdrop->height!=w->height||
-                        backdrop->raster_width!=grid.width||backdrop->raster_height!=grid.height||
-                        backdrop->revision!=a->backdrop_revision||backdrop->layout.count!=layout.count||
-                        memcmp(backdrop->layout.groups,layout.groups,layout.count*sizeof(*layout.groups))!=0;
-                mapped=!rebuilt||layout_rebase_backdrop(&layout,wall,backdrop->pixels,&grid);
-                if(mapped&&rebuilt){
-                    backdrop->width=w->width;backdrop->height=w->height;
-                    backdrop->raster_width=grid.width;backdrop->raster_height=grid.height;
-                    backdrop->revision=a->backdrop_revision;backdrop->layout=layout;
+                bool whole=backdrop->width!=w->width||backdrop->height!=w->height||
+                           backdrop->raster_width!=grid.width||backdrop->raster_height!=grid.height||
+                           backdrop->revision!=a->backdrop_revision||!backdrop->layout.count;
+                unsigned added[G_N_ELEMENTS(layout.groups)],added_count=0;
+                ShellLayout covered=backdrop->layout;
+                /* another page of the same column: the copy serves as it is, or only its new part is laid */
+                if(!whole&&layout_rebase_extend(&covered,&layout,added,&added_count)){
+                    for(unsigned n=0;n<added_count&&!whole;n++)whole=!layout_rebase_valid(&layout.groups[added[n]],&grid);
+                    if(!whole){
+                        for(unsigned n=0;n<added_count;n++)layout_rebase_group(&layout.groups[added[n]],wall,backdrop->pixels,&grid);
+                        backdrop->layout=covered;backdrop->stale=backdrop->stale||added_count;mapped=true;
+                    }
+                }else whole=true;
+                if(whole){
+                    mapped=layout_rebase_backdrop(&layout,wall,backdrop->pixels,&grid);
+                    if(mapped){
+                        backdrop->width=w->width;backdrop->height=w->height;
+                        backdrop->raster_width=grid.width;backdrop->raster_height=grid.height;
+                        backdrop->revision=a->backdrop_revision;backdrop->layout=layout;
+                        backdrop->stale=false;rebuilt=true;
+                    }else backdrop->layout.count=0;  /* a failed rebase has written over the copy: it is no page's */
                 }
-                /* a failed rebase has written over the copy: it is no page's any more */
-                if(!mapped)backdrop->layout.count=0;
             }
             gutter=gutter&&mapped;
         }
@@ -2082,6 +2092,8 @@ static void shell_wl_render(App *a){
     backdrop->mapped=mapped;
     if(mapped){
         a->backdrop=backdrop->pixels;
+        /* a part laid for a new page changes the frost only there: it is cut again once no transition runs */
+        if(backdrop->stale&&!a->tr.armed&&!a->tr.active){backdrop->stale=false;rebuilt=true;}
         if(rebuilt){
             a->shell.glass_theme=NULL;
             aero_bar_theme=NULL;
