@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Read output-management snapshots or change one property of an active head.
+// Read output-management snapshots or atomically configure active heads.
 #include <stdbool.h>
 #include <errno.h>
 #include <math.h>
@@ -225,34 +225,52 @@ static const struct zwlr_output_configuration_v1_listener configuration_listener
     .succeeded = configuration_succeeded, .failed = configuration_rejected, .cancelled = configuration_rejected,
 };
 
-enum setting { READ_PREFERRED, READ_HEADS, WATCH, SET_SCALE, SET_TRANSFORM, SET_MODE };
+enum setting { READ_PREFERRED, READ_HEADS, WATCH, APPLY };
 
-static int configure(struct wl_display *display, struct snapshot *snapshot, const char *name,
-                     enum setting setting, int value, const int dimensions[3]) {
-    const struct head *selected = NULL;
-    for (struct head *head = snapshot->heads; head; head = head->next) {
-        if (!head->enabled || (name && (!head->name || strcmp(name, head->name)))) continue;
-        if (selected) {
-            fputs("More than one active output matches.\n", stderr);
+struct change {
+    const char *name;
+    struct head *head;
+    const struct mode *mode;
+    bool set_mode, set_scale, set_transform, set_position;
+    int dimensions[3], transform, x, y;
+    wl_fixed_t scale;
+};
+
+static int configure(struct wl_display *display, struct snapshot *snapshot,
+                     struct change *changes, size_t count) {
+    // Resolve and validate the entire transaction before sending any changes.
+    for (size_t i = 0; i < count; i++) {
+        struct change *change = &changes[i];
+        for (struct head *head = snapshot->heads; head; head = head->next) {
+            if (!head->enabled || (change->name && (!head->name || strcmp(change->name, head->name)))) continue;
+            if (change->head) {
+                fputs("More than one active output matches.\n", stderr);
+                return 1;
+            }
+            change->head = head;
+        }
+        if (!change->head) {
+            fputs("No matching active output.\n", stderr);
             return 1;
         }
-        selected = head;
-    }
-    if (!selected) {
-        fputs("No matching active output.\n", stderr);
-        return 1;
-    }
-    const struct mode *selected_mode = NULL;
-    if (setting == SET_MODE) {
-        for (const struct mode *mode = selected->modes; mode; mode = mode->next) {
-            if (mode->width == dimensions[0] && mode->height == dimensions[1] && mode->refresh == dimensions[2]) {
-                selected_mode = mode;
-                break;
+        for (size_t j = 0; j < i; j++) {
+            if (changes[j].head == change->head) {
+                fputs("Duplicate output in transaction.\n", stderr);
+                return 1;
             }
         }
-        if (!selected_mode) {
-            fputs("The output no longer advertises this display mode.\n", stderr);
-            return 1;
+        if (change->set_mode) {
+            for (const struct mode *mode = change->head->modes; mode; mode = mode->next) {
+                if (mode->width == change->dimensions[0] && mode->height == change->dimensions[1] &&
+                    mode->refresh == change->dimensions[2]) {
+                    change->mode = mode;
+                    break;
+                }
+            }
+            if (!change->mode) {
+                fputs("The output no longer advertises this display mode.\n", stderr);
+                return 1;
+            }
         }
     }
     struct zwlr_output_configuration_v1 *configuration =
@@ -266,10 +284,14 @@ static int configure(struct wl_display *display, struct snapshot *snapshot, cons
         }
         struct zwlr_output_configuration_head_v1 *item =
             zwlr_output_configuration_v1_enable_head(configuration, head->proxy);
-        if (head != selected) continue;
-        if (setting == SET_TRANSFORM) zwlr_output_configuration_head_v1_set_transform(item, value);
-        else if (setting == SET_MODE) zwlr_output_configuration_head_v1_set_mode(item, selected_mode->proxy);
-        else zwlr_output_configuration_head_v1_set_scale(item, value);
+        for (size_t i = 0; i < count; i++) {
+            struct change *change = &changes[i];
+            if (change->head != head) continue;
+            if (change->set_mode) zwlr_output_configuration_head_v1_set_mode(item, change->mode->proxy);
+            if (change->set_scale) zwlr_output_configuration_head_v1_set_scale(item, change->scale);
+            if (change->set_transform) zwlr_output_configuration_head_v1_set_transform(item, change->transform);
+            if (change->set_position) zwlr_output_configuration_head_v1_set_position(item, change->x, change->y);
+        }
     }
     zwlr_output_configuration_v1_apply(configuration);
     while (result == WAITING && wl_display_dispatch(display) >= 0) {}
@@ -279,37 +301,88 @@ static int configure(struct wl_display *display, struct snapshot *snapshot, cons
     return 1;
 }
 
+static bool integer(const char *text, int min, int max, int *out) {
+    char *end;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (!*text || *end || errno || value < min || value > max) return false;
+    *out = (int)value;
+    return true;
+}
+
+static bool scale_value(const char *text, wl_fixed_t *out) {
+    char *end;
+    double value = strtod(text, &end);
+    if (!*text || *end || !isfinite(value) || value < .5 || value > 4) return false;
+    *out = wl_fixed_from_double(value);
+    return true;
+}
+
+static bool mode_value(char **args, struct change *change) {
+    for (int i = 0; i < 3; i++)
+        if (!integer(args[i], i < 2, INT32_MAX, &change->dimensions[i])) return false;
+    change->set_mode = true;
+    return true;
+}
+
 int main(int argc, char **argv) {
     enum setting setting = READ_PREFERRED;
-    const char *name = NULL;
-    int value = 0, dimensions[3] = {0};
-    char *end = NULL;
+    struct change changes[argc];
+    memset(changes, 0, sizeof(changes));
+    size_t count = 0;
+    struct change *change = changes;
     if (argc == 3 && !strcmp(argv[1], "--scale")) {
-        long integer = strtol(argv[2], &end, 10);
-        if (!*argv[2] || *end || integer < 1 || integer > 4) goto usage;
-        setting = SET_SCALE;
-        value = wl_fixed_from_int((int)integer);
+        int value;
+        if (!integer(argv[2], 1, 4, &value)) goto usage;
+        setting = APPLY;
+        count = 1;
+        change->set_scale = true;
+        change->scale = wl_fixed_from_int(value);
     } else if (argc == 4 && !strcmp(argv[1], "--transform")) {
-        name = argv[2];
-        long degrees = strtol(argv[3], &end, 10);
-        if (!*argv[3] || *end || degrees < 0 || degrees > 270 || degrees % 90) goto usage;
-        setting = SET_TRANSFORM;
-        value = (int)(degrees / 90);
+        int degrees;
+        if (!integer(argv[3], 0, 270, &degrees) || degrees % 90) goto usage;
+        setting = APPLY;
+        count = 1;
+        change->name = argv[2];
+        change->set_transform = true;
+        change->transform = degrees / 90;
     } else if (argc == 4 && !strcmp(argv[1], "--set-scale")) {
-        name = argv[2];
-        double scale = strtod(argv[3], &end);
-        if (!*argv[3] || *end || !isfinite(scale) || scale < .5 || scale > 4) goto usage;
-        setting = SET_SCALE;
-        value = wl_fixed_from_double(scale);
+        if (!scale_value(argv[3], &change->scale)) goto usage;
+        setting = APPLY;
+        count = 1;
+        change->name = argv[2];
+        change->set_scale = true;
     } else if (argc == 6 && !strcmp(argv[1], "--set-mode")) {
-        name = argv[2];
-        for (int i = 0; i < 3; i++) {
-            errno = 0;
-            long number = strtol(argv[i + 3], &end, 10);
-            if (!*argv[i + 3] || *end || errno || number < (i < 2) || number > INT32_MAX) goto usage;
-            dimensions[i] = (int)number;
+        if (!mode_value(argv + 3, change)) goto usage;
+        setting = APPLY;
+        count = 1;
+        change->name = argv[2];
+    } else if (argc >= 4 && !strcmp(argv[1], "--apply")) {
+        setting = APPLY;
+        for (int i = 2; i < argc;) {
+            const char *option = argv[i++];
+            if (!strcmp(option, "--output") && i < argc) {
+                change = &changes[count++];
+                change->name = argv[i++];
+            } else if (!count) goto usage;
+            else if (!strcmp(option, "--mode") && i + 2 < argc && !change->set_mode) {
+                if (!mode_value(argv + i, change)) goto usage;
+                i += 3;
+            } else if (!strcmp(option, "--scale") && i < argc && !change->set_scale) {
+                if (!scale_value(argv[i++], &change->scale)) goto usage;
+                change->set_scale = true;
+            } else if (!strcmp(option, "--transform") && i < argc && !change->set_transform) {
+                if (!integer(argv[i++], 0, 7, &change->transform)) goto usage;
+                change->set_transform = true;
+            } else if (!strcmp(option, "--position") && i + 1 < argc && !change->set_position) {
+                if (!integer(argv[i++], INT32_MIN, INT32_MAX, &change->x) ||
+                    !integer(argv[i++], INT32_MIN, INT32_MAX, &change->y)) goto usage;
+                change->set_position = true;
+            } else goto usage;
         }
-        setting = SET_MODE;
+        for (size_t i = 0; i < count; i++)
+            if (!*changes[i].name || !(changes[i].set_mode || changes[i].set_scale ||
+                changes[i].set_transform || changes[i].set_position)) goto usage;
     } else if (argc == 2 && !strcmp(argv[1], "--watch")) {
         setting = WATCH;
     } else if (argc == 2 && !strcmp(argv[1], "--list")) {
@@ -332,7 +405,7 @@ int main(int argc, char **argv) {
     while (!snapshot.finished) {
         if (snapshot.done) {
             if (setting != WATCH) {
-                if (setting >= SET_SCALE) status = configure(display, &snapshot, name, setting, value, dimensions);
+                if (setting == APPLY) status = configure(display, &snapshot, changes, count);
                 else {
                     if (setting == READ_HEADS) print_heads(&snapshot);
                     else print_preferred(&snapshot);
@@ -355,6 +428,7 @@ disconnect:
     return status;
 usage:
     fputs("Usage: mainline-shell-output-modes [--list | --watch | --scale 1..4 | --transform OUTPUT DEGREES |\n"
-          "                                   --set-scale OUTPUT SCALE | --set-mode OUTPUT WIDTH HEIGHT MILLHZ]\n", stderr);
+          "                                   --set-scale OUTPUT SCALE | --set-mode OUTPUT WIDTH HEIGHT MILLHZ |\n"
+          "                                   --apply --output OUTPUT [--mode W H MHZ] [--scale S] [--transform 0..7] [--position X Y] ...]\n", stderr);
     return 2;
 }

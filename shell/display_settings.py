@@ -48,36 +48,39 @@ def mode_key(mode):
 
 
 def output_helper():
-    return Path(os.environ.get('MAINLINE_SHELL_LIBDIR', '/usr/lib/mainline-shell'))/'mainline-shell-output-modes'
+    helper = Path(os.environ.get('MAINLINE_SHELL_LIBDIR', '/usr/lib/mainline-shell'))/'mainline-shell-output-modes'
+    # Source-tree tests can use the built in-tree client without any external fallback.
+    if not helper.is_file():
+        source = Path(__file__).resolve().parent.parent/'ui/mainline-shell-output-modes'
+        if source.is_file():
+            return source
+    return helper
 
 
-def preferred_modes():
-    try:
-        proc = subprocess.run([output_helper()], capture_output=True, text=True, timeout=2, check=True)
-    except FileNotFoundError:
-        pass
-    else:
-        result = {}
-        for line in proc.stdout.splitlines():
-            name, width, height, refresh = line.split('\t')
-            result[name] = (int(width), int(height), int(refresh))
-        return result
-
-    # Development and older installations can use the external client.
-    # Noble's wlr-randr predates --json. This output comes from the Wayland
-    # output-management protocol's preferred flag, which Sway IPC omits.
-    proc = subprocess.run(['wlr-randr'], capture_output=True, text=True, timeout=2,
-                          env=dict(os.environ, LC_ALL='C'), check=True)
-    result = {}
-    name = None
-    for line in proc.stdout.splitlines():
-        if line and not line[0].isspace():
-            name = line.split(' ', 1)[0]
-        elif name and 'preferred' in line:
-            match = re.match(r'\s+(\d+)x(\d+) px, ([0-9.]+) Hz.*\bpreferred\b', line)
-            if match:
-                result[name] = (int(match[1]), int(match[2]), round(float(match[3])*1000))
-    return result
+def parse_output_heads(snapshot):
+    outputs = {}
+    for line in snapshot.splitlines():
+        kind, name, *fields = line.split('\t')
+        if kind == 'head':
+            make, model, serial, x, y, transform, scale, width, height, refresh = fields
+            width, height, refresh = map(int, (width, height, refresh))
+            scale = float(scale)
+            if not math.isfinite(scale) or scale <= 0:
+                raise ValueError('The compositor reported an invalid output scale')
+            logical_width, logical_height = (height, width) if int(transform) & 1 else (width, height)
+            outputs[name] = dict(id=zlib.crc32(name.encode()) or 1, name=name, make=make, model=model, serial=serial,
+                                 rect=dict(x=int(x), y=int(y), width=int(logical_width/scale), height=int(logical_height/scale)),
+                                 scale=scale, current_mode=dict(width=width, height=height, refresh=refresh) if width and height else None,
+                                 modes=[], preferred_mode=None)
+        elif kind == 'mode' and name in outputs:
+            width, height, refresh, preferred = map(int, fields)
+            mode = dict(width=width, height=height, refresh=refresh)
+            outputs[name]['modes'].append(mode)
+            if preferred:
+                outputs[name]['preferred_mode'] = mode_of(mode)
+        else:
+            raise ValueError('Invalid native display information')
+    return sorted(outputs.values(), key=lambda o: (o['rect']['x'], o['rect']['y'], o['name']))
 
 
 @dataclass
@@ -125,21 +128,17 @@ def save_output(identity, key, value):
 class Displays:
     def __init__(self):
         self.runtime = Path(os.environ['XDG_RUNTIME_DIR'])
-        self.ipc = os.environ.get('SWAYSOCK', '')
         self.wayland = self.runtime / os.environ.get('WAYLAND_DISPLAY', 'wayland-0')
         self.owner = peer(self.wayland)
         self.native = os.environ.get('MAINLINE_SHELL_DIRECT') == '1'
         if self.owner[1] != os.getuid():
             raise ValueError('This Wayland display is not owned by the current user')
-        if not self.native and (not self.ipc or peer(self.ipc) != self.owner):
-            raise ValueError('This Wayland display has no matching Sway session')
         self.selected = None
         self.pending = None
         self.lock = None
         self.notice = ''
         self.picker = None
         self.catalog = None
-        self.preferred = {}
 
     def native_command(self, *args):
         if peer(self.wayland) != self.owner:
@@ -152,42 +151,8 @@ class Displays:
             raise ValueError(proc.stderr.strip() or 'The native display service did not respond')
         return proc.stdout
 
-    def native_outputs(self):
-        outputs = {}
-        for line in self.native_command('--list').splitlines():
-            kind, name, *fields = line.split('\t')
-            if kind == 'head':
-                make, model, serial, x, y, transform, scale, width, height, refresh = fields
-                width, height, refresh = map(int, (width, height, refresh))
-                scale = float(scale)
-                if not math.isfinite(scale) or scale <= 0:
-                    raise ValueError('The compositor reported an invalid output scale')
-                logical_width, logical_height = (height, width) if int(transform) & 1 else (width, height)
-                outputs[name] = dict(id=zlib.crc32(name.encode()) or 1, name=name, make=make, model=model, serial=serial,
-                                     rect=dict(x=int(x), y=int(y), width=int(logical_width/scale), height=int(logical_height/scale)),
-                                     scale=scale, current_mode=dict(width=width, height=height, refresh=refresh) if width and height else None,
-                                     modes=[], preferred_mode=None)
-            elif kind == 'mode' and name in outputs:
-                width, height, refresh, preferred = map(int, fields)
-                mode = dict(width=width, height=height, refresh=refresh)
-                outputs[name]['modes'].append(mode)
-                if preferred:
-                    outputs[name]['preferred_mode'] = mode_of(mode)
-            else:
-                raise ValueError('Invalid native display information')
-        return sorted(outputs.values(), key=lambda o: (o['rect']['x'], o['rect']['y'], o['name']))
-
-    def sway(self, kind, *args):
-        if peer(self.ipc) != self.owner:
-            raise ValueError('The Sway session changed')
-        proc = subprocess.run(['swaymsg', '-s', self.ipc, '-rt', kind, *args],
-                              capture_output=True, timeout=2, check=True)
-        return json.loads(proc.stdout)
-
     def outputs(self):
-        if self.native:
-            return self.native_outputs()
-        return [o for o in self.sway('get_outputs') if o.get('active') and not o.get('non_desktop')]
+        return parse_output_heads(self.native_command('--list'))
 
     @staticmethod
     def identity(output):
@@ -199,14 +164,9 @@ class Displays:
     def preferred_for(self, output, modes):
         signature = (self.identity(output), tuple(modes))
         if self.catalog != signature:
-            if not self.native:
-                try:
-                    self.preferred = preferred_modes() if modes else {}
-                except ERRORS:
-                    self.preferred = {}
             self.catalog = signature
             self.picker = mode_of(output.get('current_mode'))
-        preferred = output.get('preferred_mode') if self.native else self.preferred.get(output['name'])
+        preferred = output.get('preferred_mode')
         return preferred if preferred in modes else None
 
     @staticmethod
@@ -221,19 +181,10 @@ class Displays:
         name = output['name']
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name):
             raise ValueError('This output name cannot be addressed safely')
-        if kind == 'mode':
-            if value not in self.modes(output):
-                raise ValueError('The driver no longer advertises this display mode')
-            setting = f'mode {value[0]}x{value[1]}@{value[2]/1000:.3f}Hz'
-        else:
-            setting = f'scale {value:.8f}'
-        if self.native:
-            args = ('--set-mode', name, *map(str, value)) if kind == 'mode' else ('--set-scale', name, f'{value:.8f}')
-            self.native_command(*args)
-        else:
-            result = self.sway('command', f'output {name} {setting}')
-            if not result or not all(item.get('success') for item in result):
-                raise ValueError('Sway declined the display change')
+        if kind == 'mode' and value not in self.modes(output):
+            raise ValueError('The driver no longer advertises this display mode')
+        args = ('--set-mode', name, *map(str, value)) if kind == 'mode' else ('--set-scale', name, f'{value:.8f}')
+        self.native_command(*args)
         until = time.monotonic() + 3
         while time.monotonic() < until:
             actual = next((o for o in self.outputs() if self.identity(o) == self.identity(output)), None)

@@ -15,7 +15,7 @@ import struct
 import subprocess
 
 from common import atomic_json
-from display_settings import peer, settings_dir
+from display_settings import peer, settings_dir, output_helper, parse_output_heads, mode_of
 
 
 OUTPUT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
@@ -129,32 +129,30 @@ class WaylandDesktop:
         if not changes:
             return set()
         modes = {}
+        helper = output_helper()
         if any("mode" in fields for fields in changes.values()):
-            result = subprocess.run(["wlr-randr", "--json"], capture_output=True, timeout=2, check=True)
-            for output in json.loads(result.stdout):
-                modes[output["name"]] = {(mode["width"], mode["height"], round(mode["refresh"] * 1000))
-                                         for mode in output["modes"]}
+            result = subprocess.run([helper, "--list"], capture_output=True, timeout=2, check=True, text=True)
+            for output in parse_output_heads(result.stdout):
+                modes[output["name"]] = {mode_of(mode) for mode in output["modes"]}
         arguments = []
         unavailable = set()
         for name, fields in changes.items():
             options = []
             if "mode" in fields:
                 if fields["mode"] in modes.get(name, ()):
-                    width, height, refresh = fields["mode"]
-                    options.extend(("--mode", f"{width}x{height}@{refresh/1000:.3f}Hz"))
+                    options.extend(("--mode", *map(str, fields["mode"])))
                 else:
                     unavailable.add(name)
             if "scale" in fields:
                 options.extend(("--scale", f"{fields['scale']:.5f}"))
             if "transform" in fields:
-                options.extend(("--transform", fields["transform"]))
+                options.extend(("--transform", str(TRANSFORMS.index(fields["transform"]))))
             if "position" in fields:
-                x, y = fields["position"]
-                options.extend(("--pos", f"{x},{y}"))
+                options.extend(("--position", *map(str, fields["position"])))
             if options:
                 arguments.extend(("--output", name, *options))
         if arguments:
-            subprocess.run(["wlr-randr", *arguments], capture_output=True, timeout=2, check=True)
+            subprocess.run([helper, "--apply", *arguments], capture_output=True, timeout=2, check=True)
         return unavailable
 
 
