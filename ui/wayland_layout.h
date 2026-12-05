@@ -727,6 +727,9 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
     switch(glyph){
+    case A_FILES:
+        layout_file_type_vector(cr,"files");
+        break;
     case ICON_BACK:
         layout_file_ink_path(cr,(const double[]){30,10,16,24,30,38},3);
         break;
@@ -769,6 +772,27 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     case FILE_INK_LIST:
         for(int i=0;i<3;i++)layout_file_ink_path(cr,(const double[]){2,6+i*18,46,6+i*18},2);
         break;
+    case FILE_INK_CAPTION_MIN:
+        layout_file_ink_path(cr,(const double[]){24,10,24,28},2);
+        layout_file_ink_path(cr,(const double[]){16,22,24,30,32,22},3);
+        layout_file_ink_path(cr,(const double[]){12,39,36,39},2);
+        break;
+    case FILE_INK_CAPTION_MAX:
+        layout_file_ink_path(cr,(const double[]){28,10,38,10,38,20},3);
+        layout_file_ink_path(cr,(const double[]){38,10,28,20},2);
+        layout_file_ink_path(cr,(const double[]){20,38,10,38,10,28},3);
+        layout_file_ink_path(cr,(const double[]){10,38,20,28},2);
+        break;
+    case FILE_INK_CAPTION_RESTORE:
+        layout_file_ink_path(cr,(const double[]){10,10,20,20},2);
+        layout_file_ink_path(cr,(const double[]){12,20,20,20,20,12},3);
+        layout_file_ink_path(cr,(const double[]){38,38,28,28},2);
+        layout_file_ink_path(cr,(const double[]){36,28,28,28,28,36},3);
+        break;
+    case FILE_INK_CAPTION_CLOSE:
+        layout_file_ink_path(cr,(const double[]){13,13,35,35},2);
+        layout_file_ink_path(cr,(const double[]){35,13,13,35},2);
+        break;
     }
     cairo_restore(cr);
 }
@@ -777,14 +801,16 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
                                  const DesktopFileInk *part){
     const int font=part->font;
     const double scale=(double)box.h/part->box.h;
+    bool strong=desktop_text_strong_use(part->strong);
     DesktopText *item=desktop_layout_scaled(part->label,font,part->box.w,1,box.h,part->centered,scale);
+    desktop_text_strong_use(strong);
     cairo_surface_t *mask=desktop_layout_mask(item);
     if(!mask)return;
     const uint8_t *alpha=cairo_image_surface_get_data(mask);
     int stride=cairo_image_surface_get_stride(mask),height=cairo_image_surface_get_height(mask);
     int width=MIN(box.w,cairo_image_surface_get_width(mask));
-    int dx=font==1?text_fonts.title_dx:text_fonts.small_dx;
-    int dy=font==1?text_fonts.title_dy:text_fonts.small_dy;
+    int dx=font==0?text_fonts.small_dx:font==1?text_fonts.title_dx:0;
+    int dy=font==0?text_fonts.small_dy:font==1?text_fonts.title_dy:0;
     int x0=box.x+(int)lround(dx*scale/1.5);
     int y0=box.y+(int)lround(dy*scale/1.5);
     bool ceramic=mainline_material_ceramic(font);
@@ -844,7 +870,7 @@ static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const Sh
         }
         const int glyph=part->glyph;
         const bool flat=glyph==FILE_INK_SORT_CHEVRON||glyph==FILE_INK_MORE||glyph==FILE_INK_NEW_FOLDER||
-                        glyph==FILE_INK_ROW_MORE;
+                        glyph==FILE_INK_ROW_MORE||glyph==FILE_INK_CAPTION_CLOSE;
         const char *name=part->glyph==FILE_INK_TYPE?part->artwork:mainline_material_icon_name(glyph);
         switch(glyph){
         case FILE_INK_LIST: name="list-view"; break;
@@ -853,6 +879,10 @@ static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const Sh
         case FILE_INK_MORE: name="folder-actions"; break;
         case FILE_INK_ROW_MORE: name="row-actions"; break;
         case FILE_INK_NEW_FOLDER: name="new-folder-icon"; break;
+        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
+        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
+        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
+        case FILE_INK_CAPTION_CLOSE: name="caption-close"; break;
         }
         const int size=MIN(box.w,box.h);
         const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};

@@ -725,18 +725,19 @@ static int desktop_file_transfer_done(App *a,const Json *doc){
 
 enum {
     FILE_INK_TEXT=-1, FILE_INK_GRID=-2, FILE_INK_LIST=-3, FILE_INK_SORT_CHEVRON=-4,
-    FILE_INK_NEW_FOLDER=-5, FILE_INK_MORE=-6, FILE_INK_TYPE=-7, FILE_INK_ROW_MORE=-8
+    FILE_INK_NEW_FOLDER=-5, FILE_INK_MORE=-6, FILE_INK_TYPE=-7, FILE_INK_ROW_MORE=-8,
+    FILE_INK_CAPTION_MIN=-9, FILE_INK_CAPTION_MAX=-10, FILE_INK_CAPTION_RESTORE=-11, FILE_INK_CAPTION_CLOSE=-12
 };
 typedef struct {
     Rect box,clip;
     int glyph,font;
     uint32_t color;
-    bool centered;
+    bool centered,strong;
     const char *role, *artwork;
     char label[PATH_LEN];
 } DesktopFileInk;
-/* Toolbar and headings, then the type, two metadata cells and actions per loaded row. */
-static DesktopFileInk desktop_file_ink[16+3+4*FILE_BATCH];
+/* Caption, toolbar and headings, then four parts per loaded row. */
+static DesktopFileInk desktop_file_ink[24+3+4*FILE_BATCH];
 static unsigned desktop_file_ink_count;
 static bool desktop_file_defer_ink;
 
@@ -769,6 +770,7 @@ static bool desktop_file_queue_label(const App *a,Rect box,int font,uint32_t col
     part->font=font;
     part->role=role;
     part->centered=centered;
+    part->strong=desktop_text_strong;
     copy(part->label,sizeof(part->label),tr(label));
     return true;
 }

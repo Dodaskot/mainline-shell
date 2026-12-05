@@ -415,11 +415,24 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             wait_for(lambda: folder("~/Downloads") and item("Scale check.txt"), f"{label} pointer hits Downloads", files)
             click(back, view["rect"])
             wait_for(lambda: folder("~") and item("Actions for Downloads"), f"{label} pointer hits Back", files)
-            run("grim", "-l", "1", "-o", output, artifacts / f"{label}.png")
+            capture = artifacts / f"{label}.png"
+            run("grim", "-l", "1", "-o", output, capture)
             result["phases"][label] = {"geometry": view["rect"], "frame": frame, "controls": {
                 "Back": back, "New folder": control_box}}
             if toolbar_ink or toolbar_reference:
                 result["phases"][label]["ink"] = toolbar_samples()
+                if label == "200":
+                    caption = {name: wait_for(lambda: item(name), f"{name} caption control", files)
+                               for name in ("Minimize", "Maximize", "Close window")}
+                    assert all(bounds[3] == 40 for bounds in caption.values()), caption
+                    regions = {"caption-icon": (65, 40, 118, 91), "caption-title": (122, 34, 239, 91)}
+                    for name, (x, y, w, h) in caption.items():
+                        cx, cy = 2*x+w, 2*y+h
+                        regions[name] = (cx-24, cy-24, cx+24, cy+24)
+                    output_rect = next(out["rect"] for out in state()["outputs"] if out["name"] == output)
+                    result["caption"] = {"controls": caption, "ink": files_ink_masks(
+                        capture, view["rect"], output_rect, regions, light_ink=theme != "daylight", coverage=0.8)}
+                    (artifacts / "caption-ink.json").write_text(json.dumps(result["caption"], indent=2) + "\n")
             return view
 
         if toolbar_reference:
@@ -435,6 +448,7 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                 assert result["table_ink"] == reference["table_ink"], (result["table_ink"], reference["table_ink"])
             assert result["grid"] == reference["grid"], (result["grid"], reference["grid"])
             assert result["grid_search"] == reference["grid_search"], (result["grid_search"], reference["grid_search"])
+            assert result["caption"] == reference["caption"], (result["caption"], reference["caption"])
         elif toolbar_ink:
             low = move_sample(LEFT, 120, "100")
             window_id = str(low["id"])

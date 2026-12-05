@@ -1163,9 +1163,11 @@ static void desktop_caption(App *a)
     shell_glass(a, (Rect){8,4,CW-16,desktop_files_own_frame?DESKTOP_FILES_CAPTION_CANVAS-4:82}, 24);
     /* The renders' display title (01): the name about 1.3 times the places' labels (font 2 against their 1), its
        glyph about 1.6 times the name's capitals. */
-    icon(a, title_icon, 26, 21, 46, ORANGE);
+    if(!desktop_file_queue_ink(a,(Rect){26,21,46,46},title_icon,ORANGE))
+        icon(a,title_icon,26,21,46,ORANGE);
     bool strong = desktop_text_strong_use(true);  /* the window's name is bold, as on the renders (desktop_text.h) */
-    text(a, 86, 20, 2, TEXT, title);
+    if(!desktop_file_queue_label(a,(Rect){86,20,180,font_line[2]},2,TEXT,title,"caption-title",false))
+        text(a,86,20,2,TEXT,title);
     desktop_text_strong_use(strong);
     for (int n = 0; n < 3; n++) {
         int action = D_CAPTION_MIN + n;
@@ -1188,7 +1190,10 @@ static void desktop_caption(App *a)
         }
         if (ui_effects != FX_OFF && !desktop_pc_glass())
             veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
-        desktop_caption_icon(a, key, action, 34, ink);
+        const int glyph=close?FILE_INK_CAPTION_CLOSE:action==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
+            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+        const Rect symbol={key.x+(key.w-34)/2,key.y+(key.h-34)/2,34,34};
+        if(!desktop_file_queue_ink(a,symbol,glyph,ink))desktop_caption_icon(a,key,action,34,ink);
         register_labeled_button(a, key, action, true, 0, tr(labels[n]));
         if (hover && !a->mouse_down) hint = labels[n];
     }
