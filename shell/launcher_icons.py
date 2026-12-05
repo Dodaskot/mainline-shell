@@ -1,48 +1,229 @@
 # SPDX-License-Identifier: MIT
-"""Resolve the current page's desktop-entry icons with the user's GTK theme."""
-import base64
+"""Find desktop-entry icons in the user's icon theme without GTK.
+
+The Icon Theme Specification (freedesktop.org, 0.13) in plain Python: index.theme, Inherits, hicolor, Fixed /
+Scalable / Threshold directories, sizes and scales, then /usr/share/pixmaps. Only files are read; nothing is run.
+The renderer rasters the file at the device's own pixels (ui/icon_raster.h); ui/icon_theme.h is the same lookup
+in C, and shell/tests/test_icon_pipeline.py checks both against one fixture theme.
+"""
+import configparser
+import os
 from pathlib import Path
-import stat
 
-import gi
-gi.require_version("Gtk", "3.0")
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, Gio, GLib, Gtk
+SIZE = 96  # device pixels the renderer draws at most; the closest file wins, a scalable one covers every size
+EXTENSIONS = ("png", "svg", "xpm")
+MAX_BYTES = 8 * 1024 * 1024
 
-SIZE = 72
+
+def base_dirs():
+    """$HOME/.icons, $XDG_DATA_HOME/icons and each $XDG_DATA_DIRS/icons, in the spec's order."""
+    home = Path.home()
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+    data_dirs = [Path(item) for item in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if item]
+    return [home / ".icons", data_home / "icons", *(item / "icons" for item in data_dirs)], data_dirs
+
+
+def usable(path):
+    try:
+        info = path.stat()
+    except OSError:
+        return False
+    return path.is_file() and 0 < info.st_size <= MAX_BYTES
+
+
+class Theme:
+    """One theme's index.theme: its directories with their sizes and its parents."""
+
+    def __init__(self, name, dirs, parents):
+        self.name, self.dirs, self.parents = name, dirs, parents
+
+
+def load_theme(name, bases, cache):
+    if not name or "/" in name:
+        return None
+    if name in cache:
+        return cache[name]
+    cache[name] = None
+    for base in bases:
+        index = base / name / "index.theme"
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.optionxform = str
+        try:
+            if not parser.read(index, encoding="utf-8"):
+                continue
+        except (configparser.Error, UnicodeDecodeError, OSError):
+            continue
+        if not parser.has_section("Icon Theme"):
+            continue
+        head = parser["Icon Theme"]
+        parents = [item.strip() for item in head.get("Inherits", "").split(",") if item.strip()]
+        dirs, seen = [], set()
+        for key in ("Directories", "ScaledDirectories"):
+            for group in (item.strip() for item in head.get(key, "").split(",")):
+                if not group or group in seen or not parser.has_section(group):
+                    continue
+                section = parser[group]
+                try:
+                    size = int(section.get("Size", "0"))
+                except ValueError:
+                    continue
+                if size <= 0:
+                    continue
+                seen.add(group)
+
+                def number(field, default):
+                    try:
+                        return int(section.get(field, default))
+                    except ValueError:
+                        return default
+                kind = section.get("Type", "Threshold").strip()
+                dirs.append({"path": group, "size": size, "scale": max(1, number("Scale", 1)),
+                             "min": number("MinSize", size), "max": number("MaxSize", size),
+                             "threshold": number("Threshold", 2),
+                             "type": kind if kind in ("Fixed", "Scalable") else "Threshold"})
+        cache[name] = Theme(name, dirs, parents)
+        return cache[name]
+    return None
+
+
+def matches(entry, size, scale):
+    if entry["scale"] != scale:
+        return False
+    if entry["type"] == "Fixed":
+        return entry["size"] == size
+    if entry["type"] == "Scalable":
+        return entry["min"] <= size <= entry["max"]
+    return entry["size"] - entry["threshold"] <= size <= entry["size"] + entry["threshold"]
+
+
+def distance(entry, size, scale):
+    want = size * scale
+    if entry["type"] == "Fixed":
+        return abs(entry["size"] * entry["scale"] - want)
+    if entry["type"] == "Scalable":
+        low, high = entry["min"] * entry["scale"], entry["max"] * entry["scale"]
+    else:
+        if want < (entry["size"] - entry["threshold"]) * entry["scale"]:
+            return entry["min"] * entry["scale"] - want
+        if want > (entry["size"] + entry["threshold"]) * entry["scale"]:
+            return want - entry["max"] * entry["scale"]
+        return 0
+    if want < low:
+        return low - want
+    if want > high:
+        return want - high
+    return 0
+
+
+def lookup_in(theme, name, size, scale, bases):
+    for entry in theme.dirs:
+        if not matches(entry, size, scale):
+            continue
+        for base in bases:
+            for extension in EXTENSIONS:
+                path = base / theme.name / entry["path"] / f"{name}.{extension}"
+                if usable(path):
+                    return path
+    best, closest = None, None
+    for entry in theme.dirs:
+        gap = distance(entry, size, scale)
+        if closest is not None and gap >= closest:
+            continue
+        for base in bases:
+            for extension in EXTENSIONS:
+                path = base / theme.name / entry["path"] / f"{name}.{extension}"
+                if (closest is None or gap < closest) and usable(path):
+                    best, closest = path, gap
+    return best
+
+
+def lookup_helper(theme_name, name, size, scale, bases, cache, depth=0):
+    theme = load_theme(theme_name, bases, cache) if depth < 12 else None
+    if theme is None:
+        return None
+    found = lookup_in(theme, name, size, scale, bases)
+    if found:
+        return found
+    for parent in theme.parents:
+        found = lookup_helper(parent, name, size, scale, bases, cache, depth + 1)
+        if found:
+            return found
+    return None
+
+
+def theme_name():
+    """MAINLINE_ICON_THEME, GSettings' icon-theme (dconf, read by GIO), gtk-3.0/settings.ini, else hicolor."""
+    forced = os.environ.get("MAINLINE_ICON_THEME", "")
+    if forced and "/" not in forced:
+        return forced
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+        source = Gio.SettingsSchemaSource.get_default()
+        schema = source.lookup("org.gnome.desktop.interface", True) if source else None
+        if schema and schema.has_key("icon-theme"):
+            value = Gio.Settings.new("org.gnome.desktop.interface").get_string("icon-theme")
+            if value and "/" not in value:
+                return value
+    except (ImportError, ValueError):
+        pass
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gtk-3.0/settings.ini"
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read(config, encoding="utf-8")
+        value = parser.get("Settings", "gtk-icon-theme-name", fallback="").strip()
+        if value and "/" not in value:
+            return value
+    except (configparser.Error, UnicodeDecodeError, OSError):
+        pass
+    return "hicolor"
+
+
+class IconTheme:
+    """The user's theme with its parents and hicolor, as one lookup."""
+
+    def __init__(self, name=None):
+        self.name = name or theme_name()
+        self.bases, self.data_dirs = base_dirs()
+        self.cache = {}
+
+    def lookup(self, name, size=SIZE, scale=1):
+        """The file of icon NAME (a theme name or an absolute path), or None."""
+        if not name or size <= 0:
+            return None
+        if name.startswith("/"):
+            path = Path(name)
+            return path if usable(path) else None
+        if "/" in name or len(name) > 200:
+            return None
+        scale = max(1, scale)
+        for theme in (self.name, "hicolor"):
+            found = lookup_helper(theme, name, size, scale, self.bases, self.cache)
+            if found:
+                return found
+        for directory in self.data_dirs:
+            for extension in EXTENSIONS:
+                path = directory / "pixmaps" / f"{name}.{extension}"
+                if usable(path):
+                    return path
+        return None
 
 
 def icon_theme():
-    if Gtk.init_check(None)[0]:
-        return Gtk.IconTheme.get_default()
-    theme = Gtk.IconTheme.new()
-    theme.set_custom_theme("hicolor")
-    return theme
+    return IconTheme()
 
 
-def raster(theme, icon):
-    if isinstance(icon, Gio.FileIcon):
-        filename = icon.get_file().get_path()
-    elif isinstance(icon, Gio.ThemedIcon):
-        info = theme.lookup_by_gicon(icon, SIZE, Gtk.IconLookupFlags.FORCE_SIZE)
-        filename = info.get_filename() if info else None
-    else:
-        return None
-    if not filename:
-        return None
-    try:
-        source = Path(filename).stat()
-        if not stat.S_ISREG(source.st_mode) or not 0 < source.st_size <= 8 * 1024 * 1024:
-            return None
-        image = GdkPixbuf.Pixbuf.new_from_file_at_scale(filename, SIZE, SIZE, True)
-        if not image.get_has_alpha():
-            image = image.add_alpha(False, 0, 0, 0)
-        width, height = image.get_width(), image.get_height()
-        if not (0 < width <= SIZE and 0 < height <= SIZE):
-            return None
-        tile = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, SIZE, SIZE)
-        tile.fill(0)
-        image.copy_area(0, 0, width, height, tile, (SIZE - width) // 2, (SIZE - height) // 2)
-        return base64.b64encode(tile.get_pixels()).decode("ascii")
-    except (OSError, GLib.Error):
-        return None
+def icon_file(theme, icon, size=SIZE):
+    """A GIcon's file path as a string: a file icon's own, or the first of a themed icon's names the theme has."""
+    names = []
+    if hasattr(icon, "get_file"):
+        path = icon.get_file().get_path()
+        names = [path] if path else []
+    elif hasattr(icon, "get_names"):
+        names = list(icon.get_names())
+    for name in names:
+        found = theme.lookup(name, size)
+        if found:
+            return str(found)
+    return None
