@@ -65,7 +65,7 @@ static void chrome_control_tile(Rect box,const char *label,const char *name,cons
     int lead=12;
     if(glyph){
         uint32_t ink=enabled?ORANGE:MUTED;
-        const char *asset=glyph==D_NOTIFICATIONS?"notifications":glyph==NOTICE_DND?"moon":NULL;
+        const char *asset=glyph==D_NOTIFICATIONS?"gtk-notifications":glyph==NOTICE_DND?"gtk-moon":NULL;
         if(!asset||!mainline_material_draw_named(a,asset,box.x+12,box.y+(box.h-23)/2,23,ink))
             icon(a,glyph==D_NOTIFICATIONS?ICON_INFO:glyph==NOTICE_DND?ICON_MUTE:glyph,box.x+12,box.y+(box.h-23)/2,23,ink);
         lead+=32;
