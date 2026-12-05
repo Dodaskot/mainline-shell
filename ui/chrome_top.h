@@ -11,6 +11,10 @@ static const struct {const char *id,*label,*kind;int icon;} chrome_modules[CT_CO
     {"power","Power","power",A_POWER}
 };
 
+static const char *chrome_module_label(int module){
+    static const char *const uk[CT_COUNT]={"Годинник","Робочі столи","Wi-Fi","Bluetooth","Гучність","Акумулятор","Сповіщення","Швидкі налаштування","Живлення"};
+    return ui_language==1?uk[module]:tr(chrome_modules[module].label);
+}
 static void chrome_clock(char *out,size_t capacity){
     bool twelve=g_str_has_prefix(chrome.clock_format,"12"),date=g_str_has_suffix(chrome.clock_format,"date");
     const char *format=twelve?(date?"%-I:%M %p · %a, %-d %b":"%-I:%M %p"):(date?"%H:%M · %a, %-d %b":"%H:%M");
@@ -56,7 +60,7 @@ static bool chrome_status(App *a,int module,char *name,size_t size,char *asset,s
     default:break;
     }
     if(icon_name)copy(asset,asset_size,icon_name);
-    snprintf(name,size,"%s%s%s",tr(chrome_modules[module].label),detail[0]?" · ":"",detail);
+    snprintf(name,size,"%s%s%s",chrome_module_label(module),detail[0]?" · ":"",detail);
     return true;
 }
 
@@ -68,7 +72,7 @@ static void chrome_workspace(App *a,Rect key,int n){
     }else desktop_settings_tile(a,key,id,key.h/2,active?3:-1);
     char text[16],name[120];
     snprintf(text,sizeof(text),"%d",number);
-    snprintf(name,sizeof(name),"%s %d · %s %d%s",tr("Workspace"),number,tr("Windows"),chrome.workspace_windows[n],active?tr(" · Active"):"");
+    snprintf(name,sizeof(name),"%s %d · %s %d%s",ui_language==1?"Робочий стіл":tr("Workspace"),number,ui_language==1?"Вікон":tr("Windows"),chrome.workspace_windows[n],active?(ui_language==1?" · Активний":tr(" · Active")):"");
     chrome_label(a,key,DESKTOP_FONT_BODY,TEXT,text);
     register_labeled_button(a,key,id,true,0,name);
 }
@@ -104,6 +108,7 @@ static void chrome_top_render(ShellWlSurface *s,App *a){
             if(w>56)icon(a,ICON_LAYERS,strip.x+4,strip.y+(height-20)/2,20,ORANGE);
             int offset=w>56?32:0;
             desktop_settings_label(a,(Rect){strip.x+offset,strip.y,w-offset,height},DESKTOP_FONT_BODY,1,TEXT,clock);
+            register_labeled_button(a,strip,CHROME_MODULE_ACTION+CT_CLOCK,false,0,clock);
         }else if(m==CT_WORKSPACES){
             int stride=w/MAX(chrome.workspace_count,1),h=MIN(height-4,34);
             for(int k=0;k<chrome.workspace_count;k++){
@@ -131,6 +136,10 @@ static bool chrome_top_action(ShellWlSurface *s,App *a,int action){
         return desktop_client_select_workspace(chrome.output,(uint32_t)(action-CHROME_WORKSPACE));
     int m=action-CHROME_MODULE_ACTION;
     if(m<0||m>=CT_COUNT||!chrome_modules[m].kind)return false;
+    if(chrome_popup_shown(chrome_modules[m].kind)){
+        chrome_popup_close();
+        return true;
+    }
     chrome_anchor_x=-1;chrome_anchor_y=s->height+CHROME_TOP_GAP+8;
     for(int i=0;i<s->button_count;i++)if(s->buttons[i].action==action){
         Rect rect;
@@ -147,6 +156,9 @@ static bool chrome_top_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent even
     chrome_popup_open("panel-menu");
     return true;
 }
+static int chrome_top_role(ShellWlSurface *s,int index){
+    return s->buttons[index].action==CHROME_MODULE_ACTION+CT_CLOCK?SHELL_WL_ROLE_LABEL:SHELL_WL_ROLE_BUTTON;
+}
 static const ShellWlSurfaceOps chrome_top_ops={
-    .render=chrome_top_render,.finish=chrome_top_finish,.pointer=chrome_top_pointer,.action=chrome_top_action
+    .render=chrome_top_render,.finish=chrome_top_finish,.pointer=chrome_top_pointer,.action=chrome_top_action,.accessible_role=chrome_top_role
 };

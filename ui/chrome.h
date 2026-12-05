@@ -5,15 +5,15 @@
 #define MAINLINE_CHROME_H
 
 enum { CHROME_WORKSPACE=56000, CHROME_ITEM=56100 };
-enum { CHROME_ITEMS=DESKTOP_CLIENT_WINDOWS+32, CHROME_TOP_HEIGHT=42, CHROME_TOP_GAP=4, CHROME_DOCK_GAP=10,
-       CHROME_ITEM_W=64, CHROME_ITEM_H=56, CHROME_DOCK_PAD=6, CHROME_ICON=26 };
+enum { CHROME_ITEMS=DESKTOP_CLIENT_WINDOWS+32, CHROME_TOP_GAP=4, CHROME_DOCK_GAP=10,
+       CHROME_ITEM_H=56, CHROME_DOCK_PAD=6, CHROME_ICON=26 };
 
 typedef struct {
     char key[APP_ID_LEN],name[192],icon[PATH_LEN],page[24];
     int glyph;                  /* a shell page's own symbol (ICON_*), 0 for a desktop entry */
     int tone;                   /* the tile's tint, as the GTK dock's DOCK_TINTS */
     uint32_t window;            /* the most recent window of the application on this output, 0: none */
-    bool running,focused,pinned;
+    bool running,focused,pinned,launchable;
 } ChromeItem;
 
 static struct {
@@ -65,8 +65,10 @@ static ChromeItem *chrome_item(const char *app_id){
     ChromeItem *item=&chrome.items[chrome.item_count++];
     memset(item,0,sizeof(*item));
     copy(item->key,sizeof(item->key),key);
+    item->launchable=builtin>=0||id[0];
     if(builtin>=0){
-        copy(item->name,sizeof(item->name),tr(chrome_builtins[builtin].label));
+        static const char *const uk[]={"Дім","Програми","Файли","Браузер","Термінал","Плеєр","Налаштування"};
+        copy(item->name,sizeof(item->name),ui_language==1?uk[builtin]:tr(chrome_builtins[builtin].label));
         item->glyph=chrome_builtins[builtin].glyph;item->tone=chrome_builtins[builtin].tone;
         if(chrome_builtins[builtin].page)copy(item->page,sizeof(item->page),chrome_builtins[builtin].page);
     }else{
@@ -113,8 +115,9 @@ static void chrome_collect(void){
     for(int n=0;n<count;n++){
         bool builtin=chrome_builtin(pins[n])>=0;
         if(!builtin){
-            char path[PATH_LEN];
-            if(!icon_theme_app(pins[n],nx(CHROME_ICON)*2,NULL,0,NULL,0,path,sizeof(path))&&!g_str_has_suffix(pins[n],".desktop"))continue;
+            char id[APP_ID_LEN],path[PATH_LEN];
+            (void)icon_theme_app(pins[n],nx(CHROME_ICON)*2,id,sizeof(id),NULL,0,path,sizeof(path));
+            if(!id[0])continue;
         }
         ChromeItem *item=chrome_item(pins[n]);
         if(item)item->pinned=true;
@@ -158,6 +161,8 @@ static void chrome_label(App *a,Rect box,int font,uint32_t color,const char *s){
 }
 
 static void chrome_ipc_tick(void);
+static void chrome_send_packet(const char *packet);
+static bool chrome_popup_shown(const char *kind);
 static void chrome_popup_open(const char *kind);
 static void chrome_popup_close(void);
 static void chrome_ipc_action(const char *action,const char *value);
@@ -180,7 +185,7 @@ static void chrome_update_sizes(void){
     shell_wl_surface_set_exclusive_zone(chrome.dock,h);
     shell_wl_surface_set_margin(chrome.dock,0,0,chrome.gesture?0:CHROME_DOCK_GAP,0);
     if(!chrome.keyboard)shell_wl_surface_set_keyboard(chrome.dock,chrome.gesture?SHELL_WL_KEYBOARD_NONE:SHELL_WL_KEYBOARD_ON_DEMAND);
-    if(chrome.raised&&!chrome_contact.preview){
+    if(chrome.raised&&!chrome_contact.preview&&!chrome_morph.began){
         shell_wl_surface_set_size(chrome.raised,w,CHROME_DOCK_HEIGHT);
         Rect input={0,0,w,CHROME_DOCK_HEIGHT};shell_wl_surface_set_input(chrome.raised,&input,1);
     }
@@ -241,6 +246,7 @@ static void chrome_profile(const Json *j,int profile){
 static void chrome_tick(App *a){
     static unsigned effects=UINT_MAX;
     chrome_ipc_tick();
+    chrome_dock_motion(a);
     chrome_wallpaper_check(a);
     if(chrome_contact.down&&chrome_contact.still&&chrome_contact.preview)
         chrome_dock_preview(chrome_hold_progress(a->now));
@@ -277,12 +283,17 @@ static bool chrome_start(App *a,const char *output){
     ShellWlSurfaceSpec dock={.role=SHELL_WL_LAYER,.name="mainline-handle",.title=tr("Dock"),.output=output,.layer=SHELL_WL_LAYER_TOP,
         .anchor=SHELL_WL_ANCHOR_BOTTOM,.width=chrome_dock_layout(0).width,.height=CHROME_DOCK_HEIGHT,.exclusive_zone=CHROME_DOCK_HEIGHT,
         .margin={0,0,CHROME_DOCK_GAP,0},.keyboard=SHELL_WL_KEYBOARD_ON_DEMAND,.exit_on_close=true,.ops=&chrome_dock_ops};
-    if(!(chrome.wall=shell_wl_surface_create(&wall))||!(chrome.top=shell_wl_surface_create(&top))||!(chrome.dock=shell_wl_surface_create(&dock)))return false;
+    /* On a cold GPU the first panel can take appreciably longer than the wallpaper.
+       Submit both controls before exposing the opaque desktop for the first time. */
+    chrome.top=shell_wl_surface_create(&top);
+    chrome.dock=shell_wl_surface_create(&dock);
+    chrome.wall=shell_wl_surface_create(&wall);
+    if(!chrome.top||!chrome.dock||!chrome.wall)return false;
     chrome_update_sizes();chrome_wallpaper_check(a);
     return true;
 }
 static void chrome_stop(App *a){
-    (void)a;chrome_wallpaper_reset();
+    (void)a;chrome_popup_shutdown();chrome_wallpaper_reset();
 }
 static const ShellWlMode chrome_mode={
     "--chrome","OUTPUT","desktop chrome for a Wayland output",

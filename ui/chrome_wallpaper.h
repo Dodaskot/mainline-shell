@@ -58,6 +58,11 @@ static void chrome_wallpaper_check(App *a){
     chrome_wallpaper.st=st;chrome_wallpaper.custom=custom;chrome_wallpaper.bg=BG;
     copy(chrome_wallpaper.path,sizeof(chrome_wallpaper.path),path);
     if(*path)chrome_wallpaper.original=chrome_wallpaper_decode(path,custom);
+    if(custom&&!chrome_wallpaper.original&&(!strcmp(ui_theme->code,"daylight")||!strcmp(ui_theme->code,"aurora"))){
+        const char *lib=getenv("MAINLINE_SHELL_LIBDIR");
+        snprintf(path,sizeof(path),"%s/wallpaper-%s.png",lib?lib:"/usr/lib/mainline-shell",ui_theme->code);
+        chrome_wallpaper.original=chrome_wallpaper_decode(path,false);
+    }
     shell_wl_surface_damage(chrome.wall);
 }
 static void chrome_wallpaper_finish(ShellWlSurface *s,App *a,ShellWlBuffer *b,const ShellRasterGrid *grid){

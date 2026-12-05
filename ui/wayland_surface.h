@@ -652,8 +652,7 @@ static bool shell_wl_surface_present(ShellWlSurface *s,App *a){
     if(w->compositor_version>=4)wl_surface_damage_buffer(s->surface,0,0,b->width,b->height);
     else wl_surface_damage(s->surface,0,0,s->width,s->height);
     b->busy=true;s->ready=false;s->dirty=false;wl_surface_commit(s->surface);s->submitted++;
-    int rc=wl_display_flush(w->display);
-    return rc>=0||errno==EAGAIN;
+    return true;
 }
 
 /* -- input: the seat's events for a made surface --------------------------------------------------------------- */
@@ -739,7 +738,9 @@ SHELL_WL_API void shell_wl_surfaces_tick(App *a){
 SHELL_WL_API bool shell_wl_surfaces_present(App *a){
     bool ok=true;
     for(int n=0;n<MS_WL_SURFACES;n++)if(shell_wl.surfaces[n])ok=shell_wl_surface_present(shell_wl.surfaces[n],a)&&ok;
-    return ok;
+    /* Deliver this batch together. A cold material render must not expose a partially painted desktop. */
+    int rc=wl_display_flush(shell_wl.display);
+    return ok&&(rc>=0||errno==EAGAIN);
 }
 SHELL_WL_API int shell_wl_surfaces_count(void){
     int count=0;
