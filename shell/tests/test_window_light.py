@@ -40,6 +40,13 @@ def changed_pixels(first, second):
     return sum(ImageChops.lighter(ImageChops.lighter(red, green), blue).histogram()[1:])
 
 
+def presented_gpu_frame(log):
+    profile = log.read_text()
+    submitted = set(re.findall(r"shell-profile submit frame=(\d+) .*helper_us=[1-9]\d*", profile))
+    presented = set(re.findall(r"shell-profile presented frame=(\d+) ", profile))
+    return bool(submitted & presented)
+
+
 def exercise(stage, output, mode, gpu):
     output.mkdir()
     lib = stage / "lib/mainline-shell"
@@ -102,7 +109,13 @@ def exercise(stage, output, mode, gpu):
         info = subprocess.check_output(["wayland-info"], env=env, text=True, timeout=3)
         assert "mainline_window_light_manager_v1" not in info, "unrelated Wayland clients see private feedback"
         assert before["width"] + 250 < screen["width"] and before["height"] + 80 < screen["height"]
-        time.sleep(1)
+        if gpu:
+            # The GPU helper starts after the first CPU frame. Cold shader
+            # compilation on software GLES can extend beyond the whole drag.
+            wait_for(lambda: presented_gpu_frame(log), "a presented Files frame drawn by GLES",
+                     client, timeout=30)
+        else:
+            time.sleep(1)
         screenshot(env, output / "before.png")
         frames, errors = [], []
         stop = threading.Event()
