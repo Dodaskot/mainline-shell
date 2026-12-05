@@ -123,8 +123,6 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
         results = {}
         for page in ("files", "settings", "terminal", "home"):
             args = [stage / "bin/mainline-shell", "--desktop-page", page]
-            if page == "terminal":
-                args = [sys.executable, "-B", lib / "desktop_terminal.py"]
             with process(args, dict(env, MAINLINE_SHELL_SIZE="640x480"), output / f"{page}.log") as client:
                 app_id = "org.dodaskot.MainlineShell"
                 if page != "home":
@@ -189,7 +187,7 @@ def exercise(stage, output, transform, scale, method, drm_device, compare, lock,
                 time.sleep(.45)
         locked = {}
         if lock:
-            args = [sys.executable, "-B", lib / "desktop_terminal.py"]
+            args = [stage / "bin/mainline-shell", "--desktop-page", "terminal"]
             with process(args, env, output / "lock-terminal.log") as terminal:
                 wait_for(lambda: geometry("org.dodaskot.MainlineShell.Terminal"), "terminal before lock", terminal)
                 time.sleep(.65)

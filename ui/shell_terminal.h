@@ -868,6 +868,12 @@ static StMobileLayout st_mobile_layout(const App *a){
         int keys_height=4*(row+MOBILE_KEY_GAP)+key+8;
         int keyboard_width=out.side?MIN(360,inner/2):inner;
         out.key_height=row;
+        /* the keys keep the Recovery's proportions and rest on the panel's lower edge (mobile_draw_keyboard):
+           the page keeps the rest of the panel's height for its grid */
+        int keys_inner=keyboard_width-8,keys_gap=CLAMP(keys_inner*6/MOBILE_KEYBOARD_SHARE,2,6),letter=(keys_inner-9*keys_gap)/10;
+        int fill=(keys_height-8-(MOBILE_KEYBOARD_ROWS-1)*MOBILE_KEY_GAP)/MOBILE_KEYBOARD_ROWS;
+        int key_row=MAX(16,MIN(fill,MAX(MOBILE_CONTROL_LP,letter*5/4)));
+        keys_height=MIN(keys_height,MOBILE_KEYBOARD_ROWS*(key_row+MOBILE_KEY_GAP)-MOBILE_KEY_GAP+8);
         out.keyboard=(Rect){pad+inner-keyboard_width,bottom-keys_height,keyboard_width,keys_height};
         if(out.side)inner-=keyboard_width+MOBILE_GRID_GAP_LP;
         else bottom=out.keyboard.y-gap;
