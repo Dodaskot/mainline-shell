@@ -138,9 +138,10 @@ class DeviceControls(unittest.TestCase):
         with socket.socket(socket.AF_UNIX) as compositor:
             import tempfile
             with tempfile.TemporaryDirectory() as work:
-                name = str(Path(work) / "sway.sock")
+                name = str(Path(work) / "mobile-control.sock")
                 compositor.bind(name)
-                env = {"MAINLINE_SHELL_SESSION": "1", "MAINLINE_SHELL_NESTED": "0", "SWAYSOCK": name}
+                env = {"MAINLINE_SHELL_SESSION": "1", "MAINLINE_SHELL_NESTED": "0", "MAINLINE_SHELL_DIRECT": "1",
+                       "MAINLINE_SHELL_SESSION_PROFILE": "mobile", "MAINLINE_SHELL_MOBILE_CONTROL": name}
                 with patch.dict(os.environ, env), patch.object(self.backend, "properties", return_value=session), \
                      patch.object(self.backend, "call", side_effect=call):
                     self.assertEqual(self.backend.power(), {"logout": True, "restart": True, "off": False})
@@ -173,9 +174,10 @@ class DeviceControls(unittest.TestCase):
             return ("yes",)
 
         with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX) as compositor:
-            name = str(Path(work) / "sway.sock")
+            name = str(Path(work) / "mobile-control.sock")
             compositor.bind(name)
-            env = {"MAINLINE_SHELL_SESSION": "1", "MAINLINE_SHELL_NESTED": "0", "SWAYSOCK": name,
+            env = {"MAINLINE_SHELL_SESSION": "1", "MAINLINE_SHELL_NESTED": "0", "MAINLINE_SHELL_DIRECT": "1",
+                       "MAINLINE_SHELL_SESSION_PROFILE": "mobile", "MAINLINE_SHELL_MOBILE_CONTROL": name,
                    "XDG_SEAT": "seat3", "XDG_SEAT_PATH": seat}
             with patch.dict(os.environ, env), patch.object(self.backend, "properties", side_effect=properties), \
                  patch.object(self.backend, "call", side_effect=call), patch.object(controls.shutil, "which", return_value="/bin/swaylock"), \
