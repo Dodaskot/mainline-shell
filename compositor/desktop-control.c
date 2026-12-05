@@ -16,7 +16,7 @@ struct client {
 	struct mainline_desktop_v1 *desktop;
 	struct json_object *outputs, *windows, *workspaces, *last_window;
 	uint32_t last_window_id;
-	bool done, success, watching;
+	bool done, success, watching, panels, pending, again, unlocked;
 };
 
 #define STRING(object, key, value) json_object_object_add(object, key, json_object_new_string(value))
@@ -60,6 +60,7 @@ static void window_event(void *data, struct mainline_desktop_v1 *desktop, uint32
 		const char *title, const char *app_id, const char *output_name, uint32_t state,
 		int32_t x, int32_t y, int32_t width, int32_t height) {
 	struct client *client = data;
+	if (client->panels) return; /* Window contents go straight to each C renderer. */
 	struct json_object *window = json_object_new_object();
 	INTEGER(window, "id", id);
 	INTEGER(window, "pid", pid);
@@ -81,11 +82,32 @@ static void window_event(void *data, struct mainline_desktop_v1 *desktop, uint32
 static void done_event(void *data, struct mainline_desktop_v1 *desktop) {
 	struct client *client = data;
 	client->done = true;
+	if (!client->panels) return;
+
+	struct json_object *message = json_object_new_object();
+	json_object_object_add(message, "outputs", client->outputs);
+	BOOLEAN(message, "locked", !client->unlocked &&
+		mainline_desktop_v1_get_version(desktop) >= MAINLINE_DESKTOP_V1_WINDOW_ACTION_SNAP_LEFT_SINCE_VERSION);
+	puts(json_object_to_json_string_ext(message, JSON_C_TO_STRING_PLAIN));
+	fflush(stdout);
+	json_object_put(message);
+	client->outputs = json_object_new_array();
+	client->unlocked = false;
+	client->pending = client->again;
+	client->again = false;
+	if (client->pending) mainline_desktop_v1_get_state(desktop);
 }
 
 static void changed_event(void *data, struct mainline_desktop_v1 *desktop) {
 	struct client *client = data;
-	if (client->watching) {
+	if (client->panels) {
+		if (client->pending) {
+			client->again = true;
+		} else {
+			client->pending = true;
+			mainline_desktop_v1_get_state(desktop);
+		}
+	} else if (client->watching) {
 		puts("{\"change\":\"desktop\"}");
 		fflush(stdout);
 	}
@@ -137,6 +159,10 @@ static void bindings_result_event(void *data, struct mainline_desktop_v1 *deskto
 static void workspace_event(void *data, struct mainline_desktop_v1 *desktop, const char *output,
 		uint32_t number, uint32_t active, uint32_t window_count) {
 	struct client *client = data;
+	if (client->panels) {
+		client->unlocked = true;
+		return;
+	}
 	struct json_object *workspace = json_object_new_object();
 	STRING(workspace, "output", output);
 	INTEGER(workspace, "num", number);
@@ -205,7 +231,7 @@ static bool positive_uint(const char *text, uint32_t *value) {
 
 int main(int argc, char **argv) {
 	if (argc < 2) {
-		fprintf(stderr, "Usage: %s state | watch | focus-output NAME | window ID ACTION [OUTPUT] | workspace OUTPUT NUMBER | move-workspace ID NUMBER | check-bindings FILE | apply-bindings FILE | reload-decoration-theme | logout\n", argv[0]);
+		fprintf(stderr, "Usage: %s state | watch | watch-panels | focus-output NAME | window ID ACTION [OUTPUT] | workspace OUTPUT NUMBER | move-workspace ID NUMBER | check-bindings FILE | apply-bindings FILE | reload-decoration-theme | logout\n", argv[0]);
 		return 2;
 	}
 	struct client client = {0};
@@ -238,8 +264,14 @@ int main(int argc, char **argv) {
 			status = 0;
 		}
 		json_object_put(state);
-	} else if (strcmp(argv[1], "watch") == 0 && argc == 2) {
+	} else if (argc == 2 && (!strcmp(argv[1], "watch") || !strcmp(argv[1], "watch-panels"))) {
 		client.watching = true;
+		client.panels = !strcmp(argv[1], "watch-panels");
+		if (client.panels) {
+			client.pending = true;
+			client.outputs = json_object_new_array();
+			mainline_desktop_v1_get_state(client.desktop);
+		}
 		while (wl_display_dispatch(display) >= 0) {
 		}
 		status = 0;
@@ -303,6 +335,7 @@ int main(int argc, char **argv) {
 	}
 
 finish:
+	if (client.panels) json_object_put(client.outputs);
 	if (client.desktop) {
 		mainline_desktop_v1_destroy(client.desktop);
 	}
