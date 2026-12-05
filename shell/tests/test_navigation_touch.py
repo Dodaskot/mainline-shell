@@ -1,61 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Touch contacts delivered to the fullscreen navigation handle."""
-import sys
-import unittest
+"""Exercise native Wayland touch routing including the external-app panel edge."""
 from pathlib import Path
-from unittest.mock import Mock
+import subprocess
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "session"))
-from navigation import Gdk, HandleTouch
-
-
-class NavigationTouchTest(unittest.TestCase):
-    def setUp(self):
-        self.navigation = Mock()
-        self.touch = HandleTouch(self.navigation)
-
-    def send(self, kind, contact, x=64, y=20, page="home"):
-        event = Mock(type=kind, x=x, y=y)
-        event.get_event_sequence.return_value = contact
-        self.touch.event(None, event, page)
-
-    def test_tap_navigates_only_on_release(self):
-        self.send(Gdk.EventType.TOUCH_BEGIN, 1)
-        self.navigation.go_page.assert_not_called()
-        self.send(Gdk.EventType.TOUCH_END, 1, 66, 21)
-        self.navigation.go_page.assert_called_once_with("home")
-        self.navigation.swipe.assert_not_called()
-
-    def test_tap_selects_each_mobile_page(self):
-        for index, page in enumerate(("home", "launcher", "windows", "panel")):
-            with self.subTest(page=page):
-                self.send(Gdk.EventType.TOUCH_BEGIN, index, page=page)
-                self.send(Gdk.EventType.TOUCH_END, index, page=page)
-                self.navigation.go_page.assert_called_with(page)
-
-    def test_cancel_during_swipe(self):
-        self.send(Gdk.EventType.TOUCH_BEGIN, 1)
-        self.send(Gdk.EventType.TOUCH_UPDATE, 1, 64, -40)
-        self.send(Gdk.EventType.TOUCH_CANCEL, 1)
-        self.send(Gdk.EventType.TOUCH_END, 1, 64, -40)
-        self.assertEqual(self.navigation.mock_calls, [])
-
-    def test_second_contact_cancels_both_lift_orders(self):
-        for first, last in ((1, 2), (2, 1)):
-            with self.subTest(first=first):
-                self.send(Gdk.EventType.TOUCH_BEGIN, 1)
-                self.send(Gdk.EventType.TOUCH_UPDATE, 1, 64, -40)
-                self.send(Gdk.EventType.TOUCH_BEGIN, 2, 125, 20)
-                self.send(Gdk.EventType.TOUCH_END, first)
-                self.send(Gdk.EventType.TOUCH_END, last)
-                self.assertEqual(self.navigation.mock_calls, [])
-        self.send(Gdk.EventType.TOUCH_BEGIN, 3)
-        self.send(Gdk.EventType.TOUCH_UPDATE, 3, 64, -40)
-        self.navigation.swipe.assert_not_called()
-        self.send(Gdk.EventType.TOUCH_END, 3, 64, -60)
-        self.navigation.swipe.assert_called_once_with(0, -80)
-
+ROOT = Path(__file__).resolve().parents[2]
 
 if __name__ == "__main__":
-    unittest.main()
+    subprocess.run(["make", "-C", str(ROOT / "ui"), "wayland-surfaces-test"], check=True)

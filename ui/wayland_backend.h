@@ -3053,7 +3053,7 @@ static bool mobile_edge_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent eve
         mobile_edge_down=true;mobile_edge_x=x;mobile_edge_y=y;
     }else if(event==SHELL_WL_CANCEL||event==SHELL_WL_LEAVE){
         mobile_edge_down=false;
-    }else if(event==SHELL_WL_RELEASE){
+    }else if(event==SHELL_WL_RELEASE&&(!button||button==BTN_LEFT)){
         if(mobile_edge_down&&y-mobile_edge_y>=32&&y-mobile_edge_y>fabs(x-mobile_edge_x))
             shell_wl_panel=1;
         mobile_edge_down=false;
