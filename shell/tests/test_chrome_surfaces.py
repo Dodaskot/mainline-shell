@@ -82,7 +82,12 @@ def run_test(stage, out):
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700, exist_ok=True)
     (config / "settings.json").write_text('{"language":0,"theme":"daylight","animation":5,"effects":2}')
-    (config / "desktop.json").write_text('{"pins":["files","settings"]}')
+    apps = Path(os.environ["XDG_DATA_HOME"]) / "applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    marker = runtime / "external-launched"
+    (apps / "probe.desktop").write_text("[Desktop Entry]\nType=Application\nName=External probe\n"
+                                       f"Exec=touch {marker}\nIcon=application-x-executable\n")
+    (config / "desktop.json").write_text('{"pins":["files","settings","probe.desktop"]}')
     lib = stage / "lib/mainline-shell"
     env = dict(os.environ, WLR_HEADLESS_OUTPUTS="1", MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DESKTOP="1",
                MAINLINE_SHELL_DIRECT="1", LC_ALL="C.UTF-8", LANGUAGE="en",
@@ -134,7 +139,7 @@ def run_test(stage, out):
                        env=env, check=True, timeout=5)
         control = lambda *argv: subprocess.check_output([lib / "mainline-desktop-control", *argv], env=env, timeout=6,
                                                         text=True)
-        chrome = stack.enter_context(process([lib / "mainline-shell", "--chrome", OUTPUT], env, out / "chrome.log"))
+        chrome = stack.enter_context(process([stage / "bin/mainline-shell", "--chrome", OUTPUT], env, out / "chrome.log"))
         found = wait_for(lambda: (f := frames()) and "Top panel" in f and "Dock" in f and
                          len(f["Top panel"]["buttons"]) >= 3 and f, "two layer surfaces in AT-SPI", chrome)
         receipt["frames"] = found
@@ -147,7 +152,7 @@ def run_test(stage, out):
         assert top["size"] == [LOGICAL[0] - 8, 42], top
         assert list(top["buttons"]) == ["Workspace 1 · Windows 0 · Active", "Workspace 2 · Windows 0",
                                         "Workspace 3 · Windows 0"], top["buttons"]
-        assert list(dock["buttons"]) == ["Files", "Settings"], dock["buttons"]
+        assert list(dock["buttons"]) == ["Files", "Settings", "External probe"], dock["buttons"]
         # the processes this renderer started: none
         children = subprocess.run(["pgrep", "-P", str(chrome.pid)], capture_output=True, text=True).stdout.split()
         assert not children, children
@@ -173,9 +178,23 @@ def run_test(stage, out):
         wait_for(lambda: active_workspace() == 2, "a click on the top panel selects workspace 2", chrome)
         wait_for(lambda: "Workspace 2 · Windows 0 · Active" in frames().get("Top panel", {}).get("buttons", {}),
                  "the panel follows mainline_desktop_v1", chrome)
+        # The pointer is still over the workspace button. The compositor must have a visible cursor there.
+        cursor_corner = (4 + x + w // 2, 4 + y + h // 2)
+        crops = []
+        for show_cursor in (False, True):
+            path = out / ("with-cursor.png" if show_cursor else "without-cursor.png")
+            subprocess.run(["grim", "-o", OUTPUT, *(["-c"] if show_cursor else []), path], env=env,
+                           check=True, timeout=8)
+            with Image.open(path) as image:
+                scale = image.width / LOGICAL[0]
+                px, py = (round(value * scale) for value in cursor_corner)
+                crops.append(image.convert("RGB").crop((px - 4, py - 4, px + 40, py + 40)))
+        assert ImageChops.difference(*crops).getbbox(), "no visible cursor over the workspace button"
         # the dock: centred at the bottom, 10 lp above the edge
         dock_size = frames()["Dock"]["size"]
         left, bottom = (LOGICAL[0] - dock_size[0]) // 2, LOGICAL[1] - 10 - dock_size[1]
+        x, y, w, h = frames()["Dock"]["buttons"]["External probe"]["rect"]
+        click(left + x + w // 2, bottom + y + h // 2)
         x, y, w, h = frames()["Dock"]["buttons"]["Settings"]["rect"]
         click(left + x + w // 2, bottom + y + h // 2)
         settings = wait_for(lambda: next((w for w in json.loads(control("state")).get("windows", [])
@@ -185,8 +204,15 @@ def run_test(stage, out):
         time.sleep(1)
         subprocess.run(["grim", "-o", OUTPUT, out / "chrome-settings.png"], env=env, check=True, timeout=8)
         receipt["frames_after"] = frames()
-        # the exclusive zones: a maximized window keeps clear of both surfaces
-        assert settings, settings
+        assert not marker.exists(), "the chrome example launched an external desktop entry"
+        control("window", str(settings["id"]), "maximize")
+        def maximized_rect():
+            windows = json.loads(control("state"))["windows"]
+            return next((w["rect"] for w in windows if w["id"] == settings["id"] and w["maximized"]), None)
+        rect = wait_for(maximized_rect, "maximized settings geometry", chrome)
+        assert rect["y"] >= 4 + top["size"][1], rect
+        assert rect["y"] + rect["height"] <= bottom, rect
+        receipt["maximized_rect"] = rect
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False, default=str))
     print("chrome surfaces: PASS")
 

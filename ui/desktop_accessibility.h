@@ -360,7 +360,7 @@ static gboolean accessible_activate(AtkAction *action, gint index)
 {
     MainlineAccessible *node = (MainlineAccessible *)action;
     if (node->surface) {
-        if (index != 0 || !accessible_actions(action)) return FALSE;
+        if (index != 0 || !accessible_actions(action) || !node->surface->buttons[node->index].enabled) return FALSE;
         node->surface->focus = node->index;
         shell_wl_surface_activate(node->surface, accessible_app, node->index);
         return TRUE;
@@ -676,6 +676,7 @@ static void accessible_trim(AtkObject *parent, unsigned len)
         AtkObject *child = children->pdata[i];
         g_signal_emit_by_name(parent, "children-changed::remove", i, child);
         atk_object_set_parent(child, NULL);
+        ((MainlineAccessible *)child)->surface = NULL;
         atk_object_notify_state_change(child, ATK_STATE_DEFUNCT, TRUE);
         g_ptr_array_remove_index(children, i);
     }
