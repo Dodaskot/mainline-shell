@@ -74,6 +74,11 @@ static void chrome_menu_render(void){
 static struct {
     char state[48],busy[32],error[384],running[96],installed[96],latest[96],source[256];
 } chrome_update;
+static struct {
+    char state[32],busy[32],manager[32],error[384];
+    uint64_t count;
+    bool cached,can_install;
+} chrome_system_update={.count=UINT64_MAX};
 static void chrome_updates_accept(const Json *j){
     int obj=json_get(j,0,"update");
     jstring(j,obj,"state",chrome_update.state,sizeof(chrome_update.state));
@@ -83,6 +88,14 @@ static void chrome_updates_accept(const Json *j){
     jstring(j,obj,"source",chrome_update.source,sizeof(chrome_update.source));
     jstring(j,0,"busy",chrome_update.busy,sizeof(chrome_update.busy));
     jstring(j,0,"error",chrome_update.error,sizeof(chrome_update.error));
+    int system=json_get(j,0,"system");
+    jstring(j,system,"state",chrome_system_update.state,sizeof(chrome_system_update.state));
+    jstring(j,system,"manager",chrome_system_update.manager,sizeof(chrome_system_update.manager));
+    jstring(j,system,"error",chrome_system_update.error,sizeof(chrome_system_update.error));
+    jstring(j,0,"system_busy",chrome_system_update.busy,sizeof(chrome_system_update.busy));
+    chrome_system_update.count=json_uint(j,json_get(j,system,"count"),UINT64_MAX);
+    chrome_system_update.cached=json_bool(j,json_get(j,system,"cached"),false);
+    chrome_system_update.can_install=json_bool(j,json_get(j,system,"can_install"),false);
 }
 static const char *chrome_update_state(void){
     if(*chrome_update.busy)return tr(!strcmp(chrome_update.busy,"install")?"Installing the update…":"Checking for updates…");
@@ -97,6 +110,26 @@ static void chrome_updates_render(void){
     const char *labels[]={"Running version","Installed version","Latest version","Source"};
     const char *values[]={chrome_update.running,chrome_update.installed,chrome_update.latest,chrome_update.source};
     for(unsigned i=0;i<G_N_ELEMENTS(labels);i++)if(values[i][0])chrome_row(labels[i],values[i],0,3,"label",values[i],false);
-    chrome_row("Check again",NULL,ICON_ROTATE,2,"update","check",!*chrome_update.busy);
-    if(!strcmp(chrome_update.state,"available")&&*chrome_update.latest)chrome_row("Install update",NULL,ICON_CHECK,0,"update","install",!*chrome_update.busy);
+    bool system_terminal=!strcmp(chrome_system_update.busy,"terminal");
+    bool system_checking=!strcmp(chrome_system_update.busy,"check");
+    chrome_row("Check again",NULL,ICON_ROTATE,2,"update","check",!*chrome_update.busy&&!chrome_system_update.busy[0]);
+    if(!strcmp(chrome_update.state,"available")&&*chrome_update.latest)
+        chrome_row("Install update",NULL,ICON_CHECK,0,"update","install",!*chrome_update.busy&&!system_terminal);
+    const char *status=NULL;
+    char count[32];
+    if(system_terminal)status=tr("Follow the package manager in Terminal.");
+    else if(system_checking)status=tr("Checking system packages…");
+    else if(*chrome_system_update.error)status=chrome_system_update.error;
+    else if(!strcmp(chrome_system_update.state,"unsupported"))status=tr("No supported system package manager was found.");
+    else if(!chrome_system_update.can_install&&*chrome_system_update.manager)
+        status=tr("An administrator tool is required for system updates.");
+    if(chrome_system_update.count!=UINT64_MAX&&!system_checking&&!system_terminal){
+        snprintf(count,sizeof(count),"%" PRIu64,chrome_system_update.count);
+        chrome_row(chrome_system_update.cached?"Packages to update (cached)":"Packages to update",
+                   count,0,3,"label",count,false);
+    }
+    if(status)chrome_note(status);
+    if(chrome_system_update.can_install)
+        chrome_row("Update system",chrome_system_update.manager,ICON_DOWNLOAD,4,"system-update","install",
+                   !chrome_system_update.busy[0]&&strcmp(chrome_update.busy,"install"));
 }

@@ -3399,3 +3399,10 @@ Authentication required
 Authentication unavailable
 Select an account to authenticate
 Waiting for authentication
+Follow the package manager in Terminal.
+Checking system packages…
+No supported system package manager was found.
+An administrator tool is required for system updates.
+Packages to update (cached)
+Packages to update
+Update system

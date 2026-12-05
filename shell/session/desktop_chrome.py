@@ -23,6 +23,7 @@ from controls import Controls
 from desktop import applications, session_capabilities
 from desktop_key_editor import KeyEditor
 from desktop_state import DEFAULT_PANEL, Profiles, WaylandDesktop, mode_tuple, read_settings
+import desktop_system_updates
 import desktop_update
 
 BUS_NAME = "org.dodaskot.MainlineShell.Desktop"
@@ -167,6 +168,9 @@ class Desktop:
         self.logout_allowed = False
         self.update = {}
         self.update_busy = self.update_error = ""
+        self.system_update = {}
+        self.system_busy = ""
+        self.system_terminal = None
         self.watch = Gio.Subprocess.new([str(self.direct.control), "watch-panels"], Gio.SubprocessFlags.STDOUT_PIPE)
         self.events = Gio.DataInputStream.new(self.watch.get_stdout_pipe())
         self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
@@ -207,8 +211,11 @@ class Desktop:
     def open(self, panel, kind, **fields):
         self.dismiss_others(panel)
         panel.send("open", kind=kind, **fields)
-        if kind == "updates" and not self.update:
-            self.start_update("check")
+        if kind == "updates":
+            if not self.update:
+                self.start_update("check")
+            if not self.system_update:
+                self.check_system_updates()
 
     def event(self, stream, result):
         try:
@@ -372,12 +379,56 @@ class Desktop:
         self.background(self.worker, lambda: self.controls.change(choices[value]), done)
 
     def send_update(self, panel):
-        panel.send("updates", update=self.update, busy=self.update_busy, error=self.update_error)
+        panel.send("updates", update=self.update, busy=self.update_busy, error=self.update_error,
+                   system=self.system_update, system_busy=self.system_busy)
+
+    def send_all_updates(self):
+        for panel in self.panels.values():
+            self.send_update(panel)
+
+    def check_system_updates(self):
+        if self.system_busy:
+            return
+        self.system_busy = "check"
+        self.send_all_updates()
+
+        def done(future):
+            self.system_busy = ""
+            try:
+                self.system_update = future.result()
+            except ERRORS as error:
+                self.system_update = {"state": "error", "error": str(error)[:350]}
+            self.send_all_updates()
+
+        self.background(self.updater, desktop_system_updates.check, done)
+
+    def start_system_update(self):
+        if self.system_busy or self.update_busy == "install" or not self.system_update.get("can_install"):
+            return
+        try:
+            runner = str(Path(desktop_system_updates.__file__).resolve())
+            self.system_terminal = subprocess.Popen([self.shell, "--desktop-page", "terminal"],
+                env=dict(os.environ, SHELL=runner), stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError as error:
+            self.system_update = dict(self.system_update, state="error", error=str(error)[:350])
+            self.send_all_updates()
+            return
+        self.system_busy = "terminal"
+        self.send_all_updates()
+        GLib.timeout_add_seconds(1, self.poll_system_terminal)
+
+    def poll_system_terminal(self):
+        if self.system_terminal.poll() is None:
+            return GLib.SOURCE_CONTINUE
+        self.system_terminal = None
+        self.system_busy = ""
+        self.check_system_updates()
+        return GLib.SOURCE_REMOVE
 
     def start_update(self, operation):
         if self.update_busy or operation not in {"check", "install"}:
             return
-        if operation == "install" and self.update.get("state") != "available":
+        if operation == "install" and (self.update.get("state") != "available" or self.system_busy == "terminal"):
             return
         self.update_busy, self.update_error = operation, ""
         for panel in self.panels.values():
@@ -425,6 +476,10 @@ class Desktop:
             self.power(panel, value)
         elif action == "update":
             self.start_update(value)
+            if value == "check":
+                self.check_system_updates()
+        elif action == "system-update" and value == "install":
+            self.start_system_update()
         elif action in ("profile", "profile-all"):
             profile = json.loads(value) if isinstance(value, str) else value
             if not isinstance(profile, dict):

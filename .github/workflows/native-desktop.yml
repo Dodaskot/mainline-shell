@@ -84,6 +84,7 @@ jobs:
           mkdir -p "$archive_tests"
           tar -xJf "$out/mainline-shell-$version.tar.xz" -C "$archive_tests"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_update.py"
+          /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_system_updates.py"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_update_login.py"
           cmp "$archive_tests/mainline-shell-$version/shell/session/wallpaper-daylight.png" "$lib/wallpaper-daylight.png"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_sleep.py"

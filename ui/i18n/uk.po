@@ -10203,3 +10203,24 @@ msgstr "Виберіть обліковий запис"
 
 msgid "Waiting for authentication"
 msgstr "Очікування автентифікації"
+
+msgid "Follow the package manager in Terminal."
+msgstr "Стежте за оновленням пакетів у терміналі."
+
+msgid "Checking system packages…"
+msgstr "Перевірка системних пакетів…"
+
+msgid "No supported system package manager was found."
+msgstr "Підтримуваний менеджер системних пакетів відсутній."
+
+msgid "An administrator tool is required for system updates."
+msgstr "Для оновлення системи потрібен засіб адміністратора."
+
+msgid "Packages to update (cached)"
+msgstr "Пакетів до оновлення (за локальними списками)"
+
+msgid "Packages to update"
+msgstr "Пакетів до оновлення"
+
+msgid "Update system"
+msgstr "Оновити систему"

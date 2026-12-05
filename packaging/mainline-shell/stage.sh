@@ -57,6 +57,7 @@ if [ "$profile" = desktop ]; then
         "$root/shell/session/mainline-xwayland-launch" "$lib/"
     install -m755 "$root/shell/session/native-session-start" "$lib/native-session-start"
     install -m644 "$root"/shell/session/desktop_*.py "$lib/"
+    chmod 755 "$lib/desktop_system_updates.py"
     install -m644 "$root/shell/session/desktop-update-keyring.gpg" "$lib/"
     python3 "$root/shell/session/build_theme_assets.py" "$root/ui" "$lib"
     install -m644 "$root/shell/session/wallpaper-daylight.png" "$lib/"

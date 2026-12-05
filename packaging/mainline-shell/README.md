@@ -176,6 +176,16 @@ retain their original version. Removing this link between sessions restores
 the system-installed version. Administrators can still update the system
 package through pacman.
 
+The dock's **Updates** panel also shows how many operating-system packages
+are pending. Arch and Manjaro use pacman, Debian and Ubuntu use APT, and
+Fedora-family systems use DNF. Other distributions can use PackageKit when
+`pkcon` and the PackageKitGlib introspection package are available. With
+`pacman-contrib`, Arch counts packages from fresh repository metadata in a
+private database. Arch without `checkupdates` and APT count from cached lists.
+The **Update system** action starts the distribution's full package upgrade in
+an interactive Mainline Terminal. It leaves authentication and package review
+to the system's administrator tool and package manager.
+
 For private testing, set `source` to an absolute repository directory or an
 HTTPS repository URL and `keyring` to the absolute path of its trusted binary
 OpenPGP public keyring in `$XDG_CONFIG_HOME/mainline-shell/desktop-update.json`

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-enum { CHROME_SEARCH=56400,CHROME_PREV,CHROME_NEXT,CHROME_WINDOWS,CHROME_HANDLE,
+enum { CHROME_SEARCH=56400,CHROME_PREV,CHROME_NEXT,CHROME_WINDOWS,CHROME_HANDLE,CHROME_UPDATES,
        CHROME_DOCK_HEIGHT=84,CHROME_CUE=28 };
-typedef struct {int width,slot,room,count,first,x,search,windows;bool overflow;} ChromeDockLayout;
+typedef struct {int width,slot,room,count,first,x,search,windows,updates;bool overflow;} ChromeDockLayout;
 typedef struct {
     bool down,cancel,moved,overview,preview,drag,overview_preview;
     double x,y,anchor,lift;
@@ -20,23 +20,24 @@ static const char *chrome_search_label(void){return tr("Search apps (Super+Space
 
 static ChromeDockLayout chrome_dock_layout(int width){
     int slot=chrome.item_width+CHROME_DOCK_PAD;
-    int search=46,windows=chrome.item_width;
+    int search=46,windows=chrome.item_width,updates=40;
     if(chrome.width>=720){
         DesktopText *label=desktop_layout(chrome_search_label(),DESKTOP_FONT_BODY,-1,1,0,false);
         search=canvas_units_ceil(label->measured)+46;
     }
-    int natural=chrome.item_count*slot+search+windows+4*CHROME_DOCK_PAD;
+    int natural=chrome.item_count*slot+search+windows+updates+5*CHROME_DOCK_PAD;
     width=width>0?width:MIN(natural,MAX(1,chrome.width-24));
     bool overflow=natural>width;
     /* In a partial morph the icon stays centred until its complete caption fits. */
-    if(width<search+windows+chrome.item_width+2*CHROME_CUE+4*CHROME_DOCK_PAD)
+    if(width<search+windows+updates+chrome.item_width+2*CHROME_CUE+5*CHROME_DOCK_PAD)
         search=MIN(46,MAX(18,width/5));
     windows=MIN(windows,MAX(18,width/5));
+    updates=MIN(updates,MAX(10,width/7));
     int x=search+2*CHROME_DOCK_PAD+(overflow?CHROME_CUE:0);
-    int room=MAX(0,width-x-windows-2*CHROME_DOCK_PAD-(overflow?CHROME_CUE:0));
+    int room=MAX(0,width-x-windows-updates-3*CHROME_DOCK_PAD-(overflow?CHROME_CUE:0));
     int count=MIN(chrome.item_count,MAX(1,(room+CHROME_DOCK_PAD)/slot));
     return (ChromeDockLayout){.width=width,.slot=slot,.room=room,.count=count,.first=CLAMP(chrome.scroll,0,MAX(0,chrome.item_count-count)),
-                             .x=x,.search=search,.windows=windows,.overflow=overflow};
+                             .x=x,.search=search,.windows=windows,.updates=updates,.overflow=overflow};
 }
 
 static void chrome_reveal(int item){
@@ -118,8 +119,9 @@ static void chrome_dock_render(ShellWlSurface *s,App *a){
                              !strcmp(item->key,"apps")||(item->launchable&&getenv("MAINLINE_CHROME_FD")!=NULL));
         }
     }
-    int wx=s->width-CHROME_DOCK_PAD-d.windows;
-    if(d.overflow)chrome_dock_control(s,a,wx-CHROME_CUE-2,CHROME_CUE-4,CHROME_NEXT,ICON_CHEVRON,"More dock items",d.first+d.count<chrome.item_count);
+    int wx=s->width-CHROME_DOCK_PAD-d.windows,ux=wx-CHROME_DOCK_PAD-d.updates;
+    if(d.overflow)chrome_dock_control(s,a,ux-CHROME_CUE-2,CHROME_CUE-4,CHROME_NEXT,ICON_CHEVRON,"More dock items",d.first+d.count<chrome.item_count);
+    chrome_dock_control(s,a,ux,d.updates,CHROME_UPDATES,ICON_ROTATE,"Updates",getenv("MAINLINE_CHROME_FD")!=NULL);
     Rect overview=shell_wl_surface_strip(s,wx,0,d.windows,s->height);
     if(overview.w>=8){
         ChromeItem item={.glyph=ICON_WINDOWS,.tone=3};copy(item.name,sizeof(item.name),tr("Windows"));
@@ -179,6 +181,7 @@ static void chrome_dock_menu(ShellWlSurface *s,int id){
 static bool chrome_dock_action(ShellWlSurface *s,App *a,int action){
     (void)a;
     if(action==CHROME_HANDLE){chrome_popup_open("dock");return true;}
+    if(action==CHROME_UPDATES){chrome_ipc_action("open","updates");return true;}
     if(action==CHROME_SEARCH||action==CHROME_WINDOWS){chrome_anchor_x=chrome_anchor_y=-1;chrome_popup_open(action==CHROME_SEARCH?"launcher":"overview");return true;}
     if(action==CHROME_PREV||action==CHROME_NEXT){chrome_scroll_items(action==CHROME_PREV?-1:1);return true;}
     int index=action-CHROME_ITEM;

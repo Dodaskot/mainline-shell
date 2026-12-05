@@ -16,7 +16,7 @@ static const struct {
     {"bluetooth","Bluetooth",432,474,ICON_BLUETOOTH,false},{"audio","Audio",432,460,ICON_SPEAKER,false},
     {"notifications","Notifications",460,608,D_NOTIFICATIONS,false},{"power","Power",400,450,A_POWER,false},
     {"launcher","Applications",710,462,ICON_LAYERS,true},{"overview","Window overview",710,460,ICON_WINDOWS,true},
-    {"updates","Mainline Shell updates",416,370,ICON_ROTATE,false},{"editor","Configure panel",620,630,ICON_TUNE,false},
+    {"updates","Updates",416,498,ICON_ROTATE,false},{"editor","Configure panel",620,630,ICON_TUNE,false},
     {"bindings","Keyboard shortcuts",650,658,ICON_KEYBOARD,false},{"desktop-menu","Desktop",310,536,ICON_HOME,false},
     {"panel-menu","Top panel",320,534,ICON_TUNE,false},{"dock-menu","Dock",310,410,ICON_LAYERS,false},
     {"window-menu","Window actions",276,214,ICON_WINDOWS,false}};
