@@ -18,6 +18,19 @@ if [ "${1:-}" = --direct ]; then
     if [ -z "${MAINLINE_SHELL_LIBDIR:-}" ]; then
         store="$HOME/.local/share/mainline-shell-installs"
         selected=$(readlink "$store/current" 2>/dev/null || :)
+        # A system package upgrade may have installed a newer, required PAM
+        # policy. Do not silently select an older profile over that package.
+        installed_prefix=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+        system_version=$(cat "$installed_prefix/share/mainline-shell/package-version" 2>/dev/null || :)
+        case "$selected" in
+            *-x86_64)
+                profile_version=${selected%-x86_64}
+                if [ -n "$system_version" ] && [ -x /usr/bin/vercmp ] &&
+                    [ "$(/usr/bin/vercmp "$system_version" "$profile_version")" -gt 0 ]; then
+                    selected=
+                fi
+                ;;
+        esac
         case "$selected" in
             ''|.|..|*/*) ;;
             *)
@@ -33,6 +46,10 @@ if [ "${1:-}" = --direct ]; then
     fi
     shift
     lib=${MAINLINE_SHELL_LIBDIR:-/usr/lib/mainline-shell}
+    if [ -z "${MAINLINE_SHELL_LIBDIR:-}" ] && [ -n "${system_version:-}" ] &&
+        [ -x "$installed_prefix/lib/mainline-shell/mainline-compositor" ]; then
+        lib="$installed_prefix/lib/mainline-shell"
+    fi
     [ -x "$lib/mainline-compositor" ] || { echo "Install the Mainline compositor to use this session." >&2; exit 1; }
     export MAINLINE_SHELL_LIBDIR="$lib" MAINLINE_SHELL_DESKTOP=1 XDG_SESSION_DESKTOP=mainline-shell-desktop
     if [ "${1:-}" = --headless-test ] || [ -n "${WAYLAND_DISPLAY-}${WAYLAND_SOCKET-}${DISPLAY-}" ]; then
@@ -43,6 +60,7 @@ if [ "${1:-}" = --direct ]; then
     if [ "$MAINLINE_SHELL_NESTED" -eq 1 ]; then
         exec dbus-run-session -- "$lib/mainline-compositor" "$@" -- "$lib/native-session-start"
     fi
+    python3 -B "$lib/auth_policy.py" || exit 1
     # A second login for this user must have its own Wayland and D-Bus services.
     # Keep the host audio sockets, which are shared by the user's sessions.
     outer_runtime=${XDG_RUNTIME_DIR:?A user runtime directory is required}

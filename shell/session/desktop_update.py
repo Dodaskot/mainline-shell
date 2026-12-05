@@ -19,6 +19,8 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler
 
+from auth_policy import MAX_POLICY_BYTES, PolicyError, read_system_pam_policy
+
 
 PACKAGE = "mainline-shell-desktop"
 ARCH = "x86_64"
@@ -33,6 +35,8 @@ PACKAGE_LIMIT = 256 * 1024 * 1024
 PAYLOAD_LIMIT = 512 * 1024 * 1024
 METADATA_LIMIT = 256 * 1024
 ENTRY_LIMIT = 20000
+PAM_MEMBER = PurePosixPath("etc/pam.d/mainline-shell")
+UNLOCK_MEMBER = PurePosixPath("usr/lib/mainline-shell/mainline-shell-unlock")
 REQUIRED_EXECUTABLES = (
     "usr/bin/mainline-shell", "usr/bin/mainline-shell-session",
     "usr/lib/mainline-shell/mainline-shell", "usr/lib/mainline-shell/mainline-compositor",
@@ -263,7 +267,7 @@ def _newer(version, reference):
 def _status(channel, root, candidate=None):
     running = _running_version(root)
     selected = _selected_version(root)
-    installed = selected or running
+    installed = selected if _newer(selected, running) else running or selected
     latest = candidate.version if candidate else ""
     state = "unconfigured"
     if channel:
@@ -342,6 +346,7 @@ def _extract(package, stage, candidate):
     symlinks = []
     hardlinks = []
     info = None
+    pam_policy = None
     total = 0
     with _package_archive(package) as archive:
         for count, member in enumerate(archive, 1):
@@ -355,6 +360,15 @@ def _extract(package, stage, candidate):
                 raise UpdateError(f"Duplicate path in the signed update archive: {member.name}")
             paths.add(relative)
             if relative.parts[0] != "usr":
+                # A profile update cannot install a system PAM policy. Recognize
+                # only this exact packaged file and compare it with the installed
+                # administrator-owned policy; never extract anything into /etc.
+                if relative in (PurePosixPath("etc"), PurePosixPath("etc/pam.d")) and member.isdir():
+                    continue
+                if relative == PAM_MEMBER and member.isfile() and 0 < member.size <= MAX_POLICY_BYTES:
+                    with archive.extractfile(member) as stream:
+                        pam_policy = stream.read()
+                    continue
                 metadata = {".BUILDINFO", ".MTREE", ".PKGINFO", ".INSTALL", ".CHANGELOG"}
                 if str(relative) not in metadata or not member.isfile() or member.size > METADATA_LIMIT:
                     raise UpdateError(f"Unexpected path outside usr in the signed update archive: {relative}")
@@ -384,6 +398,19 @@ def _extract(package, stage, candidate):
     if info is None:
         raise UpdateError("The signed Arch package has no .PKGINFO record.")
     _check_dependencies(_package_info(info, candidate))
+    if UNLOCK_MEMBER in paths or pam_policy is not None:
+        if pam_policy is None or UNLOCK_MEMBER not in paths:
+            raise UpdateError("The signed native lock package has an incomplete PAM policy or helper.")
+        try:
+            installed_policy = read_system_pam_policy()
+        except PolicyError as error:
+            raise UpdateError(str(error)) from error
+        if installed_policy != pam_policy:
+            raise UpdateError("The system PAM policy differs from the signed package. "
+                              "Install or review the signed system package with your administrator first.")
+        helper = stage / UNLOCK_MEMBER
+        if not helper.is_file() or not os.access(helper, os.X_OK):
+            raise UpdateError("The signed native lock package is missing its executable PAM helper.")
     for destination, source in hardlinks:
         if not source.is_file():
             raise UpdateError(f"Hard link target is not a packaged regular file: {source.relative_to(stage)}")

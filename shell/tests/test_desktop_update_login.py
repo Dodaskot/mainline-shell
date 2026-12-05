@@ -40,5 +40,38 @@ class DesktopUpdateLogin(unittest.TestCase):
             self.assertIn("Install the Mainline compositor", attempt.stderr)
 
 
+    @unittest.skipUnless(Path("/usr/bin/vercmp").is_file(), "Arch version comparison required")
+    def test_newer_system_package_wins_over_stale_profile(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            store = root / ".local/share/mainline-shell-installs"
+            old = store / "0.1.8-70-x86_64"
+            old_lib = old / "usr/lib/mainline-shell"
+            old_lib.mkdir(parents=True)
+            (old_lib / "mainline-compositor").touch(mode=0o755)
+            old_launcher = old / "usr/bin/mainline-shell-session"
+            old_launcher.parent.mkdir(parents=True)
+            old_launcher.write_text("#!/bin/sh\necho OLD\n")
+            old_launcher.chmod(0o755)
+            (store / "current").symlink_to(old.name)
+            system = root / "system/usr"
+            launcher = system / "bin/mainline-shell-session"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_bytes(LAUNCHER.read_bytes())
+            launcher.chmod(0o755)
+            marker = system / "share/mainline-shell/package-version"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("0.1.8-71\n")
+            lib = system / "lib/mainline-shell"
+            lib.mkdir(parents=True)
+            compositor = lib / "mainline-compositor"
+            compositor.write_text("#!/bin/sh\nprintf '%s\\n' \"$MAINLINE_SHELL_LIBDIR\"\n")
+            compositor.chmod(0o755)
+            env = dict(HOME=home, PATH=os.defpath, XDG_RUNTIME_DIR=home)
+            output = subprocess.check_output([launcher, "--direct", "--headless-test"], env=env, text=True)
+            self.assertEqual(output.strip(), str(lib))
+            self.assertEqual((store / "current").readlink(), Path(old.name))
+
+
 if __name__ == "__main__":
     unittest.main()

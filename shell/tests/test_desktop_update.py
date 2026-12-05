@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "session"))
 import desktop_update as updater
 
@@ -71,7 +72,7 @@ class DesktopUpdate(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.installs = self.home / ".local" / "share" / "mainline-shell-installs"
 
-    def signed_release(self, version=FIRST, entry=None, depend="zstd>=1"):
+    def signed_release(self, version=FIRST, entry=None, depend="zstd>=1", pam_policy=None):
         raw = self.directory / "package.tar"
         filename = f"mainline-shell-desktop-{version}-x86_64.pkg.tar.zst"
         path = self.channel / filename
@@ -105,6 +106,13 @@ depend = {depend}
                 link.type = kind
                 link.linkname = target
                 archive.addfile(link)
+            if pam_policy is not None:
+                for directory in ("etc", "etc/pam.d"):
+                    item = tarfile.TarInfo(directory)
+                    item.type = tarfile.DIRTYPE
+                    archive.addfile(item)
+                file(str(updater.PAM_MEMBER), pam_policy)
+                file(str(updater.UNLOCK_MEMBER), b"#!/bin/sh\nexit 0\n", mode=0o755)
             if entry:
                 archive.addfile(entry)
         self.run_command("zstd", "-qf", raw, "-o", path)
@@ -189,6 +197,30 @@ depend = {depend}
             updater.install()
         self.assertEqual((self.installs / "current").readlink(), Path(f"{FIRST}-x86_64"))
         self.assertFalse((self.installs / f"{SECOND}-x86_64").exists())
+
+    def test_native_lock_update_requires_installed_matching_policy(self):
+        policy = b"auth include login\naccount include login\n"
+        self.signed_release(pam_policy=policy)
+        with patch.object(updater, "read_system_pam_policy",
+                          side_effect=updater.PolicyError("Install the signed system package first")):
+            with self.assertRaisesRegex(updater.UpdateError, "Install the signed system package"):
+                updater.install()
+        with patch.object(updater, "read_system_pam_policy", return_value=b"different"):
+            with self.assertRaisesRegex(updater.UpdateError, "PAM policy differs"):
+                updater.install()
+        self.assertFalse((self.installs / "current").exists())
+        with patch.object(updater, "read_system_pam_policy", return_value=policy):
+            self.assertEqual(updater.install()["state"], "pending")
+        current = self.installs / "current"
+        self.assertFalse((current / "etc").exists())
+        self.assertTrue((current / updater.UNLOCK_MEMBER).is_file())
+
+    def test_native_lock_update_rejects_other_system_paths(self):
+        entry = tarfile.TarInfo("etc/pam.d/other")
+        self.signed_release(entry=entry, pam_policy=b"auth include login\n")
+        with self.assertRaisesRegex(updater.UpdateError, "Unexpected path outside usr"):
+            updater.install()
+        self.assertFalse((self.installs / "current").exists())
 
     def test_retry_concurrency_and_prevent_downgrade(self):
         self.signed_release()

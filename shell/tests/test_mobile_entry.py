@@ -22,6 +22,12 @@ class MobileEntryTest(unittest.TestCase):
         self.runtime = self.root / "runtime"
         for directory in (self.bin, self.lib, self.runtime):
             directory.mkdir(mode=0o700)
+        self.command(self.lib / "auth_policy.py", """#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+(Path(os.environ["TEST_STATE"]) / "auth-policy").touch()
+sys.exit(1 if os.environ.get("TEST_NO_PAM") == "yes" else 0)
+""")
         self.command(self.lib / "mobile_inhibit.py", """#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
@@ -131,6 +137,7 @@ echo 'dimensions: 1280x1024 pixels'
 
     def test_native_transfers_logind_power_handling_before_start(self):
         self.assertEqual(self.invoke().returncode, 0)
+        self.assertTrue((self.root / "auth-policy").exists())
         inhibitor = (self.root / "inhibitor").read_text().splitlines()
         self.assertEqual(inhibitor, [str(self.lib / "mainline-compositor"),
                                      "--", str(self.lib / "mobile-session-start")])
@@ -140,6 +147,12 @@ echo 'dimensions: 1280x1024 pixels'
         self.assertEqual(env["MAINLINE_SHELL_NESTED"], "0")
         self.assertEqual(env["XDG_RUNTIME_DIR"], str(self.runtime))
 
+    def test_missing_pam_policy_prevents_native_login(self):
+        self.assertEqual(self.invoke(TEST_NO_PAM="yes").returncode, 1)
+        self.assertTrue((self.root / "auth-policy").exists())
+        self.assertFalse((self.root / "inhibitor").exists())
+        self.assertFalse((self.root / "compositor").exists())
+
     def test_inhibitor_failure_leaves_compositor_unstarted(self):
         self.assertEqual(self.invoke(TEST_DENY="yes").returncode, 13)
         self.assertFalse((self.root / "compositor").exists())
@@ -148,6 +161,7 @@ echo 'dimensions: 1280x1024 pixels'
         result = self.invoke(WAYLAND_DISPLAY="android-parent", MAINLINE_SHELL_ANDROID_PREVIEW="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.root / "inhibitor").exists())
+        self.assertFalse((self.root / "auth-policy").exists())
         _, env = self.compositor()
         self.assertIsNone(env["MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK"])
         self.assertEqual(env["MAINLINE_SHELL_NESTED"], "1")
