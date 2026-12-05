@@ -25,7 +25,10 @@
    the readable pass. */
 enum{GG_ROOT,GG_BUTTON,GG_INLAID_BUTTON,GG_DESKTOP_DAYLIGHT_TILE,GG_MOBILE_DAYLIGHT_CARD};
 #define GG_READABLE_SHADOW_PAD 16
-#define GG_PANES 96
+/* Every visible pane of a page is drawn as glass: a page of many applications holds a few hundred. The helper lights
+   the buttons' lower surfaces in batches of GG_LOWER_CELLS (its atlas of private light cells), in the page's order. */
+#define GG_PANES 512
+#define GG_LOWER_CELLS 96
 typedef struct{
     float box[4];                 /* x0 y0 x1 y1 */
     float clip[4];                /* what of it may be drawn (a scrolling page's view) */
@@ -64,7 +67,9 @@ typedef struct{
 }GgLook;
 static const GgLook gg_look_default={{.10f,.11f,.14f},{1.f,1.f,1.f},.04f,6.f,.35f,.55f,.5f,.55f,.6f,0.f,.10f,.25f,.5f,.04f,.3f,.04f,.3f,0.f,.3f,.4f,1.f,.35f,.22f,0.f,0.f,0.f,0.f,.5f,.4f,2.2f,0.f,1.5f};
 
-#define GG_MAGIC 0x47473130u       /* "GG10": the UI owns CPU DMA-buffer access; hello transfers the shared slot descriptors */
+/* "GG12": GG10's ownership (the UI owns CPU DMA-buffer access; hello transfers the shared slot descriptors) with
+   GG_PANES panes in the header and its optical scale. A helper of the 96-pane layout refuses this memory. */
+#define GG_MAGIC 0x47473132u
 typedef struct{
     uint32_t magic,w,h,pane_count;
     GgLook look;
@@ -79,6 +84,10 @@ typedef struct{
     /* With OUT_ROWS, the left columns consumed (a 2x canvas is wider than a
        phone's page). Zero means all columns. */
     uint32_t out_cols;
+    /* Layout pixels of the material's own measures (its rims, lines and shadows were fitted on the 1.5x canvas) per
+       canvas pixel: 1.5/canvas_unit. Zero means one. The optical passes scale the panes by it and keep the frame's
+       own raster; the readable pass ignores it. */
+    float optical_scale;
 }GgShared;
 _Static_assert(sizeof(GgPane)==112,"a pane is seven vec4");
 #define GG_SHARED_HEAD 65536u      /* the header's room; the frames follow, each in a slot of whole 64 KiB pages */

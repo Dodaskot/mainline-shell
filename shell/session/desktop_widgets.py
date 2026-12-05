@@ -197,6 +197,26 @@ def style(settings):
     transition = ("transition: background-color 160ms ease-out, background-image 160ms ease-out, "
                   "box-shadow 200ms ease-out, color 120ms ease-out, -gtk-icon-transform 180ms ease-out;"
                   if motion else "transition: none;")
+    # Maximum: the chrome's tiles are lit from where the Shell's glass is (Settings > Light and glass). GTK draws no
+    # refraction, so this is the donor's light only: the rim's bright line on the sides that face the light, the
+    # contact shadow thrown away from it and longer under a lower light, and a spectral sheen along its path.
+    maximum = settings.get("effects") == 2
+    edge, cast, cast_strength, sheen, angle, level = "0 1px", "0 1px 3px", 1.0, None, 180.0, 1.0
+    if maximum:
+        try:
+            azimuth = radians(float(settings.get("glass_light", 315)) % 360)
+            height = radians(min(75.0, max(15.0, float(settings.get("glass_height", 45)))))
+            level = min(1.0, max(0.0, float(settings.get("glass_power", 100)) / 100))
+        except (TypeError, ValueError):
+            azimuth, height, level = radians(315), radians(45), 1.0
+        toward_x, toward_y = sin(azimuth), -cos(azimuth)  # 0 degrees: the light stands up the screen
+        throw = 1.0 + 2.2 * cos(height) / max(sin(height), .25)
+        edge = f"{-toward_x * 1.4:.2f}px {-toward_y * 1.4:.2f}px"
+        cast = f"{-toward_x * throw:.2f}px {-toward_y * throw:.2f}px {3 + throw:.1f}px"
+        cast_strength = 1.5
+        angle = (azimuth * 360 / tau + 180) % 360
+        sheen = (f"linear-gradient({angle:.0f}deg, alpha(white, {.50 * level:.2f}), alpha(#c7c0ff, {.16 * level:.2f}) 24%, "
+                 f"alpha(white, 0) 58%, alpha(#b5f0d8, {.14 * level:.2f}) 84%, alpha(#ffe2a8, {.26 * level:.2f}))")
     if flat:
         panel = glass if light else shade
         panel_css = f"background-color: {panel}; background-image: none; border: 1px solid {panel}; box-shadow: none;"
@@ -251,38 +271,41 @@ def style(settings):
                         "box-shadow: inset 0 1px 1px alpha(white, .10);")
         if light:
             tile_rim = "alpha(white, .84)"
-            tile_light = "linear-gradient(180deg, alpha(white, .42), alpha(white, .05) 62%)"
+            tile_light = sheen or "linear-gradient(180deg, alpha(white, .42), alpha(white, .05) 62%)"
             hover_light = "linear-gradient(180deg, alpha(white, .52), alpha(white, .12) 70%)"
             pressed_light = "linear-gradient(180deg, alpha(white, .18), alpha(white, .06) 70%)"
             running_light = active_light = tile_light
             button_face = f"alpha({glass}, .66)"
-            contact = "0 1px 3px alpha(#2b3566, .17)"
-            rest = f"inset 0 1px alpha(white, .92), inset 0 0 0 0 alpha(white, 0), {contact}"
+            contact = f"{cast} alpha(#2b3566, {.17 * cast_strength:.2f})"
+            rest = f"inset {edge} alpha(white, .92), inset 0 0 0 0 alpha(white, 0), {contact}"
 
             # Running and the focused window light the tile from inside only; the pointer adds the light
             # around it (the owner: an open window glows otherwise than a hovered one, and glows as hovered
             # under the pointer). The dot under the name marks the open window too.
             def glows(tone):
-                return (f"inset 0 1px alpha(white, .92), inset 0 0 10px 0 alpha({tone}, .30), {contact}",
-                        f"inset 0 1px alpha(white, .94), inset 0 0 12px 1px alpha({tone}, .46), {contact}",
-                        f"inset 0 1px alpha(white, .98), inset 0 0 16px 2px alpha({tone}, .40), 0 0 14px 2px alpha({tone}, .55)",
+                return (f"inset {edge} alpha(white, .92), inset 0 0 10px 0 alpha({tone}, .30), {contact}",
+                        f"inset {edge} alpha(white, .94), inset 0 0 12px 1px alpha({tone}, .46), {contact}",
+                        f"inset {edge} alpha(white, .98), inset 0 0 16px 2px alpha({tone}, .40), 0 0 14px 2px alpha({tone}, .55)",
                         f"inset 0 2px 3px alpha({tone}, .34), inset 0 0 10px 1px alpha({tone}, .40), 0 0 6px alpha({tone}, .30)")
             top_hover = ("background-color: alpha(white, .34);"
                          f"box-shadow: inset 0 0 10px 1px alpha(white, .60), 0 0 8px alpha({accent}, .18);")
         else:
             tile_rim = "alpha(white, .13)"
             tile_light = "linear-gradient(180deg, alpha(white, .08), alpha(white, 0) 60%)"
+            if sheen:  # a dark ground keeps only a hint of the colours: bright rims there are neon outlines
+                tile_light = (f"linear-gradient({angle:.0f}deg, alpha(white, {.16 * level:.2f}), alpha(#9b8cf2, {.06 * level:.2f}) 24%, "
+                              f"alpha(white, 0) 58%, alpha(#6fcfae, {.05 * level:.2f}) 84%, alpha(#e6b56a, {.10 * level:.2f}))")
             hover_light = "linear-gradient(180deg, alpha(white, .14), alpha(white, .03) 70%)"
             pressed_light = "linear-gradient(180deg, alpha(black, .10), alpha(black, 0) 70%)"
             running_light = active_light = tile_light
             button_face = f"alpha({glass}, .72)"
-            contact = "0 1px 3px alpha(black, .40)"
-            rest = f"inset 0 1px alpha(white, .10), inset 0 0 0 0 alpha(white, 0), {contact}"
+            contact = f"{cast} alpha(black, {min(.60, .40 * cast_strength):.2f})"
+            rest = f"inset {edge} alpha(white, .10), inset 0 0 0 0 alpha(white, 0), {contact}"
 
             def glows(tone):
-                return (f"inset 0 1px alpha(white, .12), inset 0 0 10px 0 alpha({tone}, .20), {contact}",
-                        f"inset 0 1px alpha(white, .14), inset 0 0 12px 1px alpha({tone}, .34), {contact}",
-                        f"inset 0 1px alpha(white, .18), inset 0 0 16px 2px alpha({tone}, .34), 0 0 14px 2px alpha({tone}, .50)",
+                return (f"inset {edge} alpha(white, .12), inset 0 0 10px 0 alpha({tone}, .20), {contact}",
+                        f"inset {edge} alpha(white, .14), inset 0 0 12px 1px alpha({tone}, .34), {contact}",
+                        f"inset {edge} alpha(white, .18), inset 0 0 16px 2px alpha({tone}, .34), 0 0 14px 2px alpha({tone}, .50)",
                         f"inset 0 2px 3px alpha(black, .35), inset 0 0 10px 1px alpha({tone}, .30), 0 0 4px alpha({tone}, .20)")
             top_hover = ("background-color: alpha(white, .08);"
                          f"box-shadow: inset 0 0 10px 1px alpha({accent}, .22), 0 0 8px alpha({accent}, .20);")

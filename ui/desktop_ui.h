@@ -43,7 +43,12 @@ static void desktop_app_icon(App *a,int x,int y,int logical_size,const DesktopAp
         int sy=dy*DESKTOP_ICON_PX/size,sx=dx*DESKTOP_ICON_PX/size;
         memcpy(icon+4*(dy*size+dx),entry->icon+4*(sy*DESKTOP_ICON_PX+sx),4);
     }
+    /* Maximum's GPU glass: an application's picture is its tile's symbol and lies under the glass. */
+    bool previous_symbols=optical_symbols;
+    if(glass_max_gpu())optical_symbols=true;
     canvas_rgba(a->pixels,canvas_bounds(a),nx(x),nx(y),icon,size,size);
+    optical_symbols=previous_symbols;
+    glass_art_under(a,(Rect){x,y,logical_size,logical_size},false);
 }
 
 typedef struct {

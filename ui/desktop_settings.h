@@ -347,7 +347,7 @@ static void desktop_settings_label(App *a,Rect box,int font,int lines,uint32_t c
 
 static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
     if(glyph==ICON_THEME){
-        if(mainline_material_draw_named(a,"appearance-cube",x,y,size,c))return;
+        if(mainline_material_draw_named(a,"appearance-cube",x,y,size,c)){glass_art_under(a,(Rect){x,y,size,size},false);return;}
         ICON_PATH(24,5,41,15,41,34,24,44,7,34,7,15,24,5);
         ICON_PATH(7,15,24,25,41,15);
         ICON_PATH(24,25,24,44);

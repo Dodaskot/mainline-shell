@@ -40,7 +40,9 @@ static int gg_geometry_get(Gg*g,const GgPane*p){
     if(g->geometry_x+cw>GG_GEOMETRY_W){g->geometry_x=0;g->geometry_y+=g->geometry_row;g->geometry_row=0;}
     if(g->geometry_y+ch>GG_GEOMETRY_H||g->geometry_count>=GG_GEOMETRY_ENTRIES)return -1;
     _Float16*data=malloc((size_t)cw*(size_t)ch*4u*sizeof(*data));if(!data)return -2;
-    for(int y=0;y<ch;y++)for(int x=0;x<cw;x++){float v[4];gg_geometry_texel(w,h,p->radius,p->bevel,(float)x+.5f,(float)y+.5f,v);
+    /* One texel a canvas pixel; its values in the material's pixels (gg_panes). */
+    float k=g->optical>0.f?g->optical:1.f;
+    for(int y=0;y<ch;y++)for(int x=0;x<cw;x++){float v[4];gg_geometry_texel(w*k,h*k,p->radius*k,p->bevel*k,((float)x+.5f)*k,((float)y+.5f)*k,v);
         size_t at=((size_t)y*(size_t)cw+(size_t)x)*4u;for(int c=0;c<4;c++)data[at+(size_t)c]=(_Float16)v[c];}
     gg_glActiveTexture(GG_GL_TEXTURE0+2);gg_glBindTexture(GG_GL_TEXTURE_2D,g->geometry);gg_glPixelStorei(GG_GL_UNPACK_ROW_LENGTH,0);
     gg_glTexSubImage2D(GG_GL_TEXTURE_2D,0,g->geometry_x,g->geometry_y,cw,ch,GG_GL_RGBA,0x140b,data);free(data);

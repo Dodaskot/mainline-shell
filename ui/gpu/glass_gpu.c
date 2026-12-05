@@ -91,7 +91,7 @@ static int serve(int sock,int mem,int card){
             g.readable=(m.flags&GG_READABLE)!=0;
             g.lighting.guide_valid=false;g.lighting.enabled=(m.flags&GG_DYNAMIC_LIGHT)!=0;
         }
-        if(m.flags&GG_NEW_PANES)gg_panes(&g,sh->panes,(int)(sh->pane_count>GG_PANES?GG_PANES:sh->pane_count));
+        if(m.flags&GG_NEW_PANES)gg_panes(&g,sh->panes,(int)(sh->pane_count>GG_PANES?GG_PANES:sh->pane_count),sh->optical_scale);
         uint64_t t1=now_us();
         g.out=m.flags&GG_OUT_SECOND?1:0;
         bool measured=(m.flags&GG_MEASURE)&&g.timer_ready;if(measured)gg_timer_begin(&g);
