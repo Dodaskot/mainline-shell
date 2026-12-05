@@ -236,7 +236,11 @@ static void chrome_popup_tick(ShellWlSurface *s,App *a){
     }
     if(cp.closing||cp.opacity<1.)shell_wl_surface_damage(s);
     if(chrome_kind("overview"))chrome_overview_tick(s,a);
-    else if(chrome_kind("window-menu")&&!chrome_named_window(chrome_context_window))chrome_popup_close();
+    else if(chrome_kind("window-menu")){
+        if(chrome_named_window(chrome_context_window))cp.window_snapshots=0;
+        else if(!desktop_client.proxy||desktop_client.revision-cp.window_request_revision>=cp.window_snapshots)
+            chrome_popup_close();
+    }
 }
 static void chrome_popup_reset(void){
     chrome_send_packet("{\"op\":\"popup-closed\"}");
@@ -311,6 +315,14 @@ static void chrome_popup_open(const char *kind){
     chrome_anchor_x=chrome_anchor_y=-1;
     cp.surface=shell_wl_surface_create(&spec);
     if(!cp.surface){chrome_popup_reset();return;}
+    if(chrome_kind("window-menu")&&desktop_client.proxy&&!chrome_named_window(chrome_context_window)){
+        /* The coordinator and the renderer use separate Wayland connections.
+         * A freshly mapped window's Open packet can arrive before its state.
+         * An older outstanding snapshot must finish before the fresh request. */
+        cp.window_request_revision=desktop_client.revision;
+        cp.window_snapshots=desktop_client.pending?2:1;
+        desktop_client_changed(NULL,desktop_client.proxy);
+    }
     if(chrome_kind("bindings"))chrome_bindings_begin();
     if(chrome_kind("editor")){editor.draft=editor.saved;editor.tab=editor.choice=0;editor.all=editor.dirty=false;}
     chrome_send_packet("{\"op\":\"popup-opened\"}");

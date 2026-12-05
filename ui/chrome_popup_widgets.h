@@ -13,6 +13,7 @@ typedef struct {
     int count,scroll,extent,drag;
     char query[256],confirm[24],feedback[320];
     bool search,closing;
+    unsigned window_request_revision,window_snapshots;
     uint64_t motion_start;
     double opacity,motion_from;
 } ChromePopup;
