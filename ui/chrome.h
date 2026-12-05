@@ -7,7 +7,7 @@
  *                     the output's workspaces from mainline_desktop_v1 (centre; a click selects one)
  *   mainline-handle   TOP, anchored bottom, margin 10, exclusive zone = its height: the pinned applications of
  *                     desktop.json and the running windows of this output; a click focuses an application's
- *                     window or starts it (a desktop entry through GIO, a shell page as mainline-shell itself)
+ *                     window or opens a built-in page in the shell renderer
  *
  * Both are drawn with the Settings tiles' material (desktop_settings_tile: Minimal, Balanced, Maximum) on the body of
  * the renderer's windows (shell_wl_surface_glass_body); the compositor's frost finds them by namespace
@@ -226,7 +226,7 @@ static void chrome_dock_render(ShellWlSurface *s,App *a){
                 canvas_rounded(a->pixels,b,nx(key.x+(key.w-mark)/2),nx(key.y+key.h-4),nx(key.x+(key.w+mark)/2),nx(key.y+key.h-1),
                                canvas_unit*1.5f,item->focused?ORANGE:TEXT,item->focused?ORANGE:TEXT,item->focused?255u:150u);
             }
-            register_labeled_button(a,key,id,true,0,item->name);
+            register_labeled_button(a,key,id,item->window||item->page[0],0,item->name);
         }
     }
 }
@@ -239,25 +239,9 @@ static bool chrome_dock_action(ShellWlSurface *s,App *a,int action){
     if(index<0||index>=chrome.item_count)return false;
     ChromeItem *item=&chrome.items[index];
     if(item->window)return desktop_client_manage(item->window,MAINLINE_DESKTOP_V1_WINDOW_ACTION_FOCUS,chrome.output);
-    if(item->page[0]){
-        /* the shell's own page: this executable again (nothing else is run) */
-        static char self[PATH_MAX];
-        ssize_t length=readlink("/proc/self/exe",self,sizeof(self)-1);
-        if(length>0){
-            self[length]=0;
-            char *argv[]={self,"--desktop-page",item->page,NULL};
-            GError *error=NULL;
-            if(!g_spawn_async(NULL,argv,NULL,G_SPAWN_STDIN_FROM_DEV_NULL,NULL,NULL,NULL,&error))g_clear_error(&error);
-        }
-        return true;
-    }
-    char desktop[APP_ID_LEN+16];
-    snprintf(desktop,sizeof(desktop),"%s%s",item->key,g_str_has_suffix(item->key,".desktop")?"":".desktop");
-    GDesktopAppInfo *info=g_desktop_app_info_new(desktop);
-    if(!info)return false;
-    bool launched=g_app_info_launch(G_APP_INFO(info),NULL,NULL,NULL);
-    g_object_unref(info);
-    return launched;
+    if(!item->page[0])return false;
+    char *argv[]={"/proc/self/exe","--desktop-page",item->page,NULL};
+    return g_spawn_async(NULL,argv,NULL,G_SPAWN_STDIN_FROM_DEV_NULL,NULL,NULL,NULL,NULL);
 }
 
 static void chrome_relayout(App *a){
@@ -272,9 +256,12 @@ static void chrome_tick(App *a){
     if(a->now>=chrome.pins_checked+1000){
         chrome.pins_checked=a->now;
         char path[PATH_LEN];struct stat st;
-        if(snprintf(path,sizeof(path),"%s/mainline-shell/desktop.json",g_get_user_config_dir())<(int)sizeof(path)&&
-           stat(path,&st)==0&&(st.st_mtim.tv_sec!=chrome.pins_seen.tv_sec||st.st_mtim.tv_nsec!=chrome.pins_seen.tv_nsec)){
-            chrome.pins_seen=st.st_mtim;changed=true;
+        if(snprintf(path,sizeof(path),"%s/mainline-shell/desktop.json",g_get_user_config_dir())<(int)sizeof(path)){
+            struct timespec modified={0};
+            if(stat(path,&st)==0)modified=st.st_mtim;
+            if(modified.tv_sec!=chrome.pins_seen.tv_sec||modified.tv_nsec!=chrome.pins_seen.tv_nsec){
+                chrome.pins_seen=modified;changed=true;
+            }
         }
     }
     if(!changed)return;
