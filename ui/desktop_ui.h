@@ -1338,6 +1338,14 @@ static bool desktop_action(App*a,int id){
         if(id==A_WEB_FILE_OPEN&&a->web_file_sheet>=0&&a->web_file_sheet<a->web_file_count)
             return desktop_download_open(a,a->web_files[a->web_file_sheet].name);
         if(id==A_WEB_CLEAR_DATA&&a->web_fd<0&&!web_open_page(a)){toast(a,"Web engine unavailable");return true;}
+        if(id>=A_WEB_TOP_SITE&&id<A_WEB_TOP_SITE+MOBILE_BROWSER_TOP_SITES){
+            /* A most visited site of the phone's start page, as a shortcut is followed. */
+            int site=id-A_WEB_TOP_SITE;
+            if(mobile_browser_fixed(a)&&web_ntp(a)&&site<mobile_browser_top.count){
+                a->web_mode=0;a->web_menu=false;web_navigate(a,mobile_browser_top.sites[site].url);
+            }
+            return true;
+        }
         if(id!=A_WEB_CATALOG&&id!=A_WEB_SHORTCUT+4&&id!=A_WEB_FLOAT&&web_action(a,id))return true;
     }
     /* The PC's sound mixer is the chrome's Audio panel; the phone keeps its own output sheet. */
