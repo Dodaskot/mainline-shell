@@ -395,8 +395,9 @@ static int wayland_window_order_of(int index,bool *active){
     if(active)*active=w&&w->active;
     return w?(int)MIN(w->activation_order,(uint64_t)INT_MAX):0;
 }
-/* An external application is in front: the shell keeps only its bar under it. */
-static bool wayland_mobile_app_front(void){return shell_wl.mobile&&!shell_wl.overlay;}
+/* An external application is in front: the shell keeps only its bar under it. Until its first window is there
+   (an application just started, or one that never comes) the page that started it stays. */
+static bool wayland_mobile_app_front(void){return shell_wl.mobile&&!shell_wl.overlay&&shell_wl_visible_apps();}
 static bool shell_wl_mobile_control(const char *action){
     const char *path=getenv("MAINLINE_SHELL_MOBILE_CONTROL");
     struct sockaddr_un address={.sun_family=AF_UNIX};
@@ -429,7 +430,7 @@ static void shell_wl_set_overlay(bool overlay){
     if(w->mobile){
         /* A shell page fills the output and has its own keyboard; an external application has the output above
          * the bar. The surface changes with the frame drawn for it (shell_wl_layer_geometry), never before. */
-        if(overlay)(void)shell_wl_mobile_control("keyboard-hide");
+        if(overlay){(void)shell_wl_mobile_control("keyboard-hide");mobile_dock_alone=false;}
         else shell_wl_clear_selection(w);
         w->app->dirty=true;
         return;
@@ -443,7 +444,6 @@ static void wayland_home_hide(void){shell_wl_set_overlay(false);}
 static void wayland_mobile_raise(void){
     if(!shell_wl.mobile||shell_wl.overlay)return;
     shell_wl_set_overlay(true);
-    mobile_dock_alone=false;
 }
 static bool wayland_mobile_keyboard_available(void){
     return shell_wl.mobile&&shell_wl_visible_apps();
@@ -655,7 +655,8 @@ static void shell_wl_buffer_free(ShellWlBuffer*b){
 /* The frame under an external application with an icon's windows held above it lets the application show
    through around them: only that frame has an alpha channel. */
 static bool shell_wl_frame_alpha(const ShellWayland *w){
-    return w->mobile&&!w->overlay&&mobile_dock_popup_open();
+    (void)w;
+    return wayland_mobile_app_front()&&mobile_dock_popup_open();
 }
 static ShellWlBuffer*shell_wl_buffer(int width,int height){
     ShellWayland*w=&shell_wl;errno=ENOMEM;
@@ -717,7 +718,7 @@ static void shell_wl_motion(App *a){
     const ShellWlOutput *panel=shell_wl_motion_output(w);
     bool lit=ui_effects==FX_MAX||(gg.ready&&gg_readable());
     /* under an external application only the bar shows: its light rests, and the sensor with it */
-    bool want=panel&&w->configured&&a->glass_motion&&lit&&glass_theme_profile()!=0&&!a->locked&&!(w->mobile&&!w->overlay);
+    bool want=panel&&w->configured&&a->glass_motion&&lit&&glass_theme_profile()!=0&&!a->locked&&!wayland_mobile_app_front();
     int transform=panel?panel->transform:WL_OUTPUT_TRANSFORM_NORMAL;
     if(want&&desktop_motion_present()){
         /* Sway withholds callbacks for a covered, locked or powered-off surface.
@@ -757,7 +758,9 @@ static int shell_wl_strip_height(const App *a){
     return mobile_home_height()-mobile_home_nav_top(a)+MOBILE_GRID_GAP_LP-4;
 }
 static int shell_wl_geometry_wanted(const ShellWayland *w){
-    return w->overlay?SHELL_GEOMETRY_PAGE:mobile_dock_popup_open()?SHELL_GEOMETRY_TALL:SHELL_GEOMETRY_STRIP;
+    (void)w;
+    if(!wayland_mobile_app_front())return SHELL_GEOMETRY_PAGE;
+    return mobile_dock_popup_open()?SHELL_GEOMETRY_TALL:SHELL_GEOMETRY_STRIP;
 }
 /* The layer surface's place for the frame about to be attached; committed with it, so the picture and the place
    change together. A page is the whole output above everything. The bar under an external application is a strip
@@ -2858,7 +2861,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             }
             w->mobile_apps=apps;w->mobile_activated=false;
             /* Under an external application the shell is its bar alone, drawn on Home's ground. */
-            bool alone=!w->overlay;
+            bool alone=wayland_mobile_app_front();
             if(alone&&(a->screen!=HOME||desktop_state.view||a->qs.visible)&&!a->locked){
                 desktop_show(a,0);transition_cancel(a);
             }

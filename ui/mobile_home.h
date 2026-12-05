@@ -509,7 +509,12 @@ static void mobile_keyboard_key(App *a,Rect key,int id,int glyph,const char *fac
     if(glyph){
         int size=MIN(MOBILE_ICON_LP,key.h-8);
         icon(a,glyph,key.x+(key.w-size)/2,key.y+(key.h-size)/2,size,ORANGE);
-    }else mobile_home_label(a,(Rect){key.x+2,key.y,key.w-4,key.h},key.h>=44?MOBILE_FONT_TILE:MOBILE_FONT_BODY,1,TEXT,face,true);
+    }else{
+        /* a narrow side keyboard sets a word that would not fit in the small face rather than cut it */
+        int font=key.h>=44?MOBILE_FONT_TILE:MOBILE_FONT_BODY;
+        if(canvas_units(desktop_single_line(face,font,-1)->measured)>key.w-4)font=MOBILE_FONT_SECONDARY;
+        mobile_home_label(a,(Rect){key.x+2,key.y,key.w-4,key.h},font,1,TEXT,face,true);
+    }
     register_labeled_button(a,key,id,true,0,name);
 }
 
