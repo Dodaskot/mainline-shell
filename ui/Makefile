@@ -343,3 +343,6 @@ wayland-input-test: wayland_input_test.c $(MS_RENDERER_DEPS)
 
 $(MS_WL)/test-desktop-policy: test_desktop_policy.c $(MS_RENDERER_DEPS)
 	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL -I$(MS_WL) $(MS_WL_CFLAGS) test_desktop_policy.c json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
+
+mainline-shell-unlock: unlock_pam.c
+	$(CC) $(CFLAGS) $< $(LDFLAGS) -o $@ -lpam
