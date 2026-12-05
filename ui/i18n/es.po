@@ -9555,3 +9555,24 @@ msgstr "Texto"
 
 msgid "Hold to move to Trash"
 msgstr "Mantén pulsado para mover a la papelera"
+
+msgid "Add to desktop"
+msgstr "Añadir al escritorio"
+
+msgid "Add widget"
+msgstr "Añadir widget"
+
+msgid "Desktop item"
+msgstr "Elemento del escritorio"
+
+msgid "Desktop widgets"
+msgstr "Widgets del escritorio"
+
+msgid "Remove from desktop"
+msgstr "Quitar del escritorio"
+
+msgid "Text actions"
+msgstr "Acciones de texto"
+
+msgid "Wi-Fi off"
+msgstr "Wi-Fi desactivado"

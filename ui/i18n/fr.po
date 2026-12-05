@@ -9555,3 +9555,24 @@ msgstr "Texte"
 
 msgid "Hold to move to Trash"
 msgstr "Maintenir pour mettre à la corbeille"
+
+msgid "Add to desktop"
+msgstr "Ajouter au bureau"
+
+msgid "Add widget"
+msgstr "Ajouter un widget"
+
+msgid "Desktop item"
+msgstr "Élément du bureau"
+
+msgid "Desktop widgets"
+msgstr "Widgets du bureau"
+
+msgid "Remove from desktop"
+msgstr "Retirer du bureau"
+
+msgid "Text actions"
+msgstr "Actions de texte"
+
+msgid "Wi-Fi off"
+msgstr "Wi-Fi désactivé"

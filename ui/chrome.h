@@ -168,12 +168,14 @@ static bool chrome_popup_shown(const char *kind);
 static void chrome_popup_open(const char *kind);
 static void chrome_popup_close(void);
 static void chrome_ipc_action(const char *action,const char *value);
+static GString *chrome_json_append(GString *out,const char *value);
 static char chrome_context_key[APP_ID_LEN];
 static uint32_t chrome_context_window;
 static int chrome_anchor_x=-1,chrome_anchor_y=-1;
 
 #include "chrome_top.h"
 #include "chrome_dock.h"
+#include "chrome_desktop_items.h"
 #include "chrome_wallpaper.h"
 static void chrome_profile(const Json *j,int profile);
 #include "chrome_popups.h"
@@ -266,6 +268,7 @@ static void chrome_tick(App *a){
     chrome_ipc_tick();
     chrome_dock_motion(a);
     chrome_wallpaper_check(a);
+    desktop_items_tick(a);
     if(chrome_contact.down&&chrome_contact.still&&chrome_contact.preview)
         chrome_dock_preview(chrome_hold_progress(a->now));
     bool changed=desktop_client.revision!=chrome.revision;

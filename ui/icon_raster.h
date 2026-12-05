@@ -150,6 +150,7 @@ static bool icon_raster_draw(App *a,int x,int y,int size,const char *path){
     if(glass_max_gpu())optical_symbols=true;
     canvas_rgba(a->pixels,canvas_bounds(a),nx(x),nx(y),rgba,pixels,pixels);
     optical_symbols=previous_symbols;
+    glass_art_under(a,(Rect){x,y,size,size},false);
     return true;
 }
 #endif

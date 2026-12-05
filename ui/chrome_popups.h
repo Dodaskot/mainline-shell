@@ -15,17 +15,42 @@ static const struct {
     {"quick","Quick settings",432,530,ICON_TUNE,false},{"wifi","Wi-Fi",432,474,ICON_WIFI,false},
     {"bluetooth","Bluetooth",432,474,ICON_BLUETOOTH,false},{"audio","Audio",432,460,ICON_SPEAKER,false},
     {"notifications","Notifications",460,608,D_NOTIFICATIONS,false},{"power","Power",400,450,A_POWER,false},
-    {"launcher","Applications",710,462,ICON_LAYERS,true},{"overview","Window overview",710,460,ICON_WINDOWS,true},
+    {"home","Home",438,380,ICON_HOME,true},{"launcher","Applications",710,462,ICON_LAYERS,true},
+    {"overview","Window overview",710,460,ICON_WINDOWS,true},
     {"updates","Mainline Shell updates",416,370,ICON_ROTATE,false},{"editor","Configure panel",620,630,ICON_TUNE,false},
     {"bindings","Keyboard shortcuts",650,658,ICON_KEYBOARD,false},{"desktop-menu","Desktop",310,536,ICON_HOME,false},
+    {"desktop-item-menu","Desktop item",276,184,ICON_HOME,false},{"widgets-menu","Desktop widgets",310,440,ICON_OVERVIEW,false},
     {"panel-menu","Top panel",320,534,ICON_TUNE,false},{"dock-menu","Dock",310,410,ICON_LAYERS,false},
-    {"window-menu","Window actions",276,214,ICON_WINDOWS,false}};
+    {"window-menu","Window actions",276,182,ICON_WINDOWS,false}};
 static int chrome_sheet_index(const char *kind){
     for(unsigned i=0;i<G_N_ELEMENTS(chrome_sheets);i++)if(!strcmp(kind,chrome_sheets[i].kind))return (int)i;
     return -1;
 }
 static void chrome_scroll(int step){
     cp.scroll=CLAMP(cp.scroll+step,0,cp.extent);shell_wl_surface_damage(cp.surface);
+}
+static void chrome_home_popup(App *a){
+    char time[32],date[128];
+    clock_text(a,time,sizeof(time),date,sizeof(date));
+    Rect clock=chrome_next_row(74);
+    desktop_settings_tile(a,clock,0,16,3);
+    desktop_settings_label(a,(Rect){clock.x+16,clock.y+3,clock.w-32,40},DESKTOP_FONT_CAPTION,1,TEXT,time);
+    desktop_settings_label(a,(Rect){clock.x+16,clock.y+43,clock.w-32,22},DESKTOP_FONT_BODY,1,MUTED,date);
+    for(unsigned i=2;i<G_N_ELEMENTS(chrome_builtins);i+=2){
+        Rect row=chrome_next_row(52);
+        int width=(row.w-8)/2;
+        for(unsigned k=0;k<2&&i+k<G_N_ELEMENTS(chrome_builtins);k++){
+            Rect key={row.x+(width+8)*(int)k,row.y,width,row.h};
+            const char *label=tr(chrome_builtins[i+k].label);
+            chrome_control_tile(key,label,label,NULL,chrome_builtins[i+k].glyph,chrome_builtins[i+k].tone,
+                                "launch",chrome_builtins[i+k].key,SHELL_WL_ROLE_BUTTON,-1,true);
+        }
+        if(i+1==G_N_ELEMENTS(chrome_builtins)){
+            Rect search={row.x+width+8,row.y,width,row.h};
+            const char *label=tr("Search applications");
+            chrome_control_tile(search,label,label,NULL,ICON_SEARCH,-1,"open","launcher",SHELL_WL_ROLE_BUTTON,-1,true);
+        }
+    }
 }
 static void chrome_popup_render(ShellWlSurface *s,App *a){
     if(chrome_kind("overview")){chrome_overview_render(s,a);return;}
@@ -39,8 +64,11 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     int y=sheet.strip.y;
     cp.count=0;
     int idx=chrome_sheet_index(cp.kind);
-    icon(a,chrome_sheets[idx].glyph,16,y+15,24,ORANGE);
-    desktop_settings_label(a,(Rect){52,y+4,w-(chrome_kind("quick")?200:124),46},DESKTOP_FONT_TITLE,1,TEXT,s->title);
+    bool context=g_str_has_suffix(cp.kind,"-menu")||chrome_kind("home");
+    if(!context){
+        icon(a,chrome_sheets[idx].glyph,16,y+15,24,ORANGE);
+        desktop_settings_label(a,(Rect){52,y+4,w-(chrome_kind("quick")?200:124),46},DESKTOP_FONT_TITLE,1,TEXT,s->title);
+    }
     if(chrome_kind("quick")){
         chrome_control_tile((Rect){w-146,y+7,40,36},"",tr("Power"),NULL,A_POWER,3,"open","power",SHELL_WL_ROLE_BUTTON,-1,true);
         chrome_control_tile((Rect){w-100,y+7,40,36},"",tr("Settings"),NULL,ICON_GEAR,4,"launch","settings",SHELL_WL_ROLE_BUTTON,-1,true);
@@ -48,10 +76,11 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     if(chrome_kind("wifi")||chrome_kind("bluetooth")||chrome_kind("audio")){
         chrome_control_tile((Rect){w-100,y+7,40,36},"",tr("Quick settings"),NULL,ICON_BACK,3,"open","quick",SHELL_WL_ROLE_BUTTON,-1,true);
     }
-    if(!chrome_kind("window-menu")){
+    if(!context){
         chrome_control_tile((Rect){w-54,y+7,40,36},"",tr("Close"),NULL,ICON_CLOSE,1,"close","",SHELL_WL_ROLE_BUTTON,-1,true);
     }
-    sheet.view=(Rect){12,y+54,w-24,h-65-(cp.feedback[0]?34:0)};
+    int start=context?8:54,frame=start+11;
+    sheet.view=(Rect){12,y+start,w-24,h-frame-(cp.feedback[0]?34:0)};
     sheet.y=sheet.view.y;
     a->clip=sheet.view;a->clip_active=true;
     if(chrome_kind("quick"))chrome_quick();
@@ -59,6 +88,7 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     else if(chrome_kind("bluetooth"))chrome_bluetooth();
     else if(chrome_kind("audio"))chrome_audio_sheet();
     else if(chrome_kind("notifications"))chrome_notice_sheet();
+    else if(chrome_kind("home"))chrome_home_popup(a);
     else if(chrome_kind("launcher"))chrome_launcher_render();
     else if(chrome_kind("power"))chrome_power_sheet();
     else if(chrome_kind("editor"))chrome_editor_render();
@@ -69,7 +99,7 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     int top=chrome.fullscreen?0:chrome.top_height+4;
     int bottom=chrome.fullscreen?0:chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
     int cap=MAX(1,MIN(chrome_sheets[idx].height,chrome.height-top-bottom-16));
-    int want=CLAMP(sheet.y-sheet.view.y+65+(cp.feedback[0]?34:0),MIN(118,cap),cap);
+    int want=CLAMP(sheet.y-sheet.view.y+frame+(cp.feedback[0]?34:0),MIN(context?60:118,cap),cap);
     if(s->spec.height!=want)shell_wl_surface_set_size(s,s->spec.width,want);
     cp.extent=MAX(0,sheet.y-sheet.view.y-sheet.view.h);
     cp.scroll=MIN(cp.scroll,cp.extent);
@@ -110,7 +140,20 @@ static bool chrome_popup_action(ShellWlSurface *s,App *a,int id){
     if(chrome_kind("overview"))return chrome_overview_action(s,a,id);
     ChromeControl *c=chrome_find_control(id);if(!c)return false;
     ChromeControl active=*c;const char *cmd=active.command,*v=active.value;
-    if(!strcmp(cmd,"open"))chrome_popup_open(v);
+    if(!strcmp(cmd,"open")){
+        if(!strcmp(v,"widgets-menu")){
+            chrome_anchor_x=desktop_items.add_x;
+            chrome_anchor_y=desktop_items.add_y;
+        }
+        chrome_popup_open(v);
+    }
+    else if(!strcmp(cmd,"desktop-add")||!strcmp(cmd,"desktop-remove")){
+        desktop_item_change(cmd,v,desktop_items.add_x,desktop_items.add_y);
+        chrome_popup_close();
+    }else if(!strcmp(cmd,"desktop-place")){
+        copy(desktop_items.moving,sizeof(desktop_items.moving),v);
+        chrome_popup_close();
+    }
     else if(!strcmp(cmd,"workspace-list"))cp.confirm[0]=cp.confirm[0]?0:'1';
     else if(!strcmp(cmd,"workspace")){
         desktop_client_select_workspace(chrome.output,(uint32_t)strtoul(v,NULL,10));chrome_popup_close();
@@ -367,6 +410,7 @@ static void chrome_ipc_tick(void){
             }
         }else if(!strcmp(op,"dismiss"))chrome_popup_close();
         else if(!strcmp(op,"profile"))chrome_editor_accept(&j);
+        else if(!strcmp(op,"desktop-items"))desktop_items_accept(&j);
         else if(!strcmp(op,"bindings")&&chrome_kind("bindings"))chrome_bindings_accept(&j,json_get(&j,0,"config"));
         else if(!strcmp(op,"updates"))chrome_updates_accept(&j);
         else if(!strcmp(op,"apps-changed"))chrome_launcher_invalidate();

@@ -115,6 +115,7 @@ typedef enum { SHELL_WL_PRESS, SHELL_WL_MOTION, SHELL_WL_RELEASE, SHELL_WL_LEAVE
 
 typedef struct {
     void (*render)(ShellWlSurface *s,App *a);                    /* draw canvas strips and register buttons; NULL for a finish-only raster */
+    void (*background)(ShellWlSurface *s,App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid);
     void (*finish)(ShellWlSurface *s,App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid);
     bool (*action)(ShellWlSurface *s,App *a,int action);         /* a button was activated */
     /* x,y in surface-local logical pixels; button: BTN_* (0 for touch); for SHELL_WL_AXIS, x is the value */
@@ -562,8 +563,10 @@ SHELL_WL_API void shell_wl_surface_glass_body(ShellWlSurface *s,ShellWlBuffer *b
 
 /* The canvas strips of S into its buffer: 1:1 where the buffer's density is the canvas's, filtered otherwise. */
 static void shell_wl_surface_compose(const ShellWlSurface *s,const uint32_t *canvas,ShellWlBuffer *b,const ShellRasterGrid *grid){
-    size_t count=(size_t)b->width*(size_t)b->height;
-    for(size_t i=0;i<count;i++)b->pixels[i]=BG;
+    if(!s->spec.ops->background){
+        size_t count=(size_t)b->width*(size_t)b->height;
+        for(size_t i=0;i<count;i++)b->pixels[i]=BG;
+    }
     for(unsigned i=0;i<s->layout.count;i++){
         ShellGroup g=s->layout.groups[i];
         Rect d=layout_raster_box(grid,g.destination);
@@ -688,6 +691,7 @@ static bool shell_wl_surface_present(ShellWlSurface *s,App *a){
     (void)shell_wl_surface_raster(s,&grid.width,&grid.height);
     ShellWlBuffer *b=shell_wl_surface_buffer(s,grid.width,grid.height,!s->spec.opaque);
     if(!b)return errno==EAGAIN;
+    if(s->spec.ops->background)s->spec.ops->background(s,a,b,&grid);
     if(s->spec.ops->render){
         if(!shell_wl_surface_draw(s,a))return false;
         shell_wl_surface_compose(s,w->surface_canvas,b,&grid);
@@ -725,7 +729,7 @@ static void shell_wl_surface_pointer(ShellWlSurface *s,ShellWlPointerEvent event
     App *a=shell_wl.app;
     if(event!=SHELL_WL_AXIS){s->pointer_x=x;s->pointer_y=y;}
     if(s->spec.ops->pointer){
-        if(s->spec.ops->render)s->dirty=true;
+        if(s->spec.ops->render&&!s->spec.ops->background)s->dirty=true;
         if(s->spec.ops->pointer(s,a,event,x,y,button))return;
     }
     int hit=event==SHELL_WL_AXIS?s->hover:shell_wl_surface_hit(s,x,y);

@@ -3399,3 +3399,10 @@ Authentication required
 Authentication unavailable
 Select an account to authenticate
 Waiting for authentication
+Add to desktop
+Add widget
+Desktop item
+Desktop widgets
+Remove from desktop
+Text actions
+Wi-Fi off

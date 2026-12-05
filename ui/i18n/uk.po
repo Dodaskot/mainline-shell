@@ -10203,3 +10203,24 @@ msgstr "Виберіть обліковий запис"
 
 msgid "Waiting for authentication"
 msgstr "Очікування автентифікації"
+
+msgid "Add to desktop"
+msgstr "Додати на робочий стіл"
+
+msgid "Add widget"
+msgstr "Додати віджет"
+
+msgid "Desktop item"
+msgstr "Елемент робочого столу"
+
+msgid "Desktop widgets"
+msgstr "Віджети робочого столу"
+
+msgid "Remove from desktop"
+msgstr "Прибрати з робочого столу"
+
+msgid "Text actions"
+msgstr "Дії з текстом"
+
+msgid "Wi-Fi off"
+msgstr "Wi-Fi вимкнено"
