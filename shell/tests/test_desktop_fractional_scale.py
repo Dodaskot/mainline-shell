@@ -56,7 +56,7 @@ def committed_buffers(trace):
     return frames
 
 
-def exercise(stage, artifacts, helper, fallback):
+def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_reference=None):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -87,12 +87,21 @@ def exercise(stage, artifacts, helper, fallback):
         def run(*cmd):
             return subprocess.check_output(cmd, env=env, timeout=5)
 
-        run("wlr-randr", "--output", LEFT, "--custom-mode", "2560x1440@60Hz", "--scale", "1.5", "--pos", "0,0",
-            "--output", RIGHT, "--custom-mode", "1920x1080@60Hz", "--scale", "1.25", "--transform", "90",
-            "--pos", "1706,0")
+        if toolbar_reference:
+            left_scale, right_scale, right_mode, right_x = "2", "2", "2560x1920", "1280"
+        elif toolbar_ink:
+            left_scale, right_scale, right_mode, right_x = "1", "1.25", "2560x1920", "2560"
+        else:
+            left_scale, right_scale, right_mode, right_x = "1.5", "1.25", "1920x1080", "1706"
+        run("wlr-randr", "--output", LEFT, "--custom-mode", "2560x1440@60Hz", "--scale", left_scale, "--pos", "0,0",
+            "--output", RIGHT, "--custom-mode", right_mode + "@60Hz", "--scale", right_scale, "--transform", "90",
+            "--pos", f"{right_x},0")
         control = lib / "mainline-desktop-control"
-        run(control, "focus-output", LEFT)
+        run(control, "focus-output", RIGHT if toolbar_reference else LEFT)
         trace = artifacts / "files-wayland.log"
+        material_trace = artifacts / "files-material.log"
+        if toolbar_ink or toolbar_reference:
+            env["MAINLINE_MATERIAL_TRACE"] = str(material_trace)
         files = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "files"],
                                             dict(env, MAINLINE_SHELL_SIZE="833x702", WAYLAND_DEBUG="client",
                                                  MAINLINE_SHELL_PROFILE="1"), trace))
@@ -138,7 +147,10 @@ def exercise(stage, artifacts, helper, fallback):
 
         def click(box, actual):
             x, y = box[0] + box[2] // 2, box[1] + box[3] // 2
-            pointer.send(f"move {actual['x'] + x} {actual['y'] + y} 2570 1536")
+            outputs = [entry["rect"] for entry in state()["outputs"] if entry["active"]]
+            width = max(r["x"] + r["width"] for r in outputs)
+            height = max(r["y"] + r["height"] for r in outputs)
+            pointer.send(f"move {actual['x'] + x} {actual['y'] + y} {width} {height}")
             pointer.send("press")
             pointer.send("release")
 
@@ -165,16 +177,63 @@ def exercise(stage, artifacts, helper, fallback):
             run("grim", "-l", "1", "-o", output, artifacts / f"{label}.png")
             result["phases"][label] = {"geometry": view["rect"], "frame": frame, "controls": {
                 "Back": back, "New folder": control_box}}
+            if toolbar_ink or toolbar_reference:
+                ink = {}
+                for line in material_trace.read_text().splitlines():
+                    if fields := re.fullmatch(r"files-foreground ([^ ]+) (\d+) (\d+) (.+)", line):
+                        ink[fields[1]] = {"size": [int(fields[2]), int(fields[3])], "paint": fields[4]}
+                assert set(ink) == {"label", "back", "terminal", "grid-view"}, ink
+                assert all(ink[name]["paint"] in {"exact", "vector"} for name in ink if name != "label"), ink
+                assert re.fullmatch(r"(normal|ceramic) [0-9a-f]{64}", ink["label"]["paint"]), ink
+                result["phases"][label]["ink"] = ink
+            return view
 
-        move_sample(LEFT, 180, "qhd-150")
-        result["outputs"] = state()["outputs"]
-        recorded = len(committed_buffers(trace.read_text()))
-        run(control, "window", str(window(LEFT)["id"]), "move", RIGHT)
-        move_sample(RIGHT, 150, "portrait-125", recorded)
-        recorded = len(committed_buffers(trace.read_text()))
-        run(control, "window", str(window(RIGHT)["id"]), "move", LEFT)
-        move_sample(LEFT, 180, "qhd-150-return", recorded)
+        if toolbar_reference:
+            move_sample(RIGHT, 240, "200")
+            result["outputs"] = state()["outputs"]
+            baseline = json.loads(toolbar_reference.read_text())["phases"]["200"]
+            actual = result["phases"]["200"]
+            assert actual["ink"] == baseline["ink"] and actual["controls"] == baseline["controls"], (actual, baseline)
+        elif toolbar_ink:
+            low = move_sample(LEFT, 120, "100")
+            window_id = str(low["id"])
+            result["outputs"] = state()["outputs"]
+
+            def sample_after(output, numerator, label, *command):
+                recorded = len(committed_buffers(trace.read_text()))
+                run(*command)
+                assert str(move_sample(output, numerator, label, recorded)["id"]) == window_id
+
+            sample_after(RIGHT, 150, "125", control, "window", window_id, "move", RIGHT)
+            sample_after(RIGHT, 180, "150", "wlr-randr", "--output", RIGHT, "--scale", "1.5")
+            sample_after(RIGHT, 240, "200", "wlr-randr", "--output", RIGHT, "--scale", "2")
+            sample_after(LEFT, 120, "100-after-unplug", "wlr-randr", "--output", RIGHT, "--off")
+            run("wlr-randr", "--output", RIGHT, "--on", "--custom-mode", right_mode + "@60Hz",
+                "--scale", "2", "--transform", "90", "--pos", f"{right_x},0")
+            if not window(RIGHT):
+                run(control, "window", window_id, "move", RIGHT)
+            assert str(move_sample(RIGHT, 240, "200-after-replug")["id"]) == window_id
+            phases = result["phases"]
+            for role in phases["100"]["ink"]:
+                initial = phases["100"]["ink"][role]
+                assert initial == phases["100-after-unplug"]["ink"][role], (role, phases)
+                final = phases["200"]["ink"][role]
+                assert final == phases["200-after-replug"]["ink"][role], (role, phases)
+                assert all(abs(high - 2*low) <= 1 for low, high in zip(initial["size"], final["size"])), (role, phases)
+        else:
+            move_sample(LEFT, 180, "qhd-150")
+            result["outputs"] = state()["outputs"]
+            recorded = len(committed_buffers(trace.read_text()))
+            run(control, "window", str(window(LEFT)["id"]), "move", RIGHT)
+            move_sample(RIGHT, 150, "portrait-125", recorded)
+            recorded = len(committed_buffers(trace.read_text()))
+            run(control, "window", str(window(RIGHT)["id"]), "move", LEFT)
+            move_sample(LEFT, 180, "qhd-150-return", recorded)
         traffic = trace.read_text()
+        if toolbar_reference:
+            assert "canvas density 2.0x (outputs)" in traffic, "uniform 200% must use the 2x material canvas"
+        elif toolbar_ink:
+            assert "canvas density 2.0x" not in traffic, "mixed scale must keep the original material canvas"
         if fallback:
             assert not re.search(r'\.bind\([0-9]+, "wp_fractional_scale_manager_v1"', traffic)
             assert ".get_viewport(" not in traffic
@@ -189,7 +248,9 @@ def exercise(stage, artifacts, helper, fallback):
             assert "shell-profile glass frame=" in traffic and "CPU material fallback" not in traffic
         (artifacts / "results.json").write_text(json.dumps(result, indent=2) + "\n")
 
-    mode = "integer fallback without fractional-scale" if fallback else "125%/150% SHM and viewport"
+    mode = "uniform 200% and matching mixed-output toolbar ink" if toolbar_reference else (
+        "100%/125%/150%/200% toolbar ink and hotplug" if toolbar_ink else (
+            "integer fallback without fractional-scale" if fallback else "125%/150% SHM and viewport"))
     print(f"PASS {mode}, mixed-output transfer, two 40 lp controls and pointer hitboxes")
 
 
@@ -199,7 +260,11 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--helper", action="store_true", help="use the packaged GPU glass helper")
-    parser.add_argument("--fallback", action="store_true", help="expect a compositor without fractional-scale")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fallback", action="store_true", help="expect a compositor without fractional-scale")
+    mode.add_argument("--toolbar-ink", action="store_true", help="check the final Files toolbar raster across a DPI change and hotplug")
+    mode.add_argument("--toolbar-ink-reference", type=Path, help="compare a fresh uniform 200%% run with the mixed-DPI results.json")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.helper, args.fallback)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.helper, args.fallback, args.toolbar_ink,
+             args.toolbar_ink_reference)

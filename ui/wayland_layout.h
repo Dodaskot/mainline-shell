@@ -664,6 +664,108 @@ static void layout_file_foreground(const App *a,const ShellLayout *layout,uint32
     cairo_surface_destroy(surface);
 }
 
+static void layout_file_ink_path(cairo_t *cr,const double *points,unsigned count){
+    cairo_move_to(cr,points[0],points[1]);
+    for(unsigned n=1;n<count;n++)cairo_line_to(cr,points[n*2],points[n*2+1]);
+    cairo_stroke(cr);
+}
+
+static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color){
+    cairo_save(cr);
+    cairo_translate(cr,box.x,box.y);
+    cairo_scale(cr,box.w/48.,box.h/48.);
+    cairo_set_source_rgb(cr,((color>>16)&255u)/255.,((color>>8)&255u)/255.,(color&255u)/255.);
+    cairo_set_line_width(cr,3.7);
+    cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
+    switch(glyph){
+    case ICON_BACK:
+        layout_file_ink_path(cr,(const double[]){30,10,16,24,30,38},3);
+        break;
+    case ICON_TERMINAL:
+        layout_file_ink_path(cr,(const double[]){5,9,43,9,43,39,5,39,5,9},5);
+        layout_file_ink_path(cr,(const double[]){12,18,19,24,12,30},3);
+        layout_file_ink_path(cr,(const double[]){23,29,34,29},2);
+        break;
+    case FILE_INK_GRID:
+        for(int i=0;i<4;i++)cairo_rectangle(cr,2+(i%2)*26,3+(i/2)*26,18,17);
+        cairo_stroke(cr);
+        break;
+    case FILE_INK_LIST:
+        for(int i=0;i<3;i++)layout_file_ink_path(cr,(const double[]){2,6+i*18,46,6+i*18},2);
+        break;
+    }
+    cairo_restore(cr);
+}
+
+static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Rect box,DesktopFileInk part){
+    const int font=1;
+    const double scale=(double)box.h/part.box.h;
+    const char *label=tr("Terminal");
+    DesktopText *item=desktop_layout_scaled(label,font,part.box.w,1,box.h,false,scale);
+    cairo_surface_t *mask=desktop_layout_mask(item);
+    if(!mask)return;
+    const uint8_t *alpha=cairo_image_surface_get_data(mask);
+    int stride=cairo_image_surface_get_stride(mask),height=cairo_image_surface_get_height(mask);
+    int width=MIN(box.w,cairo_image_surface_get_width(mask));
+    int x0=box.x+(int)lround(text_fonts.title_dx*scale/1.5);
+    int y0=box.y+(int)lround(text_fonts.title_dy*scale/1.5);
+    bool ceramic=mainline_material_ceramic(font);
+    for(int y=MAX(y0,0);y<MIN(y0+height,grid->height);y++)for(int x=MAX(x0,0);x<MIN(x0+width,grid->width);x++){
+        int mx=x-x0,my=y-y0;
+        unsigned coverage=alpha[(size_t)my*stride+mx];
+        if(!coverage)continue;
+        uint32_t color=ceramic?ml_material_ceramic_ink(alpha,stride,height,mx,my,part.color):part.color;
+        uint32_t *target=pixels+(size_t)y*grid->width+x;
+        *target=canvas_blend(*target,color,coverage);
+    }
+    FILE *trace=mainline_material_trace();
+    if(trace){
+        char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,(gsize)stride*height);
+        fprintf(trace,"files-foreground label %d %d %s %s\n",box.w,box.h,ceramic?"ceramic":"normal",digest);
+        g_free(digest);
+    }
+}
+
+/* Stamp toolbar ink after reflow and framebuffer resampling. The source rectangles
+ * still drive pointer and AT-SPI geometry through the same logical layout. */
+static void layout_file_toolbar_foreground(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid){
+    if(!desktop_file_ink_count)return;
+    Bounds bounds={0,0,grid->width,grid->height};
+    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
+                                                               grid->width,grid->height,grid->width*4);
+    cairo_t *cr=cairo_create(surface);
+    for(unsigned i=0;i<desktop_file_ink_count;i++){
+        DesktopFileInk part=desktop_file_ink[i];
+        Rect logical;
+        if(!layout_control(layout,part.box,&logical))continue;
+        Rect box=layout_raster_box(grid,logical);
+        if(box.w<1||box.h<1)continue;
+        cairo_surface_flush(surface);
+        if(part.glyph==FILE_INK_TEXT){
+            layout_file_ink_text(pixels,grid,box,part);
+            cairo_surface_mark_dirty(surface);
+            continue;
+        }
+        const char *name=part.glyph==FILE_INK_LIST?"list-view":
+                         part.glyph==FILE_INK_GRID?"grid-view":mainline_material_icon_name(part.glyph);
+        const int size=MIN(box.w,box.h);
+        const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
+        unsigned level=mainline_material_level(part.color);
+        const MlMaterialIcon *asset=level?mainline_material_icon(name,MIN(logical.w,logical.h),size,
+                                                                 ML_MATERIAL_MAX_PX,true):NULL;
+        if(asset){
+            mainline_material_blit(pixels,grid->width,bounds,icon_box.x,icon_box.y,asset,level,false);
+            cairo_surface_mark_dirty(surface);
+        }else layout_file_ink_vector(cr,icon_box,part.glyph,part.color);
+        FILE *trace=mainline_material_trace();
+        if(trace)fprintf(trace,"files-foreground %s %d %d %s\n",name,box.w,box.h,asset?"exact":"vector");
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+}
+
 /* Extend the same sampling transform through the penumbra above a group. */
 static int layout_floor_ratio(int64_t numerator,int denominator){
     if(numerator<0)return (int)((numerator+1)/denominator)-1;

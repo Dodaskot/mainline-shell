@@ -2378,7 +2378,10 @@ static void shell_wl_render(App *a){
         }
     }
     a->painting_home_gutter=gutter;
+    desktop_file_ink_count=0;
+    desktop_file_defer_ink=true;
     render(a);
+    desktop_file_defer_ink=false;
     a->painting_home_gutter=false;
     if(mapped)a->backdrop=wall;
 }
@@ -2895,6 +2898,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         layout_compose(a,&w->page.layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
             layout_file_foreground(a,&w->page.layout,b->pixels,&grid);
+        layout_file_toolbar_foreground(&w->page.layout,b->pixels,&grid);
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         shell_wl_file_dialog_frame(b,&w->page.layout,&grid);

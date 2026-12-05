@@ -828,12 +828,26 @@ static void desktop_file_preview_draw(App *a){
     button(a,(Rect){left+16,top+306,width-32,38},"Open",D_FILE_PREVIEW_OPEN,ui_free(a),false,0);
 }
 
+enum { FILE_INK_TEXT=-1, FILE_INK_GRID=-2, FILE_INK_LIST=-3 };
+typedef struct { Rect box; int glyph; uint32_t color; } DesktopFileInk;
+static DesktopFileInk desktop_file_ink[4];
+static unsigned desktop_file_ink_count;
+static bool desktop_file_defer_ink;
+
+static bool desktop_file_queue_ink(const App *a,Rect box,int glyph,uint32_t color){
+    if(!desktop_file_defer_ink||!desktop_files_own_frame||!desktop_file_workspace(a)||
+       desktop_file_ink_count>=G_N_ELEMENTS(desktop_file_ink))return false;
+    desktop_file_ink[desktop_file_ink_count++]=(DesktopFileInk){box,glyph,color};
+    return true;
+}
+
 static void desktop_file_view_button(App *a,Rect r){
     static const char *const grid[LANGUAGE_COUNT]={"Grid","Сітка","Raster","Cuadrícula","Grille","Siatka"};
     static const char *const list[LANGUAGE_COUNT]={"List","Список","Liste","Lista","Liste","Lista"};
     surface(a,r,20,PANEL,D_FILE_VIEW);
     int x=r.x+r.w/2-17,y=r.y+r.h/2-15;
-    if(mainline_material_draw_named(a,desktop_files_grid?"list-view":"grid-view",x,y-2,34,TEXT));
+    if(desktop_file_queue_ink(a,(Rect){x,y-2,34,34},desktop_files_grid?FILE_INK_LIST:FILE_INK_GRID,TEXT));
+    else if(mainline_material_draw_named(a,desktop_files_grid?"list-view":"grid-view",x,y-2,34,TEXT));
     else if(desktop_files_grid){
         for(int i=0;i<3;i++)vector_line(a,x,y+i*13,x+34,y+i*13,3,TEXT);
     }else{
@@ -854,7 +868,9 @@ static void desktop_file_browser(App *a){
     int toolbar_height=desktop_files_own_frame?70:76;
     Rect back_button={28,toolbar_y,76,toolbar_height};
     surface(a,back_button,25,PANEL,back);
-    icon(a,ICON_BACK,49,129,34,can_back?TEXT:MUTED);
+    uint32_t back_ink=can_back?TEXT:MUTED;
+    if(!desktop_file_queue_ink(a,(Rect){49,129,34,34},ICON_BACK,back_ink))
+        icon(a,ICON_BACK,49,129,34,back_ink);
     register_labeled_button(a,back_button,back,can_back,0,tr("Back"));
     if(!workspace)text(a,124,111,3,TEXT,"Files");
     else{
@@ -863,8 +879,13 @@ static void desktop_file_browser(App *a){
         /* the approved toolbar: the action's icon beside its label */
         rounded(a,terminal,terminal.h/2>44?44:terminal.h/2,PANEL2);
         if(terminal_on&&pressed(a,D_FILE_TERMINAL)&&!desktop_pc_glass())veil(a,terminal,terminal.h/2,0xffffffu,24);
-        icon(a,ICON_TERMINAL,terminal.x+20,terminal.y+(terminal.h-32)/2,32,terminal_on?ORANGE:MUTED);
-        ellipsis(a,terminal.x+64,terminal.y+(terminal.h-30)/2,terminal.w-80,desktop_files_own_frame?1:0,terminal_on?TEXT:MUTED,"Terminal");
+        Rect symbol={terminal.x+20,terminal.y+(terminal.h-32)/2,32,32};
+        Rect label={terminal.x+64,terminal.y+(terminal.h-30)/2,terminal.w-80,36};
+        uint32_t symbol_ink=terminal_on?ORANGE:MUTED,label_ink=terminal_on?TEXT:MUTED;
+        if(!desktop_file_queue_ink(a,symbol,ICON_TERMINAL,symbol_ink))
+            icon(a,ICON_TERMINAL,symbol.x,symbol.y,symbol.w,symbol_ink);
+        if(!desktop_file_queue_ink(a,label,FILE_INK_TEXT,label_ink))
+            ellipsis(a,label.x,label.y,label.w,desktop_files_own_frame?1:0,label_ink,"Terminal");
         register_labeled_button(a,terminal,D_FILE_TERMINAL,terminal_on,0,tr("Terminal"));
         desktop_file_view_button(a,(Rect){324,toolbar_y,76,toolbar_height});
         bool new_folder=!a->job.pid&&files_writable(a)&&!a->fs_select;

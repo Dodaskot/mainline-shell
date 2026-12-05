@@ -28,7 +28,8 @@ typedef struct {
     char *text;
     int font, width, max_lines, spacing;
     int material, semantic, baseline;
-    double heavy;  /* the round outline's width in native pixels, 0 for the face as drawn */
+    double heavy;  /* the round outline's width in raster pixels, 0 for the face as drawn */
+    double pixels_per_unit;
     bool strong;
     uint32_t hash;
     bool center;
@@ -72,7 +73,8 @@ static bool desktop_text_pc_strong(int font, bool material)
     return material && desktop_pc_window() && (font == DESKTOP_FONT_TITLE || font == DESKTOP_FONT_CAPTION || desktop_text_strong);
 }
 
-static DesktopText *desktop_layout(const char *s, int font, int width, int max_lines, int spacing, bool center)
+static DesktopText *desktop_layout_scaled(const char *s, int font, int width, int max_lines,
+                                          int spacing, bool center, double pixels_per_unit)
 {
     /* With Mainline Luma every label of a frame comes here: keep a frame's worth. */
     const char *family = mainline_material_font();
@@ -87,7 +89,7 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     for (size_t i = 0; i < G_N_ELEMENTS(cache); i++) {
         DesktopText *item = &cache[i];
         if (item->text && item->hash == hash && item->material == material && item->semantic == semantic &&
-            item->strong == strong &&
+            item->strong == strong && item->pixels_per_unit == pixels_per_unit &&
             item->font == font && item->width == width && item->max_lines == max_lines &&
             item->spacing == spacing && item->center == center && strcmp(item->text, s) == 0) return item;
     }
@@ -96,7 +98,7 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     g_free(item->text);
     if (item->mask) cairo_surface_destroy(item->mask);
     *item = (DesktopText){ .font = font, .width = width, .max_lines = max_lines, .spacing = spacing, .center = center,
-                           .material = material, .semantic = semantic, .hash = hash };
+                           .material = material, .semantic = semantic, .hash = hash, .pixels_per_unit = pixels_per_unit };
     size_t bytes = strnlen(s, 8192);
     /* A line cannot occupy more than this on our canvas. Bound shaping work
        for long file previews and clipboard content. */
@@ -113,11 +115,12 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     /* Sizes and baselines are 1.5x canvas pixels; a denser canvas scales them (native_canvas.h). */
     double pixels = semantic >= 0 ? glass_font_size_eighths[semantic] / 8.0 : size[font];
     item->baseline = semantic >= 0 ? glass_font_baseline[semantic] : baseline[font];
-    if (canvas_half != 3) item->baseline = (int)lround(item->baseline * (double)canvas_ratio);
+    const double ratio = pixels_per_unit / 1.5;
+    item->baseline = (int)lround(item->baseline * ratio);
     pango_font_description_set_family(desc, font == 4 || font == 5 ? "monospace" : material ? family : "sans-serif");
     item->strong = strong;
     /* Body-sized names take a lighter outline: at 3.5% their counters closed (OCR read Screen as Seresn). */
-    item->heavy = strong ? (font == DESKTOP_FONT_TITLE || font == DESKTOP_FONT_CAPTION || pixels >= 25 ? .035 : .024) * pixels * (double)canvas_ratio :
+    item->heavy = strong ? (font == DESKTOP_FONT_TITLE || font == DESKTOP_FONT_CAPTION || pixels >= 25 ? .035 : .024) * pixels * ratio :
                   desktop_text_heavy(font);
     int font_weight = semantic >= 0 ? glass_font_weight[semantic] : weight[font];
     /* Luma has Regular and Semibold. Its Regular draws 14-17% less ink than the Adwaita Sans it
@@ -126,12 +129,12 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
        Medium weight (measured), so it sets every label but large Regular display text. */
     if (material) font_weight = font_weight >= 500 || pixels < 40 ? 600 : 400;
     pango_font_description_set_weight(desc, (PangoWeight)font_weight);
-    pango_font_description_set_absolute_size(desc, pixels * (double)canvas_ratio * PANGO_SCALE);
+    pango_font_description_set_absolute_size(desc, pixels * ratio * PANGO_SCALE);
     pango_layout_set_font_description(item->layout, desc);
     pango_font_description_free(desc);
     pango_layout_set_text(item->layout, item->text, -1);
     if (width >= 0) {
-        pango_layout_set_width(item->layout, nx(width) * PANGO_SCALE);
+        pango_layout_set_width(item->layout, (int)lround(width * pixels_per_unit) * PANGO_SCALE);
         pango_layout_set_wrap(item->layout, PANGO_WRAP_WORD_CHAR);
         pango_layout_set_ellipsize(item->layout, PANGO_ELLIPSIZE_END);
         pango_layout_set_height(item->layout, -max_lines);
@@ -143,12 +146,18 @@ static DesktopText *desktop_layout(const char *s, int font, int width, int max_l
     return item;
 }
 
-static void desktop_paint_layout(App *a, int px, int py, uint32_t color, DesktopText *item)
+static DesktopText *desktop_layout(const char *s, int font, int width, int max_lines, int spacing, bool center)
+{
+    return desktop_layout_scaled(s, font, width, max_lines, spacing, center, canvas_unit);
+}
+
+static cairo_surface_t *desktop_layout_mask(DesktopText *item)
 {
     /* The raster uses the same native-pixel baselines and line spacing as the
        surrounding atlas. Its A8 rows feed the existing glass ink compositor. */
     if (!item->mask) {
-        int width = MIN(item->width >= 0 ? nx(item->width) : item->measured + 4, NW);
+        int width = MIN(item->width >= 0 ? (int)lround(item->width * item->pixels_per_unit) :
+                        item->measured + 4, CANVAS_MAX_WIDTH);
         int height = item->lines * item->spacing;
         /* A line box tighter than the face cut the tails off its last line: a caption's 26 lp title in a
            30 lp line lost the bottom of the g in «Light and glass» (2026-12-04, the owner's phone). The
@@ -159,8 +168,8 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
             int below = ink.y + ink.height + (int)ceil(item->heavy / 2) + 1;
             height = MAX(height, item->baseline + (item->lines - 1) * item->spacing + below);
         }
-        height = MIN(height, NH);
-        if (width < 1 || height < 1) return;
+        height = MIN(height, CANVAS_MAX_HEIGHT);
+        if (width < 1 || height < 1) return NULL;
         item->mask = cairo_image_surface_create(CAIRO_FORMAT_A8, width, height);
         cairo_t *cr = cairo_create(item->mask);
         cairo_set_source_rgba(cr, 1, 1, 1, 1);
@@ -183,7 +192,12 @@ static void desktop_paint_layout(App *a, int px, int py, uint32_t color, Desktop
         cairo_destroy(cr);
         cairo_surface_flush(item->mask);
     }
-    if (cairo_surface_status(item->mask) != CAIRO_STATUS_SUCCESS) return;
+    return cairo_surface_status(item->mask) == CAIRO_STATUS_SUCCESS ? item->mask : NULL;
+}
+
+static void desktop_paint_layout(App *a, int px, int py, uint32_t color, DesktopText *item)
+{
+    if (!desktop_layout_mask(item)) return;
     if (item->material && mainline_material_ceramic(item->font))
         mainline_material_text_mask(a, px, py, cairo_image_surface_get_stride(item->mask),
                                     cairo_image_surface_get_height(item->mask), cairo_image_surface_get_data(item->mask), color);
