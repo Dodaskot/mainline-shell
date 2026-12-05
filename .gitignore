@@ -17,3 +17,5 @@ __pycache__/
 *.a22xtheme
 /ui/font_w7.h
 /ui/app_icons_data.h
+ui/terminal-model-test
+ui/shell-terminal-model-test
