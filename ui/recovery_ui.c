@@ -376,7 +376,8 @@ typedef struct {
     int web_frames_fd,web_frame_source;bool web_pixels_stale;
     size_t web_slot_pixels;
     unsigned web_viewport_generation,web_frame_generation;
-    int web_viewport_width,web_viewport_height;
+    int web_viewport_width,web_viewport_height;  /* device pixels the page is drawn at */
+    int web_css_width,web_css_height;            /* the same viewport in the page's CSS pixels */
     bool web_loading;int web_download;uint64_t web_ring_at;uint32_t web_ring_bg[WEB_RING_PIXELS];
     uint32_t *web_map,*web_frame;char web_note[192],web_url[2049],web_entry[2049],web_last_url[2049];
     uint64_t web_caret_at;  /* the address field's caret blinks from here; typing restarts it on */
@@ -901,6 +902,7 @@ static void desktop_settings_label(App *,Rect,int,int,uint32_t,const char *);
 static void desktop_settings_tile(App *,Rect,int,int,int);
 static Rect desktop_home_viewport(const App *a);
 static bool desktop_browser_native(void);
+static void shell_wl_browser_pixels(const App *a,Rect view,int *width,int *height);
 static bool desktop_browser_start_scrolls(const App *a);
 static Rect desktop_browser_start_viewport(void);
 static void desktop_file_browser(App *a);
