@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Mobile Shell navigation above external Wayland applications."""
+"""Mobile Shell session services beside the renderer.
+
+In the Sway session this draws the navigation edge above external applications. In the direct
+phone session the renderer draws its one bar itself, on its pages and under an external
+application alike; here only the control socket and the on-screen keyboard remain.
+"""
 import json
 import locale
 import os
@@ -98,9 +103,10 @@ class Navigation:
             )
             self.events = Gio.DataInputStream.new(self.subscription.get_stdout_pipe())
             self.events.read_line_async(GLib.PRIORITY_DEFAULT, None, self.event)
-        self.display.connect("monitor-added", lambda *_: self.refresh())
-        self.display.connect("monitor-removed", lambda *_: self.refresh())
-        self.refresh()
+        if not direct:
+            self.display.connect("monitor-added", lambda *_: self.refresh())
+            self.display.connect("monitor-removed", lambda *_: self.refresh())
+            self.refresh()
 
     def control_event(self, _fd, _condition):
         message = self.control.recv(64)
@@ -109,7 +115,7 @@ class Navigation:
         elif message == b"keyboard-hide":
             self.set_keyboard_visible(False)
         elif message == b"preferences-changed":
-            self.update_bars()
+            self.keyboard.preferences_changed()
         elif message == b"external-app-available":
             self.external_app = True
         elif message == b"external-app-unavailable":
@@ -132,11 +138,6 @@ class Navigation:
             pass
 
     def go_page(self, page):
-        if self.direct:
-            if self.keyboard.shown:
-                self.keyboard.set_visible(False)
-            self.select_page(page)
-            return
         result = subprocess.run(["swaymsg", "-q", 'workspace "1: Home"'], check=False)
         if result.returncode == 0:
             # Sway delivers the focus event before this request. The page named
@@ -170,21 +171,12 @@ class Navigation:
         window.set_name("mainline-edge")
         window.set_title("Mainline Shell navigation")
         GtkLayerShell.init_for_window(window)
-        if self.direct:
-            # The promoted shell overlay covers this bar. The compositor
-            # keeps the top layer visible over fullscreen mobile clients.
-            GtkLayerShell.set_namespace(window, "mainline-mobile-navigation")
-            GtkLayerShell.set_layer(window, GtkLayerShell.Layer.TOP)
-        else:
-            GtkLayerShell.set_namespace(window, "mainline-navigation")
-            GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_namespace(window, "mainline-navigation")
+        GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_monitor(window, monitor)
         for edge in (GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
             GtkLayerShell.set_anchor(window, edge, True)
-        if self.direct:
-            GtkLayerShell.auto_exclusive_zone_enable(window)
-        else:
-            GtkLayerShell.set_exclusive_zone(window, -1)
+        GtkLayerShell.set_exclusive_zone(window, -1)
         GtkLayerShell.set_keyboard_mode(window, GtkLayerShell.KeyboardMode.NONE)
 
         row = Gtk.Box(homogeneous=True, spacing=4)
@@ -195,10 +187,6 @@ class Navigation:
         css = Gtk.CssProvider()
         css.load_from_data(b"""
             #mainline-edge { background: transparent; }
-            /* The direct session reserves this strip: nothing lies beneath it, so
-               it paints its own calm ground instead of the compositor's black. */
-            #mainline-edge.direct { background: linear-gradient(to bottom, #171b26, #10131b); }
-            #mainline-edge.direct.light { background: linear-gradient(to bottom, #e9eef9, #dfe7f6); }
             /* Glass: a light rim and a soft shadow, never a dark outline. */
             #mainline-pages {
                 background: rgba(34, 40, 57, 0.92); color: #f0f3f8;
@@ -236,18 +224,10 @@ class Navigation:
         """ + desktop_material.family_css("#mainline-pages").encode())
         touch = HandleTouch(self)
         window.connect("unmap", touch.reset)
-        if self.direct:
-            window.get_style_context().add_class("direct")
-            # The native lower edge includes the padding around the buttons.
-            # A button consumes its own touch before it reaches this fallback.
-            window.add_events(Gdk.EventMask.TOUCH_MASK)
-            window.connect("touch-event", touch.event, "home")
         window.navigation_widgets = []
         window.navigation_row = row
         for page, glyph in zip(PAGES, SYMBOLS):
             button = Gtk.Button()
-            if self.direct:
-                button.set_size_request(-1, 48)
             button.set_relief(Gtk.ReliefStyle.NONE)
             button.set_can_focus(False)
             button.connect("clicked", lambda _button, target=page: self.go_page(target))
@@ -311,14 +291,12 @@ class Navigation:
         return False
 
     def refresh(self):
-        outputs = {}
-        if not self.direct:
-            info = subprocess.run(["swaymsg", "-r", "-t", "get_outputs"],
-                                  capture_output=True, check=False)
-            if info.returncode:
-                return
-            outputs = {(out["rect"]["x"], out["rect"]["y"]): out.get("current_workspace")
-                       for out in json.loads(info.stdout) if out["active"]}
+        info = subprocess.run(["swaymsg", "-r", "-t", "get_outputs"],
+                              capture_output=True, check=False)
+        if info.returncode:
+            return
+        outputs = {(out["rect"]["x"], out["rect"]["y"]): out.get("current_workspace")
+                   for out in json.loads(info.stdout) if out["active"]}
         monitors = {self.display.get_monitor(i) for i in range(self.display.get_n_monitors())}
         for removed in self.windows.keys() - monitors:
             self.windows.pop(removed).destroy()

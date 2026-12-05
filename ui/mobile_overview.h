@@ -61,6 +61,7 @@ static void mobile_reveal_settle(App *a,float to){
 
 /* The overview shown at once, the page it rose from kept to draw under it while the cards are on their way. */
 static void mobile_reveal_enter(App *a,int from){
+    if(mobile_dock_alone)wayland_mobile_raise();  /* a swipe up from the bar under an external application */
     desktop_state.search_keyboard=false;desktop_state.edit_pins=false;desktop_state.selected_pin=0;
     desktop_view_from=from;
     desktop_state.view=2;a->home_scroll=0;a->shell.tab=desktop_selected_tab(a);a->focus=-1;a->dirty=true;

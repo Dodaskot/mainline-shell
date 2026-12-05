@@ -957,6 +957,10 @@ static uint32_t wayland_window_id(int index);
 static bool wayland_window_activate_id(uint32_t id);
 static bool wayland_window_close_id(uint32_t id);
 static void wayland_home_hide(void);
+static void wayland_mobile_raise(void);
+static bool mobile_dock_pointer(App*a,bool down,int x,int y);
+static bool mobile_dock_popup_open(void);
+static void mobile_dock_dismiss_popup(App*a);
 /* Installer-only raster logos are not included in the shell binary. */
 #define A22X_APP_ICONS_DATA_H
 #define APP_ICON_PX 72
@@ -12021,6 +12025,7 @@ static void tap_action(App*a,int id){
 #ifdef MAINLINE_SHELL
     /* The recovery navigator owns enum screens; desktop navigation owns Home,
        Applications and real compositor windows. Keep its gestures on that path. */
+    if(desktop_mobile_session&&id==A_NAV_BACK&&mobile_dock_popup_open()){mobile_dock_dismiss_popup(a);return;}
     if(desktop_mode&&(id==A_NAV_HOME||id==A_NAV_TERMINAL||
        (id==A_NAV_BACK&&a->screen==HOME&&!a->qs.visible))){
         (void)desktop_action(a,id==A_NAV_BACK?A_BACK:id);return;
@@ -12220,6 +12225,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
     }
     if(sound_pointer(a,down,x,y))return;
 #ifdef MAINLINE_SHELL
+    if(desktop_mobile_session&&mobile_dock_pointer(a,down,x,y))return;
     if(mobile_overview_reveal_pointer(a,down,x,y))return;
 #endif
     if(nav_gesture(a,down,x,y,now))return;

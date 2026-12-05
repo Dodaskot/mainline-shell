@@ -1204,6 +1204,11 @@ static void desktop_caption(App *a)
 }
 static bool desktop_action(App*a,int id){
     if(desktop_window_page&&desktop_caption_action(a,id))return true;
+    if(desktop_mobile_session&&mobile_dock_action(a,id))return true;
+    /* Home, Apps and the overview asked from the bar under an external application: the shell comes forward. */
+    if(mobile_dock_alone&&((id>=A_TAB&&id<A_TAB+TAB_COUNT)||id==A_NAV_HOME||id==A_NAV_TERMINAL||id==D_HOME||
+                           id==D_APPS||id==D_TASKS||id==D_DOCK_PANEL))wayland_mobile_raise();
+    if(id==D_DOCK_PANEL){if(a->qs.visible)qs_close(a);else qs_open(a,true);return true;}
     if(id==D_TRASH_RESTORE){
         if(a->screen==FILE_BROWSER&&ui_free(a)&&a->fs_restore_batch[0]){
             FileRequest q=file_request(a,J_FS_TRASH_RESTORE);

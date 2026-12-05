@@ -238,26 +238,19 @@ static Rect mobile_panel_meet(Rect r,Rect s){
     return (Rect){x0,y0,MAX(0,x1-x0),MAX(0,y1-y0)};
 }
 
-/* The landscape navigation: a column of the four destinations; the Panel's key a raised lavender pill as on the
-   bottom bar, each other key glowing under the finger. */
+/* The landscape navigation: the bar as a column beside the sheet, Home at its top, Apps at its bottom and the open
+   applications between them; it grows upward with them (the bar's one exception) until it fills the height. */
 static void mobile_panel_left_nav(App *a){
     if(!mobile_panel_side()){mobile_home_nav(a);return;}
     Rect sheet=mobile_panel_frame(a).sheet;
     int left=MOBILE_PAGE_MARGIN_LP,width=MIN(152,sheet.x-left-MOBILE_GRID_GAP_LP);
-    Rect bar={left,mobile_home_height()-231,width,215};
-    desktop_settings_tile(a,bar,0,22,-1);
-    static const int glyphs[]={ICON_HOME,ICON_LAYERS,ICON_OVERVIEW,ICON_TUNE};
-    for(int n=0;n<TAB_COUNT;n++){
-        Rect key={bar.x+5,bar.y+5+n*52,bar.w-10,MOBILE_CONTROL_LP};
-        const char *label=desktop_tab_label(n);
-        if(n==TAB_TOOLS){
-            if(ui_effects==FX_OFF)veil(a,key,16,ui_theme->tile_fill[3],255u);
-            else{desktop_settings_tile(a,key,0,16,-1);veil(a,key,16,ui_theme->tile_fill[3],60u);}
-        }else if(mobile_panel_touched(a,key,A_TAB+n))mobile_touch_glow(a,key,16,3,pressed(a,A_TAB+n));
-        icon(a,glyphs[n],key.x+10,key.y+12,MOBILE_ICON_LP,ORANGE);
-        mobile_home_label(a,(Rect){key.x+42,key.y,key.w-48,key.h},MOBILE_FONT_LABEL_BOLD,1,TEXT,label,false);
-        register_labeled_button(a,key,A_TAB+n,true,0,label);
-    }
+    int bottom=mobile_home_height()-16,keys=10+2*MOBILE_CONTROL_LP+4;
+    MobileDock open;
+    mobile_dock_collect(&open);
+    int room=bottom-MOBILE_HOME_STATUS_HEIGHT-keys-8;
+    int icons=open.count?MIN(open.count*52,MAX(52,room/52*52))+4:0;
+    Rect bar={left,bottom-keys-icons,width,keys+icons};
+    mobile_dock_draw(a,bar,true);
 }
 
 /* Settings and Close: round glass keys beside the title, as the reference's gear. */

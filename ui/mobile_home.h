@@ -198,6 +198,8 @@ static void mobile_home_button(App *a,Rect r,int id,int glyph,const char *label,
     register_labeled_button(a,r,id,enabled,0,label);
 }
 
+#include "mobile_dock.h"
+
 static void mobile_home_status(App *a,const char *clock){
     int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();
     mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);
@@ -224,28 +226,16 @@ static void mobile_home_status(App *a,const char *clock){
     }
     if(a->bt.known&&a->bt.available&&a->bt.powered)
         icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);
+    /* The Panel has no key in the bar any more: it comes down from the top edge, and the status readings are its
+       key for a tap, the keyboard and a screen reader. */
+    register_labeled_button(a,(Rect){w-x-112,0,112+x,MOBILE_HOME_STATUS_HEIGHT-4},D_DOCK_PANEL,true,0,desktop_tab_label(TAB_TOOLS));
 }
 
+/* The bar: Home, the open applications, Apps (mobile_dock.h). It stands at one place on every page and under an
+   external application, and is never drawn a second time. */
 static void mobile_home_nav(App *a){
     Rect bar={MOBILE_PAGE_MARGIN_LP,mobile_home_nav_top(a),mobile_home_width()-2*MOBILE_PAGE_MARGIN_LP,MOBILE_BAR_LP};
-    desktop_settings_tile(a,bar,0,24,-1);
-    static const int glyphs[]={ICON_HOME,ICON_LAYERS,ICON_OVERVIEW,ICON_TUNE};
-    for(int n=0;n<TAB_COUNT;n++){
-        int left=bar.x+n*bar.w/TAB_COUNT,right=bar.x+(n+1)*bar.w/TAB_COUNT;
-        Rect key={left+3,bar.y+3,right-left-6,bar.h-6};
-        bool selected=n==desktop_selected_tab(a);
-        /* The destination shown is a raised glass pill (2026-12-04, the owner's Home reference), lightly lavender;
-           every icon keeps its glass colour and every label is bold. Minimal marks it with a tonal pill. */
-        if(selected){
-            if(ui_effects==FX_OFF)veil(a,key,20,ui_theme->tile_fill[3],255u);
-            else{desktop_settings_tile(a,key,0,20,-1);veil(a,key,20,ui_theme->tile_fill[3],60u);}
-        }else if(pressed(a,A_TAB+n)||(a->mouse_shown&&inside(key,a->mouse_x,a->mouse_y)))
-            mobile_touch_glow(a,key,20,3,pressed(a,A_TAB+n));
-        icon(a,glyphs[n],key.x+(key.w-26)/2,key.y+4,26,ORANGE);
-        const char *label=desktop_tab_label(n);
-        mobile_home_label(a,(Rect){key.x+3,key.y+31,key.w-6,24},MOBILE_FONT_LABEL_BOLD,1,TEXT,label,true);
-        register_labeled_button(a,key,A_TAB+n,true,0,label);
-    }
+    mobile_dock_draw(a,bar,false);
     if(a->nav_mode==NAV_GESTURES){
         int width=MIN(126,bar.w/2);
         flat_fill(a,(Rect){(mobile_home_width()-width)/2,mobile_home_height()-9,width,4},2,MUTED);
@@ -653,6 +643,8 @@ static void mobile_apps_draw(App *a,MobileAppsLayout layout){
 
 static void render_mobile_home(App *a){
     char clock[24],date[128];
+    /* under an external application the shell shows its bar alone */
+    if(mobile_dock_alone){mobile_home_nav(a);return;}
     clock_text(a,clock,sizeof(clock),date,sizeof(date));
     if(desktop_state.view==1){
         MobileAppsLayout layout=mobile_apps_layout(a);

@@ -27,7 +27,7 @@ typedef struct {
     uint32_t *pixels;
     size_t bytes;
     int width,height;
-    bool busy;
+    bool busy,alpha;
 } ShellWlBuffer;
 typedef struct {
     struct zwlr_foreign_toplevel_handle_v1 *handle;
@@ -92,6 +92,11 @@ typedef struct {
     struct wp_fractional_scale_v1 *fractional_scale;
     struct wp_viewporter *viewporter;
     struct wp_viewport *viewport;
+    /* The phone's bar under an external application: the layer surface is then only the strip at the bottom of
+       the output, and shows that strip of the frame. geometry is the SHELL_GEOMETRY_* last committed, with the
+       surface size and strip height it was committed for; strip_offset maps the strip's rows to the frame's. */
+    struct wp_viewport *strip_viewport;
+    int geometry,geometry_width,geometry_height,strip_height,strip_offset,touch_offset;
     uint32_t preferred_scale;
     bool media_fullscreen;
     struct zwlr_layer_surface_v1 *layer_surface;
@@ -132,6 +137,9 @@ typedef struct {
     int pid_fd;
 } ShellWayland;
 static ShellWayland shell_wl={.touch_id=-1,.pid_fd=-1};
+enum { SHELL_GEOMETRY_PAGE, SHELL_GEOMETRY_STRIP, SHELL_GEOMETRY_TALL };
+static bool shell_wl_output_logical(const ShellWayland *w,int *width,int *height);
+static bool shell_wl_size(int width,int height);
 static volatile sig_atomic_t shell_wl_toggle, shell_wl_home, shell_wl_apps, shell_wl_windows, shell_wl_panel, shell_wl_caption;
 static void shell_wl_update_cursor(ShellWayland *w,bool force);
 
@@ -381,6 +389,14 @@ static bool wayland_window_close_id(uint32_t id){
     return false;
 }
 static bool wayland_has_window_management(void){return shell_wl.toplevel_manager!=NULL;}
+/* How recently the window was in front (larger is later), and whether it is the active one. */
+static int wayland_window_order_of(int index,bool *active){
+    ShellWlWindow*w=shell_wl_window(index);
+    if(active)*active=w&&w->active;
+    return w?(int)MIN(w->activation_order,(uint64_t)INT_MAX):0;
+}
+/* An external application is in front: the shell keeps only its bar under it. */
+static bool wayland_mobile_app_front(void){return shell_wl.mobile&&!shell_wl.overlay;}
 static bool shell_wl_mobile_control(const char *action){
     const char *path=getenv("MAINLINE_SHELL_MOBILE_CONTROL");
     struct sockaddr_un address={.sun_family=AF_UNIX};
@@ -410,18 +426,25 @@ static void shell_wl_set_overlay(bool overlay){
     if((!w->layer_surface&&!w->mobile)||w->overlay==overlay||w->layer_version<2)return;
     w->overlay=overlay;
     if(!w->layer_surface)return;
-    zwlr_layer_surface_v1_set_layer(w->layer_surface,overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
-                                   ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
     if(w->mobile){
-        /* A shell page has its own navigation and keyboard. Fill the output
-         * while the external keyboard releases its reserved area. */
-        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,overlay?-1:0);
+        /* A shell page fills the output and has its own keyboard; an external application has the output above
+         * the bar. The surface changes with the frame drawn for it (shell_wl_layer_geometry), never before. */
         if(overlay)(void)shell_wl_mobile_control("keyboard-hide");
         else shell_wl_clear_selection(w);
+        w->app->dirty=true;
+        return;
     }
+    zwlr_layer_surface_v1_set_layer(w->layer_surface,overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+                                   ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
     shell_wl_layer_keyboard(overlay);wl_surface_commit(w->surface);wl_display_flush(w->display);
 }
 static void wayland_home_hide(void){shell_wl_set_overlay(false);}
+/* A key of the bar under an external application opens a page of the shell: the shell takes the output again. */
+static void wayland_mobile_raise(void){
+    if(!shell_wl.mobile||shell_wl.overlay)return;
+    shell_wl_set_overlay(true);
+    mobile_dock_alone=false;
+}
 static bool wayland_mobile_keyboard_available(void){
     return shell_wl.mobile&&shell_wl_visible_apps();
 }
@@ -583,6 +606,11 @@ static void shell_wl_output_done(void*data,struct wl_output*output){
     (void)data;(void)output;
     shell_wl_scale_update();
     if(shell_wl.app->screen==SYSTEM)shell_wl.app->dirty=true;
+    ShellWayland *w=&shell_wl;
+    int width,height;
+    /* As the bar's strip the surface learns only its width from a configure: the output gives the rest. */
+    if(w->mobile&&w->configured&&w->geometry!=SHELL_GEOMETRY_PAGE&&shell_wl_output_logical(w,&width,&height)&&
+       (width!=w->width||height!=w->height)&&shell_wl_size(width,height))w->app->dirty=true;
 }
 static void shell_wl_output_scale(void*data,struct wl_output*output,int32_t scale){
     (void)output;ShellWlOutput*o=data;o->scale=scale<1?1:scale>8?8:scale;shell_wl_scale_update();
@@ -624,11 +652,17 @@ static void shell_wl_buffer_free(ShellWlBuffer*b){
     if(b->pixels)munmap(b->pixels,b->bytes);
     memset(b,0,sizeof(*b));
 }
+/* The frame under an external application with an icon's windows held above it lets the application show
+   through around them: only that frame has an alpha channel. */
+static bool shell_wl_frame_alpha(const ShellWayland *w){
+    return w->mobile&&!w->overlay&&mobile_dock_popup_open();
+}
 static ShellWlBuffer*shell_wl_buffer(int width,int height){
     ShellWayland*w=&shell_wl;errno=ENOMEM;
+    bool alpha=desktop_own_glass_frame||shell_wl_frame_alpha(w);
     for(int n=0;n<MS_WL_BUFFERS;n++){
         ShellWlBuffer*b=&w->buffers[n];if(b->busy)continue;
-        if(b->buffer&&(b->width!=width||b->height!=height))shell_wl_buffer_free(b);
+        if(b->buffer&&(b->width!=width||b->height!=height||b->alpha!=alpha))shell_wl_buffer_free(b);
         if(b->buffer)return b;
         size_t bytes=(size_t)width*(size_t)height*4u;
         int fd=memfd_create("mainline-shell-frame",MFD_CLOEXEC|MFD_ALLOW_SEALING);
@@ -638,11 +672,11 @@ static ShellWlBuffer*shell_wl_buffer(int width,int height){
         if(p==MAP_FAILED){close(fd);return NULL;}
         struct wl_shm_pool*pool=wl_shm_create_pool(w->shm,fd,(int)bytes);
         if(!pool){munmap(p,bytes);close(fd);return NULL;}
-        uint32_t format=desktop_own_glass_frame?WL_SHM_FORMAT_ARGB8888:WL_SHM_FORMAT_XRGB8888;
+        uint32_t format=alpha?WL_SHM_FORMAT_ARGB8888:WL_SHM_FORMAT_XRGB8888;
         b->buffer=wl_shm_pool_create_buffer(pool,0,width,height,width*4,format);
         wl_shm_pool_destroy(pool);close(fd);
         if(!b->buffer){munmap(p,bytes);return NULL;}
-        b->pixels=p;b->bytes=bytes;b->width=width;b->height=height;
+        b->pixels=p;b->bytes=bytes;b->width=width;b->height=height;b->alpha=alpha;
         wl_buffer_add_listener(b->buffer,&shell_wl_buffer_listener,b);return b;
     }
     errno=EAGAIN;return NULL;
@@ -682,7 +716,8 @@ static void shell_wl_motion(App *a){
     ShellWayland *w=&shell_wl;
     const ShellWlOutput *panel=shell_wl_motion_output(w);
     bool lit=ui_effects==FX_MAX||(gg.ready&&gg_readable());
-    bool want=panel&&w->configured&&a->glass_motion&&lit&&glass_theme_profile()!=0&&!a->locked;
+    /* under an external application only the bar shows: its light rests, and the sensor with it */
+    bool want=panel&&w->configured&&a->glass_motion&&lit&&glass_theme_profile()!=0&&!a->locked&&!(w->mobile&&!w->overlay);
     int transform=panel?panel->transform:WL_OUTPUT_TRANSFORM_NORMAL;
     if(want&&desktop_motion_present()){
         /* Sway withholds callbacks for a covered, locked or powered-off surface.
@@ -702,6 +737,66 @@ static void shell_wl_motion(App *a){
         fprintf(stderr,"shell-profile motion gate=%d transform=%d\n",want,transform);
     w->motion_visible=want;w->motion_transform=transform;
     desktop_motion_tick(a,want,transform);
+}
+/* The phone output's size in logical pixels, as its mode, scale and rotation give it. */
+static bool shell_wl_output_logical(const ShellWayland *w,int *width,int *height){
+    for(int n=0;n<MS_WL_OUTPUTS;n++){
+        const ShellWlOutput *output=&w->outputs[n];
+        if(!output->handle||!w->mobile_output||output->name!=w->mobile_output||output->width<=0||output->height<=0)continue;
+        int scale=MAX(1,output->scale);
+        bool turned=output->transform==WL_OUTPUT_TRANSFORM_90||output->transform==WL_OUTPUT_TRANSFORM_270||
+                    output->transform==WL_OUTPUT_TRANSFORM_FLIPPED_90||output->transform==WL_OUTPUT_TRANSFORM_FLIPPED_270;
+        *width=(turned?output->height:output->width)/scale;
+        *height=(turned?output->width:output->height)/scale;
+        return *width>0&&*height>0;
+    }
+    return false;
+}
+/* The strip the bar needs: from a little above it to the lower edge of the output. */
+static int shell_wl_strip_height(const App *a){
+    return mobile_home_height()-mobile_home_nav_top(a)+MOBILE_GRID_GAP_LP-4;
+}
+static int shell_wl_geometry_wanted(const ShellWayland *w){
+    return w->overlay?SHELL_GEOMETRY_PAGE:mobile_dock_popup_open()?SHELL_GEOMETRY_TALL:SHELL_GEOMETRY_STRIP;
+}
+/* The layer surface's place for the frame about to be attached; committed with it, so the picture and the place
+   change together. A page is the whole output above everything. The bar under an external application is a strip
+   of the top layer that reserves its height, so the application is laid out above it and the bar stands where it
+   stands on every page; with an application's windows held above their icon the surface is tall again, and still
+   reserves only the strip. */
+static void shell_wl_layer_geometry(ShellWayland *w){
+    if(!w->mobile||!w->layer_surface||w->layer_version<2)return;
+    int want=shell_wl_geometry_wanted(w),strip=shell_wl_strip_height(w->app);
+    if(want==SHELL_GEOMETRY_STRIP&&!w->viewporter)want=SHELL_GEOMETRY_TALL;  /* nothing to cut the strip out with */
+    if(want==w->geometry&&w->geometry_width==w->width&&w->geometry_height==w->height&&
+       (want==SHELL_GEOMETRY_PAGE||strip==w->strip_height))return;
+    const uint32_t bottom=ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT|ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    if(want==SHELL_GEOMETRY_PAGE){
+        zwlr_layer_surface_v1_set_layer(w->layer_surface,ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY);
+        zwlr_layer_surface_v1_set_anchor(w->layer_surface,bottom|ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+        zwlr_layer_surface_v1_set_size(w->layer_surface,0,0);
+        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,-1);
+        shell_wl_layer_keyboard(true);
+    }else{
+        /* the cards stand above everything, the input keys included; the strip is one of the top layer */
+        zwlr_layer_surface_v1_set_layer(w->layer_surface,want==SHELL_GEOMETRY_TALL?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+                                                                                   ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+        zwlr_layer_surface_v1_set_anchor(w->layer_surface,bottom);
+        zwlr_layer_surface_v1_set_size(w->layer_surface,0,(uint32_t)(want==SHELL_GEOMETRY_TALL?w->height:strip));
+        zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,strip);
+        /* the application keeps the keyboard: a touch on the bar must not take it */
+        zwlr_layer_surface_v1_set_keyboard_interactivity(w->layer_surface,ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    }
+    if(want==SHELL_GEOMETRY_STRIP){
+        if(!w->strip_viewport)w->strip_viewport=wp_viewporter_get_viewport(w->viewporter,w->surface);
+        wp_viewport_set_source(w->strip_viewport,0,wl_fixed_from_int(w->height-strip),wl_fixed_from_int(w->width),wl_fixed_from_int(strip));
+        wp_viewport_set_destination(w->strip_viewport,w->width,strip);
+    }else if(w->strip_viewport){
+        wp_viewport_set_source(w->strip_viewport,wl_fixed_from_int(-1),wl_fixed_from_int(-1),wl_fixed_from_int(-1),wl_fixed_from_int(-1));
+        wp_viewport_set_destination(w->strip_viewport,-1,-1);
+    }
+    w->geometry=want;w->geometry_width=w->width;w->geometry_height=w->height;w->strip_height=strip;
+    w->strip_offset=want==SHELL_GEOMETRY_STRIP?w->height-strip:0;
 }
 static bool shell_wl_size(int width,int height){
     ShellWayland*w=&shell_wl;
@@ -937,10 +1032,10 @@ static void shell_wl_update_cursor(ShellWayland *w,bool force){
 static void shell_wl_pointer_enter(void*data,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface,wl_fixed_t x,wl_fixed_t y){
     (void)data;(void)surface;ShellWayland *w=&shell_wl;
     w->pointer_inside=true;w->cursor_serial=serial;
-    w->pointer_x=wl_fixed_to_double(x);w->pointer_y=wl_fixed_to_double(y);
+    w->pointer_x=wl_fixed_to_double(x);w->pointer_y=wl_fixed_to_double(y)+w->strip_offset;
     if(w->native_cursor)shell_wl_update_cursor(w,true);
     else{desktop_native_cursor=false;wl_pointer_set_cursor(p,serial,NULL,0,0);}
-    shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y));
+    shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+w->strip_offset);
 }
 /* A Files hold can start its job before Enter is released. Only the key or
    an input handoff may release that synthetic contact, even on a new page. */
@@ -968,7 +1063,7 @@ static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial
 }
 static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,wl_fixed_t x,wl_fixed_t y){
     profile_input();
-    (void)data;(void)p;(void)time;shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y));
+    (void)data;(void)p;(void)time;shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+shell_wl.strip_offset);
 }
 static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t serial,uint32_t time,uint32_t button,uint32_t state){
     profile_input();
@@ -1079,7 +1174,8 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
     int notches=(int)shell_wl.axis;
     if(notches){
         shell_wl.axis-=notches;
-        if(!mobile_panel_wheel(shell_wl.app,notches)&&!mobile_overview_wheel(shell_wl.app,notches))
+        if(!mobile_dock_wheel(shell_wl.app,notches)&&!mobile_panel_wheel(shell_wl.app,notches)&&
+           !mobile_overview_wheel(shell_wl.app,notches))
             mouse_wheel(shell_wl.app,-notches);
     }
 }
@@ -1097,13 +1193,16 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
         w->touch_blocked=true;w->touch_id=-1;w->browser_touch=false;cancel_pointer(a);return;
     }
     Rect box=shell_wl_browser_viewport(a);
-    double lx=wl_fixed_to_double(x),ly=wl_fixed_to_double(y);
+    /* the compositor keeps a contact's coordinates relative to the surface as it stood at the touch: so does the
+       strip's offset, should the surface grow under the finger (an icon held for its windows) */
+    w->touch_offset=w->strip_offset;
+    double lx=wl_fixed_to_double(x),ly=wl_fixed_to_double(y)+w->touch_offset;
     if(shell_wl_browser_hit(w,box,lx,ly)){
         w->touch_id=id;w->browser_touch=true;a->touch_seen=true;a->mouse_shown=false;
         a->pointer_down=a->web_drag=shell_wl_browser_point(a,box,lx,ly,'D');
         return;
     }
-    int px,py;if(!shell_wl_press_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&px,&py))return;
+    int px,py;if(!shell_wl_press_position(lx,ly,&px,&py))return;
     w->touch_id=id;w->touch_x=px;w->touch_y=py;a->now=milliseconds();a->touch_seen=true;a->mouse_shown=false;pointer(a,true,px,py,a->now);
 }
 static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,int32_t id){
@@ -1133,7 +1232,7 @@ static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int3
             shell_wl_browser_point(w->app,shell_wl_browser_viewport(w->app),wl_fixed_to_double(x),wl_fixed_to_double(y),'M');
         return;
     }
-    shell_wl_position(wl_fixed_to_double(x),wl_fixed_to_double(y),&w->touch_x,&w->touch_y);
+    shell_wl_position(wl_fixed_to_double(x),wl_fixed_to_double(y)+w->touch_offset,&w->touch_x,&w->touch_y);
     w->app->now=milliseconds();pointer(w->app,true,w->touch_x,w->touch_y,w->app->now);
 }
 static void shell_wl_touch_frame(void*data,struct wl_touch*t){(void)data;(void)t;}
@@ -1411,6 +1510,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         text_controls=focused!=A_FS_CARET&&focused!=D_TEXT_FIND;
     }
     if((!editing||a->qs.visible||text_controls)&&!(a->hw_mods&(HW_CTRL|HW_ALT))){
+        if(w->mobile&&mobile_dock_key_press(a,key,pressed))return;
         if(!a->qs.visible&&mobile_overview_key(a,key,pressed))return;
         if (!a->qs.visible && desktop_windows_visible(a) &&
             (key == KEY_PAGEUP || key == KEY_PAGEDOWN || key == KEY_HOME || key == KEY_END)) {
@@ -1741,7 +1841,7 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
     else if(!strcmp(interface,xdg_wm_base_interface.name)&&!w->wm){w->wm_name=name;w->wm=wl_registry_bind(r,name,&xdg_wm_base_interface,MIN(version,4));xdg_wm_base_add_listener(w->wm,&shell_wl_wm_listener,w);}
     else if(desktop_own_glass_frame&&!w->fractional_manager&&!strcmp(interface,wp_fractional_scale_manager_v1_interface.name)){
         w->fractional_manager=wl_registry_bind(r,name,&wp_fractional_scale_manager_v1_interface,1);
-    }else if(desktop_own_glass_frame&&!w->viewporter&&!strcmp(interface,wp_viewporter_interface.name)){
+    }else if((desktop_own_glass_frame||w->mobile)&&!w->viewporter&&!strcmp(interface,wp_viewporter_interface.name)){
         w->viewporter=wl_registry_bind(r,name,&wp_viewporter_interface,1);
     }
     else if(!strcmp(interface,wl_seat_interface.name)&&!w->seat){
@@ -1856,6 +1956,15 @@ static const struct xdg_toplevel_listener shell_wl_xdg_toplevel_listener={
 };
 static void shell_wl_layer_configure(void*data,struct zwlr_layer_surface_v1*surface,uint32_t serial,uint32_t width,uint32_t height){
     (void)data;zwlr_layer_surface_v1_ack_configure(surface,serial);
+    ShellWayland *w=&shell_wl;
+    int output_width,output_height;
+    if(w->mobile&&shell_wl_output_logical(w,&output_width,&output_height)&&(int)height!=output_height&&
+       (w->geometry!=SHELL_GEOMETRY_PAGE||(int)height==w->strip_height)){
+        /* The surface is the bar's strip (or this configure answers the strip it was a moment ago): the frame
+           keeps the size of the output. */
+        height=(uint32_t)output_height;
+        if(!width)width=(uint32_t)output_width;
+    }
     if(width>8192||height>8192||!shell_wl_size((int)width,(int)height)){shell_wl.closed=true;return;}
     shell_wl.configured=true;shell_wl.ready=true;shell_wl.app->dirty=true;
 }
@@ -1872,6 +1981,8 @@ static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface
     }
     if(w->frame){wl_callback_destroy(w->frame);w->frame=NULL;}
     if(w->motion_probe){wl_callback_destroy(w->motion_probe);w->motion_probe=NULL;}
+    if(w->strip_viewport){wp_viewport_destroy(w->strip_viewport);w->strip_viewport=NULL;}
+    w->geometry=SHELL_GEOMETRY_PAGE;w->geometry_width=w->geometry_height=w->strip_offset=w->touch_offset=0;
     zwlr_layer_surface_v1_destroy(surface);
     wl_surface_destroy(w->surface);
     w->layer_surface=NULL;
@@ -1908,13 +2019,14 @@ static bool shell_wl_create_layer(ShellWayland *w){
     w->surface=wl_compositor_create_surface(w->compositor);
     if(!w->surface)return false;
     wl_surface_add_listener(w->surface,&shell_wl_surface_listener,w);
+    /* The phone's surface starts as a page; its first frame takes the strip's place when an application is in front. */
     w->layer_surface=zwlr_layer_shell_v1_get_layer_surface(w->layer_shell,w->surface,target,
-        w->overlay?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,"mainline-shell");
+        w->overlay||w->mobile?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,"mainline-shell");
     if(!w->layer_surface)return false;
     zwlr_layer_surface_v1_add_listener(w->layer_surface,&shell_wl_layer_listener,w);
     zwlr_layer_surface_v1_set_anchor(w->layer_surface,ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP|ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT|ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
     zwlr_layer_surface_v1_set_size(w->layer_surface,0,0);
-    zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,w->overlay?-1:0);
+    zwlr_layer_surface_v1_set_exclusive_zone(w->layer_surface,w->overlay||w->mobile?-1:0);
     shell_wl_layer_keyboard(w->overlay);
     wl_surface_commit(w->surface);
     return true;
@@ -2486,6 +2598,38 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     }
 }
 
+/* The tall frame over an external application: the bar's strip and the cards stay whole, and around them the
+   application shows through a light shade (premultiplied alpha). */
+static void shell_wl_cut_out_cards(ShellWlBuffer *b,const ShellWayland *w){
+    const double scale=(double)b->width/MAX(1,w->width);
+    const int strip_top=(int)floor((w->height-shell_wl_strip_height(w->app))*scale);
+    const uint32_t shade=0x59000000u;
+    const float radius=(float)(20.*scale);
+    for(int y=0;y<b->height;y++){
+        uint32_t *row=b->pixels+(size_t)y*b->width;
+        if(y>=strip_top){for(int x=0;x<b->width;x++)row[x]|=0xff000000u;continue;}
+        int filled=0;
+        for(int k=0;k<mobile_dock.card_count;k++){
+            Rect c=mobile_dock.cards[k];
+            float x0=(float)(c.x*scale),y0=(float)(c.y*scale),x1=(float)((c.x+c.w)*scale),y1=(float)((c.y+c.h)*scale);
+            if((float)y+.5f<y0||(float)y+.5f>=y1)continue;
+            int left=MAX(0,(int)floorf(x0)),right=MIN(b->width,(int)ceilf(x1));
+            for(int x=filled;x<left;x++)row[x]=shade;
+            float cy=(float)y+.5f,dy=fmaxf(fmaxf(y0+radius-cy,cy-(y1-radius)),0.f);
+            for(int x=left;x<right;x++){
+                float cx=(float)x+.5f,dx=fmaxf(fmaxf(x0+radius-cx,cx-(x1-radius)),0.f);
+                float cover=dx>0.f&&dy>0.f?CLAMP(radius-sqrtf(dx*dx+dy*dy)+.5f,0.f,1.f):1.f;
+                if(cover>=1.f){row[x]|=0xff000000u;continue;}
+                unsigned part=(unsigned)lroundf(cover*255.f),rest=255u-part,pixel=row[x];
+                unsigned alpha=part+(0x59u*rest+127u)/255u;
+                row[x]=alpha<<24|((((pixel>>16)&255u)*part+127u)/255u)<<16|((((pixel>>8)&255u)*part+127u)/255u)<<8|
+                       (((pixel&255u)*part+127u)/255u);
+            }
+            filled=right;
+        }
+        for(int x=filled;x<b->width;x++)row[x]=shade;
+    }
+}
 static bool shell_wl_present(App*a,bool light_only,bool transition){
     ShellWayland*w=&shell_wl;
     if(!w->configured||!w->ready||w->frame)return true;
@@ -2553,8 +2697,10 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
                 w->submitted+1,gg.last.upload_us,gg.last.draw_us,rows?rows:(unsigned)NH);
         profile_commit(w->surface,w->submitted+1);
     }
+    if(b->alpha&&w->mobile)shell_wl_cut_out_cards(b,w);
     w->frame=wl_surface_frame(w->surface);wl_callback_add_listener(w->frame,&shell_wl_frame_listener,w);
     w->frame_requested=milliseconds();
+    shell_wl_layer_geometry(w);
     if(w->viewport)wp_viewport_set_destination(w->viewport,w->width,w->height);
     if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->surface,w->viewport?1:w->scale);
     wl_surface_attach(w->surface,b->buffer,0,0);
@@ -2611,6 +2757,7 @@ static void shell_wl_close(void){
     if(w->xdg_toplevel)xdg_toplevel_destroy(w->xdg_toplevel);
     if(w->xdg_surface)xdg_surface_destroy(w->xdg_surface);
     if(w->fractional_scale)wp_fractional_scale_v1_destroy(w->fractional_scale);
+    if(w->strip_viewport)wp_viewport_destroy(w->strip_viewport);
     if(w->viewport)wp_viewport_destroy(w->viewport);
     if(w->fractional_manager)wp_fractional_scale_manager_v1_destroy(w->fractional_manager);
     if(w->viewporter)wp_viewporter_destroy(w->viewporter);
@@ -2710,6 +2857,13 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
                 desktop_show(a,0);
             }
             w->mobile_apps=apps;w->mobile_activated=false;
+            /* Under an external application the shell is its bar alone, drawn on Home's ground. */
+            bool alone=!w->overlay;
+            if(alone&&(a->screen!=HOME||desktop_state.view||a->qs.visible)&&!a->locked){
+                desktop_show(a,0);transition_cancel(a);
+            }
+            if(alone!=mobile_dock_alone){mobile_dock_alone=alone;a->focus=-1;a->dirty=true;}
+            if(shell_wl_geometry_wanted(w)!=w->geometry)a->dirty=true;
         }
         if(shell_wl_home){
             shell_wl_home=0;shell_wl_set_overlay(w->mobile);tap_action(a,A_NAV_HOME);a->dirty=true;
@@ -2748,13 +2902,14 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(a->kb_bubble_until){if(a->now>=a->kb_bubble_until){a->kb_bubble_until=0;a->kb_bubble_cp=0;}a->dirty=true;}
         if(a->toast_until&&a->now>=a->toast_until){a->toast_until=0;a->dirty=true;}
         animation_demo_tick(a);
-        if(a->pointer_down||a->kinetic.active||recents_animating(a)||mobile_overview_animating(a))a->dirty=true;
+        if(a->pointer_down||a->kinetic.active||recents_animating(a)||mobile_overview_animating(a)||mobile_dock_animating(a))a->dirty=true;
         if(a->qs.visible&&!a->pointer_down&&!a->qs.dragging&&a->qs.target>0){
             int height=desktop_panel_height(a);
             if(a->qs.target!=height)qs_settle(a,(float)height);
         }
         if(a->qs.visible&&a->qs.settle_at){qs_tick(a);a->dirty=true;}
         hold_tick(a);
+        mobile_dock_tick(a);
         {int minute=(int)(time(NULL)/60);if(minute!=a->clock_minute){a->clock_minute=minute;a->dirty=true;}}
         if(start_gpu&&w->callbacks){
             start_gpu=false;
@@ -2797,7 +2952,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         if(smoke_frames&&w->callbacks>=smoke_frames)break;
         int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||
-            recents_animating(a)||mobile_overview_animating(a)||animation_demo_active(a)||desktop_settings_motion_busy()?16:(a->job.pid||terminal_session_open(a)?40:100);
+            recents_animating(a)||mobile_overview_animating(a)||mobile_dock_animating(a)||animation_demo_active(a)||desktop_settings_motion_busy()?16:(a->job.pid||terminal_session_open(a)?40:100);
         if(!shell_wl_wait(timeout)){fprintf(stderr,"mainline-shell: Wayland connection ended: %s\n",strerror(errno));rc=1;break;}
     }
     if(smoke_frames)printf("{\"ok\":%s,\"backend\":\"%s\",\"submitted\":%u,\"frame_callbacks\":%u,\"buffer_releases\":%u,\"buffer_scale\":%d,\"windows\":%d,\"gpu\":%s}\n",

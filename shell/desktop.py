@@ -113,6 +113,45 @@ def catalog(query="", page=0, limit=512, icons=False):
             "capabilities": session_capabilities()}
 
 
+def window_icons(app_ids):
+    """The desktop entry's name and icon for each open window's application id.
+
+    A window names its application by its Wayland app_id; the entry is the one with that id, that
+    StartupWMClass, or that last component. A window without an entry gets a generic themed icon.
+    """
+    require(1 <= len(app_ids) <= 24, "INVALID_PAGE", "Name up to 24 applications")
+    Gio = gio()
+    from launcher_icons import icon_theme, raster
+    theme = icon_theme()
+    entries = {}
+    for app in Gio.AppInfo.get_all():
+        identifier = app.get_id() or ""
+        stem = identifier[:-8] if identifier.endswith(".desktop") else identifier
+        keys = [stem, stem.rsplit(".", 1)[-1]]
+        if hasattr(app, "get_startup_wm_class"):
+            keys.append(app.get_startup_wm_class() or "")
+        for key in keys:
+            if key:
+                entries.setdefault(key.casefold(), app)
+    items = []
+    for app_id in app_ids:
+        key = app_id.casefold()
+        app = entries.get(key) or entries.get(key.rsplit(".", 1)[-1])
+        item = {"app": app_id, "name": app.get_display_name() if app else ""}
+        choices = [app.get_icon()] if app and app.get_icon() else []
+        choices.append(Gio.ThemedIcon.new(app_id))
+        if "terminal" in key:
+            choices.append(Gio.ThemedIcon.new("utilities-terminal"))
+        choices.append(Gio.ThemedIcon.new("application-x-executable"))
+        for icon in choices:
+            pixels = raster(theme, icon)
+            if pixels:
+                item["icon_rgba"] = pixels
+                break
+        items.append(item)
+    return {"ok": True, "mode": "desktop", "schema": "mainline.shell.window-icons.v1", "icons": items}
+
+
 def application_workspace():
     # This is session policy, not arbitrary command construction. Other
     # compositors simply use their normal activation policy.
@@ -205,6 +244,7 @@ def main(argv=None):
     command = commands.add_parser("launch"); command.add_argument("app_id")
     command = commands.add_parser("role"); command.add_argument("name")
     command = commands.add_parser("open-browser"); command.add_argument("address")
+    command = commands.add_parser("window-icons"); command.add_argument("app_ids", nargs="+")
     commands.add_parser("lock")
     commands.add_parser("keyboard-toggle")
     command = commands.add_parser("open-file")
@@ -213,6 +253,7 @@ def main(argv=None):
     try:
         runtime_directory()
         if args.operation == "catalog": value = catalog(args.query, args.page, args.limit, args.icons)
+        elif args.operation == "window-icons": value = window_icons(args.app_ids)
         elif args.operation == "launch": value = launch(args.app_id)
         elif args.operation == "role": value = role(args.name)
         elif args.operation == "open-browser": value = open_browser(args.address)

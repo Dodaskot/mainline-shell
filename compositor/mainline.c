@@ -1703,10 +1703,11 @@ static bool arrange_layers(struct mainline_output *output) {
 		wl_list_for_each(layer, &server->layers, link) {
 			struct wlr_layer_surface_v1 *surface = layer->surface;
 			bool exclusive = surface->current.exclusive_zone > 0;
-			/* The mobile navigation strip belongs above the input keys. */
-			bool mobile_keyboard = exclusive && server->mobile &&
-				strcmp(surface->namespace, "mainline-keyboard") == 0;
-			int layer_pass = mobile_keyboard ? 0 : exclusive ? 1 : 2;
+			/* The phone shell's bar keeps the lower edge of the output: it is laid out
+			 * first, and the input keys stand on it, never under it or beside a second bar. */
+			bool mobile_bar = exclusive && server->mobile &&
+				strcmp(surface->namespace, "mainline-shell") == 0;
+			int layer_pass = mobile_bar ? 0 : exclusive ? 1 : 2;
 			if (surface->output != output->wlr_output || !surface->initialized ||
 					layer_pass != pass) {
 				continue;
