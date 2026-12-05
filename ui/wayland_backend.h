@@ -50,9 +50,9 @@ typedef struct {
 typedef struct {
     uint32_t *pixels;
     ShellLayout layout;
-    int width,height,scale;
+    int width,height,raster_width,raster_height;
     unsigned int revision;
-    bool mapped;
+    bool mapped,stale;
 } ShellReflowBackdrop;
 typedef struct {
     App *app;
@@ -2149,6 +2149,14 @@ static bool shell_wl_desktop_rebased(const App *a){
         (desktop_settings_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a)||desktop_theme_fixed(a)||
          desktop_glass_fixed(a)||desktop_system_fixed(a)||desktop_power_fixed(a));
 }
+/* Every page of the phone that is composed from groups is drawn over the part of the picture its groups will
+   cover, whatever the page: a page left out of a list here (Display settings, System) kept the picture of its canvas
+   position in its tiles' shadows, a square plate round each tile (2026-12-04, the owner). The photo viewer, the
+   full-screen player and the full-screen browser are pictures of their own on black. */
+static bool shell_wl_mobile_rebased(const App *a){
+    return desktop_mobile_session&&!mobile_photo_fixed(a)&&!(mobile_player_fixed(a)&&a->mu.full)&&
+        !mobile_browser_fullscreen(a);
+}
 static void shell_wl_render(App *a){
     ShellWayland *w=&shell_wl;
     ShellReflowBackdrop *backdrop=&w->reflow_backdrop;
@@ -2160,20 +2168,37 @@ static void shell_wl_render(App *a){
                        mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||fixed_panel||(mobile_player_fixed(a)&&!a->mu.full)||mobile_text_fixed(a)||mobile_text_dialog_fixed(a)||mobile_browser_reflow(a)||shell_wl_desktop_rebased(a);
     bool landscape_home=!fixed_surface&&w->mobile&&w->width>w->height&&a->screen==HOME&&desktop_state.view==0&&
                         !a->soft_blanked&&!a->display_blanked&&!a->qs.visible;
+    fixed_surface=fixed_surface||shell_wl_mobile_rebased(a);
     if(panel||landscape_home||fixed_surface){
         ShellLayout layout=layout_home(a,w->width,w->height,true);
         gutter=landscape_home&&layout.count!=0;
         if(layout.count&&ui_theme->backdrop&&wall){
+            /* the buffer shell_wl_present will fill: at a fractional scale not the surface times an integer */
+            ShellRasterGrid grid={.surface_width=w->width,.surface_height=w->height};
+            (void)shell_wl_raster_size(w,&grid.width,&grid.height);
             if(!backdrop->pixels)backdrop->pixels=malloc((size_t)NW*NH*sizeof(*backdrop->pixels));
             if(backdrop->pixels){
-                rebuilt=backdrop->width!=w->width||backdrop->height!=w->height||backdrop->scale!=w->scale||
-                        backdrop->revision!=a->backdrop_revision||backdrop->layout.count!=layout.count||
-                        memcmp(backdrop->layout.groups,layout.groups,layout.count*sizeof(*layout.groups))!=0;
-                mapped=!rebuilt||layout_rebase_backdrop(&layout,wall,backdrop->pixels,
-                                                       w->width*w->scale,w->height*w->scale,w->scale);
-                if(mapped&&rebuilt){
-                    backdrop->width=w->width;backdrop->height=w->height;backdrop->scale=w->scale;
-                    backdrop->revision=a->backdrop_revision;backdrop->layout=layout;
+                bool whole=backdrop->width!=w->width||backdrop->height!=w->height||
+                           backdrop->raster_width!=grid.width||backdrop->raster_height!=grid.height||
+                           backdrop->revision!=a->backdrop_revision||!backdrop->layout.count;
+                unsigned added[G_N_ELEMENTS(layout.groups)],added_count=0;
+                ShellLayout covered=backdrop->layout;
+                /* another page of the same column: the copy serves as it is, or only its new part is laid */
+                if(!whole&&layout_rebase_extend(&covered,&layout,added,&added_count)){
+                    for(unsigned n=0;n<added_count&&!whole;n++)whole=!layout_rebase_valid(&layout.groups[added[n]],&grid);
+                    if(!whole){
+                        for(unsigned n=0;n<added_count;n++)layout_rebase_group(&layout.groups[added[n]],wall,backdrop->pixels,&grid);
+                        backdrop->layout=covered;backdrop->stale=backdrop->stale||added_count;mapped=true;
+                    }
+                }else whole=true;
+                if(whole){
+                    mapped=layout_rebase_backdrop(&layout,wall,backdrop->pixels,&grid);
+                    if(mapped){
+                        backdrop->width=w->width;backdrop->height=w->height;
+                        backdrop->raster_width=grid.width;backdrop->raster_height=grid.height;
+                        backdrop->revision=a->backdrop_revision;backdrop->layout=layout;
+                        backdrop->stale=false;rebuilt=true;
+                    }else backdrop->layout.count=0;  /* a failed rebase has written over the copy: it is no page's */
                 }
             }
             gutter=gutter&&mapped;
@@ -2182,15 +2207,24 @@ static void shell_wl_render(App *a){
     backdrop->mapped=mapped;
     if(mapped){
         a->backdrop=backdrop->pixels;
+        /* a part laid for a new page changes the frost only there: it is cut again once no transition runs */
+        if(backdrop->stale&&!a->tr.armed&&!a->tr.active){backdrop->stale=false;rebuilt=true;}
         if(rebuilt){
             a->shell.glass_theme=NULL;
             aero_bar_theme=NULL;
+            frame_backdrop_serial++;  /* the frost cut from the picture is cut again (pane_frost) */
         }
     }
     a->painting_home_gutter=gutter;
     render(a);
     a->painting_home_gutter=false;
     if(mapped)a->backdrop=wall;
+}
+
+/* The picture the last page was drawn over, as the canvas has it. */
+static const uint32_t *shell_wl_page_backdrop(const App *a){
+    const ShellReflowBackdrop *backdrop=&shell_wl.reflow_backdrop;
+    return backdrop->mapped?backdrop->pixels:theme_frame_backdrop(a);
 }
 
 static unsigned shell_wl_glass_rows(const App *a,const ShellLayout *layout){
@@ -2661,10 +2695,9 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     if(fullscreen_web){
         shell_wl_browser_fullscreen_frame(a,b,&grid,pixels,stride);
     }else if(w->layout.count){
-        bool rebased=mobile_bt_pairing_fixed(a)||a->frame_uses_home_gutter||desktop_panel_landscape(a,w->width,w->height)||
-            mobile_home_fixed(a)||mobile_files_fixed(a)||mobile_link_info_fixed(a)||mobile_file_volumes_fixed(a)||mobile_settings_fixed(a)||mobile_settings_leaf_fixed(a)||
-            mobile_notices_history_fixed(a)||mobile_theme_fixed(a)||mobile_panel_fixed(a)||mobile_player_fixed(a)||mobile_text_fixed(a)||mobile_text_dialog_fixed(a)||mobile_browser_reflow(a)||shell_wl_desktop_rebased(a);
-        const uint32_t *source_wall=rebased&&w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
+        /* The canvas shows through wherever it still is the picture it was drawn over: the rebased copy whenever
+           the last page was drawn over one (shell_wl_render), a transition's two ends included. */
+        const uint32_t *source_wall=w->reflow_backdrop.mapped?w->reflow_backdrop.pixels:NULL;
         layout_compose(a,&w->layout,pixels,source_wall,stride,b->pixels,&grid);
         if(desktop_file_reflow_list(a))
             layout_file_foreground(a,&w->layout,b->pixels,&grid);
@@ -2878,7 +2911,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             shell_wl_windows=0;shell_wl_set_overlay(w->mobile);desktop_show(a,2);
         }
         if(shell_wl_panel){
-            shell_wl_panel=0;shell_wl_set_overlay(w->mobile);desktop_show(a,0);render(a);qs_open(a,true);
+            shell_wl_panel=0;shell_wl_set_overlay(w->mobile);desktop_show(a,0);shell_wl_render(a);qs_open(a,true);
         }
         if(shell_wl_caption){shell_wl_caption=0;desktop_caption_maximized=!desktop_caption_maximized;a->dirty=true;}
         if(shell_wl_toggle){

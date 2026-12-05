@@ -1352,6 +1352,9 @@ static void rectangle(App *a,Rect r,uint32_t color){
     canvas_rect(a->pixels,canvas_bounds(a),x0,y0,x1,y1,color,255);
 }
 static void fx_discard(void);
+/* Counts every change of the picture the page is drawn over: the theme's backdrop made again, or its copy laid out
+   for another set of groups (wayland_backend.h). What is cut from the picture once is cut again when it moves on. */
+static unsigned frame_backdrop_serial;
 static const uint32_t *theme_frame_backdrop(const App *a){
 #ifdef MAINLINE_SHELL
     /* Daylight Files uses a palette backing. The desktop paints the wallpaper below this XDG surface. */
@@ -1571,48 +1574,90 @@ static inline void canvas_span_alpha(uint32_t*restrict row,const uint8_t*restric
         row[i]=(((rb*over+(under&0xff00ffu)*rest)>>8)&0xff00ffu)|((g*over+((under>>8)&0xff00ffu)*rest)&0xff00ff00u);
     }
 }
-/* A button's contact shadow (2026-11-29, the owner: «convex, with shadows, higher»): the box (L, T, R, B) moved by
-   (DX, DY), as soft as BLUR native pixels, STRENGTH of 255 where whole, kept out of the box itself (corner radius RAD;
-   a glass button shows no shadow inside itself). Separable, a profile across times one down: a soft rounded box for a
-   blur about as wide as the corners. A button's shadow touches a fifth of the pixels canvas_shadow's does (its tables
-   are cut for a card's 72-pixel spread: a page of buttons cast with it cost a sixth of a frame). */
-static unsigned int drop_profile(int d,int blur){
-    /* D native pixels outside the shadow's edge (negative: inside): whole at -BLUR, none at +BLUR, smooth between */
-    if(d<=-blur)return 255u;
-    if(d>=blur)return 0u;
-    float s=((float)d+(float)blur)/(2.f*(float)blur);return (unsigned int)(255.f*(1.f-s*s*(3.f-2.f*s))+.5f);
+/* How much of STRENGTH (at most 255) a soft shadow has D pixels outside its edge (negative: inside): whole REACH
+   pixels inside, none REACH outside, smooth between. */
+static inline unsigned int drop_level(float d,float reach,unsigned int strength){
+    if(strength>255u)strength=255u;
+    if(d<=-reach)return strength;
+    if(d>=reach)return 0u;
+    float s=(d+reach)/(2.f*reach);return (unsigned int)((float)strength*(1.f-s*s*(3.f-2.f*s))+.5f);
 }
+/* One row of a shadow: LEVEL from FIRST to LAST, laid beside the caster's own shape, whose inside keeps clear. */
+static void drop_row(uint32_t*pixels,int y,int first,int last,int l,int t,int r,int bt,float own,const uint8_t*level,uint32_t color){
+    if(last<=first)return;
+    uint32_t*row=pixels+(size_t)y*NW;
+    if(y<t||y>=bt){canvas_span_alpha(row+first,level+first,last-first,color);return;}
+    float fy=(float)y+.5f,ky=fy<(float)t+own?(float)t+own-fy:(fy>(float)bt-own?fy-((float)bt-own):0.f);
+    int inset=ky>0.f?(int)ceilf(own-sqrtf(fmaxf(0.f,own*own-ky*ky))):0,kl=l+inset,kr=r-inset;
+    if(kl>last)kl=last;
+    if(kr<first)kr=first;
+    if(kl>first)canvas_span_alpha(row+first,level+first,kl-first,color);
+    if(last>kr)canvas_span_alpha(row+kr,level+kr,last-kr,color);
+}
+/* A pane's contact shadow, or in a light colour its halo (2026-11-29, the owner: «convex, with shadows, higher»):
+   the rounded shape (L, T, R, B) with corners of RAD moved by (DX, DY), as soft as BLUR native pixels, STRENGTH of
+   255 where whole, kept out of the shape itself (a glass button shows no shadow inside itself). The distance is taken
+   to the rounded outline, so the shadow has one width all round the shape. It used to be a profile across times one
+   down, the shadow of a square: under a pill or a round tile it filled the square corners outside the curve with
+   its whole strength, a dark blot at each corner, and it ended at a twentieth of its strength in a line (2026-12-04,
+   the owner: «the shadows are crooked, the outer corners are smeared with black»). Only the band round the shape is
+   worked out: beside its straight sides one run across serves every row, and a row round its corners is worked out
+   once for itself and its mirror below. */
 static void canvas_drop_shadow(uint32_t*pixels,Bounds b,int l,int t,int r,int bt,float rad,int dx,int dy,int blur,uint32_t color,unsigned int strength){
     if(blur<2)blur=2;
     if(blur>64)blur=64;
-    int sl=l+dx,st=t+dy,sr=r+dx,sb=bt+dy,x0=sl-blur,x1=sr+blur,y0=st-blur,y1=sb+blur;
+    if(r<=l||bt<=t||!strength)return;
+    if(strength>255u)strength=255u;
+    int sl=l+dx,st=t+dy,sr=r+dx,sb=bt+dy,x0=sl-blur,x1=sr+blur;
     if(x0<b.x0)x0=b.x0;
     if(x1>b.x1)x1=b.x1;
-    if(y0<b.y0)y0=b.y0;
-    if(y1>b.y1)y1=b.y1;
-    if(x1<=x0||y1<=y0)return;
-    /* the profile across at full STRENGTH, once; a row whose profile down is whole lays it as it is */
+    if(x1<=x0||st-blur>=b.y1||sb+blur<=b.y0)return;
+    float half_w=(float)(sr-sl)*.5f,half_h=(float)(sb-st)*.5f,round=fmaxf(0.f,fminf(rad,fminf(half_w,half_h)));
+    float cx=(float)sl+half_w,cy=(float)st+half_h,flat_x=half_w-round,flat_y=half_h-round,reach=(float)blur;
+    /* the caster's own corners, as its fill rounds them */
+    float own=fmaxf(0.f,fminf(rad,fminf((float)(r-l),(float)(bt-t))*.5f));
     static uint8_t across[CANVAS_MAX_WIDTH],much[CANVAS_MAX_WIDTH];
-    for(int x=x0;x<x1;x++){int d=sl-x>x-(sr-1)?sl-x:x-(sr-1);across[x]=(uint8_t)(drop_profile(d,blur)*strength/255u);}
-    /* what is under a twentieth of the shadow's strength is not laid: the faint halo on the light's side */
-    while(x0<x1&&across[x0]*20u<strength)x0++;
-    while(x1>x0&&across[x1-1]*20u<strength)x1--;
-    for(int y=y0;y<y1;y++){
-        int d=st-y>y-(sb-1)?st-y:y-(sb-1);unsigned int down=drop_profile(d,blur);
-        if(down<13u)continue;
-        int parts[2][2]={{x0,x1},{x1,x1}};
-        if(y>=t&&y<bt){
-            /* the caster's own row: its inside keeps clear */
-            float fy=(float)y+.5f,cy=fy<(float)t+rad?(float)t+rad-fy:(fy>(float)bt-rad?fy-((float)bt-rad):0.f);
-            int inset=cy>0.f?(int)ceilf(rad-sqrtf(fmaxf(0.f,rad*rad-cy*cy))):0,kl=l+inset,kr=r-inset;
-            parts[0][1]=kl<x0?x0:(kl>x1?x1:kl);parts[1][0]=kr<x0?x0:(kr>x1?x1:kr);
+    /* beside the shape's straight sides every row has the same run across: worked out once */
+    int af=x1,al=x0;
+    for(int x=x0;x<x1;x++){
+        unsigned int level=drop_level(fabsf((float)x+.5f-cx)-flat_x-round,reach,strength);
+        across[x]=(uint8_t)level;
+        if(level){if(x<af)af=x;al=x+1;}
+    }
+    /* the pixels of a row above or below the straight run: [x0,m0) and [m1,x1) round a corner, between them one level */
+    int m0=(int)ceilf(cx-flat_x-.5f),m1=(int)floorf(cx+flat_x+.5f);
+    m0=m0<x0?x0:(m0>x1?x1:m0);m1=m1<m0?m0:(m1>x1?x1:m1);
+    for(int y=st-blur;y<sb+blur;y++){
+        float qy=fabsf((float)y+.5f-cy)-flat_y;
+        int mirror=st+sb-1-y;
+        if(qy<=0.f){
+            if(y<b.y0||y>=b.y1)continue;
+            unsigned int level=drop_level(qy-round,reach,strength);
+            if(level>=strength){drop_row(pixels,y,af,al,l,t,r,bt,own,across,color);continue;}
+            /* a shape lower than its shadow is soft: nowhere more than this row's own level */
+            for(int x=af;x<al;x++)much[x]=across[x]<level?across[x]:(uint8_t)level;
+            drop_row(pixels,y,af,al,l,t,r,bt,own,much,color);
+            continue;
         }
-        uint32_t*row=pixels+(size_t)y*NW;
-        for(int p=0;p<2;p++){int a0=parts[p][0],a1=parts[p][1];
-            if(a1<=a0)continue;
-            if(down==255u){canvas_span_alpha(row+a0,across+a0,a1-a0,color);continue;}
-            for(int x=a0;x<a1;x++)much[x]=(uint8_t)((across[x]*(down+1u))>>8);
-            canvas_span_alpha(row+a0,much+a0,a1-a0,color);}
+        /* a row round the corners is the same as its mirror below the shape: worked out for both at once */
+        if(y>mirror)break;
+        bool upper=y>=b.y0&&y<b.y1,lower=mirror!=y&&mirror>=b.y0&&mirror<b.y1;
+        if(!upper&&!lower)continue;
+        int first=x1,last=x0;
+        if(m1>m0){
+            unsigned int level=drop_level(qy-round,reach,strength);
+            memset(much+m0,(int)level,(size_t)(m1-m0));
+            if(level){first=m0;last=m1;}
+        }
+        for(int x=x0;x<x1;x++){
+            if(x==m0&&m1>m0){x=m1-1;continue;}
+            float qx=fabsf((float)x+.5f-cx)-flat_x;
+            unsigned int level=drop_level((qx>0.f?sqrtf(qx*qx+qy*qy):qy)-round,reach,strength);
+            much[x]=(uint8_t)level;
+            if(level){if(x<first)first=x;if(x>=last)last=x+1;}
+        }
+        if(upper)drop_row(pixels,y,first,last,l,t,r,bt,own,much,color);
+        if(lower)drop_row(pixels,mirror,first,last,l,t,r,bt,own,much,color);
     }
 }
 /* A colour and an alpha for each pixel. */
@@ -3657,6 +3702,21 @@ static bool gg_client_frame(const App*a,unsigned int flags){
     return gg_client_frame_rows(a,flags,0);
 }
 static void render(App*a);
+/* The page drawn outside the frame loop, for what keeps its picture: a transition's ends, the card of the page being
+   left, the frost under the shade. In a Mainline Shell session it is drawn as every standing frame is, over the part
+   of the backdrop its groups will cover (shell_wl_render): a picture drawn over the canvas's own backdrop is shown
+   with the backdrop at the canvas's scale, larger than it stands (2026-12-04, the owner: «the background changes its
+   size for a moment between pages»). */
+#ifdef MAINLINE_SHELL
+static void shell_wl_render(App *a);
+static const uint32_t *shell_wl_page_backdrop(const App *a);
+static void page_render(App*a){if(desktop_mode)shell_wl_render(a);else render(a);}
+/* The backdrop page_render's pictures were drawn over, or NULL where a page carries its ground with it. */
+static const uint32_t *page_backdrop(const App*a){return desktop_mode?shell_wl_page_backdrop(a):NULL;}
+#else
+static void page_render(App*a){render(a);}
+static const uint32_t *page_backdrop(const App*a){(void)a;return NULL;}
+#endif
 static void render_canonical_snapshot(App *a){
     render(a);
     a->dirty=true;
@@ -3669,7 +3729,7 @@ static const uint32_t*frame_shown(App*a){
     if(a->frame_uses_home_gutter)render_canonical_snapshot(a);
     if(!gg_mode||!gg.ready)return a->pixels;
     if(!gg.dense)gg.dense=malloc((size_t)NW*NH*sizeof(uint32_t));
-    if(!gg.dense||!gg_client_frame(a,GG_OUT|(gg_synced?0u:(unsigned int)(GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES)))){if(gg.ready)gg_client_stop(true);render(a);return a->pixels;}
+    if(!gg.dense||!gg_client_frame(a,GG_OUT|(gg_synced?0u:(unsigned int)(GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES)))){if(gg.ready)gg_client_stop(true);page_render(a);return a->pixels;}
     gg_synced=true;
     for(int y=0;y<NH;y++)memcpy(gg.dense+(size_t)y*NW,gg.out+(size_t)y*GG_STRIDE,(size_t)NW*sizeof(uint32_t));
     return gg.dense;
@@ -3952,13 +4012,16 @@ static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     if(ui_effects!=FX_OFF)glass_edge(a,key,radius,2,0,0xffffffu,light?200u:80u,light?110u:30u);
     return light?(down?0xa00f25u:0xc4192fu):0xffdfe3u;
 }
-/* The theme's backdrop blurred, once per theme: the frost the phone's panes lie on. */
+/* The theme's backdrop blurred, once per picture: the frost the phone's panes lie on. The picture is another one
+   when the theme's own changes (a photo set as the background of the theme in use keeps the theme) and when the
+   page's groups are laid over other parts of it (frame_backdrop_serial). */
 static const uint32_t *pane_frost(App*a){
-    static uint32_t *frost;static const void *frost_theme;static const uint32_t *frost_wall;
+    static uint32_t *frost;static const void *frost_theme;static const uint32_t *frost_wall;static unsigned frost_serial;
     const uint32_t *wall=theme_frame_backdrop(a);
     if(!wall)return NULL;
     if(!frost&&!(frost=malloc((size_t)NW*NH*sizeof(uint32_t))))return NULL;
-    if(frost_theme!=(const void*)ui_theme||frost_wall!=wall){canvas_blur(frost,wall);frost_theme=ui_theme;frost_wall=wall;}
+    if(frost_theme!=(const void*)ui_theme||frost_wall!=wall||frost_serial!=frame_backdrop_serial){
+        canvas_blur(frost,wall);frost_theme=ui_theme;frost_wall=wall;frost_serial=frame_backdrop_serial;}
     return frost;
 }
 /* Glass's iridescent rim (the owner's render of the phone's home page): rose at the top left, lavender at the top
@@ -4233,7 +4296,8 @@ static void rounded(App *a,Rect r,int radius,uint32_t color){
         Bounds mb=canvas_bounds(a);int mx0=nx(r.x),my0=nx(r.y),mx1=nx(r.x+r.w),my1=nx(r.y+r.h);float mr=(float)radius*canvas_unit;
         if(color!=BG)material_shadow(a,r,radius);
         canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,fill,fill,255);
-        if(r.w>=24&&r.h>=24&&r.w*r.h<CW*CH/4&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))
+        /* a card without an action (the clock, a group's ground) has no state to show under the pointer */
+        if(!desktop_pane_static&&r.w>=24&&r.h>=24&&r.w*r.h<CW*CH/4&&a->mouse_shown&&inside(r,a->mouse_x,a->mouse_y))
             canvas_rounded(a->pixels,mb,mx0,my0,mx1,my1,mr,ui_theme->accent,ui_theme->accent,a->pointer_down?40u:22u);
         return;
     }
@@ -4750,7 +4814,10 @@ static void register_labeled_button(App *a,Rect r,int action,bool enabled,int ho
     (void)label;
 #endif
 }
-static bool pressed(const App*a,int action){return a->pointer_down&&a->pressed_action==action;}
+/* A press belongs to the control under the finger alone. A press that lands on no control leaves pressed_action at
+   0, and so does every card without an action: the clock, a group's ground, a static row (2026-12-04, the owner: a
+   tap beside the tiles made every one of them blink, and the clock card changed its tone). */
+static bool pressed(const App*a,int action){return action&&a->pointer_down&&a->pressed_action==action;}
 /* A press eases in over 90 ms (2026-11-28: with the effects on); the maximum adds a rim of the accent. */
 /* The GPU's pane of R is held down (OUTLINE_ALPHA of 170 as the press eases in): the glass sinks toward the page, so its
    shadow draws in and it bends what lies under it less, and it takes a little of the accent (2026-11-30: under the
@@ -6053,7 +6120,7 @@ static void theme_backdrop(App*a){
         int w=t->backdrop_w?(int)t->backdrop_w:BACKDROP_W,h=t->backdrop_h?(int)t->backdrop_h:BACKDROP_H;
         uint8_t*soft=editor_blur(t->backdrop,w,h,t->blur);
         canvas_backdrop(a->backdrop,soft?soft:t->backdrop,w,h);
-        a->backdrop_revision++;
+        a->backdrop_revision++;frame_backdrop_serial++;
         free(soft);
     }
 }
@@ -11829,7 +11896,9 @@ static void transition_start(App*a){
         if(sent){a->tr.source_serial=gg.pending_serial;return;}
         a->tr.need_source=false;
     }
-    render(a);
+    /* the page the transition ends on, over the backdrop its groups will cover (a change of theme left squares
+       round the old theme's tiles: they were laid over the new backdrop with their own in their shadows) */
+    page_render(a);
     if(gg_mode&&gg_modern()&&gg.panel){
         bool old=scanout.force_copy;
         scanout.force_copy=true;
@@ -11918,10 +11987,26 @@ static void transition_zoom(App*a,float t){
         for(int x=x0;x<x1;x++)row[x]=canvas_blend(frosted?canvas_blend(frosted[x],page[x],focus):page[x],row[x],alpha);
     }
 }
+/* What a page holds, laid over the backdrop that stands: a pixel that still is the backdrop it was drawn over is
+   left as the backdrop is here. */
+static void transition_content(uint32_t*restrict out,const uint32_t*restrict page,const uint32_t*restrict ground,int n){
+    /* every pixel is written, the page's or the one already there: no branch, so the loop is vectorized */
+    for(int i=0;i<n;i++){uint32_t p=page[i],held=(uint32_t)0-(uint32_t)(((p^ground[i])&0xffffffu)!=0);out[i]=(p&held)|(out[i]&~held);}
+}
 static void transition_slide(App*a,float t,bool back){
     int moved=(int)(ease_out(t)*(float)NW);moved=moved>NW?NW:moved;
+    /* Over a picture only what the pages hold slides: the picture stands (2026-12-04, the owner: the background
+       must not move between pages). A plain ground slides with its page as before, which shows nothing. */
+    const uint32_t*wall=page_backdrop(a);
     for(int y=0;y<NH;y++){
         uint32_t*out=a->pixels+(size_t)y*NW;const uint32_t*from=a->tr.from+(size_t)y*NW,*to=a->tr.to+(size_t)y*NW;
+        if(wall){
+            const uint32_t*ground=wall+(size_t)y*NW;
+            memcpy(out,ground,(size_t)NW*4u);
+            if(back){transition_content(out,to+(NW-moved)/3,ground+(NW-moved)/3,moved);transition_content(out+moved,from,ground,NW-moved);}
+            else{transition_content(out,from+moved/3,ground+moved/3,NW-moved);transition_content(out+NW-moved,to,ground,moved);}
+            continue;
+        }
         if(back){memcpy(out,to+(NW-moved)/3,(size_t)moved*4u);memcpy(out+moved,from,(size_t)(NW-moved)*4u);}
         else{memcpy(out,from+moved/3,(size_t)(NW-moved)*4u);memcpy(out+NW-moved,to,(size_t)moved*4u);}
     }
@@ -12074,8 +12159,23 @@ static bool nav_gesture(App*a,bool down,int x,int y,uint64_t now){
             a->gesture_x=x;a->gesture_y=y;a->dirty=true;return true;
         }
         int kind=a->gesture;bool ready=a->gesture_ready,terminal=a->gesture_terminal;
+#ifdef MAINLINE_SHELL
+        /* The phone's pages reach into the edge the back gesture starts at: their margin is 16 lp, the edge 26. A
+           touch there that never became a swipe is a tap on the control under it, or the left 10 lp of every tile
+           and row answer nothing (2026-12-04, the owner: «clicks behave strangely»). */
+        bool tap=desktop_mobile_session&&kind==GESTURE_BACK&&!ready&&abs(a->gesture_x-a->gesture_x0)<=SWIPE_THRESHOLD&&
+                 abs(a->gesture_y-a->gesture_y0)<=SWIPE_THRESHOLD;
+        int tapped=tap?button_at(a,a->gesture_x0,a->gesture_y0):-1;
+#endif
         a->nav_settle_kind=kind;a->nav_settle_amount=nav_amount(a);a->nav_settle_end=now+NAV_SETTLE_MS;
         a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->pointer_down=false;a->dirty=true;
+#ifdef MAINLINE_SHELL
+        if(tapped>=0&&!a->buttons[tapped].hold_ms){
+            Button*b=&a->buttons[tapped];
+            a->nav_settle_end=0;a->pressed_rect=b->r;a->pressed_glyph=b->glyph;a->pressed_at=now;
+            tap_action(a,b->action);return true;
+        }
+#endif
         if(ready){
             a->pressed_rect=(Rect){CW/2-60,CH-180,120,120};a->pressed_glyph=0;
 #ifdef MAINLINE_SHELL

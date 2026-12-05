@@ -654,34 +654,83 @@ static int layout_floor_ratio(int64_t numerator,int denominator){
 
 /* Paint each movable group over the wallpaper it will actually cover.
  * The native canvas and its glass helpers flatten shadow and refraction into
- * RGB, so composing them over a different wallpaper would paste old color. */
+ * RGB, so composing them over a different wallpaper would paste old color.
+ * GRID is the buffer layout_compose will fill: at a fractional scale it is
+ * not the surface times an integer. A group that reaches past the buffer
+ * takes the nearest wallpaper pixel there. */
+static bool layout_rebase_valid(const ShellGroup *g,const ShellRasterGrid *grid){
+    Rect s=g->source,d=layout_raster_box(grid,g->destination);
+    return s.x>=0&&s.y>=g->paint_before&&s.w>0&&s.h>0&&s.x<=CW-s.w&&s.y<=CH-s.h-g->paint_after&&d.w>0&&d.h>0;
+}
+
+static void layout_rebase_group(const ShellGroup *group,const uint32_t *wall,uint32_t *mapped,
+                                const ShellRasterGrid *grid){
+    const int width=grid->width,height=grid->height;
+    Rect d=layout_raster_box(grid,group->destination),s=group->source;
+    int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[CANVAS_MAX_WIDTH];
+    for(int x=0;x<sw;x++){
+        int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
+        xmap[x]=CLAMP(dx,0,width-1)*NW/width;
+    }
+    for(int y=-nx(group->paint_before);y<sh+nx(group->paint_after);y++){
+        int dy=d.y+layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh);
+        dy=CLAMP(dy,0,height-1);
+        const uint32_t *row=wall+(size_t)(dy*NATIVE_HEIGHT/height)*NW;
+        uint32_t *target=mapped+(size_t)(sy+y)*NW+sx;
+        for(int x=0;x<sw;x++)target[x]=row[xmap[x]];
+    }
+}
+
 static bool layout_rebase_backdrop(const ShellLayout *layout,const uint32_t *wall,
-                                       uint32_t *mapped,int width,int height,int scale){
-    if(width<=0||height<=0||scale<=0||layout->count>G_N_ELEMENTS(layout->groups))return false;
-    for(unsigned i=0;i<layout->count;i++){
-        ShellGroup g=layout->groups[i];
-        Rect s=g.source,d=g.destination;
-        if(s.x<0||s.y<g.paint_before||s.w<=0||s.h<=0||s.x>CW-s.w||s.y>CH-s.h-g.paint_after||
-           d.x<0||d.y<0||d.w<=0||d.h<=0||d.x>width/scale-d.w||d.y>height/scale-d.h)return false;
-    }
+                                       uint32_t *mapped,const ShellRasterGrid *grid){
+    if(grid->width<=0||grid->height<=0||grid->surface_width<=0||grid->surface_height<=0||
+       layout->count>G_N_ELEMENTS(layout->groups))return false;
+    for(unsigned i=0;i<layout->count;i++)
+        if(!layout_rebase_valid(&layout->groups[i],grid))return false;
     memcpy(mapped,wall,(size_t)NW*NH*sizeof(*mapped));
-    for(unsigned i=0;i<layout->count;i++){
-        ShellGroup group=layout->groups[i];
-        Rect d=group.destination,s=group.source;
-        d.x*=scale;d.y*=scale;d.w*=scale;d.h*=scale;
-        int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[CANVAS_MAX_WIDTH];
-        for(int x=0;x<sw;x++){
-            int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
-            xmap[x]=dx*NW/width;
+    for(unsigned i=0;i<layout->count;i++)layout_rebase_group(&layout->groups[i],wall,mapped,grid);
+    return true;
+}
+
+/* The pages of one session mostly lay the same column in the same place: Home and Settings one group down the
+ * whole output, a settings leaf the same group a little shorter with the navigation's handle beside it. A
+ * backdrop rebased for one of them serves the next as it is, or after only the new part is laid; rebasing it
+ * whole for each page change also cut the frost again, some tens of milliseconds at the start of every
+ * transition. HAVE lists what the copy already covers. Returns false where a group of WANT lies over a part laid
+ * for another place (a rotated or resized layout): the copy is made again. Otherwise ADDED lists the groups of
+ * WANT still to lay and HAVE takes them in. */
+static Rect layout_rebase_area(const ShellGroup *g){
+    return (Rect){g->source.x,g->source.y-g->paint_before,g->source.w,g->source.h+g->paint_before+g->paint_after};
+}
+/* A group shown as it is drawn, one layout unit to one: its place alone tells where its backdrop comes from. */
+static bool layout_rebase_plain(const ShellGroup *g){
+    return g->destination.w==g->source.w&&g->destination.h==g->source.h;
+}
+static bool layout_rebase_extend(ShellLayout *have,const ShellLayout *want,unsigned *added,unsigned *added_count){
+    ShellLayout merged=*have;
+    *added_count=0;
+    for(unsigned i=0;i<want->count;i++){
+        const ShellGroup *g=&want->groups[i];Rect ga=layout_rebase_area(g);
+        bool covered=false;
+        for(unsigned n=0;n<merged.count&&!covered;n++){
+            const ShellGroup *h=&merged.groups[n];Rect ha=layout_rebase_area(h);
+            if(!memcmp(g,h,sizeof(*g))){covered=true;break;}
+            bool same_place=layout_rebase_plain(g)&&layout_rebase_plain(h)&&
+                g->destination.x-g->source.x==h->destination.x-h->source.x&&
+                g->destination.y-g->source.y==h->destination.y-h->source.y;
+            if(same_place){
+                covered=ga.x>=ha.x&&ga.y>=ha.y&&ga.x+ga.w<=ha.x+ha.w&&ga.y+ga.h<=ha.y+ha.h;
+                continue;
+            }
+            if(ga.x<ha.x+ha.w&&ha.x<ga.x+ga.w&&ga.y<ha.y+ha.h&&ha.y<ga.y+ga.h)return false;
         }
-        for(int y=-nx(group.paint_before);y<sh+nx(group.paint_after);y++){
-            int dy=d.y+layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh);
-            dy=CLAMP(dy,0,height-1);
-            const uint32_t *row=wall+(size_t)(dy*NATIVE_HEIGHT/height)*NW;
-            uint32_t *target=mapped+(size_t)(sy+y)*NW+sx;
-            for(int x=0;x<sw;x++)target[x]=row[xmap[x]];
-        }
+        if(covered)continue;
+        if(merged.count>=G_N_ELEMENTS(merged.groups))return false;
+        merged.groups[merged.count++]=*g;
+        added[(*added_count)++]=i;
     }
+    have->count=merged.count;
+    memcpy(have->groups,merged.groups,sizeof(merged.groups));
     return true;
 }
 
