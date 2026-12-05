@@ -243,6 +243,8 @@ static void shell_wl_selection(void *data,struct wl_data_device *device,struct w
         w->selection_offer=w->pending_offer;
         w->pending_offer=(ShellWlTextOffer){0};
     }
+    for(int n=0;n<MS_WL_SURFACES;n++)
+        if(w->surfaces[n]&&w->surfaces[n]->xdg_popup)w->surfaces[n]->dirty=true;
 }
 
 static void shell_wl_ignore_drag_enter(void *data,struct wl_data_device *device,uint32_t serial,
@@ -1101,18 +1103,29 @@ static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,
     if(shell_wl.pointer_focus==&shell_wl.page)
         shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+shell_wl.strip_offset);
 }
+#include "field_menu.h"
+
 static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t serial,uint32_t time,uint32_t button,uint32_t state){
     profile_input();
     (void)data;(void)p;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
     if(shell_wl_surface_made(w->pointer_focus)){
         ShellWlSurface *target=w->pointer_focus;
-        if(state==WL_POINTER_BUTTON_STATE_PRESSED){desktop_focus_visible=false;w->selection_action_serial=serial;}
+        if(state==WL_POINTER_BUTTON_STATE_PRESSED)desktop_focus_visible=false;
+        w->selection_action_serial=serial;
         shell_wl_surface_pointer(target,state==WL_POINTER_BUTTON_STATE_PRESSED?SHELL_WL_PRESS:SHELL_WL_RELEASE,
                                  target->pointer_x,target->pointer_y,button);
         w->selection_action_serial=0;
         return;
     }
     if(w->pointer_focus!=&w->page)return;
+    if(state==WL_POINTER_BUTTON_STATE_PRESSED){
+        ShellWlSurface *menu=shell_wl_field_menu();
+        if(menu&&!menu->closed){shell_wl_surface_destroy(menu);return;}
+        if(desktop_file_fixed_menu(a)&&desktop_files.menu!=FILE_MENU_SORT&&w->page.layout.file_dialog&&w->page.layout.count){
+            Rect box=w->page.layout.groups[w->page.layout.count-1].destination;
+            if(!inside(box,(int)w->pointer_x,(int)w->pointer_y)){tap_action(a,D_FILE_MENU_CLOSE);return;}
+        }
+    }
     if(state==WL_POINTER_BUTTON_STATE_PRESSED)desktop_focus_visible=false;
     if(!w->resize_press&&!w->pointer_pressed&&!(button==BTN_LEFT&&state==WL_POINTER_BUTTON_STATE_PRESSED&&shell_wl_resize_at(w))){
         /* the Terminal's grid: selection, the program's mouse and its menu (copying needs this serial) */
@@ -1150,11 +1163,13 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             return;
         }
     }
-    int x,y;bool inside=button==BTN_LEFT&&state==WL_POINTER_BUTTON_STATE_PRESSED
+    int x,y;bool mapped=button==BTN_LEFT&&state==WL_POINTER_BUTTON_STATE_PRESSED
         ?shell_wl_press_position(w->pointer_x,w->pointer_y,&x,&y)
         :shell_wl_position(w->pointer_x,w->pointer_y,&x,&y);
+    bool caption_menu=w->page.xdg_toplevel&&desktop_own_glass_frame&&w->seat&&
+        w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP;
     if(button==BTN_LEFT){
-        bool caption=inside&&y<84&&x<CW-240;
+        bool caption=mapped&&y<84&&x<CW-240;
         if(desktop_settings_window_fixed(a)){
             int controls=w->page.width-desktop_settings_width()+desktop_settings_caption_controls();
             caption=w->pointer_y>=0&&w->pointer_y<DESKTOP_CAPTION_LP&&w->pointer_x>=0&&w->pointer_x<controls;
@@ -1185,7 +1200,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&caption&&desktop_window_page&&w->page.xdg_toplevel&&w->seat){
             xdg_toplevel_move(w->page.xdg_toplevel,w->seat,serial);return;
         }
-        if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside&&!a->pointer_down&&w->touch_count==0){
+        if(state==WL_POINTER_BUTTON_STATE_PRESSED&&mapped&&!a->pointer_down&&w->touch_count==0){
             w->pointer_pressed=true;a->mouse_down=true;pointer(a,true,x,y,a->now);
         }else if(state==WL_POINTER_BUTTON_STATE_RELEASED&&w->pointer_pressed){
             w->pointer_pressed=false;a->mouse_down=false;
@@ -1195,16 +1210,28 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             w->selection_action_serial=0;
             desktop_file_mouse_release=false;
         }
-    }else if(state==WL_POINTER_BUTTON_STATE_PRESSED&&inside){
-        if(button==BTN_SIDE||button==BTN_BACK)tap_action(a,A_NAV_BACK);
-        else if(button==BTN_RIGHT&&a->screen==FILE_BROWSER&&!files_picking(a)&&!a->qs.visible){
-            int hit=button_at(a,x,y);
-            if(hit>=0){
-                int id=a->buttons[hit].action;
-            int row=desktop_file_row_index(id,A_FS_ENTRY,a->file_count);
-            if(row<0)row=desktop_file_row_index(id,D_FILE_PREVIEW_ROW,a->file_count);
-            if(row>=0)tap_action(a,D_FILE_CONTEXT+row);
-                else if(id>=D_FILE_CONTEXT&&id<D_FILE_CONTEXT+a->file_count)tap_action(a,id);
+    }else if(state==WL_POINTER_BUTTON_STATE_PRESSED){
+        if(mapped&&(button==BTN_SIDE||button==BTN_BACK))tap_action(a,A_NAV_BACK);
+        else if(button==BTN_RIGHT){
+            int hit=mapped?button_at(a,x,y):-1;
+            int id=hit>=0?a->buttons[hit].action:0;
+            if(shell_wl_field_menu_open(a,id,serial,w->pointer_x,w->pointer_y,false))return;
+            if(caption_menu&&id!=A_WEB_CLEAR){
+                xdg_toplevel_show_window_menu(w->page.xdg_toplevel,w->seat,serial,(int)w->pointer_x,(int)w->pointer_y);
+                return;
+            }
+            if(mapped&&a->screen==FILE_BROWSER&&!files_picking(a)&&!a->qs.visible&&desktop_files.menu==FILE_MENU_NONE){
+                int row=desktop_file_row_index(id,A_FS_ENTRY,a->file_count);
+                if(row<0)row=desktop_file_row_index(id,D_FILE_PREVIEW_ROW,a->file_count);
+                if(row<0)row=desktop_file_row_index(id,D_FILE_CONTEXT,a->file_count);
+                if(row>=0)tap_action(a,D_FILE_CONTEXT+row);
+                else if(!desktop_mobile_session&&inside(browser_viewport(a),x,y))tap_action(a,D_FILE_OPTIONS);
+                if(desktop_file_fixed_menu(a)){
+                    desktop_files.menu_x=(int)w->pointer_x;
+                    desktop_files.menu_y=(int)w->pointer_y;
+                    desktop_files.menu_at_pointer=true;
+                    if(row>=0)desktop_files.menu_return_action=D_FILE_PREVIEW_ROW+row;
+                }
             }
         }
     }
@@ -1461,6 +1488,14 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     uint32_t key=w->keys?shell_wl_command_key(symbol):raw_key;
     if(shell_wl_file_confirm_key(w,raw_key,key,pressed))return;
     if(shell_terminal_key(a,w->keys,w->compose,raw_key,pressed))return;
+    if(((symbol==XKB_KEY_Menu&&!a->hw_mods)||(symbol==XKB_KEY_F10&&a->hw_mods==HW_SHIFT))&&
+       a->focus>=0&&a->focus<a->button_count&&pressed){
+        const Button *focused=&a->buttons[a->focus];
+        Rect bounds;
+        if(layout_control(&w->page.layout,focused->r,&bounds)&&
+           shell_wl_field_menu_open(a,focused->action,w->selection_action_serial,bounds.x,bounds.y+bounds.h-1,true))
+            return;
+    }
     if(mobile_bt_pairing_fixed(a)&&(key==KEY_ESC||raw_key==KEY_BACK)){
         if(pressed)tap_action(a,A_BT_PAIR_NO);
         return;
@@ -1727,6 +1762,20 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
     bool alt=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_ALT,XKB_STATE_MODS_EFFECTIVE)>0;
     bool logo=xkb_state_mod_name_is_active(w->keys,XKB_MOD_NAME_LOGO,XKB_STATE_MODS_EFFECTIVE)>0;
     if(ctrl&&!alt&&!logo)key=shell_wl_edit_shortcut(key,raw_key);
+    if(ctrl&&!alt&&!logo&&(key==KEY_C||key==KEY_V)){
+        int target=a->focus>=0&&a->focus<a->button_count?a->buttons[a->focus].action:0;
+        enum ClipboardField field=CLIPBOARD_DOCUMENT;
+        if(desktop_browser_editing(a))field=CLIPBOARD_ADDRESS;
+        else if(target==A_FS_CARET&&a->screen==FILE_PROMPT&&desktop_file_fixed_dialog(a))
+            field=CLIPBOARD_FILE_PATH;
+        else if(text_document_fixed(a)&&mobile_text.find_focus)
+            field=CLIPBOARD_DOCUMENT_SEARCH;
+        else if(target==D_SETTINGS_SEARCH&&desktop_settings_fixed(a))
+            field=CLIPBOARD_SETTINGS_SEARCH;
+        else if(target==D_SEARCH&&desktop_apps_visible(a))
+            field=CLIPBOARD_APP_SEARCH;
+        if(field!=CLIPBOARD_DOCUMENT){clipboard_start_field(a,field,key==KEY_V);return;}
+    }
     if(text_document_fixed(a)&&a->screen!=FILE_DISCARD){
         xkb_keysym_t shortcut=xkb_keysym_to_lower(symbol);
         if(!alt&&!logo&&desktop_text_key(a,key,(a->hw_mods&HW_SHIFT)!=0,ctrl))return;
@@ -1904,6 +1953,13 @@ static void shell_wl_keyboard_key(void*data,struct wl_keyboard*k,uint32_t serial
     profile_input();
     (void)data;(void)k;(void)serial;(void)time;ShellWayland*w=&shell_wl;bool pressed=state==WL_KEYBOARD_KEY_STATE_PRESSED;
     App*a=w->app;
+    ShellWlSurface *popup=shell_wl_field_menu();
+    if(popup&&!popup->closed){
+        w->repeat_at=0;w->selection_action_serial=pressed?serial:0;
+        shell_wl_surface_key(popup,key,pressed);
+        w->selection_action_serial=0;
+        return;
+    }
     if(shell_wl_surface_made(w->keyboard_focus)){
         w->selection_action_serial=pressed?serial:0;
         shell_wl_surface_key(w->keyboard_focus,key,pressed);
@@ -2672,23 +2728,25 @@ static bool shell_wl_frost_behind_dialog(uint32_t *pixels,int width,int height,d
     return true;
 }
 
-static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid){
+static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *layout,const ShellRasterGrid *grid,
+                                       bool context_menu){
     if(!layout->file_dialog)return;
     int width=buffer->width,height=buffer->height;
     /* Minimal (Material) keeps the plain scrim: no effects there. Frosted, the window is dimmed only half as much,
        so the dialog still stands in front and the frost reaches every side (a lift toward white was undone by
        Daylight's frame, which tints whatever is near the ground back into it). */
     double density=(double)width/MAX(1,grid->surface_width);
-    bool frosted=ui_effects!=FX_OFF&&shell_wl_frost_behind_dialog(buffer->pixels,width,height,density);
+    bool frosted=!context_menu&&ui_effects!=FX_OFF&&shell_wl_frost_behind_dialog(buffer->pixels,width,height,density);
     uint32_t scrim=fx_light()?0x15152cu:0;
     unsigned opacity=frosted?(fx_light()?26:60):(fx_light()?54:82);
-    for(int y=0;y<height;y++)canvas_span(buffer->pixels+(size_t)y*width,0,width,scrim,opacity);
+    if(!context_menu)
+        for(int y=0;y<height;y++)canvas_span(buffer->pixels+(size_t)y*width,0,width,scrim,opacity);
 
     ShellGroup group=layout->groups[layout->count-1];
     Rect box=layout_raster_box(grid,group.destination);
     if(box.w<1||box.h<1)return;
     int sample_width=nx(group.source.w),sample_height=nx(group.source.h);
-    int radius=MIN(layout_raster_coordinate(DESKTOP_FRAME_RADIUS_LP,grid->surface_width,width),MIN(box.w,box.h)/2);
+    int radius=MIN(layout_raster_coordinate(context_menu?16:DESKTOP_FRAME_RADIUS_LP,grid->surface_width,width),MIN(box.w,box.h)/2);
     const CanvasCorner *corner=canvas_corner((float)radius,radius);
     int left=MAX(0,-box.x),right=MIN(box.w,width-box.x);
     ShellRasterSample columns[8192];
@@ -2711,7 +2769,7 @@ static void shell_wl_file_dialog_frame(ShellWlBuffer *buffer,const ShellLayout *
             uint32_t lower=layout_lerp(bottom[col.low],bottom[col.high],col.weight);
             uint32_t color=layout_lerp(upper,lower,row.weight);
             uint32_t *target=&out[box.x+x];
-            *target=canvas_blend(*target,color,(unsigned)(coverage*255.f+.5f));
+            *target=canvas_blend(*target,color,(unsigned)(coverage*(context_menu&&ui_effects!=FX_OFF?236.f:255.f)+.5f));
         }
     }
 }
@@ -2901,7 +2959,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         layout_file_toolbar_foreground(&w->page.layout,b->pixels,&grid);
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
-        shell_wl_file_dialog_frame(b,&w->page.layout,&grid);
+        shell_wl_file_dialog_frame(b,&w->page.layout,&grid,desktop_file_fixed_menu(a)&&desktop_files.menu!=FILE_MENU_SORT);
         uint64_t terminal_ns=start_ns?profile_now(CLOCK_MONOTONIC):0;
         shell_terminal_paint(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         if(terminal_ns&&shell_terminal_fixed(a))

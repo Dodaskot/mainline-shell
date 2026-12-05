@@ -317,6 +317,7 @@ struct mainline_toplevel {
 	struct wl_listener commit;
 	struct wl_listener destroy;
 	struct wl_listener request_move;
+	struct wl_listener request_menu;
 	struct wl_listener request_resize;
 	struct wl_listener request_maximize;
 	struct wl_listener request_fullscreen;
@@ -2769,6 +2770,7 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->commit.link);
 	wl_list_remove(&toplevel->destroy.link);
 	wl_list_remove(&toplevel->request_move.link);
+	wl_list_remove(&toplevel->request_menu.link);
 	wl_list_remove(&toplevel->request_resize.link);
 	wl_list_remove(&toplevel->request_maximize.link);
 	wl_list_remove(&toplevel->request_fullscreen.link);
@@ -2841,6 +2843,27 @@ static void xdg_toplevel_request_move(
 	if (!toplevel->fullscreen && !toplevel->maximized && wlr_seat_validate_pointer_grab_serial(
 			toplevel->server->seat, toplevel->xdg_toplevel->base->surface, event->serial)) {
 		begin_interactive(toplevel, MAINLINE_CURSOR_MOVE, 0);
+	}
+}
+
+static void xdg_toplevel_request_menu(struct wl_listener *listener, void *data) {
+	struct mainline_toplevel *window = wl_container_of(listener, window, request_menu);
+	struct wlr_xdg_toplevel_show_window_menu_event *event = data;
+	struct wlr_seat *seat = window->server->seat;
+	struct wlr_surface *focused = seat->pointer_state.focused_surface;
+	if (!event->seat || event->seat->seat != seat || !focused ||
+			wlr_surface_get_root_surface(focused) != window->xdg_toplevel->base->surface ||
+			!wlr_seat_client_validate_event_serial(event->seat, event->serial)) {
+		return;
+	}
+	int x, y;
+	const struct wlr_surface_state *surface = &window->xdg_toplevel->base->surface->current;
+	if (event->x < 0 || event->y < 0 || event->x >= surface->width || event->y >= surface->height) {
+		return;
+	}
+	if (wlr_scene_node_coords(&window->scene_tree->node, &x, &y)) {
+		const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
+		send_window_menu(window, x - geometry->x + event->x, y - geometry->y + event->y);
 	}
 }
 
@@ -2918,6 +2941,8 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 
 	toplevel->request_move.notify = xdg_toplevel_request_move;
 	wl_signal_add(&xdg_toplevel->events.request_move, &toplevel->request_move);
+	toplevel->request_menu.notify = xdg_toplevel_request_menu;
+	wl_signal_add(&xdg_toplevel->events.request_show_window_menu, &toplevel->request_menu);
 	toplevel->request_resize.notify = xdg_toplevel_request_resize;
 	wl_signal_add(&xdg_toplevel->events.request_resize, &toplevel->request_resize);
 	toplevel->request_maximize.notify = xdg_toplevel_request_maximize;

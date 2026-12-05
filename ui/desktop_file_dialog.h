@@ -279,13 +279,19 @@ static const char *desktop_file_dialog_target_note(const App *a){
 
 enum {DESKTOP_FILE_MENU_HEADER=60, DESKTOP_FILE_MENU_STEP=DESKTOP_CONTROL_LP+8};
 
+static int desktop_file_menu_header(void){
+    return desktop_files.menu==FILE_MENU_SORT?DESKTOP_FILE_MENU_HEADER:8;
+}
+
 static Rect desktop_file_menu_form(const App *a){
     int width=CLAMP(desktop_file_output_width-DESKTOP_FILE_DIALOG_MARGIN,1,DESKTOP_FILE_DIALOG_WIDTH);
-    return (Rect){0,0,width,DESKTOP_FILE_MENU_HEADER+desktop_file_menu_count(a)*DESKTOP_FILE_MENU_STEP+8};
+    if(desktop_files.menu!=FILE_MENU_SORT)width=MIN(width,264);
+    int bottom=desktop_files.menu==FILE_MENU_SORT?8:0;
+    return (Rect){0,0,width,desktop_file_menu_header()+desktop_file_menu_count(a)*DESKTOP_FILE_MENU_STEP+bottom};
 }
 
 static void desktop_file_menu_overlay(App *a){
-    FileMenuAction actions[5];
+    FileMenuAction actions[6];
     const char *title;
     int count=desktop_file_menu_actions(a,actions,&title);
     int modal_focus=a->focus;
@@ -302,15 +308,16 @@ static void desktop_file_menu_overlay(App *a){
     if(ui_effects==FX_OFF)top=bottom=PANEL;
     canvas_rect(a->pixels,canvas_bounds(a),0,0,nx(form.w),NH,top,255);
     desktop_file_dialog_pane(a,form,DESKTOP_FRAME_RADIUS_LP,top,bottom);
-    Rect close={form.w-16-DESKTOP_CONTROL_LP,10,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
-    /* Sort and folder titles are translated already; an entry title is its literal name. */
-    desktop_settings_label(a,(Rect){16,13,close.x-24,34},DESKTOP_FONT_TITLE,1,TEXT,title);
-    uint32_t face=pressed(a,D_FILE_MENU_CLOSE)?mix_rgb(PANEL,ORANGE,70):PANEL;
-    desktop_file_dialog_pane(a,close,12,ui_effects==FX_OFF?face:mix_rgb(face,0xffffffu,fx_light()?49:20),face);
-    centered(a,close,0,TEXT,"×");
-    register_labeled_button(a,close,D_FILE_MENU_CLOSE,true,0,tr("Close"));
+    if(desktop_files.menu==FILE_MENU_SORT){
+        Rect close={form.w-16-DESKTOP_CONTROL_LP,10,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+        desktop_settings_label(a,(Rect){16,13,close.x-24,34},DESKTOP_FONT_TITLE,1,TEXT,title);
+        uint32_t face=pressed(a,D_FILE_MENU_CLOSE)?mix_rgb(PANEL,ORANGE,70):PANEL;
+        desktop_file_dialog_pane(a,close,12,ui_effects==FX_OFF?face:mix_rgb(face,0xffffffu,fx_light()?49:20),face);
+        centered(a,close,0,TEXT,"×");
+        register_labeled_button(a,close,D_FILE_MENU_CLOSE,true,0,tr("Close"));
+    }
     for(int i=0;i<count;i++)
-        desktop_file_dialog_action(a,(Rect){16,DESKTOP_FILE_MENU_HEADER+i*DESKTOP_FILE_MENU_STEP,form.w-32,DESKTOP_CONTROL_LP},
+        desktop_file_dialog_action(a,(Rect){16,desktop_file_menu_header()+i*DESKTOP_FILE_MENU_STEP,form.w-32,DESKTOP_CONTROL_LP},
                                    actions[i].id,actions[i].label,actions[i].enabled,actions[i].selected);
     desktop_file_menu_initial_focus(a);
     /* A pointer leaves no keyboard focus (-1), so no ring is drawn for it. */

@@ -347,7 +347,7 @@ static void desktop_settings_label(App *a,Rect box,int font,int lines,uint32_t c
 
 static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
     if(glyph==ICON_THEME){
-        if(mainline_material_draw_named(a,"appearance-cube",x,y,size,c)){glass_art_under(a,(Rect){x,y,size,size},false);return;}
+        if(mainline_material_draw_named(a,"appearance-cube",x,y,size,c))return;
         ICON_PATH(24,5,41,15,41,34,24,44,7,34,7,15,24,5);
         ICON_PATH(7,15,24,25,41,15);
         ICON_PATH(24,25,24,44);
@@ -375,7 +375,7 @@ static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
             glass_inlay=true;
             if(!gg_mode&&!glowing)float_shadow(a,row,radius,42);
             liquid_glass(a,row,radius,true,mix_rgb(color,0xffffffu,28),color,fx_light()?210u:156u);
-            /* The material takes the pigment; the icon and text stay crisp in front. */
+            /* The material takes the pigment. The symbol is inlaid when the control draws it. */
             glass_close_inlay(a,row,(Rect){0});
             fx_tone=previous_tone;
         }
@@ -387,6 +387,7 @@ static void desktop_settings_tile(App *a,Rect row,int id,int radius,int tone){
     if(glowing)mobile_touch_face(a,row,radius,pressed(a,id));
     else if(id&&!desktop_mobile_session&&!desktop_pc_glass()&&touched)
         veil(a,row,radius,ORANGE,pressed(a,id)?58u:24u);
+    if(id)glass_icon_cover_set(a,row,tone>=0?ui_theme->tile_fill[tone]:PANEL2);
 }
 
 static void desktop_settings_row_fixed(App *a,Rect row,int id,int glyph,const char *label,

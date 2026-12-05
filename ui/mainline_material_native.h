@@ -133,7 +133,7 @@ static uint32_t mainline_material_tinted(unsigned red, unsigned green, unsigned 
 }
 
 static void mainline_material_blit(uint32_t *pixels, int stride, Bounds b, int x0, int y0,
-                                    const MlMaterialIcon *asset, unsigned level, bool optical)
+                                    const MlMaterialIcon *asset, unsigned level, bool optical,uint32_t cover)
 {
     const int size = asset->size;
     const uint32_t tint = mainline_material_tint();
@@ -174,6 +174,10 @@ static void mainline_material_blit(uint32_t *pixels, int stride, Bounds b, int x
                 if (!alpha) continue;
             }
             uint32_t color = red << 16 | green << 8 | blue;
+            if(cover){
+                unsigned strength=(ui_effects==FX_MAX?42u:26u)+(unsigned)(size-y)*12u/(unsigned)size;
+                color=mix_rgb(color,cover,strength);
+            }
             uint32_t painted = alpha == 255 ? color : canvas_blend(row[px], color, alpha);
             if (optical) canvas_symbol_pixel(pixels, px, py, painted);
             else row[px] = painted;
@@ -200,7 +204,7 @@ static const MlMaterialIcon *mainline_material_icon(const char *name, int logica
     return asset;
 }
 
-static bool mainline_material_draw_named(App *a, const char *name, int x, int y, int size, uint32_t ink)
+static bool mainline_material_draw_symbol(App *a, const char *name, int x, int y, int size, uint32_t ink,bool state)
 {
     unsigned level = mainline_material_level(ink);
     if (!level) return false;
@@ -209,14 +213,23 @@ static bool mainline_material_draw_named(App *a, const char *name, int x, int y,
     const int largest = canvas_half == 3 ? 66 : ML_MATERIAL_MAX_PX;
     const MlMaterialIcon *asset = mainline_material_icon(name, size, box, largest, false);
     if (!asset) return false;
+    Rect mark={x,y,size,size};
+    uint32_t cover=glass_max_gpu()?0:glass_icon_cover_tint(a,mark);
     mainline_material_blit(a->pixels, NW, canvas_bounds(a), nx(x) + (box - asset->size) / 2,
-                           nx(y) + (box - asset->size) / 2, asset, level, true);
+                           nx(y) + (box - asset->size) / 2, asset, level, true,cover);
+    glass_art_under(a,mark,state);
     return true;
+}
+
+static bool mainline_material_draw_named(App *a, const char *name, int x, int y, int size, uint32_t ink)
+{
+    return mainline_material_draw_symbol(a,name,x,y,size,ink,false);
 }
 
 static bool mainline_material_draw_icon(App *a, int id, int x, int y, int size, uint32_t ink)
 {
-    return mainline_material_draw_named(a, mainline_material_icon_name(id), x, y, size, ink);
+    bool state=id==ICON_CHEVRON||id==ICON_CHECK||id==ICON_CLOSE||id==ICON_BACK;
+    return mainline_material_draw_symbol(a,mainline_material_icon_name(id),x,y,size,ink,state);
 }
 
 /* MAINLINE_MATERIAL_TEXT=ceramic: a restrained ceramic edge on the Luma mask. */

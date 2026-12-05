@@ -18,6 +18,8 @@ static struct {
     FileEntry entry;
     bool menu_focus_pending;
     int menu_return_action,refocus_action;
+    int menu_x,menu_y;
+    bool menu_at_pointer;
     DesktopFolder folders[16];
     unsigned next_folder;
     char history[32][PATH_LEN];
@@ -1054,19 +1056,21 @@ static const char *const desktop_file_orders[]={"By name","Newest first","Oldest
 typedef struct {const char *label;int id;bool enabled,selected;} FileMenuAction;
 
 static int desktop_file_menu_count(const App *a){
+    if(desktop_files.menu==FILE_MENU_FOLDER&&!a->fs_select&&!desktop_mobile_session)return 6;
     return desktop_files.menu==FILE_MENU_SORT?4:desktop_files.menu==FILE_MENU_ENTRY||!a->fs_select?5:3;
 }
 
-static int desktop_file_menu_actions(App *a,FileMenuAction items[5],const char **title){
-    static const char *const folder_labels[]={"Volumes","Edit folder path","New text file","Select all","Refresh"};
-    static const int folder_actions[]={D_FILE_VOLUMES,D_FILE_PATH,A_FS_NEW_FILE,D_FILE_ALL,A_FS_REFRESH};
+static int desktop_file_menu_actions(App *a,FileMenuAction items[6],const char **title){
+    static const char *const folder_labels[]={"Paste","Volumes","Edit folder path","New text file","Select all","Refresh"};
+    static const int folder_actions[]={D_FILE_PASTE,D_FILE_VOLUMES,D_FILE_PATH,A_FS_NEW_FILE,D_FILE_ALL,A_FS_REFRESH};
     static const char *const selection_labels[]={"Select all","Archive","Cancel"};
     static const int selection_actions[]={D_FILE_ALL,A_FS_SEL_ARCHIVE,A_FS_SEL_CANCEL};
     static const char *const entry_labels[]={"Open","Select","Copy","Move","Properties"};
     static const int entry_actions[]={D_FILE_OPEN,D_FILE_SELECT,D_FILE_COPY,D_FILE_MOVE,D_FILE_PROPERTIES};
     bool sorting=desktop_files.menu==FILE_MENU_SORT, entry=desktop_files.menu==FILE_MENU_ENTRY;
-    const char *const *labels=sorting?desktop_file_orders:entry?entry_labels:a->fs_select?selection_labels:folder_labels;
-    const int *actions=entry?entry_actions:a->fs_select?selection_actions:folder_actions;
+    int first=desktop_mobile_session?1:0;
+    const char *const *labels=sorting?desktop_file_orders:entry?entry_labels:a->fs_select?selection_labels:folder_labels+first;
+    const int *actions=entry?entry_actions:a->fs_select?selection_actions:folder_actions+first;
     int count=desktop_file_menu_count(a);
     *title=entry?desktop_files.entry.name:tr(sorting?desktop_file_sort_label:"Folder actions");
     bool entry_valid=!entry||desktop_file_entry_index(a)>=0;
@@ -1076,6 +1080,7 @@ static int desktop_file_menu_actions(App *a,FileMenuAction items[5],const char *
         bool enabled=!a->job.pid&&entry_valid;
         if(action==D_FILE_ALL&&a->fs_select_all&&!a->fs_sel_count)label="Select none";
         if(action==A_FS_NEW_FILE||action==D_FILE_MOVE)enabled=enabled&&files_writable(a);
+        if(action==D_FILE_PASTE)enabled=enabled&&desktop_file_can_paste(a);
         if(action==A_FS_SEL_ARCHIVE)enabled=sel_total(a)>0&&next_writable_volume(a,-1)>=0;
         if(action==D_FILE_ALL)enabled=enabled&&a->file_total>0&&!browser_filtered(a);
         items[i]=(FileMenuAction){label,action,enabled,sorting&&a->fs_filters.sort==(unsigned)i};
@@ -1085,14 +1090,15 @@ static int desktop_file_menu_actions(App *a,FileMenuAction items[5],const char *
 
 static void desktop_file_menu_initial_focus(App *a){
     if(desktop_files.menu_focus_pending){
-        a->focus=0;
-        for(int i=1;i<a->button_count;i++)if(a->buttons[i].enabled){a->focus=i;break;}
+        a->focus=-1;
+        for(int i=0;i<a->button_count;i++)
+            if(a->buttons[i].enabled&&a->buttons[i].action!=D_FILE_MENU_CLOSE){a->focus=i;break;}
         desktop_files.menu_focus_pending=false;
     }
 }
 
 static void desktop_file_menu(App *a){
-    FileMenuAction actions[5];
+    FileMenuAction actions[6];
     const char *title;
     int count=desktop_file_menu_actions(a,actions,&title);
     bool desktop=desktop_file_workspace(a);
@@ -1237,6 +1243,7 @@ static bool desktop_file_action(App *a,int id){
     if(id==D_FILE_OPTIONS||id==D_FILE_SORT||(id>=D_FILE_CONTEXT&&id<D_FILE_CONTEXT+FILE_BATCH)){
         if(a->job.pid)return true;
         stop_inertia(a,"file-menu");
+        desktop_files.menu_at_pointer=false;
         if(mobile_files_fixed(a))desktop_files.menu_return_action=id;
         a->focus=-1;
         desktop_files.menu=id==D_FILE_OPTIONS?FILE_MENU_FOLDER:FILE_MENU_SORT;

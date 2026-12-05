@@ -303,7 +303,7 @@ static void mobile_files_footer_draw(App *a){
 }
 
 static void mobile_files_menu(App *a){
-    FileMenuAction actions[5];
+    FileMenuAction actions[6];
     const char *title;
     int count=desktop_file_menu_actions(a,actions,&title);
     if(desktop_files.menu==FILE_MENU_FOLDER&&a->fs_select){

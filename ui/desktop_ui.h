@@ -1048,6 +1048,8 @@ static void desktop_caption_icon(App *a, Rect button, int action, int size, uint
     if(action!=D_CAPTION_CLOSE&&
        mainline_material_draw_named(a,action==D_CAPTION_MIN?"gtk-caption-minimize":
                                     desktop_caption_maximized?"gtk-caption-restore":"gtk-caption-maximize",x,y,size,c))return;
+    uint32_t transmitted=glass_icon_cover_tint(a,(Rect){x,y,size,size});
+    if(transmitted&&!glass_max_gpu())c=mix_rgb(c,transmitted,ui_effects==FX_MAX?42u:26u);
     switch (action) {
     case D_CAPTION_MIN:
         ICON_PATH(24,10,24,28);

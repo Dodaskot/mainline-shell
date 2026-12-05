@@ -453,6 +453,15 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 		caption_glyph(cr, target, visual->maximized);
 	}
 	cairo_restore(cr);
+	if (palette->translucent && !close_hot) {
+		cairo_pattern_t *cover = cairo_pattern_create_linear(0, y, w / 4, y + CAPTION_BUTTON_HEIGHT);
+		cairo_pattern_add_color_stop_rgba(cover, 0, CAPTION_RGB(top), .19);
+		cairo_pattern_add_color_stop_rgba(cover, 1, CAPTION_RGB(bottom), .04);
+		caption_rounded_rect(cr, x+2.5, y+2.5, w-5, CAPTION_BUTTON_HEIGHT-5, radius-1);
+		cairo_set_source(cr, cover);
+		cairo_fill(cr);
+		cairo_pattern_destroy(cover);
+	}
 }
 
 static void caption_title(cairo_t *cr, const char *title, double width, uint32_t ink, bool focused) {

@@ -488,18 +488,35 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             else:
                 assert node.do_action(0)
 
+        def dismiss_context(menu):
+            if mobile:
+                activate_menu_control(menu[locale.close])
+                return
+            assert locale.close not in menu
+            state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
+            output_rect = state["outputs"][0]["rect"]
+            window_rect = next(item["rect"] for item in state["windows"]
+                               if item["app"] == "org.dodaskot.MainlineShell.Files")
+            with closing(VirtualPointer(runtime, env)) as mouse:
+                x = window_rect["x"] - output_rect["x"] + 24
+                y = window_rect["y"] - output_rect["y"] + 85
+                mouse.send(f'move {x} {y} {output_rect["width"]} {output_rect["height"]}')
+                mouse.send("press")
+                mouse.send("release")
+
+        close_control = (locale.close,) if mobile else ()
         assert locale.folder_actions in rows
         activate_menu_control(rows[locale.folder_actions])
-        folder = wait_for(lambda: matching(locale.volumes, locale.edit_path, locale.close),
+        folder = wait_for(lambda: matching(locale.volumes, locale.edit_path, *close_control),
                           "localized folder actions", client)
         if mobile:
             assert box(folder[locale.volumes])[3] == 48
         if mobile and language == "de":
             folder_sizes = ("Neue Textdatei", "Alle auswählen", "Aktualisieren")
             assert {box(folder[name])[3] for name in folder_sizes} == {48}
-        visible_folder_labels = (locale.folder_actions, locale.volumes) if language == "de" else (locale.volumes,)
+        visible_folder_labels = (locale.folder_actions, locale.volumes) if mobile and language == "de" else (locale.volumes,)
         capture_text("folder-actions.png", *visible_folder_labels)
-        activate_menu_control(folder[locale.close])
+        dismiss_context(nodes())
 
         def file_context_action():
             # The pointer release and the return to Files are separate
@@ -515,7 +532,7 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
         if mobile:
             assert box(context_button)[2:] == (48, 48)
         activate_menu_control(context_button)
-        context = wait_for(lambda: matching(locale.copy, locale.move, locale.close), "localized file context actions", client)
+        context = wait_for(lambda: matching(locale.copy, locale.move, *close_control), "localized file context actions", client)
         capture_text("file-context.png", locale.copy, locale.move)
         if mobile and language == "de":
             assert {box(context[name])[3] for name in ("Auswählen", locale.copy, locale.move)} == {48}
@@ -545,7 +562,7 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
 
             wait_for(toast_visible, "a visible file copy toast in the reflowed list", client)
         else:
-            activate_menu_control(context[locale.close])
+            dismiss_context(context)
         wait_for(lambda: matching(*NAMES, locale.sort_title), "literal filenames after menu actions", client)
         for name in NAMES:
             assert (home / name).read_text() == f"Literal filename fixture: {name}\n"

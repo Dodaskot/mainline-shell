@@ -3977,7 +3977,12 @@ static void gg_page_above(int y){
     float bottom=(float)nx(y);int kept=0;
     for(int k=0;k<gg_count;k++){
         GgPane p=gg.panes[k];p.clip[3]=fminf(p.clip[3],bottom);
-        if(p.clip[3]>p.clip[1])gg.panes[kept++]=p;
+        if(p.clip[3]>p.clip[1]){
+#ifdef MAINLINE_SHELL
+            gg_art[kept]=gg_art[k];
+#endif
+            gg.panes[kept++]=p;
+        }
     }
     gg_count=kept;
 }
@@ -4023,7 +4028,7 @@ static void glass_inlay_art(App*a,Rect tile,Rect art){
    stays whole. Text is not a symbol and stays over the glass. STATE: a control's state (a check, a chevron, a
    cross) stays over the glass too once its tile has its own symbol, or when the tile is no key of that glyph. */
 static void glass_art_under(App*a,Rect art,bool state){
-    if(!glass_max_gpu()||!gg_count)return;
+    if(!gg_mode||ui_effects!=FX_MAX||gg_matte_page()||!gg_count)return;
     float x0=(float)nx(art.x),y0=(float)nx(art.y),x1=(float)nx(art.x+art.w),y1=(float)nx(art.y+art.h);
     int k=gg_count-1;
     for(;k>=0;k--){const GgPane*q=&gg.panes[k];
@@ -4047,6 +4052,24 @@ static void glass_art_under(App*a,Rect art,bool state){
         }
     }
 }
+/* The software panes apply their transmitted color to the ink itself.
+   Limiting this to the glyph leaves the frame and lettering at full contrast. */
+static struct {Rect box; const uint32_t *pixels; uint32_t tint;} glass_icon_cover;
+
+static void glass_icon_cover_set(App *a,Rect pane,uint32_t tint){
+    if(ui_effects==FX_OFF||fx_aero())return;
+    glass_icon_cover.box=pane;glass_icon_cover.pixels=a->pixels;glass_icon_cover.tint=tint;
+}
+
+#ifdef MAINLINE_SHELL
+static uint32_t glass_icon_cover_tint(const App *a,Rect icon){
+    Rect pane=glass_icon_cover.box;
+    if(ui_effects==FX_OFF||fx_aero()||glass_icon_cover.pixels!=a->pixels||
+       !inside(pane,icon.x,icon.y)||!inside(pane,icon.x+icon.w-1,icon.y+icon.h-1))
+        return 0;
+    return glass_icon_cover.tint;
+}
+#endif
 static void glass_close_inlay(App*a,Rect tile,Rect art){
     if(!glass_inlay)return;
     glass_inlay_art(a,tile,art);
@@ -4130,7 +4153,8 @@ static void desktop_pane_shade(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     /* The phone's three looks (2026-12-04, the owner): Balanced is frost, its pane the backdrop blurred under its
        tone; Maximum is glass, clearer, with an iridescent rim and a brighter gloss. The PC keeps one material. */
     bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u;
-    bool glass=ui_effects==FX_MAX&&alpha<255u&&(caption||(r.h>=56&&r.w>=96));
+    bool glass=ui_effects==FX_MAX&&alpha<255u&&(caption||(r.h>=36&&r.w>=36));
+    if(alpha<255u)glass_icon_cover_set(a,r,bottom);
     /* the PC's window is frosted by the compositor already: its Maximum panes take the glass's rim and gloss */
     const uint32_t *frost=frosted?pane_frost(a):NULL;
     fx_over(a,r);
@@ -4156,7 +4180,7 @@ static void desktop_pane_shade(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     if(glass){
         /* a thick bevel: the iridescent rim outside, a broad band of light inside it, brightest at the top */
         /* a dark ground keeps only a hint of the colours: bright rims there are neon outlines */
-        int rim=caption?2:4;
+        int rim=caption||r.w<56||r.h<56?2:4;
         glass_iris_rim(a,r,radius,canvas_px(rim),light?255u:64u);
         glass_edge(a,r,radius,canvas_px(rim+1),canvas_px(rim),white,light?150u:48u,light?70u:12u);
         glass_edge(a,r,radius,canvas_px(2),canvas_px(rim),white,light?235u:86u,light?110u:24u);
@@ -4774,7 +4798,9 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
 #ifdef MAINLINE_SHELL
     bool state=id==ICON_CHEVRON||id==ICON_CHECK||id==ICON_CLOSE||id==ICON_BACK;
     /* Mainline Soft Glass artwork of the exact size, else the vector below (mainline_material_native.h) */
-    if(mainline_material_draw_icon(a,id,x,y,size,c)){glass_art_under(a,(Rect){x,y,size,size},state);return;}
+    if(mainline_material_draw_icon(a,id,x,y,size,c))return;
+    uint32_t transmitted=glass_icon_cover_tint(a,(Rect){x,y,size,size});
+    if(transmitted&&!glass_max_gpu())c=mix_rgb(c,transmitted,ui_effects==FX_MAX?42u:26u);
     bool previous_symbols=optical_symbols;
     optical_symbols=true;
 #endif
@@ -8263,6 +8289,7 @@ static void render(App*a){
 #ifdef MAINLINE_SHELL
     desktop_solid_pane_count=0;
 #endif
+    glass_icon_cover.pixels=NULL;
     gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
     home_stats_frame_begin(a);home_status_frame_begin(a);
     optical_begin(gg_mode&&!gg_matte_page()?a->pixels:NULL);

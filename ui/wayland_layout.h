@@ -58,7 +58,12 @@ static void layout_file_dialog_group(const App *a,ShellLayout *layout,int width,
     if(!desktop_file_fixed_dialog(a)&&!desktop_file_fixed_menu(a))return;
     Rect form=desktop_file_fixed_menu(a)?desktop_file_menu_form(a):desktop_file_dialog_form(a);
     form.y=DESKTOP_FILE_DIALOG_Y;
-    layout_box(layout,form,(width-form.w)/2,MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2),1.0,0,0);
+    int x=(width-form.w)/2,y=MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2);
+    if(desktop_file_fixed_menu(a)&&desktop_files.menu_at_pointer){
+        x=CLAMP(desktop_files.menu_x,0,MAX(0,width-form.w));
+        y=CLAMP(desktop_files.menu_y,0,MAX(0,height-form.h));
+    }
+    layout_box(layout,form,x,y,1.0,0,0);
     layout->topmost_first=layout->file_dialog=true;
 }
 
@@ -754,10 +759,11 @@ static void layout_file_toolbar_foreground(const ShellLayout *layout,uint32_t *p
         unsigned level=mainline_material_level(part.color);
         const MlMaterialIcon *asset=level?mainline_material_icon(name,MIN(logical.w,logical.h),size,
                                                                  ML_MATERIAL_MAX_PX,true):NULL;
+        uint32_t cover=desktop_pc_glass()?PANEL2:0;
         if(asset){
-            mainline_material_blit(pixels,grid->width,bounds,icon_box.x,icon_box.y,asset,level,false);
+            mainline_material_blit(pixels,grid->width,bounds,icon_box.x,icon_box.y,asset,level,false,cover);
             cairo_surface_mark_dirty(surface);
-        }else layout_file_ink_vector(cr,icon_box,part.glyph,part.color);
+        }else layout_file_ink_vector(cr,icon_box,part.glyph,cover?mix_rgb(part.color,cover,32u):part.color);
         FILE *trace=mainline_material_trace();
         if(trace)fprintf(trace,"files-foreground %s %d %d %s\n",name,box.w,box.h,asset?"exact":"vector");
     }

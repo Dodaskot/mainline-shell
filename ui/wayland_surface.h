@@ -101,7 +101,7 @@ typedef struct {
     ShellWlSurface *owner;
 } ShellWlBuffer;
 
-typedef enum { SHELL_WL_ROLE_NONE, SHELL_WL_TOPLEVEL, SHELL_WL_LAYER, SHELL_WL_SESSION_LOCK } ShellWlRole;
+typedef enum { SHELL_WL_ROLE_NONE, SHELL_WL_TOPLEVEL, SHELL_WL_LAYER, SHELL_WL_SESSION_LOCK, SHELL_WL_POPUP } ShellWlRole;
 /* The values of zwlr_layer_surface_v1 and zwlr_layer_shell_v1. */
 enum { SHELL_WL_ANCHOR_TOP=1, SHELL_WL_ANCHOR_BOTTOM=2, SHELL_WL_ANCHOR_LEFT=4, SHELL_WL_ANCHOR_RIGHT=8 };
 enum { SHELL_WL_LAYER_BACKGROUND=0, SHELL_WL_LAYER_BOTTOM=1, SHELL_WL_LAYER_TOP=2, SHELL_WL_LAYER_OVERLAY=3 };
@@ -138,6 +138,9 @@ typedef struct {
     const char *title;          /* toplevel title and the accessible frame's name */
     const char *output;         /* connector name (wl_output.name); NULL: the compositor chooses */
     struct ext_session_lock_v1 *lock; /* required for SHELL_WL_SESSION_LOCK */
+    struct xdg_surface *parent;
+    Rect anchor_rect;
+    uint32_t grab_serial;
     uint32_t layer,anchor,keyboard;
     int width,height;           /* logical size asked for; 0 along a stretched edge */
     int exclusive_zone;
@@ -155,6 +158,7 @@ struct ShellWlSurface {
     struct wl_surface *surface;
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *xdg_toplevel;
+    struct xdg_popup *xdg_popup;
     struct zwlr_layer_surface_v1 *layer_surface;
     struct ext_session_lock_surface_v1 *lock_surface;
     struct wp_fractional_scale_v1 *fractional_scale;
@@ -301,6 +305,18 @@ static void shell_wl_made_xdg_configure(void *data,struct xdg_surface *xdg,uint3
     shell_wl_made_configured(s,s->width,s->height);
 }
 static const struct xdg_surface_listener shell_wl_made_xdg_listener={.configure=shell_wl_made_xdg_configure};
+static void shell_wl_made_popup_configure(void *data,struct xdg_popup *popup,int32_t x,int32_t y,
+                                        int32_t width,int32_t height){
+    (void)popup;(void)x;(void)y;
+    ShellWlSurface *s=data;
+    s->width=width;s->height=height;
+}
+static void shell_wl_made_popup_done(void *data,struct xdg_popup *popup){
+    (void)popup;((ShellWlSurface *)data)->closed=true;
+}
+static const struct xdg_popup_listener shell_wl_made_popup_listener={
+    .configure=shell_wl_made_popup_configure,.popup_done=shell_wl_made_popup_done
+};
 static void shell_wl_made_toplevel_configure(void *data,struct xdg_toplevel *toplevel,int32_t width,int32_t height,struct wl_array *states){
     (void)toplevel;(void)states;ShellWlSurface *s=data;
     if(width>0)s->width=width;
@@ -382,9 +398,10 @@ SHELL_WL_API ShellWlSurface *shell_wl_surface_create(const ShellWlSurfaceSpec *s
         if(!output){fprintf(stderr,"mainline-shell: no output named %s\n",spec->output);return NULL;}
     }
     if(spec->role==SHELL_WL_LAYER&&!w->layer_shell){fprintf(stderr,"mainline-shell: layer-shell unavailable\n");return NULL;}
-    if(spec->role==SHELL_WL_TOPLEVEL&&!w->wm)return NULL;
+    if((spec->role==SHELL_WL_TOPLEVEL||spec->role==SHELL_WL_POPUP)&&!w->wm)return NULL;
     if(spec->role==SHELL_WL_SESSION_LOCK&&(!spec->lock||!output))return NULL;
-    if(spec->role!=SHELL_WL_LAYER&&spec->role!=SHELL_WL_TOPLEVEL&&spec->role!=SHELL_WL_SESSION_LOCK)return NULL;
+    if(spec->role==SHELL_WL_POPUP&&(!spec->parent||!w->seat||!spec->grab_serial))return NULL;
+    if(spec->role==SHELL_WL_ROLE_NONE)return NULL;
     ShellWlSurface *s=calloc(1,sizeof(*s));
     if(!s)return NULL;
     s->spec=*spec;
@@ -419,6 +436,22 @@ SHELL_WL_API ShellWlSurface *shell_wl_surface_create(const ShellWlSurfaceSpec *s
             wl_surface_destroy(s->surface);free(s);return NULL;
         }
         ext_session_lock_surface_v1_add_listener(s->lock_surface,&shell_wl_made_lock_listener,s);
+    }else if(spec->role==SHELL_WL_POPUP){
+        struct xdg_positioner *position=xdg_wm_base_create_positioner(w->wm);
+        Rect r=spec->anchor_rect;
+        xdg_positioner_set_size(position,s->width,s->height);
+        xdg_positioner_set_anchor_rect(position,r.x,r.y,r.w,r.h);
+        xdg_positioner_set_anchor(position,XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+        xdg_positioner_set_gravity(position,XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+        xdg_positioner_set_constraint_adjustment(position,XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X|
+                XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y|XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X|
+                XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+        s->xdg_surface=xdg_wm_base_get_xdg_surface(w->wm,s->surface);
+        xdg_surface_add_listener(s->xdg_surface,&shell_wl_made_xdg_listener,s);
+        s->xdg_popup=xdg_surface_get_popup(s->xdg_surface,spec->parent,position);
+        xdg_positioner_destroy(position);
+        xdg_popup_add_listener(s->xdg_popup,&shell_wl_made_popup_listener,s);
+        xdg_popup_grab(s->xdg_popup,w->seat,spec->grab_serial);
     }else{
         s->xdg_surface=xdg_wm_base_get_xdg_surface(w->wm,s->surface);
         xdg_surface_add_listener(s->xdg_surface,&shell_wl_made_xdg_listener,s);
@@ -452,6 +485,7 @@ SHELL_WL_API void shell_wl_surface_destroy(ShellWlSurface *s){
     for(int n=0;n<MS_WL_BUFFERS;n++)shell_wl_buffer_free(&s->buffers[n]);
     if(s->lock_surface)ext_session_lock_surface_v1_destroy(s->lock_surface);
     if(s->layer_surface)zwlr_layer_surface_v1_destroy(s->layer_surface);
+    if(s->xdg_popup)xdg_popup_destroy(s->xdg_popup);
     if(s->xdg_toplevel)xdg_toplevel_destroy(s->xdg_toplevel);
     if(s->xdg_surface)xdg_surface_destroy(s->xdg_surface);
     if(s->fractional_scale)wp_fractional_scale_v1_destroy(s->fractional_scale);
@@ -589,6 +623,9 @@ static bool shell_wl_surface_draw(ShellWlSurface *s,App *a){
         if(!w->surface_canvas)return false;
     }
     uint32_t *pixels=a->pixels;
+    const uint32_t *icon_cover_pixels=glass_icon_cover.pixels;
+    Rect icon_cover_box=glass_icon_cover.box;
+    uint32_t icon_cover_tint=glass_icon_cover.tint;
     int count=a->button_count,focus=a->focus,pressed_action=a->pressed_action,mouse_x=a->mouse_x,mouse_y=a->mouse_y;
     bool pointer_down=a->pointer_down,mouse_shown=a->mouse_shown,clip_active=a->clip_active,dirty=a->dirty,gpu=gg_mode;
     bool symbols=optical_symbols;
@@ -598,6 +635,7 @@ static bool shell_wl_surface_draw(ShellWlSurface *s,App *a){
     memcpy(shell_wl_saved_labels,a->accessible_labels,(size_t)count*sizeof(a->accessible_labels[0]));
 
     a->pixels=w->surface_canvas;a->button_count=0;a->focus=-1;a->clip_active=false;gg_mode=false;optical_symbols=false;
+    glass_icon_cover.pixels=NULL;
     a->pointer_down=s->pressed>=0&&s->pressed<s->button_count;
     a->pressed_action=a->pointer_down?s->buttons[s->pressed].action:0;
     a->pressed_rect=a->pointer_down?s->buttons[s->pressed].r:(Rect){0};
@@ -624,6 +662,7 @@ static bool shell_wl_surface_draw(ShellWlSurface *s,App *a){
         optical_begin(NULL);gg_mode=false;gg.under=saved_under;
         if(ok)break;
         optics=false;  /* redo this surface with its CPU material, including its foreground */
+        glass_icon_cover.pixels=NULL;
     }
     s->button_count=MIN(a->button_count,MS_WL_SURFACE_BUTTONS);
     memcpy(s->buttons,a->buttons,(size_t)s->button_count*sizeof(Button));
@@ -637,6 +676,8 @@ static bool shell_wl_surface_draw(ShellWlSurface *s,App *a){
     a->pixels=pixels;a->button_count=count;a->focus=focus;a->pressed_action=pressed_action;a->mouse_x=mouse_x;a->mouse_y=mouse_y;
     a->pointer_down=pointer_down;a->mouse_shown=mouse_shown;a->clip_active=clip_active;a->clip=clip;a->dirty=dirty;
     a->pressed_at=pressed_at;a->pressed_rect=pressed_rect;gg_mode=gpu;gg_count=panes;optical_symbols=symbols;
+    glass_icon_cover.pixels=icon_cover_pixels;
+    glass_icon_cover.box=icon_cover_box;glass_icon_cover.tint=icon_cover_tint;
     return true;
 }
 

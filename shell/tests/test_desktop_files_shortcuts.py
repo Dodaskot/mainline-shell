@@ -6,6 +6,7 @@ from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
+import re
 import select
 import subprocess
 
@@ -82,7 +83,7 @@ def exercise(stage, output):
                     for frame in children(app):
                         # The PC reader and editor publish their own page names.
                         if frame.get_name() not in ("Files", "Folder path", "Search and filters", "Mainline Shell",
-                                                    "Text file", "Edit text"):
+                                                    "Text file", "Edit text", "Text actions", "Window actions"):
                             continue
                         if frame_name and frame.get_name() != frame_name:
                             continue
@@ -103,17 +104,26 @@ def exercise(stage, output):
             state = json.loads(run(lib / "mainline-desktop-control", "state"))
             return next((w for w in state["windows"] if w["app"] == "org.dodaskot.MainlineShell.Files"), None)
 
-        def click(name, right=False, sidebar=False):
-            target = wait_for(lambda: node(name, sidebar), name, client)
+        def pointer_click(x, y, right=False):
+            pointer.send(f"move {x} {y} 4720 1920")
+            prefix = "right-" if right else ""
+            pointer.send(prefix + "press")
+            pointer.send(prefix + "release")
+
+        def click(name, right=False, sidebar=False, popup=False):
+            target = wait_for(lambda: node(name, sidebar, "Text actions" if popup else None), name, client)
             box = target.get_extents(Atspi.CoordType.WINDOW)
             assert box.width > 0 and box.height > 0, (name, box)
             rect = window()["rect"]
             x = rect["x"] + box.x + box.width // 2
             y = rect["y"] + box.y + box.height // 2
-            pointer.send(f"move {x} {y} 4720 1920")
-            prefix = "right-" if right else ""
-            pointer.send(prefix + "press")
-            pointer.send(prefix + "release")
+            if popup:
+                configured = re.findall(r"xdg_popup#\d+\.configure\((-?\d+), (-?\d+), \d+, \d+\)",
+                                        (output / "files-wayland.log").read_text())
+                dx, dy = map(int, configured[-1])
+                x += dx
+                y += dy
+            pointer_click(x, y, right)
 
         def key(code, mods=0, group=0):
             # The virtual-keyboard protocol transmits key and modifier state separately.
@@ -127,6 +137,14 @@ def exercise(stage, output):
 
         named("root.txt")
         assert window()["output"] == LEFT_OUTPUT
+        bounds = window()["rect"]
+        pointer_click(bounds["x"] + 160, bounds["y"] + 24, right=True)
+        wait_for(lambda: node("Minimize Files", frame_name="Window actions"), "own Files titlebar context", client)
+        assert not node("Close", frame_name="Window actions")
+        capture("00-caption-context")
+        key(1)
+        wait_for(lambda: node("Minimize Files", frame_name="Window actions") is None,
+                 "dismiss the titlebar menu before the next click", client)
         click("Documents", sidebar=True)
         named(NOTE)
         capture("01-documents")
@@ -153,6 +171,8 @@ def exercise(stage, output):
         named("Folder path")
         assert not node("Properties")
         capture("02-dialog-retains-input")
+        wait_for(lambda: node("Copy", frame_name="Text actions"), "path field context", client)
+        key(1)
         key(1)
         named(NOTE)
 
@@ -171,7 +191,7 @@ def exercise(stage, output):
         capture("ua-cut-and-paste")
         # The file is in place before the helper reports; the transfer's progress, with
         # its Collapse, stays modal until then and would swallow the next click.
-        wait_for(lambda: node("Collapse") is None, "transfer reported", client)
+        wait_for(lambda: node(moving.name) and node("Collapse") is None, "destination list painted after transfer", client)
         click("Home folder", sidebar=True)
         named("root.txt")
         click("Documents", sidebar=True)
@@ -195,9 +215,28 @@ def exercise(stage, output):
 
         click(NOTE, right=True)
         named("Properties")
+        assert not node("Close")
         capture("05-same-file-right-click")
-        key(1)
+        click("Copy")
         named(NOTE)
+        click("archive")
+        key(28)
+        nested = named("inside.txt").get_extents(Atspi.CoordType.WINDOW)
+        origin = window()["rect"]
+        pointer_click(origin["x"] + nested.x + nested.width // 2,
+                      origin["y"] + nested.y + nested.height * 4, right=True)
+        named("Volumes")
+        paste = named("Paste")
+        assert paste.get_state_set().contains(Atspi.StateType.ENABLED)
+        assert not node("Close")
+        capture("05b-folder-context")
+        click("Paste")
+        duplicate = documents / "archive" / NOTE
+        wait_for(duplicate.exists, "context paste copied the file", client)
+        assert duplicate.read_text() == (documents / NOTE).read_text()
+        wait_for(lambda: node(NOTE) and node("Collapse") is None, "destination list painted after context copy", client)
+        key(105, 8)
+        wait_for(lambda: node("archive") and not node("inside.txt") and node(NOTE), "returned to Documents", client)
         click(NOTE)
         key(68, 1)  # Shift+F10
         named("Properties")
@@ -213,17 +252,28 @@ def exercise(stage, output):
         key(105, 8)
         named("Edit text")
         click("Edit text")
-        # The PC editor copies with Ctrl+C; its toolbar has Save and Save as instead of the
-        # phone's Copy text button.
         named("Save as")
         key(105, 8)
-        key(68, 1)
         named("Save as")
+        key(102, 4)  # Ctrl+Home then Shift+Right selects the first character only.
+        key(106, 1)
+        click("Text", right=True)
+        wait_for(lambda: node("Copy", frame_name="Text actions"), "right click exposes document actions", client)
         capture("08-editor-retains-input")
-        key(1)
-        named("Edit text")
-        key(1)
-        named(NOTE)
+        click("Copy", popup=True)
+        wait_for(lambda: re.search(r"wl_data_device#\d+\.selection\(wl_data_offer#",
+                                   (output / "files-wayland.log").read_text()),
+                 "Copy put the selection on the Wayland clipboard", client)
+        marker = (documents / NOTE).read_text()[0]
+        key(30, 4)
+        click("Text", right=True)
+        assert wait_for(lambda: node("Paste", frame_name="Text actions"), "paste on the document menu",
+                        client).get_state_set().contains(Atspi.StateType.ENABLED)
+        click("Paste", popup=True)
+        wait_for(lambda: node("Paste", frame_name="Text actions") is None, "editor menu closes after paste", client)
+        wait_for(lambda: named("Text").get_text(0, -1) == marker, "clipboard text replaced the selection", client)
+        assert re.search(r"wl_data_source#\d+\.send\(", (output / "files-wayland.log").read_text())
+        capture("09-editor-pasted")
 
     (output / "receipt.json").write_text(json.dumps({
         "scope": "isolated Wayland compositor with three virtual outputs and AT-SPI",
@@ -231,6 +281,7 @@ def exercise(stage, output):
         "verified": ["Alt+Left, Alt+Right and nested history", "same-file mouse and keyboard menu",
                      "Shift+F10 and Menu", "Open focus, Escape restores row, Enter opens file",
                      "Ctrl+F and Ctrl+L in US and Ukrainian groups, Ctrl+X/V move in Ukrainian",
+                     "right-click file copy and background paste", "document context Copy/Paste via Wayland",
                      "shortcuts preserve active dialog, file viewer and editor"],
     }, indent=2) + "\n")
     print("PASS Files history and keyboard context actions on a rotated Wayland output", flush=True)
