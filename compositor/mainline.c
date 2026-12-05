@@ -7,6 +7,8 @@
 #include <getopt.h>
 #include <json-c/json.h>
 #include <libinput.h>
+#include <drm_fourcc.h>
+#include <png.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
@@ -27,6 +29,8 @@
 #include <wlr/backend/wayland.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/render/wlr_texture.h>
+#include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
@@ -238,8 +242,7 @@ struct mainline_server {
 	struct wl_listener new_output;
 	pid_t shell_pid;
 	pid_t locker_pid;
-	pid_t screenshot_pid;
-	char screenshot_path[4096];
+	struct mainline_output *screenshot_output;
 	struct wlr_screencopy_manager_v1 *screencopy;
 	bool restrict_capture;
 	int shell_status;
@@ -259,6 +262,7 @@ struct mainline_output {
 	struct wlr_output *wlr_output;
 	struct wl_listener frame;
 	struct wl_listener present;
+	struct wl_listener screenshot_commit;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
 	struct wl_listener drm_change;
@@ -855,10 +859,8 @@ static bool allow_global(const struct wl_client *client, const struct wl_global 
 		return client == server->overview_client;
 	}
 	if (server->restrict_capture && server->screencopy && global == server->screencopy->global) {
-		pid_t pid;
-		uid_t uid;
-		wl_client_get_credentials((struct wl_client *)client, &pid, &uid, NULL);
-		return !server->locked && uid == geteuid() && pid > 0 && pid == server->screenshot_pid;
+		/* The native shortcut needs no screencopy client exemption. */
+		return false;
 	}
 	if (!server->testing && server->virtual_keyboard_manager && global == server->virtual_keyboard_manager->global) {
 		return client_is_shell_program(client, "mainline-shell-keyboard");
@@ -2186,6 +2188,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
 	struct mainline_server *server = output->server;
+	if (server->screenshot_output == output) cancel_screenshot(server);
 	mobile_rotation_finish(output);
 	overview_output_removed(server, output->wlr_output);
 	/* wlroots releases output add-ons after this signal. Stop scene updates
@@ -2218,6 +2221,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->present.link);
+	wl_list_remove(&output->screenshot_commit.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->drm_change.link);
 	wl_list_remove(&output->destroy.link);
@@ -2311,6 +2315,8 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
 	output->present.notify = output_present;
 	wl_signal_add(&wlr_output->events.present, &output->present);
+	output->screenshot_commit.notify = screenshot_commit;
+	wl_signal_add(&wlr_output->events.commit, &output->screenshot_commit);
 
 	output->request_state.notify = output_request_state;
 	wl_signal_add(&wlr_output->events.request_state, &output->request_state);
@@ -3047,9 +3053,7 @@ static int child_exit(int sig, void *data) {
 			stop_compositor(server);
 		} else if (exited == server->locker_pid) {
 			server->locker_pid = 0;
-		} else if (exited == server->screenshot_pid) {
-			screenshot_finished(server, status);
-		}
+				}
 	}
 	return 0;
 }
@@ -3346,9 +3350,6 @@ int main(int argc, char *argv[]) {
 	}
 
 	cancel_screenshot(&server);
-	if (server.screenshot_pid) {
-		unlink(server.screenshot_path);
-	}
 	finish_xwayland(&server);
 	wl_display_destroy_clients(server.wl_display);
 	if (server.overview_timer) {

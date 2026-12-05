@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Verify that the focused-display shortcut grants only its child capture access."""
+"""Verify that the focused-display shortcut captures in-process without granting external capture access."""
 import argparse
 import os
 from pathlib import Path
@@ -36,7 +36,7 @@ def exercise(artifacts, compositor):
                                      capture_output=True, text=True, timeout=3, check=True)
             assert pressed.stdout.count("ok") == 4
             image = wait_for(lambda: next(runtime.glob("mainline-screenshot-HEADLESS-2-*.png"), None),
-                             "shortcut screenshot after trusted child exits", server)
+                             "native shortcut screenshot", server)
             assert stat.S_IMODE(image.stat().st_mode) == 0o600
             with Image.open(image) as result:
                 assert result.size == (900, 640), result.size
