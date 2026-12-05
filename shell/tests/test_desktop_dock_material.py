@@ -17,6 +17,21 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
+def colour_delta(first, second, area):
+    a = ImageStat.Stat(first.crop(area)).mean
+    b = ImageStat.Stat(second.crop(area)).mean
+    return max(abs(left - right) for left, right in zip(a, b))
+
+
+def dock_spans_probe(shot, background, centre, y):
+    # The collapsed handle and its tooltip can both change the central blur probe.
+    # The expanded dock on this output also covers stripes beyond both of them.
+    for left in (centre - 170, centre + 146):
+        if colour_delta(shot, background, (left, y, left + 24, y + 1)) <= 8:
+            return False
+    return True
+
+
 def exercise(stage, out, theme, renderer, expected_blur, gesture):
     out.mkdir(parents=True, exist_ok=True)
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
@@ -55,11 +70,6 @@ def exercise(stage, out, theme, renderer, expected_blur, gesture):
         x, y, span = 1280 // 2 - 64, 720 - 16, 128
         area = (x, y, x + span, y + 1)
 
-        def colour_delta(first, second):
-            a = ImageStat.Stat(first.crop(area)).mean
-            b = ImageStat.Stat(second.crop(area)).mean
-            return max(abs(left - right) for left, right in zip(a, b))
-
         assert not window["maximized"], window
 
         palette = sorted(tuple(round(v * 255) for v in colour) for colour in COLORS[0])
@@ -90,19 +100,20 @@ def exercise(stage, out, theme, renderer, expected_blur, gesture):
 
         def painted():
             shot = capture("dock-a")
-            return shot if colour_delta(shot, raw) > 8 else None
+            if colour_delta(shot, raw, area) > 8 and dock_spans_probe(shot, raw, x + span // 2, y):
+                return shot
 
-        first = wait_for(painted, "dock over the stripe field", chrome)
+        first = wait_for(painted, "expanded dock across the stripe field", chrome)
         app.send_signal(signal.SIGUSR1)
 
         def repainted():
             shot = capture("dock-b")
             # Wait for the new palette in both the uncovered window and the overlying dock.
-            if shot.getpixel((x, y - 100)) != raw.getpixel((x, y - 100)) and colour_delta(first, shot) > 8:
+            if shot.getpixel((x, y - 100)) != raw.getpixel((x, y - 100)) and colour_delta(first, shot, area) > 8:
                 return shot
 
         second = wait_for(repainted, "lower window and dock repaint", app)
-        delta = colour_delta(first, second)
+        delta = colour_delta(first, second, area)
         raw_edges, filtered_edges = contrast(raw, x, y, span), contrast(first, x, y, span)
         used_glass = "Live scene glass via GLES2" in (out / "server.log").read_text()
         result = {"theme": theme, "renderer": renderer, "dock_mode": panel["dock_mode"], "scene_glass": used_glass,
