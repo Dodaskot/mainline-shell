@@ -25,8 +25,8 @@ ID = r"[#@][0-9]+"
 def files_table_masks(path, window, output, headings_only=False):
     from PIL import Image
 
-    # Native 200% crops in the fixed 833×702 lp test window. Exclude row icons,
-    # separators and controls, which have an independent rendering path.
+    # Native 200% crops in the fixed 833×702 lp test window. The row
+    # crops avoid separators, scrollbar and any neighboring columns.
     headings = {
         "header-name": (553, 432, 629, 467),
         "header-modified": (1201, 432, 1320, 467),
@@ -35,6 +35,8 @@ def files_table_masks(path, window, output, headings_only=False):
     cells = {
         "row-modified": (1200, 502, 1417, 538),
         "row-size": (1430, 502, 1520, 538),
+        "row-type": (502, 497, 551, 542),
+        "row-actions": (1527, 503, 1580, 539),
     }
     regions = headings if headings_only else headings | cells
     x, y = 2 * (window["x"] - output["x"]), 2 * (window["y"] - output["y"])
@@ -252,6 +254,11 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
                 (artifacts / "table-ink.json").write_text(json.dumps(table, indent=2) + "\n")
                 result["table_ink"] = table
                 if toolbar_ink:
+                    actions = wait_for(lambda: item("Actions for Marker.txt"), "painted row actions bounds", files)
+                    click(actions, actual)
+                    copy_action = wait_for(lambda: item("Copy"), "row actions opened for Marker.txt", files)
+                    click(copy_action, actual)
+                    wait_for(lambda: item("Actions for Marker.txt") and not item("Copy"), "row actions closed", files)
                     before_scroll = item("Row 03.txt")
                     place_pointer(before_scroll, actual)
                     pointer.send("scroll 10")

@@ -725,18 +725,18 @@ static int desktop_file_transfer_done(App *a,const Json *doc){
 
 enum {
     FILE_INK_TEXT=-1, FILE_INK_GRID=-2, FILE_INK_LIST=-3, FILE_INK_SORT_CHEVRON=-4,
-    FILE_INK_NEW_FOLDER=-5, FILE_INK_MORE=-6
+    FILE_INK_NEW_FOLDER=-5, FILE_INK_MORE=-6, FILE_INK_TYPE=-7, FILE_INK_ROW_MORE=-8
 };
 typedef struct {
     Rect box,clip;
     int glyph,font;
     uint32_t color;
     bool centered;
-    const char *role;
+    const char *role, *artwork;
     char label[PATH_LEN];
 } DesktopFileInk;
-/* Sixteen toolbar and breadcrumb parts, three headings and two metadata cells per loaded row. */
-static DesktopFileInk desktop_file_ink[16+3+2*FILE_BATCH];
+/* Toolbar and headings, then the type, two metadata cells and actions per loaded row. */
+static DesktopFileInk desktop_file_ink[16+3+4*FILE_BATCH];
 static unsigned desktop_file_ink_count;
 static bool desktop_file_defer_ink;
 
@@ -749,6 +749,17 @@ static DesktopFileInk *desktop_file_queue_ink(const App *a,Rect box,int glyph,ui
     part->glyph=glyph;
     part->color=color;
     return part;
+}
+
+static void desktop_file_row_icon(App *a,const FileEntry *entry,int x,int y){
+    DesktopFileInk *part=w7_on()?NULL:
+        desktop_file_queue_ink(a,(Rect){x,y,38,38},FILE_INK_TYPE,file_color(entry));
+    if(!part){file_icon(a,entry,x,y);return;}
+    part->artwork=file_material_icon(entry);
+    if(ui_theme->material==MATERIAL_DAYLIGHT)part->color=ORANGE;
+    else if(!strcmp(part->artwork,"image"))part->color=ui_theme->tile_ink[2];
+    else if(!strcmp(part->artwork,"music"))part->color=ui_theme->tile_ink[3];
+    else if(!strcmp(part->artwork,"video"))part->color=ui_theme->tile_ink[5];
 }
 
 static bool desktop_file_queue_label(const App *a,Rect box,int font,uint32_t color,const char *label,
@@ -1024,14 +1035,14 @@ static void desktop_file_browser(App *a){
             row=(Rect){view.x+8+(int)(index%columns)*card,y+3,card-12,stride-14};
             surface(a,row,16,(n==selected||entry_selected(a,entry))?PANEL2:PANEL,0);
             if(n==selected)tile_outline(a,row,16,2,ORANGE,220);
-            file_icon(a,entry,row.x+16,y+17);
+            desktop_file_row_icon(a,entry,row.x+16,y+17);
             raw_text(true);ellipsis(a,row.x+16,y+71,row.w-32,0,TEXT,entry->name);raw_text(false);
         }else if(workspace){
             row=desktop_files_own_frame?(Rect){38,y,a->fs_select?644:565,stride}:
                 (Rect){38,y+3,a->fs_select?644:596,stride-7};
             if(pressed(a,action)||n==selected||entry_selected(a,entry))veil(a,row,12,ORANGE,n==selected?62:34);
             else desktop_file_row_glow(a,row,12);
-            file_icon(a,entry,45,y+15);
+            desktop_file_row_icon(a,entry,45,y+15);
             char date[64];file_row_date(a,entry,date,sizeof(date));
             raw_text(true);
             if(!reflow_list)
@@ -1070,7 +1081,12 @@ static void desktop_file_browser(App *a){
             bool bare=workspace&&columns==1;
             if(!bare||pressed(a,D_FILE_CONTEXT+n)||(a->mouse_shown&&inside(menu,a->mouse_x,a->mouse_y)))
                 surface(a,menu,17,PANEL,D_FILE_CONTEXT+n);
-            if(bare)desktop_file_more_dots(a,menu,MUTED);
+            if(bare){
+                const int size=menu.h>=60?36:28;
+                Rect mark={menu.x+(menu.w-size)/2,menu.y+(menu.h-size)/2,size,size};
+                if(w7_on()||!desktop_file_queue_ink(a,mark,FILE_INK_ROW_MORE,MUTED))
+                    desktop_file_more_dots(a,menu,MUTED);
+            }
             else centered(a,menu,0,TEXT,"…");
             char label[320];
             snprintf(label,sizeof(label),tr("Actions for %s"),entry->name);

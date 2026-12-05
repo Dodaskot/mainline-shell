@@ -675,8 +675,51 @@ static void layout_file_ink_path(cairo_t *cr,const double *points,unsigned count
     cairo_stroke(cr);
 }
 
-static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color){
+/* Recovery's outline vocabulary, for an output size with no matching glass export. */
+static void layout_file_type_vector(cairo_t *cr,const char *artwork){
+    if(!strcmp(artwork,"files")){
+        layout_file_ink_path(cr,(const double[]){6,38,6,11,19,11,24,17,42,17,42,38,6,38},7);
+    }else if(!strcmp(artwork,"terminal")){
+        layout_file_ink_path(cr,(const double[]){5,9,43,9,43,39,5,39,5,9},5);
+        layout_file_ink_path(cr,(const double[]){12,18,19,24,12,30},3);
+        layout_file_ink_path(cr,(const double[]){23,29,34,29},2);
+    }else if(!strcmp(artwork,"symlink")){
+        cairo_arc(cr,15,16,10,0,2*M_PI);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr,32,32,10,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){15,16,32,32},2);
+    }else if(!strcmp(artwork,"blocked")){
+        cairo_arc(cr,24,24,19,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){11,37,37,11},2);
+    }else if(!strcmp(artwork,"image")){
+        layout_file_ink_path(cr,(const double[]){6,9,42,9,42,39,6,39,6,9},5);
+        layout_file_ink_path(cr,(const double[]){6,33,17,22,26,31,31,26,42,37},5);
+        cairo_arc(cr,31,18,4,0,2*M_PI);
+        cairo_stroke(cr);
+    }else if(!strcmp(artwork,"video")){
+        layout_file_ink_path(cr,(const double[]){5,13,31,13,31,35,5,35,5,13},5);
+        layout_file_ink_path(cr,(const double[]){31,20,43,13,43,35,31,28},4);
+    }else if(!strcmp(artwork,"music")){
+        layout_file_ink_path(cr,(const double[]){17,33,17,13,37,7,37,28},4);
+        layout_file_ink_path(cr,(const double[]){17,19,37,13},2);
+        cairo_arc(cr,11,34,6,0,2*M_PI);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr,31,29,6,0,2*M_PI);
+        cairo_stroke(cr);
+    }else{
+        layout_file_ink_path(cr,(const double[]){10,6,29,6,39,16,39,42,10,42,10,6},6);
+        layout_file_ink_path(cr,(const double[]){29,6,29,16,39,16},3);
+        layout_file_ink_path(cr,(const double[]){17,24,32,24},2);
+        layout_file_ink_path(cr,(const double[]){17,32,32,32},2);
+    }
+}
+
+static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,const char *artwork,uint32_t color){
     cairo_save(cr);
+    cairo_rectangle(cr,clip.x0,clip.y0,clip.x1-clip.x0,clip.y1-clip.y0);
+    cairo_clip(cr);
     cairo_translate(cr,box.x,box.y);
     cairo_scale(cr,box.w/48.,box.h/48.);
     cairo_set_source_rgb(cr,((color>>16)&255u)/255.,((color>>8)&255u)/255.,(color&255u)/255.);
@@ -688,9 +731,10 @@ static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color
         layout_file_ink_path(cr,(const double[]){30,10,16,24,30,38},3);
         break;
     case ICON_TERMINAL:
-        layout_file_ink_path(cr,(const double[]){5,9,43,9,43,39,5,39,5,9},5);
-        layout_file_ink_path(cr,(const double[]){12,18,19,24,12,30},3);
-        layout_file_ink_path(cr,(const double[]){23,29,34,29},2);
+        layout_file_type_vector(cr,"terminal");
+        break;
+    case FILE_INK_TYPE:
+        layout_file_type_vector(cr,artwork);
         break;
     case ICON_SEARCH:
         cairo_arc(cr,19,19,13,0,2*M_PI);
@@ -711,6 +755,7 @@ static void layout_file_ink_vector(cairo_t *cr,Rect box,int glyph,uint32_t color
         layout_file_ink_path(cr,(const double[]){28,34,45,34},2);
         break;
     case FILE_INK_MORE:
+    case FILE_INK_ROW_MORE:
         for(int i=-1;i<=1;i++){
             cairo_new_sub_path(cr);
             cairo_arc(cr,24+i*(52./3.),24,4,0,2*M_PI);
@@ -759,7 +804,7 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
     }
 }
 
-/* Anchor scrolled metadata to the table's column. Mapping a partially visible cell by itself
+/* Anchor scrolled foreground to the table's column. Mapping a partially visible cell by itself
  * would put its top in the previous layout band and distort its metrics as it crosses the header. */
 static bool layout_file_ink_position(const ShellLayout *layout,const DesktopFileInk *part,
                                      const ShellRasterGrid *grid,Rect *logical,Bounds *clip){
@@ -798,25 +843,27 @@ static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const Sh
             continue;
         }
         const int glyph=part->glyph;
-        const bool flat=glyph==FILE_INK_SORT_CHEVRON||glyph==FILE_INK_MORE||glyph==FILE_INK_NEW_FOLDER;
-        const char *name=mainline_material_icon_name(glyph);
+        const bool flat=glyph==FILE_INK_SORT_CHEVRON||glyph==FILE_INK_MORE||glyph==FILE_INK_NEW_FOLDER||
+                        glyph==FILE_INK_ROW_MORE;
+        const char *name=part->glyph==FILE_INK_TYPE?part->artwork:mainline_material_icon_name(glyph);
         switch(glyph){
         case FILE_INK_LIST: name="list-view"; break;
         case FILE_INK_GRID: name="grid-view"; break;
         case FILE_INK_SORT_CHEVRON: name="sort-chevron"; break;
         case FILE_INK_MORE: name="folder-actions"; break;
+        case FILE_INK_ROW_MORE: name="row-actions"; break;
         case FILE_INK_NEW_FOLDER: name="new-folder-icon"; break;
         }
         const int size=MIN(box.w,box.h);
         const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
-        unsigned level=mainline_material_level(part->color);
+        unsigned level=mainline_material_level(glyph==FILE_INK_TYPE?ORANGE:part->color);
         const MlMaterialIcon *asset=level&&!flat?
             mainline_material_icon(name,MIN(logical.w,logical.h),size,ML_MATERIAL_MAX_PX,true):NULL;
         uint32_t cover=desktop_pc_glass()&&!flat?PANEL2:0;
         if(asset){
-            mainline_material_blit(pixels,grid->width,bounds,icon_box.x,icon_box.y,asset,level,false,cover);
+            mainline_material_blit(pixels,grid->width,clip,icon_box.x,icon_box.y,asset,level,false,cover);
             cairo_surface_mark_dirty(surface);
-        }else layout_file_ink_vector(cr,icon_box,glyph,cover?mix_rgb(part->color,cover,32u):part->color);
+        }else layout_file_ink_vector(cr,clip,icon_box,glyph,part->artwork,cover?mix_rgb(part->color,cover,32u):part->color);
         FILE *trace=mainline_material_trace();
         if(trace)fprintf(trace,"files-foreground %s %d %d %s\n",name,box.w,box.h,asset?"exact":"vector");
     }

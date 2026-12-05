@@ -6769,14 +6769,24 @@ static bool file_is_regular(const FileEntry*e){return !strcmp(e->type,"file")||!
 static bool file_is_executable(const FileEntry*e){return file_is_regular(e)&&e->metadata_supported&&e->mode[0]&&(strtoul(e->mode,NULL,8)&0111u);}
 static uint32_t file_color(const FileEntry*e){return file_is_directory(e)?ORANGE:(file_is_executable(e)?GREEN:(file_is_regular(e)?FILE_BLUE:(!strcmp(e->type,"symlink")?LINK_PURPLE:MUTED)));}
 static const char*file_type_label(const FileEntry*e){return file_is_directory(e)?"Folder":(file_is_executable(e)?"Executable":(file_is_regular(e)?"File":(!strcmp(e->type,"symlink")?"Symbolic link":"Special file / blocked")));}
+#ifdef MAINLINE_SHELL
+static const char *file_material_icon(const FileEntry *e){
+    bool video=false;
+    if(file_is_directory(e))return "files";
+    if(!strcmp(e->type,"symlink"))return "symlink";
+    if(!file_is_regular(e))return "blocked";
+    if(file_is_executable(e))return "terminal";
+    if(picture_file_name(e->name))return "image";
+    if(media_name(e->name,&video))return video?"video":"music";
+    return "document";
+}
+#endif
 static void file_icon(App*a,const FileEntry*e,int x,int y){
     uint32_t color=file_color(e);
     bool violet=false;
 #ifdef MAINLINE_SHELL
     /* the glass artwork names the type itself, so it takes the accent's level (mainline_material_native.h) */
-    {bool video=false;const char*glass=file_is_directory(e)?"files":file_is_executable(e)?"terminal":!strcmp(e->type,"symlink")?"symlink":
-        !file_is_regular(e)?"blocked":picture_file_name(e->name)?"image":media_name(e->name,&video)?(video?"video":"music"):"document";
-     if(mainline_material_draw_named(a,glass,x,y,38,ORANGE))return;}
+    if(mainline_material_draw_named(a,file_material_icon(e),x,y,38,ORANGE))return;
 #endif
 #ifdef MAINLINE_SHELL
     violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;
