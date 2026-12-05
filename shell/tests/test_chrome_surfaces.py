@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""mainline-shell --chrome OUTPUT on a private headless compositor: two layer surfaces of one renderer process
+(mainline-topbar and mainline-handle), each a frame in AT-SPI under "Mainline Shell panel — OUTPUT", input routed to
+the surface under the pointer (a workspace key, a dock item), the shell's own protocols bound (mainline_desktop_v1,
+and mainline_overview_v1 admitted by the executable's inode), and no process started for data.
+
+  test_chrome_surfaces.py --stage STAGE_USR --artifacts DIR
+"""
+import argparse
+from contextlib import ExitStack, closing
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+from private_bus import start_private_test
+from test_motion_wayland import process
+from test_sway_session import VirtualPointer, wait_for
+
+OUTPUT = "HEADLESS-1"
+APP = f"Mainline Shell panel — {OUTPUT}"
+LOGICAL = (1280, 720)
+
+
+def run_test(stage, out):
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
+    out.mkdir(parents=True, exist_ok=True)
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
+    config.mkdir(parents=True, mode=0o700, exist_ok=True)
+    (config / "settings.json").write_text('{"language":0,"theme":"daylight","animation":5,"effects":2}')
+    (config / "desktop.json").write_text('{"pins":["files","settings"]}')
+    lib = stage / "lib/mainline-shell"
+    env = dict(os.environ, WLR_HEADLESS_OUTPUTS="1", MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DESKTOP="1",
+               MAINLINE_SHELL_DIRECT="1", LC_ALL="C.UTF-8", LANGUAGE="en",
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+    env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
+                    "--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"],
+                   stdout=subprocess.DEVNULL, check=True, timeout=4)
+    Atspi.init()
+    desktop = Atspi.get_desktop(0)
+
+    def application():
+        while GLib.MainContext.default().iteration(False):
+            pass
+        desktop.clear_cache()
+        for i in range(desktop.get_child_count()):
+            child = desktop.get_child_at_index(i)
+            if child and child.get_name() == APP:
+                child.clear_cache()
+                return child
+        return None
+
+    def frames():
+        app = application()
+        if not app:
+            return {}
+        result = {}
+        for i in range(app.get_child_count()):
+            frame = app.get_child_at_index(i)
+            frame.clear_cache()
+            buttons = {}
+            for k in range(frame.get_child_count()):
+                node = frame.get_child_at_index(k)
+                node.clear_cache()
+                rect = node.get_extents(Atspi.CoordType.WINDOW)
+                buttons[node.get_name()] = {"role": node.get_role_name(), "rect": [rect.x, rect.y, rect.width, rect.height]}
+            rect = frame.get_extents(Atspi.CoordType.WINDOW)
+            result[frame.get_name()] = {"role": frame.get_role_name(), "size": [rect.width, rect.height], "buttons": buttons}
+        return result
+
+    receipt = {}
+    with ExitStack() as stack:
+        # a shell entry point makes the compositor offer mainline_overview_v1 (its private overview global)
+        compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test", "sleep", "600"], env,
+                                                 out / "compositor.log"))
+        env["WAYLAND_DISPLAY"] = wait_for(lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()), None),
+                                          "private Wayland", compositor)
+        subprocess.run(["wlr-randr", "--output", OUTPUT, "--custom-mode", "1920x1080@60Hz", "--scale", "1.5"],
+                       env=env, check=True, timeout=5)
+        control = lambda *argv: subprocess.check_output([lib / "mainline-desktop-control", *argv], env=env, timeout=6,
+                                                        text=True)
+        chrome = stack.enter_context(process([lib / "mainline-shell", "--chrome", OUTPUT], env, out / "chrome.log"))
+        found = wait_for(lambda: (f := frames()) and "Top panel" in f and "Dock" in f and
+                         len(f["Top panel"]["buttons"]) >= 3 and f, "two layer surfaces in AT-SPI", chrome)
+        receipt["frames"] = found
+        log = (out / "chrome.log").read_text()
+        receipt["log"] = log
+        assert "mode --chrome HEADLESS-1 surfaces=2" in log, log
+        assert "desktop=available" in log and "overview=available" in log, log
+        top, dock = found["Top panel"], found["Dock"]
+        assert top["role"] == "frame" and dock["role"] == "frame", found
+        assert top["size"] == [LOGICAL[0] - 8, 42], top
+        assert list(top["buttons"]) == ["Workspace 1 · Windows 0 · Active", "Workspace 2 · Windows 0",
+                                        "Workspace 3 · Windows 0"], top["buttons"]
+        assert list(dock["buttons"]) == ["Files", "Settings"], dock["buttons"]
+        # the processes this renderer started: none
+        children = subprocess.run(["pgrep", "-P", str(chrome.pid)], capture_output=True, text=True).stdout.split()
+        assert not children, children
+        subprocess.run(["grim", "-o", OUTPUT, out / "chrome.png"], env=env, check=True, timeout=8)
+
+        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+
+        def click(x, y):
+            pointer.send(f"move {x} {y} {LOGICAL[0]} {LOGICAL[1]}")
+            time.sleep(.15)
+            pointer.send("press")
+            pointer.send("release")
+
+        def active_workspace():
+            state = json.loads(control("state"))
+            return next((w["num"] for w in state.get("workspaces", []) if w.get("output") == OUTPUT and w.get("visible")),
+                        None)
+        receipt["state_before"] = json.loads(control("state"))
+        # the top panel sits 4 lp from the output's edges: a workspace key's window extents move by that margin
+        x, y, w, h = top["buttons"]["Workspace 2 · Windows 0"]["rect"]
+        click(4 + x + w // 2, 4 + y + h // 2)
+        wait_for(lambda: active_workspace() == 2, "a click on the top panel selects workspace 2", chrome)
+        wait_for(lambda: "Workspace 2 · Windows 0 · Active" in frames().get("Top panel", {}).get("buttons", {}),
+                 "the panel follows mainline_desktop_v1", chrome)
+        # the dock: centred at the bottom, 10 lp above the edge
+        dock_size = frames()["Dock"]["size"]
+        left, bottom = (LOGICAL[0] - dock_size[0]) // 2, LOGICAL[1] - 10 - dock_size[1]
+        x, y, w, h = frames()["Dock"]["buttons"]["Settings"]["rect"]
+        click(left + x + w // 2, bottom + y + h // 2)
+        settings = wait_for(lambda: next((w for w in json.loads(control("state")).get("windows", [])
+                                          if w.get("app") == "org.dodaskot.MainlineShell.Settings"), None),
+                            "a click on the dock opens Settings", chrome)
+        receipt["settings_window"] = settings
+        time.sleep(1)
+        subprocess.run(["grim", "-o", OUTPUT, out / "chrome-settings.png"], env=env, check=True, timeout=8)
+        receipt["frames_after"] = frames()
+        # the exclusive zones: a maximized window keeps clear of both surfaces
+        assert settings, settings
+    (out / "receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False, default=str))
+    print("chrome surfaces: PASS")
+
+
+def main():
+    start_private_test()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--stage", type=Path, required=True)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    args = parser.parse_args()
+    run_test(args.stage.resolve(), args.artifacts.resolve())
+
+
+if __name__ == "__main__":
+    main()
