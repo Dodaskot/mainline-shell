@@ -61,6 +61,19 @@ def files_ink_masks(path, window, output, regions, light_ink=False, coverage=0.5
     return masks
 
 
+def dialog_caret_columns(before, after, window, output, field):
+    from PIL import Image, ImageChops
+
+    x, y, w, h = field
+    left = 2 * (window["x"] - output["x"] + x)
+    top = 2 * (window["y"] - output["y"] + y)
+    box = (left, top, left + 2*w, top + 2*h)
+    with Image.open(before) as first, Image.open(after) as second:
+        delta = ImageChops.difference(first.crop(box).convert("L"), second.crop(box).convert("L"))
+    ink = delta.tobytes()
+    return [column for column in range(delta.width) if sum(value >= 12 for value in ink[column::delta.width]) >= 25]
+
+
 def committed_buffers(trace):
     toplevel = re.search(r"\.get_xdg_surface\(new id xdg_surface" + ID + r", (wl_surface" + ID + r")\)", trace)
     if not toplevel:
@@ -340,12 +353,25 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             wait_for(lambda: Atspi.Text.get_text(entry, 0, -1) == query and presented_count() > previous,
                      "Unicode search text presented", files)
             assert Atspi.Text.get_caret_offset(entry) == len(query)
-            run("grim", "-l", "1", "-o", RIGHT, artifacts / "200-grid-search-dialog-end.png")
+            end_frame = artifacts / "200-grid-search-dialog-end.png"
+            run("grim", "-l", "1", "-o", RIGHT, end_frame)
             previous = presented_count()
             assert Atspi.Text.set_caret_offset(entry, len(query) - 1)
             wait_for(lambda: (Atspi.Text.get_caret_offset(entry) == len(query) - 1 and
                               presented_count() > previous), "moved search caret presented", files)
-            run("grim", "-l", "1", "-o", RIGHT, artifacts / "200-grid-search-dialog.png")
+            moved_frame = artifacts / "200-grid-search-dialog.png"
+            run("grim", "-l", "1", "-o", RIGHT, moved_frame)
+            columns = dialog_caret_columns(end_frame, moved_frame, actual, output, entry_box)
+            assert len(columns) == 4 and columns[1] == columns[0] + 1 and columns[3] == columns[2] + 1, columns
+            assert columns[2] - columns[1] > 4, columns
+            ex, ey, ew, eh = entry_box
+            entry_ink = files_ink_masks(moved_frame, actual, output, {
+                "entry": (2*(ex+8), 2*(ey+5), 2*(ex+min(140,ew-8)), 2*(ey+eh-5))},
+                light_ink=theme != "daylight", coverage=0.8)["entry"]
+            assert Atspi.Text.set_caret_offset(entry, len(query))
+            click([ex+columns[0]//2, ey, 1, eh], actual)
+            wait_for(lambda: Atspi.Text.get_caret_offset(entry) == len(query) - 1,
+                     "pointer places the caret on the painted character boundary", files)
 
             def apply():
                 _, apply_box = wait_for(lambda: node("Apply", dialog), "Apply search filters", files)
@@ -359,7 +385,8 @@ def exercise(stage, artifacts, helper, fallback, toolbar_ink=False, toolbar_refe
             assert placeholder != active, (placeholder, active)
             assert item("Search in folder") == search
             result["grid_search"] = {"control": search, "entry": entry_box, "caret": len(query) - 1,
-                                     "placeholder": placeholder, "query": active}
+                                     "placeholder": placeholder, "query": active,
+                                     "entry_ink": entry_ink, "caret_columns": columns}
             (artifacts / "grid-search-ink.json").write_text(json.dumps(result["grid_search"], indent=2) + "\n")
             click(search, actual)
             _, clear_box = wait_for(lambda: node("Clear filters", dialog), "Clear search filters", files)

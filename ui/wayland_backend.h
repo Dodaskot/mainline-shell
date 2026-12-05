@@ -2435,6 +2435,7 @@ static void shell_wl_render(App *a){
     }
     a->painting_home_gutter=gutter;
     desktop_file_ink_count=0;
+    desktop_file_dialog_entry_deferred=false;
     desktop_file_defer_ink=true;
     render(a);
     desktop_file_defer_ink=false;
@@ -3029,6 +3030,19 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         if(desktop_media_fixed(a)&&!w->square_frame)shell_wl_opaque_media(b,&w->page.layout,&grid);
     }
     if(daylight_modal)shell_wl_file_dialog_frame(b,&w->page.layout,&grid,false,true);
+    if(file_dialog&&desktop_file_dialog_entry_deferred){
+        Rect field=desktop_file_dialog_field(a);
+        Rect dialog=w->page.layout.groups[w->page.layout.count-1].destination;
+        Rect box=layout_raster_box(&grid,(Rect){dialog.x+field.x,dialog.y+field.y,field.w,field.h});
+        desktop_file_dialog_output_scale=(double)grid.width/grid.surface_width;
+        cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)b->pixels,
+            b->alpha?CAIRO_FORMAT_ARGB32:CAIRO_FORMAT_RGB24,b->width,b->height,b->width*4);
+        cairo_t *cr=cairo_create(surface);
+        desktop_file_dialog_entry_ink(a,cr,box,field.w,desktop_file_dialog_output_scale);
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        cairo_surface_destroy(surface);
+    }
     if(!fullscreen_web)shell_wl_browser_frame(a,b,&grid);
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
