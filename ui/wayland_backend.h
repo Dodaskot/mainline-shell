@@ -2790,7 +2790,10 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         shell_wl_file_dialog_frame(b,&w->layout,&grid);
+        uint64_t terminal_ns=start_ns?profile_now(CLOCK_MONOTONIC):0;
         shell_terminal_paint(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
+        if(terminal_ns&&shell_terminal_fixed(a))
+            fprintf(stderr,"shell-profile terminal frame=%u paint_us=%" PRIu64 "\n",w->submitted+1,(profile_now(CLOCK_MONOTONIC)-terminal_ns)/1000);
     }else{
         Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});
         if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,box.x,box.y,box.w,box.h))return false;
