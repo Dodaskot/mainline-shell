@@ -107,19 +107,40 @@ int main(void){
     /* touch: the contact belongs to the surface it went down on */
     Rect key1;assert(shell_wl_surface_control(dock,1,&key1));
     shell_wl_touch_down(NULL,NULL,9,0,dock->surface,4,wl_fixed_from_double(key1.x+5),wl_fixed_from_double(key1.y+5));
-    assert(shell_wl.touch_focus==dock&&dock->pressed==1&&!a->pointer_down);
+    assert(shell_wl_touch_surface(4)==dock&&dock->pressed==1&&!a->pointer_down);
     shell_wl_touch_motion(NULL,NULL,0,4,wl_fixed_from_double(key1.x+6),wl_fixed_from_double(key1.y+6));
     shell_wl_touch_up(NULL,NULL,10,0,4);
-    assert(seen_dock.count==2&&seen_dock.actions[1]==1001&&!shell_wl.touch_focus);
+    assert(seen_dock.count==2&&seen_dock.actions[1]==1001&&!shell_wl_touch_surface(4));
     /* a cancelled contact activates nothing */
     shell_wl_touch_down(NULL,NULL,11,0,top->surface,5,wl_fixed_from_double(key0.x+5),wl_fixed_from_double(key0.y+5));
     shell_wl_touch_cancel(NULL,NULL);
-    assert(seen_top.count==1&&top->pressed<0&&!shell_wl.touch_focus);
+    assert(seen_top.count==1&&top->pressed<0&&!shell_wl_touch_surface(5));
     /* the page still takes its own touches */
     a->screen=HOME;a->qs.visible=false;cancel_pointer(a);
     shell_wl_touch_down(NULL,NULL,12,0,shell_wl.page.surface,6,wl_fixed_from_double(10),wl_fixed_from_double(10));
-    assert(shell_wl.touch_id==6&&!shell_wl.touch_focus);
+    assert(shell_wl.touch_id==6&&shell_wl_touch_surface(6)==&shell_wl.page);
     shell_wl_touch_cancel(NULL,NULL);
+
+    /* Simultaneous gestures on the page, top and dock are independent. A second
+       contact cancels only the top's press. Its delayed up must not release the page. */
+    shell_wl_touch_down(NULL,NULL,20,0,shell_wl.page.surface,6,wl_fixed_from_int(10),wl_fixed_from_int(10));
+    shell_wl_touch_down(NULL,NULL,21,0,top->surface,7,wl_fixed_from_int(key0.x+5),wl_fixed_from_int(key0.y+5));
+    shell_wl_touch_down(NULL,NULL,22,0,dock->surface,8,wl_fixed_from_int(key1.x+5),wl_fixed_from_int(key1.y+5));
+    assert(top->pressed==0&&dock->pressed==1&&shell_wl.touch_count==1);
+    shell_wl_touch_down(NULL,NULL,23,0,top->surface,9,wl_fixed_from_int(key0.x+5),wl_fixed_from_int(key0.y+5));
+    assert(top->pressed<0&&dock->pressed==1);
+    shell_wl_touch_up(NULL,NULL,24,0,9);
+    shell_wl_touch_up(NULL,NULL,25,0,7);
+    assert(seen_top.count==1&&shell_wl.touch_count==1&&shell_wl.touch_id==6);
+    shell_wl_touch_up(NULL,NULL,26,0,8);
+    assert(seen_dock.count==3&&seen_dock.actions[2]==1001&&shell_wl.touch_count==1);
+    /* Input arriving after a target closes is ignored, including the last finger up. */
+    shell_wl_touch_down(NULL,NULL,27,0,top->surface,7,wl_fixed_from_int(key0.x+5),wl_fixed_from_int(key0.y+5));
+    shell_wl_surface_release_input(top);
+    shell_wl_touch_up(NULL,NULL,28,0,7);
+    assert(!shell_wl_touch_surface(7)&&shell_wl.touch_count==1&&shell_wl.touch_id==6);
+    shell_wl_touch_up(NULL,NULL,29,0,6);
+    assert(!shell_wl.touch_count&&shell_wl.touch_id==-1);
 
     /* keyboard: Tab moves the focused surface's focus, Return activates it */
     struct xkb_context *context=xkb_context_new(XKB_CONTEXT_NO_FLAGS);assert(context);
@@ -134,7 +155,7 @@ int main(void){
     shell_wl_keyboard_key(NULL,NULL,16,0,KEY_TAB,WL_KEYBOARD_KEY_STATE_PRESSED);
     assert(dock->focus==1);
     shell_wl_keyboard_key(NULL,NULL,17,0,KEY_ENTER,WL_KEYBOARD_KEY_STATE_PRESSED);
-    assert(seen_dock.count==3&&seen_dock.actions[2]==1001&&seen_top.count==1);
+    assert(seen_dock.count==4&&seen_dock.actions[3]==1001&&seen_top.count==1);
     shell_wl_keyboard_leave(NULL,NULL,18,dock->surface);
     assert(!shell_wl.keyboard_focus&&!dock->keyboard_focused);
     wl_array_release(&keys);
