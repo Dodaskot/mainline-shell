@@ -82,7 +82,10 @@ def exercise(stage, out, ukrainian):
         config = runtime / "config/mainline-shell"
         config.mkdir(parents=True, mode=0o700)
         (config / "settings.json").write_text(json.dumps({"language": int(ukrainian), "theme": "graphite", "animation": 5}))
-        env = dict(os.environ, XDG_RUNTIME_DIR=private, XDG_CONFIG_HOME=str(config.parent), GDK_BACKEND="wayland",
+        data = runtime / "data"
+        applications = data / "applications"
+        applications.mkdir(parents=True)
+        env = dict(os.environ, XDG_RUNTIME_DIR=private, XDG_CONFIG_HOME=str(config.parent), XDG_DATA_HOME=str(data), GDK_BACKEND="wayland",
                    MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                    MAINLINE_SHELL_SESSION="1", WLR_HEADLESS_OUTPUTS="2", GTK_USE_PORTAL="0", LC_ALL="C.UTF-8",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
@@ -189,7 +192,6 @@ def exercise(stage, out, ukrainian):
         mode = 1 if ukrainian else 2
         assert any(line.rstrip().endswith(f".configure({mode})") and "zxdg_toplevel_decoration_v1#" in line
                    for line in local_trace.read_text().splitlines())
-        adjacent_before = capture(adjacent, "adjacent-before")
         key(57, 64)
         search_name = "Пошук програм і дій" if ukrainian else "Search apps and actions"
         first, second = ("Файли", "Браузер") if ukrainian else ("Files", "Browser")
@@ -203,6 +205,30 @@ def exercise(stage, out, ukrainian):
         wait_for(lambda: named(search_name, Atspi.StateType.FOCUSED), "Up returns to the search entry", chrome)
         key(1)
         wait_for(lambda: not named(search_name), "closed launcher", chrome)
+
+        # Install a harmless desktop entry after the coordinator and both renderers started.
+        app_id, app_name = "org.example.MainlineProbe.desktop", "Isolated Mainline Probe"
+        launched = runtime / "fixture-started"
+        (applications / app_id).write_text(
+            f"[Desktop Entry]\nType=Application\nName={app_name}\nExec=/usr/bin/touch {launched}\n")
+        key(57, 64)
+        entry = wait_for(lambda: named(search_name, Atspi.StateType.FOCUSED), "editable launcher", chrome)
+        assert entry.get_editable_text_iface().set_text_contents(app_name)
+        wait_for(lambda: matching_result(app_name), "live GIO application catalog", chrome)
+        key(108)
+        wait_for(lambda: named(app_name, Atspi.StateType.FOCUSED), "new application card focus", chrome)
+        key(68, 1)
+        pin_name = "Закріпити в доці" if ukrainian else "Pin to dock"
+        pin = wait_for(lambda: named(pin_name), "application card context menu", chrome)
+        assert pin.get_action_iface().do_action(0)
+        profile = config / "desktop.json"
+        wait_for(lambda: profile.exists() and app_id in json.loads(profile.read_text()).get("pins", []),
+                 "persist application pin in the private profile", chrome)
+        app = wait_for(lambda: named(app_name), "catalog after pinning", chrome)
+        assert app.get_action_iface().do_action(0)
+        wait_for(launched.exists, "GIO executed the selected desktop entry", chrome)
+        wait_for(lambda: not named(search_name), "launcher closes after execution", chrome)
+        adjacent_before = capture(adjacent, "adjacent-before")
         open_actions()
         reported_focus = named(minimize, Atspi.StateType.FOCUSED) is not None
         capture(invoking, "window-actions")
@@ -232,6 +258,7 @@ def exercise(stage, out, ukrainian):
                   "initial_action": minimize, "atspi_reported_initial_focus": reported_focus,
                   "keyboard_maximized_local_window": True, "original_terminal_input": "a",
                   "immediate_enter_opened_window_actions": True,
+                  "installed_pinned_launched_desktop_entry": app_id,
                   "adjacent_pixels_equal": True}
         (out / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         print(json.dumps(report, ensure_ascii=False))
