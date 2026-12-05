@@ -13,16 +13,18 @@ import time
 
 from PIL import Image, ImageChops, ImageStat
 from private_bus import start_private_test
-from test_mobile_cold_start import private_session, rotation_dark_tiles, traced_renderer_libdir
+from test_mobile_cold_start import private_session, rotation_dark_tiles, screencopy_ready_ns, traced_renderer_libdir
 from test_sway_session import VirtualPointer, wait_for
 
 PORTRAIT = (540, 1204)
 LANDSCAPE = PORTRAIT[::-1]
 MATTE = (43, 51, 66)
-COPY_READY = re.compile(r'zwlr_screencopy_frame_v1#\d+\.ready\((\d+), (\d+), (\d+)\)')
 OUTPUT_COMMIT = re.compile(
     r'rotation output output=HEADLESS-1 commit=(\d+) at=(\d+)\.(\d+) transform=(\d+) cover=(\w+)')
 PRESENT = re.compile(r'rotation present output=HEADLESS-1 commit=(\d+) at=(\d+)\.(\d+)')
+LAYER_READY = re.compile(r'rotation layer output=HEADLESS-1 seq=(\d+) configure=(\d+) '
+                         r'surface=(\d+)x(\d+) buffer=(\d+)x(\d+) ready=1 at=(\d+)\.(\d+)')
+CLIENT_PRESENT = re.compile(r'shell-profile presented frame=(\d+) .*present_ns=(\d+)')
 
 
 @contextmanager
@@ -79,10 +81,7 @@ def exercise(stage, out, scale):
             start = time.monotonic_ns()
             trace = subprocess.run(['grim','-l','0','-o','HEADLESS-1',path],env=dict(env,WAYLAND_DEBUG='client'),
                                    capture_output=True,text=True,check=True,timeout=4).stderr
-            ready = COPY_READY.search(trace)
-            assert ready, (tag,'missing screencopy timestamp',trace)
-            hi,lo,nsec = map(int,ready.groups())
-            copied = ((hi<<32)|lo)*10**9+nsec
+            copied = screencopy_ready_ns(trace)
             output_trace = log.read_text()
             matches = [(int(seq),int(tx),kind) for seq,sec,ns,tx,kind in OUTPUT_COMMIT.findall(output_trace)
                        if int(sec)*10**9+int(ns)==copied]
@@ -138,6 +137,49 @@ def exercise(stage, out, scale):
             assert frames and all(kind in ('preview','fallback') for _,kind in frames), frames
             receipt.setdefault('frozen_frames',{})[first] = frames
 
+        def verify_handoff(preview_tag, settled_tag, logical, labels):
+            captures = receipt['captures']
+            lower = captures[preview_tag]['copied_ns']
+            transform = captures[settled_tag]['transform']
+            buffer_size = tuple(n*scale for n in logical)
+
+            def matching_present():
+                profile = log.read_text()
+                presents = {int(seq): int(sec)*10**9+int(ns) for seq,sec,ns in PRESENT.findall(profile)}
+                client = {int(ns): int(frame) for frame,ns in CLIENT_PRESENT.findall(renderer_trace.read_text())}
+                ready = None
+                for layer in LAYER_READY.findall(profile):
+                    seq, configure, w, h, bw, bh, sec, ns = map(int, layer)
+                    when = sec*10**9+ns
+                    if (w,h)==logical and (bw,bh)==buffer_size and when>lower:
+                        ready = seq,configure,when
+                        break
+                if ready is None:
+                    return None
+                seq, configure, when = ready
+                for n,sec,ns,tx,cover in OUTPUT_COMMIT.findall(profile):
+                    committed = int(sec)*10**9+int(ns)
+                    n,tx = int(n),int(tx)
+                    at = presents.get(n)
+                    if tx==transform and committed>=when and at in client:
+                        assert cover=='none', (settled_tag,n,cover)
+                        return dict(layer_seq=seq,configure=configure,layer_commit_ns=when,
+                                    output_seq=n,client_frame=client[at],present_ns=at,
+                                    logical_size=logical,buffer_size=buffer_size)
+                return None
+
+            matched = wait_for(matching_present,'matching renderer and output presentation',session)
+            after = settled_tag+'-after-present'
+            visible(after,logical,labels)
+            captured = captures[after]
+            assert captured['begin_ns']>=matched['present_ns'], (after,matched,captured)
+            assert captured['transform']==transform, captured
+            later = [(int(seq),kind) for seq,_,_,tx,kind in OUTPUT_COMMIT.findall(log.read_text())
+                     if int(tx)==transform and matched['output_seq']<=int(seq)<=captured['commit']]
+            assert later and all(kind=='none' for _,kind in later), later
+            receipt.setdefault('handoffs',{})[settled_tag] = dict(matched, capture=after, output_frames=later)
+            save()
+
         try:
             w,h = PORTRAIT
             command('wlr-randr','--output','HEADLESS-1','--custom-mode',f'{w*scale}x{h*scale}@60Hz','--scale',str(scale))
@@ -156,6 +198,7 @@ def exercise(stage, out, scale):
                     preview('270-before-ack',old,LANDSCAPE,3)
                     verify_frozen_frames('90-preview-0','270-before-ack')
                 landscape = visible('270-settled',LANDSCAPE,files)
+                verify_handoff('270-before-ack','270-settled',LANDSCAPE,files)
                 rotate('90')
                 rotated = capture('90-from-270',LANDSCAPE,'none',1)
                 assert image_error(rotated,landscape) < 12, 'same-size rotation changed orientation'
@@ -163,15 +206,25 @@ def exercise(stage, out, scale):
                     rotate('normal')
                     for i in range(3):
                         preview(f'portrait-preview-{i}',landscape,PORTRAIT,0)
-                    # The old image must disappear at the deadline, even
-                    # though the control socket and output are still usable.
+                    # The old page must disappear at the deadline. The
+                    # navigation surface may remain above the fallback.
                     time.sleep(2.1)
                     fallback = capture('unresponsive-fallback',PORTRAIT,'fallback',0)
-                    assert ImageStat.Stat(fallback).stddev == [0,0,0], 'stale client visible after expiry'
+                    page = fallback.crop((0,0,fallback.width,fallback.height-72*scale))
+                    assert ImageStat.Stat(page).stddev == [0,0,0], 'stale page visible after expiry'
                     assert max(abs(a-b) for a,b in zip(fallback.getpixel((10,10)),MATTE))<=2
                     command('wlr-randr','--json')
                     verify_frozen_frames('portrait-preview-0','unresponsive-fallback')
-                visible('portrait-restored',PORTRAIT,files)
+                portrait = visible('portrait-restored',PORTRAIT,files)
+                verify_handoff('unresponsive-fallback','portrait-restored',PORTRAIT,files)
+                with delay_renderer(pid, session):
+                    rotate('90')
+                    preview('90-before-ack',portrait,LANDSCAPE,1)
+                visible('90-settled',LANDSCAPE,files)
+                verify_handoff('90-before-ack','90-settled',LANDSCAPE,files)
+                rotate('normal')
+                visible('portrait-final',PORTRAIT,files)
+                verify_handoff('90-settled-after-present','portrait-final',PORTRAIT,files)
                 tap(pointer,66,1150,PORTRAIT)
                 visible('home-after-rotation',PORTRAIT,('Favorites','Files'))
             receipt['pass'] = True

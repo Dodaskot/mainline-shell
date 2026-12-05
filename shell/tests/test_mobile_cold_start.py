@@ -24,6 +24,14 @@ STARTUP_LIMIT = 8
 FRAME_LIMIT = 8
 ROTATION_SAMPLE_INTERVAL = .15
 ROTATION_DARK_LIMIT_PCT = 15
+COPY_READY = re.compile(r'zwlr_screencopy_frame_v1#\d+\.ready\((\d+), (\d+), (\d+)\)')
+
+
+def screencopy_ready_ns(trace):
+    ready = COPY_READY.search(trace)
+    assert ready, ('missing screencopy timestamp', trace)
+    hi, lo, ns = map(int, ready.groups())
+    return ((hi << 32) | lo) * 10**9 + ns
 
 
 @contextmanager
@@ -265,7 +273,12 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                         observation = {'capture_begin': capture_boundary()}
                         samples.append(observation)
                     try:
-                        command('grim', pending, timeout=remaining)
+                        if transform and trace_renderer:
+                            copy = subprocess.run(['grim', pending], env=dict(env, WAYLAND_DEBUG='client'),
+                                                  capture_output=True, text=True, timeout=remaining, check=True)
+                            observation['screencopy_ready_ns'] = screencopy_ready_ns(copy.stderr)
+                        else:
+                            command('grim', pending, timeout=remaining)
                     except subprocess.TimeoutExpired:
                         if transform:
                             observation['timeout'] = True
@@ -346,8 +359,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             await_frame('04-files', (1080, 2408), files)
             await_frame('05-files-90', (2408, 1080), files, transform='90')
             await_frame('06-files-270', (2408, 1080), files, transform='270')
-            command('wlr-randr', '--output', 'HEADLESS-1', '--transform', 'normal')
-            await_frame('07-files-return', (1080, 2408), files)
+            await_frame('07-files-return', (1080, 2408), files, transform='normal')
             receipt['pass'] = True
     finally:
         (result / 'receipt.json').write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + '\n')
