@@ -972,12 +972,12 @@ static enum xdg_toplevel_resize_edge shell_wl_resize_at(const ShellWayland *w){
         return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
     return desktop_resize_hit(w->pointer_x,w->pointer_y,w->page.width,w->page.height);
 }
-static bool shell_wl_native_cursor(ShellWayland *w,enum xdg_toplevel_resize_edge edge){
+static bool shell_wl_native_cursor(ShellWayland *w,enum xdg_toplevel_resize_edge edge,int scale){
     if(!w->pointer||!w->shm||!w->compositor)return false;
     struct wl_cursor_theme *theme=w->cursor_theme;
-    if(w->cursor_scale!=w->page.scale){
+    if(w->cursor_scale!=scale){
         const char *name=getenv("XCURSOR_THEME");
-        theme=wl_cursor_theme_load(name&&*name?name:NULL,24*w->page.scale,w->shm);
+        theme=wl_cursor_theme_load(name&&*name?name:NULL,24*scale,w->shm);
     }
     const struct DesktopResizeCursor shape=desktop_resize_cursor(edge);
     struct wl_cursor *cursor=theme?wl_cursor_theme_get_cursor(theme,shape.name):NULL;
@@ -990,13 +990,13 @@ static bool shell_wl_native_cursor(ShellWayland *w,enum xdg_toplevel_resize_edge
         if(theme&&theme!=w->cursor_theme)wl_cursor_theme_destroy(theme);
         return false;
     }
-    if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->cursor_surface,w->page.scale);
+    if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->cursor_surface,scale);
     wl_surface_attach(w->cursor_surface,buffer,0,0);
-    wl_surface_damage(w->cursor_surface,0,0,(image->width+w->page.scale-1)/w->page.scale,(image->height+w->page.scale-1)/w->page.scale);
+    wl_surface_damage(w->cursor_surface,0,0,(image->width+scale-1)/scale,(image->height+scale-1)/scale);
     wl_surface_commit(w->cursor_surface);
-    wl_pointer_set_cursor(w->pointer,w->cursor_serial,w->cursor_surface,image->hotspot_x/w->page.scale,image->hotspot_y/w->page.scale);
+    wl_pointer_set_cursor(w->pointer,w->cursor_serial,w->cursor_surface,image->hotspot_x/scale,image->hotspot_y/scale);
     if(w->cursor_theme&&theme!=w->cursor_theme)wl_cursor_theme_destroy(w->cursor_theme);
-    w->cursor_theme=theme;w->cursor_scale=w->page.scale;
+    w->cursor_theme=theme;w->cursor_scale=scale;
     return true;
 }
 static void shell_wl_update_cursor(ShellWayland *w,bool force){
@@ -1004,7 +1004,7 @@ static void shell_wl_update_cursor(ShellWayland *w,bool force){
     enum xdg_toplevel_resize_edge edge=w->resize_press&&!w->resize_blocked?w->resize_press:shell_wl_resize_at(w);
     if(!force&&edge==w->cursor_edge)return;
     w->cursor_edge=edge;
-    desktop_native_cursor=shell_wl_native_cursor(w,edge);
+    desktop_native_cursor=shell_wl_native_cursor(w,edge,w->page.scale);
     if(!desktop_native_cursor)wl_pointer_set_cursor(w->pointer,w->cursor_serial,NULL,0,0);
 }
 static void shell_wl_pointer_enter(void*data,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface,wl_fixed_t x,wl_fixed_t y){
@@ -1014,10 +1014,12 @@ static void shell_wl_pointer_enter(void*data,struct wl_pointer*p,uint32_t serial
     w->pointer_focus=target;
     if(shell_wl_surface_made(target)){
         w->cursor_serial=serial;
-        desktop_native_cursor=false;if(p)wl_pointer_set_cursor(p,serial,NULL,0,0);
+        /* Layer surfaces have no page cursor painted into their canvas. */
+        (void)shell_wl_native_cursor(w,XDG_TOPLEVEL_RESIZE_EDGE_NONE,MAX(1,target->scale));
         shell_wl_surface_pointer(target,SHELL_WL_MOTION,wl_fixed_to_double(x),wl_fixed_to_double(y),0);
         return;
     }
+    if(!target)return;
     w->page.pointer_inside=true;w->cursor_serial=serial;
     w->pointer_x=wl_fixed_to_double(x);w->pointer_y=wl_fixed_to_double(y)+w->strip_offset;
     if(w->native_cursor)shell_wl_update_cursor(w,true);
@@ -1043,6 +1045,7 @@ static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial
     ShellWlSurface *target=w->pointer_focus;
     w->pointer_focus=NULL;
     if(shell_wl_surface_made(target)){shell_wl_surface_pointer(target,SHELL_WL_LEAVE,target->pointer_x,target->pointer_y,0);return;}
+    if(!target)return;
     w->page.pointer_inside=w->pointer_pressed=false;w->cursor_serial=0;
     w->browser_mouse=false;
     w->resize_press=XDG_TOPLEVEL_RESIZE_EDGE_NONE;
@@ -1057,7 +1060,8 @@ static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,
     if(shell_wl_surface_made(shell_wl.pointer_focus)){
         shell_wl_surface_pointer(shell_wl.pointer_focus,SHELL_WL_MOTION,wl_fixed_to_double(x),wl_fixed_to_double(y),0);return;
     }
-    shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+shell_wl.strip_offset);
+    if(shell_wl.pointer_focus==&shell_wl.page)
+        shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+shell_wl.strip_offset);
 }
 static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t serial,uint32_t time,uint32_t button,uint32_t state){
     profile_input();
@@ -1070,6 +1074,7 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
         w->selection_action_serial=0;
         return;
     }
+    if(w->pointer_focus!=&w->page)return;
     if(state==WL_POINTER_BUTTON_STATE_PRESSED)desktop_focus_visible=false;
     if(button==BTN_LEFT){
         if(state==WL_POINTER_BUTTON_STATE_PRESSED){
@@ -1162,6 +1167,7 @@ static void shell_wl_pointer_axis(void*data,struct wl_pointer*p,uint32_t time,ui
     if(shell_wl_surface_made(w->pointer_focus)){
         shell_wl_surface_pointer(w->pointer_focus,SHELL_WL_AXIS,wl_fixed_to_double(value),0,0);return;
     }
+    if(w->pointer_focus!=&w->page)return;
     Rect box=shell_wl_browser_viewport(a);
     if(shell_wl_browser_hit(w,box,w->pointer_x,w->pointer_y)){
         if(shell_wl_browser_input_ready(a,box)){
@@ -1882,13 +1888,14 @@ static void shell_wl_seat_capabilities(void*data,struct wl_seat*seat,uint32_t ca
     }
     if((caps&WL_SEAT_CAPABILITY_POINTER)&&!w->pointer){w->pointer=wl_seat_get_pointer(seat);wl_pointer_add_listener(w->pointer,&shell_wl_pointer_listener,w);}
     else if(!(caps&WL_SEAT_CAPABILITY_POINTER)&&w->pointer){
-        wl_pointer_destroy(w->pointer);w->pointer=NULL;w->pointer_pressed=w->page.pointer_inside=false;
-        w->browser_mouse=false;
-        w->cursor_serial=0;w->resize_press=XDG_TOPLEVEL_RESIZE_EDGE_NONE;
-        cancel_pointer(w->app);
+        if(w->pointer_focus)shell_wl_pointer_leave(w,w->pointer,0,w->pointer_focus->surface);
+        wl_pointer_destroy(w->pointer);w->pointer=NULL;w->cursor_serial=0;
     }
     if((caps&WL_SEAT_CAPABILITY_KEYBOARD)&&!w->keyboard){w->keyboard=wl_seat_get_keyboard(seat);wl_keyboard_add_listener(w->keyboard,&shell_wl_keyboard_listener,w);}
-    else if(!(caps&WL_SEAT_CAPABILITY_KEYBOARD)&&w->keyboard){wl_keyboard_destroy(w->keyboard);w->keyboard=NULL;w->page.keyboard_focused=false;w->repeat_at=0;w->app->hw_mods=0;}
+    else if(!(caps&WL_SEAT_CAPABILITY_KEYBOARD)&&w->keyboard){
+        shell_wl_keyboard_leave(w,w->keyboard,0,NULL);
+        wl_keyboard_destroy(w->keyboard);w->keyboard=NULL;
+    }
     if((caps&WL_SEAT_CAPABILITY_TOUCH)&&!w->touch){w->touch=wl_seat_get_touch(seat);wl_touch_add_listener(w->touch,&shell_wl_touch_listener,w);}
     else if(!(caps&WL_SEAT_CAPABILITY_TOUCH)&&w->touch){wl_touch_destroy(w->touch);w->touch=NULL;shell_wl_touch_cancel(NULL,NULL);}
 }

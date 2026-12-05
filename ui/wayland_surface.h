@@ -64,7 +64,8 @@
  *   3. Input. Without ops.pointer the surface handles pointer and touch itself: hover and press on s->buttons
  *      (drawn through a->mouse_x/y and pressed()), and a release on the pressed control calls
  *      ops.action(s, a, action). Keyboard: Tab / Shift+Tab / arrows move s->focus, Enter / Space activate, every
- *      key is first offered to ops.key. ops.pointer (optional) sees each event first; returning true consumes it.
+ *      key is first offered to ops.key. ops.pointer (optional) sees each event first. An input callback that
+ *      closes its own surface must return true to consume the event.
  *
  *   4. Change it: shell_wl_surface_set_size(), _set_exclusive_zone(), _set_margin(), _set_keyboard(),
  *      _set_layer(), _set_input() take effect with the next frame; shell_wl_surface_damage(s) asks for one.
@@ -657,7 +658,10 @@ static void shell_wl_surface_activate(ShellWlSurface *s,App *a,int index){
 static void shell_wl_surface_pointer(ShellWlSurface *s,ShellWlPointerEvent event,double x,double y,uint32_t button){
     App *a=shell_wl.app;
     if(event!=SHELL_WL_AXIS){s->pointer_x=x;s->pointer_y=y;}
-    if(s->spec.ops->pointer&&s->spec.ops->pointer(s,a,event,x,y,button)){s->dirty=true;return;}
+    if(s->spec.ops->pointer){
+        s->dirty=true;
+        if(s->spec.ops->pointer(s,a,event,x,y,button))return;
+    }
     int hit=event==SHELL_WL_AXIS?s->hover:shell_wl_surface_hit(s,x,y);
     switch(event){
     case SHELL_WL_MOTION:
@@ -671,9 +675,13 @@ static void shell_wl_surface_pointer(ShellWlSurface *s,ShellWlPointerEvent event
         break;
     case SHELL_WL_RELEASE:
         if(button&&button!=BTN_LEFT)break;
-        if(s->pressed>=0&&hit==s->pressed){int index=s->pressed;s->pressed=-1;shell_wl_surface_activate(s,a,index);}
-        s->pressed=-1;s->dirty=true;
-        if(!button){s->pointer_inside=false;s->hover=-1;}
+        {
+            bool activate=hit>=0&&hit==s->pressed;
+            s->pressed=-1;s->dirty=true;
+            if(!button){s->pointer_inside=false;s->hover=-1;}
+            /* An action can close and free its own surface. */
+            if(activate)shell_wl_surface_activate(s,a,hit);
+        }
         break;
     case SHELL_WL_LEAVE:case SHELL_WL_CANCEL:
         s->pointer_inside=false;s->hover=-1;s->pressed=-1;s->dirty=true;
@@ -684,7 +692,10 @@ static void shell_wl_surface_pointer(ShellWlSurface *s,ShellWlPointerEvent event
 static void shell_wl_surface_key(ShellWlSurface *s,uint32_t raw_key,bool pressed){
     ShellWayland *w=&shell_wl;App *a=w->app;
     xkb_keysym_t symbol=w->keys?xkb_state_key_get_one_sym(w->keys,raw_key+8):XKB_KEY_NoSymbol;
-    if(s->spec.ops->key&&s->spec.ops->key(s,a,raw_key,symbol,pressed)){s->dirty=true;return;}
+    if(s->spec.ops->key){
+        s->dirty=true;
+        if(s->spec.ops->key(s,a,raw_key,symbol,pressed))return;
+    }
     if(!pressed||!s->button_count)return;
     bool back=symbol==XKB_KEY_ISO_Left_Tab||symbol==XKB_KEY_Left||symbol==XKB_KEY_Up||
               (symbol==XKB_KEY_Tab&&(a->hw_mods&HW_SHIFT));
