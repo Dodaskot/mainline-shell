@@ -67,8 +67,20 @@ def run(artifacts, compositor_dir=COMP, theme="graphite", mixed=False):
         stack.enter_context(process(["wireplumber", "--profile", "policy"], env, artifacts / "wireplumber.log"))
         audio = Controls().audio
         wait_for(lambda: len(audio.inventory()[0]) == 2, "two private playback sinks", pipe)
-        initial = audio.snapshot()["outputs"][0]
-        audio.change(["output", initial["id"], initial["serial"]])
+        def select_speakers():
+            target = next((node for node in audio.inventory()[0] if node["name"] == "Fixture Speakers"), None)
+            if target is None:
+                return False
+            # PipeWire can advertise the adapters before WirePlumber can set defaults.
+            try:
+                audio.change(["output", target["id"], target["serial"]])
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 3:
+                    raise
+                return False
+            return any(node["id"] == target["id"] and node["serial"] == target["serial"] and node["selected"]
+                       for node in audio.inventory()[0])
+        wait_for(select_speakers, "private WirePlumber default is Fixture Speakers", pipe)
         for app in ("Fixture Player", "Second Fixture"):
             stack.enter_context(process(["pw-play", "--target=fixture-primary", "-P", f'{{ application.name = "{app}" }}',
                                          stream_file], env, artifacts / (app.lower().replace(" ", "-") + ".log")))
