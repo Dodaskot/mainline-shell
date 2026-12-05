@@ -109,7 +109,7 @@ enum { SHELL_WL_KEYBOARD_NONE=0, SHELL_WL_KEYBOARD_EXCLUSIVE=1, SHELL_WL_KEYBOAR
 enum { SHELL_WL_MARGIN_TOP, SHELL_WL_MARGIN_RIGHT, SHELL_WL_MARGIN_BOTTOM, SHELL_WL_MARGIN_LEFT };
 /* Accessible roles a surface's button may take besides the push button (ops.accessible_role). */
 enum { SHELL_WL_ROLE_BUTTON, SHELL_WL_ROLE_MENU_ITEM, SHELL_WL_ROLE_TOGGLE, SHELL_WL_ROLE_TOGGLE_ON,
-       SHELL_WL_ROLE_LIST, SHELL_WL_ROLE_LIST_ITEM, SHELL_WL_ROLE_SEARCH, SHELL_WL_ROLE_LABEL };
+       SHELL_WL_ROLE_LIST, SHELL_WL_ROLE_LIST_ITEM, SHELL_WL_ROLE_SEARCH, SHELL_WL_ROLE_LABEL, SHELL_WL_ROLE_SLIDER };
 
 typedef enum { SHELL_WL_PRESS, SHELL_WL_MOTION, SHELL_WL_RELEASE, SHELL_WL_LEAVE, SHELL_WL_CANCEL, SHELL_WL_AXIS } ShellWlPointerEvent;
 
@@ -123,6 +123,12 @@ typedef struct {
     void (*tick)(ShellWlSurface *s,App *a);                      /* every loop turn: timers, clocks */
     void (*configure)(ShellWlSurface *s,App *a,int width,int height);
     void (*closed)(ShellWlSurface *s,App *a);                    /* the compositor closed the role */
+    const char *(*accessible_text)(ShellWlSurface *s,int action);
+    bool (*set_text)(ShellWlSurface *s,int action,const char *value);
+    int (*get_level)(ShellWlSurface *s,int action);
+    bool (*set_level)(ShellWlSurface *s,int action,int value);
+    const char *(*description)(ShellWlSurface *s,int action);
+    bool (*selected)(ShellWlSurface *s,int action);
     int (*accessible_role)(ShellWlSurface *s,int index);         /* SHELL_WL_ROLE_* of button INDEX */
 } ShellWlSurfaceOps;
 

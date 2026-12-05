@@ -80,7 +80,10 @@ static void desktop_radio_accept(App*,const Json*);
 static void desktop_radio_tick(App*);
 static bool desktop_radio_visible(const App*);
 
+#include "chrome_audio_state.h"
+
 static void controls_accept(App *a, const Json *j) {
+    if(chrome_audio.visible)chrome_audio_accept(j);
     int wifi = json_get(j, 0, "wifi"), bt = json_get(j, 0, "bluetooth");
     int battery = json_get(j, 0, "battery"), sound = json_get(j, 0, "sound");
     int light = json_get(j, 0, "light");

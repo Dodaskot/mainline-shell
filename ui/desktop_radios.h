@@ -7,6 +7,7 @@ static struct {
 } desktop_radios;
 
 static int desktop_radio_page(const App *a){
+    if(chrome_audio.visible)return 3;
     if(a->screen==BT_PAGE)return 2;
     if(a->screen==WIFI||(a->screen==FILE_PROMPT&&(a->fs_prompt_kind==J_WIFI_SSID||a->fs_prompt_kind==J_WIFI_PASS)))return 1;
     return 0;
@@ -18,7 +19,7 @@ static bool desktop_bt_pair_pending(const App *a){
 }
 static void desktop_radio_tick(App *a){
     int page=desktop_radio_page(a);
-    if(page!=desktop_radios.page&&controls_send(a,page==1?"radio-page wifi":page==2?"radio-page bluetooth":"radio-page home")){
+    if(page!=desktop_radios.page&&controls_send(a,page==1?"radio-page wifi":page==2?"radio-page bluetooth":page==3?"radio-page audio":"radio-page home")){
         desktop_radios.page=page;controls.read_at=a->now;
         if(page!=2){
             a->bt.pairing_kind=0;a->mu.device_sheet=false;
