@@ -35,6 +35,15 @@ glass-dma-test: test_glass_dma.c glass_dma_ui.h gpu/glass_gpu_proto.h
 	$(CC) $(CFLAGS) test_glass_dma.c $(LDFLAGS) -o glass-dma-test $(LDLIBS)
 	./glass-dma-test
 
+# Offscreen Maximum glass against an exact output-raster reference.
+.PHONY: glass-native-optics-test
+glass-native-optics-test: .wayland-shell/test-glass-native-optics mainline-shell-glass-gpu
+	./.wayland-shell/test-glass-native-optics "$(GLASS_TEST_ARTIFACTS)" ./mainline-shell-glass-gpu
+
+.wayland-shell/test-glass-native-optics: test_glass_native_optics.c glass_dma_ui.h $(wildcard gpu/*.h)
+	mkdir -p .wayland-shell
+	$(CC) $(CFLAGS) -Wno-unused-function test_glass_native_optics.c $(LDFLAGS) -o $@ -ldl -lm
+
 # Exact retained-foreground/full-render equivalence; optional GLASS_TEST_HELPER exercises real GPU OUT.
 .PHONY: home-stats-gpu-test
 home-stats-gpu-test: test_home_stats_gpu.c recovery_ui.c json_min.c $(UI_HEADERS)

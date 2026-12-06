@@ -38,6 +38,17 @@ typedef struct{
     float body,band,rim,hot;      /* how much of its own colour its flat takes; its share of the wide highlight, of the rim's light, of the caustic */
     float spare[4];             /* helper-private geometry atlas coordinates; zero in the UI protocol */
 }GgPane;
+/* Move a pane between raster grids. Its relative optical height and colour
+   are material parameters. The spread of its shadow remains a pixel distance. */
+static inline void gg_scale_pane(GgPane *pane,float scale){
+    for(int edge=0;edge<4;edge++){
+        pane->box[edge]*=scale;
+        pane->clip[edge]*=scale;
+    }
+    pane->radius*=scale;
+    pane->bevel*=scale;
+    pane->glow[3]*=scale;
+}
 /* What a theme's glass is like: the shader's material, the same for every pane. */
 typedef struct{
     float env_dark[3],env_light[3];   /* the room mirrored: away from the light and toward it */

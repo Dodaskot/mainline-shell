@@ -1500,9 +1500,7 @@ static void gg_panes(Gg*g,const GgPane*panes,int count,float optical){
     g->geometry_all=g->geometry_all&&g->prog_root_cached!=0;
     /* The material's measures are layout pixels of the 1.5x canvas. A denser canvas hands its panes over in its own
        pixels; here they become the material's, and RES with them, so each fragment still is one canvas pixel. */
-    if(optical!=1.f)for(int i=0;i<n;i++){GgPane*p=&sorted[i];
-        for(int k=0;k<4;k++){p->box[k]*=optical;p->clip[k]*=optical;}
-        p->radius*=optical;p->bevel*=optical;p->glow[3]*=optical;}
+    if(optical!=1.f)for(int i=0;i<n;i++)gg_scale_pane(&sorted[i],optical);
     gg_glBindBuffer(GG_GL_ARRAY_BUFFER,g->vbo);gg_glBufferData(GG_GL_ARRAY_BUFFER,(intptr_t)((size_t)n*sizeof(GgPane)),sorted,GG_GL_DYNAMIC_DRAW);
 }
 static void gg_pane_offset(int first){
