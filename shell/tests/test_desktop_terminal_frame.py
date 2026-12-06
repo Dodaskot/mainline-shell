@@ -100,7 +100,8 @@ Gtk.main()
 """
 
 
-def exercise(stage, artifacts, mode, scale, theme, density=False, reference=None, density_gpu=False):
+def exercise(stage, artifacts, mode, scale, theme, density=False, reference=None, density_gpu=False,
+             transfer=False):
     lib = stage / "lib/mainline-shell"
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="term-frame-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
@@ -156,9 +157,9 @@ def exercise(stage, artifacts, mode, scale, theme, density=False, reference=None
             return next((entry for entry in json.loads(run(control, "state"))["windows"]
                          if entry["pid"] == terminal.pid and entry["rect"]["width"] > 0), None)
 
-        def capture(name):
+        def capture(name, output_name="HEADLESS-1"):
             path = artifacts / f"{name}.png"
-            options = ("-o", "HEADLESS-1") if density else ("-s", "1")
+            options = ("-o", output_name) if density else ("-s", "1")
             run("grim", *options, path)
             with Image.open(path) as frame:
                 return frame.convert("RGB")
@@ -177,15 +178,18 @@ def exercise(stage, artifacts, mode, scale, theme, density=False, reference=None
         before = wait_for(lambda: synchronized_metrics(lambda state: state["grid"][0] >= 60 and state["grid"][1] >= 18),
                           "initial grid allocated and reflected in PTY", terminal)
         if density:
-            def presented_grid():
+            def presented_grid(numerator=240, after=0):
                 trace = (artifacts / "terminal.log").read_text()
                 painted = set(re.findall(r'^shell-profile terminal frame=(\d+) ', trace, re.M))
                 if density_gpu:
                     painted.intersection_update(re.findall(r'^shell-profile glass frame=(\d+) ', trace, re.M))
-                if not painted.intersection(re.findall(r'^shell-profile presented frame=(\d+) ', trace, re.M)):
-                    return None
+                presented = painted.intersection(re.findall(r'^shell-profile presented frame=(\d+) ', trace, re.M))
                 frames = committed_buffers(trace)
-                if frames and frames[-1]["preferred_scale"] == 240 and frames[-1]["shm"] == (1760, 1400):
+                if len(frames) <= after or str(len(frames)) not in presented:
+                    return None
+                desired = (880 * numerator // 120, 700 * numerator // 120)
+                if frames and frames[-1] == {'preferred_scale': numerator, 'shm': desired,
+                                              'buffer_scale': 1, 'destination': (880, 700)}:
                     return frames[-1]
 
             buffer = wait_for(presented_grid, "200% Terminal buffer", terminal)
@@ -217,55 +221,113 @@ def exercise(stage, artifacts, mode, scale, theme, density=False, reference=None
                        'PTY grid': [40, 112, 755, 249],
                        'New window': [2*v for v in (menu_x+17, menu_y+130, menu_x+180, menu_y+159)]}
 
-            def painted_menu(name):
-                capture(name)
+            def painted_menu(name, output_name, display_scale):
+                capture(name, output_name)
+                area = [round(edge * display_scale / 2) for edge in regions['New window']]
                 try:
                     return foreground_samples(artifacts / f'{name}.png', rect, output,
-                                              {'New window': regions['New window']}, light_ink=theme != 'daylight',
-                                              coverage=.70)
+                                              {'New window': area}, light_ink=theme != 'daylight',
+                                              coverage=.70, output_scale=display_scale)
                 except AssertionError:
                     return None
 
-            click_and_paint(menu_x, menu_y, 'right-')
-            wait_for(lambda: painted_menu('terminal-menu'), 'visible New window row in the context menu', terminal)
-            # Startup reports PTY geometry before fractional scale is negotiated. Sample once the
-            # final-scale surface and the first menu have actually been painted.
-            before = synchronized_metrics(lambda state: state['grid'][0] >= 60 and state['grid'][1] >= 18)
-            assert before, 'PTY geometry after the final-scale frame'
-            evidence = {'window': rect, 'output': output, 'buffer': buffer, 'regions': regions, 'grid': before['grid'],
-                        'theme': theme, 'gpu': density_gpu}
-            click_and_paint(menu_x+100, menu_y+6+4*40+20)  # Larger text.
-            zoomed = wait_for(lambda: synchronized_metrics(lambda state: state['grid'][0] < before['grid'][0]),
-                              'context menu zoom resizes the real PTY', terminal)
-            wait_for(lambda: not painted_menu('after-zoom'), 'zoom closes the painted menu', terminal)
-            click_and_paint(menu_x, menu_y, 'right-')
-            wait_for(lambda: painted_menu('menu-after-zoom'), 'context menu visibly reopens after zoom', terminal)
-            click_and_paint(menu_x+100, menu_y+6+6*40+20)  # Normal size.
-            try:
-                wait_for(lambda: synchronized_metrics(lambda state: state['grid'] == before['grid']),
-                         'reset zoom restores the real PTY', terminal)
-            except RuntimeError as error:
-                capture('zoom-reset-timeout')
-                raise AssertionError('PTY size after reset', before, zoomed, proof.read_text()) from error
-            evidence['zoomed_grid'] = zoomed['grid']
+            def zoom_cycle(label, target, display_scale):
+                def menu_visible(suffix):
+                    return painted_menu(f'{label}-{suffix}', target, display_scale)
+
+                click_and_paint(menu_x, menu_y, 'right-')
+                wait_for(lambda: menu_visible('menu'), f'visible New window row in {label} context menu', terminal)
+                # The PTY may report a different geometry before the final-scale frame appears.
+                normal = synchronized_metrics(lambda state: state['grid'][0] >= 60 and state['grid'][1] >= 18)
+                assert normal, (label, 'PTY geometry after the final-scale frame')
+                click_and_paint(menu_x+100, menu_y+6+4*40+20)  # Larger text.
+                larger = wait_for(lambda: synchronized_metrics(lambda state: state['grid'][0] < normal['grid'][0]),
+                                  f'{label} context menu zooms the PTY', terminal)
+                wait_for(lambda: not menu_visible('after-zoom'), f'zoom closes the painted {label} menu', terminal)
+                click_and_paint(menu_x, menu_y, 'right-')
+                wait_for(lambda: menu_visible('menu-after-zoom'), f'{label} context menu visibly reopens', terminal)
+                click_and_paint(menu_x+100, menu_y+6+6*40+20)  # Normal size.
+                try:
+                    wait_for(lambda: synchronized_metrics(lambda state: state['grid'] == normal['grid']),
+                             f'zoom reset restores the {label} PTY', terminal)
+                except RuntimeError as error:
+                    capture(f'{label}-zoom-reset-timeout', target)
+                    raise AssertionError('PTY size after reset', normal, larger, proof.read_text()) from error
+                return {'grid': normal['grid'], 'zoomed_grid': larger['grid']}
+
+            evidence = {'window': rect, 'output': output, 'buffer': buffer, 'regions': regions,
+                        'theme': theme, 'gpu': density_gpu, **zoom_cycle('terminal', 'HEADLESS-1', 2)}
+            if transfer:
+                window_id = str(entry['id'])
+                other = 'HEADLESS-2'
+                primary = 'HEADLESS-1'
+                evidence['transfer'] = {}
+                phases = ((other, 150, ('wlr-randr', '--output', other, '--scale', '1.25'),
+                           (control, 'window', window_id, 'move', other)),
+                          (other, 180, ('wlr-randr', '--output', other, '--scale', '1.5')),
+                          (other, 120, ('wlr-randr', '--output', other, '--scale', '1')),
+                          (primary, 240, ('wlr-randr', '--output', other, '--off')))
+                for target, numerator, *commands in phases:
+                    label = str(numerator * 100 // 120)
+                    recorded = commits()
+                    for command in commands:
+                        run(*command)
+                    entry = wait_for(lambda: (current := window()) and current['output'] == target and current,
+                                     f'Terminal moved to {target}', terminal)
+                    assert str(entry['id']) == window_id and entry['title'] == 'Live PTY title'
+                    buffer = wait_for(lambda: presented_grid(numerator, recorded),
+                                      f'{label}% Terminal buffer presented', terminal)
+                    rect = entry['rect']
+                    bounds = [o for o in json.loads(run(control, 'state'))['outputs'] if o['active']]
+                    output = next(o['rect'] for o in bounds if o['name'] == target)
+                    width = max(o['rect']['x']+o['rect']['width'] for o in bounds)
+                    height = max(o['rect']['y']+o['rect']['height'] for o in bounds)
+                    capture(f'{label}-ink', target)
+                    evidence['transfer'][label] = {'window': rect, 'output': output, 'buffer': buffer,
+                                                   'output_name': target, 'active_outputs': [o['name'] for o in bounds],
+                                                   **zoom_cycle(label, target, numerator / 120)}
+                restored = evidence['transfer']['200']
+                assert restored['active_outputs'] == [primary] and restored['grid'] == evidence['grid']
+                run('wlr-randr', '--output', other, '--on', '--custom-mode', '2560x1440@60Hz',
+                    '--scale', '1.25', '--pos', '960,0')
+                evidence['active_after_reconnect'] = [o['name'] for o in json.loads(run(control, 'state'))['outputs']
+                                                      if o['active']]
+                assert set(evidence['active_after_reconnect']) == {primary, other}
+                present = window()
+                assert str(present['id']) == window_id and present['title'] == 'Live PTY title'
+                high_canvas = 'canvas density 2.0x (outputs)' in (artifacts / 'terminal.log').read_text()
+                assert high_canvas == bool(reference), 'test requires different initial canvas densities'
             if reference:
                 earlier = json.loads(reference.read_text())
                 assert (evidence['theme'], evidence['gpu']) == (earlier['theme'], earlier['gpu'])
-                assert evidence['grid'] == earlier['grid'] and zoomed['grid'] == earlier['zoomed_grid']
+                assert evidence['grid'] == earlier['grid'] and evidence['zoomed_grid'] == earlier['zoomed_grid']
                 assert regions == earlier['regions']
-                assert all(rect[axis] - output[axis] == earlier['window'][axis] - earlier['output'][axis]
-                           for axis in ('x', 'y'))
-                overlap = {}
-                for label in regions:
-                    filename = 'terminal-menu.png' if label == 'New window' else 'terminal-ink.png'
-                    a, b = [foreground_samples(path, receipt['window'], receipt['output'], {label: regions[label]},
-                                               light_ink=theme != 'daylight', coverage=.70)[label]
-                            for path, receipt in ((artifacts/filename, evidence), (reference.with_name(filename), earlier))]
-                    overlap[label] = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
-                evidence['painted_overlap'] = overlap
+                def compared_ink(label, state, peer, display_scale):
+                    assert all(state['window'][axis] - state['output'][axis] ==
+                               peer['window'][axis] - peer['output'][axis] for axis in ('x', 'y'))
+                    scores = {}
+                    for role, bounds in regions.items():
+                        area = [round(edge * display_scale / 2) for edge in bounds]
+                        shot = f'{label}-menu.png' if role == 'New window' else f'{label}-ink.png'
+                        a, b = [foreground_samples(path, receipt['window'], receipt['output'], {role: area},
+                                                   light_ink=theme != 'daylight', coverage=.70,
+                                                   output_scale=display_scale)[role]
+                                for path, receipt in ((artifacts / shot, state), (reference.with_name(shot), peer))]
+                        scores[role] = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
+                    return scores
+
+                evidence['painted_overlap'] = compared_ink('terminal', evidence, earlier, 2)
+                if transfer:
+                    for label, phase in evidence['transfer'].items():
+                        peer = earlier['transfer'][label]
+                        assert phase['grid'] == peer['grid'] and phase['zoomed_grid'] == peer['zoomed_grid']
+                        assert json.dumps(phase['buffer'], sort_keys=True) == json.dumps(peer['buffer'], sort_keys=True)
+                        phase['painted_overlap'] = compared_ink(label, phase, peer, int(label) / 100)
             (artifacts / 'result.json').write_text(json.dumps(evidence, indent=2)+'\n')
             if reference:
-                assert min(overlap.values()) >= .94, overlap
+                assert min(evidence['painted_overlap'].values()) >= .94, evidence['painted_overlap']
+                assert all(min(phase['painted_overlap'].values()) >= .94
+                           for phase in evidence.get('transfer', {}).values()), evidence['transfer']
             return
         expected_a, expected_b = (23, 44, 83), (169, 99, 65)
         first = wait_for(lambda: frame if (frame := capture("floating-navy")).getpixel((2, 2)) == expected_a else None,
@@ -338,6 +400,8 @@ if __name__ == "__main__":
     parser.add_argument("--density", action="store_true", help="Capture Terminal at 2× with a mixed-scale second output")
     parser.add_argument("--density-reference", type=Path, help="Compare uniform 2× outputs to a mixed-scale result.json")
     parser.add_argument("--density-gpu", action="store_true", help="Verify a presented GPU glass frame in the density test")
+    parser.add_argument("--density-transfer", action="store_true", help="Move the same Terminal across outputs at four scales")
     args = parser.parse_args()
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.scale, args.theme,
-             args.density or args.density_gpu or bool(args.density_reference), args.density_reference, args.density_gpu)
+             args.density or args.density_gpu or args.density_transfer or bool(args.density_reference),
+             args.density_reference, args.density_gpu, args.density_transfer)

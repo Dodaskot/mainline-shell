@@ -41,10 +41,11 @@ def files_table_masks(path, window, output, headings_only=False):
     return foreground_masks(path, window, output, regions)
 
 
-def foreground_samples(path, window, output, regions, light_ink=False, coverage=0.5, local_background=False):
+def foreground_samples(path, window, output, regions, light_ink=False, coverage=0.5, local_background=False,
+                       output_scale=2):
     from PIL import Image
 
-    x, y = 2 * (window["x"] - output["x"]), 2 * (window["y"] - output["y"])
+    x, y = (round(output_scale * (window[axis] - output[axis])) for axis in ("x", "y"))
     masks = {}
     with Image.open(path) as frame:
         for label, (left, top, right, bottom) in regions.items():
