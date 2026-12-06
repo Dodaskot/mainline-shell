@@ -16,7 +16,7 @@ import select
 import subprocess
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 from private_bus import start_private_test
 from test_desktop_fractional_scale import committed_buffers, foreground_samples
 from test_motion_wayland import process
@@ -28,7 +28,7 @@ FILES = 'org.dodaskot.MainlineShell.Files'
 PHONE = ('Backspace', 'Space', 'Enter', '↑', '↓', 'Volume', 'Keyboard')
 
 
-def exercise(stage, out, gpu, density=False, reference=None):
+def exercise(stage, out, gpu, density=False, reference=None, photo_density=False):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi, GLib
@@ -150,10 +150,9 @@ def exercise(stage, out, gpu, density=False, reference=None):
             return wait_for(lambda: find(name, role), name, files)
 
         def centre(name, role=None):
-            box = node(name, role).get_extents(Atspi.CoordType.WINDOW)
+            target = box(name, role)
             rect = window()['rect']
-            assert box.width > 0 and box.height > 0, (name, box)
-            return rect['x']+box.x+box.width//2, rect['y']+box.y+box.height//2
+            return rect['x']+target['x']+target['width']//2, rect['y']+target['y']+target['height']//2
 
         def click(name, role=None, double=False):
             move(*centre(name, role))
@@ -174,7 +173,13 @@ def exercise(stage, out, gpu, density=False, reference=None):
             return node(title, Atspi.Role.FRAME)
 
         def box(name, role=None):
-            area = node(name, role).get_extents(Atspi.CoordType.WINDOW)
+            def laid_out():
+                target = find(name, role)
+                if target:
+                    area = target.get_extents(Atspi.CoordType.WINDOW)
+                    if area.width > 0 and area.height > 0:
+                        return area
+            area = wait_for(laid_out, f'{name} has visible bounds', files)
             return dict(x=area.x, y=area.y, width=area.width, height=area.height)
 
         def no_phone_controls(where):
@@ -187,7 +192,7 @@ def exercise(stage, out, gpu, density=False, reference=None):
         def save():
             (out/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
 
-        def editor_buffer(percentage):
+        def leaf_buffer(percentage):
             def rendered():
                 trace = (out/'files.log').read_text()
                 if gpu:
@@ -198,12 +203,12 @@ def exercise(stage, out, gpu, density=False, reference=None):
                 expected = (880 * percentage // 100, 700 * percentage // 100)
                 if frames and frames[-1]['preferred_scale'] == 120 * percentage // 100 and frames[-1]['shm'] == expected:
                     return frames[-1]
-            return wait_for(rendered, f'Files editor 880×700 lp at {percentage}%', files)
+            return wait_for(rendered, f'Files window 880×700 lp at {percentage}%', files)
 
         def editor_density():
             output = next(o['rect'] for o in state()['outputs'] if o['name'] == OUTPUT)
             move(output['x'] + 10, output['y'] + 10)
-            frame = editor_buffer(200)
+            frame = leaf_buffer(200)
             window_box = window()['rect']
             assert window()['output'] == OUTPUT
             regions = {'Caption': [2 * v for v in (57, 14, 185, 38)]}
@@ -296,15 +301,86 @@ def exercise(stage, out, gpu, density=False, reference=None):
                 result['document_scale_replay'] = {}
                 for percentage in (125, 150, 200):
                     run('wlr-randr', '--output', OUTPUT, '--scale', str(percentage/100))
-                    result['document_scale_replay'][percentage] = editor_buffer(percentage)
+                    result['document_scale_replay'][percentage] = leaf_buffer(percentage)
                     field = node('Find in document', Atspi.Role.ENTRY)
                     doc = node('Text', Atspi.Role.ENTRY)
                     assert Atspi.Text.get_text(field, 0, -1) == 'design'
                     assert Atspi.Text.get_text(doc, 0, -1) == unchanged and found_match()
                     capture(f'editor-find-{percentage}')
 
+        def open_photo():
+            click('Photos')
+            node('Actions for Wide.png')
+            click('Wide.png', double=True)
+            node('Set as background')
+            for label in ('Zoom in', 'Zoom out', 'Next', 'Back'):
+                assert box(label)['height'] == 40, label
+
+        def photo_output_density():
+            output = next(o['rect'] for o in state()['outputs'] if o['name'] == OUTPUT)
+            move(output['x'] + 10, output['y'] + 10)
+            frame = leaf_buffer(200)
+            window_box = window()['rect']
+            assert window()['output'] == OUTPUT
+            def picture(name, aspect, expanded=False):
+                capture(name)
+                bounds = window()['rect'] if expanded else window_box
+                x, y = (2*(bounds[axis]-output[axis]) for axis in ('x', 'y'))
+                area = (x, y, x+2*bounds['width'], y+2*bounds['height']) if expanded else (x, y+96, x+1350, y+1280)
+                with Image.open(out/f'{name}.png') as screenshot:
+                    crop = screenshot.crop(area).convert('RGB')
+                fixture = Image.new('RGB', crop.size, (60, 140, 220))
+                mask = ImageChops.difference(crop, fixture).convert('L').point(lambda n: 255 if n < 3 else 0)
+                if bounds := mask.getbbox():
+                    left, top, right, bottom = bounds
+                    w, h = right-left, bottom-top
+                    if min(w, h) > 160 and (expanded or 0 < left < right < crop.width) and abs(w/h - aspect) < .02:
+                        return bounds
+
+            photo = wait_for(lambda: picture('photo-density', 16/9), 'fitted 16:9 photo', files)
+            backdrop = box('Set as background')
+            assert backdrop['height'] == 40
+            regions = {'Caption': [2*v for v in (55, 11, 209, 39)],
+                       'Background button': [2*v for v in (backdrop['x']+40, backdrop['y']+7,
+                                                           backdrop['x']+backdrop['width']-8, backdrop['y']+34)]}
+            for name in ('Zoom in', 'Zoom out', 'Rotate', 'Full screen'):
+                button = box(name)
+                regions[name] = [2*v for v in (button['x']+8, button['y']+8, button['x']+32, button['y']+32)]
+            result = {'buffer': frame, 'window': window_box, 'output': output, 'regions': regions, 'photo': photo}
+            receipt['photo_density'] = result
+            if reference:
+                previous = json.loads(reference.read_text())['photo_density']
+                assert regions == previous['regions'] and list(photo) == previous['photo']
+                assert all(window_box[axis] - output[axis] == previous['window'][axis] - previous['output'][axis]
+                           for axis in ('x', 'y'))
+                a = foreground_samples(out/'photo-density.png', window_box, output, regions, coverage=.70)
+                b = foreground_samples(reference.with_name('photo-density.png'), previous['window'], previous['output'],
+                                       regions, coverage=.70)
+                result['painted_overlap'] = {name: sum(x & y for x, y in zip(a[name], b[name])) /
+                                             sum(x | y for x, y in zip(a[name], b[name])) for name in regions}
+                assert min(result['painted_overlap'].values()) >= .94, result['painted_overlap']
+            click('Rotate')
+            result['rotated'] = wait_for(lambda: picture('photo-rotated', 9/16), 'fitted 9:16 rotated photo', files)
+            click('Rotate')
+            click('Rotate')
+            click('Rotate')
+            assert wait_for(lambda: picture('photo-restored', 16/9), 'restored photo aspect', files) == photo
+            click('Full screen')
+            wait_for(lambda: window()['fullscreen'] and window()['rect'] == output, 'photo fullscreen output size', files)
+            result['fullscreen_window'] = window()['rect']
+            result['fullscreen_exit'] = box('Exit full screen')
+            assert result['fullscreen_exit']['height'] == 40
+            result['fullscreen'] = wait_for(lambda: picture('photo-fullscreen', 16/9, True), 'fullscreen photo', files)
+            key(87)  # F11, even if a separate desktop layer covers the in-window button.
+            wait_for(lambda: not window()['fullscreen'] and window()['rect'] == window_box, 'restored photo window', files)
+            assert wait_for(lambda: picture('photo-window-restored', 16/9), 'windowed photo after fullscreen', files) == photo
+
         try:
             wait_for(lambda: window() and window()['focused'], 'Files focused', files)
+            if photo_density:
+                open_photo()
+                photo_output_density()
+                return
             node('Actions for Documents')
             click('Documents', double=True)
             node('Actions for Notes.txt')
@@ -443,12 +519,7 @@ def exercise(stage, out, gpu, density=False, reference=None):
             key(1)
             node('Actions for Notes.txt')
             wait_for(lambda: node('Photos').get_extents(Atspi.CoordType.WINDOW).width > 0, 'sidebar laid out', files)
-            click('Photos')
-            node('Actions for Wide.png')
-            click('Wide.png', double=True)
-            node('Set as background')
-            for label in ('Zoom in', 'Zoom out', 'Next', 'Back'):
-                assert box(label)['height'] == 40, label
+            open_photo()
             capture('photo')
             receipt['checks']['photo_viewer_controls'] = True
         finally:
@@ -462,10 +533,12 @@ if __name__ == '__main__':
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--gpu', action='store_true')
     parser.add_argument('--density', action='store_true', help='Capture the editor at 2× in a mixed-scale session')
+    parser.add_argument('--photo-density', action='store_true', help='Capture the photo viewer at 2× in a mixed-scale session')
     parser.add_argument('--density-reference', type=Path, help='Compare a uniform 2× session to a mixed-scale receipt')
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu,
-             args.density or bool(args.density_reference), args.density_reference)
-    print('PASS desktop Files editor output density' if args.density or args.density_reference else
+             args.density or args.photo_density or bool(args.density_reference), args.density_reference, args.photo_density)
+    print('PASS desktop photo viewer output density' if args.photo_density else
+          'PASS desktop Files editor output density' if args.density or args.density_reference else
           'PASS desktop Files editor, dialogs, properties and photo on fixed logical units')

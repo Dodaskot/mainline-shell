@@ -188,7 +188,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     /* Explorer's drives (Windows 7's look, 2026-11-29): a disk, the system's, a memory card, a removable one, a locked one,
        one that cannot be read */
     ICON_DRIVE,ICON_DRIVE_SYSTEM,ICON_DRIVE_SD,ICON_DRIVE_USB,ICON_DRIVE_LOCKED,ICON_DRIVE_ERROR,
-    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,ICON_MONITOR,ICON_PLAY_OUTLINE,
+    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,ICON_MONITOR,ICON_PLAY_OUTLINE,ICON_ZOOM_OUT,
     A_WIFI=5700,A_WIFI_SCAN,A_WIFI_DISCONNECT,A_WIFI_HIDDEN,A_WIFI_FIELD_SSID,A_WIFI_FIELD_PASS,A_WIFI_PAGE_PREV,A_WIFI_PAGE_NEXT,A_WIFI_FORGET,A_WIFI_NET=5720,
     A_WEB_CATALOG=8400,A_WEB_ADDRESS,A_WEB_TYPE,A_WEB_HISTORY,A_WEB_RELOAD,A_WEB_CLEAR,A_WEB_FORWARD,
     A_HOME_THEME=5760,A_BROWSER,
@@ -4893,7 +4893,9 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     /* Pictures (2026-11-28): a picture (a frame, a hill and the sun), turning, and a magnifier. */
     case ICON_IMAGE:ICON_PATH(6,9,42,9,42,39,6,39,6,9);ICON_PATH(6,33,17,22,26,31,31,26,42,37);icon_ring(a,x,y,size,c,31,18,4);break;
     case ICON_ROTATE:icon_arc(a,x,y,size,c,24,25,14,330,600);ICON_PATH(8,11,17,13,14,22);break;  /* clockwise, its head at the top left */
-    case ICON_ZOOM:icon_ring(a,x,y,size,c,21,21,13);ICON_PATH(31,31,41,41);ICON_PATH(15,21,27,21);ICON_PATH(21,15,21,27);break;
+    case ICON_ZOOM:case ICON_ZOOM_OUT:
+        icon_ring(a,x,y,size,c,21,21,13);ICON_PATH(31,31,41,41);ICON_PATH(15,21,27,21);
+        if(id==ICON_ZOOM){ICON_PATH(21,15,21,27);}break;
     case ICON_SHIELD:ICON_PATH(24,5,40,11,40,23,36,33,24,43,12,33,8,23,8,11,24,5);ICON_PATH(16,24,22,30,32,19);break;
     case ICON_INFO:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,21,24,33);ICON_PATH(24,14,24,15);break;
     case ICON_ANDROID:icon_arc(a,x,y,size,c,24,24,14,180,360);ICON_PATH(10,24,38,24);ICON_PATH(17,13,13,7);ICON_PATH(31,13,35,7);

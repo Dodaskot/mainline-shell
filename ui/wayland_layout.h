@@ -785,6 +785,37 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     case ICON_PLAY_OUTLINE:
         layout_file_ink_path(cr,(const double[]){12,7,40,24,12,41,12,7},4);
         break;
+    case ICON_PLAY:
+        cairo_move_to(cr,12,7);cairo_line_to(cr,40,24);cairo_line_to(cr,12,41);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        break;
+    case ICON_PAUSE:
+        layout_file_ink_path(cr,(const double[]){16,9,16,39},2);
+        layout_file_ink_path(cr,(const double[]){32,9,32,39},2);
+        break;
+    case ICON_PREV:
+        layout_file_ink_path(cr,(const double[]){11,9,11,39},2);
+        layout_file_ink_path(cr,(const double[]){38,9,16,24,38,39,38,9},4);
+        break;
+    case ICON_NEXT:
+        layout_file_ink_path(cr,(const double[]){37,9,37,39},2);
+        layout_file_ink_path(cr,(const double[]){10,9,32,24,10,39,10,9},4);
+        break;
+    case ICON_INFO:
+        cairo_arc(cr,24,24,18,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){24,21,24,33},2);
+        layout_file_ink_path(cr,(const double[]){24,14,24,15},2);
+        break;
+    case ICON_QUEUE:
+        layout_file_ink_path(cr,(const double[]){6,12,30,12},2);
+        layout_file_ink_path(cr,(const double[]){6,22,30,22},2);
+        layout_file_ink_path(cr,(const double[]){6,32,20,32},2);
+        layout_file_ink_path(cr,(const double[]){36,10,36,35},2);
+        cairo_arc(cr,31,35,5,0,2*M_PI);
+        cairo_stroke(cr);
+        break;
     case ICON_LAYERS:
     case A_OS:
         layout_file_ink_path(cr,(const double[]){5,15,24,5,43,15,24,25,5,15},5);
@@ -813,6 +844,9 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     case ICON_DOCUMENT:
         layout_file_type_vector(cr,"document");
         break;
+    case ICON_IMAGE:
+        layout_file_type_vector(cr,"image");
+        break;
     case FILE_INK_TYPE:
         layout_file_type_vector(cr,artwork);
         break;
@@ -820,6 +854,14 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         cairo_arc(cr,19,19,13,0,2*M_PI);
         cairo_stroke(cr);
         layout_file_ink_path(cr,(const double[]){28,28,41,41},2);
+        break;
+    case ICON_ZOOM:
+    case ICON_ZOOM_OUT:
+        cairo_arc(cr,21,21,13,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){31,31,41,41},2);
+        layout_file_ink_path(cr,(const double[]){15,21,27,21},2);
+        if(glyph==ICON_ZOOM)layout_file_ink_path(cr,(const double[]){21,15,21,27},2);
         break;
     case ICON_CLOSE:
         layout_file_ink_path(cr,(const double[]){11,11,37,37},2);
@@ -1107,8 +1149,10 @@ static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,cons
             layout_file_ink_vector(cr,clip,box,glyph,NULL,color);
         }
         FILE *trace=mainline_material_trace();
-        if(trace&&role)fprintf(trace,"%s-symbol %d %d %d %s %s\n",role,box.x,box.y,size,
-                               image?"app-icon":name?name:"caption-close",image?"xdg":asset?"exact":"vector");
+        if(trace&&role){
+            const char *label=image?"app-icon":name?name:glyph==ICON_ZOOM_OUT?"zoom-out":"caption-close";
+            fprintf(trace,"%s-symbol %d %d %d %s %s\n",role,box.x,box.y,size,label,image?"xdg":asset?"exact":"vector");
+        }
     }
     cairo_destroy(cr);
     cairo_surface_flush(surface);
