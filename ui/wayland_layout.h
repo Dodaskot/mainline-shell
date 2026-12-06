@@ -810,6 +810,18 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         layout_file_ink_path(cr,(const double[]){37,9,37,39},2);
         layout_file_ink_path(cr,(const double[]){10,9,32,24,10,39,10,9},4);
         break;
+    case ICON_SHUFFLE:
+        layout_file_ink_path(cr,(const double[]){6,14,15,14,31,34,40,34},4);
+        layout_file_ink_path(cr,(const double[]){6,34,15,34,31,14,40,14},4);
+        layout_file_ink_path(cr,(const double[]){35,9,40,14,35,19},3);
+        layout_file_ink_path(cr,(const double[]){35,29,40,34,35,39},3);
+        break;
+    case ICON_REPEAT:
+        layout_file_ink_path(cr,(const double[]){9,26,9,14,37,14},3);
+        layout_file_ink_path(cr,(const double[]){32,9,37,14,32,19},3);
+        layout_file_ink_path(cr,(const double[]){39,22,39,34,11,34},3);
+        layout_file_ink_path(cr,(const double[]){16,29,11,34,16,39},3);
+        break;
     case ICON_INFO:
         cairo_arc(cr,24,24,18,0,2*M_PI);
         cairo_stroke(cr);
@@ -854,6 +866,12 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         break;
     case ICON_IMAGE:
         layout_file_type_vector(cr,"image");
+        break;
+    case ICON_MUSIC:
+        layout_file_type_vector(cr,"music");
+        break;
+    case ICON_VIDEO:
+        layout_file_type_vector(cr,"video");
         break;
     case FILE_INK_TYPE:
         layout_file_type_vector(cr,artwork);
@@ -902,7 +920,13 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         }
         break;
     case ICON_SPEAKER:
+    case ICON_MUTE:
         layout_file_ink_path(cr,(const double[]){8,19,16,19,26,10,26,38,16,29,8,29,8,19},7);
+        if(glyph==ICON_MUTE){
+            layout_file_ink_path(cr,(const double[]){32,18,42,30},2);
+            layout_file_ink_path(cr,(const double[]){42,18,32,30},2);
+            break;
+        }
         cairo_arc(cr,26,24,8,-5*M_PI/18,5*M_PI/18);
         cairo_stroke(cr);
         cairo_arc(cr,26,24,15,-5*M_PI/18,5*M_PI/18);

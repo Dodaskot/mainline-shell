@@ -124,6 +124,10 @@ static bool desktop_media_fixed(const App *a){
         media_page&&(a->screen==PLAYER||a->screen==PHOTO_VIEW);
 }
 
+static bool desktop_player_view(const App *a){
+    return a->screen==PLAYER&&desktop_media_fixed(a)&&!a->mu.output_sheet&&!a->mu.device_sheet;
+}
+
 static DesktopMedia desktop_media_layout(const App *a){
     const int width=desktop_file_output_width,height=desktop_file_output_height;
     bool viewer=a->screen==PHOTO_VIEW;
@@ -153,15 +157,17 @@ static Rect desktop_player_queue_view(const App *a){
     return (Rect){12,top,MAX(0,layout.side_width-24),MAX(0,layout.side_height-68)};
 }
 
+static void desktop_media_icon(App *a,int glyph,int x,int y,int size,uint32_t ink){
+    if(!desktop_fixed_queue_symbol(a,glyph,x,y,size,ink))icon(a,glyph,x,y,size,ink);
+}
+
 static void desktop_media_button(App *a, Rect box, int action, int glyph, int tone,
                                  const char *label, bool enabled, bool selected, bool show_label){
     desktop_settings_tile(a,box,action,selected?16:12,tone);
     if(selected)veil(a,box,12,ORANGE,28u);
     if(glyph){
         int x=show_label?box.x+10:box.x+(box.w-22)/2;
-        int y=box.y+(box.h-22)/2;
-        uint32_t ink=enabled?ORANGE:MUTED;
-        if(!desktop_fixed_queue_symbol(a,glyph,x,y,22,ink))icon(a,glyph,x,y,22,ink);
+        desktop_media_icon(a,glyph,x,box.y+(box.h-22)/2,22,enabled?ORANGE:MUTED);
     }
     if(show_label){
         int inset=glyph?42:10;
@@ -173,8 +179,9 @@ static void desktop_media_button(App *a, Rect box, int action, int glyph, int to
 
 /* The width a labelled media button needs for its icon and LABEL in the body font, in layout points. */
 static int desktop_media_label_width(const char *label){
-    DesktopText *layout=desktop_layout(label,DESKTOP_FONT_BODY,-1,1,nx(18),false);
-    return 42+(int)lround((double)layout->measured/nx(100)*100)+14;
+    const double layout_scale=1.5;
+    DesktopText *layout=desktop_layout_scaled(label,DESKTOP_FONT_BODY,-1,1,27,false,layout_scale);
+    return 42+(int)lround(layout->measured/layout_scale)+14;
 }
 
 static void desktop_media_track(App *a, Rect row, bool seek, bool enabled){
@@ -193,7 +200,7 @@ static void desktop_media_track(App *a, Rect row, bool seek, bool enabled){
         desktop_settings_label(a,(Rect){row.x,row.y,49,row.h},DESKTOP_FONT_SECONDARY,1,MUTED,first);
         a->mu.seek_x0=x0;a->mu.seek_x1=x1;
     }else{
-        icon(a,value?ICON_SPEAKER:ICON_MUTE,row.x+8,y-11,22,ORANGE);
+        desktop_media_icon(a,value?ICON_SPEAKER:ICON_MUTE,row.x+8,y-11,22,ORANGE);
         snprintf(last,sizeof(last),"%d%%",value);
         a->mu.drag_dy=x0;a->mu.drag_dx=x1;
     }
@@ -279,11 +286,11 @@ static void desktop_player_queue(App *a, DesktopMedia layout){
         Rect row={list.x,y,list.w,row_height};
         desktop_settings_tile(a,row,action,12,selected?2:(n&1?5:0));
         int glyph=photos?ICON_IMAGE:a->mu.tab?ICON_VIDEO:ICON_MUSIC;
-        icon(a,glyph,row.x+10,row.y+9,22,ORANGE);
+        desktop_media_icon(a,glyph,row.x+10,row.y+9,22,ORANGE);
         desktop_settings_label(a,(Rect){row.x+42,y,row.w-88,row.h},DESKTOP_FONT_BODY,1,TEXT,title);
         register_labeled_button(a,(Rect){row.x,y,row.w-40,row.h},action,true,0,title);
         Rect end={row.x+row.w-40,y,40,row.h};
-        icon(a,ICON_CLOSE,end.x+9,end.y+9,22,TEXT);
+        desktop_media_icon(a,ICON_CLOSE,end.x+9,end.y+9,22,TEXT);
         register_labeled_button(a,end,remove,true,0,tr("Remove from queue"));
     }
     a->clip_active=false;
@@ -346,7 +353,7 @@ static void render_desktop_player(App *a){
                 clip.y=top;clip.h=MAX(0,bottom-top);
             }
             if(player_blit(a,area.x,area.y,area.w,area.h,clip))desktop_media_pixels=clip;
-        }else icon(a,ICON_VIDEO,area.x+area.w/2-11,area.y+(area.h-22)/2,22,0xe2e7fbu);
+        }else desktop_media_icon(a,ICON_VIDEO,area.x+area.w/2-11,area.y+(area.h-22)/2,22,0xe2e7fbu);
         if(area.h>=48)
             desktop_media_button(a,(Rect){area.x+area.w-44,area.y+4,40,40},A_PL_FULL,ICON_EXPAND,3,
                                  tr("Full screen"),current&&a->mu.video,false,false);
@@ -357,7 +364,7 @@ static void render_desktop_player(App *a){
         int cover=MIN(art_h,MAX(60,inner/3));
         Rect box={left,y,cover,cover};
         desktop_settings_tile(a,box,0,16,3);
-        icon(a,ICON_MUSIC,box.x+(cover-40)/2,box.y+(cover-40)/2,40,ORANGE);
+        desktop_media_icon(a,ICON_MUSIC,box.x+(cover-40)/2,box.y+(cover-40)/2,40,ORANGE);
         label_x+=cover+14;
     }
     desktop_settings_label(a,(Rect){label_x,y,inner+left-label_x,26},DESKTOP_FONT_TITLE,1,TEXT,title);

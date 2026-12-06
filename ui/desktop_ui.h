@@ -1104,7 +1104,8 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
        capitals (28 lp). */
     const int glyph_size=28,icon_top=(DESKTOP_CAPTION_LP-glyph_size)/2;
     bool settings=desktop_settings_window_fixed(a);
-    bool fixed=home||settings||desktop_apps_fixed(a)||desktop_browser_fixed(a)||desktop_text_fixed(a)||desktop_photo_viewer(a);
+    bool fixed=home||settings||desktop_apps_fixed(a)||desktop_browser_fixed(a)||desktop_text_fixed(a)||
+        desktop_photo_viewer(a)||desktop_player_view(a);
     if(home){
         if(!desktop_fixed_queue_symbol(a,FIXED_HOME_CAPTION,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE))
             desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);

@@ -441,6 +441,47 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
             wait_for(lambda: (button := find('Full screen')) and
                      button.get_state_set().contains(Atspi.StateType.SENSITIVE), 'decoded video in Player', files)
 
+            def sample_ink(name, output, regions):
+                capture(name)
+                result = {'window': window()['rect'], 'output': output, 'regions': regions}
+                receipt[name] = result
+                if reference:
+                    earlier = json.loads(reference.read_text())[name]
+                    assert regions == earlier['regions']
+                    for axis in ('x', 'y'):
+                        assert result['window'][axis] - output[axis] == earlier['window'][axis] - earlier['output'][axis]
+                    masks = [foreground_samples(path, s['window'], s['output'], regions, coverage=.70)
+                             for path, s in ((out/f'{name}.png', result), (reference.with_name(f'{name}.png'), earlier))]
+                    a, b = masks
+                    overlap = {label: sum(x & y for x, y in zip(a[label], b[label])) /
+                               sum(x | y for x, y in zip(a[label], b[label])) for label in regions}
+                    result['painted_overlap'] = overlap
+                    assert min(overlap.values()) >= .94, overlap
+
+            def control_ink(name, offset, width):
+                area = box(name)
+                assert area['height'] == 40 or (name == 'Pause' and area['height'] == 48), area
+                left = area['x'] + (offset if offset is not None else (area['width']-width)//2)
+                return [2*v for v in (left, area['y']+7, left+width, area['y']+area['height']-7)]
+
+            output = next(o['rect'] for o in state()['outputs'] if o['name'] == OUTPUT)
+            move(output['x']+8, output['y']+8)
+            leaf_buffer(200)
+            regions = {'Caption': [2*v for v in (55, 12, 208, 38)]}
+            for label in ('Music', 'Video', 'Photos', 'Add files'):
+                regions[label] = control_ink(label, 41, box(label)['width']-46)
+            regions['Pause icon'] = control_ink('Pause', None, 24)
+            sample_ink('player-window-ink', output, regions)
+            if not reference and not gesture_dock:
+                sizes = {name: (box(name)['width'], box(name)['height']) for name in ('Music', 'Video', 'Photos', 'Add files')}
+                fractions = receipt['player-window-ink']['scale_replay'] = {}
+                for percentage in (125, 150, 200):
+                    run('wlr-randr', '--output', OUTPUT, '--scale', str(percentage/100),
+                        '--output', 'HEADLESS-2', '--pos', f'{192000//percentage},0')
+                    fractions[percentage] = leaf_buffer(percentage)
+                    assert all((box(name)['width'], box(name)['height']) == size for name, size in sizes.items())
+                    capture(f'player-window-{percentage}')
+
             def exercise_controls(output_name, name, starting_channel, seek_quarter):
                 output = next(o['rect'] for o in state()['outputs'] if o['name'] == output_name)
                 window_box = window()['rect']
@@ -460,6 +501,9 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
                 result['playing_pixel'] = wait_for(lambda: visible_colour('before-click', starting_channel),
                                                    'video before clicking playback controls', files)
                 result['controls'] = {label: box(label) for label in ('Pause', 'Playback position', 'Exit full screen')}
+                if output_name == OUTPUT:
+                    sample_ink('player-fullscreen-ink', output,
+                               {label: control_ink(label, None, 24) for label in ('Pause', 'Exit full screen')})
                 click('Pause')
                 wait_for(lambda: find('Play') and not find('Pause'), 'fullscreen Pause receives pointer', files, timeout=3)
                 result['paused'] = True
@@ -478,7 +522,7 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
                 assert all(b['height'] == 40 and b['y']+b['height'] <= result['dock_top'] for b in result['controls'].values())
 
             exercise_controls(OUTPUT, 'player_fullscreen', 0, 3)
-            if not gesture_dock:
+            if not reference and not gesture_dock:
                 landscape = 'HEADLESS-2'
                 run(control, 'window', str(window()['id']), 'move', landscape)
                 wait_for(lambda: window()['output'] == landscape, 'move Player to landscape output', files)
