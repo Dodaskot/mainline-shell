@@ -223,6 +223,31 @@ static void mobile_home_battery(App *a,int x){
     if(a->battery_charging)icon(a,ICON_FLASH,x+5,13,12,BG);
 }
 
+static void mobile_home_wifi(App *a,int x){
+    unsigned percent=a->wifi_signal_percent;
+    bool known=percent<=100;
+    unsigned bands=known?(percent>=10)+(percent>=40)+(percent>=70):0;
+    const char *names[]={"wifi-signal-0","wifi-signal-1","wifi-signal-2","wifi-signal-3"};
+    int size=24,y=7;
+    if(mainline_material_draw_named(a,known?names[bands]:"wifi-none",x,y,size,TEXT))return;
+
+    uint32_t c=known?TEXT:MUTED;
+    ICON_PATH(24,40,24,40);
+    for(unsigned n=0;n<3;n++)
+        icon_arc(a,x,y,size,n<bands?TEXT:MUTED,24,40,8+9*(int)n,225,315);
+}
+
+static void mobile_home_bluetooth(App *a,int x){
+    bool connected=false;
+    for(unsigned n=0;n<a->bt.count;n++)connected|=a->bt.devices[n].connected;
+    if(mainline_material_draw_named(a,connected?"bluetooth-connected":"bluetooth-on",x,7,24,TEXT))return;
+
+    if(connected){
+        vector_circle(a,x+12,19,10,2,TEXT);
+        icon(a,ICON_BLUETOOTH,x+4,11,16,TEXT);
+    }else icon(a,ICON_BLUETOOTH,x+2,9,20,TEXT);
+}
+
 static void mobile_home_status(App *a,const char *clock){
     int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();
     mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);
@@ -233,19 +258,10 @@ static void mobile_home_status(App *a,const char *clock){
     }
     if(a->wifi_connected){
         right-=25;
-        int size=20,x=right,y=9;
-        uint32_t c=TEXT;
-        char glass[]="wifi-signal-0";unsigned percent=a->wifi_signal_percent;
-        glass[12]=(char)('0'+(percent<=100?(percent>=70)+(percent>=40)+(percent>=10):0));
-        if(!mainline_material_draw_named(a,glass,x,y,size,c)){
-            ICON_PATH(24,40,24,40);
-            for(unsigned n=0;n<3;n++)
-                icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,
-                         24,40,8+9*(int)n,225,315);
-        }
+        mobile_home_wifi(a,right);
     }
     if(a->bt.known&&a->bt.available&&a->bt.powered)
-        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);
+        mobile_home_bluetooth(a,right-24);
     /* The Panel has no key in the bar any more: it comes down from the top edge, and the status readings are its
        key for a tap, the keyboard and a screen reader. */
     register_labeled_button(a,(Rect){w-x-112,0,112+x,MOBILE_HOME_STATUS_HEIGHT-4},D_DOCK_PANEL,true,0,desktop_tab_label(TAB_TOOLS));
