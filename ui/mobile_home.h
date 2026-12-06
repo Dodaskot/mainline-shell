@@ -206,16 +206,30 @@ static void mobile_home_button(App *a,Rect r,int id,int glyph,const char *label,
 
 #include "mobile_dock.h"
 
+static void mobile_home_battery(App *a,int x){
+    bool low=a->battery_percent<20&&!a->battery_charging;
+    /* Select artwork by charge band while the controls retain the exact
+       percentage. Keep the low art through 19%, even near the next band. */
+    int level=CLAMP((a->battery_percent+5)/10,0,10)*10;
+    if(low)level=MIN(level,10);
+    char name[32];
+    snprintf(name,sizeof(name),"battery-%d%s",level,a->battery_charging?"-charging":"");
+    if(mainline_material_draw_named(a,name,x,7,24,TEXT))return;
+
+    uint32_t ink=low?RED:a->battery_charging?GREEN:TEXT;
+    tile_outline(a,(Rect){x,13,22,12},3,1,ink,255);
+    flat_fill(a,(Rect){x+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);
+    flat_fill(a,(Rect){x+23,16,2,6},1,ink);
+    if(a->battery_charging)icon(a,ICON_FLASH,x+5,13,12,BG);
+}
+
 static void mobile_home_status(App *a,const char *clock){
     int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();
     mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);
     int right=w-x;
     if(a->battery[0]){
         right-=26;
-        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;
-        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);
-        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);
-        flat_fill(a,(Rect){right+23,16,2,6},1,ink);
+        mobile_home_battery(a,right);
     }
     if(a->wifi_connected){
         right-=25;
