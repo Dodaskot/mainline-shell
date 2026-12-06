@@ -309,19 +309,20 @@ static void mobile_home_card_shadow(App *a,GgPane *pane){
 
 static void mobile_app_card(App *a,Rect r,int id,int glyph,const char *title,const DesktopApp *entry){
     bool row=r.h==MOBILE_CONTROL_LP;
-    Rect lens=row?r:(Rect){r.x+(r.w-MOBILE_APP_LENS_LP)/2,r.y+4,MOBILE_APP_LENS_LP,MOBILE_APP_LENS_LP};
-    mobile_home_neutral_tile(a,lens,id,row?14:16);
+    Rect lens=row?(Rect){r.x+9,r.y+5,38,38}:
+                  (Rect){r.x+(r.w-MOBILE_APP_LENS_LP)/2,r.y+4,MOBILE_APP_LENS_LP,MOBILE_APP_LENS_LP};
+    if(row)mobile_home_neutral_tile(a,r,id,14);
+    mainline_app_lens(a,lens,mainline_app_lens_shape);
     int size=row?MOBILE_ICON_LP:MOBILE_APP_GLYPH_LP;
     int icon_x=row?r.x+16:lens.x+(lens.w-size)/2;
     int icon_y=lens.y+(lens.h-size)/2;
     if(entry&&entry->has_icon){
-        bool refracted=gg_mode&&ui_effects==FX_MAX&&!gg_matte_page();
-        if(refracted||!desktop_fixed_queue_image(a,glyph,icon_x,icon_y,size,ORANGE,entry->icon_path))
+        if(!desktop_fixed_queue_image(a,glyph,icon_x,icon_y,size,ORANGE,entry->icon_path))
             desktop_app_icon(a,icon_x,icon_y,size,entry);
     }else mobile_fixed_icon(a,glyph,icon_x,icon_y,size,ORANGE);
     Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+2,lens.y+lens.h+2,r.w-4,r.y+r.h-lens.y-lens.h-2};
     mobile_home_label(a,label,row?MOBILE_FONT_BODY:MOBILE_FONT_SECONDARY,2,TEXT,title,!row);
-    register_labeled_button(a,r,id,true,0,title);
+    desktop_app_lens_button(a,r,lens,id,title);
 }
 
 static Rect mobile_home_card_rect(MobileHomeGrid grid,int index,int y){
@@ -434,6 +435,7 @@ static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const c
         GgPane *pane=&gg.panes[panes_before];
         if(pane->kind==GG_INLAID_BUTTON&&pane->glow[3]>0.f)mobile_home_card_shadow(a,pane);
     }
+    mainline_app_lens(a,(Rect){r.x+11,r.y+9,54,54},mainline_app_lens_shape);
     mobile_fixed_icon(a,glyph,r.x+16,r.y+14,MOBILE_FAVORITE_ICON_LP,ORANGE);
     /* every tile sets its name at the same height: the room the longest note needs */
     int note_y=r.y+r.h-14-note_lines*19,title_y=note_y-29;

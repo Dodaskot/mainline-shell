@@ -9,7 +9,7 @@ typedef struct {
     char *key,*name,*terms;
     GAppInfo *info;
     char icon[PATH_LEN];
-    int icon_size,glyph,tint,priority;
+    int icon_size,glyph,priority;
     uint32_t window;
 } ChromeLauncherEntry;
 
@@ -46,14 +46,14 @@ static char *launcher_fold(const char *text){
 }
 
 static ChromeLauncherEntry *launcher_add(const char *key,const char *name,const char *aliases,
-                                         GAppInfo *info,int glyph,int tint,int priority){
+                                         GAppInfo *info,int glyph,int priority){
     ChromeLauncherEntry *item=g_new0(ChromeLauncherEntry,1);
     item->key=g_strdup(key);item->name=g_strdup(name);
     char *combined=g_strjoin(" ",key,name,aliases?aliases:"",NULL);
     item->terms=launcher_fold(combined);
     g_free(combined);
     item->info=info?g_object_ref(info):NULL;
-    item->glyph=glyph;item->tint=tint;item->priority=priority;
+    item->glyph=glyph;item->priority=priority;
     g_ptr_array_add(launcher.entries,item);
     return item;
 }
@@ -81,7 +81,7 @@ static void launcher_window_action(const DesktopClientWindow *window){
         char *title=g_strdup_printf(ui_language==1?"Дії з вікном «%s»":"Window actions for %s",window->title);
         ChromeLauncherEntry *item=launcher_add("window-actions",title,
             "window actions window menu minimize maximize restore close дії з вікном згорнути розгорнути відновити закрити",
-            NULL,ICON_WINDOWS,3,20);
+            NULL,ICON_WINDOWS,20);
         item->window=window->id;
         g_free(title);
     }
@@ -94,18 +94,17 @@ static void launcher_catalog(const DesktopClientWindow *window){
     launcher.entries=g_ptr_array_new_with_free_func(launcher_entry_free);
     static const char *const ukrainian[]={"Файли","Браузер","Термінал","Плеєр","Налаштування"};
     static const char *const keys[]={"files","browser","terminal","player","settings"};
-    static const int tones[]={0,1,2,5,3};
     for(unsigned i=0;i<G_N_ELEMENTS(keys);i++){
         int n=chrome_builtin(keys[i]);
         const char *name=overview_string(chrome_builtins[n].label,ukrainian[i]);
         char *aliases=g_strjoin(" ",ukrainian[i],chrome_builtins[n].label,NULL);
-        launcher_add(keys[i],name,aliases,NULL,chrome_builtins[n].glyph,tones[i],(int)i);
+        launcher_add(keys[i],name,aliases,NULL,chrome_builtins[n].glyph,(int)i);
         g_free(aliases);
     }
     launcher_add("panel-editor",overview_string("Configure panel","Налаштувати панель"),
-                 "configure panel topbar dock панель налаштування",NULL,ICON_TUNE,4,20);
+                 "configure panel topbar dock панель налаштування",NULL,ICON_TUNE,20);
     launcher_add("bindings",overview_string("Keyboard shortcuts","Клавіатурні скорочення"),
-                 "bindings sway i3 keyboard shortcuts клавіші комбінації",NULL,ICON_KEYBOARD,2,20);
+                 "bindings sway i3 keyboard shortcuts клавіші комбінації",NULL,ICON_KEYBOARD,20);
     GList *apps=g_app_info_get_all();
     for(GList *link=apps;link;link=link->next){
         GAppInfo *info=G_APP_INFO(link->data);
@@ -114,7 +113,7 @@ static void launcher_catalog(const DesktopClientWindow *window){
         const char *const *keywords=G_IS_DESKTOP_APP_INFO(info)?g_desktop_app_info_get_keywords(G_DESKTOP_APP_INFO(info)):NULL;
         char *words=keywords?g_strjoinv(" ",(char **)keywords):NULL;
         char *aliases=g_strjoin(" ",g_app_info_get_description(info)?g_app_info_get_description(info):"",words?words:"",NULL);
-        launcher_add(key,name,aliases,info,ICON_WINDOWS,g_str_hash(key)%G_N_ELEMENTS(ui_theme->tile_fill),10);
+        launcher_add(key,name,aliases,info,ICON_WINDOWS,10);
         g_free(aliases);g_free(words);
     }
     g_list_free_full(apps,g_object_unref);
@@ -294,7 +293,7 @@ static void chrome_launcher_render(void){
                 icon_theme_gicon(g_app_info_get_icon(item->info),item->icon_size,item->icon,sizeof(item->icon));
             }
             if(item->icon[0]){copy(app.icon_path,sizeof(app.icon_path),item->icon);app.has_icon=true;}
-            desktop_apps_card(sheet.app,box,control->id,item->glyph,item->tint,item->name,item->info?&app:NULL);
+            desktop_apps_card(sheet.app,box,control->id,item->glyph,item->name,item->info?&app:NULL);
         }
     }
     if(!launcher.matches->len){

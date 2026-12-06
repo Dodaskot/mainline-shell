@@ -82,7 +82,7 @@ static inline bool gg_mask_draw(Gg *g, const GgMask *mask, GgPane pane)
     int x1 = (int)fminf(g->out_cols ? g->out_cols : g->w, pane.box[2] + GG_MASK_MARGIN);
     int y1 = (int)fminf(g->out_rows ? g->out_rows : g->h, pane.box[3] + GG_MASK_MARGIN);
     if (x1 <= x0 || y1 <= y0) return true;
-    pane.radius = GG_MASK_MARGIN;
+    pane.radius = copysignf(GG_MASK_MARGIN,pane.radius);
     pane.clip[0] = fmaxf(pane.clip[0], x0);
     pane.clip[1] = fmaxf(pane.clip[1], y0);
     pane.clip[2] = fminf(pane.clip[2], x1);

@@ -177,7 +177,8 @@ static void render_mobile_glass_settings(App *a){
         switch_heights[n]=mobile_glass_switch_height(switches[n].name,switches[n].detail,right);
         switches_height+=switch_heights[n]+gap;
     }
-    int lower=MAINLINE_GLASS_LIGHT_CONTROLS*MOBILE_GLASS_ADJUST_LP+gap+switches_height+touch;
+    int lower=MAINLINE_GLASS_LIGHT_CONTROLS*MOBILE_GLASS_ADJUST_LP+gap+switches_height+touch+gap+
+              app_lens_options_height(right);
     a->page_content=columns?MAX(upper,lower):upper+gap+lower;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int y=view.y-(int)a->page_scroll;
@@ -212,6 +213,7 @@ static void render_mobile_glass_settings(App *a){
     mobile_home_label(a,(Rect){row.x+45,row.y,row.w-58,row.h},MOBILE_FONT_BODY,2,changed?TEXT:MUTED,
                       tr("Reset light and glass"),false);
     desktop_settings_control(a,row,A_GLASS_RESET,changed,"Reset light and glass",row.y-view.y+(int)a->page_scroll);
+    app_lens_options(a,(Rect){x,row.y+row.h+gap,right,app_lens_options_height(right)},view.y-(int)a->page_scroll);
     a->clip=saved;a->clip_active=clipped;
     scroll_indicator(a,(Rect){view.x+view.w+3,view.y,3,view.h},a->page_scroll,a->page_content,ORANGE);
 }

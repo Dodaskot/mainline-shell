@@ -230,6 +230,14 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                          "saved reset light and glass parameters", client)
                 click("Maximum")
                 wait_for(lambda: checked("Maximum"), "restored maximum quality", client)
+                assert checked("Continuous corners")
+                for label, saved_shape in (("Square", "square"), ("Circle", "circle"),
+                                           ("Symbol only", "symbol"), ("Continuous corners", "continuous")):
+                    click(label)
+                    wait_for(lambda: checked(label)
+                             and json.loads(prefs.read_text()).get("app_icon_shape") == f"app-lens-{saved_shape}",
+                             f"selected and saved {label} app icon shape", client)
+                capture("app-icon-shapes")
             click("Back")
             wait_for(lambda: visible("Light and glass"), "back to Appearance", client)
             return option_layout

@@ -240,7 +240,16 @@ enum AndroidPasswordPolicy { ANDROID_PASSWORD_EACH_MOUNT, ANDROID_PASSWORD_START
 static const char*const android_password_policy_codes[ANDROID_PASSWORD_POLICY_COUNT]={"each_mount","startup","first_access"};
 
 typedef struct { int x,y,w,h; } Rect;
-typedef struct { Rect r; int action,hold_ms; bool enabled; int glyph; } Button;
+typedef struct {
+    Rect r;
+    int action,hold_ms;
+    bool enabled;
+    int glyph;
+#ifdef MAINLINE_SHELL
+    Rect focus_box;
+    unsigned focus_shape;
+#endif
+} Button;
 typedef struct { unsigned int type,date,sort; } BrowserFilters;
 #define SYS_ROWS 48
 #define SYS_SUMMARY 4
@@ -736,7 +745,7 @@ enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SOR
        D_FILE_PREVIEW=53516,D_FILE_PREVIEW_OPEN,D_FILE_VIEW,D_FILE_HISTORY_BACK,D_FILE_SORT_ITEM=53520,D_FILE_CONTEXT=53600,
        D_FILE_PREVIEW_ROW=54000 };
 enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_WALLPAPER_RESET, D_SETTINGS_GROUP=53710 };
-enum { D_GLASS_SLIDER=53730 };
+enum { D_GLASS_SLIDER=53730,D_APP_LENS=53740 };
 enum { D_TEXT_MENU=53880,D_TEXT_KEYBOARD,D_TEXT_FIND,D_TEXT_FIND_NEXT,D_TEXT_SELECT,D_TEXT_SELECT_ALL };
 static bool desktop_can_rotate(void);
 static bool desktop_rotation_enabled(void);
@@ -3310,7 +3319,7 @@ static void aero_glow(App*a,int x,int y,int w,int h){
    not taken yet (PENDING_OUT: where it will be, PENDING_AT: when it was handed over). PANES: the page's panes as they
    are noted, copied to the shared memory when the frame is handed over. */
 typedef struct{pid_t pid;int sock,mem;GgShared*sh;uint32_t*room,*frame,*under,*unders[2],*out,*outs[2],*dense;int cur,under_sent;size_t size;bool ready,failed,panel;uint32_t serial;char note[96];GgReply last;GlassFrameStamp pending_frame,last_frame;
-    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external,masked_icons,masked_clock;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external,masked_icons,masked_clock,masked_lenses;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
 #ifdef MAINLINE_SHELL
 static GgIcons gg_page_icons;
 #endif
@@ -3451,6 +3460,7 @@ static bool gg_client_receive_hello(int timeout_ms){
     snprintf(gg.note,sizeof(gg.note),"%s",hello.note);gg.ready=true;
     gg.masked_icons=(hello.hello_features&GG_MASKED_ICONS)!=0;
     gg.masked_clock=(hello.hello_features&GG_MASKED_CLOCK)!=0;
+    gg.masked_lenses=(hello.hello_features&GG_MASKED_LENSES)!=0;
     fprintf(stderr,"[recovery-ui:gpu] glass on the GPU: %s\n",gg.note);
     return true;
 }
@@ -5000,7 +5010,7 @@ static void register_button(App*a,Rect r,int action,bool enabled,int hold){
 #ifdef MAINLINE_SHELL
         a->accessible_labels[a->button_count][0]=0;
 #endif
-        a->buttons[a->button_count++]=(Button){r,action,hold,enabled,0};
+        a->buttons[a->button_count++]=(Button){.r=r,.action=action,.hold_ms=hold,.enabled=enabled};
     }
 }
 static void register_labeled_button(App *a,Rect r,int action,bool enabled,int hold,const char *label){
@@ -6788,7 +6798,8 @@ static void render_display(App*a){
     int thumb=a->display_brightness_drag?24:20;
     vector_circle(a,knob,1064,thumb,thumb,light_ready?ORANGE:MUTED);
     vector_circle(a,knob,1064,thumb-5,thumb-5,ui_theme->knob);}
-    if(a->button_count<MAX_BUTTONS)a->buttons[a->button_count++]=(Button){display_slider_rect(),A_DISPLAY_BRIGHTNESS,0,display_slider_usable(a),0};
+    if(a->button_count<MAX_BUTTONS)a->buttons[a->button_count++]=(Button){
+        .r=display_slider_rect(),.action=A_DISPLAY_BRIGHTNESS,.enabled=display_slider_usable(a)};
     text(a,52,1126,0,MUTED,"1%");text(a,590,1126,0,MUTED,"100%");
     const char*light_note=a->display_brightness_drag?"Adjusting brightness.":(a->display_light_note[0]?a->display_light_note:"Short press Power to turn the screen off or on.");
     /* Double tap to wake lives with the display (2026-11-22, a tester, #10), in one row under the brightness. */
@@ -8349,7 +8360,12 @@ static bool home_foreground_redraw(App*a);
 static void desktop_focus_ring(App *a)
 {
     if(!desktop_focus_visible||a->focus<0||a->focus>=a->button_count||!a->buttons[a->focus].enabled)return;
-    Rect r=a->buttons[a->focus].r;
+    const Button *button=&a->buttons[a->focus];
+    if(button->focus_shape){
+        mainline_app_lens_focus(a,button->focus_box,button->focus_shape-1);
+        return;
+    }
+    Rect r=button->r;
     /* Follow the rounded controls: 12 lp for a 40 lp control, up to the 18 lp of tiles.
        A dark and a light outline keep the ring visible on every theme. */
     int radius=CLAMP(r.h*3/10,6,18);

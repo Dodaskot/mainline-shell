@@ -10098,3 +10098,18 @@ msgstr "Prüfung fehlgeschlagen"
 
 msgid "Refraction"
 msgstr "Lichtbrechung"
+
+msgid "App icon shape"
+msgstr "Form des App-Symbols"
+
+msgid "Square"
+msgstr "Quadrat"
+
+msgid "Continuous corners"
+msgstr "Weiche Ecken"
+
+msgid "Circle"
+msgstr "Kreis"
+
+msgid "Symbol only"
+msgstr "Nur Symbol"

@@ -45,6 +45,7 @@ static const uint8_t *icon_raster(const char *path,int size);
 static FILE *mainline_material_trace(void);
 
 static GgIcons *ml_glass_icon_recording;
+static int mainline_app_lens_shape=APP_LENS_CONTINUOUS;
 
 static bool mainline_record_glass_icon(App *a, const char *name, Rect mark, unsigned level)
 {
@@ -76,6 +77,55 @@ static bool mainline_record_glass_icon(App *a, const char *name, Rect mark, unsi
     FILE *trace=mainline_material_trace();
     if(trace)fprintf(trace,"%s %u %u masked GG\n",name,icon->size,icon->size);
     return true;
+}
+
+static void mainline_app_lens(App *a,Rect box,int shape)
+{
+    if(shape==APP_LENS_SYMBOL||box.w<=0)return;
+    const char *name=app_lens_ids[shape];
+    if((ml_glass_icon_recording!=&gg_page_icons||gg.masked_lenses)&&
+       mainline_record_glass_icon(a,name,box,255))return;
+    int size=nx(box.w),left=nx(box.x),top=nx(box.y);
+    const MlIconGeometry *geometry=ml_icon_geometry(name,size);
+    if(!geometry)return;
+    fx_over(a,box);
+    Bounds clip=canvas_bounds(a);
+    const _Float16 *field=geometry->layers[0].mask.pixels;
+    int pitch=size+2*GG_MASK_GUTTER;
+    float angle=glass_live.azimuth*(3.14159265f/180.f);
+    float lx=sinf(angle),ly=-cosf(angle),half=.5f*size;
+    bool light=fx_light();
+    uint32_t base=light?0xf9fbffu:PANEL;
+    for(int y=MAX(0,clip.y0-top);y<MIN(size,clip.y1-top);y++){
+        uint32_t *row=a->pixels+(size_t)(top+y)*NW;
+        const _Float16 *line=field+2*((size_t)(y+GG_MASK_GUTTER)*pitch+GG_MASK_GUTTER);
+        for(int x=MAX(0,clip.x0-left);x<MIN(size,clip.x1-left);x++){
+            float coverage=line[2*x+1];
+            if(coverage<=0.f)continue;
+            float edge=fmaxf(0.f,1.f-(float)line[2*x]/fmaxf(2.f,.065f*size));
+            float lit=fmaxf(0.f,((x+.5f-half)*lx+(y+.5f-half)*ly)/half);
+            unsigned alpha=(unsigned)lroundf(coverage*((light?32.f:44.f)+edge*(22.f+50.f*lit)));
+            row[left+x]=canvas_blend(row[left+x],base,alpha);
+        }
+    }
+}
+
+static void mainline_app_lens_focus(App *a,Rect box,unsigned shape)
+{
+    int left=nx(box.x),top=nx(box.y),size=nx(box.w),margin=nx(4);
+    if(size<1||margin<1)return;
+    float half=.5f*size;
+    Bounds clip=canvas_bounds(a);
+    for(int y=MAX(-margin,clip.y0-top);y<MIN(size+margin,clip.y1-top);y++){
+        uint32_t *row=a->pixels+(size_t)(top+y)*NW;
+        for(int x=MAX(-margin,clip.x0-left);x<MIN(size+margin,clip.x1-left);x++){
+            float distance=half*app_lens_distance((int)shape,(x+.5f-half)/half,(y+.5f-half)/half);
+            if(distance<0.f&&distance>-(float)margin){
+                uint32_t ink=distance<-.5f*margin?0x101010u:0xffffffu;
+                row[left+x]=ink;
+            }
+        }
+    }
 }
 
 static const char *mainline_material_font(void)

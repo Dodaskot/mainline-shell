@@ -273,7 +273,7 @@ static const char*GG_VS=
     "}\n"
     "  lowerCell=gl_InstanceID+lowerBase;vec4 b=a_box;\n"
     "#ifdef MASKED\n"
-    "  b=a_box+vec4(-a_prm.x,-a_prm.x,a_prm.x,a_prm.x);\n"
+    "  float pad=abs(a_prm.x);b=a_box+vec4(-pad,-pad,pad,pad);\n"
     "#else\n"
     "  if(mode==1.){\n"
     /* The receiver fades to the blend identity at this signed distance.
@@ -948,8 +948,15 @@ static const char*GG_GLASS_FS=
     "  if(corner)G=sign(p-c)*v/max(k*(v.x+v.y)+shrink*ri,1e-6);\n"
     "#endif\n"
     /* the rim: a quarter superellipse (k 2.5) from the edge to the flat */
-    "  float q=1.-D/B,qk=q*q*sqrt(q),base=max(1.-qk,0.);hh=T*pow(base,.4);\n"
+    "  float q=clamp(1.-D/B,0.,1.),qk=q*q*sqrt(q),base=max(1.-qk,0.);hh=T*pow(base,.4);\n"
     "  float slope=T/B*q*sqrt(q)*pow(max(base,1e-6),-.6);\n"
+    "#ifdef MASKED\n"
+    "  if(prm.x<0.){\n"
+    "    float radius=(B*B+T*T)/(2.*T),axis=q*B;\n"
+    "    float z=sqrt(max(radius*radius-axis*axis,.001));\n"
+    "    hh=z-(radius-T);slope=axis/z;\n"
+    "  }\n"
+    "#endif\n"
     /* the normal, and a ray straight down the screen bent into the glass (Snell, a colour at a time): with the eye's
        ray (0, 0, -1) the refracted one is (A * N.xy, A * N.z - eta), A = eta * N.z - sqrt(1 - eta^2 (1 - N.z^2)) */
     "  cz=inversesqrt(1.+slope*slope*dot(G,G));N=vec3(G*(slope*cz),cz);\n"

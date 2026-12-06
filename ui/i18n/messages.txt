@@ -3408,3 +3408,8 @@ Text actions
 Wi-Fi off
 Failed
 Refraction
+App icon shape
+Square
+Continuous corners
+Circle
+Symbol only

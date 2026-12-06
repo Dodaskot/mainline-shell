@@ -48,7 +48,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
         fixture = folder / ("Їжак Ω.txt" if files_ink else "Native scale.txt")
         fixture.write_text("Visible file on the native optical grid.\n")
     material = artifacts / "material.log"
-    if files_ink or panel_ink or home_ink or volumes_ink:
+    if files_ink or panel_ink or home_ink or volumes_ink or settings_scale:
         env.update(MAINLINE_MATERIAL_TRACE=str(material),
                    MAINLINE_MATERIAL_TEXT=files_ink or panel_ink or home_ink or "normal")
     if volumes_ink:
@@ -606,6 +606,28 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             portrait.update({"retired_rainbow": True, "reflection_saved": saved["glass_mirror"],
                              "refraction_saved": saved["glass_refraction"]})
             capture("settings-light-and-glass", portrait["shm"])
+            maximum = wait_for(lambda: control("Glass", "Maximum"), "maximum material before shape previews", shell)
+            assert maximum.do_action(0)
+            wait_for(lambda: json.loads(settings.read_text()).get("effects") == 2, "Maximum saved", shell)
+            def lens_shape(label, name):
+                node = control("Glass", label)
+                return (node and node.get_state_set().contains(Atspi.StateType.CHECKED)
+                        and json.loads(settings.read_text()).get("app_icon_shape") == f"app-lens-{name}")
+            if not control("Glass", "Square"):
+                pointer.send("move 270 800 540 1200")
+                pointer.send("scroll 6")
+            for label, name in (("Square", "square"), ("Circle", "circle"),
+                                ("Symbol only", "symbol"), ("Continuous corners", "continuous")):
+                choice = wait_for(lambda: control("Glass", label), f"{label} shape control", shell)
+                assert choice.get_role() == Atspi.Role.RADIO_BUTTON and choice.do_action(0)
+                wait_for(lambda: lens_shape(label, name), f"{label} selected and saved", shell)
+            portrait["app_icon_shapes"] = ["square", "circle", "symbol", "continuous"]
+            if gpu:
+                for shape in ("square", "circle", "continuous"):
+                    wait_for(lambda: re.search(rf"app-lens-{shape} \d+ \d+ masked GG", material.read_text()),
+                             f"{shape} submitted to the shared shader", shell)
+                assert "app-lens-symbol" not in material.read_text()
+            capture("settings-app-icon-shapes", portrait["shm"])
             phases["glass-controls"] = portrait
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             return

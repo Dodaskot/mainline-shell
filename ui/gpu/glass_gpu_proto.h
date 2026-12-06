@@ -41,7 +41,7 @@ typedef struct{
 /* Icon instances at canvas density. The helper loads the ordered contours
    and pigments from the installed pack. This list belongs to a pane
    submission and remains valid on light-only draws. */
-enum { GG_ICON_INSTANCES = 112, GG_ICON_NAME = 28, GG_MASKED_ICONS = 1u, GG_MASKED_CLOCK = 2u };
+enum { GG_ICON_INSTANCES = 112, GG_ICON_NAME = 28, GG_MASKED_ICONS = 1u, GG_MASKED_CLOCK = 2u, GG_MASKED_LENSES = 4u };
 typedef struct {
     char name[GG_ICON_NAME];
     int16_t x, y, clip[4];

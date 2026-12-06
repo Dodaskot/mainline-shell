@@ -46,6 +46,33 @@ static void desktop_glass_toggle(App *a,Rect row,int id,int glyph,const char *la
     desktop_settings_control(a,row,id,enabled,label,offset);
 }
 
+enum { APP_LENS_TITLE_HEIGHT=28, APP_LENS_OPTION_HEIGHT=82, APP_LENS_OPTION_GAP=8 };
+static int app_lens_options_columns(int width){return width>=440?4:2;}
+static int app_lens_options_height(int width){
+    return APP_LENS_TITLE_HEIGHT+(APP_LENS_COUNT/app_lens_options_columns(width))*
+           (APP_LENS_OPTION_HEIGHT+APP_LENS_OPTION_GAP);
+}
+
+static void app_lens_options(App *a,Rect area,int origin){
+    static const char *const labels[]={"Square","Continuous corners","Circle","Symbol only"};
+    int columns=app_lens_options_columns(area.w);
+    int gap=APP_LENS_OPTION_GAP,width=(area.w-gap*(columns-1))/columns;
+    desktop_settings_label(a,(Rect){area.x,area.y,area.w,APP_LENS_TITLE_HEIGHT},
+                           DESKTOP_FONT_BODY,1,TEXT,tr("App icon shape"));
+    for(int shape=0;shape<APP_LENS_COUNT;shape++){
+        Rect key={area.x+(shape%columns)*(width+gap),
+                  area.y+APP_LENS_TITLE_HEIGHT+(shape/columns)*(APP_LENS_OPTION_HEIGHT+gap),
+                  width,APP_LENS_OPTION_HEIGHT};
+        int id=D_APP_LENS+shape;
+        desktop_settings_tile(a,key,id,14,mainline_app_lens_shape==shape?3:-1);
+        mainline_app_lens(a,(Rect){key.x+(key.w-36)/2,key.y+5,36,36},shape);
+        icon(a,ICON_BROWSER,key.x+(key.w-24)/2,key.y+11,24,ORANGE);
+        desktop_settings_label(a,(Rect){key.x+6,key.y+41,key.w-12,key.h-41},
+                               DESKTOP_FONT_SECONDARY,2,TEXT,tr(labels[shape]));
+        desktop_settings_control(a,key,id,true,labels[shape],key.y-origin);
+    }
+}
+
 static void render_desktop_glass_settings(App *a){
     Rect body=desktop_settings_page_begin(a,"Light and glass",ICON_LAYERS);
     Rect view=desktop_glass_viewport(a);
@@ -53,7 +80,8 @@ static void render_desktop_glass_settings(App *a){
     bool wide=view.w>=DESKTOP_GLASS_WIDE_LP;
     int performance_height=wide?64:112,sample_height=wide?112:84;
     int adjust_height=MAINLINE_GLASS_LIGHT_CONTROLS*step+8,toggle_height=4*step+8;
-    a->page_content=performance_height+sample_height+adjust_height+toggle_height+row_height+gap*4+8;
+    a->page_content=performance_height+sample_height+adjust_height+toggle_height+row_height+gap*5+8+
+                    app_lens_options_height(view.w);
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int origin=view.y-(int)a->page_scroll,y=origin;
     Rect previous=a->clip;bool clipped=a->clip_active;
@@ -135,6 +163,7 @@ static void render_desktop_glass_settings(App *a){
     desktop_settings_label(a,(Rect){start+32,reset.y,reset.x+reset.w-start-40,reset.h},DESKTOP_FONT_BODY,1,
                            changed?TEXT:MUTED,tr("Reset light and glass"));
     desktop_settings_control(a,reset,A_GLASS_RESET,changed,"Reset light and glass",reset.y-origin);
+    app_lens_options(a,(Rect){view.x,y+row_height+gap,view.w,app_lens_options_height(view.w)},origin);
     a->clip=previous;a->clip_active=clipped;
     desktop_settings_scrollbar(a,view,a->page_scroll,a->page_content);
 }

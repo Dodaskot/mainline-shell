@@ -118,6 +118,10 @@ static void desktop_prefs_load(App*a){
         for(int k=0;k<MAINLINE_GLASS_LIGHT_CONTROLS;k++)glass_setting_set(k,(int)json_uint(&j,json_get(&j,0,keys[k]),glass_setting(k)));
         glass_mirror_wanted=json_bool(&j,json_get(&j,0,"glass_mirror"),1);
         glass_refraction_wanted=json_bool(&j,json_get(&j,0,"glass_refraction"),1);
+        char icon_shape[GG_ICON_NAME];
+        jstring(&j,0,"app_icon_shape",icon_shape,sizeof(icon_shape));
+        int shape=app_lens_shape(icon_shape);
+        mainline_app_lens_shape=shape>=0?shape:APP_LENS_CONTINUOUS;
         a->glass_gpu=json_bool(&j,json_get(&j,0,"glass_gpu"),true);
         a->glass_motion=json_bool(&j,json_get(&j,0,"glass_motion"),true);
     }free(data);
@@ -177,8 +181,8 @@ static void desktop_prefs_save(App*a){
     if(!desktop_state.config_path[0])return;
     desktop_lock_wallpaper(a);
     char data[1024];int length=snprintf(data,sizeof(data),
-        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_mirror\":%s,\"glass_refraction\":%s,\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
-        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_mirror_wanted?"true":"false",glass_refraction_wanted?"true":"false",a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
+        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_mirror\":%s,\"glass_refraction\":%s,\"app_icon_shape\":\"%s\",\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
+        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_mirror_wanted?"true":"false",glass_refraction_wanted?"true":"false",app_lens_ids[mainline_app_lens_shape],a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
         desktop_state.pins[0],desktop_state.pins[1],desktop_state.pins[2],desktop_state.pins[3]);
     if(length<0||(size_t)length>=sizeof(data)||!strcmp(data,desktop_state.last_config))return;
     char temporary[PATH_LEN];if(snprintf(temporary,sizeof(temporary),"%s.%ld.tmp",desktop_state.config_path,(long)getpid())>=(int)sizeof(temporary))return;
@@ -917,6 +921,7 @@ static void desktop_home_draw_fixed(App *a){
         Rect card={x,top,DESKTOP_HOME_CARD_WIDTH_LP,DESKTOP_HOME_CARD_HEIGHT_LP};
         int id=D_PIN+(int)slot;
         desktop_settings_tile(a,card,id,22,tones[app]);
+        mainline_app_lens(a,(Rect){card.x+16,card.y+21,36,36},mainline_app_lens_shape);
         desktop_home_card_icon(a,home_apps[app].icon,card.x+22,card.y+27,24,ORANGE);
         const char *name=tr(home_apps[app].label);
         desktop_settings_label(a,(Rect){card.x+22,card.y+58,card.w-44,48},DESKTOP_FONT_TITLE,2,TEXT,name);
@@ -935,6 +940,15 @@ static void desktop_home_draw_fixed(App *a){
     desktop_home_control(a,field,D_HOME_FIND,tr("Search applications"),-1);
 }
 
+static void desktop_app_lens_button(App *a,Rect hit,Rect lens,int id,const char *name){
+    int index=a->button_count;
+    register_labeled_button(a,hit,id,true,0,name);
+    if(index<a->button_count&&mainline_app_lens_shape!=APP_LENS_SYMBOL){
+        a->buttons[index].focus_box=lens;
+        a->buttons[index].focus_shape=(unsigned)mainline_app_lens_shape+1u;
+    }
+}
+
 #include "mobile_home.h"
 
 static void desktop_apps_button(App *a,Rect box,int id,int glyph,const char *label){
@@ -943,16 +957,17 @@ static void desktop_apps_button(App *a,Rect box,int id,int glyph,const char *lab
     register_labeled_button(a,box,id,true,0,tr(label));
 }
 
-static void desktop_apps_card(App *a,Rect card,int id,int glyph,int tone,
+static void desktop_apps_card(App *a,Rect card,int id,int glyph,
                               const char *name,const DesktopApp *entry){
-    desktop_settings_tile(a,card,id,18,tone);
     const int size=36,x=card.x+(card.w-size)/2,y=card.y+24;
+    Rect lens={card.x+(card.w-56)/2,card.y+14,56,56};
+    mainline_app_lens(a,lens,mainline_app_lens_shape);
     if(entry&&entry->has_icon){
         if(!desktop_fixed_queue_image(a,glyph,x,y,size,ORANGE,entry->icon_path))desktop_app_icon(a,x,y,size,entry);
     }
     else desktop_home_card_icon(a,glyph,x,y,size,ORANGE);
     desktop_fixed_label(a,(Rect){card.x+12,card.y+67,card.w-24,48},DESKTOP_FONT_TITLE,2,20,true,TEXT,name);
-    register_labeled_button(a,card,id,true,0,name);
+    desktop_app_lens_button(a,card,lens,id,name);
     button_glyph(a,id,glyph);
 }
 
@@ -991,8 +1006,7 @@ static void desktop_apps_draw_fixed(App *a){
         Rect card={left+(index%columns)*stride,y,DESKTOP_HOME_CARD_WIDTH_LP,DESKTOP_HOME_CARD_HEIGHT_LP};
         if(index<local){
             const int app=builtins[index];
-            static const int tones[]={0,1,2,5};
-            desktop_apps_card(a,card,D_BUILTIN+app,home_apps[app].icon,tones[app],tr(home_apps[app].label),NULL);
+            desktop_apps_card(a,card,D_BUILTIN+app,home_apps[app].icon,tr(home_apps[app].label),NULL);
         }else{
             int app=index-local;
             DesktopAppBatch *batch=desktop_batch(app/APP_BATCH);
@@ -1000,8 +1014,7 @@ static void desktop_apps_draw_fixed(App *a){
             if(slots==APP_VISIBLE)break;
             DesktopApp *entry=&batch->entries[app%APP_BATCH];
             desktop_state.visible_apps[slots]=entry;
-            int tone=(int)(g_str_hash(entry->id)%G_N_ELEMENTS(ui_theme->tile_fill));
-            desktop_apps_card(a,card,D_APP+slots,A_OS,tone,entry->name,entry);
+            desktop_apps_card(a,card,D_APP+slots,A_OS,entry->name,entry);
             ++slots;
         }
     }
@@ -1242,6 +1255,12 @@ static bool desktop_action(App*a,int id){
     if(id==D_COPY_TEXT||id==D_PASTE_TEXT){clipboard_start(a,id==D_PASTE_TEXT);return true;}
     if(id>=A_NAV_MODE&&id<A_NAV_MODE+3){a->nav_mode=(unsigned)(id-A_NAV_MODE);a->dirty=true;return true;}
     if(!desktop_mode)return false;
+    if(id>=D_APP_LENS&&id<D_APP_LENS+APP_LENS_COUNT){
+        mainline_app_lens_shape=id-D_APP_LENS;
+        desktop_prefs_save(a);
+        a->dirty=true;
+        return true;
+    }
     if(desktop_settings_window_action(a,id))return true;
     if(desktop_file_action(a,id)||desktop_settings_action(a,id)||desktop_display_action(a,id)||notices_action(a,id)||
        desktop_radio_action(a,id)||desktop_power_action(a,id)||desktop_system_action(a,id))return true;

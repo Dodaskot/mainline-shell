@@ -10230,3 +10230,18 @@ msgstr "Перевірка не вдалася"
 
 msgid "Refraction"
 msgstr "Заломлення"
+
+msgid "App icon shape"
+msgstr "Форма іконки програми"
+
+msgid "Square"
+msgstr "Квадрат"
+
+msgid "Continuous corners"
+msgstr "Плавні кути"
+
+msgid "Circle"
+msgstr "Коло"
+
+msgid "Symbol only"
+msgstr "Тільки іконка"

@@ -98,6 +98,31 @@ static unsigned frame(Gg *gpu, const MlIconGeometry *sign, int background, float
     return changed;
 }
 
+static void check_app_lenses(Gg *gpu,const char *folder)
+{
+    unsigned coverage[APP_LENS_SYMBOL]={0};
+    for(int shape=0;shape<APP_LENS_SYMBOL;shape++){
+        const char *name=app_lens_ids[shape];
+        const MlIconGeometry *lens=ml_icon_geometry(name,ICON);
+        assert(lens&&lens->count==1);
+        const GgMask *mask=&lens->layers[0].mask;
+        size_t pitch=mask->size+2*GG_MASK_GUTTER;
+        for(size_t i=0;i<pitch*pitch;i++)coverage[shape]+=mask->pixels[2*i+1]>.5f;
+        frame(gpu,lens,0,-35,1.f,1.f,true);
+        save(folder,name);
+        size_t center=(size_t)(LEFT+ICON/2)*SIZE+LEFT+ICON/2;
+        assert(output[center]!=scene[center]);
+        size_t corner=(size_t)(LEFT+3)*SIZE+LEFT+3;
+        if(shape==APP_LENS_SQUARE)assert(output[corner]!=scene[corner]);
+        if(shape==APP_LENS_CIRCLE)assert(output[corner]==scene[corner]);
+    }
+    assert(coverage[APP_LENS_SQUARE]>coverage[APP_LENS_CONTINUOUS]&&
+           coverage[APP_LENS_CONTINUOUS]>coverage[APP_LENS_CIRCLE]);
+    assert(!ml_icon_geometry(app_lens_ids[APP_LENS_SYMBOL],ICON));
+    printf("App lenses at %d pixels · square %u · continuous %u · circle %u · symbol only 0\n",
+           ICON,coverage[APP_LENS_SQUARE],coverage[APP_LENS_CONTINUOUS],coverage[APP_LENS_CIRCLE]);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc <= 2);
@@ -147,6 +172,7 @@ int main(int argc, char **argv)
     }
     assert(transmitted>100);
     printf("Clock backing changed %u fully covered pixels\n",transmitted);
+    check_app_lenses(&gpu,folder);
     gg_stop(&gpu);
     return 0;
 }

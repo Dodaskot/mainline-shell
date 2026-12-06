@@ -9582,3 +9582,18 @@ msgstr "Sprawdzanie nie powiodło się"
 
 msgid "Refraction"
 msgstr "Załamanie światła"
+
+msgid "App icon shape"
+msgstr "Kształt ikony aplikacji"
+
+msgid "Square"
+msgstr "Kwadrat"
+
+msgid "Continuous corners"
+msgstr "Łagodne narożniki"
+
+msgid "Circle"
+msgstr "Koło"
+
+msgid "Symbol only"
+msgstr "Tylko symbol"

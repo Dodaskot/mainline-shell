@@ -9582,3 +9582,18 @@ msgstr "Falló la comprobación"
 
 msgid "Refraction"
 msgstr "Refracción"
+
+msgid "App icon shape"
+msgstr "Forma del icono de aplicación"
+
+msgid "Square"
+msgstr "Cuadrado"
+
+msgid "Continuous corners"
+msgstr "Esquinas suaves"
+
+msgid "Circle"
+msgstr "Círculo"
+
+msgid "Symbol only"
+msgstr "Solo símbolo"

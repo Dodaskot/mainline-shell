@@ -2,6 +2,7 @@
 #ifndef MAINLINE_ICON_GLASS_GEOMETRY_H
 #define MAINLINE_ICON_GLASS_GEOMETRY_H
 #include <librsvg/rsvg.h>
+#include "app_lens_shape.h"
 #include "font_data.h"
 #include "clock_font.h"
 #include "gpu/glass_mask.h"
@@ -132,6 +133,22 @@ static _Float16 *ml_clock_raster(int digit,int size)
     return field;
 }
 
+static _Float16 *ml_app_lens_raster(int shape,int size)
+{
+    uint8_t *alpha=malloc((size_t)size*size);
+    if(!alpha)return NULL;
+    float half=size*.5f;
+    for(int y=0;y<size;y++){
+        for(int x=0;x<size;x++){
+            float distance=half*app_lens_distance(shape,(x+.5f-half)/half,(y+.5f-half)/half);
+            alpha[(size_t)y*size+x]=(uint8_t)lroundf(255.f*fminf(1.f,fmaxf(0.f,distance+.5f)));
+        }
+    }
+    _Float16 *field=gg_mask_from_alpha(alpha,size,size);
+    free(alpha);
+    return field;
+}
+
 static size_t ml_icon_geometry_size(const MlIconGeometry *geometry)
 {
     size_t edge = geometry->size + 2 * GG_MASK_GUTTER;
@@ -150,6 +167,18 @@ static void ml_icon_geometry_load(MlIconGeometry *geometry, const char *name, in
     const char *root = ml_material_root();
     geometry->size = size;
     snprintf(geometry->name, sizeof(geometry->name), "%s", name);
+    int lens=app_lens_shape(name);
+    if(lens>=0){
+        if(lens==APP_LENS_SYMBOL)return;
+        _Float16 *field=ml_app_lens_raster(lens,size);
+        if(field){
+            geometry->count=1;
+            geometry->layers[0]=(MlIconLayer){
+                .mask={++ml_icon_mask_serial,size,field},.pigment=0xeaf0ffu,.height=.36f,.opacity=1.f,
+            };
+        }
+        return;
+    }
     int clock=ml_clock_glyph(name);
     if(clock>=0){
         _Float16 *field=ml_clock_raster(clock,size);
@@ -265,6 +294,19 @@ static inline GgPane ml_icon_geometry_pane(const GgIcon *icon, const MlIconLayer
         pane.rim=.24f;
         pane.hot=.18f;
         pane.glow[3]*=.72f;
+    }
+    int lens=app_lens_shape(icon->name);
+    if(lens>=0&&lens<APP_LENS_SYMBOL){
+        pane.body=.075f;
+        pane.tint[3]=.22f;
+        pane.band=.23f;
+        pane.rim=.44f;
+        pane.hot=.25f;
+        pane.bevel=fmaxf(2.f,icon->size*.16f);
+        if(lens==APP_LENS_CIRCLE){
+            pane.radius=-1.f; /* The masked program uses a spherical cap. */
+            pane.bevel=icon->size*.5f;
+        }
     }
     return pane;
 }
