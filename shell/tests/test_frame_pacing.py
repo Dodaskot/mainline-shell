@@ -27,8 +27,11 @@ from test_sway_session import VirtualPointer, wait_for
 
 PRESENTED = re.compile(r"shell-profile presented frame=(\d+) flags=(\d+) commit_us=(\d+)[^\n]*"
                        r" present_ns=(\d+) refresh_ns=(\d+)")
-SUBMIT = re.compile(r"shell-profile submit frame=\d+ draw_us=(\d+) helper_us=(\d+) copy_us=(\d+) "
+SUBMIT = re.compile(r"shell-profile submit frame=(\d+) draw_us=(\d+) helper_us=(\d+) copy_us=(\d+) "
                     r"compose_us=(\d+) light_only=(\d)")
+FOLDER_DRAG = re.compile(r"\[recovery-ui:scroll\] offset_px=(\d+) first_index=\d+ total=(\d+).*tap_suppressed=1")
+FLING_START = re.compile(r"\[recovery-ui:kinetic-start\] surface=folders offset_px=(\d+) velocity_px_s=(-?[\d.]+)")
+FLING_STOP = re.compile(r"\[recovery-ui:kinetic-stop\] surface=folders offset_px=(\d+) reason=settled frames=\d+ elapsed_ms=(\d+)")
 # Presented frames further apart than this belong to separate motions.
 BURST_GAP_MS = 250
 # Gravity along -z with a small left/right tilt. Kept below 20 degrees so the
@@ -43,16 +46,23 @@ def spread(values, digits=3):
             "p99": round(cuts[98], digits), "max": round(max(values), digits)}
 
 
-def pacing(log, start, end):
-    text = log.read_bytes()[start:end].decode(errors="replace")
-    rows = [tuple(map(int, row)) for row in PRESENTED.findall(text)]
-    submits = [tuple(map(int, row)) for row in SUBMIT.findall(text)]
+def pacing(log, start, end, feedback_end=None):
+    data = log.read_bytes()
+    submits = [tuple(map(int, row)) for row in SUBMIT.findall(data[start:end].decode(errors="replace"))]
+    rows = [tuple(map(int, row)) for row in PRESENTED.findall(data[start:feedback_end or end].decode(errors="replace"))]
+    if feedback_end is not None:
+        # A frame drawn before release can present after it. Attribute the
+        # feedback to the phase that submitted the frame, by its sequence.
+        frames = {row[0] for row in submits}
+        rows = [row for row in rows if row[0] in frames]
     result = {"submitted": len(submits), "presented": len(rows),
-              "light_only_submits": sum(row[4] for row in submits)}
+              "light_only_submits": sum(row[5] for row in submits)}
     if submits:
-        result["draw_ms"] = spread([row[0] / 1000 for row in submits])
-        result["compose_ms"] = spread([row[3] / 1000 for row in submits])
-        result["cpu_frame_ms"] = spread([(row[0] + row[1] + row[2] + row[3]) / 1000 for row in submits])
+        result["draw_ms"] = spread([row[1] / 1000 for row in submits])
+        result["helper_ms"] = spread([row[2] / 1000 for row in submits])
+        result["copy_ms"] = spread([row[3] / 1000 for row in submits])
+        result["compose_ms"] = spread([row[4] / 1000 for row in submits])
+        result["cpu_frame_ms"] = spread([sum(row[1:5]) / 1000 for row in submits])
     if len(rows) < 3:
         return result
     times = [row[3] for row in rows]
@@ -87,19 +97,28 @@ def usage_window(pids, action):
     action()
     elapsed = time.monotonic() - began
     after = {name: process_usage(pid) for name, pid in pids.items()}
+    pss = {}
+    for name, pid in pids.items():
+        memory = Path(f"/proc/{pid}/smaps_rollup").read_text()
+        pss[name] = int(re.search(r"^Pss:\s+(\d+) kB$", memory, re.M)[1])
     ticks = os.sysconf("SC_CLK_TCK")
     return {"elapsed_s": round(elapsed, 3),
             "cpu_pct": {name: round(100 * (after[name]["ticks"] - before[name]["ticks"]) / ticks / elapsed, 1)
                         for name in pids},
-            "rss_kib": {name: after[name]["rss_kib"] for name in pids}}
+            "rss_kib": {name: after[name]["rss_kib"] for name in pids}, "pss_kib": pss}
 
 
 def exercise(stage, artifacts, gpu, duration):
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     home = runtime / "home"
     home.mkdir()
-    for index in range(60):
+    file_count = 100
+    for index in range(file_count):
         (home / f"Pacing fixture {index:02d}.txt").write_text(f"Line {index}\n")
     sensor_root = runtime / "iio"
     device = sensor_root / "iio:device0"
@@ -135,6 +154,17 @@ def exercise(stage, artifacts, gpu, duration):
             wait_for(lambda: "glass on the GPU:" in log.read_text(errors="replace"), "GPU glass helper", shell, timeout=20)
         time.sleep(1.5)
         pids = {"renderer": shell.pid, "compositor": compositor.pid}
+        if gpu:
+            children = Path(f"/proc/{shell.pid}/task/{shell.pid}/children")
+            def glass_helper():
+                for child in children.read_text().split():
+                    try:
+                        if Path(os.readlink(f"/proc/{child}/exe")).name == "glass_gpu":
+                            return int(child)
+                    except FileNotFoundError:
+                        continue
+                return None
+            pids["glass_helper"] = wait_for(glass_helper, "private GPU helper process", shell)
 
         def scenario(name, action):
             start = log.stat().st_size
@@ -164,20 +194,75 @@ def exercise(stage, artifacts, gpu, duration):
         scenario("idle", idle)
         scenario("tilt-live-light", tilt)
 
+        Atspi.init()
+        stack.callback(Atspi.exit)
+        registry = Atspi.get_desktop(0)
+
+        def find(parent, name):
+            parent.clear_cache()
+            return next((child for index in range(parent.get_child_count())
+                         if (child := parent.get_child_at_index(index)) and child.get_name() == name), None)
+
+        def control(page, name):
+            while GLib.MainContext.default().iteration(False):
+                pass
+            try:
+                root = find(registry, "Mainline Shell")
+                frame = find(root, page) if root else None
+                return find(frame, name) if frame else None
+            except GLib.Error:
+                return None
+
+        files = wait_for(lambda: control("Home", "Files"), "Home Files control", shell)
+        assert files.do_action(0)
+        wait_for(lambda: control("Files", "Pacing fixture 00.txt"), "overflowing Files list", shell)
+        subprocess.run(["grim", "-l", "1", artifacts / "files-before-fling.png"], env=env, check=True, timeout=5)
+
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+        flings = []
 
         def fling():
-            # Drag the Home body upwards quickly and let go, then watch the release motion.
-            for _ in range(3):
-                pointer.send("move 270 900 540 1204")
+            for number, direction in enumerate((1, -1, 1), 1):
+                first_y = 920 if direction > 0 else 380
+                pointer.send(f"move 270 {first_y} 540 1204")
+                held_start = log.stat().st_size
+                pressed_ns = time.monotonic_ns()
                 pointer.send("press")
-                for step in range(1, 9):
-                    pointer.send(f"move 270 {900 - 60 * step} 540 1204")
-                    time.sleep(.008)
+                for step in range(1, 13):
+                    pointer.send(f"move 270 {first_y - direction * 45 * step} 540 1204")
+                    if step < 12:
+                        time.sleep(.055)
+                held_end = log.stat().st_size
+                released_ns = time.monotonic_ns()
                 pointer.send("release")
-                time.sleep(duration / 3)
+
+                def settled():
+                    tail = log.read_bytes()[held_end:].decode(errors="replace")
+                    return FLING_STOP.search(tail)
+
+                stop = wait_for(settled, f"Files fling {number} settled", shell)
+                feedback_end = log.stat().st_size
+                text = log.read_bytes()[held_end:feedback_end].decode(errors="replace")
+                drag = FOLDER_DRAG.search(text)
+                begin = FLING_START.search(text)
+                assert drag and begin and int(drag[2]) == file_count, text
+                assert drag[1] == begin[1], (drag.groups(), begin.groups())
+                start_px, end_px = int(begin[1]), int(stop[1])
+                assert direction * (end_px - start_px) > 20, (start_px, end_px, direction)
+                held = pacing(log, held_start, held_end, feedback_end)
+                released = pacing(log, held_end, feedback_end, feedback_end)
+                assert held["presented"] and released["presented"], (held, released)
+                assert held.get("monotonic", True) and released.get("monotonic", True), (held, released)
+                flings.append({"direction": direction, "press_ns": pressed_ns, "release_ns": released_ns,
+                               "release_offset_px": start_px, "settled_offset_px": end_px,
+                               "initial_velocity_px_s": float(begin[2]), "inertia_elapsed_ms": int(stop[2]),
+                               "log_offsets": [held_start, held_end, feedback_end],
+                               "drag": held, "inertia": released})
+                subprocess.run(["grim", "-l", "1", artifacts / f"files-fling-{number}.png"],
+                               env=env, check=True, timeout=5)
 
         scenario("pointer-fling", fling)
+        receipt["scenarios"]["pointer-fling"].update(surface="Files", fixture_rows=file_count, flings=flings)
         state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
         receipt["final_output"] = {key: state["outputs"][0].get(key) for key in ("rect", "scale", "transform")}
     scenarios = receipt["scenarios"]
