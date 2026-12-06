@@ -159,7 +159,18 @@ def qualify(stage, output, report_only):
                 return process([stage / "bin/mainline-shell", "--desktop-page", page],
                                dict(env, MAINLINE_SHELL_SIZE="1160x776"), output / f"{name or label}-{page}.log")
             def scene(prefix):
-                desktop = capture(f"{prefix}-desktop-dock")
+                def presented_desktop():
+                    frame_path = capture(f"{prefix}-desktop-dock")
+                    with Image.open(frame_path) as frame:
+                        reference = frame.convert("RGB").crop((100, 110, 650, 400))
+                        # The bundled Daylight wallpaper has spatial detail in this
+                        # region. A uniform compositor startup frame has none.
+                        return frame_path if max(ImageStat.Stat(reference).stddev) > 5 else None
+
+                if prefix == "a-default":
+                    desktop = wait_for(presented_desktop, "painted Daylight wallpaper", compositor)
+                else:
+                    desktop = capture(f"{prefix}-desktop-dock")
                 with launch("files", prefix) as files:
                     def listed_rows():
                         rows = [name for name in items(files.pid) if name in FIXTURE]
