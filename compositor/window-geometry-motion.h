@@ -18,6 +18,7 @@ struct window_geometry_motion {
     struct mainline_toplevel *window;
     struct mainline_output *output;
     struct wlr_box from, target, shown, next;
+    double initial_velocity[4], velocity[4]; /* x, y, width and height in logical pixels per ms */
     uint64_t started, paused;
     unsigned duration;
     uint32_t serial;
@@ -139,6 +140,10 @@ static void geometry_check_x11_popup(struct wlr_scene_buffer *buffer, int x, int
 #endif
 
 static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_box from, bool transfer) {
+    double velocity[4]={0};
+    if (window->geometry_motion && !window->geometry_motion->finishing) {
+        memcpy(velocity, window->geometry_motion->velocity, sizeof(velocity));
+    }
     window_geometry_stop(window);
     struct mainline_server *server = window->server;
     if (!window_initialized(window) || !workspace_window_visible(window) || !window->output ||
@@ -187,6 +192,8 @@ static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_b
         .transfer = transfer,
         .awaiting_x11_commit = !window->xdg_toplevel && size_pending,
     };
+    memcpy(motion->initial_velocity, velocity, sizeof(velocity));
+    memcpy(motion->velocity, velocity, sizeof(velocity));
     struct mainline_output *output;
     wl_list_for_each(output, &server->outputs, link) {
         if (transfer || output == window->output) {
@@ -199,8 +206,23 @@ static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_b
     wl_event_source_timer_update(server->transition_timer, WINDOW_MOTION_TICK_MS);
 }
 
-static int geometry_interpolate(int from, int to, double progress) {
-    return (int)lround(from + ((double)to - from) * progress);
+static struct wlr_box window_geometry_sample(struct window_geometry_motion *motion, double progress) {
+    double square=progress*progress;
+    double ease=square*(3-2*progress);
+    double tangent=progress*(1-progress)*(1-progress);
+    double ease_rate=6*progress*(1-progress)/motion->duration;
+    double tangent_rate=(1-progress)*(1-3*progress);
+    const struct wlr_box from=motion->from, to=motion->target;
+    const int origin[]={from.x,from.y,from.width,from.height};
+    const int target[]={to.x,to.y,to.width,to.height};
+    int next[4];
+    for (size_t i=0; i<4; i++) {
+        double delta=(double)target[i]-origin[i];
+        double velocity=motion->initial_velocity[i];
+        next[i]=(int)lround(origin[i]+delta*ease+velocity*motion->duration*tangent);
+        motion->velocity[i]=delta*ease_rate+velocity*tangent_rate;
+    }
+    return (struct wlr_box){next[0],next[1],next[2]>0?next[2]:1,next[3]>0?next[3]:1};
 }
 
 static void window_geometry_tick(struct mainline_server *server, uint64_t now) {
@@ -225,6 +247,7 @@ static void window_geometry_tick(struct mainline_server *server, uint64_t now) {
         }
         uint64_t elapsed = now - motion->started;
         if (elapsed >= motion->duration) {
+            memset(motion->velocity, 0, sizeof(motion->velocity));
             bool awaiting_commit = motion->serial || motion->awaiting_x11_commit;
             if (!awaiting_commit || elapsed >= motion->duration + WINDOW_GEOMETRY_COMMIT_GRACE_MS) {
                 motion->next = window_geometry_positioned(window);
@@ -237,12 +260,7 @@ static void window_geometry_tick(struct mainline_server *server, uint64_t now) {
             continue;
         }
         double progress = (double)elapsed / motion->duration;
-        progress = progress * progress * (3 - 2 * progress);
-        const struct wlr_box from = motion->from, to = motion->target;
-        struct wlr_box box = {
-            geometry_interpolate(from.x, to.x, progress), geometry_interpolate(from.y, to.y, progress),
-            geometry_interpolate(from.width, to.width, progress), geometry_interpolate(from.height, to.height, progress),
-        };
+        struct wlr_box box = window_geometry_sample(motion, progress);
         if (!wlr_box_equal(&box, &motion->next)) {
             motion->next = box;
             window_geometry_schedule(motion);
@@ -269,6 +287,7 @@ static void window_geometry_commit(struct mainline_toplevel *window, uint32_t se
         }
         motion->from = motion->shown;
         motion->next = motion->shown;
+        memcpy(motion->initial_velocity, motion->velocity, sizeof(motion->initial_velocity));
         motion->target = target;
         motion->finishing = false;
     }

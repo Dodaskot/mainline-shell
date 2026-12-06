@@ -159,6 +159,7 @@ def exercise(stage, artifacts, animated):
             assert final == box(rect), (name, final, rect)
             assert initial == (box(before["rect"]) if before else None), (name, before, initial)
             return {"before": before, "after": after, "frames": frames, "configures": configures,
+                    "trigger_monotonic": trigger,
                     "intermediate_bounds": intermediate_boxes(frames, initial, final) if initial else []}
 
         # Start capture after the panel reservations are settled. The configure
@@ -169,6 +170,21 @@ def exercise(stage, artifacts, animated):
         for name, action in (("maximize", caption_maximize), ("restore", caption_maximize),
                              ("snap", lambda: key(105)), ("unsnap", lambda: key(108))):
             samples[name] = record(name, action)
+
+        reversed_at = 0.
+        def reverse_maximize():
+            nonlocal reversed_at
+            command = [lib / "mainline-desktop-control", "window", str(window()["id"]), "maximize"]
+            subprocess.run(command, env=env, check=True, timeout=4)
+            time.sleep(.15)
+            reversed_at = time.monotonic()
+            subprocess.run(command, env=env, check=True, timeout=4)
+
+        reversal = record("reversal", reverse_maximize)
+        reversal["reversed_ms"] = round((reversed_at - reversal.pop("trigger_monotonic")) * 1000)
+        for phase in samples.values():
+            phase.pop("trigger_monotonic")
+        samples["reversal"] = reversal
 
     path = artifacts / "result.json"
     path.write_text(json.dumps({"motion_ms": MOTION_MS if animated else 0, "phases": samples}, indent=2) + "\n")
@@ -184,8 +200,8 @@ def verify(samples, foot_trace, animated):
     assert (len(mid_tones) >= 3 if animated else not mid_tones), sorted(mid_tones)
     original = mapped["after"]
     target_y = TOP + FRAME_HEIGHT
-    expanded = (0, target_y, WIDTH, HEIGHT - HANDLE)
-    snapped = (0, target_y, WIDTH // 2, HEIGHT - HANDLE)
+    expanded = (0, target_y, WIDTH, HEIGHT)
+    snapped = (0, target_y, WIDTH // 2, HEIGHT)
     floating = box(original["rect"])
     for name, final in (("maximize", expanded), ("restore", floating), ("snap", snapped), ("unsnap", floating)):
         phase = samples[name]
@@ -200,6 +216,13 @@ def verify(samples, foot_trace, animated):
         assert new_size in sizes and len(sizes) <= 2 and set(sizes) <= {old_size, new_size}, (name, sizes)
         bounds = phase["intermediate_bounds"]
         assert (len(bounds) >= 2 if animated else not bounds), (name, bounds, foot_trace.parent / "result.json")
+    reversal = samples["reversal"]
+    assert box(reversal["after"]["rect"]) == floating and not reversal["after"]["maximized"]
+    if animated:
+        time_ms = reversal["reversed_ms"]
+        widths = [bounds[2]-bounds[0] for frame in reversal["frames"] if (bounds := frame["client_bounds"])
+                  and time_ms+18 <= frame["request_ms"] <= time_ms+118]
+        assert len(widths) >= 2 and max(widths[1:]) > widths[0]+4, (time_ms, widths)
 
 
 if __name__ == "__main__":
