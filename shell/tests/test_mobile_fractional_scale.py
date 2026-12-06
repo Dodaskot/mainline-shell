@@ -18,7 +18,7 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
+def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_ink=None):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
@@ -29,18 +29,22 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
-    if maximum_startup or maximum_live:
+    if maximum_startup or maximum_live or files_ink:
         import gi
         gi.require_version("Atspi", "2.0")
         from gi.repository import Atspi, GLib
 
-        env["A22X_GPU_PANES"] = "1"
+        if maximum_startup or maximum_live:
+            env["A22X_GPU_PANES"] = "1"
         folder = Path(env["HOME"])
-        if maximum_live:
+        if maximum_live or files_ink:
             folder /= "DPI folder"
             folder.mkdir()
-        fixture = folder / "Native scale.txt"
+        fixture = folder / ("Їжак Ω.txt" if files_ink else "Native scale.txt")
         fixture.write_text("Visible file on the native optical grid.\n")
+    material = artifacts / "material.log"
+    if files_ink:
+        env.update(MAINLINE_MATERIAL_TRACE=str(material), MAINLINE_MATERIAL_TEXT=files_ink)
     trace = artifacts / "shell.log"
     phases = {}
     with ExitStack() as stack:
@@ -121,7 +125,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
 
             files = wait_for(lambda: control("Home", "Files"), "Home Files button", shell)
             assert files.do_action(0)
-            if maximum_live:
+            if maximum_live or files_ink:
                 directory = wait_for(lambda: control("Files", folder.name), "DPI folder", shell)
                 assert directory.do_action(0)
 
@@ -134,18 +138,20 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
                 size = sort.get_extents(Atspi.CoordType.WINDOW)
                 assert size.height == 48, size
                 state = {"row": fixture.name, "sort_height_lp": size.height}
-                if maximum_live:
+                if maximum_live or files_ink:
                     row = marker.get_extents(Atspi.CoordType.WINDOW)
                     state["ink_lp"] = {
                         "row": (row.x + 52, row.y + 8, min(row.x + 230, row.x + row.width), row.y + 37),
                         "sort": bounds(sort, (12, 12, 26, 12)),
                     }
+                    if files_ink:
+                        state["label_origin_lp"] = {"row": (row.x + 49, row.y + 6), "sort": (size.x + 10, size.y)}
                 return state
 
             wait_for(files_state, "painted file row and toolbar", shell)
             return control, files_state
 
-        def maximum_frame(scale, logical, offset, name):
+        def glass_frame(scale, logical, offset, name):
             rows = math.floor(logical[1] * scale)
             source = (round(scale * 120), math.floor(720 * scale), math.floor(1600 * scale))
 
@@ -163,7 +169,29 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
                         return {"painted_rows": rows, "frame": int(frame[1]), "source": list(source)}
                 return None
 
-            return wait_for(presented, f"{name} Maximum presentation at {scale}×", shell)
+            return wait_for(presented, f"{name} GPU glass presentation at {scale}×", shell)
+
+        def verify_files_ink(scale, origins, offset):
+            def painted():
+                if not material.exists():
+                    return None
+                with material.open("rb") as stream:
+                    stream.seek(offset)
+                    recent = stream.read().decode(errors="replace")
+                ink = {}
+                for role, (x, y) in origins.items():
+                    px, py = (math.floor(value * scale + .5) for value in (x, y))
+                    prefix = rf"^mobile-files-foreground {px} {py} "
+                    match = re.findall(prefix + rf"(\d+) (\d+) {scale:.4f} (normal|ceramic) ([a-f0-9]{{64}})$",
+                                       recent, re.M)
+                    if not match:
+                        return None
+                    width, height, style, digest = match[-1]
+                    assert style == files_ink, (role, style, files_ink)
+                    ink[role] = {"size_px": (int(width), int(height)), "material": style, "mask": digest}
+                return ink
+
+            return wait_for(painted, f"Files {files_ink} label masks at {scale}× for {origins}", shell)
 
         # Use odd logical extents to exercise the edge where configure sizes
         # round to the nearest pixel while the source canvas floors them.
@@ -186,6 +214,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
         files_state = None
         for name, scale, mode, transform, logical in steps:
             offset = len(trace.read_text())
+            material_offset = material.stat().st_size if material.exists() else 0
             start = 0
             if name != cold_name:
                 start = len(frames())
@@ -195,14 +224,24 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
                         "destination": logical}
             phases[name] = wait_for(lambda: expected if expected in frames()[start:] else None,
                                     f"{name} native {expected}", shell)
-            if maximum_live:
+            if maximum_live or files_ink:
                 if files_state is None:
                     control, files_state = open_files()
                 phases[name]["files"] = wait_for(files_state, "same Files folder after output change", shell)
-                phases[name]["maximum"] = maximum_frame(scale, logical, offset, name)
+                if maximum_live:
+                    phases[name]["maximum"] = glass_frame(scale, logical, offset, name)
+                if files_ink:
+                    if gpu:
+                        phases[name]["glass"] = glass_frame(scale, logical, offset, name)
+                    phases[name]["label_masks"] = verify_files_ink(
+                        scale, phases[name]["files"]["label_origin_lp"], material_offset)
                 phases[name]["painted"] = capture(name, pixels, phases[name]["files"]["ink_lp"], scale)
             else:
                 capture(name, pixels)
+
+        if files_ink:
+            (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            return
 
         if maximum_live:
             panel = wait_for(lambda: control("Files", "Panel"), "Files status bar Panel", shell)
@@ -211,14 +250,14 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
             capture("panel-100", (540, 1200), {"close": bounds(close, (8, 8, 8, 8))})
             offset = len(trace.read_text())
             resize(1.25, (675, 1500), "normal")
-            panel_frame = maximum_frame(1.25, (540, 1200), offset, "rescaled Panel")
+            panel_frame = glass_frame(1.25, (540, 1200), offset, "rescaled Panel")
             close = wait_for(lambda: control("Panel", "Close"), "Panel still open at 125%", shell)
             capture("panel-125", (675, 1500), {"close": bounds(close, (8, 8, 8, 8))}, 1.25)
             offset = len(trace.read_text())
             assert close.do_action(0)
             phases["panel"] = {"maximum": panel_frame, "files_after_close": wait_for(
                 files_state, "same Files folder after closing the rescaled Panel", shell)}
-            maximum_frame(1.25, (540, 1200), offset, "Files after Panel")
+            glass_frame(1.25, (540, 1200), offset, "Files after Panel")
             returned = capture("files-after-panel", (675, 1500), phases["panel"]["files_after_close"]["ink_lp"], 1.25)
             regions = {}
             with Image.open(artifacts / f"{cold_name}.png") as first, Image.open(artifacts / "files-after-panel.png") as last:
@@ -306,10 +345,12 @@ if __name__ == "__main__":
     grouping.add_argument("--maximum-startup", type=float, choices=(1., 1.25, 1.5, 2.),
                         help="also require native Maximum helper input at a fresh output scale")
     grouping.add_argument("--maximum-live", action="store_true", help="keep Files open across live GPU raster changes")
+    grouping.add_argument("--files-ink", choices=("normal", "ceramic"),
+                          help="verify Mobile Files foreground masks and painted text across output changes")
     parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
     args = parser.parse_args()
     if args.theme != "daylight" and not args.maximum_live:
         parser.error("--theme requires --maximum-live")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or args.maximum_live or bool(args.maximum_startup),
-             args.maximum_startup, args.maximum_live, args.theme)
+             args.maximum_startup, args.maximum_live, args.theme, args.files_ink)
