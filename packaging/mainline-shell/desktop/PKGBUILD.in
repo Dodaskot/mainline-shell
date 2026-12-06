@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=mainline-shell-desktop
 pkgver=@VERSION@
-pkgrel=72.4
+pkgrel=72.5
 pkgdesc='Mainline Shell desktop session with its own Wayland compositor'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Dodaskot/mainline-shell'
@@ -29,5 +29,7 @@ package() {
     cd "mainline-shell-$pkgver"
     make install-desktop DESTDIR="$pkgdir" PREFIX=/usr
     install -d "$pkgdir/usr/share/mainline-shell"
+    python -c 'import json; print(json.load(open("SOURCE_MANIFEST.json"))["base_commit"])' \
+        > "$pkgdir/usr/share/mainline-shell/source.rev"
     printf '%s\n' "$pkgver-$pkgrel" > "$pkgdir/usr/share/mainline-shell/package-version"
 }
