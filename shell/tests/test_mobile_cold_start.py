@@ -427,14 +427,61 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                                      f'Last capture: {state.get("capture_size")}. '
                                      f'{ocr_language} OCR: {state.get("ocr", "no frame at expected size")!r}')
 
-            # The bar: Home at its left end, Apps at its right, the open applications between them.
-            tap(472, 1150)
+            import gi
+            gi.require_version('Atspi', '2.0')
+            from gi.repository import Atspi, GLib
+
+            renderer_pid = receipt['renderer_pid']
+            process_env = dict(field.split(b'=', 1) for field in
+                               Path(f'/proc/{renderer_pid}/environ').read_bytes().split(b'\0') if b'=' in field)
+            os.environ['DBUS_SESSION_BUS_ADDRESS'] = os.fsdecode(process_env[b'DBUS_SESSION_BUS_ADDRESS'])
+            os.environ.pop('AT_SPI_BUS_ADDRESS', None)
+            Atspi.init()
+            desktop = Atspi.get_desktop(0)
+
+            def dock_control(names):
+                try:
+                    desktop.clear_cache()
+                    for index in range(desktop.get_child_count()):
+                        app = desktop.get_child_at_index(index)
+                        if app is None or app.get_process_id() != renderer_pid:
+                            continue
+                        app.clear_cache()
+                        for n in range(app.get_child_count()):
+                            frame = app.get_child_at_index(n)
+                            frame.clear_cache()
+                            for child in range(frame.get_child_count()):
+                                node = frame.get_child_at_index(child)
+                                if node.get_name() not in names:
+                                    continue
+                                state = node.get_state_set()
+                                if not state.contains(Atspi.StateType.SHOWING) or not state.contains(Atspi.StateType.ENABLED):
+                                    continue
+                                box = node.get_extents(Atspi.CoordType.WINDOW)
+                                if (box.width > 0 and box.height > 0 and 0 <= box.x < box.x + box.width <= 540
+                                        and 602 <= box.y < box.y + box.height <= 1204):
+                                    return box.x + box.width // 2, box.y + box.height // 2
+                except (AttributeError, GLib.Error):
+                    return None
+                return None
+
+            def tap_dock(*names):
+                end = time.monotonic() + FRAME_LIMIT
+                while time.monotonic() < end and child.poll() is None:
+                    if location := dock_control(names):
+                        tap(*location)
+                        receipt.setdefault('dock_actions', []).append({'names': names, 'logical_xy': location})
+                        return
+                    time.sleep(.045)
+                raise AssertionError(f'Visible dock control not found: {names}')
+
+            tap_dock('Apps')
             # The page's title names it once: no second "Anwendungen" caption under the search.
             await_frame('02-apps', (1080, 2408), ('Anwendungen suchen',),
                         header='Apps', forbidden=('Favoriten',))
-            tap(68, 1150)
+            tap_dock('Startseite', 'Home')
             await_frame('03-home-return', (1080, 2408), ('Favoriten', 'Dateien'))
-            tap(95, 450)  # the full-width Files tile below the clock card, the search and the Favorites heading
+            tap((files[0] + 34) // 2, (files[1] + 8) // 2)
             files = ('Dateien', 'Persönlicher Ordner', 'Im Ordner suchen', 'Nach Name',
                      'Documents')
             await_frame('04-files', (1080, 2408), files)
