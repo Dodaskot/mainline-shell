@@ -40,11 +40,18 @@ static void mobile_notice_dnd(App *a,Rect key,bool shade){
     register_labeled_button(a,key,NOTICE_DND,notices.ready,0,label);
 }
 
+static DesktopText *mobile_notice_paragraph(const char *text,int width,int max_lines){
+    /* Rounded pixel advances can add a line and move the action hitboxes
+       when only output density changes. Keep the wrap width in Pango units. */
+    return desktop_layout_with_metrics(text,MOBILE_FONT_BODY,width,max_lines,nx(MOBILE_NOTICE_LINE_LP),
+                                       false,canvas_unit,true);
+}
+
 static int mobile_notice_height(const DesktopNotice *row,int width,bool expanded){
     if(!expanded)return MOBILE_NOTICE_ROW_LP;
     const int pitch=MOBILE_CONTROL_LP+8;
-    int summary=desktop_layout(row->summary,MOBILE_FONT_BODY,width-24,8,nx(MOBILE_NOTICE_LINE_LP),false)->lines;
-    int body=row->body[0]?desktop_layout(row->body,MOBILE_FONT_BODY,width-24,64,nx(MOBILE_NOTICE_LINE_LP),false)->lines:0;
+    int summary=mobile_notice_paragraph(row->summary,width-24,8)->lines;
+    int body=row->body[0]?mobile_notice_paragraph(row->body,width-24,64)->lines:0;
     int actions=(row->action_count+2)/2;
     return MOBILE_CONTROL_LP+MOBILE_NOTICE_LINE_LP*(summary+body)+(body?8:0)+16+actions*pitch;
 }
@@ -89,12 +96,12 @@ static void mobile_notice_item(App *a,Rect card,const DesktopNotice *row,int ind
         register_labeled_button(a,(Rect){card.x,y,card.w,MOBILE_CONTROL_LP},NOTICE_LIST,true,0,tr("Back"));
     }
     y+=MOBILE_CONTROL_LP;
-    DesktopText *layout=desktop_layout(row->summary,MOBILE_FONT_BODY,w,8,nx(MOBILE_NOTICE_LINE_LP),false);
+    DesktopText *layout=mobile_notice_paragraph(row->summary,w,8);
     desktop_paint_layout(a,nx(x),nx(y),TEXT,layout);
     y+=layout->lines*MOBILE_NOTICE_LINE_LP;
     if(row->body[0]){
         y+=8;
-        layout=desktop_layout(row->body,MOBILE_FONT_BODY,w,64,nx(MOBILE_NOTICE_LINE_LP),false);
+        layout=mobile_notice_paragraph(row->body,w,64);
         desktop_paint_layout(a,nx(x),nx(y),MUTED,layout);
         y+=layout->lines*MOBILE_NOTICE_LINE_LP;
     }

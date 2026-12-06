@@ -30,7 +30,7 @@ typedef struct {
     int material, semantic, baseline;
     double heavy;  /* the round outline's width in raster pixels, 0 for the face as drawn */
     double pixels_per_unit;
-    bool strong;
+    bool strong, fractional_positions;
     uint32_t hash;
     bool center;
     PangoLayout *layout;
@@ -73,8 +73,9 @@ static bool desktop_text_pc_strong(int font, bool material)
     return material && desktop_pc_window() && (font == DESKTOP_FONT_TITLE || font == DESKTOP_FONT_CAPTION || desktop_text_strong);
 }
 
-static DesktopText *desktop_layout_scaled(const char *s, int font, int width, int max_lines,
-                                          int spacing, bool center, double pixels_per_unit)
+static DesktopText *desktop_layout_with_metrics(const char *s, int font, int width, int max_lines,
+                                                int spacing, bool center, double pixels_per_unit,
+                                                bool fractional_positions)
 {
     /* With Mainline Luma every label of a frame comes here: keep a frame's worth. */
     const char *family = mainline_material_font();
@@ -85,11 +86,12 @@ static DesktopText *desktop_layout_scaled(const char *s, int font, int width, in
                                                      strong * 7919);
     static DesktopText cache[512];
     static unsigned cursor;
-    static PangoContext *context;
+    static PangoContext *contexts[2];
     for (size_t i = 0; i < G_N_ELEMENTS(cache); i++) {
         DesktopText *item = &cache[i];
         if (item->text && item->hash == hash && item->material == material && item->semantic == semantic &&
             item->strong == strong && item->pixels_per_unit == pixels_per_unit &&
+            item->fractional_positions == fractional_positions &&
             item->font == font && item->width == width && item->max_lines == max_lines &&
             item->spacing == spacing && item->center == center && strcmp(item->text, s) == 0) return item;
     }
@@ -98,15 +100,20 @@ static DesktopText *desktop_layout_scaled(const char *s, int font, int width, in
     g_free(item->text);
     if (item->mask) cairo_surface_destroy(item->mask);
     *item = (DesktopText){ .font = font, .width = width, .max_lines = max_lines, .spacing = spacing, .center = center,
-                           .material = material, .semantic = semantic, .hash = hash, .pixels_per_unit = pixels_per_unit };
+                           .material = material, .semantic = semantic, .hash = hash, .pixels_per_unit = pixels_per_unit,
+                           .fractional_positions = fractional_positions };
     size_t bytes = strnlen(s, 8192);
     /* A line cannot occupy more than this on our canvas. Bound shaping work
        for long file previews and clipboard content. */
     if (bytes == 8192)
         while (bytes && ((unsigned char)s[bytes] & 0xc0) == 0x80) bytes--;
     item->text = g_utf8_make_valid(s, (gssize)bytes);
-    if (!context) context = pango_font_map_create_context(pango_cairo_font_map_get_default());
-    item->layout = pango_layout_new(context);
+    PangoContext **context = &contexts[fractional_positions];
+    if (!*context) {
+        *context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+        if (fractional_positions) pango_context_set_round_glyph_positions(*context, FALSE);
+    }
+    item->layout = pango_layout_new(*context);
     PangoFontDescription *desc = pango_font_description_new();
     static const double size[] = {30, 39, 51, 75, 32, 32, 22.5, 19.5, 25.5, 24, 21, 141, 33, 39, 33, 24, 30};
     static const int weight[] = {400, 500, 600, 700, 400, 700, 500, 400, 600, 500, 400, 700, 700, 700, 700, 600, 600};
@@ -134,7 +141,9 @@ static DesktopText *desktop_layout_scaled(const char *s, int font, int width, in
     pango_font_description_free(desc);
     pango_layout_set_text(item->layout, item->text, -1);
     if (width >= 0) {
-        pango_layout_set_width(item->layout, (int)lround(width * pixels_per_unit) * PANGO_SCALE);
+        const double raster_width = width * pixels_per_unit;
+        pango_layout_set_width(item->layout, fractional_positions ? (int)lround(raster_width * PANGO_SCALE) :
+                               (int)lround(raster_width) * PANGO_SCALE);
         pango_layout_set_wrap(item->layout, PANGO_WRAP_WORD_CHAR);
         pango_layout_set_ellipsize(item->layout, PANGO_ELLIPSIZE_END);
         pango_layout_set_height(item->layout, -max_lines);
@@ -144,6 +153,12 @@ static DesktopText *desktop_layout_scaled(const char *s, int font, int width, in
     pango_layout_get_pixel_size(item->layout, &item->measured, NULL);
     item->lines = MIN(pango_layout_get_line_count(item->layout), max_lines);
     return item;
+}
+
+static DesktopText *desktop_layout_scaled(const char *s, int font, int width, int max_lines,
+                                          int spacing, bool center, double pixels_per_unit)
+{
+    return desktop_layout_with_metrics(s, font, width, max_lines, spacing, center, pixels_per_unit, false);
 }
 
 static DesktopText *desktop_layout(const char *s, int font, int width, int max_lines, int spacing, bool center)
