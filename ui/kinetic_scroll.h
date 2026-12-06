@@ -14,6 +14,16 @@ typedef struct {bool active;double position,velocity;uint64_t last_time,started_
 
 static double scroll_abs(double value){return value<0?-value:value;}
 static double scroll_clamp(double value,double maximum){return value<0?0:(value>maximum?maximum:value);}
+/* Wayland's 32-bit event clock can wrap during a gesture. A backwards
+ * jump starts a new sample history; its clock need not match the renderer's. */
+static inline uint64_t scroll_event_time(ScrollSamples *samples,uint32_t timestamp){
+    if(!samples->count)return timestamp;
+    uint64_t previous=samples->samples[samples->count-1].time;
+    uint32_t elapsed=timestamp-(uint32_t)previous;
+    if(elapsed<=INT32_MAX)return previous+elapsed;
+    samples->count=0;
+    return timestamp;
+}
 static void scroll_sample(ScrollSamples*s,uint64_t now,double position){
     if(s->count&&now<s->samples[s->count-1].time)s->count=0;
     if(s->count&&now==s->samples[s->count-1].time){s->samples[s->count-1].position=position;return;}

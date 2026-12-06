@@ -11,7 +11,7 @@ timer, so the result describes the client and compositor in an isolated
 session, not a physical panel.
 """
 import argparse
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
 import json
 import math
 import os
@@ -22,6 +22,7 @@ import subprocess
 import time
 
 from private_bus import start_private_test
+from test_mobile_rotation import delay_renderer
 from test_motion_wayland import process, process_usage
 from test_sway_session import VirtualPointer, wait_for
 
@@ -108,7 +109,7 @@ def usage_window(pids, action):
             "rss_kib": {name: after[name]["rss_kib"] for name in pids}, "pss_kib": pss}
 
 
-def exercise(stage, artifacts, gpu, duration):
+def exercise(stage, artifacts, gpu, duration, queued_fling=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -145,9 +146,10 @@ def exercise(stage, artifacts, gpu, duration):
         subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "1080x2408@60Hz", "--scale", "2"],
                        env=env, check=True, timeout=5)
         log = artifacts / "renderer.log"
-        shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"],
-                                            dict(env, MAINLINE_SHELL_PROFILE="1", MAINLINE_SHELL_IIO_ROOT=str(sensor_root)),
-                                            log))
+        shell_env = dict(env, MAINLINE_SHELL_PROFILE="1", MAINLINE_SHELL_IIO_ROOT=str(sensor_root))
+        if queued_fling:
+            shell_env["WAYLAND_DEBUG"] = "client"
+        shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"], shell_env, log))
         wait_for(lambda: PRESENTED.search(log.read_text(errors="replace")), "first presented mobile frame", shell,
                  timeout=20)
         if gpu:
@@ -228,13 +230,20 @@ def exercise(stage, artifacts, gpu, duration):
                 held_start = log.stat().st_size
                 pressed_ns = time.monotonic_ns()
                 pointer.send("press")
-                for step in range(1, 13):
-                    pointer.send(f"move 270 {first_y - direction * 45 * step} 540 1204")
-                    if step < 12:
-                        time.sleep(.055)
-                held_end = log.stat().st_size
-                released_ns = time.monotonic_ns()
-                pointer.send("release")
+
+                def move_steps(first, last, interval):
+                    for step in range(first, last + 1):
+                        pointer.send(f"move 270 {first_y - direction * 45 * step} 540 1204")
+                        if step < 12 or queued_fling:
+                            time.sleep(interval)
+
+                move_steps(1, 7, .055)
+                pending = delay_renderer(shell.pid, shell) if queued_fling else nullcontext()
+                with pending:
+                    move_steps(8, 12, .025 if queued_fling else .055)
+                    held_end = log.stat().st_size
+                    released_ns = time.monotonic_ns()
+                    pointer.send("release")
 
                 def settled():
                     tail = log.read_bytes()[held_end:].decode(errors="replace")
@@ -262,7 +271,8 @@ def exercise(stage, artifacts, gpu, duration):
                                env=env, check=True, timeout=5)
 
         scenario("pointer-fling", fling)
-        receipt["scenarios"]["pointer-fling"].update(surface="Files", fixture_rows=file_count, flings=flings)
+        receipt["scenarios"]["pointer-fling"].update(surface="Files", fixture_rows=file_count,
+                                                     queued_fling=queued_fling, flings=flings)
         state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
         receipt["final_output"] = {key: state["outputs"][0].get(key) for key in ("rect", "scale", "transform")}
     scenarios = receipt["scenarios"]
@@ -281,9 +291,11 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--gpu", action="store_true", help="draw glass with the staged GPU helper")
+    parser.add_argument("--queued-fling", action="store_true",
+                        help="deliver the end of each gesture while the private renderer is paused")
     parser.add_argument("--duration", type=float, default=3.0, help="seconds per continuous motion")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.duration)
+    receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.duration, args.queued_fling)
     (args.artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))

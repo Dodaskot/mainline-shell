@@ -1024,13 +1024,24 @@ static void shell_wl_browser_release(App *a,Rect box,double x,double y,bool mous
     a->web_drag=a->pointer_down=a->pointer_requires_release=false;
 }
 
-static void shell_wl_pointer_location(double x,double y){
+static void shell_wl_page_pointer(App *a,bool down,int x,int y,int64_t event_time){
+    ScrollSamples *samples=&a->scroll_samples;
+    bool continuing=a->pointer_down&&a->scroll_touch&&samples->count;
+    uint64_t sample_time=a->now;
+    if(event_time>=0)
+        sample_time=continuing?scroll_event_time(samples,(uint32_t)event_time):(uint32_t)event_time;
+    else if(continuing)
+        sample_time=samples->samples[samples->count-1].time; /* wl_pointer.enter has no time */
+    pointer_timed(a,down,x,y,a->now,sample_time);
+}
+
+static void shell_wl_pointer_location(double x,double y,int64_t event_time){
     ShellWayland*w=&shell_wl;App*a=w->app;w->pointer_x=x;w->pointer_y=y;a->now=milliseconds();
     shell_wl_update_cursor(w,false);
     bool inside=shell_wl_position(x,y,&a->mouse_x,&a->mouse_y);
     a->mouse_shown=inside;a->mouse_moved_at=a->now;a->last_activity=a->now;a->dirty=true;
     if(shell_terminal_pointer_motion(a,x,y))return;
-    if(w->pointer_pressed)pointer(a,true,a->mouse_x,a->mouse_y,a->now);
+    if(w->pointer_pressed)shell_wl_page_pointer(a,true,a->mouse_x,a->mouse_y,event_time);
     else if(!w->touch_count){
         Rect box=shell_wl_browser_viewport(a);
         if((w->browser_mouse&&a->web_drag)||shell_wl_browser_hit(w,box,x,y))
@@ -1095,7 +1106,7 @@ static void shell_wl_pointer_enter(void*data,struct wl_pointer*p,uint32_t serial
     w->pointer_x=wl_fixed_to_double(x);w->pointer_y=wl_fixed_to_double(y)+w->strip_offset;
     if(w->native_cursor)shell_wl_update_cursor(w,true);
     else{desktop_native_cursor=false;wl_pointer_set_cursor(p,serial,NULL,0,0);}
-    shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+w->strip_offset);
+    shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+w->strip_offset,-1);
 }
 /* A Files hold can start its job before Enter is released. Only the key or
    an input handoff may release that synthetic contact, even on a new page. */
@@ -1127,18 +1138,18 @@ static void shell_wl_pointer_leave(void*data,struct wl_pointer*p,uint32_t serial
 }
 static void shell_wl_pointer_motion(void*data,struct wl_pointer*p,uint32_t time,wl_fixed_t x,wl_fixed_t y){
     profile_input();
-    (void)data;(void)p;(void)time;
+    (void)data;(void)p;
     if(shell_wl_surface_made(shell_wl.pointer_focus)){
         shell_wl_surface_pointer(shell_wl.pointer_focus,SHELL_WL_MOTION,wl_fixed_to_double(x),wl_fixed_to_double(y),0);return;
     }
     if(shell_wl.pointer_focus==&shell_wl.page)
-        shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+shell_wl.strip_offset);
+        shell_wl_pointer_location(wl_fixed_to_double(x),wl_fixed_to_double(y)+shell_wl.strip_offset,time);
 }
 #include "field_menu.h"
 
 static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t serial,uint32_t time,uint32_t button,uint32_t state){
     profile_input();
-    (void)data;(void)p;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
+    (void)data;(void)p;ShellWayland*w=&shell_wl;App*a=w->app;a->now=milliseconds();
     if(shell_wl_surface_made(w->pointer_focus)){
         ShellWlSurface *target=w->pointer_focus;
         if(state==WL_POINTER_BUTTON_STATE_PRESSED)desktop_focus_visible=false;
@@ -1232,12 +1243,12 @@ static void shell_wl_pointer_button(void*data,struct wl_pointer*p,uint32_t seria
             xdg_toplevel_move(w->page.xdg_toplevel,w->seat,serial);return;
         }
         if(state==WL_POINTER_BUTTON_STATE_PRESSED&&mapped&&!a->pointer_down&&w->touch_count==0){
-            w->pointer_pressed=true;a->mouse_down=true;pointer(a,true,x,y,a->now);
+            w->pointer_pressed=true;a->mouse_down=true;shell_wl_page_pointer(a,true,x,y,time);
         }else if(state==WL_POINTER_BUTTON_STATE_RELEASED&&w->pointer_pressed){
             w->pointer_pressed=false;a->mouse_down=false;
             desktop_file_mouse_release=true;
             w->selection_action_serial=serial;
-            pointer(a,false,x,y,a->now);
+            shell_wl_page_pointer(a,false,x,y,time);
             w->selection_action_serial=0;
             desktop_file_mouse_release=false;
         }
@@ -1315,7 +1326,7 @@ static ShellWlSurface *shell_wl_touch_surface(int32_t id){
 
 static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,struct wl_surface*surface,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
-    (void)data;(void)t;(void)serial;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;
+    (void)data;(void)t;(void)serial;ShellWayland*w=&shell_wl;App*a=w->app;
     desktop_focus_visible=false;
     ShellWlSurface *target=shell_wl_surface_of(surface);
     if(!target||target->closed)return;
@@ -1350,11 +1361,11 @@ static void shell_wl_touch_down(void*data,struct wl_touch*t,uint32_t serial,uint
         return;
     }
     int px,py;if(!shell_wl_press_position(lx,ly,&px,&py))return;
-    w->touch_id=id;w->touch_x=px;w->touch_y=py;a->now=milliseconds();a->touch_seen=true;a->mouse_shown=false;pointer(a,true,px,py,a->now);
+    w->touch_id=id;w->touch_x=px;w->touch_y=py;a->now=milliseconds();a->touch_seen=true;a->mouse_shown=false;shell_wl_page_pointer(a,true,px,py,time);
 }
 static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32_t time,int32_t id){
     profile_input();
-    (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;App*a=w->app;
+    (void)data;(void)t;ShellWayland*w=&shell_wl;App*a=w->app;
     ShellWlSurface *target=shell_wl_touch_surface(id);
     if(!target)return;
     target->touch_ids=g_slist_remove(target->touch_ids,GINT_TO_POINTER(id));
@@ -1381,7 +1392,7 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
         }
         w->selection_action_serial=serial;
         desktop_settings.touch_action=desktop_settings_fixed(a);
-        pointer(a,false,w->touch_x,w->touch_y,a->now);
+        shell_wl_page_pointer(a,false,w->touch_x,w->touch_y,time);
         desktop_settings.touch_action=false;
         w->selection_action_serial=0;
     }
@@ -1389,7 +1400,7 @@ static void shell_wl_touch_up(void*data,struct wl_touch*t,uint32_t serial,uint32
 }
 static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int32_t id,wl_fixed_t x,wl_fixed_t y){
     profile_input();
-    (void)data;(void)t;(void)time;ShellWayland*w=&shell_wl;
+    (void)data;(void)t;ShellWayland*w=&shell_wl;
     ShellWlSurface *target=shell_wl_touch_surface(id);
     if(!target||target->closed)return;
     if(shell_wl_surface_made(target)){
@@ -1405,7 +1416,7 @@ static void shell_wl_touch_motion(void*data,struct wl_touch*t,uint32_t time,int3
         return;
     }
     shell_wl_position(wl_fixed_to_double(x),wl_fixed_to_double(y)+w->touch_offset,&w->touch_x,&w->touch_y);
-    w->app->now=milliseconds();pointer(w->app,true,w->touch_x,w->touch_y,w->app->now);
+    w->app->now=milliseconds();shell_wl_page_pointer(w->app,true,w->touch_x,w->touch_y,time);
 }
 static void shell_wl_touch_frame(void*data,struct wl_touch*t){(void)data;(void)t;}
 static void shell_wl_touch_cancel(void*data,struct wl_touch*t){

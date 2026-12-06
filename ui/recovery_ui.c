@@ -9134,8 +9134,8 @@ static void apply_scroll(App*a,enum ScrollSurface kind,int64_t value){
     else if(kind==SCROLL_INSTALL_REVIEW||kind==SCROLL_INSTALL_PENDING)install_scroll_to(a,kind==SCROLL_INSTALL_PENDING,value);
     else text_scroll_to(a,kind==SCROLL_PROMPT,value);
 }
-static void begin_inertia(App*a,enum ScrollSurface kind,uint64_t now){
-    double velocity=scroll_release_velocity(&a->scroll_samples,now);
+static void begin_inertia(App*a,enum ScrollSurface kind,uint64_t now,uint64_t sample_time){
+    double velocity=scroll_release_velocity(&a->scroll_samples,sample_time);
     if(!kinetic_begin(&a->kinetic,(double)scroll_offset(a,kind),velocity,(double)scroll_limit(a,kind),now))return;
     a->motion_surface=kind;a->motion_frames=0;a->motion_render_total=a->motion_render_max=0;a->dirty=true;
     fprintf(stderr,"[recovery-ui:kinetic-start] surface=%s offset_px=%" PRId64 " velocity_px_s=%.1f\n",scroll_surface_name(kind),scroll_offset(a,kind),velocity);
@@ -12382,7 +12382,7 @@ static void touch_note(App*a,bool fresh,const char*why){
     last=why;last_at=a->now;
     fprintf(stderr,"[recovery-ui:touch] taken by %s; screen=%d pointer_down=%d job=%d\n",why,(int)a->screen,a->pointer_down,a->job.pid?a->job.kind:0);
 }
-static void pointer(App*a,bool down,int x,int y,uint64_t now){
+static void pointer_timed(App*a,bool down,int x,int y,uint64_t now,uint64_t sample_time){
     bool fresh=down&&!a->pointer_down&&!a->pointer_requires_release;
     if(a->soft_blanked){a->now=now;touch_note(a,fresh,"the screen kept dark");return;}
     a->now=now;a->pointer_x=x;a->pointer_y=y;a->last_activity=now;if(down)a->touch_seen=true;
@@ -12500,7 +12500,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
         a->pointer_down=true;a->scroll_moved=a->scroll_dragging=false;a->scroll_surface=scroll_candidate(a,x,y);a->scroll_touch=a->scroll_surface!=SCROLL_NONE;
         a->scroll_stop_tap=moving!=SCROLL_NONE&&moving==a->scroll_surface;
         a->scroll_start_x=x;a->scroll_start_y=y;a->scroll_start_offset=a->scroll_touch?scroll_offset(a,a->scroll_surface):0;
-        a->scroll_samples.count=0;if(a->scroll_touch)scroll_sample(&a->scroll_samples,now,(double)a->scroll_start_offset);
+        a->scroll_samples.count=0;if(a->scroll_touch)scroll_sample(&a->scroll_samples,sample_time,(double)a->scroll_start_offset);
         int i=button_at(a,x,y);if(i>=0&&!a->scroll_stop_tap){Button*b=&a->buttons[i];a->pressed_action=b->action;a->pressed_hold=b->hold_ms;a->pressed_rect=b->r;a->pressed_glyph=b->glyph;a->pressed_at=now;}else a->pressed_action=0;a->kb_repeated=false;a->kb_repeat_at=0;a->kb_bubble_until=0;a->dirty=true;
     }else if(down&&a->pointer_down){
         if(a->scroll_touch){
@@ -12508,7 +12508,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
             if(abs(dx)>SWIPE_THRESHOLD||abs(dy)>SWIPE_THRESHOLD){a->scroll_moved=true;a->pressed_action=0;}
             if(a->scroll_moved&&abs(dy)>=abs(dx)&&abs(dy)>SWIPE_THRESHOLD)a->scroll_dragging=true;
             if(a->scroll_dragging)apply_scroll(a,a->scroll_surface,a->scroll_start_offset-dy);
-            scroll_sample(&a->scroll_samples,now,(double)scroll_offset(a,a->scroll_surface));
+            scroll_sample(&a->scroll_samples,sample_time,(double)scroll_offset(a,a->scroll_surface));
         }
         if(a->pressed_action&&!inside(a->pressed_rect,x,y))a->pressed_action=0;
         a->dirty=true;
@@ -12519,7 +12519,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
         if(id==A_KB_BACKSPACE&&a->kb_repeated)accepted=false;
         enum ScrollSurface kind=a->scroll_surface;bool fling=a->scroll_touch&&a->scroll_dragging;
         if(a->scroll_touch){
-            scroll_sample(&a->scroll_samples,now,(double)scroll_offset(a,kind));
+            scroll_sample(&a->scroll_samples,sample_time,(double)scroll_offset(a,kind));
             if(a->scroll_moved){
                 if(kind==SCROLL_FOLDER)fprintf(stderr,"[recovery-ui:scroll] offset_px=%" PRId64 " first_index=%" PRId64 " total=%u cached_first=%u cached_count=%d tap_suppressed=1\n",a->browser_scroll,a->browser_scroll/FILE_ROW_HEIGHT,a->file_total,a->file_offset,a->file_count);
                 else if(kind==SCROLL_VOLUMES)fprintf(stderr,"[recovery-ui:volumes-scroll] offset_px=%" PRId64 " first_index=%" PRId64 " total=%d tap_suppressed=1\n",a->volume_scroll,a->volume_scroll/VOLUME_ROW_HEIGHT,a->volume_count);
@@ -12530,8 +12530,12 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
             }else if(a->scroll_stop_tap)fprintf(stderr,"[recovery-ui:scroll-stop-tap] surface=%s offset_px=%" PRId64 " tap_suppressed=1\n",scroll_surface_name(kind),scroll_offset(a,kind));
         }
         a->pointer_down=false;a->pressed_action=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;
-        if(fling)begin_inertia(a,kind,now);else if(accepted)tap_action(a,id);
+        if(fling)begin_inertia(a,kind,now,sample_time);else if(accepted)tap_action(a,id);
     }
+}
+
+static void pointer(App*a,bool down,int x,int y,uint64_t now){
+    pointer_timed(a,down,x,y,now,now);
 }
 
 typedef struct { int fd,drm;unsigned int vblank_clock; uint8_t*map;uint32_t*frame;size_t length;struct fb_var_screeninfo v;struct fb_fix_screeninfo f;int vx,vy,vw,vh; } Display;
@@ -17051,6 +17055,13 @@ static int self_test(void){
     FileEntry typed={0};copy(typed.type,sizeof(typed.type),"file");copy(typed.mode,sizeof(typed.mode),"0644");assert(!file_is_executable(&typed)&&file_color(&typed)==FILE_BLUE&&!strcmp(file_type_label(&typed),"File"));copy(typed.mode,sizeof(typed.mode),"0755");assert(!file_is_executable(&typed)&&!strcmp(file_type_label(&typed),"File"));typed.metadata_supported=true;assert(file_is_executable(&typed)&&file_color(&typed)==GREEN);copy(typed.type,sizeof(typed.type),"symlink");assert(!file_is_executable(&typed)&&file_color(&typed)==LINK_PURPLE);copy(typed.type,sizeof(typed.type),"directory");assert(file_color(&typed)==ORANGE);copy(typed.type,sizeof(typed.type),"other");assert(file_color(&typed)==MUTED&&strstr(file_type_label(&typed),"blocked"));tests++;
     ScrollSamples samples={0};scroll_sample(&samples,100,0);scroll_sample(&samples,150,200);scroll_sample(&samples,180,320);assert(scroll_release_velocity(&samples,180)==SCROLL_MAX_SPEED);scroll_sample(&samples,350,320);assert(!scroll_release_velocity(&samples,350));tests++;
     samples.count=0;scroll_sample(&samples,1000,0);scroll_sample(&samples,1100,12);assert(!scroll_release_velocity(&samples,1100));scroll_sample(&samples,900,20);assert(samples.count==1&&!scroll_release_velocity(&samples,900));tests++;
+    samples.count=0;
+    scroll_sample(&samples,scroll_event_time(&samples,UINT32_MAX-31),0);
+    uint64_t after_wrap=scroll_event_time(&samples,8);
+    assert(after_wrap==(uint64_t)UINT32_MAX+9);
+    scroll_sample(&samples,after_wrap,60);
+    assert(scroll_release_velocity(&samples,after_wrap)==1500);
+    assert(scroll_event_time(&samples,7)==7&&samples.count==0);tests++;
     KineticScroll one={0},many={0};assert(kinetic_begin(&one,100,2000,10000,1000));many=one;assert(kinetic_advance(&one,1100,10000));for(uint64_t t=1010;t<=1100;t+=10)(void)kinetic_advance(&many,t,10000);assert(scroll_abs(one.position-many.position)<.001&&scroll_abs(one.velocity-many.velocity)<.001);tests++;
     assert(!kinetic_begin(&one,10,80,1000,1000));assert(kinetic_begin(&one,500,3500,1000,1000));assert(kinetic_advance(&one,2000,1000)&&one.position==1000&&!one.active);assert(kinetic_begin(&one,500,-3500,1000,2000));assert(kinetic_advance(&one,3000,1000)&&!one.position&&!one.active);tests++;
     a->preview=true;a->volume_count=MAX_VOLUMES;a->volume_index=-1;a->volume_id[0]=0;a->volume_scroll=0;
