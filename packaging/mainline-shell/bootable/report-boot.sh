@@ -8,12 +8,14 @@ case "$arch" in
         source=/usr/share/mainline-shell/source.rev
         package=$(pacman -Q mainline-shell-desktop)
         lib=/usr/lib/mainline-shell
+        renderer_pattern="^/usr/bin/mainline-shell --chrome "
         ;;
     aarch64)
         serial=/dev/ttyAMA0
         source=/usr/share/doc/mainline-shell-mobile-native/source.rev
         package=$(dpkg-query -W mainline-shell-mobile-native)
         lib=/usr/lib/mainline-shell-mobile-native
+        renderer_pattern="^$lib/mainline-shell --wayland --shell"
         ;;
 esac
 exec >>"$serial" 2>&1
@@ -29,7 +31,7 @@ echo "source_sha=$(cat "$source")"
 attempt=0
 while [ "$attempt" -lt 100 ]; do
     if compositor=$(pgrep -u preview -f "^$lib/mainline-compositor ") &&
-       renderer=$(pgrep -u preview -f "^$lib/mainline-shell --wayland --shell"); then
+       renderer=$(pgrep -u preview -f "$renderer_pattern"); then
         echo "compositor_pids=$compositor"
         echo "renderer_pids=$renderer"
         echo "MS7 BOOT PASS"
