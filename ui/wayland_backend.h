@@ -2124,8 +2124,10 @@ static void shell_wl_media_inhibitor_clear(ShellWayland *w){
 static void shell_wl_update_media_inhibitor(ShellWayland *w){
     const App *a=w->app;
     /* frame_wanted comes from the actual Player or PiP drawing path. */
-    bool playing=a->mu.player_fd>=0&&a->mu.local.playing&&a->mu.video&&a->mu.frame_seq&&a->mu.frame_wanted;
-    if(!w->page.surface||!w->page.configured||a->locked||!playing){
+    bool player=a->mu.player_fd>=0&&a->mu.local.playing&&a->mu.video&&a->mu.frame_seq&&a->mu.frame_wanted;
+    bool browser=a->web_fd>=0&&a->web_visible&&a->web_view_sent&&a->web_view_visible&&
+        a->web_visible_video_playing&&a->web_tab_ack==a->web_tab_request;
+    if(!w->page.surface||!w->page.configured||a->locked||(!player&&!browser)){
         shell_wl_media_inhibitor_clear(w);
     }else if(!w->media_inhibitor&&w->idle_inhibit_manager){
         w->media_inhibitor=zwp_idle_inhibit_manager_v1_create_inhibitor(w->idle_inhibit_manager,w->page.surface);

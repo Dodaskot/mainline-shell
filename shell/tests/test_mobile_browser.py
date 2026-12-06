@@ -81,21 +81,30 @@ a, button { box-sizing: border-box; display: block; width: 60%; height: 48px; co
 <button id="container">Fullscreen container</button>
 <button id="element">Fullscreen element</button>
 <div id="player"><video id="clip" muted playsinline preload="auto" width="160" height="90" src="/fixture.mp4"></video></div>
+<button id="hide" style="position:absolute;top:306px;left:2px">Hide video</button>
 <script>
 const video = document.querySelector('#clip');
+const second = document.querySelector('#second');
 let error = '';
 function report() {
     fetch('/metrics?' + new URLSearchParams({
         page: location.pathname, width: innerWidth, height: innerHeight,
         fullscreen: !!document.fullscreenElement, target: document.fullscreenElement?.localName || '',
         time: video.currentTime, vw: video.videoWidth, vh: video.videoHeight,
-        ready: video.readyState, paused: video.paused, error
+        ready: video.readyState, paused: video.paused, error,
+        secondTime: second?.currentTime || 0, secondPaused: second?.paused ?? true
     }));
 }
 function failed(reason) { error = reason.name; report(); }
-document.querySelector('#play').onclick = () => video.play().catch(failed);
+document.querySelector('#play').onclick = () => {
+    for (const clip of second ? [video, second] : [video]) {
+        if (clip.paused) clip.play().catch(failed);
+        else clip.pause();
+    }
+};
 document.querySelector('#container').onclick = () => video.parentElement.requestFullscreen().catch(failed);
 document.querySelector('#element').onclick = () => video.requestFullscreen().catch(failed);
+document.querySelector('#hide').onclick = () => { video.style.visibility = 'hidden'; report(); };
 for (const event of ['fullscreenchange', 'resize', 'pageshow'])
     addEventListener(event, report);
 video.addEventListener('timeupdate', report);
@@ -104,10 +113,10 @@ report();
 </script>"""
 
 
-def video_fixture(path):
+def video_fixture(path, duration=20):
     subprocess.run([
         'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=320x180:r=18:d=4',
-        '-f', 'lavfi', '-i', 'color=blue:s=320x180:r=18:d=16',
+        '-f', 'lavfi', '-i', f'color=blue:s=320x180:r=18:d={duration - 4}',
         '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'libx264', '-threads', '1',
         '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path,
     ], check=True, timeout=20)
@@ -131,7 +140,12 @@ class Site(BaseHTTPRequestHandler):
             self.send_header('Content-type', 'text/html; charset=utf-8')
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
-            self.wfile.write(VIDEO_PAGE.encode())
+            page = VIDEO_PAGE
+            if self.server.idle_video == 'parallel':
+                page = page.replace('</video></div>',
+                                    '</video><video id="second" muted playsinline preload="auto"'
+                                    ' width="160" height="90" src="/fixture.mp4"></video></div>')
+            self.wfile.write(page.encode())
             return
         if url.path == '/file':
             self.send_response(200)
@@ -206,12 +220,15 @@ class Site(BaseHTTPRequestHandler):
 
 
 def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, clipboard=False, direct_profile=False,
-                output_density=False):
+                output_density=False, idle_video=None):
+    video = video or idle_video is not None
     with tempfile.TemporaryDirectory(prefix='ml-browser.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), Site))
         server.requests, server.views = [], []
-        server.video = video_fixture(work / 'fixture.mp4') if video else None
+        duration = 36 if idle_video == 'parallel' else 25 if idle_video else 20
+        server.video = video_fixture(work / 'fixture.mp4', duration) if video else None
+        server.idle_video = idle_video
         server.clipboard = clipboard
         server.output_density = output_density
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -230,7 +247,9 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
                MAINLINE_SHELL_BROWSER_HOST_RULES='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
         if cpu:
             env['MAINLINE_SHELL_GPU'] = str(work / 'absent-gles')
-        if output_density:
+        if idle_video:
+            env['MAINLINE_TEST_IDLE_SECONDS'] = '8'
+        if output_density or idle_video:
             env.update(WAYLAND_DEBUG='client', MAINLINE_SHELL_PROFILE='1')
         downloads = Path(env['HOME']) / 'Received over Browser'
         (Path(env['XDG_CONFIG_HOME']) / 'user-dirs.dirs').write_text('XDG_DOWNLOAD_DIR="$HOME/Received over Browser"\n')
@@ -255,7 +274,7 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
             socket_pattern = 'ml-mobile.*/wayland-*'
         trace = result / 'session.log'
         session = stack.enter_context(process(command, env, trace))
-        if output_density:
+        if output_density or idle_video:
             env.pop('WAYLAND_DEBUG')
         runtime = Path(env['XDG_RUNTIME_DIR'])
         display = wait_for(lambda: next((path for path in runtime.glob(socket_pattern) if path.is_socket()), None),
@@ -720,6 +739,117 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
                 if rgb[channel] > 225 and all(rgb[index] < 30 for index in range(3) if index != channel):
                     return rgb
 
+            if idle_video:
+                timeout = 8
+                head = state()['outputs'][0]['name']
+
+                def locked():
+                    return subprocess.run([control, 'focus-output', head], env=env, timeout=3,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0
+
+                def requests():
+                    wayland = trace.read_text(errors='replace')
+                    active = re.findall(r'-> zwp_idle_inhibit_manager_v1[#@]\d+\.create_inhibitor\(', wayland)
+                    dropped = re.findall(r'-> zwp_idle_inhibitor_v1[#@]\d+\.destroy\(', wayland)
+                    return len(active), len(dropped)
+
+                if idle_video == 'static':
+                    assert not locked(), 'the paused browser page was already locked on entry'
+                    wait_for(locked, 'regular timeout on the paused browser page', session, timeout=timeout+3)
+                    assert requests() == (0, 0), requests()
+                    frame('static-locked')
+                    (result / 'idle-video-receipt.json').write_text(json.dumps({'case': idle_video, 'requests': requests()}))
+                    return
+
+                since = len(server.views)
+                click(72, 172)
+                inline = wait_for(lambda: video_state(since, (358, 510), '', .2), 'playing inline video', session)
+                wait_for(lambda: colour('idle-inline-red', 168, 658, 0), 'red inline video pixels', session)
+                dimensions, target, sample = (358, 510), '', (168, 658)
+                if idle_video == 'fullscreen-pause':
+                    click(72, 220)
+                    dimensions, target, sample = (390, 630), 'div', (390, 630)
+                    wait_for(lambda: video_state(since, dimensions, target), 'playing fullscreen video', session)
+
+                start = time.monotonic()
+                wait_for(lambda: requests()[0], 'Chromium video acquired the surface inhibitor', session)
+                while time.monotonic() - start < 2 * timeout + .25:
+                    assert not locked(), 'session locked during visible Chromium playback'
+                    time.sleep(.25)
+                elapsed = time.monotonic() - start
+                last = video_state(since, dimensions, target, 2 * timeout)
+                assert last and colour('idle-video-blue', *sample, 2), last
+                acquired, released = requests()
+                assert acquired == released + 1, (acquired, released)
+                if idle_video == 'manual-lock':
+                    started = time.monotonic()
+                    stack.enter_context(process([lib / 'mainline-shell', '--wayland', '--lock'],
+                                                env, result / 'manual-lock.log'))
+                    wait_for(locked, 'explicit lock during Chromium playback', session, timeout=3)
+                    frame('idle-video-locked')
+                    receipt = {'case': idle_video, 'playing_without_input_s': elapsed,
+                               'lock_after_request_s': time.monotonic() - started, 'requests': requests()}
+                    (result / 'idle-video-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+                    return
+
+                if idle_video in ('pause', 'fullscreen-pause', 'parallel'):
+                    if idle_video == 'fullscreen-pause':
+                        resumed = len(server.views)
+                        press(1)
+                        wait_for(lambda: video_state(resumed, (358, 510), ''), 'inline video after Escape', session)
+                        wait_for(lambda: colour('idle-video-restored', 168, 658, 2), 'restored inline video', session)
+                    if idle_video == 'parallel':
+                        click(72, 430)
+                        wait_for(lambda: not colour('idle-first-video-hidden', *sample, 2),
+                                 'first video hidden', session)
+                        until = time.monotonic() + timeout + .25
+                        while time.monotonic() < until:
+                            assert not locked() and requests()[1] == released
+                            time.sleep(.25)
+                        assert float(server.views[-1]['secondTime'][0]) >= 2 * timeout
+                        assert server.views[-1]['secondPaused'] == ['false']
+                    paused = len(server.views)
+                    click(72, 172)
+                    pause_sample = wait_for(lambda: next((row for row in server.views[paused:]
+                        if row.get('paused') == ['true'] and float(row['time'][0]) < duration - 1
+                        and row['secondPaused'] == ['true']), None), 'browser media explicitly paused', session)
+                elif idle_video == 'hidden':
+                    click(72, 430)
+                    assert video_state(since, dimensions, target, 2 * timeout)
+                    wait_for(lambda: not colour('idle-video-hidden', *sample, 2), 'the active video was hidden', session)
+                    assert server.views[-1]['paused'] == ['false']
+                elif idle_video == 'close-tab':
+                    click_control('Tabs: 1', height=48)
+                    click_control('Close tab', last=True, height=48)
+                elif idle_video == 'engine-crash':
+                    engine = os.fsencode(web_session.engine_path())
+                    profile = Path(env['XDG_DATA_HOME']) / 'mainline-shell/browser/chromium'
+                    pid = int(os.readlink(profile / 'SingletonLock').rsplit('-', 1)[1])
+                    pidfd = os.pidfd_open(pid)
+                    try:
+                        # Chromium can rewrite argv as one space-separated process title.
+                        command = Path(f'/proc/{pid}/cmdline').read_bytes().replace(b'\0', b' ').split()
+                        assert command[0] == engine and b'--remote-debugging-pipe' in command
+                        assert b'--user-data-dir=' + os.fsencode(profile) in command
+                        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                    finally:
+                        os.close(pidfd)
+                wait_for(lambda: requests()[1] > released, 'browser released the idle inhibitor', session,
+                         timeout=timeout+3)
+                start_release = time.monotonic()
+                assert not locked(), 'browser inhibitor release did not start a fresh timeout'
+                wait_for(locked, 'regular timer after Chromium video stopped or became hidden', session,
+                         timeout=timeout+3)
+                lock_after = time.monotonic() - start_release
+                assert lock_after >= timeout - .5, lock_after
+                frame('idle-video-locked')
+                (result / 'idle-video-receipt.json').write_text(json.dumps({
+                    'case': idle_video, 'idle_seconds': timeout, 'playing_without_input_s': elapsed,
+                    'first_media_sample': inline, 'last_media_sample': last, 'requests': requests(),
+                    'explicit_pause_sample': pause_sample if idle_video in ('pause', 'fullscreen-pause', 'parallel') else None,
+                    'lock_after_release_s': lock_after}, indent=2) + '\n')
+                return
+
             engine = web_session.engine_path()
             version = subprocess.run([engine, '--version'], capture_output=True, text=True, timeout=20).stdout.strip()
             results = {'engine_version': version}
@@ -1003,6 +1133,9 @@ def main():
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--video', action='store_true',
                           help='Verify decoded mobile video through the direct Wayland browser profile')
+    scenario.add_argument('--idle-video', choices=('pause', 'fullscreen-pause', 'hidden', 'end', 'static', 'parallel',
+                                                   'close-tab', 'engine-crash', 'manual-lock'),
+                          help='Check video idle inhibition and release in the native Chromium profile')
     scenario.add_argument('--clipboard', action='store_true',
                           help='Verify ordinary Wayland text paste in browser forms')
     scenario.add_argument('--output-density', action='store_true',
@@ -1013,11 +1146,11 @@ def main():
                         help='Record the explicit fallback on a runner that denies browser sandbox setup')
     options = parser.parse_args()
     options.artifacts.mkdir(parents=True, exist_ok=True)
-    if (options.video or options.clipboard) and options.allow_sandbox_fallback:
-        parser.error('Video and clipboard tests require an operational WebKit sandbox')
+    if (options.video or options.idle_video or options.clipboard) and options.allow_sandbox_fallback:
+        parser.error('Video and clipboard tests require an operational Chromium sandbox')
     run_browser(options.stage.resolve(), options.artifacts.resolve(), options.cpu,
                 options.allow_sandbox_fallback, options.video, options.clipboard, options.direct_profile,
-                options.output_density)
+                options.output_density, options.idle_video)
 
 
 if __name__ == '__main__':

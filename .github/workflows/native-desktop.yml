@@ -210,6 +210,8 @@ jobs:
           else
             /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_browser_viewport.py" \
               --stage "$stage" --artifacts "$out/browser-viewport" --4k
+            /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_browser.py" \
+              --stage "$mobile_stage" --artifacts "$out/mobile-browser/video-idle" --cpu --idle-video pause
           fi
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_desktop_deferred_restore.py" \
             --stage "$stage" --artifacts "$out/deferred-restore"
