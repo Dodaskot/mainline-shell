@@ -207,6 +207,11 @@ struct mainline_server {
 	struct wlr_seat *seat;
 	struct wlr_idle_notifier_v1 *idle_notifier;
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+	struct wlr_backend *parent_idle_backend;
+	struct wl_registry *parent_idle_registry;
+	struct zwp_idle_inhibit_manager_v1 *parent_idle_manager;
+	struct wl_listener parent_idle_destroy;
+	uint32_t parent_idle_name;
 	struct wl_event_source *idle_timer;
 	uint64_t idle_last;
 	bool idle_blanked, idle_requested, idle_inhibited;
@@ -264,6 +269,7 @@ struct mainline_output {
 	struct wl_list link;
 	struct mainline_server *server;
 	struct wlr_output *wlr_output;
+	struct zwp_idle_inhibitor_v1 *parent_inhibitor;
 	struct wl_listener frame;
 	struct wl_listener present;
 	struct wl_listener screenshot_commit;
@@ -433,6 +439,7 @@ static enum caption_target caption_accessibility_focused(const struct mainline_t
 #include "window-dock-motion.h"
 #include "window-light.h"
 #include "window-decoration.h"
+#include "idle-parent-wayland.h"
 #include "caption-accessibility.h"
 #include "scene-glass.h"
 #include "overview-preview.h"
@@ -2239,6 +2246,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
 	struct mainline_server *server = output->server;
+	parent_idle_output(output, false);
 	if (server->screenshot_output == output) cancel_screenshot(server);
 	mobile_rotation_finish(output);
 	overview_output_removed(server, output->wlr_output);
@@ -2377,6 +2385,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	watch_output_drm(output);
 
 	wl_list_insert(&server->outputs, &output->link);
+	parent_idle_attach(output);
 
 	struct wlr_output_layout_output *l_output = wlr_output_layout_add_auto(server->output_layout,
 		wlr_output);

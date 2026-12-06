@@ -4,7 +4,9 @@ CC ?= cc
 CFLAGS ?= -O2 -g
 CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -I.protocols
 WAYLAND_SCANNER ?= wayland-scanner
-COMPOSITOR_PKGS = wlroots-0.20 wayland-server xkbcommon json-c libdrm libinput pangocairo fontconfig libpng
+COMPOSITOR_PKGS = wlroots-0.20 wayland-server wayland-client xkbcommon json-c libdrm libinput pangocairo fontconfig libpng
+WAYLAND_PROTOCOLS ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
+IDLE_INHIBIT_XML = $(WAYLAND_PROTOCOLS)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
 COMPOSITOR_ACCESSIBILITY ?= $(shell $(PKG_CONFIG) --exists atk atk-bridge-2.0 && printf 1)
 ifeq ($(COMPOSITOR_ACCESSIBILITY),1)
 CPPFLAGS += -DMAINLINE_HAS_CAPTION_ACCESSIBILITY
@@ -23,16 +25,17 @@ endif
 COMPOSITOR_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(COMPOSITOR_PKGS))
 COMPOSITOR_LIBS = $(shell $(PKG_CONFIG) --libs $(COMPOSITOR_PKGS))
 COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-window-light-v1.c \
-	.protocols/mainline-overview-v1.c .protocols/wlr-foreign-toplevel-management-unstable-v1.c
+	.protocols/mainline-overview-v1.c .protocols/wlr-foreign-toplevel-management-unstable-v1.c \
+	.protocols/idle-inhibit-v1.c
 .PHONY: all clean check-mobile-panel-scale
 all: mainline-compositor mainline-desktop-control
 
 .protocols/mobile-rotation-touch: CPPFLAGS += -DMAINLINE_TEST_ROTATION_TOUCH
 .protocols/mobile-rotation-touch: rotation-touch-fixture.h
-mainline-compositor .protocols/mobile-rotation-touch: mainline.c desktop-protocol.h session-lock.h bindings-config.h bindings-input.h \
+mainline-compositor .protocols/mobile-rotation-touch: mainline.c desktop-protocol.h session-lock.h idle-parent-wayland.h bindings-config.h bindings-input.h \
 		workspaces.h output-recovery.h screenshot.h window-transitions.h window-geometry-motion.h window-dock-motion.h window-light.h window-decoration.h window-client.h xwayland-desktop.h caption-accessibility.h scene-glass.h scene-glass-gles.h overview-preview.h mobile-rotation.h mobile-panel-scale.h $(COMPOSITOR_PROTOCOLS) \
 		.protocols/mainline-desktop-v1.server.h .protocols/mainline-window-light-v1.server.h \
-		.protocols/mainline-overview-v1.server.h \
+		.protocols/mainline-overview-v1.server.h .protocols/idle-inhibit-v1.client.h \
 		.protocols/wlr-layer-shell-unstable-v1-protocol.h ../ui/theme_file_format.h ../ui/desktop_geometry.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter $(COMPOSITOR_CFLAGS) mainline.c $(COMPOSITOR_PROTOCOLS) $(LDFLAGS) -o $@ $(COMPOSITOR_LIBS)
 
@@ -63,6 +66,14 @@ mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.clien
 	$(WAYLAND_SCANNER) server-header $< $@
 
 .protocols/wlr-foreign-toplevel-management-unstable-v1.c: ../ui/wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml
+	mkdir -p .protocols
+	$(WAYLAND_SCANNER) private-code $< $@
+
+.protocols/idle-inhibit-v1.client.h: $(IDLE_INHIBIT_XML)
+	mkdir -p .protocols
+	$(WAYLAND_SCANNER) client-header $< $@
+
+.protocols/idle-inhibit-v1.c: $(IDLE_INHIBIT_XML)
 	mkdir -p .protocols
 	$(WAYLAND_SCANNER) private-code $< $@
 
