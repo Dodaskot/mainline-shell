@@ -59,7 +59,8 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
     settings.mkdir(parents=True)
     (settings/'settings.json').write_text('{"theme":"daylight","language":0,"effects":1}')
     (home/'Documents').mkdir()
-    env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_MOBILE_SCALE=str(scale),
+    # The launcher accepts an integer fallback; output management sets the actual DPI below.
+    env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_MOBILE_SCALE=str(round(scale)),
                MAINLINE_SHELL_GPU='0', MAINLINE_SHELL_PROFILE='1', MAINLINE_TEST_ROTATION_TRACE='1',
                WLR_RENDERER='pixman', XDG_DATA_DIRS=str(stage/'share')+':/usr/local/share:/usr/share',
                DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={runtime}/absent-system')
@@ -71,6 +72,9 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
         os.mkfifo(touch_fifo,0o600)
         env['MAINLINE_TEST_ROTATION_TOUCH_FIFO'] = str(touch_fifo)
     receipt = {'scale': scale, 'captures': {}, 'pass': False}
+
+    def raster_size(logical):
+        return tuple(round(extent * scale) for extent in logical)
 
     def save():
         (out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
@@ -102,7 +106,7 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
             receipt['captures'][tag] = dict(begin_ns=start, copied_ns=copied, present_ns=present, end_ns=time.monotonic_ns(),
                                             commit=seq, transform=tx, cover=kind, size=image.size)
             save()
-            assert image.size == tuple(n*scale for n in logical), (tag,image.size,logical)
+            assert image.size == raster_size(logical), (tag,image.size,logical)
             assert cover is None or cover == kind, (tag,kind)
             assert transform is None or transform == tx, (tag,tx)
             assert present is not None, (tag, seq, 'no present receipt')
@@ -162,7 +166,7 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
             captures = receipt['captures']
             lower = captures[preview_tag]['copied_ns']
             transform = captures[settled_tag]['transform']
-            buffer_size = tuple(n*scale for n in logical)
+            buffer_size = raster_size(logical)
 
             def matching_present():
                 profile = log.read_text()
@@ -272,7 +276,7 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                     (out/'locked-output-request.log').write_text(denied.stderr)
                     assert denied.returncode != 0 and re.search(r'zwlr_output_configuration_v1[#@]\d+\.failed\(\)', denied.stderr)
                 # The resumed Shell can commit its new layout under the lock.
-                width, height = (value*scale for value in LANDSCAPE)
+                width, height = raster_size(LANDSCAPE)
                 buffer_commit = re.compile(
                     rf'create_buffer\(new id (wl_buffer[#@]\d+), 0, {width}, {height}, [^\n]+\).*?'
                     r'(wl_surface[#@]\d+)\.attach\(\1, [^\n]+\).*?\2\.commit\(\)', re.DOTALL)
@@ -288,8 +292,8 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                                           'resumed_commit_under_lock': True}
 
         try:
-            w,h = PORTRAIT
-            command('wlr-randr','--output','HEADLESS-1','--custom-mode',f'{w*scale}x{h*scale}@60Hz','--scale',str(scale))
+            w,h = raster_size(PORTRAIT)
+            command('wlr-randr','--output','HEADLESS-1','--custom-mode',f'{w}x{h}@60Hz','--scale',str(scale))
             pid_path = display.parent/'mainline-shell/shell.pid'
             pid = int(wait_for(lambda: pid_path.read_text() if pid_path.exists() else None,'renderer pid',session))
             visible('home',PORTRAIT,('Favorites','Files'))
@@ -317,7 +321,7 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                     # navigation surface may remain above the fallback.
                     time.sleep(2.1)
                     fallback = capture('unresponsive-fallback',PORTRAIT,'fallback',0)
-                    page = fallback.crop((0,0,fallback.width,fallback.height-72*scale))
+                    page = fallback.crop((0,0,fallback.width,fallback.height-round(72*scale)))
                     assert ImageStat.Stat(page).stddev == [0,0,0], 'stale page visible after expiry'
                     assert max(abs(a-b) for a,b in zip(fallback.getpixel((10,10)),MATTE))<=2
                     command('wlr-randr','--json')
@@ -350,11 +354,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stage',type=Path,required=True)
     parser.add_argument('--artifacts',type=Path,required=True)
-    parser.add_argument('--scale',type=int,required=True,choices=(1,2))
+    parser.add_argument('--scale',type=float,required=True,choices=(1,1.25,1.5,2))
     parser.add_argument('--lock-during-preview',action='store_true',help='also lock a stalled native mobile session')
     parser.add_argument('--touch-compositor',type=Path,
                         help='also test active touches with the .protocols/mobile-rotation-touch test compositor')
     args = parser.parse_args()
     exercise(args.stage.resolve(),args.artifacts.resolve(),args.scale,args.lock_during_preview,
              args.touch_compositor.resolve() if args.touch_compositor else None)
-    print(f'PASS mobile rotation preview and recovery at {args.scale*100}%')
+    print(f'PASS mobile rotation preview and recovery at {args.scale*100:g}%')
