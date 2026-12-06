@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import subprocess
@@ -137,7 +138,7 @@ class TerminalAccessibility:
         return wait_for(bounds, f"visible accessible {name} touch control", self.session)
 
 
-def exercise(stage, control, result):
+def exercise(stage, control, result, scale_transition=False, cpu=False):
     with tempfile.TemporaryDirectory(prefix="ml-mob-term.", dir="/tmp") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
@@ -150,11 +151,17 @@ def exercise(stage, control, result):
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2",
                    LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", GDK_BACKEND="wayland",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system", GTK_USE_PORTAL="0", SHELL="/bin/sh")
+        if scale_transition:
+            env.update(MAINLINE_SHELL_PROFILE="1", WAYLAND_DEBUG="client")
+        if cpu:
+            env["MAINLINE_SHELL_GPU"] = "0"
         settings = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
         settings.mkdir(mode=0o700)
         (settings / "settings.json").write_text(json.dumps({"theme": "daylight", "effects": 2, "language": 0}))
         session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"], env,
                                               result / "session.log"))
+        if scale_transition:
+            env.pop("WAYLAND_DEBUG")
         runtime = Path(env["XDG_RUNTIME_DIR"])
         display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*") if path.is_socket()), None),
                            "private mobile Wayland display", session)
@@ -242,8 +249,14 @@ def exercise(stage, control, result):
 
         modes = stage / "lib/mainline-shell/mainline-shell-output-modes"
         head = state()["outputs"][0]
-        run(modes, "--transform", head["name"], "90")
-        wait_for(lambda: state()["outputs"][0]["transform"] == "90", "portrait output", session)
+        if scale_transition:
+            run("wlr-randr", "--output", head["name"], "--custom-mode", "800x1280@60Hz",
+                "--scale", "2", "--transform", "normal")
+            wait_for(lambda: state()["outputs"][0]["rect"]["width"] == 400
+                     and state()["outputs"][0]["rect"]["height"] == 640, "400 × 640 portrait", session)
+        else:
+            run(modes, "--transform", head["name"], "90")
+            wait_for(lambda: state()["outputs"][0]["transform"] == "90", "portrait output", session)
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
 
@@ -290,6 +303,68 @@ def exercise(stage, control, result):
         assert portrait["sizes"][-1]["columns"] == start["sizes"][-1]["columns"], portrait
         assert portrait["sizes"][-1]["rows"] >= 4, ("rows above the keyboard", portrait)
         screen("05-portrait-keyboard")
+        if scale_transition:
+            log_path = result / "session.log"
+            phases = []
+            expected_input = b""
+            for percentage in (125, 150, 100, 200):
+                scale = percentage / 100
+                size = (round(400 * scale), round(640 * scale))
+                offset = log_path.stat().st_size
+                run("wlr-randr", "--output", head["name"], "--scale", str(scale),
+                    "--custom-mode", f"{size[0]}x{size[1]}@60Hz")
+
+                def terminal_presented():
+                    log = log_path.read_bytes()[offset:].decode(errors="replace")
+                    canvas = log.partition(f"mobile canvas scale={round(120 * scale)} ")[2]
+                    frames = re.findall(r"^shell-profile terminal frame=(\d+) ", canvas, re.M)
+                    if not frames:
+                        return None
+                    presented = f"shell-profile presented frame={frames[-1]} "
+                    if presented not in canvas:
+                        return None
+                    if not cpu and f"shell-profile glass frame={frames[-1]} " not in canvas:
+                        return None
+                    return int(frames[-1])
+
+                frame_id = wait_for(terminal_presented, f"presented Terminal at {percentage}%", session)
+                click(button("w"))
+                expected_input += b"w"
+                live = wait_for(lambda: (current := pty()) and current["received"] == expected_input.hex() and current,
+                                "same PTY accepts input after changing DPI", session)
+                label = f"density-{percentage}"
+                marker = wait_for(lambda: word(label, "PTY"), "painted PTY text at the new DPI", session)
+                with Image.open(result / f"{label}.png") as image:
+                    assert image.size == size
+                phases.append({"percentage": percentage, "size_px": size, "frame": frame_id, "pty": live})
+                (result / "density-receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+                assert live["pid"] == portrait["pid"]
+                assert live["sizes"] == portrait["sizes"], live["sizes"]
+                if percentage == 125:
+                    click(marker)
+                    click(marker)
+                    copy_started = log_path.stat().st_size
+                    press(46, 5)  # Ctrl+Shift+C
+                    wait_for(lambda: re.search(r'wl_data_device[#@]\d+\.selection\(wl_data_offer',
+                                               log_path.read_bytes()[copy_started:].decode(errors="replace")),
+                             "Wayland delivered the selected word's clipboard offer", session)
+                    press(47, 5)  # Ctrl+Shift+V
+                    expected_input += b"PTY"
+                    try:
+                        wait_for(lambda: pty()["received"] == expected_input.hex(),
+                                 "word selected in the fractional pixel grid and pasted", session)
+                    except RuntimeError as error:
+                        screen("fractional-copy-failed")
+                        raise RuntimeError(f"{error}; click={marker}; PTY={pty()}") from error
+                    click((marker[0] + 50, marker[1] + 40))  # Clear the highlight before the next OCR capture.
+
+            click(button("Keyboard"))
+            restored = wait_for(lambda: (current := pty())
+                                and len(current["sizes"]) == len(portrait["sizes"]) + 1 and current,
+                                "SIGWINCH on hiding the keyboard after scale changes", session)
+            assert restored["sizes"][-1] == dict(start["sizes"][-1], signal="SIGWINCH")
+            return {"scale_transition": phases, "before_keyboard": start, "keyboard_open": portrait,
+                    "keyboard_closed": restored, "cpu_requested": cpu}
         # The Recovery keyboard on the page types into the PTY: its own key w.
         click(button("w"))
         wait_for(lambda: "77" in pty()["received"], "a page key typed into the PTY", session)
@@ -375,8 +450,12 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--desktop-control", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--scale-transition", action="store_true", help="keep the PTY grid through live DPI changes")
+    parser.add_argument("--cpu", action="store_true", help="use CPU glass for the Terminal page")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
-    receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve())
+    receipt = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(),
+                       args.scale_transition, args.cpu)
     (args.results / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
-    print("PASS mobile Terminal page, current-user PTY, SIGWINCH, selection and Unicode clipboard")
+    print("PASS mobile Terminal DPI and PTY grid" if args.scale_transition else
+          "PASS mobile Terminal page, current-user PTY, SIGWINCH, selection and Unicode clipboard")
