@@ -658,7 +658,10 @@ static bool shell_wl_surface_draw(ShellWlSurface *s,App *a){
             gg.under=surface_glass.under;gg_mode=true;gg_count=0;
             optical_begin(a->pixels);
         }
+        surface_glass.icons.count=0;
+        ml_glass_icon_recording=optics?&surface_glass.icons:NULL;
         s->spec.ops->render(s,a);
+        ml_glass_icon_recording=NULL;
         if(!optics)break;
         shell_wl_glass_groups(&s->layout);
         bool ok=surface_glass_finish(a,MIN(NH,nx(s->strip_rows+SHELL_WL_STRIP_GAP)));

@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "glass_mask.h"
 
 typedef void*GgEGLDisplay;typedef void*GgEGLConfig;typedef void*GgEGLContext;typedef void*GgEGLSurface;typedef void*GgEGLImage;typedef int32_t GgEGLint;
 typedef unsigned int GgGLuint;typedef int GgGLint;typedef int GgGLsizei;typedef unsigned int GgGLenum;typedef float GgGLfloat;
@@ -57,6 +58,9 @@ typedef unsigned int GgGLuint;typedef int GgGLint;typedef int GgGLsizei;typedef 
 #define GG_GL_TEXTURE_2D 0x0DE1
 #define GG_GL_RGBA 0x1908
 #define GG_GL_RGBA8 0x8058
+#define GG_GL_RG 0x8227
+#define GG_GL_RG16F 0x822F
+#define GG_GL_HALF_FLOAT 0x140B
 #define GG_GL_UNSIGNED_BYTE 0x1401
 #define GG_GL_FLOAT 0x1406
 #define GG_GL_TEXTURE_MIN_FILTER 0x2801
@@ -149,6 +153,8 @@ typedef struct{float w,h,r,b;int x,y,cw,ch;}GgGeometryEntry;
 #define GG_GEOMETRY_H 2048
 #define GG_GEOMETRY_ENTRIES 192
 #define GG_LEVELS 24
+#define GG_MASK_TEXTURES 48
+enum { GG_MASK_MARGIN = 12, GG_MASK_SCENE_SIZE = GG_MASK_MAX + 2 * GG_MASK_MARGIN };
 typedef struct{
     void*egl_lib,*gl_lib;GgEGLDisplay display;GgEGLContext context;bool started,dmabuf;
     int variant;                  /* which variant of a shader is being compiled: GG_PLAIN, GG_ROOT_V (a root pane's rim), GG_INTERIOR (a pane's flat middle) */
@@ -173,7 +179,14 @@ typedef struct{
     bool readable,no_surface_reflections;int readable_count,readable_light;GgGLuint prog_readable,prog_copy,prog_shadow,prog_glass,prog_root,prog_in,prog_inlay,prog_inlay_flat,prog_root_cached;bool root_cache_attempted,lower_attempted,geometry_all;
     GgGLuint geometry;bool geometry_enabled;int geometry_count,geometry_x,geometry_y,geometry_row;
     GgGeometryEntry geometry_entry[GG_GEOMETRY_ENTRIES];
-    struct{GgGLint printPower,L,power,mode,env0,env1,mat0,mat1,matb,matc,matd,mate,matf,matg,eta,lite,hh,sun,nf,roomView,crownBeam,viewShift,entrySlope,eyeDelta,flatView,flatSlope,roomFront,roomTangent,roomUp,crownNormal,crownAxisU,crownAxisV,res,geoScale;}u[8];   /* of prog_shadow, prog_glass, prog_root, prog_in */
+    struct {
+        GgGLuint program, scene, fbo, vao, buffer;
+        GgGLint scene_box;
+        bool attempted;
+        uint64_t clock;
+        struct { GgGLuint texture; uint64_t serial, used; } fields[GG_MASK_TEXTURES];
+    } mask;
+    struct{GgGLint printPower,L,power,mode,env0,env1,mat0,mat1,matb,matc,matd,mate,matf,matg,eta,lite,hh,sun,nf,roomView,crownBeam,viewShift,entrySlope,eyeDelta,flatView,flatSlope,roomFront,roomTangent,roomUp,crownNormal,crownAxisU,crownAxisV,res,geoScale;}u[9];
     GgGLint transfer_weights[3][4],transfer_on,u_shadow,lower_active,lower_base,lower_rows_shadow,lower_rows_light;
     char renderer[96],version[64],error[160];
     bool inlaid[GG_PANES];
@@ -235,6 +248,9 @@ static const char*GG_VS=
     " fluxShape.y=1.-smoothstep(.025,.20,best);\n"
     "}\n"
     "  lowerCell=gl_InstanceID+lowerBase;vec4 b=a_box;\n"
+    "#ifdef MASKED\n"
+    "  b=a_box+vec4(-a_prm.x,-a_prm.x,a_prm.x,a_prm.x);\n"
+    "#else\n"
     "  if(mode==1.){\n"
     /* The receiver fades to the blend identity at this signed distance.
        Its entire rounded support fits in this rectangle at every light pose. */
@@ -253,6 +269,7 @@ static const char*GG_VS=
     "      if(part==0)b=vec4(i.x,e_.y,i.z,e_.w);else if(part==1)b=vec4(e_.x,i.y,i.x,i.w);else b=vec4(i.z,i.y,e_.z,i.w);}\n"
     "    b=vec4(max(b.xy,a_box.xy),min(b.zw,a_box.zw));\n"
     "  }\n"
+    "#endif\n"
     "  b=vec4(max(b.xy,a_clip.xy),min(b.zw,a_clip.zw));b.zw=max(b.zw,b.xy);vec2 p=mix(b.xy,b.zw,c);\n"
     "  float T=a_prm.y*a_prm.z*(a_prm.w>1.5?1.22:1.);vec3 sg=-log(clamp(a_tint.rgb,.02,1.))/max(T,1.)*a_tint.a;\n"
     "  float sky=.5+.5*L.z,faceF=mat0.x*matg.z,travel=T;if(a_prm.w>1.5){sky=flatView.x;faceF=flatView.y;travel*=flatView.z;}vec3 trans=exp(-sg*travel);\n"
@@ -780,6 +797,19 @@ static const char*GG_GLASS_FS=
     "in vec2 uv;flat in vec4 box,prm,geo,sampleBox,sceneClip;flat in mediump vec4 tint,glow,look;flat in mediump vec3 flat_a,flat_b;flat in vec3 sig;out mediump vec4 o;\n"
     "uniform sampler2D frame,under,geometry,surround;uniform vec2 res;uniform float power,geoScale;\n"   /* the vertex shader's too: the same precision */
     "uniform vec3 env0,env1,eta,hh3,sun;uniform vec4 mat0,mat1,matb,matc,matd,mate,matg,lite;uniform vec2 nf;\n"   /* lite: the light along the screen, a lift's throw, its height; hh3: the half vector of the light and the eye; sun: the light's direction for the mirrored room; nf: the flat face's two glints (what a rim's are less); mat0: fresnel0 glint sheen caustic; mat1: rim edge_dark band shade; matb: band_at band_soft inner band_near; matc: wall */
+    "#ifdef MASKED\n"
+    "uniform sampler2D maskField,maskScene;uniform vec4 maskSceneBox;\n"
+    "vec2 fieldAt(vec2 p){\n"
+    "  vec2 full=vec2(textureSize(maskField,0));\n"
+    "  vec2 at=(p-box.xy)*geoScale+1.,sampleAt=clamp(at,vec2(.5),full-.5);\n"
+    "  vec2 value=texture(maskField,sampleAt/full).rg;\n"
+    "  return vec2((value.x-length(at-sampleAt))/geoScale,value.y);\n"
+    "}\n"
+    "vec3 maskBackdrop(vec2 p){\n"
+    "  vec2 at=clamp(p*geoScale-maskSceneBox.xy,vec2(.5),maskSceneBox.zw-.5);\n"
+    "  return texture(maskScene,at/vec2(textureSize(maskScene,0))).rgb;\n"
+    "}\n"
+    "#endif\n"
     "float sdb(vec2 p,vec4 b,float r,out vec2 g){vec2 c=(b.xy+b.zw)*.5,h=(b.zw-b.xy)*.5-r,q=abs(p-c)-h;"
     "  vec2 s=sign(p-c);vec2 m=max(q,0.);float out_=length(m);float in_=min(max(q.x,q.y),0.);"
     "  if(out_>0.)g=s*m/out_;else g=(q.x>q.y)?vec2(s.x,0.):vec2(0.,s.y);return out_+in_-r;}\n"
@@ -804,7 +834,25 @@ static const char*GG_GLASS_FS=
     "#endif\n"
     "  return delta+wide;}\n"
     "void main(){\n"
-    "  vec2 p=uv*res,g;float d=-sdb(p,box,prm.x,g);\n"
+    "  vec2 p=uv*res,g;\n"
+    "#ifdef MASKED\n"
+    "  vec2 field=fieldAt(p);float d=max(field.x,0.);\n"
+    "  float coverage=field.y*prm.w;\n"
+    "  vec3 un=maskBackdrop(p);\n"
+    "  vec4 fr=vec4(un,1.),backing=vec4(un,0.);\n"
+    "  vec2 shadowOffset=lite.xy*lite.z*glow.a;\n"
+    "  float projected=fieldAt(p+shadowOffset).x;\n"
+    "  float penumbra=max(.7,.68*glow.a);\n"
+    "  float touch=exp(-max(0.,-field.x)/penumbra);\n"
+    "  float shade=prm.w*min(glow.a,1.)*clamp(power,0.,1.);\n"
+    "  float shadow=shade*(.19*smoothstep(-penumbra,penumbra,projected)+.14*touch);\n"
+    "  vec3 receiver=un*(1.-shadow)+tint.rgb*(shadow*.14);\n"
+    "  if(coverage<=0.){if(shadow<.002)discard;o=vec4(receiver,1.);return;}\n"
+    "  vec2 dx=vec2(.6/geoScale,0.),dy=dx.yx;\n"
+    "  g=vec2(fieldAt(p-dx).x-fieldAt(p+dx).x,fieldAt(p-dy).x-fieldAt(p+dy).x);\n"
+    "  g/=max(length(g),.001);\n"
+    "#else\n"
+    "  float d=-sdb(p,box,prm.x,g);\n"
     "  mediump vec4 fr=PX(texture(frame,uv));\n"
     /* Preserve lower panes at the transparent corners of a covering pane. */
     "  if(d<0.){discard;}\n"
@@ -816,6 +864,7 @@ static const char*GG_GLASS_FS=
     "  if(fr.a==0.){o=vec4(fr.rgb,1.);return;}\n"
     "#endif\n"
     "  mediump vec4 backing=PX(texture(under,uv));mediump vec3 un=backing.rgb;\n"
+    "#endif\n"
     "  float B=prm.y;vec2 lxy=lite.xy*(INLAID?smoothstep(.012,.34,lite.z):1.);\n"
     /* the wide highlight: across the pane toward the light (t 0 at its middle, 1 at its edge), and the far half a little darker */
     "  mediump float t=dot((p-(box.xy+box.zw)*.5)/((box.zw-box.xy)*.5),lxy);\n"
@@ -828,7 +877,11 @@ static const char*GG_GLASS_FS=
     "#ifdef GEOMETRY_ONLY\n"
     "  {\n"
     "#else\n"
+    "#ifdef MASKED\n"
+    "  if(false){\n"
+    "#else\n"
     "  if(geo.z>0.){\n"
+    "#endif\n"
     "#endif\n"
     "    vec2 local=min(p-box.xy,box.zw-p);ivec2 at=ivec2(geo.xy+clamp(floor(local*geoScale),vec2(0.),geo.zw-1.));vec4 shape=texelFetch(geometry,at,0);\n"
     "    D=shape.w*B;\n"
@@ -848,6 +901,10 @@ static const char*GG_GLASS_FS=
        A positive radius up to the flat top and a radius no larger than the inset's short half-side
        keep the shoulder smooth at corner centres and capsule axes. The normal below is the exact
        implicit derivative of this same surface; the outer rounded rectangle is unchanged. */
+    "#ifdef MASKED\n"
+    "  G=g;D=d;\n"
+    "  if(D>=B){vec3 top=maskBackdrop(p+viewShift*T);o=vec4(mix(receiver,top*flat_a+flat_b+wide,coverage),1.);return;}\n"
+    "#else\n"
     "  vec2 c=(box.xy+box.zw)*.5,qb=abs(p-c)-((box.zw-box.xy)*.5-prm.x);G=g;float r=prm.x,H=min(box.z-box.x,box.w-box.y)*.5;\n"
     "  float shrink=clamp(max(min(.5,r/(1.15*B)),1.-(H-r)/B),0.,1.),k=1.-shrink;D=r-max(qb.x,qb.y);\n"
     "  bool corner=min(qb.x,qb.y)+k*D>0.;vec2 v=vec2(0.);float ri=0.;\n"
@@ -863,6 +920,7 @@ static const char*GG_GLASS_FS=
     "#endif\n"
     "\n"
     "  if(corner)G=sign(p-c)*v/max(k*(v.x+v.y)+shrink*ri,1e-6);\n"
+    "#endif\n"
     /* the rim: a quarter superellipse (k 2.5) from the edge to the flat */
     "  float q=1.-D/B,qk=q*q*sqrt(q),base=max(1.-qk,0.);hh=T*pow(base,.4);\n"
     "  float slope=T/B*q*sqrt(q)*pow(max(base,1e-6),-.6);\n"
@@ -982,12 +1040,24 @@ static const char*GG_GLASS_FS=
     "  }else\n"
     "#endif\n"
     "  {\n"
+    "#ifdef MASKED\n"
+    "    vec2 origin=p+viewShift*hh;\n"
+    "    col.r=maskBackdrop(origin+N.xy*off.r).r;\n"
+    "    col.g=maskBackdrop(origin+N.xy*off.g).g;\n"
+    "    col.b=maskBackdrop(origin+N.xy*off.b).b;\n"
+    "#else\n"
     "    col.r=PX(texture(under,uv+off.r*inv)).r;\n"
     "    col.g=texture(under,uv+off.g*inv).g;\n"
     "    col.b=PX(texture(under,uv+off.b*inv)).b;\n"
+    "#endif\n"
     "  }\n"
     "  mediump float m1=1.-N.z,m2=m1*m1,F=mat0.x+(1.-mat0.x)*m2*m2*m1;\n"
     "  vec3 Rf=vec3(N.xy*(2.*cz),2.*cz*cz-1.);mediump float sky=.5+.5*dot(normalize(Rf),sun);\n"
+    "#ifdef MASKED\n"
+    "  float viewGrazing=1.-clamp(dot(vec3(0.,0.,1.)+eyeDelta,N),0.,1.);\n"
+    "  F=mat0.x+(1.-mat0.x)*pow(viewGrazing,5.);\n"
+    "  Rf+=reflect(-eyeDelta,N);sky=.5+.5*dot(normalize(Rf),sun);\n"
+    "#endif\n"
     "#ifndef ROOT\n"
     "  if(INLAID){vec3 eye=eyeDelta+vec3(0.,0.,1.);float grazing=1.-clamp(dot(eye,N),0.,1.);\n"
     "    F=mat0.x+(1.-mat0.x)*grazing*grazing*grazing*grazing*grazing;\n"
@@ -1168,7 +1238,11 @@ static const char*GG_GLASS_FS=
     "  }\n"
     "#endif\n"
     "  col=clamp(col,0.,1.);\n"
+    "#ifdef MASKED\n"
+    "  o=vec4(mix(receiver,col,coverage),1.);\n"
+    "#else\n"
     "  o=vec4(fr.rgb+fr.a*(col-un),1.);\n"
+    "#endif\n"
     "#endif\n"
     "}\n";
 /* The frames' texels: uploaded, their bytes B G R x are read as r g b a and turned here; imported as dma-bufs they come
@@ -1184,14 +1258,15 @@ static inline void gg_view_pose(Gg*g,const GgShared*shared,uint32_t serial){
     float inv=1.f/sqrtf(1.f+sx*sx+sy*sy);
     g->eye_delta[0]=sx*inv;g->eye_delta[1]=sy*inv;g->eye_delta[2]=inv-1.f;
 }
-enum{GG_PLAIN,GG_ROOT_V,GG_INTERIOR,GG_INLAY,GG_BUTTON_V,GG_GEOMETRY_ONLY=8,GG_RIM_ONLY=16,GG_FLAT_COMPLEMENT=32};
+enum{GG_PLAIN,GG_ROOT_V,GG_INTERIOR,GG_INLAY,GG_BUTTON_V,GG_GEOMETRY_ONLY=8,GG_RIM_ONLY=16,GG_FLAT_COMPLEMENT=32,GG_MASKED=64};
 static const char*gg_px_define(const Gg*g){
-    static char prefix[180];int variant=g->variant&7;
-    snprintf(prefix,sizeof(prefix),"#version 300 es\n#define PX(t) %s\n%s%s%s%s",g->shared?"(t)":"(t).bgra",
+    static char prefix[200];int variant=g->variant&7;
+    snprintf(prefix,sizeof(prefix),"#version 300 es\n#define PX(t) %s\n%s%s%s%s%s",g->shared?"(t)":"(t).bgra",
         variant==GG_ROOT_V?"#define ROOT 1\n":(variant==GG_INTERIOR?"#define INTERIOR 1\n":variant==GG_INLAY?"#define INLAY 1\n":variant==GG_BUTTON_V?"#define BUTTON 1\n":""),
         (g->variant&GG_GEOMETRY_ONLY)?"#define GEOMETRY_ONLY 1\n":"",
         (g->variant&GG_RIM_ONLY)?"#define RIM_ONLY 1\n":"",
-        (g->variant&GG_FLAT_COMPLEMENT)?"#define FLAT_COMPLEMENT 1\n":"");return prefix;
+        (g->variant&GG_FLAT_COMPLEMENT)?"#define FLAT_COMPLEMENT 1\n":"",
+        (g->variant&GG_MASKED)?"#define MASKED 1\n":"");return prefix;
 }
 static GgGLuint gg_shader(Gg*g,GgGLenum type,const char*body){
     const char*src[2]={body,body};int parts=1;
@@ -1316,6 +1391,7 @@ static void gg_configure_material(Gg *g,int k,GgGLuint program){
         gg_glUniform1i(gg_glGetUniformLocation(program,"frame"),0);
         if(k)gg_glUniform1i(gg_glGetUniformLocation(program,"geometry"),2);
 }
+#include "glass_gpu_mask_draw.h"
 /* Keep optional, scene-dependent programs out of the helper handshake.
    Both are ready before the first draw that can use them. */
 static void gg_lower_setup(Gg *g){
@@ -1650,10 +1726,10 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
         panel_world[axis][1]=radial*uy+v[1]*ux;
         panel_world[axis][2]=elevS*v[0]+elevC*v[2];
     }
-    GgGLuint ps[8]={g->prog_shadow,g->prog_glass,g->prog_root,g->prog_in,g->prog_inlay,g->prog_root_cached,g->prog_lower,g->prog_inlay_flat};
+    GgGLuint ps[9]={g->prog_shadow,g->prog_glass,g->prog_root,g->prog_in,g->prog_inlay,g->prog_root_cached,g->prog_lower,g->prog_inlay_flat,g->mask.program};
     float optical=g->optical>0.f?g->optical:1.f;
     float reflection=g->no_surface_reflections?0.f:1.f;
-    for(int k=0;k<8;k++){if(!ps[k])continue;gg_glUseProgram(ps[k]);gg_glUniform3f(g->u[k].L,lx,ly,lz);
+    for(int k=0;k<9;k++){if(!ps[k])continue;gg_glUseProgram(ps[k]);gg_glUniform3f(g->u[k].L,lx,ly,lz);
         gg_glUniform2f(g->u[k].res,(float)g->w*optical,(float)g->h*optical);if(g->u[k].geoScale>=0)gg_glUniform1f(g->u[k].geoScale,1.f/optical);gg_glUniform1f(g->u[k].power,power);gg_glUniform1f(g->u[k].mode,k==0?1.f:(k==3?3.f:2.f));
         gg_glUniform4f(g->u[k].roomView,room_x,room_y,rz,room_weight);gg_glUniform4f(g->u[k].lite,ux,uy,ce/(se>.25f?se:.25f),acosf(hz));gg_glUniform3f(g->u[k].hh,hx,hy,hz);gg_glUniform3f(g->u[k].sun,lx,ly,lz);gg_glUniform3f(g->u[k].eyeDelta,g->eye_delta[0],g->eye_delta[1],g->eye_delta[2]);gg_glUniform2f(g->u[k].entrySlope,lx*flatRay,ly*flatRay);
         gg_glUniform1f(g->u[k].printPower,g->print_light?fmaxf(0.f,fminf(1.f,power))*GG_PRINT_STEP:0.f);

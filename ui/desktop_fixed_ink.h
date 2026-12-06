@@ -45,6 +45,10 @@ static bool desktop_fixed_queue_image(App *a,int glyph,int x,int y,int size,uint
 
 static bool desktop_fixed_queue_symbol(App *a,int glyph,int x,int y,int size,uint32_t color)
 {
+    const char *name=glyph==FIXED_HOME_CAPTION?"home-grid-caption":
+                     glyph==ICON_THEME?"appearance-cube":mainline_material_icon_name(glyph);
+    if(mainline_record_glass_icon(a,name,(Rect){x,y,size,size},mainline_material_level(color)))
+        return true;
     return desktop_fixed_queue_image(a,glyph,x,y,size,color,NULL);
 }
 

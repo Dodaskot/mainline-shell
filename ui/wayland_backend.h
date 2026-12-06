@@ -2529,7 +2529,10 @@ static void shell_wl_render(App *a,bool live){
                           (shell_terminal_window()&&shell_terminal_fixed(a)))&&
         !w7_on()&&!a->toast_until&&
         !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
+    gg_page_icons.count=0;
+    ml_glass_icon_recording=fixed_defer_ink&&gg.masked_icons?&gg_page_icons:NULL;
     render(a);
+    ml_glass_icon_recording=NULL;
     fixed_defer_ink=false;
     desktop_file_defer_ink=false;
     a->painting_home_gutter=false;

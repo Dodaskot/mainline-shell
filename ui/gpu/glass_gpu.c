@@ -16,6 +16,11 @@
 #include <unistd.h>
 #include "glass_gpu.h"
 #include "glass_gpu_present.h"
+#ifdef MAINLINE_SHELL
+#include "../json_min.h"
+#include "../mainline_material_assets.h"
+#include "../icon_glass_draw.h"
+#endif
 
 static uint64_t now_us(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000u+(uint64_t)t.tv_nsec/1000u;}
 static uint64_t thread_cpu_us(void){struct timespec t;clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t);return (uint64_t)t.tv_sec*1000000u+(uint64_t)t.tv_nsec/1000u;}
@@ -53,6 +58,9 @@ static int serve(int sock,int mem,int card){
     uint32_t*frame=(uint32_t*)((uint8_t*)sh+GG_SHARED_HEAD),*under=(uint32_t*)((uint8_t*)frame+slot),*outs[2]={(uint32_t*)((uint8_t*)under+slot),(uint32_t*)((uint8_t*)under+2u*slot)},*under2=(uint32_t*)((uint8_t*)under+3u*slot);
     GgReply hello;memset(&hello,0,sizeof(hello));hello.magic=GG_MAGIC;
     if(!gg_start_shared(&g,(int)sh->w,(int)sh->h,(int)gg_stride(sh->w),mem,GG_SHARED_HEAD,slot)){hello.status=-1;snprintf(hello.note,sizeof(hello.note),"%.90s",g.error);(void)send(sock,&hello,sizeof(hello),MSG_NOSIGNAL);return 4;}
+#ifdef MAINLINE_SHELL
+    hello.hello_features=ml_material_root()?GG_MASKED_ICONS:0;
+#endif
     GgScan scan;bool shown=card>=0&&gg_scan_open(&g,&scan,card);
     snprintf(hello.note,sizeof(hello.note),"%.52s%s%s",g.renderer,g.shared?"; shared":"; uploads",card<0?"":(shown?"; panel":"; no panel"));
     if(card>=0&&!shown)fprintf(stderr,"glass_gpu: frames cannot be shown on the panel: %s\n",g.error);
@@ -96,7 +104,17 @@ static int serve(int sock,int mem,int card){
         uint64_t t1=now_us();
         g.out=m.flags&GG_OUT_SECOND?1:0;
         bool measured=(m.flags&GG_MEASURE)&&g.timer_ready;if(measured)gg_timer_begin(&g);
+#ifdef MAINLINE_SHELL
+        bool icons=(hello.hello_features&GG_MASKED_ICONS)&&sh->icons.count&&!g.readable;
+        if(icons&&!gg_mask_setup(&g))r.status=-EIO;
+#endif
         gg_draw(&g,&sh->look,m.azimuth,m.height,m.power);
+#ifdef MAINLINE_SHELL
+        if(icons&&(r.status||!ml_icon_glass_draw(&g,&sh->icons))){
+            r.status=-EIO;
+            snprintf(r.note,sizeof(r.note),"Cannot draw glass icon masks");
+        }
+#endif
         if(measured)gg_timer_end();
         gg_glFinish();uint64_t tf=now_us();
         if(measured){r.gpu_timer_valid=gg_timer_result(&g,&r.gpu_ns);gg_timer_observe_frame(&g,r.gpu_ns,tf-t1,gg_skip==0);}

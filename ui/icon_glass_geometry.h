@@ -1,0 +1,212 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef MAINLINE_ICON_GLASS_GEOMETRY_H
+#define MAINLINE_ICON_GLASS_GEOMETRY_H
+#include <librsvg/rsvg.h>
+#include "gpu/glass_mask.h"
+#include "gpu/glass_gpu_proto.h"
+
+enum { ML_ICON_LAYERS = 8, ML_ICON_GEOMETRIES = 48, ML_ICON_GEOMETRY_BYTES = 16 * 1024 * 1024 };
+
+typedef struct {
+    GgMask mask;
+    uint32_t pigment;
+    float height, opacity;
+} MlIconLayer;
+
+typedef struct {
+    char name[96];
+    int size, count;
+    uint64_t used;
+    MlIconLayer layers[ML_ICON_LAYERS];
+} MlIconGeometry;
+
+static MlIconGeometry ml_icon_geometries[ML_ICON_GEOMETRIES];
+static size_t ml_icon_geometry_bytes;
+static uint64_t ml_icon_geometry_clock, ml_icon_mask_serial;
+
+static bool ml_icon_geometry_json(const char *path, Json *json, JsonToken *tokens, int capacity)
+{
+    struct stat status;
+    if (stat(path, &status) || !S_ISREG(status.st_mode) ||
+        status.st_size < 1 || status.st_size > 256 * 1024) return false;
+    char *source = NULL;
+    if (!g_file_get_contents(path, &source, NULL, NULL)) return false;
+    if (json_parse(json, source, tokens, capacity) > 0) return true;
+    g_free(source);
+    return false;
+}
+
+static float ml_icon_geometry_number(const Json *json, int object, const char *key)
+{
+    int token = json_get(json, object, key);
+    if (token < 0 || json->tokens[token].type != J_PRIMITIVE) return NAN;
+    const JsonToken *value = &json->tokens[token];
+    char *end = NULL;
+    double number = g_ascii_strtod(json->text + value->start, &end);
+    return end == json->text + value->end && isfinite(number) ? (float)number : NAN;
+}
+
+static bool ml_icon_pigment(const char *root, char *name, size_t capacity, uint32_t *rgb)
+{
+    static Json palette;
+    static JsonToken tokens[8192];
+    static bool attempted;
+    if (*name != '#') {
+        if (!attempted) {
+            attempted = true;
+            char path[PATH_MAX];
+            int n = snprintf(path, sizeof(path), "%s/icons/scalable/index.json", root);
+            if (n <= 0 || (size_t)n >= sizeof(path) ||
+                !ml_icon_geometry_json(path, &palette, tokens, G_N_ELEMENTS(tokens)))
+                palette = (Json){0};
+        }
+        int colors = json_get(&palette, 0, "palette");
+        int pigment = json_get(&palette, colors, name);
+        if (json_string(&palette, pigment, name, capacity) <= 0) return false;
+    }
+    if (strlen(name) != 7 || *name != '#') return false;
+    for (int i = 1; i < 7; i++) if (!g_ascii_isxdigit(name[i])) return false;
+    *rgb = (uint32_t)strtoul(name + 1, NULL, 16);
+    return true;
+}
+
+static _Float16 *ml_icon_mask_raster(const char *fragment, int size)
+{
+    char *svg = g_strdup_printf("<svg xmlns=\"http://www.w3.org/2000/svg\" "
+                               "viewBox=\"0 0 48 48\">%s</svg>", fragment);
+    if (!svg) return NULL;
+    RsvgHandle *handle = rsvg_handle_new_from_data((const uint8_t *)svg, strlen(svg), NULL);
+    g_free(svg);
+    if (!handle) return NULL;
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_A8, size, size);
+    cairo_t *cr = cairo_create(surface);
+    RsvgRectangle viewport = {0, 0, size, size};
+    bool rendered = rsvg_handle_render_document(handle, cr, &viewport, NULL);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    _Float16 *field = NULL;
+    if (rendered && cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS)
+        field = gg_mask_from_alpha(cairo_image_surface_get_data(surface),
+                                   cairo_image_surface_get_stride(surface), size);
+    cairo_surface_destroy(surface);
+    g_object_unref(handle);
+    return field;
+}
+
+static size_t ml_icon_geometry_size(const MlIconGeometry *geometry)
+{
+    size_t edge = geometry->size + 2 * GG_MASK_GUTTER;
+    return (size_t)geometry->count * edge * edge * 2 * sizeof(_Float16);
+}
+
+static void ml_icon_geometry_clear(MlIconGeometry *geometry)
+{
+    for (int i = 0; i < geometry->count; i++)
+        free((void *)geometry->layers[i].mask.pixels);
+    *geometry = (MlIconGeometry){0};
+}
+
+static void ml_icon_geometry_load(MlIconGeometry *geometry, const char *name, int size)
+{
+    const char *root = ml_material_root();
+    geometry->size = size;
+    snprintf(geometry->name, sizeof(geometry->name), "%s", name);
+    if (!root) return;
+    char path[PATH_MAX];
+    int length = snprintf(path, sizeof(path), "%s/icons/scalable/geometry/%s.json", root, name);
+    if (length <= 0 || (size_t)length >= sizeof(path)) return;
+    Json json;
+    JsonToken tokens[256];
+    if (!ml_icon_geometry_json(path, &json, tokens, G_N_ELEMENTS(tokens))) return;
+    int array = json_get(&json, 0, "layers");
+    if (array >= 0 && tokens[array].type == J_ARRAY) {
+        for (int token = array + 1; token < json.count && tokens[token].parent == array;
+             token = json_next(&json, token)) {
+            char pigment[32], fragment[4096];
+            MlIconLayer layer = {
+                .height = ml_icon_geometry_number(&json, token, "height"),
+                .opacity = ml_icon_geometry_number(&json, token, "opacity"),
+            };
+            if (geometry->count == ML_ICON_LAYERS || !(layer.height > 0 && layer.height <= 3) ||
+                !(layer.opacity >= 0 && layer.opacity <= 1) ||
+                json_string(&json, json_get(&json, token, "pigment"), pigment, sizeof(pigment)) <= 0 ||
+                !ml_icon_pigment(root, pigment, sizeof(pigment), &layer.pigment) ||
+                json_string(&json, json_get(&json, token, "mask"), fragment, sizeof(fragment)) <= 0) {
+                ml_icon_geometry_clear(geometry);
+                break;
+            }
+            if (layer.opacity == 0) continue;
+            _Float16 *field = ml_icon_mask_raster(fragment, size);
+            if (!field) {
+                ml_icon_geometry_clear(geometry);
+                break;
+            }
+            layer.mask = (GgMask){++ml_icon_mask_serial, size, field};
+            geometry->layers[geometry->count++] = layer;
+        }
+    }
+    g_free((char *)json.text);
+    if (!geometry->size) {
+        geometry->size = size;
+        snprintf(geometry->name, sizeof(geometry->name), "%s", name);
+    }
+}
+
+static unsigned ml_icon_oldest_geometry(void)
+{
+    unsigned oldest = 0;
+    for (unsigned i = 1; i < ML_ICON_GEOMETRIES; i++)
+        if (ml_icon_geometries[i].used < ml_icon_geometries[oldest].used) oldest = i;
+    return oldest;
+}
+
+static const MlIconGeometry *ml_icon_geometry(const char *name, int size)
+{
+    if (!ml_material_name(name) || size < 1 || size > GG_MASK_MAX) return NULL;
+    if (!strcmp(name, "gtk-compass")) name = "browser";
+    for (unsigned i = 0; i < ML_ICON_GEOMETRIES; i++) {
+        MlIconGeometry *geometry = &ml_icon_geometries[i];
+        if (geometry->size != size || strcmp(geometry->name, name)) continue;
+        geometry->used = ++ml_icon_geometry_clock;
+        return geometry->count ? geometry : NULL;
+    }
+    MlIconGeometry loaded = {0};
+    ml_icon_geometry_load(&loaded, name, size);
+    size_t bytes = ml_icon_geometry_size(&loaded);
+    while (ml_icon_geometry_bytes + bytes > ML_ICON_GEOMETRY_BYTES) {
+        MlIconGeometry *victim = NULL;
+        for (unsigned i = 0; i < ML_ICON_GEOMETRIES; i++) {
+            MlIconGeometry *geometry = &ml_icon_geometries[i];
+            if (geometry->count && (!victim || geometry->used < victim->used))
+                victim = geometry;
+        }
+        ml_icon_geometry_bytes -= ml_icon_geometry_size(victim);
+        ml_icon_geometry_clear(victim);
+    }
+    unsigned slot = ml_icon_oldest_geometry();
+    ml_icon_geometry_bytes -= ml_icon_geometry_size(&ml_icon_geometries[slot]);
+    ml_icon_geometry_clear(&ml_icon_geometries[slot]);
+    loaded.used = ++ml_icon_geometry_clock;
+    ml_icon_geometry_bytes += bytes;
+    ml_icon_geometries[slot] = loaded;
+    return loaded.count ? &ml_icon_geometries[slot] : NULL;
+}
+static inline GgPane ml_icon_geometry_pane(const GgIcon *icon, const MlIconLayer *layer)
+{
+    float color[3];
+    for (int c = 0; c < 3; c++) color[c] = (float)((layer->pigment >> (16 - 8 * c)) & 255) / 255.f;
+    float gray = .2126f * color[0] + .7152f * color[1] + .0722f * color[2];
+    if (icon->level < 255)
+        for (int c = 0; c < 3; c++) color[c] = .34f * color[c] + .66f * gray;
+    return (GgPane){
+        .box = {icon->x, icon->y, icon->x + icon->size, icon->y + icon->size},
+        .clip = {icon->clip[0], icon->clip[1], icon->clip[2], icon->clip[3]},
+        .bevel = fminf(4.f, fmaxf(.75f, icon->size * .045f)),
+        .thick = layer->height * icon->depth,
+        .kind = layer->opacity * icon->level / 255.f,
+        .tint = {color[0], color[1], color[2], .84f},
+        .glow = {color[0], color[1], color[2], fminf(3.f, icon->size * .036f) * icon->lift},
+        .body = .72f, .band = .30f, .rim = .38f, .hot = .36f,
+    };
+}
+#endif

@@ -38,9 +38,45 @@
 
 #include "mainline_material_assets.h"
 #include "mainline_material_icons.h"
+#include "icon_glass_geometry.h"
 
 /* The same exact-size raster cache as applications' XDG vector art. */
 static const uint8_t *icon_raster(const char *path,int size);
+static FILE *mainline_material_trace(void);
+
+static GgIcons *ml_glass_icon_recording;
+
+static bool mainline_record_glass_icon(App *a, const char *name, Rect mark, unsigned level)
+{
+    GgIcons *icons=ml_glass_icon_recording;
+    if (!icons || !gg_mode || ui_effects != FX_MAX || gg_matte_page() || !level ||
+        icons->count == GG_ICON_INSTANCES || !name || strlen(name) >= GG_ICON_NAME ||
+        w7_on() || !ml_icon_geometry(name, nx(mark.w))) return false;
+    int cx = mark.x + mark.w / 2, cy = mark.y + mark.h / 2;
+    bool pressed = a->pointer_down && a->pressed_action &&
+                   (inside(a->pressed_rect, cx, cy) || (a->preview && !a->pressed_rect.w &&
+                   a->button_count && a->buttons[a->button_count-1].action==a->pressed_action &&
+                   inside(a->buttons[a->button_count-1].r,cx,cy)));
+    bool hovered = desktop_pointer_over(a, mark);
+    float contact=pressed?1.f:0.f;
+    if(pressed&&a->animation!=ANIM_OFF&&a->now>=a->pressed_at){
+        float progress=fminf(1.f,(float)(a->now-a->pressed_at)/90.f);
+        contact=progress*progress*(3.f-2.f*progress);
+    }
+    Bounds clip=canvas_bounds(a);
+    GgIcon *icon = &icons->items[icons->count++];
+    *icon = (GgIcon){
+        .x = nx(mark.x), .y = nx(mark.y), .size = nx(mark.w),
+        .clip = {clip.x0,clip.y0,clip.x1,clip.y1},
+        .depth = (hovered?1.18f:1.f)*(1.f-.33f*contact),
+        .lift = (hovered?1.23f:1.f)*(1.f-.48f*contact),
+        .level = level,
+    };
+    snprintf(icon->name, sizeof(icon->name), "%s", name);
+    FILE *trace=mainline_material_trace();
+    if(trace)fprintf(trace,"%s %u %u masked GG\n",name,icon->size,icon->size);
+    return true;
+}
 
 static const char *mainline_material_font(void)
 {
@@ -237,12 +273,13 @@ static bool mainline_material_draw_symbol(App *a, const char *name, int x, int y
 {
     unsigned level = mainline_material_level(ink);
     if (!level) return false;
+    Rect mark={x,y,size,size};
+    if (mainline_record_glass_icon(a,name,mark,level)) return true;
     const int box = nx(size);
     /* The 1.5x canvas keeps the sizes it was tuned with (up to 66 px); 72 and 80 px are for the 2x canvas. */
     const int largest = canvas_scale == CANVAS_SCALE_REFERENCE ? 66 : ML_MATERIAL_MAX_PX;
     const MlMaterialIcon *asset = mainline_material_icon(name, size, box, largest, false);
     if (!asset) return false;
-    Rect mark={x,y,size,size};
     uint32_t cover=glass_max_gpu()?0:glass_icon_cover_tint(a,mark);
     mainline_material_blit(a->pixels, NW, canvas_bounds(a), nx(x) + (box - asset->size) / 2,
                            nx(y) + (box - asset->size) / 2, asset, level, true,cover);

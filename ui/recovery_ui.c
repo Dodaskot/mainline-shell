@@ -3297,7 +3297,10 @@ static void aero_glow(App*a,int x,int y,int w,int h){
    not taken yet (PENDING_OUT: where it will be, PENDING_AT: when it was handed over). PANES: the page's panes as they
    are noted, copied to the shared memory when the frame is handed over. */
 typedef struct{pid_t pid;int sock,mem;GgShared*sh;uint32_t*room,*frame,*under,*unders[2],*out,*outs[2],*dense;int cur,under_sent;size_t size;bool ready,failed,panel;uint32_t serial;char note[96];GgReply last;GlassFrameStamp pending_frame,last_frame;
-    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external,masked_icons;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+#ifdef MAINLINE_SHELL
+static GgIcons gg_page_icons;
+#endif
 #define GG_STARTUP_TIMEOUT_MS 12000u
 #define GG_STRIDE ((size_t)gg_stride(NW))   /* a row of the shared frames, pixels */
 static GgClient gg={.sock=-1,.mem=-1};
@@ -3433,6 +3436,7 @@ static bool gg_client_receive_hello(int timeout_ms){
     for(unsigned int slot=2;slot<=3;slot++)if(!gg_cpu_begin(&gg.cpu,slot,false)||!gg_cpu_end(&gg.cpu,slot)){
         gg_client_stop(true);return false;}
     snprintf(gg.note,sizeof(gg.note),"%s",hello.note);gg.ready=true;
+    gg.masked_icons=(hello.hello_features&GG_MASKED_ICONS)!=0;
     fprintf(stderr,"[recovery-ui:gpu] glass on the GPU: %s\n",gg.note);
     return true;
 }
@@ -3693,6 +3697,8 @@ static bool gg_hand_part(const App*a,unsigned int flags,unsigned int out_rows,un
         gg.sh->surface_flags=glass_mirror_wanted?0u:GG_NO_SURFACE_REFLECTIONS;
 #ifdef MAINLINE_SHELL
         gg.sh->look.dispersion=glass_light.dispersion;
+        gg.sh->icons.count=gg.masked_icons?gg_page_icons.count:0;
+        memcpy(gg.sh->icons.items,gg_page_icons.items,gg.sh->icons.count*sizeof(GgIcon));
 #endif
         gg.sh->optical_scale=ui_effects==FX_MAX?1.f/canvas_ratio:1.f;
         if(getenv("A22X_GPU_PANES")){static int dumped=-1;if(dumped!=gg_count){dumped=gg_count;
@@ -17694,7 +17700,14 @@ int main(int argc,char**argv){
             glass_live_fine=gg.ready;glass_live_set(az,el,pw);glass_live.stamp++;}
         /* A22X_W7_TILT=DEGREES (2026-11-29): the light turned as by the phone's tilt, for pictures of the reflection moving */
         {const char*tilt=getenv("A22X_W7_TILT");if(tilt){glass_live.azimuth=glass_light.azimuth+(float)atof(tilt);glass_live.stamp++;}}
+#ifdef MAINLINE_SHELL
+        gg_page_icons.count=0;
+        if(gg.masked_icons&&!getenv("A22X_GPU_STRESS"))ml_glass_icon_recording=&gg_page_icons;
+#endif
         render(a);
+#ifdef MAINLINE_SHELL
+        ml_glass_icon_recording=NULL;
+#endif
         /* A22X_GPU_STRESS=N[,SIDE] (a preview's): N more small tiles of glass (SIDE units square, 46) laid in a grid
            over the page, through the page's own path, for checking a page of more panes than one sheet of the helper's
            light cells holds, and of more than its list. */
