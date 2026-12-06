@@ -247,6 +247,10 @@ def exercise(stage, out, auto_hide):
         overlap_pixel = before.getpixel(search)
         old_events = len(read_events(logs[overlap]))
         assert overlap_pixel != COLOURS[overlap], (search, box, overlap_pixel)
+        move(search)
+        wait_for(lambda: next(visible('Dock tooltip', Atspi.Role.FRAME), None),
+                 'pointer hover shows the dock tooltip', chrome)
+        snapshot(LEFT, '01-dock-tooltip')
         click(search)
         wait_for(loaded_launcher, 'dock launcher above a floating client receives pointer', chrome)
         delivered = any('press' in event for event in read_events(logs[overlap])[old_events:])

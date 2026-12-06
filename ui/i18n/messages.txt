@@ -3347,6 +3347,7 @@ Shortcut profile exceeds the size limit
 Shortcuts applied
 Show on gesture or click
 Hide in fullscreen
+Dock tooltip
 Snap left
 Snap right
 Snap window left

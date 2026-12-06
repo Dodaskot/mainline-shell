@@ -305,6 +305,7 @@ static void chrome_tick(App *a){
     chrome_ipc_tick();
     chrome_dock_motion(a);
     if(chrome.dock_width.active)chrome_update_dock_width();
+    chrome_dock_tip_tick(a,cp.surface!=NULL);
     chrome_wallpaper_check(a);
     desktop_items_tick(a);
     bool resources_on_desktop=desktop_item_find("widget:resources")!=NULL;
@@ -363,7 +364,7 @@ static bool chrome_start(App *a,const char *output){
     return true;
 }
 static void chrome_stop(App *a){
-    (void)a;chrome_popup_shutdown();chrome_wallpaper_reset();
+    (void)a;chrome_dock_tip_hide();chrome_popup_shutdown();chrome_wallpaper_reset();
 }
 static const ShellWlMode chrome_mode={
     "--chrome","OUTPUT","desktop chrome for a Wayland output",

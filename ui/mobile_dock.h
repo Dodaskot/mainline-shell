@@ -307,9 +307,14 @@ static void mobile_dock_cell(App *a, const MobileDock *d, Rect cell, const Mobil
     }
     int size = nx(MOBILE_DOCK_ICON_LP), left = (width - size) / 2, top = (height - size) / 2 - nx(3);
     int slot = mobile_dock_icon_slot(app->app, true);
-    if (slot >= 0 && mobile_dock_icons[slot].state == 3)
+    int glyph = desktop_window_glyph(app->app);
+    bool external = glyph == ICON_WINDOWS && slot >= 0 && mobile_dock_icons[slot].state == 3;
+    int start = d->column ? d->strip.y : d->strip.x, end = start + (d->column ? d->strip.h : d->strip.w);
+    int at = d->column ? cell.y : cell.x;
+    bool own_symbol = !external && at >= start && at + (d->column?cell.h:cell.w) <= end;
+    if (external)
         mobile_dock_cell_icon(pixels, width, height, left, top, size, mobile_dock_icons[slot].path);
-    else mobile_dock_cell_plain(pixels, width, height, left, top, size, app->app);
+    else if (!own_symbol) mobile_dock_cell_plain(pixels, width, height, left, top, size, app->app);
     /* the mark under an application: a short bar under the one in front, a dot under the others */
     float mark = (app->active ? 16.f : 5.f) * unit, thick = 4.f * unit, bottom = (float)height - 3.f * unit;
     mobile_dock_cell_round(pixels, width, height, ((float)width - mark) * .5f, bottom - thick, ((float)width + mark) * .5f, bottom,
@@ -317,7 +322,6 @@ static void mobile_dock_cell(App *a, const MobileDock *d, Rect cell, const Mobil
     /* fade toward an end that hides more, then hand the cell to the canvas with straight alpha */
     bool before = d->content > d->room && mobile_dock.scroll > .5f;
     bool after = d->content > d->room && mobile_dock.scroll < (float)(d->content - d->room) - .5f;
-    int start = d->column ? d->strip.y : d->strip.x, end = start + (d->column ? d->strip.h : d->strip.w);
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
             uint8_t *p = pixels + 4 * (y * width + x);
@@ -333,6 +337,14 @@ static void mobile_dock_cell(App *a, const MobileDock *d, Rect cell, const Mobil
         }
     }
     canvas_rgba(a->pixels, canvas_bounds(a), nx(cell.x), nx(cell.y), pixels, width, height);
+    if (own_symbol) {
+        int x=cell.x+(cell.w-MOBILE_DOCK_ICON_LP)/2,y=cell.y+(cell.h-MOBILE_DOCK_ICON_LP)/2-3;
+        Rect saved=ml_optical_hit;
+        ml_optical_hit=cell;
+        if (glyph!=ICON_WINDOWS||!mainline_material_draw_named(a,"app-fallback",x,y,MOBILE_DOCK_ICON_LP,ORANGE))
+            icon(a,glyph,x,y,MOBILE_DOCK_ICON_LP,ORANGE);
+        ml_optical_hit=saved;
+    }
 }
 
 /* ---- where everything stands ---- */

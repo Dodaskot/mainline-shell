@@ -2568,7 +2568,12 @@ static void shell_wl_render(App *a,bool live){
         !w7_on()&&!a->toast_until&&
         !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
     gg_page_icons.count=0;
-    ml_glass_icon_recording=fixed_defer_ink&&gg.masked_icons?&gg_page_icons:NULL;
+    bool mobile_icons=live&&desktop_mobile_session&&
+        ((mobile_home_fixed(a)&&!mobile_dock_popup_open())||mobile_settings_fixed(a)||
+         mobile_settings_leaf_fixed(a)||mobile_browser_fixed(a))&&
+        !w7_on()&&!a->toast_until&&!a->qs.visible&&!a->web_menu&&
+        !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
+    ml_glass_icon_recording=(fixed_defer_ink||mobile_icons)&&gg.masked_icons?&gg_page_icons:NULL;
     mainline_optical_begin(&shell_wl.page,a->now<shell_wl.page.optical_key_until?shell_wl.page.optical_key:(Rect){0});
     render(a);
     shell_wl.page.optics_animating=mainline_optical_end();

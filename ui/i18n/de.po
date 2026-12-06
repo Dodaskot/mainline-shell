@@ -10119,3 +10119,6 @@ msgstr "Ressourcen"
 
 msgid "Hide in fullscreen"
 msgstr "Im Vollbild ausblenden"
+
+msgid "Dock tooltip"
+msgstr "Dock-Kurzhinweis"

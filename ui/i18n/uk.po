@@ -10251,3 +10251,6 @@ msgstr "Ресурси"
 
 msgid "Hide in fullscreen"
 msgstr "Ховати в повноекранному режимі"
+
+msgid "Dock tooltip"
+msgstr "Підказка дока"

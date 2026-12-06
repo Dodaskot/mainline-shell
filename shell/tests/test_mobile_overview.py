@@ -137,6 +137,8 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
     if drm_device:
         env.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=str(drm_device))
+    if gpu:
+        env["MAINLINE_MATERIAL_TRACE"] = str(artifacts / "material.log")
 
     def run(*command):
         return subprocess.check_output(command, env=env, timeout=6)

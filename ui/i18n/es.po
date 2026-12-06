@@ -9603,3 +9603,6 @@ msgstr "Recursos"
 
 msgid "Hide in fullscreen"
 msgstr "Ocultar en pantalla completa"
+
+msgid "Dock tooltip"
+msgstr "Información del dock"

@@ -9603,3 +9603,6 @@ msgstr "Zasoby"
 
 msgid "Hide in fullscreen"
 msgstr "Ukrywaj w trybie pełnoekranowym"
+
+msgid "Dock tooltip"
+msgstr "Podpowiedź doku"

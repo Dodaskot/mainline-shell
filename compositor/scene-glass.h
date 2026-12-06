@@ -161,6 +161,7 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 		{"mainline-power", 26, 1}, {"mainline-updates", 26, 1},
 		{"mainline-editor", 26, 1}, {"mainline-bindings", 26, 1},
 		{"mainline-desktop-menu", 16, 1}, {"mainline-dock-menu", 16, 1}, {"mainline-widgets-menu", 16, 1},
+		{"mainline-dock-tooltip", 12, 1},
 	};
 	const char *role = surface->namespace;
 	if (!role) {
