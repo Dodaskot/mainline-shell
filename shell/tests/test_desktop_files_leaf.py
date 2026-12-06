@@ -207,10 +207,10 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
                 pointer.send('release')
 
             def expanded_dock():
-                search = find('Search apps (Super+Space)', Atspi.Role.PUSH_BUTTON,
+                apps = find('Apps', Atspi.Role.PUSH_BUTTON,
                               app_name=f'Mainline Shell panel — {output_name}')
-                if search:
-                    panel = search.get_parent()
+                if apps:
+                    panel = apps.get_parent()
                     while panel and panel.get_role() not in (Atspi.Role.FRAME, Atspi.Role.WINDOW):
                         panel = panel.get_parent()
                     if panel:

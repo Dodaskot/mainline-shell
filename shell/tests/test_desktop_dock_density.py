@@ -102,17 +102,20 @@ def exercise(stage, out):
 
     def dock(name):
         try:
-            scroll = next((frame for frame in dock_frames(name) if find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, frame)), None)
+            scroll = next((frame for frame in dock_frames(name) if find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, frame)), None)
             if not scroll:
                 return None
+            assert not find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, scroll)
             previous = find("Previous dock items", Atspi.Role.PUSH_BUTTON, scroll)
             following = find("More dock items", Atspi.Role.PUSH_BUTTON, scroll)
-            left_node = previous or find("Search apps (Super+Space)", Atspi.Role.PUSH_BUTTON, scroll)
             right_node = following or find("Windows (Super+Tab)", Atspi.Role.PUSH_BUTTON, scroll)
-            if not left_node or not right_node:
+            if not right_node:
                 return None  # The layer can disappear between AT-SPI requests.
-            left, right = dimensions(left_node), dimensions(right_node)
-            start = left[0] + left[2]
+            start = 6
+            if previous:
+                left = dimensions(previous)
+                start = left[0] + left[2]
+            right = dimensions(right_node)
             viewport = [start, 0, right[0] - start, dimensions(scroll)[3]]
             buttons = [node for node in nodes(scroll) if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name().startswith(APP[name] + ".")]
             if not buttons:

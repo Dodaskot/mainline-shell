@@ -731,13 +731,13 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
         resized_dock = wait_for(lambda: strip(180, (810, 1800), start), "rescaled dock while Foot is open", shell)
         assert dock["destination"] == resized_dock["destination"]
         run("grim", "-o", "HEADLESS-1", artifacts / "150-strip.png")
-        # The Home key is at the left of the mobile dock.
+        # Home is one 56 lp slot to the left of the single running app.
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         start = len(frames())
         traffic = trace.read_text()
         enter = re.compile(r"wl_pointer" + ID + r"\.enter\(\d+, " + re.escape(surface(traffic)) + r",")
         offset = len(traffic)
-        pointer.send("move 36 1156 540 1200")
+        pointer.send("move 214 1156 540 1200")
         wait_for(lambda: enter.search(trace.read_text()[offset:]), "pointer on the resized dock", shell)
         pointer.send("press")
         pointer.send("release")

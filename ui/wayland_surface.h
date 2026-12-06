@@ -170,7 +170,7 @@ struct ShellWlSurface {
     uint32_t entered;           /* outputs the surface is on: bits of ShellWayland.outputs[] */
     uint32_t output_global;     /* the registry name of spec.output */
     int width,height,scale;
-    bool configured,ready,dirty,closed,pointer_inside,keyboard_focused;
+    bool configured,ready,dirty,closed,pointer_inside,keyboard_focused,animating;
     unsigned submitted,released,callbacks;
     ShellLayout layout;         /* canvas strips (source, layout units) to the surface (destination, logical) */
     int strip_rows;             /* canvas rows (lp) the strips of this frame take */
@@ -816,7 +816,7 @@ SHELL_WL_API int shell_wl_surfaces_count(void){
 SHELL_WL_API bool shell_wl_surfaces_busy(void){
     for(int n=0;n<MS_WL_SURFACES;n++){
         const ShellWlSurface *s=shell_wl.surfaces[n];
-        if(s&&(s->pressed>=0||s->dirty))return true;
+        if(s&&(s->pressed>=0||s->dirty||s->animating))return true;
     }
     return false;
 }

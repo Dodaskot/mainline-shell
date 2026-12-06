@@ -155,7 +155,7 @@ def run_test(stage, out):
                                             "Workspace 3 · Windows 0"], top["buttons"]
         assert any(node["role"] == "label" for node in top["buttons"].values()), top["buttons"]
         assert {"Power", "Notifications", "Quick settings"} <= top["buttons"].keys(), top["buttons"]
-        assert list(dock["buttons"]) == ["Search apps (Super+Space)", "Home", "Apps", "Files", "Settings",
+        assert list(dock["buttons"]) == ["Home", "Apps", "Files", "Settings",
                                         "External probe", "Windows (Super+Tab)"], dock["buttons"]
         # the processes this renderer started: none
         children = subprocess.run(["pgrep", "-P", str(chrome.pid)], capture_output=True, text=True).stdout.split()
@@ -219,14 +219,14 @@ def run_test(stage, out):
         assert not marker.exists(), "the chrome example launched an external desktop entry"
         control("window", str(settings["id"]), "maximize")
         top_edge = 4 + top["size"][1]
-        work_area = {"x": 0, "y": top_edge, "width": LOGICAL[0], "height": bottom - top_edge}
+        work_area = {"x": 0, "y": top_edge, "width": LOGICAL[0], "height": LOGICAL[1] - top_edge}
 
         def fills_work_area():
             windows = json.loads(control("state"))["windows"]
             return any(w["id"] == settings["id"] and w["maximized"] and w["rect"] == work_area
                        for w in windows)
 
-        wait_for(fills_work_area, "Settings to fill the space between panel and dock", chrome)
+        wait_for(fills_work_area, "Settings fills the output below the top panel and behind the dock", chrome)
         receipt["maximized_rect"] = work_area
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False, default=str))
     print("chrome surfaces: PASS")

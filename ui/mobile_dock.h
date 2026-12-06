@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef MAINLINE_MOBILE_DOCK_H
 #define MAINLINE_MOBILE_DOCK_H
+#include "dock_width.h"
 
 /* The phone's bottom bar (2026-12-04, the owner): «Home on the left as it should be, Apps on the right, Windows and
  * Panel gone; in their place the applications already open, and when you hold one its open windows appear above it,
@@ -17,7 +18,7 @@
 enum {
     D_DOCK_APP = 52100, D_DOCK_WINDOW = 52200, D_DOCK_CLOSE = 52300, D_DOCK_SCRIM = 52400, D_DOCK_PANEL,
     MOBILE_DOCK_APPS = 32, MOBILE_DOCK_SLOT_LP = 56, MOBILE_DOCK_ICON_LP = 40, MOBILE_DOCK_FADE_LP = 28,
-    MOBILE_DOCK_HOLD_MS = 420, MOBILE_DOCK_SLOP = 10, MOBILE_DOCK_KEY_MIN_LP = 96,
+    MOBILE_DOCK_HOLD_MS = 420, MOBILE_DOCK_SLOP = 10, MOBILE_DOCK_KEY_LP = 56,
     MOBILE_DOCK_CARD_W = 232, MOBILE_DOCK_CARD_H = 60, MOBILE_DOCK_CARD_GAP = 8, MOBILE_DOCK_CARDS = 5,
     MOBILE_DOCK_ICON_PX = 72, MOBILE_DOCK_CELL_PX = 256, MOBILE_DOCK_ICONS = 24,
     MOBILE_DOCK_FLING_MS = 325,
@@ -50,6 +51,7 @@ static struct {
     Rect cards[MOBILE_DOCK_CARDS];   /* the held application's cards this frame, for the backend's cut-out */
     int card_count;
     Rect strip;
+    DockWidth width;
     bool column;
     int room, content, count;
 } mobile_dock;
@@ -333,14 +335,6 @@ static void mobile_dock_cell(App *a, const MobileDock *d, Rect cell, const Mobil
 
 /* ---- where everything stands ---- */
 
-static int mobile_dock_key_width(int limit) {
-    int widest = 0;
-    for (int tab = TAB_OVERVIEW; tab <= TAB_SYSTEMS; tab++)
-        widest = MAX(widest, canvas_units(desktop_single_line(desktop_tab_label(tab), MOBILE_FONT_LABEL_BOLD, -1)->measured));
-    /* room for the word; a short one still gets a key of a quarter of a narrow bar, 96 lp of a wide one */
-    return MAX(widest + 24, MIN(MOBILE_DOCK_KEY_MIN_LP, limit));
-}
-
 static float mobile_dock_scroll_max(const MobileDock *d) {
     return (float)MAX(0, d->content - d->room);
 }
@@ -359,6 +353,13 @@ static float mobile_dock_scroll_now(const App *a, const MobileDock *d) {
 
 static void mobile_dock_layout(App *a, MobileDock *d, Rect bar, bool column) {
     mobile_dock_collect(d);
+    if(!column){
+        int side=MIN(MOBILE_DOCK_KEY_LP,bar.w/2);
+        int target=MIN(bar.w,2*side+d->count*MOBILE_DOCK_SLOT_LP);
+        int width=CLAMP(dock_width_step(&mobile_dock.width,target,a->animation==ANIM_OFF?0:180,a->now),2*side,bar.w);
+        bar.x+=(bar.w-width)/2;
+        bar.w=width;
+    }
     d->bar = bar; d->column = column;
     if (column) {
         d->home = (Rect){bar.x + 5, bar.y + 5, bar.w - 10, MOBILE_CONTROL_LP};
@@ -366,7 +367,7 @@ static void mobile_dock_layout(App *a, MobileDock *d, Rect bar, bool column) {
         d->strip = (Rect){bar.x, d->home.y + d->home.h + 4, bar.w, MAX(0, d->launcher.y - 4 - d->home.y - d->home.h - 4)};
         d->slot = 52; d->room = d->strip.h;
     } else {
-        int side = mobile_dock_key_width(bar.w / 4);
+        int side = MIN(MOBILE_DOCK_KEY_LP,bar.w/2);
         d->home = (Rect){bar.x + 3, bar.y + 3, side - 6, bar.h - 6};
         d->launcher = (Rect){bar.x + bar.w - side + 3, bar.y + 3, side - 6, bar.h - 6};
         d->strip = (Rect){bar.x + side, bar.y, MAX(0, bar.w - 2 * side), bar.h};
@@ -419,13 +420,8 @@ static void mobile_dock_key(App *a, Rect key, int tab, int glyph, bool selected,
     } else if (pressed(a, id) || (a->mouse_shown && inside(key, a->mouse_x, a->mouse_y)))
         mobile_touch_glow(a, key, radius, 3, pressed(a, id));
     const char *label = desktop_tab_label(tab);
-    if (column) {
-        icon(a, glyph, key.x + 10, key.y + 12, MOBILE_ICON_LP, ORANGE);
-        mobile_home_label(a, (Rect){key.x + 42, key.y, key.w - 48, key.h}, MOBILE_FONT_LABEL_BOLD, 1, TEXT, label, false);
-    } else {
-        icon(a, glyph, key.x + (key.w - 26) / 2, key.y + 4, 26, ORANGE);
-        mobile_home_label(a, (Rect){key.x + 3, key.y + 31, key.w - 6, 24}, MOBILE_FONT_LABEL_BOLD, 1, TEXT, label, true);
-    }
+    int size=MIN(MOBILE_DOCK_ICON_LP,MIN(key.w,key.h)-8);
+    if(size>0)icon(a,glyph,key.x+(key.w-size)/2,key.y+(key.h-size)/2,size,ORANGE);
     register_labeled_button(a, key, id, true, 0, label);
 }
 
@@ -484,6 +480,8 @@ static void mobile_dock_draw(App *a, Rect bar, bool column) {
     MobileDock d;
     int focus_slot = mobile_dock_focus_slot(a);   /* read before this frame registers its buttons */
     mobile_dock_layout(a, &d, bar, column);
+    Rect available=bar;
+    bar=d.bar;
     mobile_dock_icons_keep(&d);
     int held = mobile_dock_held_app(&d);
     if (held < 0 && mobile_dock.held[0]) mobile_dock_dismiss_popup(a);
@@ -499,7 +497,7 @@ static void mobile_dock_draw(App *a, Rect bar, bool column) {
         if (mobile_dock.scroll > from || mobile_dock.scroll < to) {
             mobile_dock.scroll = CLAMP(mobile_dock.scroll > from ? from : to, 0.f, mobile_dock_scroll_max(&d));
             mobile_dock.fling_at = 0;
-            mobile_dock_layout(a, &d, bar, column);
+            mobile_dock_layout(a, &d, available, column);
         }
     }
     int selected = held >= 0 || mobile_dock_alone ? -1 : desktop_selected_tab(a);
@@ -583,8 +581,8 @@ static bool mobile_dock_pointer(App *a, bool down, int x, int y) {
 }
 
 static bool mobile_dock_animating(const App *a) {
-    (void)a;
-    return mobile_dock.fling_at != 0;
+    return mobile_dock.fling_at != 0||
+        (mobile_dock.width.active&&a->screen==HOME&&(!a->qs.visible||mobile_dock_alone));
 }
 
 static bool mobile_dock_wheel(App *a, int notches) {

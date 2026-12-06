@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-enum { CHROME_SEARCH=56400,CHROME_PREV,CHROME_NEXT,CHROME_WINDOWS,CHROME_HANDLE,
+enum { CHROME_PREV=56401,CHROME_NEXT,CHROME_WINDOWS,CHROME_HANDLE,
        CHROME_DOCK_HEIGHT=DESKTOP_DOCK_HEIGHT_LP,CHROME_CUE=28 };
-typedef struct {int width,slot,room,count,first,x,search,windows;bool overflow;} ChromeDockLayout;
+typedef struct {int width,slot,room,count,first,x,windows;bool overflow;} ChromeDockLayout;
 typedef struct {
     bool down,cancel,moved,overview,preview,drag,overview_preview;
     double x,y,anchor,lift;
@@ -16,31 +16,23 @@ static struct {
 static void chrome_dock_animate(double target);
 static void chrome_dock_overview(bool show,bool commit);
 
-static const char *chrome_search_label(void){return tr("Search apps (Super+Space)");}
-
 static int chrome_dock_extent(void){
     return chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
 }
 
 static ChromeDockLayout chrome_dock_layout(int width){
     int slot=chrome.item_width+CHROME_DOCK_PAD;
-    int search=46,windows=chrome.item_width;
-    if(chrome.width>=720){
-        DesktopText *label=desktop_layout(chrome_search_label(),DESKTOP_FONT_BODY,-1,1,0,false);
-        search=canvas_units_ceil(label->measured)+46;
-    }
-    int natural=chrome.item_count*slot+search+windows+4*CHROME_DOCK_PAD;
+    int windows=chrome.item_width;
+    int natural=chrome.item_count*slot+windows+3*CHROME_DOCK_PAD;
     width=width>0?width:MIN(natural,MAX(1,chrome.width-24));
     bool overflow=natural>width;
-    /* In a partial morph the icon stays centred until its complete caption fits. */
-    if(width<search+windows+chrome.item_width+2*CHROME_CUE+4*CHROME_DOCK_PAD)
-        search=MIN(46,MAX(18,width/5));
     windows=MIN(windows,MAX(18,width/5));
-    int x=search+2*CHROME_DOCK_PAD+(overflow?CHROME_CUE:0);
-    int room=MAX(0,width-x-windows-2*CHROME_DOCK_PAD-(overflow?CHROME_CUE:0));
+    int cue=overflow?MIN(CHROME_CUE,MAX(0,(width-windows-chrome.item_width-3*CHROME_DOCK_PAD)/2)):0;
+    int x=CHROME_DOCK_PAD+cue;
+    int room=MAX(0,width-x-windows-2*CHROME_DOCK_PAD-cue);
     int count=MIN(chrome.item_count,MAX(1,(room+CHROME_DOCK_PAD)/slot));
     return (ChromeDockLayout){.width=width,.slot=slot,.room=room,.count=count,.first=CLAMP(chrome.scroll,0,MAX(0,chrome.item_count-count)),
-                             .x=x,.search=search,.windows=windows,.overflow=overflow};
+                             .x=x,.windows=windows,.overflow=cue>=10};
 }
 
 static void chrome_reveal(int item){
@@ -82,14 +74,12 @@ static void chrome_dock_control(ShellWlSurface *s,App *a,int x,int w,int id,int 
     if(!strip.w)return;
     Rect key={strip.x,strip.y+(strip.h-44)/2,w,44};
     desktop_settings_tile(a,key,id,16,id==CHROME_WINDOWS?3:-1);
-    bool caption=id==CHROME_SEARCH&&w>46;
     const char *accessible=tr(label);
     if(ui_language==1){
         if(id==CHROME_PREV)accessible="Попередні елементи дока";
         if(id==CHROME_NEXT)accessible="Більше елементів дока";
     }
-    int size=MIN(24,w-4);icon(a,glyph,key.x+(caption?7:(w-size)/2),key.y+(44-size)/2,size,enabled?ORANGE:MUTED);
-    if(caption)chrome_label(a,(Rect){key.x+31,key.y,w-38,44},DESKTOP_FONT_BODY,TEXT,accessible);
+    int size=MIN(24,w-4);icon(a,glyph,key.x+(w-size)/2,key.y+(44-size)/2,size,enabled?ORANGE:MUTED);
     register_labeled_button(a,key,id,enabled,0,accessible);
 }
 static bool chrome_collapsed(const ShellWlSurface *s){return s==chrome.dock&&chrome.gesture;}
@@ -106,8 +96,8 @@ static void chrome_dock_render(ShellWlSurface *s,App *a){
         return;
     }
     ChromeDockLayout d=chrome_dock_layout(s->width);
-    chrome_dock_control(s,a,CHROME_DOCK_PAD,d.search,CHROME_SEARCH,ICON_SEARCH,chrome_search_label(),true);
-    if(d.overflow)chrome_dock_control(s,a,d.x-CHROME_CUE,CHROME_CUE-4,CHROME_PREV,ICON_BACK,"Previous dock items",d.first>0);
+    int cue=d.x-CHROME_DOCK_PAD;
+    if(d.overflow)chrome_dock_control(s,a,CHROME_DOCK_PAD,cue-4,CHROME_PREV,ICON_BACK,"Previous dock items",d.first>0);
     int per_strip=MAX(1,CW/d.slot);
     for(int i=0;i<d.count;i+=per_strip){
         int n=MIN(per_strip,d.count-i),space=MIN(d.room-i*d.slot,n*d.slot);
@@ -124,7 +114,7 @@ static void chrome_dock_render(ShellWlSurface *s,App *a){
         }
     }
     int wx=s->width-CHROME_DOCK_PAD-d.windows;
-    if(d.overflow)chrome_dock_control(s,a,wx-CHROME_CUE-2,CHROME_CUE-4,CHROME_NEXT,ICON_CHEVRON,"More dock items",d.first+d.count<chrome.item_count);
+    if(d.overflow)chrome_dock_control(s,a,wx-cue-2,cue-4,CHROME_NEXT,ICON_CHEVRON,"More dock items",d.first+d.count<chrome.item_count);
     Rect overview=shell_wl_surface_strip(s,wx,0,d.windows,s->height);
     if(overview.w>=8){
         ChromeItem item={.glyph=ICON_WINDOWS,.tone=3};copy(item.name,sizeof(item.name),tr("Windows"));
@@ -184,7 +174,7 @@ static void chrome_dock_menu(ShellWlSurface *s,int id){
 static bool chrome_dock_action(ShellWlSurface *s,App *a,int action){
     (void)a;
     if(action==CHROME_HANDLE){chrome_popup_open("dock");return true;}
-    if(action==CHROME_SEARCH||action==CHROME_WINDOWS){chrome_anchor_x=chrome_anchor_y=-1;chrome_popup_open(action==CHROME_SEARCH?"launcher":"overview");return true;}
+    if(action==CHROME_WINDOWS){chrome_anchor_x=chrome_anchor_y=-1;chrome_popup_open("overview");return true;}
     if(action==CHROME_PREV||action==CHROME_NEXT){chrome_scroll_items(action==CHROME_PREV?-1:1);return true;}
     int index=action-CHROME_ITEM;
     if(index<0||index>=chrome.item_count)return false;
@@ -219,7 +209,7 @@ static bool chrome_dock_key(ShellWlSurface *s,App *a,uint32_t code,xkb_keysym_t 
     int next=(i+step+chrome.item_count)%chrome.item_count;
     chrome_reveal(next);
     ChromeDockLayout layout=chrome_dock_layout(s->width);
-    s->focus=1+(int)layout.overflow+next-layout.first;
+    s->focus=(int)layout.overflow+next-layout.first;
     desktop_focus_visible=true;s->dirty=true;
     return true;
 }
@@ -341,7 +331,7 @@ static void chrome_dock_open(void){
         shell_wl_surface_set_size(chrome.raised,w,CHROME_DOCK_HEIGHT);
         shell_wl_surface_set_input(chrome.raised,NULL,-1);
         shell_wl_surface_set_keyboard(chrome.raised,SHELL_WL_KEYBOARD_EXCLUSIVE);
-        chrome.raised->focus=0;
+        chrome.raised->focus=(int)chrome_dock_layout(w).overflow;
     }else if(chrome.gesture){
         chrome_dock_close();chrome.scroll=0;
         if(shell_wl.app->animation!=ANIM_OFF&&chrome.motion_ms){
@@ -349,7 +339,7 @@ static void chrome_dock_open(void){
             chrome_dock_animate(1.);
         }else chrome.raised=chrome_raise_dock(w,CHROME_DOCK_HEIGHT,false);
     }else{
-        chrome.keyboard=true;chrome.dock->focus=0;
+        chrome.keyboard=true;chrome.dock->focus=(int)chrome_dock_layout(chrome.dock->width).overflow;
         shell_wl_surface_set_layer(chrome.dock,SHELL_WL_LAYER_OVERLAY);
         shell_wl_surface_set_keyboard(chrome.dock,SHELL_WL_KEYBOARD_EXCLUSIVE);
     }
@@ -372,6 +362,7 @@ static void chrome_dock_animate(double target){
     if(!chrome.raised)return;
     if(!chrome_morph.began&&target==0.)chrome_morph.progress=1.;
     chrome_morph.began=milliseconds();chrome_morph.from=chrome_morph.progress;chrome_morph.target=target;
+    chrome.raised->animating=true;
     shell_wl_surface_set_input(chrome.raised,NULL,0);
 }
 static void chrome_dock_motion(App *a){
@@ -386,7 +377,9 @@ static void chrome_dock_motion(App *a){
     chrome_morph.progress=progress;
     if(t>=1.){
         chrome_morph.began=0;
+        chrome.raised->animating=false;
         if(progress<=0.){chrome_dock_close();return;}
+        chrome.raised->focus=(int)chrome_dock_layout(w).overflow;
         Rect input={0,0,w,h};shell_wl_surface_set_input(chrome.raised,&input,1);
     }
     shell_wl_surface_set_size(chrome.raised,w,h);

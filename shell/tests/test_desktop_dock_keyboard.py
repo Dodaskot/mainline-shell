@@ -21,7 +21,6 @@ from test_sway_session import ROOT, VirtualPointer, wait_for
 
 
 APP = "mainline.test.dock-keyboard"
-SEARCH = "Search apps (Super+Space)"
 
 
 def exercise(stage, out):
@@ -70,7 +69,8 @@ def exercise(stage, out):
         return [(node.get_name(), node.get_role_name()) for node in focused()]
 
     def dock_has_focus():
-        return any(node.get_name() == SEARCH and node.get_role() == Atspi.Role.PUSH_BUTTON for node in focused())
+        return any(node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_parent().get_name() == "Dock"
+                   for node in focused())
 
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
@@ -127,7 +127,7 @@ def exercise(stage, out):
             return image.crop((0, image.height - 65, image.width, image.height))
 
         wait_for(lambda: len(state()["windows"]) == 8, "eight real dock clients", compositor)
-        wait_for(lambda: sum(node.get_name() == SEARCH for node in nodes(root)) == 2,
+        wait_for(lambda: sum(node.get_name() == "Windows (Super+Tab)" for node in nodes(root)) == 2,
                  "permanent dock on both outputs", desktop)
         prior = next(window for window in state()["windows"] if window["focused"])
         assert prior["output"] == port, prior
@@ -152,7 +152,7 @@ def exercise(stage, out):
         for _ in range(14):
             if focused_app():
                 break
-            key(15)  # Tab through controls from Search into app items.
+            key(15)  # Tab through controls from Home into app items.
             time.sleep(.08)
         assert focused_app(), focus_nodes()
         visited = []

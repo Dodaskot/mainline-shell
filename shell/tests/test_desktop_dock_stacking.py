@@ -26,7 +26,7 @@ PANEL = 38
 TOP = PANEL + TOP_GAP
 DOCK_GAP = 10
 WINDOWS = 'Windows (Super+Tab)'
-SEARCH = 'Search apps (Super+Space)'
+APPS = 'Apps'
 COLOURS = {'Overlap test': (52, 126, 91), 'Neighbor test': (95, 74, 141)}
 X11_COLOUR = (242, 95, 142)
 
@@ -221,7 +221,7 @@ def exercise(stage, out):
             stack.enter_context(process([sys.executable, '-B', __file__, '--client', title], env, logs[title]))
             wait_for(lambda: (entry := window(title)) and entry['focused'] and entry['output'] == output, title, compositor)
 
-        search, dock_height = dock_point(SEARCH, LEFT)
+        search, dock_height = dock_point(APPS, LEFT)
         overlap = 'Overlap test'
         neighbor = 'Neighbor test'
         starting = window(overlap)['rect']
@@ -234,7 +234,7 @@ def exercise(stage, out):
         pointer.send('release')
         moved = wait_for(lambda: (entry := window(overlap)) and abs(entry['rect']['x']-body_target[0]) <= 4 and
                          abs(entry['rect']['y']-body_target[1]) <= 4 and entry, 'floating client dragged over the dock', compositor)
-        search, dock_height = dock_point(SEARCH, LEFT)
+        search, dock_height = dock_point(APPS, LEFT)
         left_dock, _ = dock_point(WINDOWS, LEFT)
         right_dock, _ = dock_point(WINDOWS, RIGHT)
         box = moved['rect']

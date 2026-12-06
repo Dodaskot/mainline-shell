@@ -4,6 +4,7 @@
 #ifndef MAINLINE_CHROME_H
 #define MAINLINE_CHROME_H
 #include "chrome_i18n.h"
+#include "dock_width.h"
 #define tr(text) chrome_tr(text)
 
 enum { CHROME_WORKSPACE=56000, CHROME_ITEM=56100 };
@@ -27,6 +28,7 @@ static struct {
     char clock_format[16];
     int modules[3][9],module_count[3];
     int scroll;
+    DockWidth dock_width;
     uint32_t focused_window;
     unsigned group_windows[CHROME_ITEMS];
     ChromeItem items[CHROME_ITEMS];
@@ -194,12 +196,25 @@ static void chrome_dock_overview(bool show,bool commit){
     shell_wl_surface_set_keyboard(cp.surface,commit?SHELL_WL_KEYBOARD_EXCLUSIVE:SHELL_WL_KEYBOARD_NONE);
 }
 
+static int chrome_update_dock_width(void){
+    int w=chrome_dock_layout(0).width;
+    int h=chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT;
+    App *a=shell_wl.app;
+    int target=chrome.gesture?MIN(144,chrome.width):w;
+    unsigned duration=chrome.gesture||a->animation==ANIM_OFF?0:(unsigned)chrome.motion_ms;
+    int width=CLAMP(dock_width_step(&chrome.dock_width,target,duration,a->now),1,MAX(1,chrome.width-24));
+    shell_wl_surface_set_size(chrome.dock,width,h);
+    chrome.dock->animating=chrome.dock_width.active;
+    if(chrome.shadow)shell_wl_surface_set_size(chrome.shadow,width+36,14);
+    return width;
+}
+
 static void chrome_update_sizes(void){
     int w=chrome_dock_layout(0).width;
     int h=chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT;
+    int current=chrome_update_dock_width();
     shell_wl_surface_set_size(chrome.top,0,chrome.top_height);
     shell_wl_surface_set_exclusive_zone(chrome.top,chrome.top_height);
-    shell_wl_surface_set_size(chrome.dock,chrome.gesture?MIN(144,chrome.width):w,h);
     /* A visible dock floats above windows. Only the thin gesture handle reserves space. */
     shell_wl_surface_set_exclusive_zone(chrome.dock,chrome.gesture?h:-1);
     shell_wl_surface_set_margin(chrome.dock,0,0,chrome.gesture?0:CHROME_DOCK_GAP,0);
@@ -211,13 +226,12 @@ static void chrome_update_sizes(void){
     bool shadow=!chrome.gesture&&ui_effects!=FX_OFF;
     if(shadow&&!chrome.shadow){
         ShellWlSurfaceSpec spec={.role=SHELL_WL_LAYER,.name="mainline-dock-shadow",.title=tr("Dock shadow"),.output=chrome.output,
-            .layer=SHELL_WL_LAYER_TOP,.anchor=SHELL_WL_ANCHOR_BOTTOM,.width=w+36,.height=14,.exclusive_zone=-1,
+            .layer=SHELL_WL_LAYER_TOP,.anchor=SHELL_WL_ANCHOR_BOTTOM,.width=current+36,.height=14,.exclusive_zone=-1,
             .margin={0,0,CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP,0},
             .ops=&chrome_shadow_ops};
         chrome.shadow=shell_wl_surface_create(&spec);
         shell_wl_surface_set_input(chrome.shadow,NULL,0);
     }else if(!shadow&&chrome.shadow){shell_wl_surface_destroy(chrome.shadow);chrome.shadow=NULL;}
-    else if(shadow)shell_wl_surface_set_size(chrome.shadow,w+36,14);
     shell_wl_surface_damage(chrome.top);shell_wl_surface_damage(chrome.dock);shell_wl_surface_damage(chrome.raised);
 }
 static double chrome_number(const Json *j,int object,const char *key,double def,double low,double high){
@@ -267,6 +281,7 @@ static void chrome_tick(App *a){
     static unsigned effects=UINT_MAX;
     chrome_ipc_tick();
     chrome_dock_motion(a);
+    if(chrome.dock_width.active)chrome_update_dock_width();
     chrome_wallpaper_check(a);
     desktop_items_tick(a);
     if(chrome_contact.down&&chrome_contact.still&&chrome_contact.preview)

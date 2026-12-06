@@ -356,6 +356,10 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         click(*wait_for(center, f"visible bounds for {name}", session))
 
     home = frame("Home")
+    resting_dock = {name: box(element(home, name)) for name in ("Home", "Apps")}
+    left, right = resting_dock["Home"], resting_dock["Apps"]
+    assert left[2:] == right[2:] == (50, 58), resting_dock
+    assert right[0] - left[0] == 56 and left[0] + right[0] + right[2] == 360, resting_dock
     favorites = {name: box(element(home, name)) for name in ("Files", "Browser")}
     assert favorites["Files"][2:] == favorites["Browser"][2:], favorites
     assert favorites["Files"][2] == 158 and favorites["Files"][3] >= 100, favorites
@@ -576,7 +580,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     return {"favorites": favorites, "apps": apps_before, "home_search": home_search, "search": portrait_search,
             "landscape_search": landscape_search, "landscape_enter": ime_action, "query_survived_rotation": True,
             "continued_input_after_rotate": True, "viewport_matrix": matrix, "language_matrix": language_matrix,
-            "short_search": short_search}
+            "short_search": short_search, "resting_dock": resting_dock}
 
 
 def panel_fixture(work, env, result, stack):
@@ -776,9 +780,11 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         subprocess.run([control, "window", str(window["id"]), "fullscreen"], env=env, check=True, timeout=3)
         # One bar under the application, where it stands on every page: Home at the left, Apps at the right.
         bar_y = height - 52
-        home_key, apps_key, icon = (56, bar_y), (width - 56, bar_y), (width // 2, bar_y)
+        home_key = (width // 2 - 56, bar_y)
+        apps_key = (width // 2 + 56, bar_y)
+        icon = (width // 2, bar_y)
         def bar_under_application(name):
-            if not screenshot(name, "Apps", segmentation=11):
+            if not screenshot(name, "External client running"):
                 return False
             with Image.open(result / f"{name}.png") as image:
                 # the application ends where the bar's strip begins; nothing of a second bar lies above it
@@ -896,10 +902,10 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         assert windows()[0]["rect"]["height"] == height - 92, windows()[0]
 
         # A swipe up from the bar lifts the window overview out of it.
-        move(98, bar_y)
+        move(*home_key)
         pointer.send("press")
         for step in range(1, 13):
-            move(98, bar_y - 8 * step)
+            move(home_key[0], bar_y - 8 * step)
             time.sleep(.04)
         pointer.send("release")
         wait_for(lambda: screenshot("external-swipe", "Clear all"), "upward swipe from the bar", session)
