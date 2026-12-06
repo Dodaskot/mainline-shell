@@ -36,6 +36,7 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -205,9 +206,10 @@ struct mainline_server {
 
 	struct wlr_seat *seat;
 	struct wlr_idle_notifier_v1 *idle_notifier;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 	struct wl_event_source *idle_timer;
 	uint64_t idle_last;
-	bool idle_blanked, idle_requested;
+	bool idle_blanked, idle_requested, idle_inhibited;
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
 	struct wl_listener pointer_focus_change;
@@ -405,6 +407,7 @@ static void arrange_lock(struct mainline_output *output);
 static void finish_lock_if_presented(struct mainline_server *server);
 static void launch_locker(struct mainline_server *server);
 static bool mainline_idle_activity(struct mainline_server *server);
+static void mainline_idle_update_inhibition(struct mainline_server *server);
 static int mainline_idle_tick(void *data);
 static void capture_output(struct mainline_server *server);
 static bool binding_key(struct mainline_keyboard *keyboard, const struct wlr_keyboard_key_event *event);
@@ -1978,6 +1981,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct window_geometry_frame geometry = {.count = 0};
 	window_geometry_prepare(output->server, output, &geometry, true);
 	bool committed = scene_glass_commit(output, scene_output);
+	mainline_idle_update_inhibition(output->server);
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -3211,7 +3215,8 @@ int main(int argc, char *argv[]) {
 	/* Scene surfaces attach feedback to the output that sampled them. */
 	wlr_presentation_create(server.wl_display, server.backend, 1);
 	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
-	if (!server.idle_notifier) {
+	server.idle_inhibit = wlr_idle_inhibit_v1_create(server.wl_display);
+	if (!server.idle_notifier || !server.idle_inhibit) {
 		return 1;
 	}
 	if (testing || !server.mobile) {

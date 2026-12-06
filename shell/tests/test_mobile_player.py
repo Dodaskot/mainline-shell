@@ -44,7 +44,7 @@ def make_media(home, work):
 
 
 def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscreen_scale=False, cpu=False,
-             photo_scale=False):
+             photo_scale=False, idle_video=None):
     with tempfile.TemporaryDirectory(prefix="ml-mob-player.", dir="/tmp") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
@@ -61,13 +61,15 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2",
                    LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", ALSA_CONFIG_PATH=str(make_media(home, work)),
                    PULSE_SERVER=f"unix:{work}/absent-pulse", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system")
-        if fullscreen_scale or photo_scale:
+        if idle_video:
+            env["MAINLINE_TEST_IDLE_SECONDS"] = "6"
+        if fullscreen_scale or photo_scale or idle_video:
             env.update(MAINLINE_SHELL_PROFILE="1", WAYLAND_DEBUG="client")
         if cpu:
             env["MAINLINE_SHELL_GPU"] = "0"
         session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"], env,
                                               result / "session.log"))
-        if fullscreen_scale or photo_scale:
+        if fullscreen_scale or photo_scale or idle_video:
             env.pop("WAYLAND_DEBUG")
         runtime = Path(env["XDG_RUNTIME_DIR"])
         display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*") if path.is_socket()), None),
@@ -231,6 +233,87 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
             os.kill(renderer, signal.SIGUSR2)
             click("Files", "Home")
             folder(name)
+
+        if idle_video:
+            timeout = 6
+            home_folder("Clips")
+            click("Clip.mp4")
+            if idle_video == "fullscreen-pause":
+                click("Full screen")
+                pose("0", (640, 360))
+                target("Exit full screen")
+            output_name = output()["name"]
+
+            def locked():
+                command = [control, "focus-output", output_name]
+                return subprocess.run(command, env=env, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=3).returncode != 0
+
+            def inhibitor_pairs():
+                events = trace.read_text(errors="replace")
+                acquired = re.findall(r"-> zwp_idle_inhibit_manager_v1[#@]\d+\.create_inhibitor\(", events)
+                released = re.findall(r"-> zwp_idle_inhibitor_v1[#@]\d+\.destroy\(", events)
+                return len(acquired), len(released)
+
+            def picture(name, channel):
+                with Image.open(screen(name)) as frame:
+                    red, green, blue = frame.convert("RGB").split()
+                    color, other = (red, blue) if channel == "red" else (blue, red)
+                    mask = ImageChops.multiply(color.point(lambda x: 255 if x > 220 else 0),
+                                              ImageChops.multiply(green.point(lambda x: 255 if x < 20 else 0),
+                                                                  other.point(lambda x: 255 if x < 20 else 0)))
+                    return mask.histogram()[255] > frame.width * frame.height * .15
+
+            wait_for(lambda: picture("video-playing-red", "red"), "decoded video before the idle deadline", session)
+            warm = time.monotonic()
+            wait_for(lambda: inhibitor_pairs()[0], "visible video requested idle inhibition", session)
+            while time.monotonic() - warm < 2 * timeout + .5:
+                assert not locked(), "session locked during active video playback"
+                time.sleep(.25)
+            assert picture("video-playing-blue", "blue"), "the video did not progress without input"
+            played_for = time.monotonic() - warm
+            acq, rel = inhibitor_pairs()
+            assert acq == rel + 1, (acq, rel)
+
+            action_at = time.monotonic()
+            if idle_video == "pause":
+                click("Pause")
+                target("Play")
+            elif idle_video == "fullscreen-pause":
+                if node("Show controls"):
+                    click("Show controls")
+                click("Pause")
+            elif idle_video == "close":
+                click("Back", "Media player")
+                click("Close video")
+            elif idle_video == "decoder-crash":
+                children = Path(f"/proc/{renderer}/task/{renderer}/children").read_text().split()
+                player = (stage / "lib/mainline-shell/mainline-shell-player").resolve()
+                matching = [int(pid) for pid in children if Path(f"/proc/{pid}/exe").resolve() == player]
+                assert len(matching) == 1, children
+                pid = os.pidfd_open(matching[0])
+                try:
+                    signal.pidfd_send_signal(pid, signal.SIGKILL)
+                finally:
+                    os.close(pid)
+            elif idle_video == "manual-lock":
+                stack.enter_context(process([stage / "lib/mainline-shell/mainline-shell", "--wayland", "--lock"],
+                                            env, result / "manual-lock.log"))
+
+            if idle_video != "manual-lock":
+                wait_for(lambda: inhibitor_pairs()[1] > rel, "player released its idle inhibitor", session, timeout=18)
+                released_at = time.monotonic()
+                assert not locked(), "release did not start a fresh idle timeout"
+                wait_for(locked, "regular timeout after video stopped", session, timeout=timeout + 3)
+                action_at = released_at
+                assert time.monotonic() - action_at >= timeout - .5
+            else:
+                wait_for(locked, "explicit lock while playing", session, timeout=3)
+            lock_after = time.monotonic() - action_at
+            screen("locked")
+            return {"case": idle_video, "idle_seconds": timeout, "played_without_input_s": played_for,
+                    "decoded_red_then_blue": True, "calls": inhibitor_pairs(), "locked": True,
+                    "lock_after_release_or_manual_request_s": lock_after}
 
         if photo_scale:
             home_folder("Pictures")
@@ -602,14 +685,18 @@ if __name__ == "__main__":
     mode.add_argument("--pip-only", action="store_true", help="Exercise playback and picture-in-picture placement")
     mode.add_argument("--fullscreen-scale", action="store_true", help="Change DPI with a paused fullscreen video")
     mode.add_argument("--photo-scale", action="store_true", help="Change DPI while viewing, zooming and rotating a photo")
+    mode.add_argument("--idle-video", choices=("pause", "fullscreen-pause", "end", "close", "decoder-crash", "manual-lock"),
+                      help="Keep playing past two idle deadlines, then verify the terminal condition")
     parser.add_argument("--cpu", action="store_true", help="Disable the GPU glass helper")
     parser.add_argument("--startup-timeout", type=float, default=12, help="Seconds to allow for the first UI frame")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
     report = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(), args.pip_only,
-                      args.startup_timeout, args.fullscreen_scale, args.cpu, args.photo_scale)
+                      args.startup_timeout, args.fullscreen_scale, args.cpu, args.photo_scale, args.idle_video)
     (args.results / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
-    if args.fullscreen_scale:
+    if args.idle_video:
+        print(f"PASS native mobile Player idle inhibition and {args.idle_video}")
+    elif args.fullscreen_scale:
         print("PASS native mobile Player fullscreen DPI, letterbox and paused restore")
     elif args.photo_scale:
         print("PASS native mobile Photo viewer DPI, fit, zoom and rotation")

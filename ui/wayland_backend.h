@@ -21,6 +21,7 @@
 #include "wlr-foreign-toplevel-client-protocol.h"
 #include "mainline-overview-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
+#include "idle-inhibit-v1-client-protocol.h"
 #include "desktop_protocol_client.h"
 
 typedef struct {
@@ -62,6 +63,9 @@ typedef struct ShellWayland {
     bool extra_surfaces;                               /* bind what made surfaces need (viewporter, fractional) */
     unsigned mode_globals;                             /* SHELL_WL_BIND_*: the protocols a mode asked for */
     struct ext_session_lock_manager_v1 *session_lock_manager;
+    struct zwp_idle_inhibit_manager_v1 *idle_inhibit_manager;
+    struct zwp_idle_inhibitor_v1 *media_inhibitor;
+    uint32_t idle_inhibit_name;
     struct zwp_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
     struct mainline_overview_v1 *overview;
     ShellReflowBackdrop reflow_backdrop;
@@ -2099,6 +2103,10 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
         w->virtual_keyboard_manager=wl_registry_bind(r,name,&zwp_virtual_keyboard_manager_v1_interface,1);
     }
     else if(desktop_client_global(r,name,interface,version)){}
+    else if(!w->idle_inhibit_manager&&!strcmp(interface,zwp_idle_inhibit_manager_v1_interface.name)){
+        w->idle_inhibit_name=name;
+        w->idle_inhibit_manager=wl_registry_bind(r,name,&zwp_idle_inhibit_manager_v1_interface,1);
+    }
     else if((w->mode_globals&SHELL_WL_BIND_SESSION_LOCK)&&!w->session_lock_manager&&!strcmp(interface,ext_session_lock_manager_v1_interface.name)){
         w->session_lock_manager=wl_registry_bind(r,name,&ext_session_lock_manager_v1_interface,1);
     }else if((w->mode_globals&SHELL_WL_BIND_OVERVIEW)&&!w->overview&&!strcmp(interface,mainline_overview_v1_interface.name)){
@@ -2107,6 +2115,23 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
     }
     shell_wl_bind_clipboard(w);
 }
+static void shell_wl_media_inhibitor_clear(ShellWayland *w){
+    if(!w->media_inhibitor)return;
+    zwp_idle_inhibitor_v1_destroy(w->media_inhibitor);
+    w->media_inhibitor=NULL;
+}
+
+static void shell_wl_update_media_inhibitor(ShellWayland *w){
+    const App *a=w->app;
+    /* frame_wanted comes from the actual Player or PiP drawing path. */
+    bool playing=a->mu.player_fd>=0&&a->mu.local.playing&&a->mu.video&&a->mu.frame_seq&&a->mu.frame_wanted;
+    if(!w->page.surface||!w->page.configured||a->locked||!playing){
+        shell_wl_media_inhibitor_clear(w);
+    }else if(!w->media_inhibitor&&w->idle_inhibit_manager){
+        w->media_inhibitor=zwp_idle_inhibit_manager_v1_create_inhibitor(w->idle_inhibit_manager,w->page.surface);
+    }
+}
+
 static void shell_wl_global_remove(void*data,struct wl_registry*r,uint32_t name){
     (void)data;(void)r;ShellWayland*w=&shell_wl;
     desktop_client_global_remove(name);
@@ -2123,6 +2148,11 @@ static void shell_wl_global_remove(void*data,struct wl_registry*r,uint32_t name)
         shell_wl_clipboard_close(w);
         wl_data_device_manager_destroy(w->data_manager);
         w->data_manager=NULL;w->data_manager_name=0;
+    }
+    if(name==w->idle_inhibit_name&&w->idle_inhibit_manager){
+        shell_wl_media_inhibitor_clear(w);
+        zwp_idle_inhibit_manager_v1_destroy(w->idle_inhibit_manager);
+        w->idle_inhibit_manager=NULL;w->idle_inhibit_name=0;
     }
     for(int n=0;n<MS_WL_OUTPUTS;n++)if(w->outputs[n].handle&&w->outputs[n].name==name){shell_wl_release_output(w->outputs[n].handle);memset(&w->outputs[n],0,sizeof(w->outputs[n]));shell_wl_scale_update();}
     if(name==w->compositor_name||name==w->shm_name||(name==w->wm_name&&w->page.xdg_surface))w->closed=true;
@@ -2226,6 +2256,7 @@ static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface
     shell_wl_destroy_page_viewport(w);
     w->geometry=SHELL_GEOMETRY_PAGE;w->geometry_width=w->geometry_height=w->strip_offset=w->touch_offset=0;
     zwlr_layer_surface_v1_destroy(surface);
+    shell_wl_media_inhibitor_clear(w);
     wl_surface_destroy(w->page.surface);
     w->page.layer_surface=NULL;
     w->page.surface=NULL;
@@ -3186,6 +3217,8 @@ static void shell_wl_close(void){
     shell_wl_surfaces_close();
     desktop_client_close();
     if(w->session_lock_manager)ext_session_lock_manager_v1_destroy(w->session_lock_manager);
+    shell_wl_media_inhibitor_clear(w);
+    if(w->idle_inhibit_manager)zwp_idle_inhibit_manager_v1_destroy(w->idle_inhibit_manager);
     if(w->virtual_keyboard_manager)zwp_virtual_keyboard_manager_v1_destroy(w->virtual_keyboard_manager);
     if(w->overview)mainline_overview_v1_destroy(w->overview);
     if(w->data_manager)wl_data_device_manager_destroy(w->data_manager);
@@ -3578,6 +3611,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
             if(!light_only)accessible_sync(a);
             if(a->tr.active)a->dirty=true;
         }
+        shell_wl_update_media_inhibitor(w);
         /* Surfaces beside the page (banners, ...) draw after it, in the same shared canvas's turn. */
         shell_wl_surfaces_tick(a);
         if(!shell_wl_surfaces_present(a)){rc=1;break;}

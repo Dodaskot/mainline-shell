@@ -239,6 +239,44 @@ static uint64_t mainline_idle_now(void) {
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
+
+struct idle_visible {
+	struct wlr_idle_inhibit_manager_v1 *manager;
+	bool found;
+};
+
+static void idle_check_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+	struct idle_visible *visible = data;
+	if (visible->found || !buffer->primary_output) return;
+	struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+	if (!scene_surface) return;
+	struct wlr_idle_inhibitor_v1 *inhibitor;
+	wl_list_for_each(inhibitor, &visible->manager->inhibitors, link) {
+		if (inhibitor->surface == scene_surface->surface) {
+			visible->found = true;
+			return;
+		}
+	}
+}
+
+static void mainline_idle_update_inhibition(struct mainline_server *server) {
+	struct idle_visible visible = { .manager = server->idle_inhibit };
+	if (!server->locked && !wl_list_empty(&server->idle_inhibit->inhibitors)) {
+		struct mainline_output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			if (!output->wlr_output->enabled) continue;
+			struct wlr_scene_output *scene = wlr_scene_get_scene_output(server->scene, output->wlr_output);
+			if (scene) wlr_scene_output_for_each_buffer(scene, idle_check_buffer, &visible);
+			if (visible.found) break;
+		}
+	}
+	if (visible.found == server->idle_inhibited) return;
+	server->idle_inhibited = visible.found;
+	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, visible.found);
+	/* Start a fresh timeout when the last visible inhibitor stops. */
+	server->idle_last = mainline_idle_now();
+}
+
 static unsigned mainline_idle_seconds(struct mainline_server *server) {
 	if (server->testing) {
 		const char *v = getenv("MAINLINE_TEST_IDLE_SECONDS");
@@ -285,8 +323,9 @@ static bool mainline_idle_activity(struct mainline_server *server) {
 }
 static int mainline_idle_tick(void *data) {
 	struct mainline_server *server = data;
+	mainline_idle_update_inhibition(server);
 	unsigned seconds = mainline_idle_seconds(server);
-	if (seconds && mainline_idle_now()-server->idle_last >= (uint64_t)seconds*1000) {
+	if (!server->idle_inhibited && seconds && mainline_idle_now()-server->idle_last >= (uint64_t)seconds*1000) {
 		server->idle_requested = true;
 		if (!server->lock) launch_locker(server);
 		/* Blank only after the compositor has presented the black plane. */

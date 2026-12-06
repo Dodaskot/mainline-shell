@@ -283,9 +283,10 @@ MS_VIEWPORTER = $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml
 MS_DESKTOP = ../compositor/mainline-desktop-v1.xml
 MS_OVERVIEW = ../compositor/mainline-overview-v1.xml
 MS_SESSION_LOCK = $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml
+MS_IDLE_INHIBIT = $(WAYLAND_PROTOCOLS)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
 MS_PROTOCOLS = $(MS_WL)/virtual-keyboard-protocol.c $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol.c $(MS_WL)/wlr-layer-shell-protocol.c $(MS_WL)/wlr-foreign-toplevel-protocol.c $(MS_WL)/mainline-window-light-v1.c \
 	$(MS_WL)/fractional-scale-protocol.c $(MS_WL)/viewporter-protocol.c $(MS_WL)/wlr-output-management-protocol.c \
-	$(MS_WL)/mainline-desktop-v1-protocol.c $(MS_WL)/mainline-overview-v1-protocol.c $(MS_WL)/ext-session-lock-v1-protocol.c
+	$(MS_WL)/mainline-desktop-v1-protocol.c $(MS_WL)/mainline-overview-v1-protocol.c $(MS_WL)/ext-session-lock-v1-protocol.c $(MS_WL)/idle-inhibit-v1-protocol.c
 MS_WL_PKGS = wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk gio-unix-2.0 librsvg-2.0 polkit-agent-1
 MS_WL_CFLAGS = $(shell pkg-config --cflags $(MS_WL_PKGS))
 MS_WL_LIBS = $(shell pkg-config --libs $(MS_WL_PKGS)) -ldl
@@ -305,7 +306,7 @@ mainline-shell-audio: audio_client.c
 	$(CC) $(CFLAGS) $(WP_COMPAT) -std=gnu11 $(shell pkg-config --cflags $(WP_API) json-c) $< $(LDFLAGS) -o $@ $(shell pkg-config --libs $(WP_API) json-c) -lm
 
 
-$(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v1.xml $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_DESKTOP) $(MS_OVERVIEW) $(MS_SESSION_LOCK)
+$(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v1.xml $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_DESKTOP) $(MS_OVERVIEW) $(MS_SESSION_LOCK) $(MS_IDLE_INHIBIT)
 	mkdir -p $(MS_WL)
 	wayland-scanner client-header wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-client.h
 	wayland-scanner private-code wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-protocol.c
@@ -315,6 +316,8 @@ $(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v
 	wayland-scanner private-code $(MS_OVERVIEW) $(MS_WL)/mainline-overview-v1-protocol.c
 	wayland-scanner client-header $(MS_SESSION_LOCK) $(MS_WL)/ext-session-lock-v1-client-protocol.h
 	wayland-scanner private-code $(MS_SESSION_LOCK) $(MS_WL)/ext-session-lock-v1-protocol.c
+	wayland-scanner client-header $(MS_IDLE_INHIBIT) $(MS_WL)/idle-inhibit-v1-client-protocol.h
+	wayland-scanner private-code $(MS_IDLE_INHIBIT) $(MS_WL)/idle-inhibit-v1-protocol.c
 	wayland-scanner client-header wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/wlr-output-management-client-protocol.h
 	wayland-scanner private-code wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/wlr-output-management-protocol.c
 	wayland-scanner client-header $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml $(MS_WL)/presentation-time-client-protocol.h
