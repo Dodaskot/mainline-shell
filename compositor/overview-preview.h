@@ -15,6 +15,7 @@ struct overview_image {
 	struct wlr_scene_buffer *scene;
 	struct overview_slot slot;
 	uint32_t sequence;
+	int target_width, target_height;
 };
 
 struct overview_view {
@@ -27,6 +28,23 @@ struct overview_view {
 	size_t pending_count;
 	struct overview_image images[OVERVIEW_SLOTS];
 };
+
+struct overview_hidden_surface {
+	struct wl_list link;
+	struct wlr_surface *surface;
+	struct wl_listener destroy;
+};
+
+static struct overview_hidden_surface *overview_hidden(struct mainline_server *server,
+		struct wlr_surface *surface) {
+	struct overview_hidden_surface *hidden;
+	wl_list_for_each(hidden, &server->preview_hidden_surfaces, link) {
+		if (hidden->surface == surface) {
+			return hidden;
+		}
+	}
+	return NULL;
+}
 
 /* Only the mapped overview owns the compositor preview tree. Other outputs may
  * already have requested their own view while the old popup is being dismissed. */
@@ -71,13 +89,16 @@ static void overview_surface_destroy(struct wl_listener *listener, void *data) {
 static bool overview_layer_ready(struct overview_view *view) {
 	struct wlr_layer_surface_v1 *surface = view->surface;
 	return !view->server->locked && surface && surface->data && surface->surface->mapped &&
-		surface->output && surface->output->enabled;
+		surface->output && surface->output->enabled &&
+		surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+		surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
 }
 
 static struct mainline_toplevel *overview_window(struct mainline_server *server, uint32_t id) {
 	struct mainline_toplevel *window;
 	wl_list_for_each(window, &server->toplevels, link) {
 		if (window->id == id && window->surface && window->surface->mapped &&
+				!overview_hidden(server, window->surface) &&
 				(!window->output || window->output->wlr_output->enabled)) {
 			return window;
 		}
@@ -129,13 +150,12 @@ static bool overview_update_image(struct overview_view *view, struct overview_im
 	struct wlr_surface *source = window ? window->surface : NULL;
 	struct wlr_buffer *buffer = source && source->buffer ? &source->buffer->base : NULL;
 	if (!buffer || (uint64_t)buffer->width * (uint64_t)buffer->height > OVERVIEW_MAX_PIXELS ||
-			slot->x >= target->current.width || slot->width > target->current.width - slot->x ||
-			slot->y >= target->current.height || slot->height > target->current.height - slot->y ||
 			source->current.width <= 0 || source->current.height <= 0) {
 		overview_drop_image(image);
 		return false;
 	}
-	if (image->scene && image->scene->buffer == buffer && image->sequence == source->current.seq) {
+	if (image->scene && image->scene->buffer == buffer && image->sequence == source->current.seq &&
+			image->target_width == target->current.width && image->target_height == target->current.height) {
 		return true;
 	}
 	if (!image->scene) {
@@ -149,17 +169,36 @@ static bool overview_update_image(struct overview_view *view, struct overview_im
 	double scale_x = (double)slot->width / source->current.width;
 	double scale_y = (double)slot->height / source->current.height;
 	double scale = scale_x < scale_y ? scale_x : scale_y;
-	int width = (int)(source->current.width * scale + .5);
-	int height = (int)(source->current.height * scale + .5);
+	int width = (int)fmax(1, round(source->current.width * scale));
+	int height = (int)fmax(1, round(source->current.height * scale));
+	struct wlr_box fitted = {slot->x + (slot->width - width) / 2,
+		slot->y + (slot->height - height) / 2, width, height};
+	struct wlr_box visible, bounds = {0, 0, target->current.width, target->current.height};
+	if (!wlr_box_intersection(&visible, &fitted, &bounds)) {
+		overview_drop_image(image);
+		return false;
+	}
 	struct wlr_fbox crop;
 	wlr_surface_get_buffer_source_box(source, &crop);
-	wlr_scene_node_set_position(&image->scene->node,
-		slot->x + (slot->width - width) / 2, slot->y + (slot->height - height) / 2);
+	if (!wlr_box_equal(&visible, &fitted)) {
+		struct wlr_fbox rendered_fraction = {
+			(double)(visible.x - fitted.x) / width, (double)(visible.y - fitted.y) / height,
+			(double)visible.width / width, (double)visible.height / height
+		};
+		struct wlr_fbox fraction;
+		wlr_fbox_transform(&fraction, &rendered_fraction,
+			wlr_output_transform_invert(source->current.transform), 1, 1);
+		crop = (struct wlr_fbox){crop.x + fraction.x * crop.width, crop.y + fraction.y * crop.height,
+			fraction.width * crop.width, fraction.height * crop.height};
+	}
+	wlr_scene_node_set_position(&image->scene->node, visible.x, visible.y);
 	wlr_scene_buffer_set_source_box(image->scene, &crop);
-	wlr_scene_buffer_set_dest_size(image->scene, width > 0 ? width : 1, height > 0 ? height : 1);
+	wlr_scene_buffer_set_dest_size(image->scene, visible.width, visible.height);
 	wlr_scene_buffer_set_transform(image->scene, source->current.transform);
 	wlr_scene_buffer_set_buffer(image->scene, buffer);
 	image->sequence = source->current.seq;
+	image->target_width = target->current.width;
+	image->target_height = target->current.height;
 	return true;
 }
 
@@ -193,6 +232,9 @@ static int overview_tick(void *data) {
 	struct mainline_server *server = data;
 	struct overview_view *view = server->overview;
 	if (!view || !overview_layer_ready(view)) {
+		if (view) {
+			overview_clear(view);
+		}
 		return 0;
 	}
 	bool active = false;
@@ -242,7 +284,10 @@ static void overview_frame_done(struct mainline_output *output, const struct tim
 			continue;
 		}
 		struct mainline_toplevel *window = overview_window(output->server, image->slot.id);
-		if (window && (window->minimized || wl_list_empty(&window->surface->current_outputs))) {
+		/* The overview can be the sole visible copy even while the original
+		 * still has an output. Scene delivery already drained any callbacks
+		 * for an unobscured original before reaching this point. */
+		if (window) {
 			wlr_surface_send_frame_done(window->surface, now);
 		}
 	}
@@ -268,10 +313,11 @@ static void overview_destroy_request(struct wl_client *client, struct wl_resourc
 	wl_resource_destroy(resource);
 }
 
-static void overview_set_slot(struct wl_client *client, struct wl_resource *resource,
-		uint32_t id, int x, int y, int width, int height) {
-	struct overview_view *view = wl_resource_get_user_data(resource);
-	if (view->server->locked || !view->surface || !id || x < 0 || y < 0 || width < 1 || height < 1 ||
+static void overview_add_slot(struct overview_view *view, uint32_t id, struct wlr_box box) {
+	/* Bounds are deliberately larger than any output size the shell supports. */
+	if (view->server->locked || !view->surface || !id ||
+			box.x < -32768 || box.x > 32768 || box.y < -32768 || box.y > 32768 ||
+			box.width < 1 || box.width > 32768 || box.height < 1 || box.height > 32768 ||
 			view->pending_count >= OVERVIEW_SLOTS) {
 		return;
 	}
@@ -280,7 +326,38 @@ static void overview_set_slot(struct wl_client *client, struct wl_resource *reso
 			return;
 		}
 	}
-	view->pending[view->pending_count++] = (struct overview_slot){.id = id, .box = {x, y, width, height}};
+	view->pending[view->pending_count++] = (struct overview_slot){.id = id, .box = box};
+}
+
+static void overview_set_slot(struct wl_client *client, struct wl_resource *resource,
+		uint32_t id, int x, int y, int width, int height) {
+	struct overview_view *view = wl_resource_get_user_data(resource);
+	if (!view->server->mobile && x >= 0 && y >= 0) {
+		overview_add_slot(view, id, (struct wlr_box){x, y, width, height});
+	}
+}
+
+static void overview_set_toplevel_slot(struct wl_client *client, struct wl_resource *resource,
+		struct wl_resource *handle, int x, int y, int width, int height) {
+	struct overview_view *view = wl_resource_get_user_data(resource);
+	if (wl_resource_get_client(handle) != client) {
+		return;
+	}
+	/* Check the actual foreign handle resource. Client-local window numbers may
+	 * differ from compositor numbers after reassociation or renderer restart. */
+	struct mainline_toplevel *window;
+	wl_list_for_each(window, &view->server->toplevels, link) {
+		if (!window->foreign) {
+			continue;
+		}
+		struct wl_resource *candidate;
+		wl_resource_for_each(candidate, &window->foreign->resources) {
+			if (candidate == handle) {
+				overview_add_slot(view, window->id, (struct wlr_box){x, y, width, height});
+				return;
+			}
+		}
+	}
 }
 
 static void overview_commit(struct wl_client *client, struct wl_resource *resource) {
@@ -308,6 +385,7 @@ static const struct mainline_overview_view_v1_interface overview_view_impl = {
 	.destroy = overview_destroy_request,
 	.set_slot = overview_set_slot,
 	.commit = overview_commit,
+	.set_toplevel_slot = overview_set_toplevel_slot,
 };
 
 static void overview_get_view(struct wl_client *client, struct wl_resource *resource,
@@ -315,8 +393,9 @@ static void overview_get_view(struct wl_client *client, struct wl_resource *reso
 	struct mainline_server *server = wl_resource_get_user_data(resource);
 	struct wlr_surface *wlr_surface = wlr_surface_from_resource(surface_resource);
 	struct wlr_layer_surface_v1 *surface = wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface);
+	const char *namespace = server->mobile ? "mainline-shell" : "mainline-overview";
 	if (!client_is_shell_program(client, "mainline-shell") || wl_resource_get_client(surface_resource) != client ||
-			!surface || strcmp(surface->namespace, "mainline-overview") != 0) {
+			!surface || strcmp(surface->namespace, namespace) != 0) {
 		wl_resource_post_error(resource, WL_DISPLAY_ERROR_INVALID_OBJECT, "overview surface is unavailable");
 		return;
 	}
@@ -325,7 +404,8 @@ static void overview_get_view(struct wl_client *client, struct wl_resource *reso
 		wl_resource_post_no_memory(resource);
 		return;
 	}
-	view->resource = wl_resource_create(client, &mainline_overview_view_v1_interface, 1, id);
+	view->resource = wl_resource_create(client, &mainline_overview_view_v1_interface,
+		wl_resource_get_version(resource), id);
 	if (!view->resource) {
 		free(view);
 		wl_resource_post_no_memory(resource);
@@ -356,12 +436,60 @@ static void overview_bind(struct wl_client *client, void *data, uint32_t version
 		wl_client_post_implementation_error(client, "overview capability is private");
 		return;
 	}
-	struct wl_resource *resource = wl_resource_create(client, &mainline_overview_v1_interface, 1, id);
+	struct wl_resource *resource = wl_resource_create(client, &mainline_overview_v1_interface, version, id);
 	if (!resource) {
 		wl_client_post_no_memory(client);
 		return;
 	}
 	wl_resource_set_implementation(resource, &overview_impl, server, NULL);
+}
+
+static void overview_hidden_destroy(struct wl_listener *listener, void *data) {
+	struct overview_hidden_surface *hidden = wl_container_of(listener, hidden, destroy);
+	wl_list_remove(&hidden->destroy.link);
+	wl_list_remove(&hidden->link);
+	free(hidden);
+}
+
+static void overview_set_hidden(struct wl_client *client, struct wl_resource *resource,
+		struct wl_resource *surface_resource, uint32_t value) {
+	if (wl_resource_get_client(surface_resource) != client) {
+		return;
+	}
+	struct mainline_server *server = wl_resource_get_user_data(resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+	struct overview_hidden_surface *hidden = overview_hidden(server, surface);
+	if (value && !hidden) {
+		hidden = calloc(1, sizeof(*hidden));
+		if (!hidden) {
+			wl_resource_post_no_memory(resource);
+			return;
+		}
+		hidden->surface = surface;
+		hidden->destroy.notify = overview_hidden_destroy;
+		wl_signal_add(&surface->events.destroy, &hidden->destroy);
+		wl_list_insert(&server->preview_hidden_surfaces, &hidden->link);
+	} else if (!value && hidden) {
+		overview_hidden_destroy(&hidden->destroy, NULL);
+	}
+	/* Withdraw live buffers before another compositor frame can use them. */
+	if (server->overview) {
+		overview_tick(server);
+	}
+}
+
+static const struct mainline_preview_privacy_v1_interface overview_privacy_impl = {
+	.destroy = overview_destroy_request,
+	.set_hidden = overview_set_hidden,
+};
+
+static void overview_privacy_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client, &mainline_preview_privacy_v1_interface, version, id);
+	if (!resource) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(resource, &overview_privacy_impl, data, NULL);
 }
 
 #endif

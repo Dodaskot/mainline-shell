@@ -7,9 +7,7 @@
  * them sideways, a card swiped up closes its window, a tap returns to it and Clear all closes them all. Above each
  * card are the window's icon, its title and a Close key, so every action also has a plain button for touch,
  * keyboard (Tab, Enter, Delete, Left/Right, Home/End, Escape) and the screen reader.
- *
- * The compositor's window previews serve only the desktop chrome (mainline_overview_v1 is not offered to the
- * mobile renderer), so a card shows the window's icon, title and application, never a made-up picture. */
+ * The compositor places optional live buffers over the fallback icon and description. */
 enum {
     MOBILE_OVERVIEW_CLEAR = D_CLOSE + WINDOW_ACTION_CAPACITY,
     MOBILE_OVERVIEW_GAP = 24, MOBILE_OVERVIEW_HEAD = 56, MOBILE_OVERVIEW_BELOW = 20,
@@ -22,6 +20,11 @@ typedef struct {
     int width, card_w, card_h, card_y, step;
     Rect band, clear;
 } MobileOverview;
+
+static struct {
+    struct { uint32_t id; Rect box; } slots[12];
+    unsigned count;
+} mobile_previews;
 
 static struct {
     int64_t scroll, scroll0, snap_from, snap_to;
@@ -232,6 +235,15 @@ static void mobile_overview_identity(int index,int *glyph,int *tone,const char *
     else if(!strcmp(app,"org.dodaskot.MainlineShell.Browser")){*glyph=ICON_BROWSER;*tone=3;}
 }
 
+static void mobile_overview_preview(uint32_t id,Rect card){
+    const int inset=10;
+    if(!id||mobile_previews.count>=G_N_ELEMENTS(mobile_previews.slots)||
+       card.w<=2*inset||card.h<=2*inset)return;
+    unsigned n=mobile_previews.count++;
+    mobile_previews.slots[n].id=id;
+    mobile_previews.slots[n].box=(Rect){card.x+inset,card.y+inset,card.w-2*inset,card.h-2*inset};
+}
+
 static void mobile_overview_window(App *a,const MobileOverview *o,int slot,float p){
     int index=o->order[slot],glyph,tone;
     const char *title=wayland_window_title(index),*detail;
@@ -254,6 +266,7 @@ static void mobile_overview_window(App *a,const MobileOverview *o,int slot,float
             int radius=MAX(8,(int)lroundf(28.f*(.32f+.68f*p))),size=p>.6f?MOBILE_OVERVIEW_ICON_LP:32;
             desktop_settings_tile(a,card,0,radius,tone);
             if(card.h>size+16)desktop_home_card_icon(a,glyph,card.x+(card.w-size)/2,card.y+card.h*30/100-size/2,size,ORANGE);
+            if(p>.45f)mobile_overview_preview(desktop_state.task_ids[slot],card);
         }
         return;
     }
@@ -276,11 +289,13 @@ static void mobile_overview_window(App *a,const MobileOverview *o,int slot,float
         if(detail[0]&&strcmp(detail,title))
             mobile_home_label(a,(Rect){card.x+16,text_y+62,card.w-32,22},DESKTOP_FONT_BODY,1,MUTED,detail,true);
         raw_text(false);
+        mobile_overview_preview(desktop_state.task_ids[slot],card);
     }
     register_labeled_button(a,card,D_ACTIVATE+slot,true,0,focus_name);
 }
 
 static void mobile_overview_draw(App *a){
+    mobile_previews.count=0;
     MobileOverview o=mobile_overview_layout(a);
     int focus_slot=mobile_overview_focus_slot(a);  /* read before this frame registers its buttons */
     mobile_reveal_finish(a);

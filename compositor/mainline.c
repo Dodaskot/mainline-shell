@@ -239,6 +239,7 @@ struct mainline_server {
 	struct wl_global *overview_global;
 	struct wl_event_source *overview_timer;
 	struct overview_view *overview;
+	struct wl_list preview_hidden_surfaces;
 	struct mainline_output *active_output;
 	uint32_t next_window_id;
 	struct wl_list outputs;
@@ -3271,6 +3272,7 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&layer_shell->events.new_surface, &server.new_layer_surface);
 
 	wl_list_init(&server.toplevels);
+	wl_list_init(&server.preview_hidden_surfaces);
 	wl_list_init(&server.transitions);
 	wl_list_init(&server.geometry_motions);
 	if (!server.mobile) {
@@ -3380,11 +3382,13 @@ int main(int argc, char *argv[]) {
 	rotation_touch_fixture_init(&server, event_loop);
 #endif
 	start_xwayland(&server, compositor);
-	if (!server.mobile) {
-		server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);
-		if (server.overview_timer) {
-			server.overview_global = wl_global_create(server.wl_display,
-				&mainline_overview_v1_interface, 1, &server, overview_bind);
+	server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);
+	if (server.overview_timer) {
+		server.overview_global = wl_global_create(server.wl_display,
+			&mainline_overview_v1_interface, 2, &server, overview_bind);
+		if (server.overview_global) {
+			wl_global_create(server.wl_display, &mainline_preview_privacy_v1_interface,
+				1, &server, overview_privacy_bind);
 		}
 	}
 	if (optind < argc) {

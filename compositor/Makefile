@@ -22,7 +22,8 @@ endif
 endif
 COMPOSITOR_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(COMPOSITOR_PKGS))
 COMPOSITOR_LIBS = $(shell $(PKG_CONFIG) --libs $(COMPOSITOR_PKGS))
-COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-window-light-v1.c .protocols/mainline-overview-v1.c
+COMPOSITOR_PROTOCOLS = .protocols/mainline-desktop-v1.c .protocols/mainline-window-light-v1.c \
+	.protocols/mainline-overview-v1.c .protocols/wlr-foreign-toplevel-management-unstable-v1.c
 .PHONY: all clean check-mobile-panel-scale
 all: mainline-compositor mainline-desktop-control
 
@@ -60,6 +61,10 @@ mainline-desktop-control: desktop-control.c .protocols/mainline-desktop-v1.clien
 .protocols/wlr-layer-shell-unstable-v1-protocol.h: ../ui/wayland-protocols/wlr-layer-shell-unstable-v1.xml
 	mkdir -p .protocols
 	$(WAYLAND_SCANNER) server-header $< $@
+
+.protocols/wlr-foreign-toplevel-management-unstable-v1.c: ../ui/wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml
+	mkdir -p .protocols
+	$(WAYLAND_SCANNER) private-code $< $@
 
 clean:
 	rm -f mainline-compositor mainline-desktop-control .protocols/test-mobile-panel-scale .protocols/mobile-rotation-touch

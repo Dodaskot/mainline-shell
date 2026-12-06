@@ -68,6 +68,9 @@ typedef struct ShellWayland {
     uint32_t idle_inhibit_name;
     struct zwp_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
     struct mainline_overview_v1 *overview;
+    struct mainline_overview_view_v1 *mobile_previews;
+    struct mainline_preview_privacy_v1 *preview_privacy;
+    bool preview_hidden;
     ShellReflowBackdrop reflow_backdrop;
     struct wl_display *display;
     struct wl_registry *registry;
@@ -2121,9 +2124,12 @@ static void shell_wl_global(void*data,struct wl_registry*r,uint32_t name,const c
     }
     else if((w->mode_globals&SHELL_WL_BIND_SESSION_LOCK)&&!w->session_lock_manager&&!strcmp(interface,ext_session_lock_manager_v1_interface.name)){
         w->session_lock_manager=wl_registry_bind(r,name,&ext_session_lock_manager_v1_interface,1);
-    }else if((w->mode_globals&SHELL_WL_BIND_OVERVIEW)&&!w->overview&&!strcmp(interface,mainline_overview_v1_interface.name)){
+    }else if(((w->mode_globals&SHELL_WL_BIND_OVERVIEW)||(w->mobile&&version>=2))&&
+             !w->overview&&!strcmp(interface,mainline_overview_v1_interface.name)){
         /* the compositor admits only the shell's own executable (allow_global, compositor/mainline.c) */
-        w->overview=wl_registry_bind(r,name,&mainline_overview_v1_interface,1);
+        w->overview=wl_registry_bind(r,name,&mainline_overview_v1_interface,w->mobile?2:1);
+    }else if(w->window_light.eligible&&!w->preview_privacy&&!strcmp(interface,mainline_preview_privacy_v1_interface.name)){
+        w->preview_privacy=wl_registry_bind(r,name,&mainline_preview_privacy_v1_interface,1);
     }
     shell_wl_bind_clipboard(w);
 }
@@ -2257,6 +2263,11 @@ static void shell_wl_layer_configure(void*data,struct zwlr_layer_surface_v1*surf
     if(width>8192||height>8192||!shell_wl_size((int)width,(int)height)){shell_wl.closed=true;return;}
     shell_wl.page.configured=true;shell_wl.page.ready=true;shell_wl.app->dirty=true;
 }
+static void shell_wl_clear_previews(ShellWayland *w){
+    if(w->mobile_previews)mainline_overview_view_v1_destroy(w->mobile_previews);
+    w->mobile_previews=NULL;
+}
+
 static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface){
     ShellWayland *w=data;
     if(!w->mobile){w->closed=true;return;}
@@ -2272,6 +2283,7 @@ static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface
     if(w->motion_probe){wl_callback_destroy(w->motion_probe);w->motion_probe=NULL;}
     if(w->strip_viewport){wp_viewport_destroy(w->strip_viewport);w->strip_viewport=NULL;}
     shell_wl_destroy_page_viewport(w);
+    shell_wl_clear_previews(w);
     w->geometry=SHELL_GEOMETRY_PAGE;w->geometry_width=w->geometry_height=w->strip_offset=w->touch_offset=0;
     zwlr_layer_surface_v1_destroy(surface);
     shell_wl_media_inhibitor_clear(w);
@@ -3075,6 +3087,32 @@ static void shell_wl_glass_groups(const ShellLayout *layout){
         p->clip[2]=fminf(p->clip[2],group[2]);p->clip[3]=fminf(p->clip[3],group[3]);
     }
 }
+static void shell_wl_mobile_previews(ShellWayland *w,App *a,bool transition){
+    if(!w->overview||!w->mobile)return;
+    if(transition||a->qs.visible||!mobile_overview_shown(a)||
+       w->geometry!=SHELL_GEOMETRY_PAGE||!mobile_previews.count){
+        shell_wl_clear_previews(w);
+        return;
+    }
+    if(!w->mobile_previews)w->mobile_previews=mainline_overview_v1_get_view(w->overview,w->page.surface);
+    if(!w->mobile_previews)return;
+    int margin=(w->page.width-mobile_home_width())/2;
+    for(unsigned n=0;n<mobile_previews.count;n++){
+        struct zwlr_foreign_toplevel_handle_v1 *handle=NULL;
+        for(int i=0;i<WINDOW_ACTION_CAPACITY;i++){
+            if(w->windows[i].id==mobile_previews.slots[n].id){
+                handle=w->windows[i].handle;
+                break;
+            }
+        }
+        if(!handle)continue;
+        Rect r=mobile_previews.slots[n].box;
+        mainline_overview_view_v1_set_toplevel_slot(w->mobile_previews,handle,
+                                                   r.x+margin,r.y,r.w,r.h);
+    }
+    mainline_overview_view_v1_commit(w->mobile_previews);
+}
+
 static bool shell_wl_present(App*a,bool light_only,bool transition){
     ShellWayland*w=&shell_wl;
     if(!w->page.configured||!w->page.ready||w->page.frame)return true;
@@ -3191,7 +3229,15 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     wl_surface_attach(w->page.surface,b->buffer,0,0);
     if(w->compositor_version>=4)wl_surface_damage_buffer(w->page.surface,0,0,b->width,b->height);
     else wl_surface_damage(w->page.surface,0,0,w->page.width,w->page.height);
+    if(w->preview_privacy&&w->page.xdg_toplevel){
+        bool hidden=accessible_protected(a)||a->screen==FILE_PROMPT;
+        if(hidden!=w->preview_hidden){
+            mainline_preview_privacy_v1_set_hidden(w->preview_privacy,w->page.surface,hidden);
+            w->preview_hidden=hidden;
+        }
+    }
     b->busy=true;w->page.ready=false;wl_surface_commit(w->page.surface);w->page.submitted++;
+    shell_wl_mobile_previews(w,a,transition);
     int rc=wl_display_flush(w->display);return rc>=0||errno==EAGAIN;
 }
 static void shell_wl_browser_focus(ShellWayland *w){
@@ -3245,7 +3291,9 @@ static void shell_wl_close(void){
     shell_wl_media_inhibitor_clear(w);
     if(w->idle_inhibit_manager)zwp_idle_inhibit_manager_v1_destroy(w->idle_inhibit_manager);
     if(w->virtual_keyboard_manager)zwp_virtual_keyboard_manager_v1_destroy(w->virtual_keyboard_manager);
+    shell_wl_clear_previews(w);
     if(w->overview)mainline_overview_v1_destroy(w->overview);
+    if(w->preview_privacy)mainline_preview_privacy_v1_destroy(w->preview_privacy);
     if(w->data_manager)wl_data_device_manager_destroy(w->data_manager);
     if(w->page.frame)wl_callback_destroy(w->page.frame);
     if(w->motion_probe)wl_callback_destroy(w->motion_probe);

@@ -3,10 +3,12 @@
 """Check the mobile Windows carousel: hitboxes, reflow, gestures and keys against native Wayland windows."""
 import argparse
 from contextlib import ExitStack, closing
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 from statistics import median, quantiles
 import subprocess
@@ -15,12 +17,102 @@ import time
 from PIL import Image
 
 from private_bus import start_private_test
+from test_desktop_overview_preview import color_bounds
 from test_motion_wayland import process
 from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, artifacts, gpu, ukrainian):
+PREVIEW_PAINTER = r"""
+#include <gtk/gtk.h>
+#include <gdk/gdkwayland.h>
+#include <glib-unix.h>
+#include <string.h>
+#include <wayland-client.h>
+#include "overview.h"
+
+static struct mainline_preview_privacy_v1 *privacy;
+static struct wl_surface *surface;
+static GtkWidget *canvas;
+static const char *colors[2];
+static unsigned phase;
+static gboolean hidden;
+
+static void global(void *data, struct wl_registry *registry, uint32_t name,
+                   const char *interface, uint32_t version) {
+    g_assert_cmpstr(interface, !=, "mainline_overview_v1");
+    if (!strcmp(interface, "mainline_preview_privacy_v1"))
+        privacy = wl_registry_bind(registry, name, &mainline_preview_privacy_v1_interface, 1);
+}
+static void removed(void *data, struct wl_registry *registry, uint32_t name) {}
+static const struct wl_registry_listener registry_listener = {.global = global, .global_remove = removed};
+
+static gboolean repaint(gpointer data) {
+    phase = 1 - phase;
+    gtk_widget_queue_draw(canvas);
+    return G_SOURCE_CONTINUE;
+}
+static gboolean toggle_privacy(gpointer data) {
+    hidden = !hidden;
+    mainline_preview_privacy_v1_set_hidden(privacy, surface, hidden);
+    gdk_display_flush(gdk_display_get_default());
+    return G_SOURCE_CONTINUE;
+}
+static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
+    GdkRGBA color;
+    g_assert(gdk_rgba_parse(&color, colors[phase]));
+    gdk_cairo_set_source_rgba(cr, &color);
+    cairo_paint(cr);
+    return FALSE;
+}
+int main(int argc, char **argv) {
+    g_assert_cmpint(argc, ==, 4);
+    colors[0] = argv[2];
+    colors[1] = argv[3];
+    gtk_init(&argc, &argv);
+    GdkDisplay *display = gdk_display_get_default();
+    struct wl_display *wayland = gdk_wayland_display_get_wl_display(display);
+    struct wl_registry *registry = wl_display_get_registry(wayland);
+    wl_registry_add_listener(registry, &registry_listener, NULL);
+    g_assert_cmpint(wl_display_roundtrip(wayland), >=, 0);
+    g_assert_nonnull(privacy);
+
+    GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(window), argv[1]);
+    gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
+    gtk_window_set_default_size(GTK_WINDOW(window), 240, 460);
+    canvas = gtk_drawing_area_new();
+    gtk_container_add(GTK_CONTAINER(window), canvas);
+    g_signal_connect(canvas, "draw", G_CALLBACK(draw), NULL);
+    g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+    gtk_widget_realize(window);
+    surface = gdk_wayland_window_get_wl_surface(gtk_widget_get_window(window));
+    g_assert_nonnull(surface);
+    g_unix_signal_add(SIGUSR1, repaint, NULL);
+    g_unix_signal_add(SIGUSR2, toggle_privacy, NULL);
+    gtk_widget_show_all(window);
+    gtk_main();
+    return 0;
+}
+"""
+
+
+def build_preview_painter(path):
+    repo = Path(__file__).resolve().parents[2]
+    protocols = ((repo / "compositor/mainline-overview-v1.xml", "overview"),
+                 (repo / "ui/wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml", "foreign"))
+    for xml, name in protocols:
+        for mode, suffix in (("client-header", ".h"), ("private-code", ".c")):
+            subprocess.run(["wayland-scanner", mode, xml, path / (name + suffix)], check=True)
+    flags = shlex.split(subprocess.check_output(
+        ["pkg-config", "--cflags", "--libs", "gtk+-3.0", "wayland-client"], text=True))
+    source, binary = path / "preview-painter.c", path / "preview-painter"
+    source.write_text(PREVIEW_PAINTER)
+    subprocess.run(["cc", source, path / "overview.c", path / "foreign.c", "-o", binary, *flags], check=True)
+    return binary
+
+
+def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -36,12 +128,15 @@ def exercise(stage, artifacts, gpu, ukrainian):
         if ukrainian else ("Home", "Windows", "Focus", "Close", "Windows: {}", "No application windows", "Clear all",
                            "Apps")
     home_label, windows_label, focus_label, close_label, count_label, empty_label, clear_label, apps_label = labels
+    nav_home_label = "Дім" if ukrainian else home_label
     catalog_label = "Програми" if ukrainian else "Applications"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_HELPER=str(lib / "desktop.py"),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", MAINLINE_SHELL_PROFILE="1",
                MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_SESSION_PROFILE="mobile", XKB_DEFAULT_LAYOUT="us",
                WLR_HEADLESS_OUTPUTS="1", LC_ALL="C.UTF-8", GTK_USE_PORTAL="0",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+    if drm_device:
+        env.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=str(drm_device))
 
     def run(*command):
         return subprocess.check_output(command, env=env, timeout=6)
@@ -184,7 +279,7 @@ def exercise(stage, artifacts, gpu, ukrainian):
             def sample():
                 found, middle = cards(frame, size)
                 clear = named(frame, clear_label)
-                nav = named(frame, home_label)  # the bar's Home key: the bar stands under the overview
+                nav = named(frame, nav_home_label)  # the bar's Home key stands under the overview
                 if len(found) != 8 or middle is None or clear is None or nav is None:
                     return None
                 card, close = found[middle]
@@ -201,7 +296,14 @@ def exercise(stage, artifacts, gpu, ukrainian):
                 order = sorted(found, key=lambda title: found[title][0][0])
                 return {"middle": middle, "card": card, "close": close, "clear": clear_box, "order": order}
 
-            measures = wait_for(sample, f"{name} overview carousel", shell)
+            try:
+                measures = wait_for(sample, f"{name} overview carousel", shell)
+            except RuntimeError as error:
+                capture(f"{name}-timeout", size)
+                frame.clear_cache()
+                controls = [(child.get_name(), box(child)) for index in range(frame.get_child_count())
+                            if (child := frame.get_child_at_index(index))]
+                raise RuntimeError(f"{error}. Accessible controls: {controls}") from error
             card = measures["card"]
             assert card[2] >= 144 and card[3] >= 120 and 0 <= card[1] and card[1] + card[3] < size[1] - 80, measures
             frames[name] = {"viewport": size, "transform": transform, **measures}
@@ -320,7 +422,56 @@ def exercise(stage, artifacts, gpu, ukrainian):
         commits = [int(entry[2]) for entry in presented]
         dispatches = [int(entry[3]) for entry in presented if entry[3]]
         assert dispatches, "no presentation feedback was linked to overview input"
-        return {"views": frames, "scale": 2, "language": "uk" if ukrainian else "en",
+        preview = {}
+        if preview_content:
+            resize("720x1600", "normal", (360, 800))
+            painter = build_preview_painter(runtime)
+            painter_env = dict(env, GDK_BACKEND="wayland")
+            neighbor_color, center_color, repaint_color = ("#ef133f", "#08eb91", "#d71de8")
+            titles = ("Older live window", "Newest live window")
+            clients = []
+            for title, initial in zip(titles, (neighbor_color, center_color)):
+                clients.append(stack.enter_context(process([painter, title, initial, repaint_color],
+                    painter_env, artifacts / f"{title.split()[0].lower()}-preview.log")))
+                wait_for(lambda: any(w["title"] == title and w["focused"] for w in state()["windows"]),
+                         f"{title} focused", clients[-1])
+
+            frame = overview()
+            wait_for(lambda: frame.get_description() == count_label.format(2), "two live preview cards", shell)
+            window_button(frame, f"{focus_label}: {titles[-1]}")
+
+            def preview_frame(name, color, *, absent=()):
+                def check():
+                    with Image.open(BytesIO(run("grim", "-"))) as shot:
+                        image = shot.convert("RGB")
+                    bounds = color_bounds(image, color)
+                    if bounds and all(not color_bounds(image, stale) for stale in absent):
+                        image.save(artifacts / f"{name}.png")
+                        return bounds
+                return wait_for(check, name, server, timeout=8)
+
+            preview["center"] = preview_frame("overview-live", center_color)
+            x1, y1, x2, y2 = preview["center"]
+            assert 120 < x1 < 360 < x2 < 600 and 180 < y1 < y2 < 1380, preview
+            preview["neighbor"] = preview_frame("overview-neighbor", neighbor_color)
+            assert preview["neighbor"][0] == 0 and preview["neighbor"][2] < x1, preview
+            clients[-1].send_signal(signal.SIGUSR1)
+            preview["repainted"] = preview_frame("overview-repainted", repaint_color, absent=(center_color,))
+            assert preview["repainted"] == preview["center"], preview
+            clients[-1].send_signal(signal.SIGUSR2)
+            preview_frame("overview-protected", neighbor_color, absent=(center_color, repaint_color))
+            clients[-1].send_signal(signal.SIGUSR2)
+            assert preview_frame("overview-after-opt-in", repaint_color) == preview["center"]
+            with process([lib / "mainline-shell", "--wayland", "--lock"], dict(env, WAYLAND_DEBUG="client"),
+                         artifacts / "locker.log") as locker:
+                wait_for(lambda: ".locked()" in (artifacts / "locker.log").read_text(),
+                         "ext-session-lock acknowledgement", locker)
+                capture("overview-locked", (360, 800))
+                with Image.open(artifacts / "overview-locked.png") as shot:
+                    image = shot.convert("RGB")
+                    assert all(not color_bounds(image, color) for color in (neighbor_color, center_color, repaint_color))
+            preview["opt_out_and_lock_hide_content"] = True
+        return {"views": frames, "scale": 2, "language": "uk" if ukrainian else "en", "live_previews": preview,
                 "focused_window": target, "closed_windows": sorted(closed),
                 "presentation": {"samples": len(presented), "flags": sorted({int(entry[1]) for entry in presented}),
                                  "refresh_ns": sorted({int(entry[5]) for entry in presented}),
@@ -338,8 +489,11 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--gpu", action="store_true", help="start the staged glass helper")
     parser.add_argument("--ukrainian", action="store_true", help="exercise longer localized actions")
+    parser.add_argument("--preview-content", action="store_true", help="measure native client pixels and preview privacy")
+    parser.add_argument("--drm-device", type=Path, help="use GLES on this render node")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.ukrainian)
+    receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.ukrainian, args.preview_content,
+                       args.drm_device)
     (args.artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
