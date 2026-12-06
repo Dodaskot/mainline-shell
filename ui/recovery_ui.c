@@ -713,6 +713,14 @@ typedef struct {
     WebFloat wf;  /* the browser in a window over the other pages (web_ui.h) */
 } App;
 
+#ifndef MAINLINE_SHELL
+static const bool desktop_mobile_session=false;
+static const char *const desktop_window_page=NULL;
+#define MIN(a,b) ((a)<(b)?(a):(b))
+#define MAX(a,b) ((a)>(b)?(a):(b))
+#define CLAMP(v,low,high) ((v)>(high)?(high):((v)<(low)?(low):(v)))
+#endif
+
 #ifdef MAINLINE_SHELL
 /* Display/session adapters live outside the recovery startup path. */
 #include "desktop_geometry.h"
@@ -3383,7 +3391,9 @@ static bool gg_preview_matte;
 static bool gg_matte_page(void){return gg_preview_matte||gg_readable();}
 static bool gg_mode;       /* this frame's liquid glass is the GPU's */
 static int gg_count;       /* the panes noted in this frame */
+#ifdef MAINLINE_SHELL
 static bool gg_art[GG_PANES];  /* a pane has its own symbol under its glass (glass_art_under) */
+#endif
 /* Maximum with the GPU helper: every raised pane of the PC and the phone is the physical glass of Recovery f03433d
    (2026-12-04, the owner). Without the helper, and in Balanced, the clean CPU material stays. */
 static bool glass_max_gpu(void){return gg_mode&&ui_effects==FX_MAX&&!gg_matte_page()&&gg_count<GG_PANES;}
@@ -4077,6 +4087,7 @@ static void glass_inlay_art(App*a,Rect tile,Rect art){
         }
     }
 }
+#ifdef MAINLINE_SHELL
 /* --- a tile's symbol lies under its glass (2026-12-04, the owner: «icons under the glass, text over it») ---------
    The Shell's tiles close their inlay before their content (desktop_settings_tile), so their icons stood on the
    glass. In Maximum on the GPU a symbol drawn onto an inlaid pane is moved at once into what the glass bends
@@ -4108,6 +4119,7 @@ static void glass_art_under(App*a,Rect art,bool state){
         }
     }
 }
+#endif
 /* The software panes apply their transmitted color to the ink itself.
    Limiting this to the glyph leaves the frame and lettering at full contrast. */
 static struct {Rect box; const uint32_t *pixels; uint32_t tint;} glass_icon_cover;
@@ -4140,8 +4152,10 @@ static void glass_close_inlay(App*a,Rect tile,Rect art){
 static bool desktop_pc_glass(void){return desktop_window_page&&!desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
 /* A PC window of the Shell in any material: its icons take the accent tint (mainline_material_native.h) and its
    headings the strong weight (desktop_text.h). */
+#ifdef MAINLINE_SHELL
 static bool w7_on(void);
 static bool desktop_pc_window(void){return desktop_window_page&&!desktop_mobile_session&&!w7_on();}
+#endif
 /* The phone's raised panes take the same clean material (2026-12-04, the mobile render audit: the lens left dark
    corners, rainbow rims and a washed tint). Only the panes: float_shadow, accents and Files keep their phone paths. */
 static bool desktop_mobile_clean(void){return desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
@@ -4153,6 +4167,7 @@ static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed
     uint32_t halo=light?mix_rgb(glow,0xffffffu,pressed_down?70u:110u):mix_rgb(glow,0xffffffu,120u);
     canvas_drop_shadow(a->pixels,b,x0,y0,x1,y1,native,0,0,nx(pressed_down?11:9),halo,light?(pressed_down?235u:210u):(pressed_down?150u:120u));
 }
+#ifdef MAINLINE_SHELL
 /* Close: an even red tint that glows, not a gradient (2026-12-03, the owner). Returns the cross's ink. */
 static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     bool light=fx_light();Bounds b=canvas_bounds(a);
@@ -4164,6 +4179,7 @@ static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     if(ui_effects!=FX_OFF)glass_edge(a,key,radius,2,0,0xffffffu,light?200u:80u,light?110u:30u);
     return light?(down?0xa00f25u:0xc4192fu):0xffdfe3u;
 }
+#endif
 /* The theme's backdrop blurred, once per picture: the frost the phone's panes lie on. The picture is another one
    when the theme's own changes (a photo set as the background of the theme in use keeps the theme) and when the
    page's groups are laid over other parts of it (frame_backdrop_serial). */
@@ -4219,9 +4235,11 @@ static void desktop_pane_shade(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     uint32_t shade=light?mix_rgb(ui_theme->shadow,glow?glow:bottom,120u):0u;
     if(over){
         desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
+#ifdef MAINLINE_SHELL
         /* Daylight's frame draws every pixel near its ground toward the body's tint, and the hover's light is near
            the ground: a lit pane is kept as drawn, as the caption keys are (desktop_solid_pane), or it never shows. */
         if(desktop_pc_glass())desktop_solid_pane(r,radius);
+#endif
     }
     else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+canvas_px(3),y0+canvas_px(3),x1-canvas_px(3),y1-canvas_px(3),native,0,nx(glass?4:3),nx(glass?9:7),shade,light?(glass?84u:72u):140u);
     if(glass&&!frost)top=mix_rgb(top,bottom,120u);
@@ -10894,8 +10912,9 @@ static void move_text_cursor(App*a,int action_id){
 static void tap_text_cursor(App*a){
     size_t*cursor=NULL,*scroll=NULL,capacity=0;char*s=editable_text(a,&cursor,&scroll,&capacity);(void)capacity;if(!s)return;
     Rect content=text_content(text_box(a));bool prompt=a->screen==FILE_PROMPT;text_layout(a,prompt,content.w);
-    int tap_x=a->pointer_x,tap_y=a->pointer_y;
+    int tap_y=a->pointer_y;
 #ifdef MAINLINE_SHELL
+    int tap_x=a->pointer_x;
     if(!prompt&&desktop_text_fixed(a))tap_x=desktop_text_tap_x(a,&tap_y);
 #endif
     int64_t y=(int64_t)tap_y-content.y+(int64_t)*scroll;if(y<0)y=0;
