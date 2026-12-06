@@ -190,7 +190,7 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                 return found
             return None
 
-        def capture_text(filename, *labels, crop=None, segmentation="11", subtitle=False):
+        def capture_text(filename, *labels, crop=None, segmentation="11", subtitle=False, contrast=False):
             def heading_visible():
                 capture(filename)
                 screenshot = output / filename
@@ -206,8 +206,11 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                         else:
                             # The thin strokes of small labels survive a 3x Lanczos crop; a whole frame stays 2x.
                             factor = 3 if crop else 2
-                            frame.resize((frame.width * factor, frame.height * factor),
-                                         Image.Resampling.LANCZOS).save(ocr_input)
+                            frame = frame.resize((frame.width * factor, frame.height * factor),
+                                                 Image.Resampling.LANCZOS)
+                            if contrast:
+                                frame = ImageOps.expand(ImageOps.autocontrast(frame.convert("L")), border=12, fill=255)
+                            frame.save(ocr_input)
                 ocr_env = dict(env, OMP_THREAD_LIMIT="1")
 
                 def read_ocr(*args):
@@ -319,6 +322,16 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
 
             def capture_dialog(name):
                 x, y, width, _, scale = displayed_rect(ready()[locale.folder_path])
+                if mobile:
+                    # The folder icon and keyboard button can make OCR merge
+                    # the two labels. Read the title and field label separately.
+                    title = tuple(round(value * scale) for value in (x + 35, y - 59, x + width - 50, y - 26))
+                    field = tuple(round(value * scale) for value in (x, y - 26, x + min(width, 232), y - 3))
+                    title_name = f"{Path(name).stem}-title.png"
+                    for filename, region in ((title_name, title), (name, field)):
+                        text = capture_text(filename, locale.folder_path, crop=region, segmentation="7", contrast=True)
+                        assert normalized_label("Folder path") not in text, text
+                    return
                 labels = tuple(round(value * scale) for value in (x, y - 64, x + width, y - 3))
                 text = capture_text(name, locale.folder_path, locale.folder_path, crop=labels, segmentation="6")
                 assert normalized_label("Folder path") not in text, text
