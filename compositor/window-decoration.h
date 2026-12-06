@@ -3,6 +3,7 @@
 #define MAINLINE_WINDOW_DECORATION_H
 
 #include "../ui/theme_file_format.h"
+#include "../ui/mainline_material_assets.h"
 
 #include <drm_fourcc.h>
 #include <fontconfig/fontconfig.h>
@@ -165,48 +166,11 @@ static double caption_button_x(int width, enum caption_target target) {
 /* Mainline Soft Glass caption artwork and the Mainline Luma face (ui/materials, installed in
  * materials/ beside the compositor). The compact glass of the exact device size replaces the
  * vector glyph; a missing file keeps the vector. MAINLINE_MATERIAL_ASSETS=off keeps both. */
-static const char *caption_material_root(void) {
-	static bool resolved;
-	static char root[PATH_MAX];
-	if (resolved) {
-		return root[0] ? root : NULL;
-	}
-	resolved = true;
-	const char *forced = getenv("MAINLINE_MATERIAL_ASSETS");
-	char self[PATH_MAX] = "", candidates[3][PATH_MAX];
-	if (forced && *forced) {
-		if (forced[0] == '/' && strlen(forced) < sizeof(root)) {
-			snprintf(root, sizeof(root), "%s", forced);
-		}
-		return root[0] ? root : NULL;
-	}
-	ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
-	self[length > 0 ? length : 0] = 0;
-	char *slash = strrchr(self, '/');
-	if (slash) {
-		*slash = 0;
-	}
-	const char *library = getenv("MAINLINE_SHELL_LIBDIR");
-	snprintf(candidates[0], PATH_MAX, "%s/materials", library && library[0] == '/' ? library : "/nonexistent");
-	snprintf(candidates[1], PATH_MAX, "%s/materials", self);
-	snprintf(candidates[2], PATH_MAX, "%s/../ui/materials", self);
-	for (int i = 0; i < 3; ++i) {
-		struct stat status;
-		if (candidates[i][0] == '/' && !stat(candidates[i], &status) && S_ISDIR(status.st_mode)) {
-			memcpy(root, candidates[i], sizeof(root));
-			root[sizeof(root) - 1] = 0;
-			return root;
-		}
-	}
-	snprintf(root, sizeof(root), "%s", "/usr/lib/mainline-shell/materials");
-	return root;
-}
-
 static const char *caption_family(void) {
 	static int registered = -1;
 	if (registered < 0) {
 		registered = 0;
-		const char *root = caption_material_root();
+		const char *root = ml_material_root();
 		static const char *const files[] = {"MainlineLuma-Regular.ttf", "MainlineLuma-Semibold.ttf"};
 		for (size_t i = 0; root && i < sizeof(files) / sizeof(files[0]); ++i) {
 			char path[PATH_MAX];
@@ -324,7 +288,7 @@ static cairo_surface_t *caption_material(enum caption_target target, bool maximi
 			return cache[i].surface;
 		}
 	}
-	const char *root = caption_material_root();
+	const char *root = ml_material_root();
 	char path[PATH_MAX];
 	if (!root || pixels < 1 || pixels > 512) return NULL;
 	cairo_surface_t *surface = caption_canonical_artwork(root, name, pixels);
@@ -459,19 +423,21 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 	cairo_line_to(cr, x + w - radius, y + 1.5);
 	cairo_set_source_rgba(cr, 1, 1, 1, pushed ? .08 : .26);
 	cairo_stroke(cr);
-	double glyph = w < 22 ? w : 22;
-	cairo_save(cr);
-	cairo_translate(cr, x + (w - glyph) / 2,
-		y + (CAPTION_BUTTON_HEIGHT - glyph) / 2 + (pushed ? 1 : 0));
-	uint32_t face = palette->glass;
-	bool light = ((face >> 16 & 255) * 299 + (face >> 8 & 255) * 587 + (face & 255) * 114) / 1000 > 140;
-	if (!caption_material_glyph(cr, target, visual->maximized, glyph,
-			visual->focused || hover ? 1 : .86, light, close_hot ? ink : palette->accent)) {
-		cairo_scale(cr, glyph / 24, glyph / 24);
-		cairo_set_source_rgba(cr, CAPTION_RGB(ink), visual->focused || hover ? 1 : .86);
-		caption_glyph(cr, target, visual->maximized);
+	if (!visual->optics) {
+		double glyph = w < 22 ? w : 22;
+		cairo_save(cr);
+		cairo_translate(cr, x + (w - glyph) / 2,
+			y + (CAPTION_BUTTON_HEIGHT - glyph) / 2 + (pushed ? 1 : 0));
+		uint32_t face = palette->glass;
+		bool light = ((face >> 16 & 255) * 299 + (face >> 8 & 255) * 587 + (face & 255) * 114) / 1000 > 140;
+		if (!caption_material_glyph(cr, target, visual->maximized, glyph,
+				visual->focused || hover ? 1 : .86, light, close_hot ? ink : palette->accent)) {
+			cairo_scale(cr, glyph / 24, glyph / 24);
+			cairo_set_source_rgba(cr, CAPTION_RGB(ink), visual->focused || hover ? 1 : .86);
+			caption_glyph(cr, target, visual->maximized);
+		}
+		cairo_restore(cr);
 	}
-	cairo_restore(cr);
 	if (palette->translucent && !close_hot) {
 		cairo_pattern_t *cover = cairo_pattern_create_linear(0, y, w / 4, y + CAPTION_BUTTON_HEIGHT);
 		cairo_pattern_add_color_stop_rgba(cover, 0, CAPTION_RGB(top), .19);
@@ -551,6 +517,14 @@ static struct caption_buffer *caption_paint(struct mainline_toplevel *window,
 	return buffer;
 }
 
+static struct wlr_buffer *window_caption_snapshot(struct mainline_toplevel *window) {
+	if (!window->caption || !window->caption_visual.optics) return NULL;
+	struct caption_visual visual = window->caption_visual;
+	visual.optics = false;
+	struct caption_buffer *image = caption_paint(window, &visual, window->caption_colors);
+	return image ? &image->base : NULL;
+}
+
 static int window_decoration_height(const struct mainline_toplevel *window) {
 	return window->server_decoration ? CAPTION_HEIGHT : 0;
 }
@@ -607,6 +581,9 @@ static void window_decoration_draw_at(struct mainline_toplevel *window, bool ref
 		if (window->caption) {
 			wlr_scene_node_set_enabled(&window->caption->node, false);
 		}
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+		caption_marker_remove(window);
+#endif
 		return;
 	}
 	if (!width) {
@@ -626,10 +603,14 @@ static void window_decoration_draw_at(struct mainline_toplevel *window, bool ref
 		.pressed = server->caption_press == window ? server->caption_press_target : CAPTION_TARGET_NONE,
 		.keyboard_focus = caption_accessibility_focused(window),
 	};
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+	visual.optics = server->caption_gpu && server->caption_light.enabled && caption_button_width(width) >= 12;
+#endif
 	const struct caption_visual *old = &window->caption_visual;
 	if (!window->caption || refresh ||
 			old->width != visual.width || old->scale != visual.scale || old->focused != visual.focused ||
-			old->maximized != visual.maximized || old->hovered != visual.hovered || old->pressed != visual.pressed ||
+			old->maximized != visual.maximized || old->optics != visual.optics ||
+			old->hovered != visual.hovered || old->pressed != visual.pressed ||
 			old->keyboard_focus != visual.keyboard_focus) {
 		if (!window->geometry_motion || !window->caption || refresh) {
 			window->caption_colors = caption_palette();
@@ -656,6 +637,9 @@ static void window_decoration_draw_at(struct mainline_toplevel *window, bool ref
 		window->caption_visual = visual;
 	}
 	wlr_scene_node_set_enabled(&window->caption->node, true);
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+	caption_marker_update(window);
+#endif
 }
 
 static void window_decoration_draw(struct mainline_toplevel *window, bool refresh) {

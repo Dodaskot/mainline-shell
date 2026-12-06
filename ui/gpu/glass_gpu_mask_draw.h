@@ -17,6 +17,8 @@ static inline bool gg_mask_setup(Gg *g)
     gg_glUniform1i(gg_glGetUniformLocation(program, "maskField"), 2);
     gg_glUniform1i(gg_glGetUniformLocation(program, "maskScene"), 1);
     g->mask.scene_box = gg_glGetUniformLocation(program, "maskSceneBox");
+    g->mask.basis = gg_glGetUniformLocation(program, "maskBasis");
+    gg_glUniform4f(g->mask.basis, 1, 0, 0, 1);
     gg_glActiveTexture(GG_GL_TEXTURE0 + 1);
     g->mask.scene = gg_texture(GG_MASK_SCENE_SIZE, GG_MASK_SCENE_SIZE, NULL, GG_GL_LINEAR);
     gg_glGenFramebuffers(1, &g->mask.fbo);

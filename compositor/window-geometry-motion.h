@@ -336,6 +336,9 @@ static void window_geometry_buffer_transform(struct wlr_scene_buffer *buffer, in
     }
     const struct wlr_box committed = transform->committed, view = transform->view;
     bool caption = buffer == transform->window->caption;
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+    caption |= buffer == transform->window->caption_marker;
+#endif
     double scale_x = (double)view.width / (caption ? width : committed.width);
     double scale_y = caption ? 1 : (double)view.height / committed.height;
     double absolute_x = (double)x + transform->parent_x, absolute_y = (double)y + transform->parent_y;

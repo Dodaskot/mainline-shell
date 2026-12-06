@@ -179,7 +179,7 @@ static int window_transition_tick(void *data) {
         }
     }
     window_geometry_tick(server, now);
-    if (!wl_list_empty(&server->transitions) || !wl_list_empty(&server->geometry_motions)) {
+    if (caption_motion_tick(server, now) || !wl_list_empty(&server->transitions) || !wl_list_empty(&server->geometry_motions)) {
         wl_event_source_timer_update(server->transition_timer, WINDOW_MOTION_TICK_MS);
     }
     return 0;
@@ -221,6 +221,8 @@ static struct window_transition *window_transition_start(struct mainline_server 
 struct window_snapshot {
     struct wlr_scene_tree *tree;
     struct wlr_scene_buffer *glass_marker;
+    struct wlr_scene_buffer *caption, *caption_marker;
+    struct wlr_buffer *caption_image;
     uint64_t pixels;
     unsigned buffers;
     bool unsupported;
@@ -232,7 +234,7 @@ static bool snapshot_accepts_input(struct wlr_scene_buffer *buffer, double *sx, 
 
 static void snapshot_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
     struct window_snapshot *snapshot = data;
-    if (snapshot->unsupported || !buffer->buffer || buffer == snapshot->glass_marker) {
+    if (snapshot->unsupported || !buffer->buffer || buffer == snapshot->glass_marker || buffer == snapshot->caption_marker) {
         return;
     }
     struct wlr_client_buffer *client = wlr_client_buffer_get(buffer->buffer);
@@ -250,7 +252,8 @@ static void snapshot_buffer(struct wlr_scene_buffer *buffer, int x, int y, void 
         snapshot->unsupported = true;
         return;
     }
-    struct wlr_scene_buffer *copy = wlr_scene_buffer_create(snapshot->tree, buffer->buffer);
+    struct wlr_buffer *image = buffer == snapshot->caption && snapshot->caption_image ? snapshot->caption_image : buffer->buffer;
+    struct wlr_scene_buffer *copy = wlr_scene_buffer_create(snapshot->tree, image);
     if (!copy) {
         snapshot->unsupported = true;
         return;
@@ -277,6 +280,10 @@ static struct wlr_scene_tree *window_snapshot_create(struct mainline_toplevel *w
     }
     struct window_snapshot snapshot = {
         .tree = wlr_scene_tree_create(live->parent), .glass_marker = window->glass.marker,
+        .caption = window->caption,
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+        .caption_marker = window->caption_marker,
+#endif
     };
     if (!snapshot.tree) {
         return NULL;
@@ -284,7 +291,9 @@ static struct wlr_scene_tree *window_snapshot_create(struct mainline_toplevel *w
     wlr_scene_node_set_enabled(&snapshot.tree->node, false);
     wlr_scene_node_place_above(&snapshot.tree->node, live);
     wlr_scene_node_set_position(&snapshot.tree->node, -x, -y);
+    snapshot.caption_image = window_caption_snapshot(window);
     wlr_scene_node_for_each_buffer(live, snapshot_buffer, &snapshot);
+    if (snapshot.caption_image) wlr_buffer_drop(snapshot.caption_image);
     if (snapshot.unsupported || !snapshot.buffers) {
         wlr_scene_node_destroy(&snapshot.tree->node);
         return NULL;

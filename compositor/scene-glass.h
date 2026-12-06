@@ -253,7 +253,10 @@ static void scene_glass_refresh(struct mainline_server *server) {
 		/* Balanced and Maximum frost the chrome in every theme; Minimal keeps it solid. */
 		(void)theme;
 		active = dock_active;
+		caption_configure_optics(server, config);
 		json_object_put(config);
+	} else {
+		caption_configure_optics(server, NULL);
 	}
 	if (active == server->glass_active && dock_active == server->dock_glass_active) {
 		return;
@@ -305,6 +308,7 @@ static struct wlr_scene *scene_glass_create(struct mainline_server *server) {
 }
 
 static void scene_glass_finish(struct mainline_server *server) {
+	if (server->caption_gpu_attempted) caption_glass_stop(server->renderer);
 	wlr_buffer_unlock(server->glass_marker_buffer);
 }
 
@@ -314,21 +318,34 @@ static bool scene_glass_available(const struct mainline_server *server) {
 
 static bool scene_glass_commit(struct mainline_output *output, struct wlr_scene_output *scene) {
 	struct mainline_server *server = output->server;
-	if (server->locked || !server->glass_marker_buffer || server->glass.unavailable) {
+	if (server->locked || !server->glass_marker_buffer) {
 		return wlr_scene_output_commit(scene, NULL);
 	}
 	scene_glass_refresh(server);
-	if ((!server->glass_active && !server->dock_glass_active) || !wlr_scene_output_needs_frame(scene)) {
+	bool frosted = !server->glass.unavailable && (server->glass_active || server->dock_glass_active);
+	bool captions = server->caption_gpu && server->caption_light.enabled;
+	if ((!frosted && !captions) || !wlr_scene_output_needs_frame(scene)) {
 		return wlr_scene_output_commit(scene, NULL);
 	}
 	pixman_region32_t repaint;
 	pixman_region32_init(&repaint);
-	struct scene_glass_view *view;
-	wl_list_for_each(view, &server->glass_views, link) {
-		struct scene_glass_sample sample;
-		if (scene_glass_geometry(view, scene, &sample)) {
-			const struct wlr_box *box = &sample.prefix;
-			pixman_region32_union_rect(&repaint, &repaint, box->x, box->y, box->width, box->height);
+	if (frosted) {
+		struct scene_glass_view *view;
+		wl_list_for_each(view, &server->glass_views, link) {
+			struct scene_glass_sample sample;
+			if (scene_glass_geometry(view, scene, &sample)) {
+				const struct wlr_box *box = &sample.prefix;
+				pixman_region32_union_rect(&repaint, &repaint, box->x, box->y, box->width, box->height);
+			}
+		}
+	}
+	if (captions) {
+		struct mainline_toplevel *window;
+		wl_list_for_each(window, &server->toplevels, link) {
+			struct wlr_box frame, clip;
+			if (caption_clip(window, scene, &frame, &clip)) {
+				pixman_region32_union_rect(&repaint, &repaint, clip.x, clip.y, clip.width, clip.height);
+			}
 		}
 	}
 	if (!pixman_region32_not_empty(&repaint)) {

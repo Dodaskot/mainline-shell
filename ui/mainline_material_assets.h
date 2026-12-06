@@ -84,6 +84,11 @@ static inline const char *ml_material_root(void)
                 snprintf(root, sizeof(root), "%s", candidate);
                 return root;
             }
+            if (snprintf(candidate, sizeof(candidate), "%s/../ui/materials", self) < (int)sizeof(candidate) &&
+                ml_material_directory(candidate)) {
+                snprintf(root, sizeof(root), "%s", candidate);
+                return root;
+            }
         }
     }
     if (ml_material_directory("/usr/lib/mainline-shell/materials"))
