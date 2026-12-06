@@ -142,6 +142,28 @@ int main(void){
     shell_wl_touch_up(NULL,NULL,29,0,6);
     assert(!shell_wl.touch_count&&shell_wl.touch_id==-1);
 
+    /* Native mobile edge: real Wayland seat callbacks, never a GTK gesture.
+       A tap, horizontal drag and cancelled/multicontact swipe must not open
+       the panel. Only a completed single downward gesture does. */
+    ShellWlSurface *edge=fake_surface(0x400,360,12,NULL,"mainline-panel-edge");
+    edge->spec.ops=&mobile_edge_ops;
+    shell_wl_panel=0;
+    for(int kind=0;kind<5;kind++){
+        shell_wl_touch_down(NULL,NULL,40,0,edge->surface,30,wl_fixed_from_int(120),wl_fixed_from_int(4));
+        int dx=kind==1?100:0,dy=kind==0?4:80;
+        shell_wl_touch_motion(NULL,NULL,0,30,wl_fixed_from_int(120+dx),wl_fixed_from_int(4+dy));
+        assert(!shell_wl_panel);
+        if(kind==2)shell_wl_touch_cancel(NULL,NULL);
+        if(kind==3){
+            shell_wl_touch_down(NULL,NULL,41,0,edge->surface,31,wl_fixed_from_int(100),wl_fixed_from_int(4));
+            shell_wl_touch_up(NULL,NULL,42,0,31);
+        }
+        shell_wl_touch_up(NULL,NULL,43,0,30);
+        assert((shell_wl_panel!=0)==(kind==4));
+        shell_wl_panel=0;
+    }
+    puts("native panel edge: tap/horizontal/cancel/multitouch ignored; completed down swipe opens Panel");
+
     /* keyboard: Tab moves the focused surface's focus, Return activates it */
     struct xkb_context *context=xkb_context_new(XKB_CONTEXT_NO_FLAGS);assert(context);
     struct xkb_rule_names names={.layout="us"};

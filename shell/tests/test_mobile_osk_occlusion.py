@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
@@ -190,6 +190,38 @@ def exercise(stage, control, result):
             raise RuntimeError(f"{error}. Before: {before['client']}. Now: {client()}. Compositor: {state()}") from error
         portrait = capture("portrait-with-osk")
         assert portrait["bottom_reserved_lp"] > before["bottom_reserved_lp"]
+        # The first number row has a bubble above the keyboard surface's
+        # work area.  It must be visible without reserving any extra space
+        # or stealing input from the external client's field when idle.
+        pointer = VirtualPointer(work, env)
+        stack.callback(pointer.close)
+        pw, ph = (portrait["output"]["rect"][k] for k in ("width", "height"))
+        scale = portrait["output"]["scale"]
+        top = portrait["client"]["size"][1]
+        keys = portrait["bottom_reserved_lp"] - before["bottom_reserved_lp"]
+        px, py = pw*45//100, top + keys//6
+        region = tuple(round(v*scale) for v in (px-60,max(0,top-120),px+60,top))
+        def bubble_crop(name):
+            path = result / (name+".png")
+            subprocess.run(["grim", path], env=env, check=True, timeout=3)
+            with Image.open(path) as frame:
+                return frame.convert("RGB").crop(region)
+        pointer.send(f"move {px} {py} {pw} {ph}")
+        idle = bubble_crop("bubble-idle")
+        pointer.send("press")
+        def changed(name):
+            diff = ImageChops.difference(idle,bubble_crop(name))
+            return sum(max(pixel)>35 for pixel in diff.get_flattened_data())
+        visible = wait_for(lambda: (n if (n:=changed("bubble-top-row")) > 900*scale*scale else None),
+                           "unclipped top-row key bubble above the keyboard", session)
+        assert client()["size"] == portrait["client"]["size"], "bubble changed app geometry"
+        # Moving outside a pressed key cancels it. No digit replaces selection.
+        pointer.send(f"move {px} {max(1,top-110)} {pw} {ph}")
+        pointer.send("release")
+        wait_for(lambda: changed("bubble-cancelled") < 100*scale*scale,
+                 "transparent bubble area restored after cancel", session)
+        assert client()["text"] == "Retain this selection" and client()["selection"] == [0,6]
+
         configure("--transform", head["name"], "270")
         wait_for(lambda: output()["transform"] == "270", "reverse portrait with keyboard", session)
         reverse = capture("portrait-270-with-osk")
@@ -212,8 +244,6 @@ def exercise(stage, control, result):
         wait_for(lambda: client()["size"] == landscape["client"]["size"] and output()["scale"] == 2,
                  "restored output scale and keyboard reservation", session)
 
-        pointer = VirtualPointer(work, env)
-        stack.callback(pointer.close)
         # Space is the wide key in the bottom row of the overlay keyboard.
         keys = height - landscape["client"]["size"][1]
         assert 100 <= keys <= height // 2 + 12, ("five rows of keys under half of the turned output", keys)
@@ -254,7 +284,7 @@ def exercise(stage, control, result):
         assert session.wait(timeout=12) == 0
         return {"portrait": before, "portrait_osk": portrait, "portrait_270_osk": reverse, "landscape_osk": landscape,
                 "scaled_osk": scaled, "landscape_typed_osk": typed, "landscape_restored": restored,
-                "restored_maximized": maximized, "keyboard_delivered": "Space", "external_edge_panel": True}
+                "restored_maximized": maximized, "keyboard_delivered": "Space", "external_edge_panel": True, "top_row_bubble_pixels": visible}
 
 
 if __name__ == "__main__":

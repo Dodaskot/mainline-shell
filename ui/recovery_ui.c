@@ -7660,6 +7660,19 @@ static bool mobile_keys_shown;
 #ifdef MAINLINE_SHELL
 static bool session_keyboard_active;
 #endif
+/* Share the Recovery bubble's geometry and ink with the external Wayland
+ * keyboard, where the space above the keys is not part of the page. */
+static Rect key_bubble_disc(Rect r,int radius,int width){
+    int cx=r.x+r.w/2,cy=r.y-radius-12;
+    if(cx<radius+10)cx=radius+10;
+    if(cx>width-radius-10)cx=width-radius-10;
+    return (Rect){cx-radius,cy-radius,2*radius,2*radius};
+}
+static void key_bubble_paint(App *a,Rect disc,int radius,uint32_t cp){
+    canvas_shadow(a->pixels,canvas_bounds(a),nx(disc.x+8),nx(disc.y+10),nx(disc.x+disc.w-8),nx(disc.y+disc.h+4),(float)(radius-8)*canvas_unit,ui_theme->shadow,ui_theme->shadow_strength);
+    rounded(a,disc,radius,ORANGE);
+    char label[5];utf8_encode(cp,label);raw_text(true);centered(a,disc,3,ON_ORANGE,label);raw_text(false);
+}
 /* The pressed key, large and in a circle above the finger that covers it. */
 static void key_bubble(App*a){
 #ifdef MAINLINE_SHELL
@@ -7674,11 +7687,7 @@ static void key_bubble(App*a){
 #ifdef MAINLINE_SHELL
     if(mobile_keys_shown){radius=40;width=MIN(CW,desktop_file_output_width);}  /* the phone shell's page may be narrower than the canvas */
 #endif
-    int cx=r.x+r.w/2,cy=r.y-radius-12;if(cx<radius+10)cx=radius+10;if(cx>width-radius-10)cx=width-radius-10;
-    Rect disc={cx-radius,cy-radius,2*radius,2*radius};
-    canvas_shadow(a->pixels,canvas_bounds(a),nx(disc.x+8),nx(disc.y+10),nx(disc.x+disc.w-8),nx(disc.y+disc.h+4),(float)(radius-8)*canvas_unit,ui_theme->shadow,ui_theme->shadow_strength);
-    rounded(a,disc,radius,ORANGE);
-    char label[5];utf8_encode(cp,label);raw_text(true);centered(a,disc,3,ON_ORANGE,label);raw_text(false);
+    key_bubble_paint(a,key_bubble_disc(r,radius,width),radius,cp);
 }
 #include "keyboard_rows.h"
 static void render_keyboard(App*a){
