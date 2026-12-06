@@ -284,6 +284,15 @@ static void chrome_tick(App *a){
     if(chrome.dock_width.active)chrome_update_dock_width();
     chrome_wallpaper_check(a);
     desktop_items_tick(a);
+    bool resources_on_desktop=desktop_item_find("widget:resources")!=NULL;
+    bool home_visible=cp.surface&&chrome_kind("home");
+    if(resources_on_desktop||home_visible){
+        const char *node=surface_glass.gpu.started&&ui_effects==FX_MAX?gg_render_node(&surface_glass.gpu):NULL;
+        if(native_home_resources_update(a,node)){
+            if(resources_on_desktop)shell_wl_surface_damage(chrome.wall);
+            if(home_visible)shell_wl_surface_damage(cp.surface);
+        }
+    }
     if(chrome_contact.down&&chrome_contact.still&&chrome_contact.preview)
         chrome_dock_preview(chrome_hold_progress(a->now));
     bool changed=desktop_client.revision!=chrome.revision;

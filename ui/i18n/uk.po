@@ -10245,3 +10245,6 @@ msgstr "Коло"
 
 msgid "Symbol only"
 msgstr "Тільки іконка"
+
+msgid "Resources"
+msgstr "Ресурси"

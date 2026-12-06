@@ -10113,3 +10113,6 @@ msgstr "Kreis"
 
 msgid "Symbol only"
 msgstr "Nur Symbol"
+
+msgid "Resources"
+msgstr "Ressourcen"

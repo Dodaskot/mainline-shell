@@ -155,12 +155,12 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 		{"mainline-topbar", 22, 1}, {"mainline-handle", 26, 60},
 		{"mainline-quick", 26, 1}, {"mainline-notifications", 26, 1},
 		{"mainline-wifi", 26, 1}, {"mainline-bluetooth", 26, 1},
-		{"mainline-audio", 26, 1}, {"mainline-launcher", 26, 1},
+		{"mainline-audio", 26, 1}, {"mainline-home", 26, 1}, {"mainline-launcher", 26, 1},
 		{"mainline-overview", 26, 1}, {"mainline-window-menu", 16, 1},
 		{"mainline-notification-banner", 26, 1},
 		{"mainline-power", 26, 1}, {"mainline-updates", 26, 1},
 		{"mainline-editor", 26, 1}, {"mainline-bindings", 26, 1},
-		{"mainline-desktop-menu", 16, 1}, {"mainline-dock-menu", 16, 1},
+		{"mainline-desktop-menu", 16, 1}, {"mainline-dock-menu", 16, 1}, {"mainline-widgets-menu", 16, 1},
 	};
 	const char *role = surface->namespace;
 	if (!role) {

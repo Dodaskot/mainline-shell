@@ -6,6 +6,7 @@ from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from PIL import Image, ImageChops
@@ -14,7 +15,7 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, output):
+def exercise(stage, output, drm_device):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -42,9 +43,11 @@ def exercise(stage, output):
     replace_widget("Backup fixture")
     set_wallpaper((26, 63, 115))
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DESKTOP="1",
-               MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_GPU="0", WLR_RENDERER="pixman",
+               MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_GPU="0", MAINLINE_SHELL_PROFILE="1", WLR_RENDERER="pixman",
                WLR_HEADLESS_OUTPUTS="1", LC_ALL="C.UTF-8", LANGUAGE="en", SHELL="/bin/bash",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+    if drm_device:
+        env.update(MAINLINE_SHELL_GPU="", WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=str(drm_device))
     with ExitStack() as stack:
         server = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"], env,
                                              output / "compositor.log"))
@@ -105,13 +108,26 @@ def exercise(stage, output):
         dock_box = box(dock)
         click((1440-dock_box.width)/2+home_key.x+home_key.width/2, 900-10-dock_box.height+home_key.y+home_key.height/2)
         named("Home", "Search applications")
+        home_panel = box(named("Home"))
+        assert home_panel.width == 704, home_panel.width
+        assert box(named("Home", "Settings")).width == 40
         assert not node("Home", "Close")
+        activate("Home", "Edit favorites")
+        activate("Home", "Browser")
+        activate("Home", "Files")
+        prefs = config / "settings.json"
+        def favorites_saved():
+            return prefs.is_file() and json.loads(prefs.read_text()).get("pins") == [1, 0, 2, 3]
+        wait_for(favorites_saved, "reordered Home favorites saved on the active output", server)
+        activate("Home", "Done")
+        named("Home", "Edit favorites")
         screenshot("home-panel")
         state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
         assert state["windows"] == [], state["windows"]
         activate("Home", "Search applications")
 
         launcher = box(named("Applications"))
+        assert not node("Applications", "Close")
         files_key = box(named("Applications", "Files"))
         click((1440-launcher.width)/2+files_key.x+files_key.width/2,
               900-102-launcher.height+files_key.y+files_key.height/2, right=True)
@@ -145,16 +161,29 @@ def exercise(stage, output):
         click(650, 395)
         moved = wait_for(lambda: (entry := node("Wallpaper", "Backup updated")) and box(entry).x >= 560 and box(entry),
                          "widget moved to a different grid slot", server)
+        click(930, 390, right=True)
+        activate("Desktop", "Add widget")
+        activate("Desktop widgets", "Resources")
+        resource_box = box(named("Wallpaper", "Resources"))
+        log = output / "chrome.log"
+        wait_for(lambda: re.search(r"resources cpu=\d+ ram_used_kib=\d+ ram_total_kib=[1-9]\d+", log.read_text()),
+                 "desktop resource widget samples real CPU and RAM", server)
+        if drm_device:
+            wait_for(lambda: f"gpu_node={drm_device.name} " in log.read_text(),
+                     "desktop resources select the GPU used by the glass helper", server)
         session.terminate()
         session.wait(timeout=5)
         chrome("chrome-restarted")
         restored = named("Wallpaper", "Backup updated")
         assert box(restored).x == moved.x and box(restored).y == moved.y
+        resources = box(named("Wallpaper", "Resources"))
+        assert (resources.x, resources.y) == (resource_box.x, resource_box.y)
         screenshot("desktop-restored")
         click(moved.x+moved.width/2,moved.y+moved.height/2,right=True)
         activate("Desktop item", "Remove from desktop")
         wait_for(lambda: node("Wallpaper", "Backup updated") is None, "widget removed", server)
         named("Wallpaper", "Files")
+        assert favorites_saved()
         (output / "desktop-profile.json").write_text((config / "desktop.json").read_text())
 
 
@@ -163,6 +192,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--drm-device", type=Path)
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve())
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.drm_device)

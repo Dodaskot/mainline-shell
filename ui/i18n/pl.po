@@ -9597,3 +9597,6 @@ msgstr "Koło"
 
 msgid "Symbol only"
 msgstr "Tylko symbol"
+
+msgid "Resources"
+msgstr "Zasoby"

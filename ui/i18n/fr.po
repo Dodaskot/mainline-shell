@@ -9597,3 +9597,6 @@ msgstr "Cercle"
 
 msgid "Symbol only"
 msgstr "Symbole seul"
+
+msgid "Resources"
+msgstr "Ressources"

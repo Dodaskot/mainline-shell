@@ -113,13 +113,14 @@ static void native_home_refresh_updates(const App *a)
     g_free(helper);
 }
 
-static void native_home_resources_tick(App *a)
+static bool native_home_resources_update(App *a,const char *render_node)
 {
     native_home_refresh_updates(a);
+    bool changed=false;
     g_mutex_lock(&home_resources_mutex);
     if(home_resources_updated){
         const HomeResources *old=&home_resources,*new=&home_resources_pending;
-        bool changed=old->stats.cpu_known!=new->stats.cpu_known||old->stats.cpu_percent!=new->stats.cpu_percent||
+        changed=old->stats.cpu_known!=new->stats.cpu_known||old->stats.cpu_percent!=new->stats.cpu_percent||
             old->stats.mem_known!=new->stats.mem_known||old->stats.mem_avail_kb/65536!=new->stats.mem_avail_kb/65536||
             old->stats.mem_total_kb!=new->stats.mem_total_kb||old->gpu_known!=new->gpu_known||old->gpu!=new->gpu||
             old->storage_known!=new->storage_known||old->disk_free/(1u<<26)!=new->disk_free/(1u<<26)||
@@ -128,7 +129,6 @@ static void native_home_resources_tick(App *a)
         home_resources=home_resources_pending;
         home_resources_updated=false;
         if(changed){
-            a->dirty=true;
             if(getenv("MAINLINE_SHELL_PROFILE"))
                 fprintf(stderr,"shell-profile resources cpu=%d ram_used_kib=%" PRIu64 " ram_total_kib=%" PRIu64
                         " gpu_node=%s gpu=%d disk_free=%" PRIu64 " updates_state=%d updates=%d\n",
@@ -142,18 +142,25 @@ static void native_home_resources_tick(App *a)
     }
     if(home_resources_running||a->now<home_resources_next){
         g_mutex_unlock(&home_resources_mutex);
-        return;
+        return changed;
     }
     HomeResources *next=g_memdup2(&home_resources,sizeof(*next));
     next->termux=getenv("TERMUX_VERSION")||g_strcmp0(getenv("MAINLINE_SHELL_ANDROID_PREVIEW"),"1")==0;
     snprintf(next->render_node,sizeof(next->render_node),"%.*s",(int)sizeof(next->render_node)-1,
-             gg.ready&&gg.sh&&a->glass_gpu&&ui_effects==FX_MAX?gg.sh->render_node:"");
+             render_node?render_node:"");
     home_resources_next=a->now+2000;
     GThread *thread=g_thread_try_new("home-resources",native_home_resource_worker,next,NULL);
     home_resources_running=thread!=NULL;
     g_mutex_unlock(&home_resources_mutex);
     if(thread)g_thread_unref(thread);
     else g_free(next);
+    return changed;
+}
+
+static void native_home_resources_tick(App *a)
+{
+    const char *node=gg.ready&&gg.sh&&a->glass_gpu&&ui_effects==FX_MAX?gg.sh->render_node:NULL;
+    if(native_home_resources_update(a,node))a->dirty=true;
 }
 
 static void native_home_draw_resources(App *a,Rect card)

@@ -15,7 +15,7 @@ static const struct {
     {"quick","Quick settings",432,530,ICON_TUNE,false},{"wifi","Wi-Fi",432,474,ICON_WIFI,false},
     {"bluetooth","Bluetooth",432,474,ICON_BLUETOOTH,false},{"audio","Audio",432,460,ICON_SPEAKER,false},
     {"notifications","Notifications",460,608,D_NOTIFICATIONS,false},{"power","Power",400,450,A_POWER,false},
-    {"home","Home",438,380,ICON_HOME,true},{"launcher","Applications",710,462,ICON_LAYERS,true},
+    {"home","Home",704,540,ICON_HOME,true},{"launcher","Applications",710,462,ICON_LAYERS,true},
     {"overview","Window overview",710,460,ICON_WINDOWS,true},
     {"updates","Mainline Shell updates",416,370,ICON_ROTATE,false},{"editor","Configure panel",620,630,ICON_TUNE,false},
     {"bindings","Keyboard shortcuts",650,658,ICON_KEYBOARD,false},{"desktop-menu","Desktop",310,536,ICON_HOME,false},
@@ -30,26 +30,54 @@ static void chrome_scroll(int step){
     cp.scroll=CLAMP(cp.scroll+step,0,cp.extent);shell_wl_surface_damage(cp.surface);
 }
 static void chrome_home_popup(App *a){
+    static const char *const keys[]={"files","browser","terminal","player"};
+    static const int tones[]={2,4,3,5};
     char time[32],date[128];
     clock_text(a,time,sizeof(time),date,sizeof(date));
-    Rect clock=chrome_next_row(74);
+    Rect clock=chrome_next_row(70);
     desktop_settings_tile(a,clock,0,16,3);
-    desktop_settings_label(a,(Rect){clock.x+16,clock.y+3,clock.w-32,40},DESKTOP_FONT_CAPTION,1,TEXT,time);
-    desktop_settings_label(a,(Rect){clock.x+16,clock.y+43,clock.w-32,22},DESKTOP_FONT_BODY,1,MUTED,date);
-    for(unsigned i=2;i<G_N_ELEMENTS(chrome_builtins);i+=2){
-        Rect row=chrome_next_row(52);
-        int width=(row.w-8)/2;
-        for(unsigned k=0;k<2&&i+k<G_N_ELEMENTS(chrome_builtins);k++){
-            Rect key={row.x+(width+8)*(int)k,row.y,width,row.h};
-            const char *label=tr(chrome_builtins[i+k].label);
-            chrome_control_tile(key,label,label,NULL,chrome_builtins[i+k].glyph,chrome_builtins[i+k].tone,
-                                "launch",chrome_builtins[i+k].key,SHELL_WL_ROLE_BUTTON,-1,true);
+    desktop_settings_label(a,(Rect){clock.x+16,clock.y+3,clock.w-78,40},DESKTOP_FONT_CAPTION,1,TEXT,time);
+    desktop_settings_label(a,(Rect){clock.x+16,clock.y+43,clock.w-78,22},DESKTOP_FONT_BODY,1,MUTED,date);
+    Rect settings={clock.x+clock.w-51,clock.y+15,40,40};
+    chrome_control_tile(settings,"",tr("Settings"),NULL,ICON_TUNE,-1,"launch","settings",SHELL_WL_ROLE_BUTTON,-1,true);
+
+    chrome_row("Search applications",NULL,ICON_SEARCH,-1,"open","launcher",true);
+    Rect heading=chrome_next_row(42);
+    Rect edit={heading.x+heading.w-154,heading.y,154,heading.h};
+    const char *edit_label=tr(desktop_state.edit_pins?"Done":"Edit favorites");
+    desktop_settings_label(a,(Rect){heading.x,heading.y,heading.w-164,heading.h},DESKTOP_FONT_TITLE,1,TEXT,tr("Favorites"));
+    chrome_control_tile(edit,edit_label,edit_label,NULL,ICON_TUNE,-1,"home-edit","",SHELL_WL_ROLE_BUTTON,-1,true);
+    int columns=sheet.view.w>=540?4:2;
+    for(unsigned i=0;i<HOME_PIN_COUNT;i+=(unsigned)columns){
+        Rect row=chrome_next_row(54);
+        int width=(row.w-8*(columns-1))/columns;
+        for(int column=0;column<columns;column++){
+            unsigned slot=i+(unsigned)column,app=desktop_state.pins[slot];
+            Rect key={row.x+(width+8)*column,row.y,width,row.h};
+            const char *label=tr(home_apps[app].label);
+            char index[8];snprintf(index,sizeof(index),"%u",slot);
+            int tone=desktop_state.selected_pin==slot+1?3:tones[app];
+            chrome_control_tile(key,label,label,NULL,home_apps[app].icon,tone,
+                                desktop_state.edit_pins?"home-move":"launch",
+                                desktop_state.edit_pins?index:keys[app],SHELL_WL_ROLE_BUTTON,-1,true);
         }
-        if(i+1==G_N_ELEMENTS(chrome_builtins)){
-            Rect search={row.x+width+8,row.y,width,row.h};
-            const char *label=tr("Search applications");
-            chrome_control_tile(search,label,label,NULL,ICON_SEARCH,-1,"open","launcher",SHELL_WL_ROLE_BUTTON,-1,true);
+    }
+    native_home_draw_resources(a,chrome_next_row(HOME_RESOURCE_HEIGHT));
+    bool recent=false;
+    int count=0;
+    for(int n=0;n<desktop_client.now.window_count&&count<2;n++){
+        const DesktopClientWindow *window=&desktop_client.now.windows[n];
+        if(strcmp(window->output,chrome.output)||!window->workspace_active||!window->title[0])continue;
+        if(!recent){
+            Rect row=chrome_next_row(32);
+            desktop_settings_label(a,row,DESKTOP_FONT_TITLE,1,TEXT,tr("Continue"));
+            recent=true;
         }
+        char command[40];
+        snprintf(command,sizeof(command),"%u %u",window->id,MAINLINE_DESKTOP_V1_WINDOW_ACTION_FOCUS);
+        chrome_row_named(window->title,window->title,NULL,desktop_window_glyph(window->app_id),-1,
+                         "window",command,SHELL_WL_ROLE_BUTTON,-1,true);
+        count++;
     }
 }
 static void chrome_popup_render(ShellWlSurface *s,App *a){
@@ -76,7 +104,8 @@ static void chrome_popup_render(ShellWlSurface *s,App *a){
     if(chrome_kind("wifi")||chrome_kind("bluetooth")||chrome_kind("audio")){
         chrome_control_tile((Rect){w-100,y+7,40,36},"",tr("Quick settings"),NULL,ICON_BACK,3,"open","quick",SHELL_WL_ROLE_BUTTON,-1,true);
     }
-    if(!context){
+    bool dismiss_outside=chrome_kind("launcher")||chrome_kind("quick")||chrome_kind("notifications");
+    if(!context&&!dismiss_outside){
         chrome_control_tile((Rect){w-54,y+7,40,36},"",tr("Close"),NULL,ICON_CLOSE,1,"close","",SHELL_WL_ROLE_BUTTON,-1,true);
     }
     int start=context?8:54,frame=start+11;
@@ -160,6 +189,14 @@ static bool chrome_popup_action(ShellWlSurface *s,App *a,int id){
     }
     else if(!strcmp(cmd,"close"))chrome_popup_close();
     else if(!strcmp(cmd,"search")||!strcmp(cmd,"filter"))cp.search=true;
+    else if(!strcmp(cmd,"home-edit"))desktop_action(a,D_EDIT_PINS);
+    else if(!strcmp(cmd,"home-move")){
+        unsigned slot=(unsigned)strtoul(v,NULL,10);
+        if(desktop_state.edit_pins&&slot<HOME_PIN_COUNT){
+            desktop_action(a,D_PIN+(int)slot);
+            desktop_prefs_save(a);
+        }
+    }
     else if(!strcmp(cmd,"launch")||!strcmp(cmd,"power")||!strcmp(cmd,"pin")||!strcmp(cmd,"unpin")){
         chrome_ipc_action(cmd,v);chrome_popup_close();
     }else if(!strcmp(cmd,"save-layout")||!strcmp(cmd,"update"))chrome_ipc_action(cmd,v);
@@ -335,6 +372,7 @@ static void chrome_popup_open(const char *kind){
     cp.search=chrome_kind("launcher");
     App *a=shell_wl.app;a->screen=chrome_kind("wifi")?WIFI:chrome_kind("bluetooth")?BT_PAGE:HOME;
     a->qs.visible=chrome_kind("quick");desktop_state.view=chrome_kind("notifications")?4:0;
+    if(chrome_kind("home")){desktop_state.edit_pins=false;desktop_state.selected_pin=0;}
     chrome_audio.visible=chrome_kind("audio");controls.read_at=0;
     char name[64],title[128];snprintf(name,sizeof(name),"mainline-%s",kind);copy(title,sizeof(title),tr(cp.title));
     if(chrome_kind("overview"))copy(title,sizeof(title),overview_string("Window overview","Огляд вікон"));
