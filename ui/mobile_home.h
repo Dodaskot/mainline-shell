@@ -580,12 +580,31 @@ static int mobile_apps_builtins(int indexes[MOBILE_APPS_BUILTIN_COUNT]){
     return count;
 }
 
-static void mobile_apps_catalog_geometry(const App *a,int *columns,int *step,int *locals){
+static void mobile_apps_reflow(App *a,MobileHomeGrid grid,int count){
+    static int previous_columns,previous_step;
+    static int64_t first_app,placed_scroll;
+    a->home_content=(int64_t)((count+grid.columns-1)/grid.columns)*grid.step;
+    /* Keep the scroll anchor across row rounding. A scroll or catalog reset starts a new anchor. */
+    if(previous_step){
+        if(a->app_list_scroll!=placed_scroll||!desktop_state.matched)
+            first_app=a->app_list_scroll/previous_step*previous_columns;
+        if(previous_columns!=grid.columns||previous_step!=grid.step)
+            a->app_list_scroll=first_app/grid.columns*grid.step;
+    }
+    previous_columns=grid.columns;previous_step=grid.step;
+    a->app_list_scroll=MIN(a->app_list_scroll,home_max_scroll(a));
+    placed_scroll=a->app_list_scroll;
+}
+
+static void mobile_apps_catalog_geometry(App *a,int *columns,int *step,int *locals){
     MobileHomeGrid grid=mobile_apps_grid(mobile_apps_layout(a));
     int indexes[MOBILE_APPS_BUILTIN_COUNT];
     *columns=grid.columns;
     *step=grid.step;
     *locals=mobile_apps_builtins(indexes);
+    /* Prefetch for the reflowed viewport. Mixing old scroll with new columns can evict
+       the page that still contains the visible applications. */
+    mobile_apps_reflow(a,grid,*locals+desktop_state.matched);
 }
 
 static void mobile_apps_builtin(App *a,Rect r,int index){
@@ -694,11 +713,8 @@ static void mobile_draw_keyboard(App *a,Rect panel,int row_height){
 }
 
 static void mobile_apps_draw(App *a,MobileAppsLayout layout){
-    static int previous_columns,previous_step;
-    static bool previous_keyboard;
     Rect view=layout.view;
     MobileHomeGrid grid=mobile_apps_grid(layout);
-    bool keyboard=layout.keyboard.w!=0;
     const int pad=MOBILE_PAGE_MARGIN_LP,w=view.w-2*pad,touch=MOBILE_CONTROL_LP;
     if(!layout.compact)
         mobile_home_label(a,(Rect){pad,MOBILE_HOME_STATUS_HEIGHT,w,38},MOBILE_HOME_TITLE_FONT,1,TEXT,tr("Apps"),false);
@@ -710,14 +726,7 @@ static void mobile_apps_draw(App *a,MobileAppsLayout layout){
     /* the page's title names it once (2026-12-04, the owner: «why is the word Apps there twice»): no second
        "Applications" caption between the search and its results */
     int builtins[MOBILE_APPS_BUILTIN_COUNT],local=mobile_apps_builtins(builtins),count=local+desktop_state.matched;
-    a->home_content=(int64_t)((count+grid.columns-1)/grid.columns)*grid.step;
-    /* Preserve the first visible result when the keyboard changes the grid. */
-    if((keyboard||previous_keyboard)&&previous_step&&(previous_columns!=grid.columns||previous_step!=grid.step)){
-        int64_t first=a->app_list_scroll/previous_step*previous_columns;
-        a->app_list_scroll=first/grid.columns*grid.step;
-    }
-    previous_columns=grid.columns;previous_step=grid.step;previous_keyboard=keyboard;
-    a->app_list_scroll=MIN(a->app_list_scroll,home_max_scroll(a));
+    mobile_apps_reflow(a,grid,count);
     memset(desktop_state.visible_apps,0,sizeof(desktop_state.visible_apps));
     int first=(int)(a->app_list_scroll/grid.step)*grid.columns,slots=0;
     a->clip=view;a->clip_active=true;

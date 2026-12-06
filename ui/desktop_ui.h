@@ -329,7 +329,7 @@ static int desktop_builtin_apps(int indexes[HOME_PIN_COUNT]) {
     return count;
 }
 
-static void mobile_apps_catalog_geometry(const App *a,int *columns,int *step,int *locals);
+static void mobile_apps_catalog_geometry(App *a,int *columns,int *step,int *locals);
 static int desktop_home_width(void);
 static void desktop_apps_draw_fixed(App *a);
 
@@ -371,7 +371,7 @@ static Rect desktop_windows_viewport(const App *a) {
     return (Rect){28, top, 676, shell_bottom(a) - top - 12};
 }
 
-static int desktop_apps_needed(const App *a) {
+static int desktop_apps_needed(App *a) {
     if (!desktop_apps_visible(a) || desktop_state.matched <= 0) return -1;
     int builtins[HOME_PIN_COUNT];
     int count=desktop_builtin_apps(builtins),columns=APP_GRID_COLS,step=APP_GRID_STEP;
