@@ -95,8 +95,11 @@ static bool qs_capture(App*a){
     if(desktop_mode){
         /* Wayland sends the glass frame to the compositor without keeping a dense copy. The phone's shade shows
            the page frosted under it. */
-        if(desktop_mobile_session)mobile_panel_capture(a,frame_shown(a));
-        else memcpy(a->qs.backdrop,frame_shown(a),(size_t)NW*NH*sizeof(uint32_t));
+        if(desktop_mobile_session){
+            /* The snapshot uses the canvas, so paint queued Wayland foreground there once. */
+            if(fixed_label_count||fixed_symbol_count)page_render(a);
+            mobile_panel_capture(a,frame_shown(a));
+        }else memcpy(a->qs.backdrop,frame_shown(a),(size_t)NW*NH*sizeof(uint32_t));
         return true;
     }
 #endif

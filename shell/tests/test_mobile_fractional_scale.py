@@ -19,7 +19,7 @@ from test_sway_session import VirtualPointer, wait_for
 
 
 def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_ink=None, settings_scale=False,
-             panel_ink=None):
+             panel_ink=None, home_ink=None):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
@@ -30,7 +30,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
-    if maximum_startup or maximum_live or files_ink or settings_scale or panel_ink:
+    if maximum_startup or maximum_live or files_ink or settings_scale or panel_ink or home_ink:
         import gi
         gi.require_version("Atspi", "2.0")
         from gi.repository import Atspi, GLib
@@ -45,8 +45,8 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
         fixture = folder / ("Їжак Ω.txt" if files_ink else "Native scale.txt")
         fixture.write_text("Visible file on the native optical grid.\n")
     material = artifacts / "material.log"
-    if files_ink or panel_ink:
-        env.update(MAINLINE_MATERIAL_TRACE=str(material), MAINLINE_MATERIAL_TEXT=files_ink or panel_ink)
+    if files_ink or panel_ink or home_ink:
+        env.update(MAINLINE_MATERIAL_TRACE=str(material), MAINLINE_MATERIAL_TEXT=files_ink or panel_ink or home_ink)
     trace = artifacts / "shell.log"
     phases = {}
     with ExitStack() as stack:
@@ -201,8 +201,8 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
 
         # Use odd logical extents to exercise the edge where configure sizes
         # round to the nearest pixel while the source canvas floors them.
-        logical = (543, 1203) if maximum_startup else (540, 1200)
-        cold_scale = maximum_startup or 1.25
+        logical = (543, 1203) if maximum_startup else (360, 800) if home_ink else (540, 1200)
+        cold_scale = maximum_startup or (3.5 if home_ink else 1.25)
         cold_mode = tuple(math.floor(extent * cold_scale + .5) for extent in logical)
         resize(cold_scale, cold_mode, "normal")
         shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"],
@@ -217,8 +217,59 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             ("200", 2, (1080, 2400), "normal", (540, 1200)),
             ("100", 1, (540, 1200), "normal", (540, 1200)),
         )
+        if home_ink:
+            steps = (cold, ("125", 1.25, (450, 1000), "normal", (360, 800)),
+                     ("150-90", 1.5, (810, 1800), "90", (1200, 540)),
+                     ("125-270", 1.25, (675, 1500), "270", (1200, 540)),
+                     ("200", 2, (720, 1600), "normal", (360, 800)),
+                     ("100", 1, (360, 800), "normal", (360, 800)),
+                     ("275", 2.75, (990, 2200), "normal", (360, 800)),
+                     ("350", 3.5, (1260, 2800), "normal", (360, 800)))
+
+        def verify_mobile_search(control, page, name, scale, pixels, material_offset):
+            node = wait_for(lambda: control(page, "Search applications"), f"{page} search", shell)
+            area = node.get_extents(Atspi.CoordType.WINDOW)
+            assert area.height == (56 if page == "Home" else 48), (page, area.height)
+            x, y = (math.floor(value * scale + .5) for value in (area.x + 46, area.y))
+            icon_x, icon_y = (math.floor(value * scale + .5)
+                              for value in (area.x + 12, area.y + (area.height - 24) // 2))
+            role = "mobile-home" if page == "Home" else "mobile-apps"
+            samples = {"search": bounds(node, (46, 8, 24, 8))}
+            favorite_icon = None
+            if page == "Home":
+                card = wait_for(lambda: control(page, "Files"), "Home Files favorite", shell)
+                tile = card.get_extents(Atspi.CoordType.WINDOW)
+                fx, fy = (math.floor(value * scale + .5) for value in (tile.x + 16, tile.y + 14))
+                favorite_icon = rf"^{role}-symbol {fx} {fy} {round(44 * scale)} files (exact|vector)$"
+                samples["favorite"] = (tile.x + 16, tile.y + tile.height - 86,
+                                       tile.x + tile.width - 16, tile.y + tile.height - 14)
+
+            def search_foreground():
+                if not material.exists():
+                    return None
+                with material.open("rb") as stream:
+                    stream.seek(material_offset)
+                    recent = stream.read().decode(errors="replace")
+                label = re.findall(rf"^{role}-foreground {x} {y} (\d+) (\d+) "
+                                   rf"{scale:.4f} (normal|ceramic) ([a-f0-9]{{64}})$", recent, re.M)
+                icon = re.search(rf"^{role}-symbol {icon_x} {icon_y} {round(24 * scale)} "
+                                 r"search (exact|vector)$", recent, re.M)
+                favorite = re.search(favorite_icon, recent, re.M) if favorite_icon else None
+                if not label or not icon or (favorite_icon and not favorite):
+                    return None
+                width, height, style, digest = label[-1]
+                assert style == home_ink, (style, home_ink)
+                return {"origin_px": [x, y], "size_px": [int(width), int(height)],
+                        "mask": digest, "artwork": icon[1], "search_height_lp": area.height,
+                        "favorite_artwork": favorite[1] if favorite else None}
+
+            ink = wait_for(search_foreground, f"{page} search ink at {scale}×", shell)
+            ink["painted"] = capture(name, pixels, samples, scale)
+            return ink
+
         files_state = None
         shade = None
+        home = None
         for name, scale, mode, transform, logical in steps:
             offset = len(trace.read_text())
             material_offset = material.stat().st_size if material.exists() else 0
@@ -234,6 +285,11 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             if settings_scale:
                 # Only the initial Home buffer is needed before opening Settings.
                 break
+            if home_ink:
+                if home is None:
+                    home = accessibility()
+                phases[name]["search"] = verify_mobile_search(home, "Home", name, scale, pixels, material_offset)
+                continue
             if panel_ink:
                 if shade is None:
                     shade = accessibility()
@@ -411,6 +467,18 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             return
 
+        if home_ink:
+            material_offset = material.stat().st_size
+            assert wait_for(lambda: home("Home", "Search applications"), "Home search button", shell).do_action(0)
+            assert wait_for(lambda: home("Applications", "b"), "Apps on-screen keyboard", shell).do_action(0)
+            wait_for(lambda: home("Applications", "Browser") and not home("Applications", "Terminal"),
+                     "filtered app results", shell)
+            phases["apps-350"] = verify_mobile_search(home, "Applications", "apps-350", 3.5, (1260, 2800), material_offset)
+            assert wait_for(lambda: home("Applications", "Home"), "Apps Home key", shell).do_action(0)
+            wait_for(lambda: home("Home", "Edit favorites"), "Home restored from Apps", shell)
+            (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            return
+
         if panel_ink:
             assert wait_for(lambda: shade("Panel", "Notifications"), "Notifications tab", shell).do_action(0)
             wait_for(lambda: shade("Panel", "History"), "Notifications actions", shell)
@@ -533,10 +601,13 @@ if __name__ == "__main__":
                           help="keep Mobile Settings and its search keyboard open across scale changes")
     grouping.add_argument("--panel-ink", choices=("normal", "ceramic"),
                           help="verify the open mobile shade's label masks across output changes")
+    grouping.add_argument("--home-ink", choices=("normal", "ceramic"),
+                          help="verify Home and Applications search at final density, including 275/350 percent")
     parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
     args = parser.parse_args()
     if args.theme != "daylight" and not args.maximum_live:
         parser.error("--theme requires --maximum-live")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or args.maximum_live or bool(args.maximum_startup),
-             args.maximum_startup, args.maximum_live, args.theme, args.files_ink, args.settings_scale, args.panel_ink)
+             args.maximum_startup, args.maximum_live, args.theme, args.files_ink, args.settings_scale,
+             args.panel_ink, args.home_ink)

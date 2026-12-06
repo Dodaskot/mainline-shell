@@ -2419,6 +2419,11 @@ static bool shell_wl_mobile_rebased(const App *a){
     return desktop_mobile_session&&!mobile_photo_fixed(a)&&!(mobile_player_fixed(a)&&a->mu.full)&&
         !mobile_browser_fullscreen(a);
 }
+static const char *shell_wl_mobile_launcher_ink(const App *a){
+    if(!mobile_home_fixed(a)||mobile_dock_alone||desktop_state.view>1)return NULL;
+    return desktop_state.view==1?"mobile-apps":"mobile-home";
+}
+
 static void shell_wl_render(App *a,bool live){
     ShellWayland *w=&shell_wl;
     ShellReflowBackdrop *backdrop=&w->reflow_backdrop;
@@ -2484,7 +2489,8 @@ static void shell_wl_render(App *a,bool live){
     fixed_label_count=0;
     fixed_symbol_count=0;
     desktop_browser_entry_ink.pending=false;
-    fixed_defer_ink=live&&(((mobile_files_fixed(a)||mobile_panel_fixed(a))&&!mobile_dock.held[0])||
+    fixed_defer_ink=live&&(((mobile_files_fixed(a)||mobile_panel_fixed(a)||shell_wl_mobile_launcher_ink(a))&&
+                           !mobile_dock.held[0])||
                           desktop_settings_window_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a)||
                           desktop_browser_fixed(a)||desktop_text_fixed(a)||desktop_photo_viewer(a)||desktop_player_view(a)||
                           (shell_terminal_window()&&shell_terminal_fixed(a)))&&
@@ -3054,8 +3060,9 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
             layout_file_foreground(a,&w->page.layout,b->pixels,&grid);
         layout_files_ink(&w->page.layout,b->pixels,&grid);
         if(!transition){
-            const char *role=mobile_panel_fixed(a)?"mobile-panel":mobile_files_fixed(a)?"mobile-files":
-                             desktop_window_page?desktop_window_page:"desktop";
+            const char *role=shell_wl_mobile_launcher_ink(a);
+            if(!role)role=mobile_panel_fixed(a)?"mobile-panel":mobile_files_fixed(a)?"mobile-files":
+                          desktop_window_page?desktop_window_page:"desktop";
             layout_fixed_labels(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,role);
             layout_browser_address_ink(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,true);
             layout_fixed_symbols(&w->page.layout,b->pixels,&grid,role);

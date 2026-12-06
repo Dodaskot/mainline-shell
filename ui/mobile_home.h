@@ -280,7 +280,7 @@ static void mobile_home_nav(App *a){
 
 static void mobile_home_search(App *a,Rect field,int action,const char *query){
     mobile_home_neutral_tile(a,field,action,field.h/2);  /* a pill, as in the references */
-    icon(a,ICON_SEARCH,field.x+12,field.y+(field.h-24)/2,24,ORANGE);
+    mobile_fixed_icon(a,ICON_SEARCH,field.x+12,field.y+(field.h-24)/2,24,ORANGE);
     mobile_home_label(a,(Rect){field.x+46,field.y,field.w-56,field.h},MOBILE_FONT_BODY,1,query?TEXT:MUTED,
                       query?query:tr("Search applications"),false);
     register_labeled_button(a,field,action,true,0,tr("Search applications"));
@@ -315,7 +315,7 @@ static void mobile_home_card(App *a,Rect r,int id,int glyph,int tone,const char 
     bool row=r.h==MOBILE_CONTROL_LP;
     int icon_y=r.y+(row?(r.h-MOBILE_ICON_LP)/2:15);
     if(entry&&entry->has_icon)desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);
-    else desktop_home_card_icon(a,glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
+    else mobile_fixed_icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
     Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+16,r.y+43,r.w-32,detail?24:40};
     mobile_home_label(a,label,MOBILE_FONT_BODY,detail?1:2,TEXT,title,false);
     if(detail)mobile_home_label(a,(Rect){r.x+16,r.y+65,r.w-32,r.h-68},MOBILE_FONT_SECONDARY,2,MUTED,detail,false);
@@ -382,7 +382,7 @@ static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const c
         GgPane *pane=&gg.panes[panes_before];
         if(pane->kind==GG_INLAID_BUTTON&&pane->glow[3]>0.f)mobile_home_card_shadow(a,pane);
     }
-    icon(a,glyph,r.x+16,r.y+14,MOBILE_FAVORITE_ICON_LP,ORANGE);
+    mobile_fixed_icon(a,glyph,r.x+16,r.y+14,MOBILE_FAVORITE_ICON_LP,ORANGE);
     /* every tile sets its name at the same height: the room the longest note needs */
     int note_y=r.y+r.h-14-note_lines*19,title_y=note_y-29;
     mobile_home_label(a,(Rect){r.x+16,title_y,r.w-32,28},MOBILE_FONT_TILE,1,TEXT,title,false);
