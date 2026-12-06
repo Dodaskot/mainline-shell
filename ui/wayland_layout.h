@@ -730,6 +730,53 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     case A_FILES:
         layout_file_type_vector(cr,"files");
         break;
+    case ICON_HOME:
+        layout_file_ink_path(cr,(const double[]){5,23,24,7,43,23},3);
+        layout_file_ink_path(cr,(const double[]){10,21,10,42,38,42,38,21},4);
+        break;
+    case ICON_DOWNLOAD:
+        layout_file_ink_path(cr,(const double[]){24,7,24,33},2);
+        layout_file_ink_path(cr,(const double[]){15,24,24,33,33,24},3);
+        layout_file_ink_path(cr,(const double[]){8,41,40,41},2);
+        break;
+    case ICON_EXPAND:
+        layout_file_ink_path(cr,(const double[]){28,8,40,8,40,20},3);
+        layout_file_ink_path(cr,(const double[]){40,8,27,21},2);
+        layout_file_ink_path(cr,(const double[]){20,40,8,40,8,28},3);
+        layout_file_ink_path(cr,(const double[]){8,40,21,27},2);
+        break;
+    case FIXED_BROWSER_ADD:
+        layout_file_ink_path(cr,(const double[]){7,24,41,24},2);
+        layout_file_ink_path(cr,(const double[]){24,7,24,41},2);
+        break;
+    case FIXED_BROWSER_RELOAD:
+        cairo_arc(cr,24,24,15,0,1.56*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){19,5,29,9,24,17},3);
+        break;
+    case FIXED_BROWSER_DARK:
+        cairo_arc(cr,24,24,18,.2,4.4);
+        cairo_stroke(cr);
+        cairo_arc(cr,31,16,14,1.2,3.8);
+        cairo_stroke(cr);
+        break;
+    case FIXED_BROWSER_SHORTCUT:
+        layout_file_ink_path(cr,(const double[]){5,11,43,11,43,37,5,37,5,11},5);
+        layout_file_ink_path(cr,(const double[]){20,16,33,24,20,32,20,16},4);
+        break;
+    case FIXED_BROWSER_SHORTCUT+1:
+        layout_file_ink_path(cr,(const double[]){5,9,13,39,23,17,31,39,43,9},5);
+        break;
+    case FIXED_BROWSER_SHORTCUT+2:
+        cairo_arc(cr,24,24,19,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32},10);
+        break;
+    case FIXED_BROWSER_SHORTCUT+3:
+        cairo_arc(cr,24,24,18,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){23,23,42,23,42,29,39,34,35,38},5);
+        break;
     case ICON_BROWSER:
         cairo_arc(cr,24,24,18,0,2*M_PI);
         cairo_stroke(cr);
@@ -844,6 +891,13 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         }
         cairo_fill(cr);
         break;
+    case FIXED_BROWSER_MENU:
+        for(int i=-1;i<=1;i++){
+            cairo_new_sub_path(cr);
+            cairo_arc(cr,24+i*(48./22.*5),24,2.9,0,2*M_PI);
+        }
+        cairo_fill(cr);
+        break;
     case FILE_INK_GRID:
         for(int i=0;i<4;i++)cairo_rectangle(cr,2+(i%2)*26,3+(i/2)*26,18,17);
         cairo_stroke(cr);
@@ -942,6 +996,71 @@ static void layout_fixed_labels(const ShellLayout *layout,uint32_t *pixels,const
     }
 }
 
+static void layout_browser_address_ink(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,
+                                       double scale,bool live)
+{
+    if(!desktop_browser_entry_ink.pending)return;
+    Rect box;
+    Bounds clip;
+    if(!layout_fixed_raster(layout,grid,desktop_browser_entry_ink.box,desktop_browser_entry_ink.clip,&box,&clip))return;
+    clip=(Bounds){MAX(clip.x0,box.x),MAX(clip.y0,box.y),MIN(clip.x1,box.x+box.w),MIN(clip.y1,box.y+box.h)};
+    if(clip.x0>=clip.x1||clip.y0>=clip.y1)return;
+    const char *entry=desktop_browser_entry_ink.text;
+    size_t length=strlen(entry);
+    DesktopText *item=desktop_layout_scaled(entry,DESKTOP_FONT_BODY,-1,1,(int)lround(18*scale),false,scale);
+    int caret=desktop_browser_address_cursor(item,MIN(length,desktop_browser_entry_ink.caret));
+    int anchor=desktop_browser_address_cursor(item,MIN(length,desktop_browser_entry_ink.anchor));
+    int origin=box.x-MAX(0,caret-box.w+(int)ceil(scale));
+    int y=box.y+(int)lround(10*scale),height=(int)lround(20*scale);
+    const uint32_t accent=desktop_browser_entry_ink.accent;
+    if(caret!=anchor){
+        int left=origin+MIN(anchor,caret),right=origin+MAX(anchor,caret);
+        double radius=MIN(5*scale,MIN((right-left)/2.,height/2.));
+        cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
+                                                                   grid->width,grid->height,grid->width*4);
+        cairo_t *cr=cairo_create(surface);
+        cairo_rectangle(cr,clip.x0,clip.y0,clip.x1-clip.x0,clip.y1-clip.y0);
+        cairo_clip(cr);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr,right-radius,y+radius,radius,-M_PI/2,0);
+        cairo_arc(cr,right-radius,y+height-radius,radius,0,M_PI/2);
+        cairo_arc(cr,left+radius,y+height-radius,radius,M_PI/2,M_PI);
+        cairo_arc(cr,left+radius,y+radius,radius,M_PI,3*M_PI/2);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr,(accent>>16&255u)/255.,(accent>>8&255u)/255.,(accent&255u)/255.,70./255.);
+        cairo_fill(cr);
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        cairo_surface_destroy(surface);
+    }
+    desktop_paint_raster_text(pixels,grid->width,clip,origin,box.y+(int)lround(11*scale),item->measured+4,
+                              desktop_browser_entry_ink.ink,item,mainline_material_ceramic(DESKTOP_FONT_BODY));
+    const int caret_width=MAX(1,(int)lround(scale));
+    if(caret==anchor&&desktop_browser_entry_ink.show_caret){
+        int x=origin+caret;
+        for(int py=MAX(y,clip.y0);py<MIN(y+height,clip.y1);py++)
+            for(int px=MAX(x,clip.x0);px<MIN(x+caret_width,clip.x1);px++)
+                pixels[(size_t)py*grid->width+px]=accent;
+    }
+    FILE *trace=mainline_material_trace();
+    if(live&&trace&&item->mask){
+        const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
+        gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
+        char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
+        fprintf(trace,"browser-entry %d %d %d %d %.4f %d %d %d %d %s\n",box.x,box.y,box.w,box.h,scale,
+                origin-box.x,caret,anchor,caret_width,digest);
+        g_free(digest);
+    }
+}
+
+static void desktop_browser_snapshot_entry(uint32_t *pixels)
+{
+    ShellLayout layout={0};
+    layout_box(&layout,(Rect){0,0,CW,CH},0,0,1.0,0,0);
+    ShellRasterGrid grid={.surface_width=CW,.surface_height=CH,.width=NW,.height=NH};
+    layout_browser_address_ink(&layout,pixels,&grid,canvas_unit,false);
+}
+
 static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,const char *role)
 {
     if(!fixed_symbol_count)return;
@@ -956,6 +1075,10 @@ static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,cons
         int glyph=symbol->glyph;
         const char *name=mainline_material_icon_name(glyph);
         switch(glyph){
+        case FIXED_BROWSER_MENU: name="more-horizontal"; break;
+        case FIXED_BROWSER_RELOAD: name="reload"; break;
+        case FIXED_BROWSER_ADD: name="plus"; break;
+        case FIXED_BROWSER_DARK: name="gtk-moon"; break;
         case FIXED_HOME_CAPTION: name="home-grid-caption"; break;
         case ICON_THEME: name="appearance-cube"; break;
         case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;

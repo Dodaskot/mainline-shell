@@ -984,12 +984,21 @@
   "icons/compact/png/27/windows.png": "14b03445de9a0ef57fbce9205f7ab68a32bd02a8d32c1316b8b514c1bafcd272",
   "icons/compact/png/27/zoom.png": "e492315f11bad9cf476afcb590e0a3783d923d4e064004aafcd6b0ff60143f52",
   "icons/compact/png/28/back.png": "6da20a4d218325ee57165d49606751b649024e1e3b41ca051dcf8c060fbe872b",
+  "icons/compact/png/28/browser.png": "0d5384987f79fcb71fadf198935bd2773a94b5d83de816ee5d0fff05af50b98f",
   "icons/compact/png/28/close.png": "c4164ff1bb1047d64373eb9dffb281a9fa6a917a5e3e955d99f4590db83dd344",
+  "icons/compact/png/28/display.png": "9c5ad5b06e7f3716886a74ab542e7223b08705ff91200243a8b0293b5e893278",
+  "icons/compact/png/28/download.png": "f5d7568a31edde80579aa837380b7ea839037a2073b4c384722da08f21353b20",
+  "icons/compact/png/28/expand.png": "74261e19f36a1c1b15c6eeb5fd78072d673e0597b907883371cfdd0e44638942",
   "icons/compact/png/28/gtk-caption-maximize.png": "fa2a3574193b7390cebbeee1b847f331df9a194a824c49de22a46d62e4e5bd7b",
   "icons/compact/png/28/gtk-caption-minimize.png": "b172325afd2d2934e509eb627617aaf74a12bce05eeae534607b27ccbedd327f",
   "icons/compact/png/28/gtk-caption-restore.png": "d05d6042f687365407059bcaae24fd93d93fc2cdf99f3c9ce266a91a3b471008",
+  "icons/compact/png/28/gtk-moon.png": "90ea77bcce8196f5f86e1e5fb7b41401ee53b2fa2d3538d77201921c4fdd174d",
   "icons/compact/png/28/home-grid-caption.png": "c2cc5e0b8f02dfb0a526cfa0b0001c06962f924f834b995bd55909a89c65ea93",
+  "icons/compact/png/28/home.png": "0bdde2f0f6d1aa2547b2d2469ef3d6904dd14aba89be90ca8a26d23d4c9c5c4c",
   "icons/compact/png/28/layers.png": "bd6b4690c40f604e59630c4b28b9e28f00b084a6ff24bca69e0a20a02c9e6d48",
+  "icons/compact/png/28/more-horizontal.png": "8c85af9475dd5bf6e91c6e8285d1691ed9f60e4f3618b99562551d9a7890437b",
+  "icons/compact/png/28/plus.png": "48805c9819a22f31176f133776e61a6bc479cada2a5ab2b3b66818d13fec67ca",
+  "icons/compact/png/28/reload.png": "4eb809c343bef6db2884506c4a1cd55c3be2b0e3ff80d1196d6fe905679cd7b1",
   "icons/compact/png/28/search.png": "5cc280ad173b8d688b6da9187dc00397a38925b2bab171b2d0f53ec7b28dc090",
   "icons/compact/png/28/tune.png": "184fd5af8684142e2b284ce9aaf1d203f16e035e68783c6ea1b46646a6d2366e",
   "icons/compact/png/30/android.png": "b0d65954147e23e455bab1cf5ebbf00c46c6f14c6b559b24ce7c8c8c49f180e1",
@@ -1658,6 +1667,7 @@
   "icons/compact/png/40/wifi.png": "55a7cf1b7bbf5ee9465ae6d5d958a9b647b62dc17e4b78cded4d6c5c948bd5e2",
   "icons/compact/png/40/windows.png": "5853994a52b5593a97e56b48ef838feadb8485bd931435d06f9fc5233bee36cf",
   "icons/compact/png/40/zoom.png": "b4113c7de5d828ab414c5c859dcd56cc80dc46a0836b7796a90fa9b01c564df9",
+  "icons/compact/png/42/browser.png": "b9c5434dd2b9a8c6a27a5d24fb5b163ae76d788737bbdbe08ceed35fd7d08043",
   "icons/compact/png/42/home-grid-caption.png": "5b53d1f023c9199511a707ad0547dc5112fa26a127ec52234d904a78e86eb832",
   "icons/compact/png/42/layers.png": "7cdf859293be66d78af80d50f56357b4cd3a986135235cc97c70b2c0697ed5f3",
   "icons/compact/png/42/tune.png": "d10d87454607d216daa88a82ce0c6eb97cf2bb5c1769c9c95842f8127f3b2282",
@@ -2155,6 +2165,7 @@
   "icons/compact/png/54/wifi.png": "43758f374fbbb17a0f5cdd49ab8b22da22e246d24f0ac61a88ddea514f6033de",
   "icons/compact/png/54/windows.png": "fdec48b3651065b879ecc34dfaee41f6a3f5244a7d9c716027d2f36405211b63",
   "icons/compact/png/54/zoom.png": "88259daf519d7f8b20a48539a3946e762b57d248690b27675333fd60214cfcbf",
+  "icons/compact/png/56/browser.png": "84cb1b9330fc08a0809543f74bfca72f37504595d5edd2797f57154e1c68e533",
   "icons/compact/png/56/home-grid-caption.png": "f50c0b48c9b844e1e52f7c0da7150e65aff3e0034b4aafe876d6aefa1039039b",
   "icons/compact/png/56/layers.png": "86581ad82d61220ef8bd5744bc55a907f1884f8a5a461157cfd676ad7a87401a",
   "icons/compact/png/56/tune.png": "d5680d9083416d26615e70bc580b16ef56447b36983cb5ead2fb7b5001ca034b",
@@ -2816,7 +2827,8 @@
   "icons/compact/png/80/wifi-signal-3.png": "beda836bdf00affbb2717fdd3691386afa73d93267a0a61e68d9bea325d93cf0",
   "icons/compact/png/80/wifi.png": "8420bedcdf53d7d6bb9d4f578f937d5dee258e51f742eeae63547bade8195873",
   "icons/compact/png/80/windows.png": "19702403c7cff4a3894145895c60fa63d2d74279422fca3de2419f5567cc3bdc",
-  "icons/compact/png/80/zoom.png": "8f803e0c540e668d13afff5cc2cfa738d3e97bb97715fed67ab6cc374b50a416"
+  "icons/compact/png/80/zoom.png": "8f803e0c540e668d13afff5cc2cfa738d3e97bb97715fed67ab6cc374b50a416",
+  "icons/compact/png/96/browser.png": "fbedd47f08884a7181cb5b0928bf73cef401c8fa8d019360a0b909007c9b3a51"
  },
  "licenses": {
   "fonts": "Mainline Luma Font License 1.0 (fonts/LICENSE.txt)",
@@ -2844,6 +2856,28 @@
  "schema": "mainline-shell.materials.v1",
  "selection": {
   "artwork": 163,
+  "browser_exact_px": {
+   "28": [
+    "browser",
+    "display",
+    "download",
+    "expand",
+    "gtk-moon",
+    "home",
+    "more-horizontal",
+    "plus",
+    "reload"
+   ],
+   "42": [
+    "browser"
+   ],
+   "56": [
+    "browser"
+   ],
+   "96": [
+    "browser"
+   ]
+  },
   "clear_px": [],
   "compact_px": [
    16,

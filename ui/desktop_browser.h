@@ -27,6 +27,19 @@ static int desktop_browser_pending_focus;
 static int desktop_browser_address_target;
 static size_t desktop_browser_caret,desktop_browser_anchor;
 
+static struct {
+    Rect box,clip;
+    size_t caret,anchor;
+    bool pending,show_caret;
+    uint32_t ink,accent;
+    char text[sizeof(((App *)0)->web_entry)];
+} desktop_browser_entry_ink;
+
+enum {
+    FIXED_BROWSER_MENU=-21, FIXED_BROWSER_RELOAD=-22, FIXED_BROWSER_ADD=-23, FIXED_BROWSER_DARK=-24,
+    FIXED_BROWSER_SHORTCUT=-29, /* Four consecutive shortcut vectors. */
+};
+
 static void cancel_pointer(App *a);
 static bool web_page_covered(const App *a);
 
@@ -223,6 +236,18 @@ static int desktop_browser_address_cursor(const DesktopText *layout,size_t byte)
 }
 
 static void desktop_browser_draw_entry(App *a,Rect box){
+    if(fixed_defer_ink){
+        desktop_browser_entry_ink.box=box;
+        desktop_browser_entry_ink.clip=a->clip_active?a->clip:box;
+        desktop_browser_entry_ink.caret=desktop_browser_caret;
+        desktop_browser_entry_ink.anchor=desktop_browser_anchor;
+        desktop_browser_entry_ink.pending=true;
+        desktop_browser_entry_ink.show_caret=web_caret_on(a);
+        desktop_browser_entry_ink.ink=TEXT;
+        desktop_browser_entry_ink.accent=ORANGE;
+        copy(desktop_browser_entry_ink.text,sizeof(desktop_browser_entry_ink.text),a->web_entry);
+        return;
+    }
     DesktopText *layout=desktop_layout(a->web_entry,DESKTOP_FONT_BODY,-1,1,nx(18),false);
     size_t length=strlen(a->web_entry);
     int caret=desktop_browser_address_cursor(layout,MIN(length,desktop_browser_caret));
@@ -247,20 +272,24 @@ static void desktop_browser_draw_entry(App *a,Rect box){
     a->clip=previous;a->clip_active=clipped;
 }
 
+static void desktop_browser_symbol(App *a,int glyph,int x,int y,int size,uint32_t color){
+    if(!desktop_fixed_queue_symbol(a,glyph,x,y,size,color))icon(a,glyph,x,y,size,color);
+}
+
 static void desktop_browser_address(App *a,Rect field,int top){
     const char *placeholder=tr("Search or type an address");
     int action=top<0?A_WEB_ADDRESS:D_BROWSER_START_ADDRESS;
     bool typing=desktop_browser_editing(a)&&desktop_browser_address_target==action;
     desktop_settings_tile(a,field,action,18,-1);
     if(typing)tile_outline(a,field,18,1,ORANGE,174);
-    icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-20)/2,20,ORANGE);
+    desktop_browser_symbol(a,ICON_SEARCH,field.x+10,field.y+(field.h-20)/2,20,ORANGE);
     Rect text_box={field.x+36,field.y,MAX(1,field.w-44),field.h};
     /* the stretched slice must hold the field's body alone, so the text stops before it */
     if(action==A_WEB_ADDRESS&&desktop_browser_address_stretches())
         text_box.w=MAX(1,field.w-36-DESKTOP_BROWSER_ADDRESS_CAP-DESKTOP_BROWSER_ADDRESS_SLICE);
     if(typing&&a->web_entry[0]&&field.w>=112){
         Rect clear={field.x+field.w-DESKTOP_CONTROL_LP,field.y,DESKTOP_CONTROL_LP,field.h};
-        icon(a,ICON_CLOSE,clear.x+10,clear.y+(clear.h-20)/2,20,MUTED);
+        desktop_browser_symbol(a,ICON_CLOSE,clear.x+10,clear.y+(clear.h-20)/2,20,MUTED);
         desktop_browser_register(a,clear,A_WEB_CLEAR,true,tr("Clear"),top);
         text_box.w=MIN(text_box.w,MAX(1,field.w-80));
     }
@@ -279,20 +308,28 @@ static void desktop_browser_control(App *a,Rect box,int action,const char *name,
     desktop_settings_tile(a,box,action,12,-1);
     int x=box.x+(box.w-22)/2,y=box.y+(box.h-22)/2;
     uint32_t ink=enabled?ORANGE:MUTED;
-    if(action==A_WEB_MENU)
-        for(int n=-1;n<=1;n++)vector_circle(a,box.x+box.w/2+n*5,box.y+box.h/2,1.3f,3,ink);
-    else if(action==A_WEB_RELOAD)web_glyph_reload(a,box.x+box.w/2,box.y+box.h/2,ink);
-    else if(action==A_WEB_NEW_TAB)web_glyph_plus(a,box.x+box.w/2,box.y+box.h/2,8,ink);
+    if(action==A_WEB_MENU){
+        if(!desktop_fixed_queue_symbol(a,FIXED_BROWSER_MENU,x,y,22,ink))
+            for(int n=-1;n<=1;n++)vector_circle(a,box.x+box.w/2+n*5,box.y+box.h/2,1.3f,3,ink);
+    }else if(action==A_WEB_RELOAD){
+        if(!desktop_fixed_queue_symbol(a,FIXED_BROWSER_RELOAD,x,y,22,ink))
+            web_glyph_reload(a,box.x+box.w/2,box.y+box.h/2,ink);
+    }else if(action==A_WEB_NEW_TAB){
+        if(!desktop_fixed_queue_symbol(a,FIXED_BROWSER_ADD,x,y,22,ink))
+            web_glyph_plus(a,box.x+box.w/2,box.y+box.h/2,8,ink);
+    }
     else if(action==A_WEB_DARK){
         int cx=box.x+box.w/2,cy=box.y+box.h/2;
-        vector_arc(a,cx,cy,9,2,0.2f,4.2f,ink);
-        vector_arc(a,cx+3,cy-3,7,2,1.1f,2.4f,ink);
+        if(!desktop_fixed_queue_symbol(a,FIXED_BROWSER_DARK,x,y,22,ink)){
+            vector_arc(a,cx,cy,9,2,0.2f,4.2f,ink);
+            vector_arc(a,cx+3,cy-3,7,2,1.1f,2.4f,ink);
+        }
         if(a->web_dark)veil(a,box,12,ORANGE,42);
     }
     else if(action==A_WEB_DOWNLOADS){
-        icon(a,ICON_DOWNLOAD,box.x+9,y,22,ink);
+        desktop_browser_symbol(a,ICON_DOWNLOAD,box.x+9,y,22,ink);
         desktop_settings_label(a,(Rect){box.x+37,box.y,box.w-43,box.h},DESKTOP_FONT_SECONDARY,1,TEXT,name);
-    }else if(glyph)icon(a,glyph,x,y,22,ink);
+    }else if(glyph)desktop_browser_symbol(a,glyph,x,y,22,ink);
     else desktop_settings_label(a,(Rect){box.x+14,box.y,box.w-18,box.h},DESKTOP_FONT_SECONDARY,1,ink,name);
     desktop_browser_register(a,box,action,enabled,name,-1);
 }
@@ -330,8 +367,7 @@ static void desktop_browser_toolbar(App *a){
     Rect count={counter,y,control,control};
     char text[8];snprintf(text,sizeof(text),"%d",a->web_tab_count);
     desktop_settings_tile(a,count,A_WEB_TABS,12,-1);
-    DesktopText *layout=desktop_layout(text,DESKTOP_FONT_BODY,control,1,nx(18),true);
-    desktop_paint_layout(a,nx(count.x),nx(count.y+11),TEXT,layout);
+    desktop_fixed_label(a,count,DESKTOP_FONT_BODY,1,18,true,TEXT,text);
     desktop_browser_register(a,count,A_WEB_TABS,true,tr("Tabs"),-1);
     desktop_browser_control(a,(Rect){end-control,y,control,control},A_WEB_MENU,tr("Menu"),0,true);
 }
@@ -366,10 +402,10 @@ static void desktop_browser_tabs(App *a){
         const char *name=a->web_tabs[n].title[0]?a->web_tabs[n].title:
             web_blank(a->web_tabs[n].url)?tr("New tab"):a->web_tabs[n].url;
         desktop_settings_tile(a,tab,A_WEB_TAB+n,12,n==a->web_tab?0:3);
-        if(tab_width>=116)icon(a,ICON_BROWSER,x+8,y+11,18,ORANGE);
+        if(tab_width>=116)desktop_browser_symbol(a,ICON_BROWSER,x+8,y+11,18,ORANGE);
         int text_left=tab_width>=116?33:10;
         desktop_settings_label(a,(Rect){x+text_left,y,tab_width-text_left-40,control},DESKTOP_FONT_SECONDARY,1,TEXT,name);
-        icon(a,ICON_CLOSE,close.x+11,close.y+11,18,TEXT);
+        desktop_browser_symbol(a,ICON_CLOSE,close.x+11,close.y+11,18,TEXT);
         desktop_browser_register(a,close,A_WEB_TAB_CLOSE+n,true,tr("Close tab"),-1);
         desktop_browser_register(a,tab,A_WEB_TAB+n,true,name,-1);
         x+=tab_width+gap;
@@ -383,6 +419,7 @@ static void desktop_browser_tabs(App *a){
 }
 
 static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){
+    if(desktop_fixed_queue_symbol(a,FIXED_BROWSER_SHORTCUT+index,x,y,size,c))return;
     if(index==0){
         ICON_PATH(5,11,43,11,43,37,5,37,5,11);
         ICON_PATH(20,16,33,24,20,32,20,16);
@@ -412,10 +449,9 @@ static void desktop_browser_start(App *a){
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int y=view.y+lead-(int)a->page_scroll;
     a->clip_active=true;a->clip=view;
-    icon(a,ICON_BROWSER,(view.w-48)/2,y,48,ORANGE);
+    desktop_browser_symbol(a,ICON_BROWSER,(view.w-48)/2,y,48,ORANGE);
     /* The start page's hero title, display-sized like the approved Browser (font 2: 34 lp semibold). */
-    DesktopText *title=desktop_layout(tr("Browser"),2,view.w,1,nx(40),true);
-    desktop_paint_layout(a,0,nx(y+54),TEXT,title);
+    desktop_fixed_label(a,(Rect){0,y+54,view.w,40},2,1,40,true,TEXT,tr("Browser"));
     Rect field={(view.w-field_width)/2,y+104,field_width,DESKTOP_CONTROL_LP};
     desktop_browser_address(a,field,field.y-view.y+(int)a->page_scroll);
     static const int tones[]={0,1,2,5};
@@ -424,8 +460,7 @@ static void desktop_browser_start(App *a){
         desktop_settings_tile(a,tile,A_WEB_SHORTCUT+n,22,tones[n]);
         desktop_browser_shortcut_icon(a,n,tile.x+(tile.w-24)/2,tile.y+21,24,ORANGE);
         const char *name=tr(web_shortcuts[n].name);
-        DesktopText *label=desktop_layout(name,DESKTOP_FONT_BODY,tile.w-16,1,nx(18),true);
-        desktop_paint_layout(a,nx(tile.x+8),nx(tile.y+58),TEXT,label);
+        desktop_fixed_label(a,(Rect){tile.x+8,tile.y+58,tile.w-16,18},DESKTOP_FONT_BODY,1,18,true,TEXT,name);
         desktop_browser_register(a,tile,A_WEB_SHORTCUT+n,true,name,tile.y-view.y+(int)a->page_scroll);
     }
     a->clip_active=false;

@@ -2439,7 +2439,8 @@ static void shell_wl_render(App *a,bool live){
     desktop_file_defer_ink=true;
     fixed_label_count=0;
     fixed_symbol_count=0;
-    fixed_defer_ink=live&&(desktop_settings_window_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a))&&
+    desktop_browser_entry_ink.pending=false;
+    fixed_defer_ink=live&&(desktop_settings_window_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a)||desktop_browser_fixed(a))&&
         !w7_on()&&!a->toast_until&&
         !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
     render(a);
@@ -3008,6 +3009,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         if(!transition){
             const char *role=desktop_window_page?desktop_window_page:"desktop";
             layout_fixed_labels(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,role);
+            layout_browser_address_ink(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,true);
             layout_fixed_symbols(&w->page.layout,b->pixels,&grid,role);
         }
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));

@@ -1192,6 +1192,7 @@ static void render_web_starting(App*a){
 }
 
 #ifdef MAINLINE_SHELL
+#include "desktop_fixed_ink.h"
 #include "desktop_browser.h"
 #endif
 

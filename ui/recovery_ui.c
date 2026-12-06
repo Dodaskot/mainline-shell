@@ -3740,6 +3740,7 @@ static void render(App*a);
 static void shell_wl_render(App *a,bool live);
 static void desktop_fixed_snapshot_labels(uint32_t *pixels);
 static void desktop_fixed_snapshot_symbols(uint32_t *pixels);
+static void desktop_browser_snapshot_entry(uint32_t *pixels);
 static const uint32_t *shell_wl_page_backdrop(const App *a);
 static void page_render(App*a){if(desktop_mode)shell_wl_render(a,false);else render(a);}
 /* The backdrop page_render's pictures were drawn over, or NULL where a page carries its ground with it. */
@@ -12022,6 +12023,7 @@ static void transition_arm(App*a,enum TransitionKind kind,unsigned int duration,
 #ifdef MAINLINE_SHELL
     if(desktop_mode){
         desktop_fixed_snapshot_labels(a->tr.from);
+        desktop_browser_snapshot_entry(a->tr.from);
         desktop_fixed_snapshot_symbols(a->tr.from);
     }
 #endif

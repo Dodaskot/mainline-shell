@@ -753,7 +753,6 @@ static void desktop_home(App*a){
     register_labeled_button(a, field, D_HOME_FIND, true, 0, tr("Search applications"));
 
 }
-#include "desktop_fixed_ink.h"
 #include "desktop_settings.h"
 #include "desktop_theme.h"
 #include "desktop_glass_settings.h"
@@ -1105,7 +1104,7 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
        capitals (28 lp). */
     const int glyph_size=28,icon_top=(DESKTOP_CAPTION_LP-glyph_size)/2;
     bool settings=desktop_settings_window_fixed(a);
-    bool fixed=home||settings||desktop_apps_fixed(a);
+    bool fixed=home||settings||desktop_apps_fixed(a)||desktop_browser_fixed(a);
     if(home){
         if(!desktop_fixed_queue_symbol(a,FIXED_HOME_CAPTION,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE))
             desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);

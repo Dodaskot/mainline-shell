@@ -52,6 +52,12 @@ HOME_EXACT = {
     45: ("browser", "files", "os", "play-outline", "terminal"),
     56: ("home-grid-caption", "layers"),
 }
+BROWSER_EXACT = {
+    28: ("browser", "display", "download", "expand", "gtk-moon", "home", "more-horizontal", "plus", "reload"),
+    42: ("browser",),
+    56: ("browser",),
+    96: ("browser",),
+}
 
 
 def sha256(path: Path) -> str:
@@ -84,7 +90,7 @@ def main() -> None:
                 if not source.is_file():
                     raise SystemExit(f"Missing {variant} {size}px artwork: {name}")
                 copy(source, f"{base}/{size}/{name}.png")
-    for collection in (SETTINGS_EXACT, HOME_EXACT):
+    for collection in (SETTINGS_EXACT, HOME_EXACT, BROWSER_EXACT):
         for size, names_at_size in collection.items():
             for name in names_at_size:
                 relative = f"icons/compact/png/{size}/{name}.png"
@@ -100,7 +106,8 @@ def main() -> None:
         "selection": {"artwork": len(names), "excluded_identities": list(OWN_IDENTITIES),
                       "compact_px": list(COMPACT), "clear_px": list(CLEAR), "fonts": list(FONTS),
                       "settings_exact_px": {str(size): list(items) for size, items in SETTINGS_EXACT.items()},
-                      "home_exact_px": {str(size): list(items) for size, items in HOME_EXACT.items()}},
+                      "home_exact_px": {str(size): list(items) for size, items in HOME_EXACT.items()},
+                      "browser_exact_px": {str(size): list(items) for size, items in BROWSER_EXACT.items()}},
         "licenses": {"icons": "MIT (LICENSE.icons)", "fonts": "Mainline Luma Font License 1.0 (fonts/LICENSE.txt)"},
         "files": files,
     }
