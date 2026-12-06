@@ -8,7 +8,7 @@ case "$arch" in
         source=/usr/share/mainline-shell/source.rev
         package=$(pacman -Q mainline-shell-desktop)
         lib=/usr/lib/mainline-shell
-        renderer_pattern="^/usr/bin/mainline-shell --chrome "
+        renderer_pattern="^$lib/mainline-shell --wayland --shell-helper $lib/desktop.py --chrome "
         ;;
     aarch64)
         serial=/dev/ttyAMA0
