@@ -2484,7 +2484,7 @@ static void shell_wl_render(App *a,bool live){
     fixed_label_count=0;
     fixed_symbol_count=0;
     desktop_browser_entry_ink.pending=false;
-    fixed_defer_ink=live&&((mobile_files_fixed(a)&&!mobile_dock.held[0])||
+    fixed_defer_ink=live&&(((mobile_files_fixed(a)||mobile_panel_fixed(a))&&!mobile_dock.held[0])||
                           desktop_settings_window_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a)||
                           desktop_browser_fixed(a)||desktop_text_fixed(a)||desktop_photo_viewer(a)||desktop_player_view(a)||
                           (shell_terminal_window()&&shell_terminal_fixed(a)))&&
@@ -3054,7 +3054,8 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
             layout_file_foreground(a,&w->page.layout,b->pixels,&grid);
         layout_files_ink(&w->page.layout,b->pixels,&grid);
         if(!transition){
-            const char *role=mobile_files_fixed(a)?"mobile-files":desktop_window_page?desktop_window_page:"desktop";
+            const char *role=mobile_panel_fixed(a)?"mobile-panel":mobile_files_fixed(a)?"mobile-files":
+                             desktop_window_page?desktop_window_page:"desktop";
             layout_fixed_labels(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,role);
             layout_browser_address_ink(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,true);
             layout_fixed_symbols(&w->page.layout,b->pixels,&grid,role);

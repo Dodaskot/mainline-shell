@@ -18,7 +18,8 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_ink=None, settings_scale=False):
+def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_ink=None, settings_scale=False,
+             panel_ink=None):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
@@ -29,7 +30,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
-    if maximum_startup or maximum_live or files_ink or settings_scale:
+    if maximum_startup or maximum_live or files_ink or settings_scale or panel_ink:
         import gi
         gi.require_version("Atspi", "2.0")
         from gi.repository import Atspi, GLib
@@ -44,8 +45,8 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
         fixture = folder / ("Їжак Ω.txt" if files_ink else "Native scale.txt")
         fixture.write_text("Visible file on the native optical grid.\n")
     material = artifacts / "material.log"
-    if files_ink:
-        env.update(MAINLINE_MATERIAL_TRACE=str(material), MAINLINE_MATERIAL_TEXT=files_ink)
+    if files_ink or panel_ink:
+        env.update(MAINLINE_MATERIAL_TRACE=str(material), MAINLINE_MATERIAL_TEXT=files_ink or panel_ink)
     trace = artifacts / "shell.log"
     phases = {}
     with ExitStack() as stack:
@@ -217,6 +218,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             ("100", 1, (540, 1200), "normal", (540, 1200)),
         )
         files_state = None
+        shade = None
         for name, scale, mode, transform, logical in steps:
             offset = len(trace.read_text())
             material_offset = material.stat().st_size if material.exists() else 0
@@ -232,6 +234,63 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             if settings_scale:
                 # Only the initial Home buffer is needed before opening Settings.
                 break
+            if panel_ink:
+                if shade is None:
+                    shade = accessibility()
+                    offset = len(trace.read_text())
+                    assert wait_for(lambda: shade("Home", "Panel"), "Home status bar Panel", shell).do_action(0)
+                def settled_tabs():
+                    controls = shade("Panel", "Controls")
+                    area = controls.get_extents(Atspi.CoordType.WINDOW) if controls else None
+                    # The 42 lp status bar and 60 lp heading are above the settled tabs.
+                    return area if area and area.y == 102 and area.height == 48 else None
+
+                area = wait_for(settled_tabs, "settled 48 lp shade Controls tab", shell)
+                close_box, settings_box = (
+                    wait_for(lambda: shade("Panel", label), f"shade {label} button", shell)
+                    .get_extents(Atspi.CoordType.WINDOW)
+                    for label in ("Close", "Settings")
+                )
+                icon_size = round(24 * scale)
+                symbols = []
+                for button, glyph in ((close_box, "close"), (settings_box, "tune")):
+                    assert button.height == button.width == 48, (glyph, button.width, button.height)
+                    icon_x = math.floor((button.x + 12) * scale + .5)
+                    icon_y = math.floor((button.y + 12) * scale + .5)
+                    symbols.append(f"mobile-panel-symbol {icon_x} {icon_y} {icon_size} {glyph} exact\n")
+                # The selected tab insets its glass pill by 4 and its label by another 6.
+                x, y = (math.floor(value * scale + .5) for value in (area.x + 10, area.y + 4))
+
+                def tab_mask():
+                    if not material.exists():
+                        return None
+                    with material.open("rb") as stream:
+                        stream.seek(material_offset)
+                        recent = stream.read().decode(errors="replace")
+                    line = re.findall(rf"^mobile-panel-foreground {x} {y} (\d+) (\d+) "
+                                      rf"{scale:.4f} (normal|ceramic) ([a-f0-9]{{64}})$", recent, re.M)
+                    if not line:
+                        return None
+                    width, height, style, digest = line[-1]
+                    assert style == panel_ink, (style, panel_ink)
+                    if not all(symbol in recent for symbol in symbols):
+                        return None
+                    return {"origin_px": [x, y], "size_px": (int(width), int(height)), "material": style, "mask": digest,
+                            "header_icons_px": icon_size}
+
+                phases[name]["tab_mask"] = wait_for(tab_mask, f"shade label raster at {scale}×", shell)
+                if gpu:
+                    phases[name]["glass"] = glass_frame(scale, logical, offset, name)
+                phases[name]["tab_height_lp"] = area.height
+                # The active tab text is bright on the violet pill.
+                phases[name]["painted"] = capture(name, pixels)
+                with Image.open(artifacts / f"{name}.png") as image:
+                    w, h = phases[name]["tab_mask"]["size_px"]
+                    left, top = x + w // 4, y + h // 4
+                    right, bottom = x + w * 3 // 4, y + h * 3 // 4
+                    patch = image.crop((left, top, right, bottom)).convert("L")
+                    assert sum(patch.histogram()[220:]) > 12, (name, "unpainted selected tab")
+                continue
             if maximum_live or files_ink:
                 if files_state is None:
                     control, files_state = open_files()
@@ -352,6 +411,16 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             return
 
+        if panel_ink:
+            assert wait_for(lambda: shade("Panel", "Notifications"), "Notifications tab", shell).do_action(0)
+            wait_for(lambda: shade("Panel", "History"), "Notifications actions", shell)
+            assert wait_for(lambda: shade("Panel", "Controls"), "Controls tab after Notifications", shell).do_action(0)
+            wait_for(lambda: shade("Panel", "Brightness"), "Controls restored", shell)
+            assert wait_for(lambda: shade("Panel", "Close"), "shade Close button", shell).do_action(0)
+            wait_for(lambda: shade("Home", "Panel"), "Home restored after closing shade", shell)
+            (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            return
+
         if files_ink:
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             return
@@ -462,10 +531,12 @@ if __name__ == "__main__":
                           help="verify Mobile Files foreground masks and painted text across output changes")
     grouping.add_argument("--settings-scale", action="store_true",
                           help="keep Mobile Settings and its search keyboard open across scale changes")
+    grouping.add_argument("--panel-ink", choices=("normal", "ceramic"),
+                          help="verify the open mobile shade's label masks across output changes")
     parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
     args = parser.parse_args()
     if args.theme != "daylight" and not args.maximum_live:
         parser.error("--theme requires --maximum-live")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or args.maximum_live or bool(args.maximum_startup),
-             args.maximum_startup, args.maximum_live, args.theme, args.files_ink, args.settings_scale)
+             args.maximum_startup, args.maximum_live, args.theme, args.files_ink, args.settings_scale, args.panel_ink)
