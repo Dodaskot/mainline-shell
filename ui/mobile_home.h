@@ -506,9 +506,10 @@ static int mobile_home_layout(App *a,bool draw,const char *clock,const char *dat
     if(draw)mobile_home_search(a,(Rect){pad,y,left_w,MOBILE_HOME_SEARCH_LP},D_HOME_FIND,NULL);
     y+=MOBILE_HOME_SEARCH_LP;
     if(resources_first){
+        int resource_height=native_home_resource_height(left_w);
         y+=gap;
-        if(draw)native_home_draw_resources(a,(Rect){pad,y,left_w,HOME_RESOURCE_HEIGHT});
-        y+=HOME_RESOURCE_HEIGHT;
+        if(draw)native_home_draw_resources(a,(Rect){pad,y,left_w,resource_height});
+        y+=resource_height;
     }
     if(a->media.playing){
         y+=gap;
@@ -543,9 +544,10 @@ static int mobile_home_layout(App *a,bool draw,const char *clock,const char *dat
     y+=((HOME_PIN_COUNT+grid.columns-1)/grid.columns)*grid.step-gap;
 
     if(!resources_first){
+        int resource_height=native_home_resource_height(right_w);
         y+=gap;
-        if(draw)native_home_draw_resources(a,(Rect){right_x,y,right_w,HOME_RESOURCE_HEIGHT});
-        y+=HOME_RESOURCE_HEIGHT;
+        if(draw)native_home_draw_resources(a,(Rect){right_x,y,right_w,resource_height});
+        y+=resource_height;
     }
     if(count){
         y+=MOBILE_HOME_SECTION_GAP;
@@ -756,7 +758,7 @@ static void mobile_apps_draw(App *a,MobileAppsLayout layout){
     a->clip_active=false;
     scroll_indicator(a,(Rect){view.w-8,view.y+4,3,MAX(0,view.h-8)},
                      a->app_list_scroll,a->home_content,ORANGE);
-    if(keyboard)mobile_draw_keyboard(a,layout.keyboard,layout.key_height);
+    if(layout.keyboard.w)mobile_draw_keyboard(a,layout.keyboard,layout.key_height);
     desktop_apps_restore_focus(a);
 }
 

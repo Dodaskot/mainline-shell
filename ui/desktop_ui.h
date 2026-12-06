@@ -911,9 +911,10 @@ static void desktop_home_draw_fixed(App *a){
     DesktopHomeRows rows=desktop_home_rows(a);
     int continue_count=(rows.files!=NULL)+rows.terminal+rows.recent_count;
     int continue_height=continue_count?32+continue_count*(row_height+8):0;
+    int resource_height=native_home_resource_height(width);
     Rect viewport=desktop_home_viewport(a);
     a->home_content=16+51+continue_height+row_height+gap+
-        card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap)+HOME_RESOURCE_HEIGHT+gap;
+        card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap)+resource_height+gap;
     a->home_scroll=MIN(a->home_scroll,home_max_scroll(a));
     int y=viewport.y+16-(int)a->home_scroll;
     home_control_count=0;
@@ -975,7 +976,7 @@ static void desktop_home_draw_fixed(App *a){
             desktop_settings_group_icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
         desktop_home_control(a,card,id,name,top-viewport.y+(int)a->home_scroll);
     }
-    native_home_draw_resources(a,(Rect){pad,y+card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap),width,HOME_RESOURCE_HEIGHT});
+    native_home_draw_resources(a,(Rect){pad,y+card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap),width,resource_height});
     a->clip_active=false;
     scroll_indicator(a,(Rect){viewport.w-9,viewport.y+4,3,MAX(0,viewport.h-8)},
                      a->home_scroll,a->home_content,ORANGE);

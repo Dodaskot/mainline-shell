@@ -3,7 +3,7 @@
 #define MAINLINE_NATIVE_HOME_RESOURCES_H
 #include <sys/statvfs.h>
 
-enum { HOME_RESOURCE_HEIGHT=106 };
+enum { HOME_RESOURCE_HEIGHT=106,HOME_RESOURCE_MIN_COLUMNS=320,HOME_RESOURCE_ROW_HEIGHT=22 };
 enum HomeUpdatesState { HOME_UPDATES_UNCHECKED,HOME_UPDATES_READY,HOME_UPDATES_ERROR,HOME_UPDATES_UNSUPPORTED };
 typedef struct {
     HomeStats stats;
@@ -163,6 +163,11 @@ static void native_home_resources_tick(App *a)
     if(native_home_resources_update(a,node))a->dirty=true;
 }
 
+static int native_home_resource_height(int width)
+{
+    return HOME_RESOURCE_HEIGHT+(width<HOME_RESOURCE_MIN_COLUMNS?HOME_RESOURCE_ROW_HEIGHT:0);
+}
+
 static void native_home_draw_resources(App *a,Rect card)
 {
     const HomeResources *data=&home_resources;
@@ -190,10 +195,14 @@ static void native_home_draw_resources(App *a,Rect card)
     const char *values[]={data->stats.cpu_known?cpu:unknown,data->gpu_known?gpu:unknown,
                          data->stats.mem_known?ram:unknown,data->storage_known?free_space:unknown,update_value};
     for(int i=0;i<5;i++){
-        int left=card.x+pad+(i%2)*(width/2+4),y=card.y+32+(i/2)*22;
+        bool span=card.w<HOME_RESOURCE_MIN_COLUMNS&&i>=2;
+        int left=card.x+pad+(span?0:(i%2)*(width/2+4));
+        int row=span?i-1:i/2;
         char line[100];
         snprintf(line,sizeof(line),"%s  %s",labels[i],values[i]);
-        desktop_settings_label(a,(Rect){left,y,width/2-4,22},DESKTOP_FONT_SECONDARY,1,TEXT,line);
+        desktop_settings_label(a,(Rect){left,card.y+32+row*HOME_RESOURCE_ROW_HEIGHT,
+                                       span?width:width/2-4,HOME_RESOURCE_ROW_HEIGHT},
+                               DESKTOP_FONT_SECONDARY,1,TEXT,line);
     }
 }
 #endif
