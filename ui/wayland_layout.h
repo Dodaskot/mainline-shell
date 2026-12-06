@@ -268,6 +268,14 @@ static ShellLayout layout_photo_window(const App *a,int width,int height){
     return layout;
 }
 
+static void layout_fullscreen_media_controls(ShellLayout *layout,Rect panel,int width,int height){
+    /* Keep controls clickable throughout the dock's handle-to-dock transition.
+       The picture still uses the full output rectangle. */
+    int dock_top=height-DESKTOP_DOCK_HEIGHT_LP-DESKTOP_DOCK_BOTTOM_MARGIN_LP;
+    int top=MAX(0,dock_top-panel.h-DESKTOP_GRID_GAP_LP);
+    layout_box(layout,panel,(width-panel.w)/2,top,1.,0,0);
+}
+
 static ShellLayout layout_media_window(const App *a,int width,int height){
     ShellLayout layout={0};
     if(desktop_photo_wide(a))return layout_photo_window(a,width,height);
@@ -277,10 +285,7 @@ static ShellLayout layout_media_window(const App *a,int width,int height){
         double scale=fmin((double)width/picture.w,(double)height/picture.h);
         layout_box(&layout,picture,0,0,scale,(width-(int)lround(picture.w*scale))/2,
                    (height-(int)lround(picture.h*scale))/2);
-        /* Keep the same clickable position through the dock's handle-to-dock
-           transition. The photo itself still has the full output rectangle. */
-        int dock_top=height-DESKTOP_DOCK_HEIGHT_LP-DESKTOP_DOCK_BOTTOM_MARGIN_LP;
-        layout_box(&layout,toolbar,(width-toolbar.w)/2,MAX(0,dock_top-toolbar.h-DESKTOP_GRID_GAP_LP),1.,0,0);
+        layout_fullscreen_media_controls(&layout,toolbar,width,height);
         if(info.w>0)layout_box(&layout,info,width-info.w-12,12,1.,0,0);
         return layout;
     }
@@ -292,7 +297,7 @@ static ShellLayout layout_media_window(const App *a,int width,int height){
                    (height-(int)lround(picture.h*scale))/2);
         if(a->mu.controls){
             int panel_width=MIN(CW,width);
-            layout_box(&layout,(Rect){0,MEDIA_PANEL_Y,panel_width,96},(width-panel_width)/2,MAX(0,height-108),1.,0,0);
+            layout_fullscreen_media_controls(&layout,(Rect){0,MEDIA_PANEL_Y,panel_width,96},width,height);
         }
         return layout;
     }

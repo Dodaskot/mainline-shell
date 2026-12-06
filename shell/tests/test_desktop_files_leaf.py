@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Exercise the PC child pages of Files: the text editor, its dialogs, properties and the photo viewer.
+"""Exercise the PC child pages of Files, including the text editor and native media views.
 
 Every check uses the real file helper and the private desktop: fixed 40 lp controls, a text
 area across the window, AT-SPI text and caret, Save with its review hold, Save as through the
@@ -28,7 +28,8 @@ FILES = 'org.dodaskot.MainlineShell.Files'
 PHONE = ('Backspace', 'Space', 'Enter', '↑', '↓', 'Volume', 'Keyboard')
 
 
-def exercise(stage, out, gpu, density=False, reference=None, photo_density=False, gesture_dock=False):
+def exercise(stage, out, gpu, density=False, reference=None, photo_density=False, gesture_dock=False,
+             player_fullscreen=False):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi, GLib
@@ -51,6 +52,11 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
     notes.write_text('Mainline Shell\nDaylight design notes' + (' — Київ café' if density else '') + '\n')
     copy = documents/'Copy.txt'
     Image.new('RGB', (640, 360), (60, 140, 220)).save(pictures/'Wide.png')
+    if player_fullscreen:
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=320x180:r=8:d=32',
+                        '-f', 'lavfi', '-i', 'color=blue:s=320x180:r=8:d=48', '-filter_complex',
+                        '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-c:v', 'mpeg4', '-threads', '1',
+                        '-g', '8', str(pictures/'Clip.mp4')], check=True, timeout=20)
     lib = stage/'lib/mainline-shell'
     control = lib/'mainline-desktop-control'
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT='1',
@@ -58,6 +64,10 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
                WLR_HEADLESS_OUTPUTS='2' if density else '1', GDK_BACKEND='wayland', GTK_USE_PORTAL='0',
                DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={runtime}/absent-system', XKB_DEFAULT_LAYOUT='us')
     env.pop('MAINLINE_SHELL_SESSION_PROFILE', None)
+    if player_fullscreen:
+        null_audio = runtime/'alsa.conf'
+        null_audio.write_text('pcm.!default { type null }\n')
+        env.update(ALSA_CONFIG_PATH=str(null_audio), PULSE_SERVER=f'unix:{runtime}/absent-pulse')
     subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.a11y.Bus', '--object-path', '/org/a11y/bus',
                     '--method', 'org.freedesktop.DBus.Properties.Set', 'org.a11y.Status', 'IsEnabled', '<true>'],
                    env=env, capture_output=True, check=True, timeout=4)
@@ -189,6 +199,26 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
 
         def capture(tag, output_name=OUTPUT):
             run('grim', '-o', output_name, out/f'{tag}.png')
+
+        def shown_fullscreen_dock(output_name, full):
+            if gesture_dock:
+                move(full['x'] + full['width']//2, full['y'] + full['height']-6)
+                pointer.send('press')
+                pointer.send('release')
+
+            def expanded_dock():
+                search = find('Search apps (Super+Space)', Atspi.Role.PUSH_BUTTON,
+                              app_name=f'Mainline Shell panel — {output_name}')
+                if search:
+                    panel = search.get_parent()
+                    while panel and panel.get_role() not in (Atspi.Role.FRAME, Atspi.Role.WINDOW):
+                        panel = panel.get_parent()
+                    if panel:
+                        bounds = panel.get_extents(Atspi.CoordType.WINDOW)
+                        if bounds.width > 0 and bounds.height == 84:
+                            return bounds
+
+            return wait_for(expanded_dock, 'visible dock over fullscreen media', shell)
 
         def save():
             (out/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
@@ -381,24 +411,7 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
                 click('Full screen')
                 wait_for(lambda: window()['fullscreen'] and window()['rect'] == full,
                          'fullscreen before pointer exit', files)
-                if gesture_dock:
-                    move(full['x'] + full['width']//2, full['y'] + full['height']-6)
-                    pointer.send('press')
-                    pointer.send('release')
-
-                def expanded_dock():
-                    search = find('Search apps (Super+Space)', Atspi.Role.PUSH_BUTTON,
-                                  app_name=f'Mainline Shell panel — {output_name}')
-                    if search:
-                        panel = search.get_parent()
-                        while panel and panel.get_role() not in (Atspi.Role.FRAME, Atspi.Role.WINDOW):
-                            panel = panel.get_parent()
-                        if panel:
-                            bounds = panel.get_extents(Atspi.CoordType.WINDOW)
-                            if bounds.width > 0 and bounds.height == 84:
-                                return bounds
-
-                dock = wait_for(expanded_dock, 'visible dock over fullscreen photo', shell)
+                dock = shown_fullscreen_dock(output_name, full)
                 exit_control = box('Exit full screen')
                 dock_top = full['height']-10-dock.height
                 result[receipt_key] = {'mode': dock_mode, 'output': output_name, 'fullscreen': full,
@@ -421,8 +434,62 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
                 leaf_buffer(100)
                 exit_with_dock(landscape, window()['rect'], 'dock_pointer_exit_landscape')
 
+        def player_fullscreen_dock():
+            click('Photos')
+            node('Actions for Clip.mp4')
+            click('Clip.mp4', double=True)
+            wait_for(lambda: (button := find('Full screen')) and
+                     button.get_state_set().contains(Atspi.StateType.SENSITIVE), 'decoded video in Player', files)
+
+            def exercise_controls(output_name, name, starting_channel, seek_quarter):
+                output = next(o['rect'] for o in state()['outputs'] if o['name'] == output_name)
+                window_box = window()['rect']
+                click('Full screen')
+                wait_for(lambda: window()['fullscreen'] and window()['rect'] == output, 'fullscreen Player output', files)
+                dock = shown_fullscreen_dock(output_name, output)
+                result = {'mode': dock_mode, 'fullscreen': output, 'dock_top': output['height']-10-dock.height}
+                receipt[name] = result
+
+                def visible_colour(label, channel):
+                    tag = f'{name}-{label}'
+                    capture(tag, output_name)
+                    with Image.open(out/f'{tag}.png') as frame:
+                        pixel = frame.convert('RGB').getpixel((frame.width//2, frame.height//2))
+                        return pixel if pixel[channel] >= 180 and sum(pixel)-pixel[channel] < 48 else None
+
+                result['playing_pixel'] = wait_for(lambda: visible_colour('before-click', starting_channel),
+                                                   'video before clicking playback controls', files)
+                result['controls'] = {label: box(label) for label in ('Pause', 'Playback position', 'Exit full screen')}
+                click('Pause')
+                wait_for(lambda: find('Play') and not find('Pause'), 'fullscreen Pause receives pointer', files, timeout=3)
+                result['paused'] = True
+                seek = box('Playback position')
+                move(output['x']+seek['x']+seek_quarter*seek['width']//4, output['y']+seek['y']+seek['height']//2)
+                pointer.send('press')
+                pointer.send('release')
+                result['seek_pixel'] = wait_for(lambda: visible_colour('after-seek', 2-starting_channel),
+                                                'seek presents a frame from the other segment', files)
+                click('Play')
+                node('Pause')
+                click('Exit full screen')
+                wait_for(lambda: not window()['fullscreen'] and window()['rect'] == window_box,
+                         'pointer restores Player', files)
+                result['restored'] = True
+                assert all(b['height'] == 40 and b['y']+b['height'] <= result['dock_top'] for b in result['controls'].values())
+
+            exercise_controls(OUTPUT, 'player_fullscreen', 0, 3)
+            if not gesture_dock:
+                landscape = 'HEADLESS-2'
+                run(control, 'window', str(window()['id']), 'move', landscape)
+                wait_for(lambda: window()['output'] == landscape, 'move Player to landscape output', files)
+                leaf_buffer(100)
+                exercise_controls(landscape, 'player_fullscreen_landscape', 2, 1)
+
         try:
             wait_for(lambda: window() and window()['focused'], 'Files focused', files)
+            if player_fullscreen:
+                player_fullscreen_dock()
+                return
             if photo_density:
                 open_photo()
                 photo_output_density()
@@ -581,12 +648,14 @@ if __name__ == '__main__':
     parser.add_argument('--density', action='store_true', help='Capture the editor at 2× in a mixed-scale session')
     parser.add_argument('--photo-density', action='store_true', help='Capture the photo viewer at 2× in a mixed-scale session')
     parser.add_argument('--gesture-dock', action='store_true', help='Raise the gesture dock before the fullscreen photo click')
+    parser.add_argument('--player-fullscreen', action='store_true', help='Check Player controls against the desktop dock')
     parser.add_argument('--density-reference', type=Path, help='Compare a uniform 2× session to a mixed-scale receipt')
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu,
-             args.density or args.photo_density or bool(args.density_reference), args.density_reference,
-             args.photo_density, args.gesture_dock)
-    print('PASS desktop photo viewer output density' if args.photo_density else
+             args.density or args.photo_density or args.player_fullscreen or bool(args.density_reference),
+             args.density_reference, args.photo_density, args.gesture_dock, args.player_fullscreen)
+    print('PASS desktop Player fullscreen controls' if args.player_fullscreen else
+          'PASS desktop photo viewer output density' if args.photo_density else
           'PASS desktop Files editor output density' if args.density or args.density_reference else
           'PASS desktop Files editor, dialogs, properties and photo on fixed logical units')
