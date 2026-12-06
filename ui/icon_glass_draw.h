@@ -14,9 +14,10 @@ static bool ml_icon_glass_draw(Gg *gpu, const GgIcons *icons)
             !(icon->lift > 0 && icon->lift <= 2)) return false;
         const MlIconGeometry *geometry = ml_icon_geometry(icon->name, icon->size);
         if (!geometry) return false;
+        bool clock = ml_clock_glyph(icon->name) >= 0;
         for (int k = 0; k < geometry->count; k++) {
             const MlIconLayer *layer = &geometry->layers[k];
-            if (!gg_mask_draw(gpu, &layer->mask, ml_icon_geometry_pane(icon, layer)))
+            if (!gg_mask_draw(gpu, &layer->mask, ml_icon_geometry_pane(icon, layer), clock))
                 return false;
         }
     }
