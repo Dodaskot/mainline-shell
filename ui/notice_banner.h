@@ -52,19 +52,16 @@ static void banner_tick(ShellWlSurface *s,App *a){
     if(n==0||(n<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR))s->closed=true;
 }
 static void banner_finish(ShellWlSurface *s,App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
-    (void)s;(void)a;
-    uint32_t scale=(uint32_t)((uint64_t)buffer->width*SHELL_SCALE_DENOMINATOR/(uint64_t)MAX(1,grid->surface_width));
-    /* A transient notification can sit over high-contrast content (clock,
-     * editor, browser). Keep the Recovery optical rim and tinted body,
-     * but use a stronger backing for its message. Preserve antialiased
-     * corner coverage; do not turn the notification into a square plate. */
-    shell_wl_desktop_frame(buffer,scale,false,true,false,18);
+    (void)a;
     const char *scene_glass=getenv("MAINLINE_SCENE_GLASS");
     if(ui_theme->material==MATERIAL_DAYLIGHT&&ui_effects!=FX_OFF&&!fx_aero()&&
        !(scene_glass&&!strcmp(scene_glass,"0"))){
+        /* Back transient text over high-contrast windows, preserving antialiased corners. */
+        uint32_t scale=(uint32_t)((uint64_t)buffer->width*SHELL_SCALE_DENOMINATOR/(uint64_t)MAX(1,grid->surface_width));
+        shell_wl_desktop_frame(buffer,scale,false,true,false,false,18);
         for(size_t i=0,n=(size_t)buffer->width*buffer->height;i<n;i++)
             buffer->pixels[i]=shell_wl_frame_coverage(buffer->pixels[i],248u);
-    }
+    }else shell_wl_surface_glass_body(s,buffer,grid,18);
 }
 static const ShellWlSurfaceOps banner_ops={
     .render=banner_render,.finish=banner_finish,.action=banner_action,.tick=banner_tick,.accessible_role=banner_role,
