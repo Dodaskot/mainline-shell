@@ -9579,3 +9579,6 @@ msgstr "Wi-Fi desactivado"
 
 msgid "Failed"
 msgstr "Falló la comprobación"
+
+msgid "Refraction"
+msgstr "Refracción"

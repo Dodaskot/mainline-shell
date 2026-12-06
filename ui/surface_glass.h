@@ -70,7 +70,7 @@ static bool surface_glass_finish(App *a,int rows){
     gg_upload(g,NULL,surface_glass.under,NULL);
     g->stride=NW;g->out_rows=rows;
     gg_panes(g,gg.panes,gg_count,1.f/canvas_ratio);
-    g->no_surface_reflections=!glass_mirror_wanted;
+    gg_surface_policy(g,glass_surface_flags());
     if(surface_glass.icons.count&&!gg_mask_setup(g))
         return surface_glass_fail("cannot initialize GPU icon masks");
     GgLook material=gg_theme()->look;

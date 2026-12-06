@@ -10095,3 +10095,6 @@ msgstr "WLAN aus"
 
 msgid "Failed"
 msgstr "Prüfung fehlgeschlagen"
+
+msgid "Refraction"
+msgstr "Lichtbrechung"

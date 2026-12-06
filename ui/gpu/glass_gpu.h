@@ -179,7 +179,7 @@ typedef struct{
         float native_pose[6];bool native_valid;
         int w,h;bool enabled,attempted,moving,guide_valid,detail_valid,detail;
     } lighting;
-    bool readable,no_surface_reflections;int readable_count,readable_light;GgGLuint prog_readable,prog_copy,prog_shadow,prog_glass,prog_root,prog_in,prog_inlay,prog_inlay_flat,prog_root_cached;bool root_cache_attempted,lower_attempted,geometry_all;
+    bool readable,no_surface_reflections,no_refraction;int readable_count,readable_light;GgGLuint prog_readable,prog_copy,prog_shadow,prog_glass,prog_root,prog_in,prog_inlay,prog_inlay_flat,prog_root_cached;bool root_cache_attempted,lower_attempted,geometry_all;
     GgGLuint geometry;bool geometry_enabled;int geometry_count,geometry_x,geometry_y,geometry_row;
     GgGeometryEntry geometry_entry[GG_GEOMETRY_ENTRIES];
     struct {
@@ -197,6 +197,12 @@ typedef struct{
     /* The panes of a level never overlap; a pane over an earlier one is a level above it (gg_panes). */
     int levels,root_end[GG_LEVELS],button_end[GG_LEVELS],lower_rows;
 }Gg;
+
+static inline void gg_surface_policy(Gg *g,uint32_t flags)
+{
+    g->no_surface_reflections=(flags&GG_NO_SURFACE_REFLECTIONS)!=0;
+    g->no_refraction=(flags&GG_NO_REFRACTION)!=0;
+}
 
 /* The panes' vertex attributes: box, clip, prm, tint, glow, and (body, band, rim, hot). */
 #define GG_ATTRS 7u
@@ -951,7 +957,7 @@ static const char*GG_GLASS_FS=
     /* The pale desktop tile receives diffuse fill from the studio ceiling.
        Keep the traced scene, thickness and lower return of the inlaid lens. */
     "  float overheadFill=prm.w>2.5?max(-G.y,0.):0.;\n"
-    "  vec3 ra=eta*cz-sqrt(1.-eta*eta*(1.-cz*cz)),len=hh/max(eta-ra*cz,.05),off=ra*len;vec2 inv=N.xy/res;highp vec3 col;\n"
+    "  vec3 ra=eta*cz-sqrt(1.-eta*eta*(1.-cz*cz)),len=hh/max(eta-ra*cz,.05),off=ra*len*matg.w;vec2 inv=N.xy/res;highp vec3 col;\n"
     "  float path=len.g,ink=0.;vec2 focusShift=vec2(0.);\n"
     "#ifndef ROOT\n"
     "  if(INLAID){\n"
@@ -976,8 +982,8 @@ static const char*GG_GLASS_FS=
     /* The concentrated light lies at the lower interface. A tilted eye
        samples it where its bent ray arrives. Subtract the normal-view
        footprint used to calibrate the profile. */
-    "    focusShift=G*baseTravel.g-tangent*(hh*eta.g*alongEye/ci.g)-N.xy*off.g;\n"
-    "    vec3 travel=baseTravel+.25*glow.a*exitX/max(-exitZ,vec3(.025));\n"
+    "    focusShift=matg.w*(G*baseTravel.g-tangent*(hh*eta.g*alongEye/ci.g))-N.xy*off.g;\n"
+    "    vec3 travel=(baseTravel+.25*glow.a*exitX/max(-exitZ,vec3(.025)))*matg.w;\n"
     "    bool oblique=any(notEqual(viewShift,vec2(0.)));vec2 anchor=p+hh*viewShift;vec4 printSample;vec2 printAt;\n"
     "    float gap=.25*glow.a;vec3 exitDown=max(-exitZ,vec3(.025));\n"
     /* Reference the plane-parallel displacement used by the flat face. Only
@@ -1050,10 +1056,10 @@ static const char*GG_GLASS_FS=
     "      vec3 surround=pageSample(sampleAt);\n"
     "      float weight=shoulder*aperture;\n"
     "      indirect=mix(indirect,surround,.25*weight);\n"
-    "      col=mix(col,surround,weight*(.17+.50*(1.-cz)));\n"
+    "      col=mix(col,surround,weight*(.17+.50*(1.-cz))*matg.w);\n"
     "    }\n"
     "    indirect=mix(indirect,col,.94*overheadFill);\n"
-    "    col=mix(col,indirect,baseF);ink=.80*printSample.a*(1.-baseF.g);\n"
+    "    col=mix(col,indirect,baseF*matg.z);ink=.80*printSample.a*(1.-baseF.g*matg.z);\n"
     "  }else\n"
     "#endif\n"
     "  {\n"
@@ -1746,14 +1752,15 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
     GgGLuint ps[9]={g->prog_shadow,g->prog_glass,g->prog_root,g->prog_in,g->prog_inlay,g->prog_root_cached,g->prog_lower,g->prog_inlay_flat,g->mask.program};
     float optical=g->optical>0.f?g->optical:1.f;
     float reflection=g->no_surface_reflections?0.f:1.f;
+    float refraction=g->no_refraction?0.f:1.f;
     for(int k=0;k<9;k++){if(!ps[k])continue;gg_glUseProgram(ps[k]);gg_glUniform3f(g->u[k].L,lx,ly,lz);
         gg_glUniform2f(g->u[k].res,(float)g->w*optical,(float)g->h*optical);if(g->u[k].geoScale>=0)gg_glUniform1f(g->u[k].geoScale,1.f/optical);gg_glUniform1f(g->u[k].power,power);gg_glUniform1f(g->u[k].mode,k==0?1.f:(k==3?3.f:2.f));
         gg_glUniform4f(g->u[k].roomView,room_x,room_y,rz,room_weight);gg_glUniform4f(g->u[k].lite,ux,uy,ce/(se>.25f?se:.25f),acosf(hz));gg_glUniform3f(g->u[k].hh,hx,hy,hz);gg_glUniform3f(g->u[k].sun,lx,ly,lz);gg_glUniform3f(g->u[k].eyeDelta,g->eye_delta[0],g->eye_delta[1],g->eye_delta[2]);gg_glUniform2f(g->u[k].entrySlope,lx*flatRay,ly*flatRay);
         gg_glUniform1f(g->u[k].printPower,g->print_light?fmaxf(0.f,fminf(1.f,power))*GG_PRINT_STEP:0.f);
-        gg_glUniform2f(g->u[k].viewShift,g->view_shift[0],g->view_shift[1]);gg_glUniform4f(g->u[k].crownBeam,wx*beamSlope,wy*beamSlope,wx,wy);gg_glUniform2f(g->u[k].nf,f128*f32,f16*f8);
+        gg_glUniform2f(g->u[k].viewShift,g->view_shift[0]*refraction,g->view_shift[1]*refraction);gg_glUniform4f(g->u[k].crownBeam,wx*beamSlope,wy*beamSlope,wx,wy);gg_glUniform2f(g->u[k].nf,f128*f32,f16*f8);
         gg_glUniform3f(g->u[k].env0,look->env_dark[0],look->env_dark[1],look->env_dark[2]);gg_glUniform3f(g->u[k].env1,look->env_light[0],look->env_light[1],look->env_light[2]);
         gg_glUniform4f(g->u[k].mat0,f0,look->glint*reflection,look->sheen*reflection,look->caustic);gg_glUniform4f(g->u[k].mat1,look->rim,look->edge_dark,look->band*reflection,look->shade);
-        gg_glUniform4f(g->u[k].matb,look->band_at,look->band_soft,look->inner,look->band_near);gg_glUniform4f(g->u[k].matc,look->wall,look->gloss*reflection,look->gloss_at,look->gloss_curve);gg_glUniform4f(g->u[k].matd,look->fres,look->caustic_at,look->caustic_wide,look->edge_far);gg_glUniform4f(g->u[k].mate,look->edge_lit,look->hot_warm,look->edge_wide,0.f);gg_glUniform4f(g->u[k].matf,look->spill,look->spill_at,look->spill_wide,0.f);gg_glUniform4f(g->u[k].matg,look->inner_at,look->inner_wide,reflection,0.f);
+        gg_glUniform4f(g->u[k].matb,look->band_at,look->band_soft,look->inner,look->band_near);gg_glUniform4f(g->u[k].matc,look->wall,look->gloss*reflection,look->gloss_at,look->gloss_curve);gg_glUniform4f(g->u[k].matd,look->fres,look->caustic_at,look->caustic_wide,look->edge_far);gg_glUniform4f(g->u[k].mate,look->edge_lit,look->hot_warm,look->edge_wide,0.f);gg_glUniform4f(g->u[k].matf,look->spill,look->spill_at,look->spill_wide,0.f);gg_glUniform4f(g->u[k].matg,look->inner_at,look->inner_wide,reflection,refraction);
         gg_glUniform3f(g->u[k].eta,inv_index[0],inv_index[1],inv_index[2]);
         if(g->u[k].crownNormal>=0){
             gg_glUniform3f(g->u[k].crownNormal,panel_world[0][0],panel_world[0][1],panel_world[0][2]);

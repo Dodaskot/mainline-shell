@@ -86,7 +86,7 @@ static void render(Size source,Size output,bool project,const Pose *poses,int co
     for(int i=0;i<count;i++){
         GgShared pose={.view_serial=1,.view_slope={poses[i].slope,poses[i].slope*.25f}};
         gg_view_pose(&gpu,&pose,1);
-        gpu.no_surface_reflections=(poses[i].surface_flags&GG_NO_SURFACE_REFLECTIONS)!=0;
+        gg_surface_policy(&gpu,poses[i].surface_flags);
         gg_draw_optics(&gpu,&gg_look_default,poses[i].azimuth,36.f,.86f,target,0,output.width,output.height);
         read_pixels(target,output,pixels+(size_t)i*output.width*output.height);
     }
@@ -207,9 +207,33 @@ static void save(const char *dir,const char *name,const uint32_t *pixels,Size si
     assert(fclose(file)==0);
 }
 
+static void check_surface_policy(const char *artifacts,const char *helper,Size canvas,Size output,
+                                 uint32_t *frames){
+    const Pose cycle[]={
+        {28.f,0.f,0},{28.f,0.f,GG_NO_SURFACE_REFLECTIONS},
+        {28.f,0.f,GG_NO_REFRACTION},{28.f,0.f,0}
+    };
+    if(helper)render_service(helper,canvas,output,cycle,4,frames);
+    else render(canvas,output,true,cycle,4,frames);
+    size_t count=(size_t)output.width*output.height;
+    Difference reflection=compare(frames,output,frames+count,output);
+    Difference refraction=compare(frames,output,frames+2*count,output);
+    Difference independent=compare(frames+count,output,frames+2*count,output);
+    Difference restored=compare(frames,output,frames+3*count,output);
+    printf("%s surface policy · reflection %u (%u inlay) · refraction %u (%u inlay) · distinct %u · restored %u\n",
+           helper?"service":"direct",reflection.changed,reflection.inlay,
+           refraction.changed,refraction.inlay,independent.changed,restored.changed);
+    assert(reflection.changed>100&&reflection.inlay>20&&refraction.changed>100&&refraction.inlay>20);
+    assert(independent.changed>100&&restored.changed==0);
+    if(helper||!artifacts)return;
+    save(artifacts,"surface-reflections-disabled",frames+count,output);
+    save(artifacts,"surface-refraction-disabled",frames+2*count,output);
+}
+
 int main(int argc,char **argv){
     static uint32_t reference[3*MAX_WIDTH*MAX_HEIGHT],separate[3*MAX_WIDTH*MAX_HEIGHT];
     static uint32_t service_reference[3*MAX_WIDTH*MAX_HEIGHT];
+    static uint32_t policies[4*MAX_WIDTH*MAX_HEIGHT];
     static uint32_t coarse[CANVAS_WIDTH*CANVAS_HEIGHT];
     assert(argc<=3);
     const char *artifacts=argc>1&&argv[1][0]?argv[1]:NULL;
@@ -243,6 +267,7 @@ int main(int argc,char **argv){
             save(artifacts,"native-tilt",reference+count,output);
             save(artifacts,"projected-rest",separate,output);
             save(artifacts,"projected-tilt",separate+count,output);
+            check_surface_policy(artifacts,NULL,canvas,output,policies);
             if(helper){
                 render_service(helper,output,output,poses,3,service_reference);
                 render_service(helper,canvas,output,poses,3,separate);
@@ -261,16 +286,7 @@ int main(int argc,char **argv){
                 save(artifacts,"service-rest",separate,output);
                 save(artifacts,"service-tilt",separate+count,output);
                 assert(rest.inlay==0&&tilt.inlay==0);
-                const Pose reflection_cycle[]={
-                    {28.f,0.f,0},{28.f,0.f,GG_NO_SURFACE_REFLECTIONS},{28.f,0.f,0}
-                };
-                render_service(helper,canvas,output,reflection_cycle,3,separate);
-                Difference disabled=compare(separate,output,separate+count,output);
-                returned=compare(separate,output,separate+2*count,output);
-                printf("reflection policy · changed %u (%u inlay) · restored %u\n",
-                       disabled.changed,disabled.inlay,returned.changed);
-                assert(disabled.changed>100&&disabled.inlay>20&&returned.changed==0);
-                save(artifacts,"surface-reflections-disabled",separate+count,output);
+                check_surface_policy(artifacts,helper,canvas,output,policies);
             }
         }
     }

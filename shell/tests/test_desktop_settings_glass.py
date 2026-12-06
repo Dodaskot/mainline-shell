@@ -189,7 +189,7 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                     wait_for(lambda: focused(name), f"compact Light and glass Tab on {name}", client)
                 for name in ("Light direction −", "Light direction +", "Light height −", "Light height +",
                              "Light strength −", "Light strength +",
-                             "Reflection on the glass", "Glass on the GPU", "Reset light and glass"):
+                             "Reflection on the glass", "Refraction", "Glass on the GPU", "Reset light and glass"):
                     if name == "Glass on the GPU" and not gpu:
                         continue
                     key(15)
@@ -213,12 +213,20 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                 assert motion.get_role() == Atspi.Role.TOGGLE_BUTTON
                 assert not enabled("Light follows the phone")
                 assert checked("Reflection on the glass")
+                assert checked("Refraction")
+                click("Refraction")
+                wait_for(lambda: not checked("Refraction") and checked("Reflection on the glass"),
+                         "refraction disabled independently", client)
+                wait_for(lambda: json.loads(prefs.read_text()).get("glass_refraction") is False,
+                         "saved refraction preference", client)
                 click("Reflection on the glass")
                 wait_for(lambda: not checked("Reflection on the glass"), "reflection disabled", client)
                 click("Reset light and glass")
-                wait_for(lambda: checked("Reflection on the glass"), "restored material", client)
+                wait_for(lambda: checked("Reflection on the glass") and checked("Refraction"),
+                         "restored material", client)
                 wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
-                         {"glass_light": 315, "glass_height": 45, "glass_power": 100, "glass_mirror": True}.items()),
+                         {"glass_light": 315, "glass_height": 45, "glass_power": 100,
+                          "glass_mirror": True, "glass_refraction": True}.items()),
                          "saved reset light and glass parameters", client)
                 click("Maximum")
                 wait_for(lambda: checked("Maximum"), "restored maximum quality", client)

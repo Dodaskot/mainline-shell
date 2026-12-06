@@ -10227,3 +10227,6 @@ msgstr "Wi-Fi вимкнено"
 
 msgid "Failed"
 msgstr "Перевірка не вдалася"
+
+msgid "Refraction"
+msgstr "Заломлення"

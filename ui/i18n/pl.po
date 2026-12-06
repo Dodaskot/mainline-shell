@@ -9579,3 +9579,6 @@ msgstr "Wi-Fi wyłączone"
 
 msgid "Failed"
 msgstr "Sprawdzanie nie powiodło się"
+
+msgid "Refraction"
+msgstr "Załamanie światła"

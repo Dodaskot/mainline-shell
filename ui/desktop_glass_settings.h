@@ -52,7 +52,7 @@ static void render_desktop_glass_settings(App *a){
     const int gap=DESKTOP_GRID_GAP_LP,row_height=DESKTOP_CONTROL_LP,step=DESKTOP_GLASS_ROW_LP;
     bool wide=view.w>=DESKTOP_GLASS_WIDE_LP;
     int performance_height=wide?64:112,sample_height=wide?112:84;
-    int adjust_height=MAINLINE_GLASS_LIGHT_CONTROLS*step+8,toggle_height=3*step+8;
+    int adjust_height=MAINLINE_GLASS_LIGHT_CONTROLS*step+8,toggle_height=4*step+8;
     a->page_content=performance_height+sample_height+adjust_height+toggle_height+row_height+gap*4+8;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int origin=view.y-(int)a->page_scroll,y=origin;
@@ -85,7 +85,7 @@ static void render_desktop_glass_settings(App *a){
     desktop_settings_tile(a,adjust,0,16,-1);
     static const char *titles[]={"Light direction","Light height","Light strength"};
     static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH};
-    bool changed=!a->glass_motion||!glass_mirror_wanted;
+    bool changed=!a->glass_motion||!glass_mirror_wanted||!glass_refraction_wanted;
     for(int k=0;k<MAINLINE_GLASS_LIGHT_CONTROLS;k++){
         int row_y=y+4+k*step;
         if(k)line(a,view.x+12,row_y-4,view.x+view.w-12,row_y-4,1,LINE);
@@ -114,6 +114,7 @@ static void render_desktop_glass_settings(App *a){
         motion==DESKTOP_SENSOR_LIVE||!a->glass_motion?"Tilt the phone: the light turns":"Waiting for sensor data";
     struct {int id,glyph;const char *name,*detail;bool on,enabled;} switches[]={
         {A_GLASS_MIRROR,ICON_LAYERS,"Reflection on the glass",NULL,glass_mirror_wanted,true},
+        {A_GLASS_REFRACTION,ICON_IMAGE,"Refraction",NULL,glass_refraction_wanted,true},
         {A_GLASS_GPU,ICON_CPU,"Glass on the GPU",!gpu?"This build has no GPU renderer":
             gg.failed?"The GPU renderer failed: drawn by the CPU":NULL,gg.ready,gpu},
         {A_GLASS_MOTION,ICON_PHONE,"Light follows the phone",sensor_detail,a->glass_motion&&sensor,sensor},

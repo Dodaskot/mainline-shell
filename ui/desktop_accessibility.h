@@ -702,6 +702,7 @@ static int accessible_toggle(const App *a, int action)
 {
     switch (action) {
     case A_GLASS_MIRROR: return glass_mirror_wanted;
+    case A_GLASS_REFRACTION: return glass_refraction_wanted;
     case A_GLASS_MOTION: return a->glass_motion&&(!desktop_glass_fixed(a)||desktop_motion_present());
     case A_GLASS_GPU: return gg.ready;
     case A_QS_WIFI: return a->wifi_on;

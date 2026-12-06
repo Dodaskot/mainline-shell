@@ -168,6 +168,7 @@ static void render_mobile_glass_settings(App *a){
     const char *gpu_text=!gpu?"This build has no GPU renderer":gg.failed?"The GPU renderer failed: drawn by the CPU":NULL;
     const struct {int id,glyph,tone;const char *name,*detail;bool on,enabled;} switches[]={
         {A_GLASS_MIRROR,ICON_LAYERS,2,"Reflection on the glass",NULL,glass_mirror_wanted,true},
+        {A_GLASS_REFRACTION,ICON_IMAGE,2,"Refraction",NULL,glass_refraction_wanted,true},
         {A_GLASS_MOTION,ICON_PHONE,3,"Light follows the phone",motion,a->glass_motion&&sensor,sensor},
         {A_GLASS_GPU,ICON_CPU,4,"Glass on the GPU",gpu_text,gg.ready,gpu},
     };
@@ -204,7 +205,7 @@ static void render_mobile_glass_settings(App *a){
         row.y+=row.h+gap;
     }
     row.h=touch;
-    bool changed=!a->glass_motion||!glass_mirror_wanted;
+    bool changed=!a->glass_motion||!glass_mirror_wanted||!glass_refraction_wanted;
     for(int field=0;field<MAINLINE_GLASS_LIGHT_CONTROLS;field++)changed|=glass_setting(field)!=glass_ranges[field].initial;
     desktop_settings_tile(a,row,A_GLASS_RESET,16,5);
     icon(a,ICON_ROTATE,row.x+12,row.y+12,24,changed?ORANGE:MUTED);

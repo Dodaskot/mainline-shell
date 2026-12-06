@@ -118,7 +118,7 @@ typedef struct{
     char render_node[32];  /* Basename of the DRM node selected for the EGL display. */
 }GgShared;
 /* Optional surface policy. A zero-initialized header enables reflections. */
-enum { GG_NO_SURFACE_REFLECTIONS = 1u };
+enum { GG_NO_SURFACE_REFLECTIONS = 1u, GG_NO_REFRACTION = 2u };
 _Static_assert(sizeof(GgPane)==112,"a pane is seven vec4");
 #define GG_SHARED_HEAD 65536u      /* the header's room; the frames follow, each in a slot of whole 64 KiB pages */
 _Static_assert(sizeof(GgShared)<=65536u,"the header fits its room");

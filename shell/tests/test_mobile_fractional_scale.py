@@ -589,6 +589,12 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             for label in ("Light direction", "Light height", "Light strength"):
                 wait_for(lambda: control("Glass", label), f"mobile {label} control", shell)
             assert all(control("Glass", label) is None for label in ("Rainbow", "Rainbow amount"))
+            refraction = wait_for(lambda: control("Glass", "Refraction"), "mobile refraction switch", shell)
+            assert refraction.do_action(0)
+            def refraction_disabled():
+                saved = json.loads(settings.read_text())
+                return saved if saved.get("glass_refraction") is False and saved.get("glass_mirror") is True else None
+            wait_for(refraction_disabled, "mobile refraction saved independently", shell)
             reflection = wait_for(lambda: control("Glass", "Reflection on the glass"), "mobile reflection switch", shell)
             assert reflection.do_action(0)
             def reflection_disabled():
@@ -596,7 +602,9 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                 return saved if saved.get("glass_mirror") is False else None
             saved = wait_for(reflection_disabled, "mobile reflection preference saved", shell)
             assert {"glass_style", "glass_dispersion"}.isdisjoint(saved)
-            portrait.update({"retired_rainbow": True, "reflection_saved": saved["glass_mirror"]})
+            assert saved["glass_refraction"] is False
+            portrait.update({"retired_rainbow": True, "reflection_saved": saved["glass_mirror"],
+                             "refraction_saved": saved["glass_refraction"]})
             capture("settings-light-and-glass", portrait["shm"])
             phases["glass-controls"] = portrait
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
