@@ -35,6 +35,18 @@ static void check_atlas(const char *root)
     g_free((char *)index.text);
     assert(count == 183 && layers > count);
     printf("%d canonical geometries, %d pigment layers\n", count, layers);
+    for (int digit = 0; digit < 11; digit++) {
+        char name[GG_ICON_NAME];
+        if (digit == 10) strcpy(name, "clock-mark-colon");
+        else snprintf(name, sizeof(name), "clock-mark-%d", digit);
+        const MlIconGeometry *geometry = ml_icon_geometry(name, 70);
+        assert(geometry && geometry->count == 1);
+        const GgMask *mask = &geometry->layers[0].mask;
+        size_t pitch = mask->size + 2 * GG_MASK_GUTTER, covered = 0;
+        for (size_t i = 0; i < pitch * pitch; i++)
+            if (mask->pixels[2 * i + 1] > .5f) covered++;
+        assert(covered > 10 && covered < pitch * pitch / 2);
+    }
 }
 
 static void save(const char *folder, const char *name)
@@ -69,27 +81,20 @@ static unsigned frame(Gg *gpu, const MlIconGeometry *sign, int background, float
     gg_upload(gpu, scene, scene, scene);
     gpu->no_surface_reflections = !reflections;
     gg_draw(gpu, &material, light, 35, .85f);
+    GgIcon icon = {.x=LEFT,.y=LEFT,.clip={0,0,SIZE,SIZE},.size=ICON,.level=255,.depth=height,.lift=lift};
+    snprintf(icon.name,sizeof(icon.name),"%s",sign->name);
     for (int i = 0; i < sign->count; i++) {
         const MlIconLayer *layer = &sign->layers[i];
-        uint32_t rgb = layer->pigment;
-        GgPane pane = {
-            .box = {LEFT, LEFT, LEFT + ICON, LEFT + ICON},
-            .clip = {0, 0, SIZE, SIZE},
-            .bevel = 4, .thick = layer->height * height, .kind = layer->opacity,
-            .tint = {(rgb >> 16) / 255.f, ((rgb >> 8) & 255) / 255.f, (rgb & 255) / 255.f, .84f},
-            .body = .72f, .band = .30f, .rim = .38f, .hot = .36f,
-        };
-        memcpy(pane.glow, pane.tint, 3 * sizeof(float));
-        pane.glow[3] = lift * 3.f;
-        assert(gg_mask_draw(gpu, &layer->mask, pane));
+        assert(gg_mask_draw(gpu,&layer->mask,ml_icon_geometry_pane(&icon,layer)));
     }
     assert(gg_out(gpu, output));
     assert(gg_glGetError() == 0);
     unsigned changed = 0;
     for (int i = 0; i < SIZE * SIZE; i++) changed += output[i] != rest[i];
     assert(output[0] == scene[0]);
-    assert(output[(LEFT + 79) * SIZE + LEFT + 33] ==
-           scene[(LEFT + 79) * SIZE + LEFT + 33]); /* Open space between the columns. */
+    if(!strcmp(sign->name,"browser"))
+        assert(output[(LEFT + 79) * SIZE + LEFT + 33] ==
+               scene[(LEFT + 79) * SIZE + LEFT + 33]); /* Open space between the columns. */
     return changed;
 }
 
@@ -128,6 +133,20 @@ int main(int argc, char **argv)
     assert(hover > 100 && press > 100 && release == 0 && light > 100 && reflection > 100);
     printf("%s: hover=%u press=%u release=%u turned-light=%u reflections-off=%u changed pixels\n",
            gpu.renderer, hover, press, release, light, reflection);
+    const MlIconGeometry *clock=ml_icon_geometry("clock-mark-8",ICON);
+    assert(clock&&clock->count==1);
+    frame(&gpu,clock,0,-35,1.f,1.f,true);
+    save(folder,"clock-light-backing");
+    memcpy(rest,output,sizeof(rest));
+    frame(&gpu,clock,2,-35,1.f,1.f,true);
+    save(folder,"clock-dark-backing");
+    unsigned transmitted=0;
+    for(int y=0;y<ICON;y++)for(int x=0;x<ICON;x++){
+        size_t local=(size_t)(y+1)*(ICON+2)+x+1, screen=(size_t)(LEFT+y)*SIZE+LEFT+x;
+        if(clock->layers[0].mask.pixels[2*local+1]>.95f&&output[screen]!=rest[screen])transmitted++;
+    }
+    assert(transmitted>100);
+    printf("Clock backing changed %u fully covered pixels\n",transmitted);
     gg_stop(&gpu);
     return 0;
 }

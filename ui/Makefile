@@ -354,7 +354,7 @@ mainline-shell-keyboard: MS_ENTRY = -DMAINLINE_SHELL_KEYBOARD
 mainline-shell mainline-shell-keyboard: wayland_entry.c $(MS_WL)/recovery-ui.o
 	$(CC) $(CFLAGS) -std=c11 $(MS_ENTRY) -I$(MS_WL) $(MS_WL_CFLAGS) wayland_entry.c $(MS_WL)/recovery-ui.o json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
 
-mainline-shell-glass-gpu: gpu/glass_gpu.c $(wildcard gpu/*.h) icon_glass_geometry.h icon_glass_draw.h mainline_material_assets.h json_min.c
+mainline-shell-glass-gpu: gpu/glass_gpu.c $(wildcard gpu/*.h) icon_glass_geometry.h icon_glass_draw.h mainline_material_assets.h clock_font.h font_data.h json_min.c
 	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL $(shell pkg-config --cflags $(MS_GG_PKGS)) gpu/glass_gpu.c json_min.c $(LDFLAGS) -o $@ -ldl -lm $(shell pkg-config --libs $(MS_GG_PKGS))
 
 MS_MEDIA_LIBS = libavformat libavcodec libavutil libswscale libswresample alsa

@@ -365,15 +365,65 @@ static MobileHomeGrid mobile_favorites_grid(int x,int width){
     return (MobileHomeGrid){columns,tile,height,x,height+gap};
 }
 
+static bool mobile_home_clock_digits(App *a,Rect area,const char *clock)
+{
+    if(strlen(clock)!=5||clock[2]!=':')return false;
+    int advance=4*ML_CLOCK_DIGIT_ADVANCE+ML_CLOCK_COLON_ADVANCE;
+    int size=MIN(MIN(area.h,82),area.w*ML_CLOCK_MARK_HEIGHT/advance);
+    if(size<1)return false;
+    char names[5][GG_ICON_NAME];
+    const MlIconGeometry *geometry[5];
+    for(int i=0;i<5;i++){
+        if(i!=2&&(clock[i]<'0'||clock[i]>'9'))return false;
+        if(i==2)copy(names[i],sizeof(names[i]),"clock-mark-colon");
+        else snprintf(names[i],sizeof(names[i]),"clock-mark-%c",clock[i]);
+        geometry[i]=ml_icon_geometry(names[i],nx(size));
+        if(!geometry[i])return false;
+    }
+    int left=area.x+(area.w-advance*size/ML_CLOCK_MARK_HEIGHT)/2;
+    int top=area.y+(area.h-size)/2;
+    int cursor=0;
+    unsigned recorded=ml_glass_icon_recording?ml_glass_icon_recording->count:0;
+    if(ml_glass_icon_recording&&(ml_glass_icon_recording!=&gg_page_icons||gg.masked_clock)){
+        bool complete=true;
+        for(int i=0;i<5&&complete;i++){
+            complete=mainline_record_glass_icon(a,names[i],
+                (Rect){left+cursor*size/ML_CLOCK_MARK_HEIGHT,top,size,size},255);
+            cursor+=i==2?ML_CLOCK_COLON_ADVANCE:ML_CLOCK_DIGIT_ADVANCE;
+        }
+        if(complete)return true;
+        ml_glass_icon_recording->count=recorded;
+    }
+    Bounds clip=canvas_bounds(a);
+    cursor=0;
+    for(int i=0;i<5;i++){
+        const MlIconLayer *layer=&geometry[i]->layers[0];
+        const GgMask *mask=&layer->mask;
+        int x0=nx(left+cursor*size/ML_CLOCK_MARK_HEIGHT),y0=nx(top),pitch=mask->size+2*GG_MASK_GUTTER;
+        for(int y=MAX(y0,clip.y0);y<MIN(y0+mask->size,clip.y1);y++){
+            uint32_t *target=a->pixels+(size_t)y*NW;
+            const _Float16 *shape=mask->pixels+2*((size_t)(y-y0+1)*pitch+1);
+            for(int x=MAX(x0,clip.x0);x<MIN(x0+mask->size,clip.x1);x++){
+                unsigned coverage=(unsigned)(214.f*(float)shape[2*(x-x0)+1]+.5f);
+                if(coverage)target[x]=canvas_blend(target[x],layer->pigment,coverage);
+            }
+        }
+        cursor+=i==2?ML_CLOCK_COLON_ADVANCE:ML_CLOCK_DIGIT_ADVANCE;
+    }
+    return true;
+}
+
 static void mobile_home_clock(App *a,Rect card,const char *clock,const char *date){
     mobile_home_neutral_tile(a,card,0,26);
     mobile_home_button(a,(Rect){card.x+card.w-MOBILE_CONTROL_LP-8,card.y+8,MOBILE_CONTROL_LP,MOBILE_CONTROL_LP},
                        D_SETTINGS,ICON_TUNE,tr("Settings"),true);
     mobile_home_label(a,(Rect){card.x+12,card.y+6,card.w-MOBILE_CONTROL_LP-32,26},
                       MOBILE_FONT_HERO_DATE,1,TEXT,date,false);
-    int font=card.h==MOBILE_HOME_CLOCK_SHORT_LP?3:MOBILE_FONT_HERO;
-    if(desktop_layout(clock,font,-1,1,nx(mobile_label_step(font)),true)->measured>nx(card.w-24))font=3;
-    mobile_home_label(a,(Rect){card.x+12,card.y+30,card.w-24,card.h-36},font,1,TEXT,clock,true);
+    Rect digits={card.x+12,card.y+40,card.w-24,card.h-46};
+    if(!mobile_home_clock_digits(a,digits,clock)){
+        int font=card.h==MOBILE_HOME_CLOCK_SHORT_LP?3:MOBILE_FONT_HERO;
+        mobile_home_label(a,digits,font,1,TEXT,clock,true);
+    }
 }
 
 static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const char *title,const char *detail,

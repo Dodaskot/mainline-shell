@@ -2,10 +2,13 @@
 #ifndef MAINLINE_ICON_GLASS_GEOMETRY_H
 #define MAINLINE_ICON_GLASS_GEOMETRY_H
 #include <librsvg/rsvg.h>
+#include "font_data.h"
+#include "clock_font.h"
 #include "gpu/glass_mask.h"
 #include "gpu/glass_gpu_proto.h"
 
 enum { ML_ICON_LAYERS = 8, ML_ICON_GEOMETRIES = 48, ML_ICON_GEOMETRY_BYTES = 16 * 1024 * 1024 };
+enum { ML_CLOCK_MARK_HEIGHT = 192, ML_CLOCK_DIGIT_ADVANCE = 166, ML_CLOCK_COLON_ADVANCE = 78 };
 
 typedef struct {
     GgMask mask;
@@ -93,6 +96,42 @@ static _Float16 *ml_icon_mask_raster(const char *fragment, int size)
     return field;
 }
 
+static int ml_clock_glyph(const char *name)
+{
+    if(strncmp(name,"clock-mark-",11))return -1;
+    const char *part=name+11;
+    if(!strcmp(part,"colon"))return 10;
+    return part[0]>='0'&&part[0]<='9'&&!part[1]?part[0]-'0':-1;
+}
+
+static _Float16 *ml_clock_raster(int digit,int size)
+{
+    const Glyph *glyph=&clock_glyphs[digit];
+    cairo_surface_t *source=cairo_image_surface_create(CAIRO_FORMAT_A8,glyph->w,glyph->h);
+    if(cairo_surface_status(source)!=CAIRO_STATUS_SUCCESS){cairo_surface_destroy(source);return NULL;}
+    uint8_t *alpha=cairo_image_surface_get_data(source);
+    int stride=cairo_image_surface_get_stride(source);
+    for(int y=0;y<glyph->h;y++)
+        memcpy(alpha+(size_t)y*stride,clock_font_alpha+glyph->off+(size_t)y*glyph->w,glyph->w);
+    cairo_surface_mark_dirty(source);
+    cairo_surface_t *target=cairo_image_surface_create(CAIRO_FORMAT_A8,size,size);
+    cairo_t *cr=cairo_create(target);
+    double scale=(double)size/ML_CLOCK_MARK_HEIGHT;
+    int advance=digit==10?ML_CLOCK_COLON_ADVANCE:ML_CLOCK_DIGIT_ADVANCE;
+    cairo_scale(cr,scale,scale);
+    cairo_set_source_surface(cr,source,(advance-glyph->w)*.5,glyph->y-52);
+    cairo_pattern_set_filter(cairo_get_source(cr),CAIRO_FILTER_BEST);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(target);
+    _Float16 *field=NULL;
+    if(cairo_surface_status(target)==CAIRO_STATUS_SUCCESS)
+        field=gg_mask_from_alpha(cairo_image_surface_get_data(target),cairo_image_surface_get_stride(target),size);
+    cairo_surface_destroy(target);
+    cairo_surface_destroy(source);
+    return field;
+}
+
 static size_t ml_icon_geometry_size(const MlIconGeometry *geometry)
 {
     size_t edge = geometry->size + 2 * GG_MASK_GUTTER;
@@ -111,6 +150,17 @@ static void ml_icon_geometry_load(MlIconGeometry *geometry, const char *name, in
     const char *root = ml_material_root();
     geometry->size = size;
     snprintf(geometry->name, sizeof(geometry->name), "%s", name);
+    int clock=ml_clock_glyph(name);
+    if(clock>=0){
+        _Float16 *field=ml_clock_raster(clock,size);
+        if(field){
+            geometry->count=1;
+            geometry->layers[0]=(MlIconLayer){
+                .mask={++ml_icon_mask_serial,size,field},.pigment=0x202534u,.height=1.28f,.opacity=.96f,
+            };
+        }
+        return;
+    }
     if (!root) return;
     char path[PATH_MAX];
     int length = snprintf(path, sizeof(path), "%s/icons/scalable/geometry/%s.json", root, name);
@@ -198,7 +248,7 @@ static inline GgPane ml_icon_geometry_pane(const GgIcon *icon, const MlIconLayer
     float gray = .2126f * color[0] + .7152f * color[1] + .0722f * color[2];
     if (icon->level < 255)
         for (int c = 0; c < 3; c++) color[c] = .34f * color[c] + .66f * gray;
-    return (GgPane){
+    GgPane pane={
         .box = {icon->x, icon->y, icon->x + icon->size, icon->y + icon->size},
         .clip = {icon->clip[0], icon->clip[1], icon->clip[2], icon->clip[3]},
         .bevel = fminf(4.f, fmaxf(.75f, icon->size * .045f)),
@@ -208,5 +258,14 @@ static inline GgPane ml_icon_geometry_pane(const GgIcon *icon, const MlIconLayer
         .glow = {color[0], color[1], color[2], fminf(3.f, icon->size * .036f) * icon->lift},
         .body = .72f, .band = .30f, .rim = .38f, .hot = .36f,
     };
+    if(ml_clock_glyph(icon->name)>=0){
+        pane.body=.51f;
+        pane.tint[3]=.56f;
+        pane.band=.23f;
+        pane.rim=.24f;
+        pane.hot=.18f;
+        pane.glow[3]*=.72f;
+    }
+    return pane;
 }
 #endif

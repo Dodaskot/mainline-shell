@@ -3297,7 +3297,7 @@ static void aero_glow(App*a,int x,int y,int w,int h){
    not taken yet (PENDING_OUT: where it will be, PENDING_AT: when it was handed over). PANES: the page's panes as they
    are noted, copied to the shared memory when the frame is handed over. */
 typedef struct{pid_t pid;int sock,mem;GgShared*sh;uint32_t*room,*frame,*under,*unders[2],*out,*outs[2],*dense;int cur,under_sent;size_t size;bool ready,failed,panel;uint32_t serial;char note[96];GgReply last;GlassFrameStamp pending_frame,last_frame;
-    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external,masked_icons;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external,masked_icons,masked_clock;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
 #ifdef MAINLINE_SHELL
 static GgIcons gg_page_icons;
 #endif
@@ -3437,6 +3437,7 @@ static bool gg_client_receive_hello(int timeout_ms){
         gg_client_stop(true);return false;}
     snprintf(gg.note,sizeof(gg.note),"%s",hello.note);gg.ready=true;
     gg.masked_icons=(hello.hello_features&GG_MASKED_ICONS)!=0;
+    gg.masked_clock=(hello.hello_features&GG_MASKED_CLOCK)!=0;
     fprintf(stderr,"[recovery-ui:gpu] glass on the GPU: %s\n",gg.note);
     return true;
 }

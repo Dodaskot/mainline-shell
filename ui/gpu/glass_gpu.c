@@ -61,7 +61,7 @@ static int serve(int sock,int mem,int card){
 #ifdef MAINLINE_SHELL
     const char *node=gg_render_node(&g);
     if(node)snprintf(sh->render_node,sizeof(sh->render_node),"%s",node);
-    hello.hello_features=ml_material_root()?GG_MASKED_ICONS:0;
+    hello.hello_features=ml_material_root()?(GG_MASKED_ICONS|GG_MASKED_CLOCK):0;
 #endif
     GgScan scan;bool shown=card>=0&&gg_scan_open(&g,&scan,card);
     snprintf(hello.note,sizeof(hello.note),"%.52s%s%s",g.renderer,g.shared?"; shared":"; uploads",card<0?"":(shown?"; panel":"; no panel"));
