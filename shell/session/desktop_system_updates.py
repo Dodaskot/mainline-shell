@@ -101,10 +101,15 @@ def pending(backend):
             output = query([backend.tool, "-Qu", "--color", "never"], (0, 1))
             if output.returncode == 1 and (output.stderr.strip() or output.stdout.strip()):
                 raise ValueError(output.stderr.strip() or "pacman did not finish checking for updates.")
-        updates = {match[1] for line in output.stdout.splitlines()
-                   if (match := re.fullmatch(r"(\S+) \S+ -> \S+", line.strip()))}
-        if output.stdout.strip() and not updates:
-            raise ValueError("Could not read the pacman update list.")
+        updates = set()
+        for line in output.stdout.splitlines():
+            if not line.strip():
+                continue
+            match = re.fullmatch(r"(\S+) \S+ -> \S+( \[ignored\])?", line.strip())
+            if not match:
+                raise ValueError("Could not read the pacman update list.")
+            if not match[2]:
+                updates.add(match[1])
         return len(updates)
     if backend.kind == "APT":
         output = query([backend.tool, "--simulate", "dist-upgrade"])

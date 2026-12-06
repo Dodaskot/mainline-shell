@@ -32,6 +32,7 @@ class SystemUpdatesTests(unittest.TestCase):
              "bash 1 -> 2\npython 1 -> 2\npython 1 -> 2\n", 0, 2),
             (updates.Backend("pacman", "/usr/bin/pacman", "/usr/bin/checkupdates"), "", 2, 0),
             (updates.Backend("pacman", "/usr/bin/pacman"), "", 1, 0),
+            (updates.Backend("pacman", "/usr/bin/pacman"), "firefox 146.0.1-1 -> 161.0.1-1 [ignored]\n", 0, 0),
             (updates.Backend("APT", "/usr/bin/apt-get"),
              "2 upgraded, 1 newly installed, 0 to remove and 5 not upgraded.\n", 0, 2),
             (updates.Backend("DNF", "/usr/bin/dnf5"), "python.x86_64\npython.i686\npython.x86_64\n", 0, 2),
