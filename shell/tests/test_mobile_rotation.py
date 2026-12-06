@@ -118,7 +118,12 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                 image.crop((0,0,image.width,image.height*3//4)).save(out/'ocr.png')
                 words = subprocess.check_output(['tesseract',out/'ocr.png','stdout','--psm','11'],
                                                 stderr=subprocess.DEVNULL,text=True,timeout=4)
-                return image if all(label.casefold() in words.casefold() for label in labels) else None
+                # Sparse OCR can merge neighboring words at 100%. Keep every
+                # expected letter and require the phrase on a single line.
+                lines = [''.join(line.casefold().split()) for line in words.splitlines()]
+                labels_visible = all(any(''.join(label.casefold().split()) in line for line in lines)
+                                     for label in labels)
+                return image if labels_visible else None
             return wait_for(read,f'visible {tag}',session)
 
         def preview(tag, old, size, tx):
@@ -133,8 +138,15 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
             receipt['captures'][tag]['upright_error'] = round(error,2)
             save()
 
-        def tap(pointer, x, y, size):
+        def tap(pointer, x, y, size, wait_for_enter=False):
+            trace_start = renderer_trace.stat().st_size
             pointer.send(f'move {x} {y} {size[0]} {size[1]}')
+            if wait_for_enter:
+                # The pointer injector may acknowledge motion before the
+                # renderer acquires its new seat pointer and receives enter.
+                wait_for(lambda: re.search(r'wl_pointer[#@]\d+\.enter\(',
+                                           renderer_trace.read_bytes()[trace_start:].decode(errors='replace')),
+                         'pointer enters the mobile surface', session)
             pointer.send('press')
             pointer.send('release')
 
@@ -282,7 +294,7 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
             pid = int(wait_for(lambda: pid_path.read_text() if pid_path.exists() else None,'renderer pid',session))
             visible('home',PORTRAIT,('Favorites','Files'))
             with closing(VirtualPointer(runtime,env)) as pointer:
-                tap(pointer,95,450,PORTRAIT)
+                tap(pointer,95,450,PORTRAIT, wait_for_enter=True)
                 files = ('Files','Home folder','Search in folder')
                 old = visible('portrait',PORTRAIT,files)
                 with delay_renderer(pid, session):
