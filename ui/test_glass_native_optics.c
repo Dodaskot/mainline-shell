@@ -15,7 +15,7 @@ static uint32_t room[MAX_WIDTH*MAX_HEIGHT], frame[MAX_WIDTH*MAX_HEIGHT], under[M
 static uint8_t readback[MAX_WIDTH*MAX_HEIGHT*4];
 
 typedef struct {int width,height;} Size;
-typedef struct {float azimuth,slope;} Pose;
+typedef struct {float azimuth,slope;uint32_t surface_flags;} Pose;
 typedef struct {unsigned changed,inlay,large,large_inlay,max_delta;} Difference;
 
 static void paint_backing(Size size){
@@ -86,6 +86,7 @@ static void render(Size source,Size output,bool project,const Pose *poses,int co
     for(int i=0;i<count;i++){
         GgShared pose={.view_serial=1,.view_slope={poses[i].slope,poses[i].slope*.25f}};
         gg_view_pose(&gpu,&pose,1);
+        gpu.no_surface_reflections=(poses[i].surface_flags&GG_NO_SURFACE_REFLECTIONS)!=0;
         gg_draw_optics(&gpu,&gg_look_default,poses[i].azimuth,36.f,.86f,target,0,output.width,output.height);
         read_pixels(target,output,pixels+(size_t)i*output.width*output.height);
     }
@@ -144,6 +145,8 @@ static void render_service(const char *helper,Size canvas,Size output,const Pose
     }
     for(int i=0;i<count;i++){
         unsigned flags=GG_OUT|(i?0:GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES);
+        if(i&&poses[i].surface_flags!=poses[i-1].surface_flags)flags|=GG_NEW_PANES;
+        shared->surface_flags=poses[i].surface_flags;
         GgMsg command={.magic=GG_MAGIC,.flags=flags,.azimuth=poses[i].azimuth,.height=36.f,.power=.86f,
                        .serial=(unsigned)i+1};
         shared->view_serial=command.serial;
@@ -212,7 +215,7 @@ int main(int argc,char **argv){
     const char *artifacts=argc>1&&argv[1][0]?argv[1]:NULL;
     const char *helper=argc>2?argv[2]:NULL;
     const Size canvas={CANVAS_WIDTH,CANVAS_HEIGHT};
-    const Pose poses[]={{28.f,0.f},{235.f,.56f},{28.f,0.f}};
+    const Pose poses[]={{28.f,0.f,0},{235.f,.56f,0},{28.f,0.f,0}};
     const int scales[]={100,125,150,200};
     render(canvas,canvas,false,poses,1,coarse);
     save(artifacts,"legacy-rest",coarse,canvas);
@@ -258,6 +261,16 @@ int main(int argc,char **argv){
                 save(artifacts,"service-rest",separate,output);
                 save(artifacts,"service-tilt",separate+count,output);
                 assert(rest.inlay==0&&tilt.inlay==0);
+                const Pose reflection_cycle[]={
+                    {28.f,0.f,0},{28.f,0.f,GG_NO_SURFACE_REFLECTIONS},{28.f,0.f,0}
+                };
+                render_service(helper,canvas,output,reflection_cycle,3,separate);
+                Difference disabled=compare(separate,output,separate+count,output);
+                returned=compare(separate,output,separate+2*count,output);
+                printf("reflection policy · changed %u (%u inlay) · restored %u\n",
+                       disabled.changed,disabled.inlay,returned.changed);
+                assert(disabled.changed>100&&disabled.inlay>20&&returned.changed==0);
+                save(artifacts,"surface-reflections-disabled",separate+count,output);
             }
         }
     }

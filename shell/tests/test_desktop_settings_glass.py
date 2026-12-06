@@ -39,7 +39,8 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
     (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": 0, "animation": 5,
-                                                      "effects": 2, "glass_gpu": gpu}))
+                                                      "effects": 2, "glass_gpu": gpu,
+                                                      "glass_style": 1, "glass_dispersion": 100}))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", WLR_HEADLESS_OUTPUTS="1",
                LC_ALL="C.UTF-8", LANGUAGE="en", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
@@ -172,6 +173,7 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
             wait_for(lambda: checked("Maximum"), "Light and glass page", client)
             # The shell has one glass: the retired Realistic glass / Rainbow choice is gone.
             assert visible("Realistic glass") is None
+            assert all(visible(label) is None for label in ("Rainbow", "Rainbow amount", "Rainbow −", "Rainbow +"))
             options = ("Back", "Off", "Balanced", "Maximum")
             option_layout = geometry(options)
             assert option_layout["Back"][2] == 40 and {box[3] for box in option_layout.values()} == {40}, option_layout
@@ -186,7 +188,7 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                     key(15)
                     wait_for(lambda: focused(name), f"compact Light and glass Tab on {name}", client)
                 for name in ("Light direction −", "Light direction +", "Light height −", "Light height +",
-                             "Light strength −", "Light strength +", "Rainbow −", "Rainbow +",
+                             "Light strength −", "Light strength +",
                              "Reflection on the glass", "Glass on the GPU", "Reset light and glass"):
                     if name == "Glass on the GPU" and not gpu:
                         continue
@@ -200,14 +202,13 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                 click("Balanced")
                 wait_for(lambda: checked("Balanced"), "balanced material quality", client)
                 capture("light-and-glass-balanced")
-                for label in ("Light direction", "Light height", "Light strength", "Rainbow"):
+                for label in ("Light direction", "Light height", "Light strength"):
                     assert visible(label + " −")[3] == visible(label + " +")[3] == 40
                     click(label + " +")
                 wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
-                         {"glass_light": 330, "glass_height": 50, "glass_power": 110,
-                          "glass_dispersion": 80, "effects": 1}.items()),
+                         {"glass_light": 330, "glass_height": 50, "glass_power": 110, "effects": 1}.items()),
                          "saved light and glass parameters", client)
-                assert "glass_style" not in json.loads(prefs.read_text())
+                assert {"glass_style", "glass_dispersion"}.isdisjoint(json.loads(prefs.read_text()))
                 motion = nodes()["Light follows the phone"]
                 assert motion.get_role() == Atspi.Role.TOGGLE_BUTTON
                 assert not enabled("Light follows the phone")
@@ -217,8 +218,7 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                 click("Reset light and glass")
                 wait_for(lambda: checked("Reflection on the glass"), "restored material", client)
                 wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
-                         {"glass_light": 315, "glass_height": 45, "glass_power": 100,
-                          "glass_dispersion": 70, "glass_mirror": True}.items()),
+                         {"glass_light": 315, "glass_height": 45, "glass_power": 100, "glass_mirror": True}.items()),
                          "saved reset light and glass parameters", client)
                 click("Maximum")
                 wait_for(lambda: checked("Maximum"), "restored maximum quality", client)

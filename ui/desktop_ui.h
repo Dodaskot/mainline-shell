@@ -114,10 +114,8 @@ static void desktop_prefs_load(App*a){
         char terminal[64];jstring(&j,0,"terminal_scheme",terminal,sizeof(terminal));if(terminal[0])(void)terminal_select(terminal);
         value=(unsigned)json_uint(&j,json_get(&j,0,"navigation"),a->nav_mode);if(value<=NAV_OFF)a->nav_mode=(int)value;
         value=(unsigned)json_uint(&j,json_get(&j,0,"animation"),a->animation);if(value<ANIMATION_COUNT){a->animation=value;a->animate=value!=ANIM_OFF&&a->tr.from&&a->tr.to;}
-        static const char*keys[]={"glass_light","glass_height","glass_power","glass_dispersion"};
-        for(int k=0;k<GLASS_SETTING_COUNT;k++)glass_setting_set(k,(int)json_uint(&j,json_get(&j,0,keys[k]),glass_setting(k)));
-        /* The shell has one glass: an old file's "glass_style" (the retired «Rainbow» choice) is read past and
-           the next save leaves it out. */
+        static const char*keys[]={"glass_light","glass_height","glass_power"};
+        for(int k=0;k<MAINLINE_GLASS_LIGHT_CONTROLS;k++)glass_setting_set(k,(int)json_uint(&j,json_get(&j,0,keys[k]),glass_setting(k)));
         glass_mirror_wanted=json_bool(&j,json_get(&j,0,"glass_mirror"),1);
         a->glass_gpu=json_bool(&j,json_get(&j,0,"glass_gpu"),true);
         a->glass_motion=json_bool(&j,json_get(&j,0,"glass_motion"),true);
@@ -178,8 +176,8 @@ static void desktop_prefs_save(App*a){
     if(!desktop_state.config_path[0])return;
     desktop_lock_wallpaper(a);
     char data[1024];int length=snprintf(data,sizeof(data),
-        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_dispersion\":%d,\"glass_mirror\":%s,\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
-        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_setting(3),glass_mirror_wanted?"true":"false",a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
+        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_mirror\":%s,\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
+        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_mirror_wanted?"true":"false",a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
         desktop_state.pins[0],desktop_state.pins[1],desktop_state.pins[2],desktop_state.pins[3]);
     if(length<0||(size_t)length>=sizeof(data)||!strcmp(data,desktop_state.last_config))return;
     char temporary[PATH_LEN];if(snprintf(temporary,sizeof(temporary),"%s.%ld.tmp",desktop_state.config_path,(long)getpid())>=(int)sizeof(temporary))return;

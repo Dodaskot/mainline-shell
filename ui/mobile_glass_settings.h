@@ -12,7 +12,7 @@ static bool mobile_glass_fixed(const App *a){
     return a->screen==GLASS_SETTINGS&&mobile_settings_leaf_fixed(a);
 }
 static bool mobile_glass_slider(int action){
-    return action>=D_GLASS_SLIDER&&action<D_GLASS_SLIDER+GLASS_SETTING_COUNT;
+    return action>=D_GLASS_SLIDER&&action<D_GLASS_SLIDER+MAINLINE_GLASS_LIGHT_CONTROLS;
 }
 
 static bool mobile_glass_set(App *a,int field,int value){
@@ -91,10 +91,10 @@ static void mobile_glass_sample(App *a,Rect preview){
 }
 
 static void mobile_glass_adjusters(App *a,Rect card,Rect view){
-    static const char *names[]={"Light direction","Light height","Light strength","Rainbow"};
-    static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH,ICON_TUNE};
+    static const char *names[]={"Light direction","Light height","Light strength"};
+    static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH};
     desktop_settings_tile(a,card,0,17,3);
-    for(int field=0;field<GLASS_SETTING_COUNT;field++){
+    for(int field=0;field<MAINLINE_GLASS_LIGHT_CONTROLS;field++){
         int y=card.y+field*MOBILE_GLASS_ADJUST_LP;
         if(y+MOBILE_GLASS_ADJUST_LP<=view.y||y>=view.y+view.h){
             desktop_settings_control(a,(Rect){card.x,y+22,card.w,MOBILE_CONTROL_LP},D_GLASS_SLIDER+field,true,
@@ -176,7 +176,7 @@ static void render_mobile_glass_settings(App *a){
         switch_heights[n]=mobile_glass_switch_height(switches[n].name,switches[n].detail,right);
         switches_height+=switch_heights[n]+gap;
     }
-    int lower=GLASS_SETTING_COUNT*MOBILE_GLASS_ADJUST_LP+gap+switches_height+touch;
+    int lower=MAINLINE_GLASS_LIGHT_CONTROLS*MOBILE_GLASS_ADJUST_LP+gap+switches_height+touch;
     a->page_content=columns?MAX(upper,lower):upper+gap+lower;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int y=view.y-(int)a->page_scroll;
@@ -194,8 +194,8 @@ static void render_mobile_glass_settings(App *a){
 
     int x=view.x+(columns?left+gap:0);
     if(!columns)y+=upper+gap;
-    mobile_glass_adjusters(a,(Rect){x,y,right,GLASS_SETTING_COUNT*MOBILE_GLASS_ADJUST_LP},view);
-    y+=GLASS_SETTING_COUNT*MOBILE_GLASS_ADJUST_LP+gap;
+    mobile_glass_adjusters(a,(Rect){x,y,right,MAINLINE_GLASS_LIGHT_CONTROLS*MOBILE_GLASS_ADJUST_LP},view);
+    y+=MAINLINE_GLASS_LIGHT_CONTROLS*MOBILE_GLASS_ADJUST_LP+gap;
     Rect row={x,y,right,0};
     for(unsigned n=0;n<G_N_ELEMENTS(switches);n++){
         row.h=switch_heights[n];
@@ -205,7 +205,7 @@ static void render_mobile_glass_settings(App *a){
     }
     row.h=touch;
     bool changed=!a->glass_motion||!glass_mirror_wanted;
-    for(int field=0;field<GLASS_SETTING_COUNT;field++)changed|=glass_setting(field)!=glass_ranges[field].initial;
+    for(int field=0;field<MAINLINE_GLASS_LIGHT_CONTROLS;field++)changed|=glass_setting(field)!=glass_ranges[field].initial;
     desktop_settings_tile(a,row,A_GLASS_RESET,16,5);
     icon(a,ICON_ROTATE,row.x+12,row.y+12,24,changed?ORANGE:MUTED);
     mobile_home_label(a,(Rect){row.x+45,row.y,row.w-58,row.h},MOBILE_FONT_BODY,2,changed?TEXT:MUTED,

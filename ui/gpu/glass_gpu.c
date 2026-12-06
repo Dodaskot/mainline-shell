@@ -89,6 +89,7 @@ static int serve(int sock,int mem,int card){
         if(m.flags&(GG_NEW_PANES|GG_UPLOAD_UNDER)){g.lighting.native_valid=false;g.lighting.detail_valid=false;}
         if(m.flags&GG_NEW_PANES){
             g.readable=(m.flags&GG_READABLE)!=0;
+            g.no_surface_reflections=(sh->surface_flags&GG_NO_SURFACE_REFLECTIONS)!=0;
             g.lighting.guide_valid=false;g.lighting.enabled=(m.flags&GG_DYNAMIC_LIGHT)!=0;
         }
         if(m.flags&GG_NEW_PANES)gg_panes(&g,sh->panes,(int)(sh->pane_count>GG_PANES?GG_PANES:sh->pane_count),sh->optical_scale);

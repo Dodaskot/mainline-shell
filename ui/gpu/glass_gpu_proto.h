@@ -99,7 +99,10 @@ typedef struct{
        canvas pixel: 1.5/canvas_unit. Zero means one. The optical passes scale the panes by it and keep the frame's
        own raster; the readable pass ignores it. */
     float optical_scale;
+    uint32_t surface_flags;
 }GgShared;
+/* Optional surface policy. A zero-initialized header enables reflections. */
+enum { GG_NO_SURFACE_REFLECTIONS = 1u };
 _Static_assert(sizeof(GgPane)==112,"a pane is seven vec4");
 #define GG_SHARED_HEAD 65536u      /* the header's room; the frames follow, each in a slot of whole 64 KiB pages */
 _Static_assert(sizeof(GgShared)<=65536u,"the header fits its room");

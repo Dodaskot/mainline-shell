@@ -52,7 +52,7 @@ static void render_desktop_glass_settings(App *a){
     const int gap=DESKTOP_GRID_GAP_LP,row_height=DESKTOP_CONTROL_LP,step=DESKTOP_GLASS_ROW_LP;
     bool wide=view.w>=DESKTOP_GLASS_WIDE_LP;
     int performance_height=wide?64:112,sample_height=wide?112:84;
-    int adjust_height=GLASS_SETTING_COUNT*step+8,toggle_height=3*step+8;
+    int adjust_height=MAINLINE_GLASS_LIGHT_CONTROLS*step+8,toggle_height=3*step+8;
     a->page_content=performance_height+sample_height+adjust_height+toggle_height+row_height+gap*4+8;
     a->page_scroll=MIN(a->page_scroll,page_max_scroll(a));
     int origin=view.y-(int)a->page_scroll,y=origin;
@@ -83,11 +83,10 @@ static void render_desktop_glass_settings(App *a){
     y+=sample_height+gap;
     Rect adjust={view.x,y,view.w,adjust_height};
     desktop_settings_tile(a,adjust,0,16,-1);
-    static const char *titles[]={"Light direction","Light height","Light strength","Rainbow amount"};
-    static const char *keys[]={"Light direction","Light height","Light strength","Rainbow"};
-    static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH,ICON_TUNE};
+    static const char *titles[]={"Light direction","Light height","Light strength"};
+    static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH};
     bool changed=!a->glass_motion||!glass_mirror_wanted;
-    for(int k=0;k<GLASS_SETTING_COUNT;k++){
+    for(int k=0;k<MAINLINE_GLASS_LIGHT_CONTROLS;k++){
         int row_y=y+4+k*step;
         if(k)line(a,view.x+12,row_y-4,view.x+view.w-12,row_y-4,1,LINE);
         int value=glass_setting(k);
@@ -101,7 +100,7 @@ static void render_desktop_glass_settings(App *a){
         Rect area={view.x+label_w+8,row_y,view.w-label_w-20,row_height};
         if(!wide){area.x=view.x+view.w/2;area.w=view.w/2-12;}
         desktop_settings_slider(a,area,D_GLASS_SLIDER+k,A_GLASS_DOWN+k,A_GLASS_UP+k,value,glass_ranges[k].low,
-                                glass_ranges[k].high,glass_ranges[k].wraps,true,titles[k],keys[k],row_y-origin);
+                                glass_ranges[k].high,glass_ranges[k].wraps,true,titles[k],titles[k],row_y-origin);
         changed|=value!=glass_ranges[k].initial;
     }
 

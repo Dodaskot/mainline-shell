@@ -1971,7 +1971,12 @@ typedef struct{int dif;uint8_t f,ba;uint32_t hue;}LensShade;
    through the bevel drawn apart into a wide spectrum. */
 enum{GLASS_REAL,GLASS_RAINBOW,GLASS_STYLE_COUNT};
 typedef struct{float azimuth,height,power,dispersion;unsigned int version;int style;}GlassLight;
-static GlassLight glass_light={315.f,45.f,1.f,.7f,1u,GLASS_REAL};
+#ifdef MAINLINE_SHELL
+enum { GLASS_DEFAULT_DISPERSION = 15 };
+#else
+enum { GLASS_DEFAULT_DISPERSION = 70 };
+#endif
+static GlassLight glass_light={315.f,45.f,1.f,GLASS_DEFAULT_DISPERSION/100.f,1u,GLASS_REAL};
 /* The light as the glass is lit now: the settings', turned as the phone is held and stronger or weaker with the light
    in the room (motion_ui.h; 2026-11-28, the owner: «the light's angle changing with how the phone is held, and the
    light sensor, to simulate the light and where it is»). STAMP changes whenever what the panes show must be made
@@ -2943,7 +2948,10 @@ static void glass_lay(App*a,const Liquid*L,float zoom,bool light,const GlassBase
    how high it is, how strong, and how far the glass splits colours. Kept by settings.py (glass_light, glass_height,
    glass_power, glass_dispersion). */
 enum{GLASS_AZIMUTH,GLASS_HEIGHT,GLASS_POWER,GLASS_DISPERSION,GLASS_SETTING_COUNT};
-static const struct{int low,high,step,initial;bool wraps;}glass_ranges[GLASS_SETTING_COUNT]={{0,359,15,315,true},{15,75,5,45,false},{0,200,10,100,false},{0,100,10,70,false}};
+static const struct{int low,high,step,initial;bool wraps;}glass_ranges[GLASS_SETTING_COUNT]={{0,359,15,315,true},{15,75,5,45,false},{0,200,10,100,false},{0,100,10,GLASS_DEFAULT_DISPERSION,false}};
+#ifdef MAINLINE_SHELL
+enum { MAINLINE_GLASS_LIGHT_CONTROLS = GLASS_DISPERSION };
+#endif
 static int glass_setting(int which){
     switch(which){case GLASS_AZIMUTH:return (int)lroundf(glass_light.azimuth);case GLASS_HEIGHT:return (int)lroundf(glass_light.height);
     case GLASS_POWER:return (int)lroundf(glass_light.power*100.f);default:return (int)lroundf(glass_light.dispersion*100.f);}
@@ -3681,6 +3689,10 @@ static bool gg_hand_part(const App*a,unsigned int flags,unsigned int out_rows,un
         }
     }
     if(flags&GG_NEW_PANES){memcpy(gg.sh->panes,gg.panes,(size_t)gg_count*sizeof(GgPane));gg.sh->pane_count=(uint32_t)gg_count;gg.sh->look=gg_theme()->look;
+        gg.sh->surface_flags=glass_mirror_wanted?0u:GG_NO_SURFACE_REFLECTIONS;
+#ifdef MAINLINE_SHELL
+        gg.sh->look.dispersion=glass_light.dispersion;
+#endif
         gg.sh->optical_scale=ui_effects==FX_MAX?1.f/canvas_ratio:1.f;
         if(getenv("A22X_GPU_PANES")){static int dumped=-1;if(dumped!=gg_count){dumped=gg_count;
             fprintf(stderr,"gg-panes count=%d unit=%.2f\n",gg_count,(double)canvas_unit);

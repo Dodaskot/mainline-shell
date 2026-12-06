@@ -24,8 +24,11 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"theme": theme, "language": 0, "glass_motion": False,
-                                    "effects": 2 if maximum_startup or maximum_live else 1}))
+    preferences = {"theme": theme, "language": 0, "glass_motion": False,
+                   "effects": 2 if maximum_startup or maximum_live else 1}
+    if settings_scale:
+        preferences.update(glass_style=1, glass_dispersion=100)
+    settings.write_text(json.dumps(preferences))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
@@ -579,6 +582,23 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                           "keyboard_closed": True, "cleared": True})
             phases["live-search"] = phase
             capture("settings-search-returned", phase["shm"])
+            portrait = settings_view("glass controls", 1, (540, 1200), "normal", (540, 1200))
+            tap("Appearance", (540, 1200))
+            light = wait_for(lambda: control("Appearance", "Glass"), "Appearance glass settings", shell)
+            assert light.do_action(0)
+            for label in ("Light direction", "Light height", "Light strength"):
+                wait_for(lambda: control("Glass", label), f"mobile {label} control", shell)
+            assert all(control("Glass", label) is None for label in ("Rainbow", "Rainbow amount"))
+            reflection = wait_for(lambda: control("Glass", "Reflection on the glass"), "mobile reflection switch", shell)
+            assert reflection.do_action(0)
+            def reflection_disabled():
+                saved = json.loads(settings.read_text())
+                return saved if saved.get("glass_mirror") is False else None
+            saved = wait_for(reflection_disabled, "mobile reflection preference saved", shell)
+            assert {"glass_style", "glass_dispersion"}.isdisjoint(saved)
+            portrait.update({"retired_rainbow": True, "reflection_saved": saved["glass_mirror"]})
+            capture("settings-light-and-glass", portrait["shm"])
+            phases["glass-controls"] = portrait
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             return
 
