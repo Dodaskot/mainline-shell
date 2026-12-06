@@ -220,8 +220,13 @@ def exercise(out, compositor, control):
         until(lambda: (row:=dock()) and row[1] == wide[1] and "More dock items" not in row[3],"exact fit has no arrows")
         mode(wide[1] + 16, 1080)
         until(lambda: (row := dock()) and "More dock items" in row[3], "eight pixels of overflow shows arrows")
-        mode(720,1280)
-        narrow = until(lambda: (row:=dock()) and "More dock items" in row[3] and row,"narrow output shows scroll cues")
+        narrow_width, narrow_height = 720, 1280
+        narrow_dock_width = narrow_width - 24  # Two 12-lp margins, matching the exact-fit case above.
+        mode(narrow_width, narrow_height)
+        narrow = until(lambda: (row := dock()) and row[1] == narrow_dock_width
+                       and "More dock items" in row[3] and row,
+                       "narrow dock fits the new output and offers scroll cues")
+        assert shot("06-narrow").size == (narrow_width, narrow_height)
         def keys():
             row=dock()
             return set(row[3]) if row else set()
@@ -252,10 +257,11 @@ def exercise(out, compositor, control):
         pointer.send("move 360 1268 720 1280")
         pointer.send("press")
         pointer.send("release")
-        until(lambda: (row := visible_dock()) and "More dock items" in row[3], "gesture dock has the same overflow")
+        until(lambda: (row := visible_dock()) and row[1] == narrow_dock_width and "More dock items" in row[3],
+              "gesture dock fits the same narrow width and has overflow")
         mode(2560,1440)
         until(lambda: (row:=dock()) and row[1] == wide[1] and "More dock items" not in row[3],"restored wide dock")
-        shot("06-wide")
+        shot("07-wide")
         del pinned[5:]
         save_profile()
         for app in fixtures[2:-1]:
