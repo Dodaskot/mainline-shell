@@ -179,7 +179,7 @@ typedef struct{
         float native_pose[6];bool native_valid;
         int w,h;bool enabled,attempted,moving,guide_valid,detail_valid,detail;
     } lighting;
-    bool readable,no_surface_reflections,no_refraction;int readable_count,readable_light;GgGLuint prog_readable,prog_copy,prog_shadow,prog_glass,prog_root,prog_in,prog_inlay,prog_inlay_flat,prog_root_cached;bool root_cache_attempted,lower_attempted,geometry_all;
+    bool readable,no_surface_reflections,no_refraction,soft_surface;int readable_count,readable_light;GgGLuint prog_readable,prog_copy,prog_shadow,prog_glass,prog_root,prog_in,prog_inlay,prog_inlay_flat,prog_root_cached;bool root_cache_attempted,lower_attempted,geometry_all;
     GgGLuint geometry;bool geometry_enabled;int geometry_count,geometry_x,geometry_y,geometry_row;
     GgGeometryEntry geometry_entry[GG_GEOMETRY_ENTRIES];
     struct {
@@ -202,6 +202,7 @@ static inline void gg_surface_policy(Gg *g,uint32_t flags)
 {
     g->no_surface_reflections=(flags&GG_NO_SURFACE_REFLECTIONS)!=0;
     g->no_refraction=(flags&GG_NO_REFRACTION)!=0;
+    g->soft_surface=(flags&GG_SOFT_SURFACE)!=0;
 }
 
 /* The panes' vertex attributes: box, clip, prm, tint, glow, and (body, band, rim, hot). */
@@ -383,17 +384,18 @@ static const char*GG_VS=
     "    return PX(texture(surround,clamp(at,sceneClip.xy,sceneClip.zw)/res)).rgb;\n" \
     "}\n" \
     "vec3 faceReflection(vec3 col,vec2 p,vec2 bend,float ink,vec2 profile,float crownHeight){\n" \
-    "    if(matg.z==0.)return col;\n" \
+    "    if(matg.z==0. && mate.w==0.)return col;\n" \
     "    vec2 h=(box.zw-box.xy)*.5,pn=(p-box.xy)/h-1.,dir=lite.xy;\n" \
     /* At normal incidence the in-plane azimuth is undefined. A broad source
        appears centred and the residual directional image tends to zero. */ \
     "    float orient=smoothstep(.012,.34,lite.z);vec3 axialImage=col;\n" \
-    "    if(orient<1.){vec2 axial=pn+.52*bend;\n" \
+    "    if(orient<1. && matg.z>0.){vec2 axial=pn+.52*bend;\n" \
     "      float zenith=.14*exp(-1.6*dot(axial,axial))*clamp(power,0.,1.)*(1.-.45*ink);\n" \
     "      axialImage=mix(col,env1,zenith);if(orient==0. && roomView.w==0.)return axialImage;}\n" \
     "     vec2 scatterAt=p+.5*profile.x*(viewShift+bend*.18);\n" \
     "     vec3 through=sideTransmission(scatterAt,box,profile,sun,eta);\n" \
-    "     col+=.56*clamp(power,0.,1.)*(1.-.52*ink)*(1.-.53*clamp(col,0.,1.))*through;\n" \
+    "     col+=.56*clamp(power,0.,1.)*(1.-.52*ink)*(1.-.53*clamp(col,0.,1.))*through*mix(1.,.55,mate.w);\n" \
+    "    if(matg.z==0.)return col;\n" \
     "    float grazing=1.-smoothstep(.15,.80,sun.z);\n" \
     /* The reflected image of a finite area source moves across the face.
        At low elevation the tile lies almost wholly inside its projected cone. */ \
@@ -470,7 +472,7 @@ static const char*GG_VS=
     "        float r0=(1.-eta.g)/(1.+eta.g);r0*=r0;float r2=grazingEye*grazingEye;\n" \
     "        float reflectance=r0+(1.-r0)*r2*r2*grazingEye;\n" \
     "        float sourceShare=4.*reflectance/(1.+4.*reflectance);\n" \
-    "        col=mix(col,vec3(.965,.973,1.),coverage*strength*sourceShare*(1.-.77*flood));\n" \
+    "        col=mix(col,vec3(.965,.973,1.),coverage*strength*sourceShare*(1.-.77*flood)*mix(1.,.42,mate.w));\n" \
     "      }\n" \
     "    }\n" \
     /* A second image of the finite source is seen through the lower coating.
@@ -486,7 +488,7 @@ static const char*GG_VS=
        The incidence term uses Snell at the coating, at three wavelengths. */ \
     "    float pathPhase=18.34*(474.91-141.49*lowerSide-122.20*front)*sqrt(1.-.45*(1.-sun.z*sun.z));\n" \
     "    vec3 lowerFilm=.5+.5*cos(pathPhase/vec3(610.,550.,465.));\n" \
-    "    vec3 broadImage=mix(col,env1*(.31+.69*lowerFilm),0.266*spectralImage);\n" \
+    "    vec3 broadImage=mix(col,env1*(.31+.69*lowerFilm),0.266*spectralImage*mix(1.,.22,mate.w));\n" \
     /* Multiple reflections inside a lossless coating give the Airy transmission
        below. Thickness in nm belongs to the polished surface.
        Its apparent spectrum changes with the refracted viewing angle. The
@@ -499,7 +501,7 @@ static const char*GG_VS=
     "      vec3 passBand=1./(1.+.855904*(1.-cos(phase)));\n" \
     "      float rayAngle=(lowerAngle-.039505)/1.452433;\n" \
     "      float shoulderImage=exp(-rayAngle*rayAngle)*lowerAperture*(1.-window)*strength;\n" \
-    "      vec3 coated=mix(col,env1*mix(vec3(1.),passBand,.998391),.812364*shoulderImage);\n" \
+    "      vec3 coated=mix(col,env1*mix(vec3(1.),passBand,.998391),.812364*shoulderImage*mix(1.,.18,mate.w));\n" \
     "      col=mix(broadImage,coated,sqrt(normalXY2));\n" \
     "    }else col=broadImage;\n" \
     "    if(orient<1.)col=mix(axialImage,col,orient);if(exposure<=0.||roomView.w<=0.)return col;vec3 directImage=col;\n" \
@@ -531,14 +533,14 @@ static const char*GG_VS=
     "    float film=400.+85.*dot(field,roomDir)+38.*roomZ;\n" \
     "    vec3 coating=.5+.5*cos(18.34*film/vec3(610.,550.,465.));\n" \
     "    vec3 source=env1*mix(vec3(1.),.36+.64*coating,.38+.46*fringe);\n" \
-    "    col=mix(col,source,exposure*(.19+.23*roomGrazing)*(1.-.46*ink));return roomView.w==1.?col:mix(directImage,col,roomView.w);\n" \
+    "    col=mix(col,source,exposure*(.19+.23*roomGrazing)*(1.-.46*ink)*mix(1.,.26,mate.w));return roomView.w==1.?col:mix(directImage,col,roomView.w);\n" \
     "}\n"
 /* A pane's flat middle: FRAME + clear * (UNDER * (FLAT_A - 1) + FLAT_B + the wide highlight), as the glass's whole
    shader has it there. */
 static const char*GG_IN_FS=
     "precision highp float;precision mediump sampler2D;\n"
     "in vec4 uvt;in vec4 e;flat in mediump vec4 fa,fb,inkOptics;out mediump vec4 o;\n"
-    "uniform sampler2D frame,under,surround;uniform vec4 mat0,mat1,matb,matc,matg;\n"
+    "uniform sampler2D frame,under,surround;uniform vec4 mat0,mat1,matb,matc,mate,matg;\n"
     "flat in vec4 box,sceneClip;flat in vec2 opticalProfile;uniform vec2 res;uniform vec4 lite;uniform vec3 sun,env1,eta;uniform float power;\n"
     GG_FACE_REFLECTION
     "void main(){\n"
@@ -778,7 +780,7 @@ static const char*GG_SHADOW_FS=
     "    float cosExit=clamp(.90*(-L.z)+.44*dot(outward,L.xy),-1.,1.);\n"
     "    float film=(350.0000000+coatingWedge)*sqrt(1.-(1.-cosExit*cosExit)/2.13)+32.*L.z-24.*corner;\n"
     "    vec3 transmitted=.73-.27*cos(18.34*film/vec3(610.,550.,465.));\n"
-    "    vec3 narrow=(.04+.17*facing*facing+.18*pow(facing,4.)*corner)*rays*transmitted*mix(pigment*pigment,tint.rgb,.55)*power*look.w;spill+=narrow;\n"
+    "    vec3 narrow=(.04+.17*facing*facing+.18*pow(facing,4.)*corner)*rays*transmitted*mix(pigment*pigment,tint.rgb,.55)*power*look.w;spill+=narrow*mix(1.,.52,matf.w);\n"
     "    spill+=pigment*.095*s*away*power*smoothstep(0.,5.,self);\n"
     "    vec2 halfSize=(box.zw-box.xy)*.5,pn=q/halfSize;\n"
     "    vec2 win=crownBeam.zw;float tangent=dot(pn,vec2(-win.y,win.x));\n"
@@ -788,6 +790,7 @@ static const char*GG_SHADOW_FS=
     "    float opticalFilm=(266.1462571+coatingWedge)*sqrt(1.-(1.-incidence*incidence)/2.13);\n"
     "    floorPass=.67-.33*cos(18.34*opticalFilm/vec3(610.,550.,465.));\n"
     "    float spotWidth=3.+.24*rayHeight+.24*gap;\n"
+    "    floorPass=mix(floorPass,vec3(dot(floorPass,vec3(.2126,.7152,.0722))),.76*matf.w);\n"
     "    floorPass*=1.+.46*rayHeight/(1.77245*spotWidth);\n"
     "    directFloor=.41*facing*max(dot(outward,-win),0.)*windowCoverage*dot(rays,vec3(.2126,.7152,.0722))*clamp(power,0.,1.);\n"
     "  }else if(tint.a>0.){\n"
@@ -1255,7 +1258,7 @@ static const char*GG_GLASS_FS=
     "    vec3 coating=.5+.5*cos(phase);\n"
     "    float reflected=(.18+.28*(1.-sun.z))*max(F-mat0.x,0.)*facing*power*look.z;\n"
     "    vec3 iridescence=coating*coating;\n"
-    "    col+=matg.z*reflected*(iridescence-.35)*(1.-smoothstep(.72,1.,D/B));\n"
+    "    col+=matg.z*reflected*(iridescence-.35)*(1.-smoothstep(.72,1.,D/B))*mix(1.,.19,mate.w);\n"
     "    col=faceReflection(col,p,N.xy,ink/.80,vec2(T,prm.x),hh/max(T,.001));\n"
     "    }else col=mix(col,vec3(1.),matg.z*clamp(windowLight,0.,1.));\n"
     "  }\n"
@@ -1753,14 +1756,19 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
     float optical=g->optical>0.f?g->optical:1.f;
     float reflection=g->no_surface_reflections?0.f:1.f;
     float refraction=g->no_refraction?0.f:1.f;
+    /* The root panels keep their thickness and scene. Limit the long,
+       calibrated studio sources to short glints on Mainline surfaces. */
+    float soft=g->soft_surface?1.f:0.f;
+    float band=look->band*(1.f-.62f*soft),shoulder=look->gloss*(1.f-.64f*soft);
+    float contour=look->inner*(1.f-.67f*soft);
     for(int k=0;k<9;k++){if(!ps[k])continue;gg_glUseProgram(ps[k]);gg_glUniform3f(g->u[k].L,lx,ly,lz);
         gg_glUniform2f(g->u[k].res,(float)g->w*optical,(float)g->h*optical);if(g->u[k].geoScale>=0)gg_glUniform1f(g->u[k].geoScale,1.f/optical);gg_glUniform1f(g->u[k].power,power);gg_glUniform1f(g->u[k].mode,k==0?1.f:(k==3?3.f:2.f));
         gg_glUniform4f(g->u[k].roomView,room_x,room_y,rz,room_weight);gg_glUniform4f(g->u[k].lite,ux,uy,ce/(se>.25f?se:.25f),acosf(hz));gg_glUniform3f(g->u[k].hh,hx,hy,hz);gg_glUniform3f(g->u[k].sun,lx,ly,lz);gg_glUniform3f(g->u[k].eyeDelta,g->eye_delta[0],g->eye_delta[1],g->eye_delta[2]);gg_glUniform2f(g->u[k].entrySlope,lx*flatRay,ly*flatRay);
-        gg_glUniform1f(g->u[k].printPower,g->print_light?fmaxf(0.f,fminf(1.f,power))*GG_PRINT_STEP:0.f);
+        gg_glUniform1f(g->u[k].printPower,g->print_light?fmaxf(0.f,fminf(1.f,power))*GG_PRINT_STEP*(1.f-.46f*soft):0.f);
         gg_glUniform2f(g->u[k].viewShift,g->view_shift[0]*refraction,g->view_shift[1]*refraction);gg_glUniform4f(g->u[k].crownBeam,wx*beamSlope,wy*beamSlope,wx,wy);gg_glUniform2f(g->u[k].nf,f128*f32,f16*f8);
         gg_glUniform3f(g->u[k].env0,look->env_dark[0],look->env_dark[1],look->env_dark[2]);gg_glUniform3f(g->u[k].env1,look->env_light[0],look->env_light[1],look->env_light[2]);
-        gg_glUniform4f(g->u[k].mat0,f0,look->glint*reflection,look->sheen*reflection,look->caustic);gg_glUniform4f(g->u[k].mat1,look->rim,look->edge_dark,look->band*reflection,look->shade);
-        gg_glUniform4f(g->u[k].matb,look->band_at,look->band_soft,look->inner,look->band_near);gg_glUniform4f(g->u[k].matc,look->wall,look->gloss*reflection,look->gloss_at,look->gloss_curve);gg_glUniform4f(g->u[k].matd,look->fres,look->caustic_at,look->caustic_wide,look->edge_far);gg_glUniform4f(g->u[k].mate,look->edge_lit,look->hot_warm,look->edge_wide,0.f);gg_glUniform4f(g->u[k].matf,look->spill,look->spill_at,look->spill_wide,0.f);gg_glUniform4f(g->u[k].matg,look->inner_at,look->inner_wide,reflection,refraction);
+        gg_glUniform4f(g->u[k].mat0,f0,look->glint*reflection,look->sheen*reflection,look->caustic);gg_glUniform4f(g->u[k].mat1,look->rim,look->edge_dark,band*reflection,look->shade);
+        gg_glUniform4f(g->u[k].matb,look->band_at,look->band_soft,contour,look->band_near);gg_glUniform4f(g->u[k].matc,look->wall,shoulder*reflection,look->gloss_at,look->gloss_curve);gg_glUniform4f(g->u[k].matd,look->fres,look->caustic_at,look->caustic_wide,look->edge_far);gg_glUniform4f(g->u[k].mate,look->edge_lit,look->hot_warm,look->edge_wide,soft);gg_glUniform4f(g->u[k].matf,look->spill,look->spill_at,look->spill_wide,soft);gg_glUniform4f(g->u[k].matg,look->inner_at,look->inner_wide,reflection,refraction);
         gg_glUniform3f(g->u[k].eta,inv_index[0],inv_index[1],inv_index[2]);
         if(g->u[k].crownNormal>=0){
             gg_glUniform3f(g->u[k].crownNormal,panel_world[0][0],panel_world[0][1],panel_world[0][2]);

@@ -1493,7 +1493,11 @@ static void glass_edge(App*a,Rect r,int radius,int width,int inset,uint32_t ink,
 }
 static void glass_root_rim(uint32_t *pixels,int stride,Bounds b,Rect box,float radius,int width){
     bool light=fx_light();
+#ifdef MAINLINE_SHELL
+    glass_edge_pixels(pixels,stride,b,box,radius,width,0xffffffu,light?86u:45u,light?38u:0u);
+#else
     glass_edge_pixels(pixels,stride,b,box,radius,width,0xffffffu,light?255u:85u,light?80u:0u);
+#endif
     glass_edge_pixels(pixels,stride,b,box,radius,width,light?EDGE:0u,0,light?90u:40u);
 }
 /* Gloss: light over the upper part of a panel, strongest at its top. */
@@ -2387,8 +2391,12 @@ static unsigned int glass_mirror_version;static int glass_mirror_light=-1,glass_
 static bool glass_mirror_wanted=true;  /* the setting: the room mirrored in the glass */
 static bool glass_refraction_wanted=true;
 static uint32_t glass_surface_flags(void){
-    return (glass_mirror_wanted?0u:GG_NO_SURFACE_REFLECTIONS)|
-           (glass_refraction_wanted?0u:GG_NO_REFRACTION);
+    uint32_t flags=(glass_mirror_wanted?0u:GG_NO_SURFACE_REFLECTIONS)|
+                   (glass_refraction_wanted?0u:GG_NO_REFRACTION);
+#ifdef MAINLINE_SHELL
+    flags|=GG_SOFT_SURFACE;
+#endif
+    return flags;
 }
 static inline float glass_mirror_edge(float x,float half,float ramp){
     float t=(half+ramp-fabsf(x))/ramp;t=t<0.f?0.f:(t>1.f?1.f:t);return t*t*(3.f-2.f*t);

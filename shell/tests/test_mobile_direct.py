@@ -908,7 +908,8 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
             move(home_key[0], bar_y - 8 * step)
             time.sleep(.04)
         pointer.send("release")
-        wait_for(lambda: screenshot("external-swipe", "Clear all"), "upward swipe from the bar", session)
+        wait_for(lambda: shell_control("Windows", "Clear all"), "upward swipe from the bar", session)
+        screenshot("external-swipe")
         wait_for(lambda: sensor_reads(axis, .3), "visible shell resumed IIO", session)
         resume()
 

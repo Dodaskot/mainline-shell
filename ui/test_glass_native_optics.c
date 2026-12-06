@@ -230,6 +230,35 @@ static void check_surface_policy(const char *artifacts,const char *helper,Size c
     save(artifacts,"surface-refraction-disabled",frames+2*count,output);
 }
 
+static unsigned upper_highlight(const uint32_t *pixels,Size output){
+    unsigned strength=0;
+    for(int y=72;y<91;y++){
+        for(int x=20;x<140;x++){
+            uint32_t rgb=pixels[(size_t)y*output.width+x];
+            unsigned value=(54u*(rgb>>16&255u)+183u*(rgb>>8&255u)+19u*(rgb&255u))/256u;
+            if(value>225u)strength+=value-225u;
+        }
+    }
+    return strength;
+}
+
+static void check_soft_surface(const char *artifacts,const char *helper,Size canvas,Size output,
+                               uint32_t *frames){
+    const Pose cycle[]={{315.f,0.f,0},{315.f,0.f,GG_SOFT_SURFACE}};
+    if(helper)render_service(helper,canvas,output,cycle,2,frames);
+    else render(canvas,output,true,cycle,2,frames);
+    size_t count=(size_t)output.width*output.height;
+    Difference diff=compare(frames,output,frames+count,output);
+    unsigned original=upper_highlight(frames,output),soft=upper_highlight(frames+count,output);
+    printf("%s soft glass · changed %u (%u inlay) · upper highlight energy %u → %u\n",
+           helper?"service":"direct",diff.changed,diff.inlay,original,soft);
+    assert(diff.changed>100&&diff.inlay>20&&soft<original);
+    if(!helper){
+        save(artifacts,"upper-highlight-original",frames,output);
+        save(artifacts,"upper-highlight-soft",frames+count,output);
+    }
+}
+
 int main(int argc,char **argv){
     static uint32_t reference[3*MAX_WIDTH*MAX_HEIGHT],separate[3*MAX_WIDTH*MAX_HEIGHT];
     static uint32_t service_reference[3*MAX_WIDTH*MAX_HEIGHT];
@@ -268,6 +297,7 @@ int main(int argc,char **argv){
             save(artifacts,"projected-rest",separate,output);
             save(artifacts,"projected-tilt",separate+count,output);
             check_surface_policy(artifacts,NULL,canvas,output,policies);
+            check_soft_surface(artifacts,NULL,canvas,output,policies);
             if(helper){
                 render_service(helper,output,output,poses,3,service_reference);
                 render_service(helper,canvas,output,poses,3,separate);
@@ -287,6 +317,7 @@ int main(int argc,char **argv){
                 save(artifacts,"service-tilt",separate+count,output);
                 assert(rest.inlay==0&&tilt.inlay==0);
                 check_surface_policy(artifacts,helper,canvas,output,policies);
+                check_soft_surface(artifacts,helper,canvas,output,policies);
             }
         }
     }
