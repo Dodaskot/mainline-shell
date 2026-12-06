@@ -32,7 +32,7 @@ MATCH = 'Єнот'
 REPLACEMENT = MATCH + '\n'
 
 
-def run_editor(stage, result, cpu, link_properties=False, scale_transition=False):
+def run_editor(stage, result, cpu, link_properties=False, scale_transition=False, link_scale=False):
     with tempfile.TemporaryDirectory(prefix='ml-text.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         env = os.environ.copy()
@@ -49,12 +49,14 @@ def run_editor(stage, result, cpu, link_properties=False, scale_transition=False
             env['MAINLINE_SHELL_GPU'] = str(work / 'absent-gles')
         if scale_transition:
             env.update(WAYLAND_DEBUG='client', MAINLINE_SHELL_PROFILE='1')
+        elif link_scale:
+            env['MAINLINE_SHELL_PROFILE'] = '1'
         home = Path(env['HOME'])
         fixture = home / 'Notebook.txt'
         document_text = f'Needle {MATCH} with UTF-8\nLast line' if scale_transition else BASE
         fixture.write_text(document_text)
-        link = home / 'Посилання на Notebook.txt'
-        if link_properties:
+        link = home / ('Please open the message today.txt' if link_scale else 'Посилання на Notebook.txt')
+        if link_properties or link_scale:
             link.symlink_to(fixture.name)
         folder = home / 'Drafts'
         folder.mkdir()
@@ -265,7 +267,10 @@ def run_editor(stage, result, cpu, link_properties=False, scale_transition=False
                      'inline keyboard text at the scaled UTF-8 caret', session)
             frame('scaled-keyboard-insert')
             return
-        click(find('01-home', 'Files'))
+        if link_scale:
+            assert accessible(None, 'Files').do_action(0)
+        else:
+            click(find('01-home', 'Files'))
         keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
@@ -331,7 +336,7 @@ def run_editor(stage, result, cpu, link_properties=False, scale_transition=False
             wait_for(painted_word, f'visible Find query word {expected}', session)
 
         accessible(None, 'Folder actions')
-        if link_properties:
+        if link_properties or link_scale:
             def open_link_properties():
                 press_control('link-files', f'Actions for {link.name}')
                 press_control('link-menu', 'Properties')
@@ -342,11 +347,12 @@ def run_editor(stage, result, cpu, link_properties=False, scale_transition=False
             assert accessible(None, 'Apps', optional=True) is None
             assert not accessible(None, 'Open resolved target').get_state_set().contains(Atspi.StateType.ENABLED)
             layouts = {}
-            for name, width, height, angle in (
+            viewports = () if link_scale else (
                 ('portrait', 360, 800, '0'), ('compact', 320, 520, '0'),
                 ('landscape-90', 360, 800, '90'), ('landscape-270', 540, 1204, '270'),
                 ('portrait-return', 360, 800, '0'),
-            ):
+            )
+            for name, width, height, angle in viewports:
                 resize(width, height)
                 if angle != '0':
                     rotate(angle)
@@ -363,6 +369,45 @@ def run_editor(stage, result, cpu, link_properties=False, scale_transition=False
                 if angle == '90':
                     press(109)  # Page Down keeps both operations visible while scrolling the facts.
                     touch_rect('Resolve link', 'link-landscape-scrolled', lambda value: value == control_width)
+            if link_scale:
+                for percentage in (200, 100, 125, 150):
+                    scale = percentage / 100
+                    pixels = (round(360 * scale), round(800 * scale))
+                    run('wlr-randr', '--output', state()['outputs'][0]['name'], '--scale', str(scale),
+                        '--custom-mode', f'{pixels[0]}x{pixels[1]}@60Hz')
+                    target = state()['outputs'][0]
+                    assert target['scale'] == scale and target['rect']['width'] == 360
+                    assert target['rect']['height'] == 800 and target['transform'] == 'normal'
+                    controls = {}
+                    for label in ('Resolve link', 'Open resolved target'):
+                        rect = touch_rect(label, width=lambda width: width == 158)
+                        controls[label] = [rect.x, rect.y, rect.width, rect.height]
+
+                    def painted():
+                        shot = frame(f'link-scale-{percentage}')
+                        with Image.open(shot) as image:
+                            if image.size != pixels:
+                                return None
+                            box = tuple(round(v * scale) for v in (64, 130, 328, 191))
+                            crop = image.crop(box).convert('L')
+                        enlarged = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
+                        crop_path = result / f'link-label-{percentage}.png'
+                        enlarged.save(crop_path)
+                        tsv = subprocess.check_output(
+                            ['tesseract', crop_path, 'stdout', '--psm', '11', 'tsv'],
+                            text=True, env=dict(env, OMP_THREAD_LIMIT='1'), stderr=subprocess.DEVNULL, timeout=5)
+                        for item in csv.DictReader(io.StringIO(tsv), delimiter='\t'):
+                            if item['text'].casefold() == 'symbolic':
+                                return round(130 + int(item['top']) / (2 * scale))
+                        return None
+
+                    layouts[percentage] = {'controls_lp': controls, 'png_size': pixels, 'symbolic_label_top_lp':
+                                           wait_for(painted, f'painted Symbolic link label at {percentage}%', session)}
+                (result / 'link-scale.json').write_text(json.dumps(layouts, indent=2) + '\n')
+                reference = layouts[200]
+                assert all(phase['controls_lp'] == reference['controls_lp'] for phase in layouts.values()), layouts
+                assert all(abs(phase['symbolic_label_top_lp'] - reference['symbolic_label_top_lp']) <= 2
+                           for phase in layouts.values()), layouts
 
             press_control(None, 'Back')
             accessible(None, link.name)
@@ -378,9 +423,28 @@ def run_editor(stage, result, cpu, link_properties=False, scale_transition=False
             assert target.get_state_set().contains(Atspi.StateType.ENABLED)
             press_control(None, 'Open resolved target')
             accessible('link-opened-real-target', 'Text file', role=Atspi.Role.FRAME)
-            find('link-opened-real-target', 'Needle')
+            if link_scale:
+                # Sample the resolved document's second line without the
+                # refracting frame, title, pointer, or neighboring labels.
+                def target_ink():
+                    shot = frame('link-opened-real-target')
+                    with Image.open(shot) as image:
+                        if image.size != (540, 1200):
+                            return None
+                        box = tuple(round(v * 1.5) for v in (30, 141, 96, 165))
+                        crop = image.crop(box).convert('L')
+                    field = result / 'resolved-line.png'
+                    crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS).save(field)
+                    return subprocess.check_output(
+                        ['tesseract', field, 'stdout', '--psm', '7'], text=True, stderr=subprocess.DEVNULL,
+                        env=dict(env, OMP_THREAD_LIMIT='1'), timeout=5).strip() == 'Needle'
+
+                wait_for(target_ink, 'painted text in the resolved file', session)
+            else:
+                find('link-opened-real-target', 'Needle')
             assert link.is_symlink() and link.readlink() == Path(fixture.name) and fixture.read_text() == BASE
-            receipt = {'link': link.name, 'resolved': fixture.name, 'output_scale': 2, 'layouts': layouts,
+            receipt = {'link': link.name, 'resolved': fixture.name,
+                       'output_scale': state()['outputs'][0]['scale'], 'layouts': layouts,
                        'inspected_and_opened_real_target': True, 'back_to_files': True, 'cpu_requested': cpu}
             (result / 'receipt.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
             print(json.dumps(receipt, ensure_ascii=False))
@@ -659,11 +723,12 @@ def main():
     parser.add_argument('--cpu', action='store_true')
     scenario = parser.add_mutually_exclusive_group()
     scenario.add_argument('--link-properties', action='store_true', help='exercise a real symbolic link in Files')
+    scenario.add_argument('--link-scale', action='store_true', help='keep symbolic link properties through live DPI changes')
     scenario.add_argument('--scale-transition', action='store_true', help='compare editor ink after live DPI changes')
     options = parser.parse_args()
     options.artifacts.mkdir(parents=True, exist_ok=True)
     run_editor(options.stage.resolve(), options.artifacts.resolve(), options.cpu, options.link_properties,
-               options.scale_transition)
+               options.scale_transition, options.link_scale)
 
 
 if __name__ == '__main__':

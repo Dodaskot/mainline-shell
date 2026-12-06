@@ -48,28 +48,30 @@ static void mobile_link_info_caption(App *a,Rect view){
     mobile_caption_title(a,(Rect){back.x+key+8,title.y,volume.x-back.x-key-16,title.h},tr("Properties"));
 }
 
-static int mobile_link_info_value_height(const char *text,int width){
-    return desktop_layout(text,MOBILE_FONT_BODY,width,64,nx(MOBILE_LINK_VALUE_LINE),false)->lines*MOBILE_LINK_VALUE_LINE;
-}
-
-static int mobile_link_fact_label_height(const MobileLinkFact *fact,int width){
-    return 17*desktop_layout(tr(fact->label),MOBILE_FONT_SECONDARY,width,2,nx(17),false)->lines;
+static DesktopText *mobile_link_fact_text(const char *text,int width,bool label){
+    /* Measure and paint with the same fractional advances so the card
+       keeps its line breaks when its output scale changes. */
+    return desktop_layout_with_metrics(text,label?MOBILE_FONT_SECONDARY:MOBILE_FONT_BODY,width,label?2:64,
+                                       nx(label?17:MOBILE_LINK_VALUE_LINE),false,canvas_unit,true);
 }
 
 static int mobile_link_facts_height(const MobileLinkFact *facts,int count,int width){
     int height=0;
-    for(int n=0;n<count;n++)
-        height+=mobile_link_fact_label_height(&facts[n],width)+mobile_link_info_value_height(facts[n].value,width)+6;
+    for(int n=0;n<count;n++){
+        height+=mobile_link_fact_text(tr(facts[n].label),width,true)->lines*17;
+        height+=mobile_link_fact_text(facts[n].value,width,false)->lines*MOBILE_LINK_VALUE_LINE+6;
+    }
     return height;
 }
 
 static void mobile_link_draw_facts(App *a,const MobileLinkFact *facts,int count,int x,int y,int width){
     for(int n=0;n<count;n++){
-        int label_height=mobile_link_fact_label_height(&facts[n],width);
-        int value_height=mobile_link_info_value_height(facts[n].value,width);
-        mobile_home_label(a,(Rect){x,y,width,label_height},MOBILE_FONT_SECONDARY,2,MUTED,tr(facts[n].label),false);
-        mobile_home_label(a,(Rect){x,y+label_height,width,value_height},MOBILE_FONT_BODY,64,TEXT,facts[n].value,false);
-        y+=label_height+value_height+6;
+        DesktopText *label=mobile_link_fact_text(tr(facts[n].label),width,true);
+        desktop_paint_layout(a,nx(x),nx(y),MUTED,label);
+        y+=label->lines*17;
+        DesktopText *value=mobile_link_fact_text(facts[n].value,width,false);
+        desktop_paint_layout(a,nx(x),nx(y),TEXT,value);
+        y+=value->lines*MOBILE_LINK_VALUE_LINE+6;
     }
 }
 
@@ -110,7 +112,8 @@ static void render_mobile_link_info(App *a){
     int card_width=wide?(view.w-gap)/2:view.w;
     int link_width=wide?view.w-card_width-gap:view.w;
     int field_width=card_width-2*pad,link_field=link_width-2*pad;
-    int name_height=mobile_link_info_value_height(entry->name,field_width-MOBILE_ICON_LP-12);
+    int name_width=field_width-MOBILE_ICON_LP-12;
+    int name_height=mobile_link_fact_text(entry->name,name_width,false)->lines*MOBILE_LINK_VALUE_LINE;
     int title_height=MAX(key,name_height+20);
     int property_height=2*pad+title_height+gap+mobile_link_facts_height(facts,G_N_ELEMENTS(facts),field_width);
     int link_height=2*pad+mobile_link_facts_height(targets,G_N_ELEMENTS(targets),link_field);
@@ -128,8 +131,8 @@ static void render_mobile_link_info(App *a){
     desktop_settings_tile(a,info,0,20,0);
     mobile_link_glyph(a,info.x+pad,info.y+pad+(key-MOBILE_ICON_LP)/2);
     int name_x=info.x+pad+MOBILE_ICON_LP+12,header_y=info.y+pad;
-    mobile_home_label(a,(Rect){name_x,header_y,field_width-MOBILE_ICON_LP-12,name_height},
-                      MOBILE_FONT_BODY,64,TEXT,entry->name,false);
+    DesktopText *name=mobile_link_fact_text(entry->name,name_width,false);
+    desktop_paint_layout(a,nx(name_x),nx(header_y),TEXT,name);
     mobile_home_label(a,(Rect){name_x,header_y+name_height,field_width-MOBILE_ICON_LP-12,20},
                       MOBILE_FONT_SECONDARY,1,MUTED,tr("Symbolic link"),false);
     mobile_link_draw_facts(a,facts,G_N_ELEMENTS(facts),info.x+pad,header_y+title_height+gap,field_width);
