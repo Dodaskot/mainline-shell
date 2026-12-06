@@ -4115,14 +4115,15 @@ static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
 /* The theme's backdrop blurred, once per picture: the frost the phone's panes lie on. The picture is another one
    when the theme's own changes (a photo set as the background of the theme in use keeps the theme) and when the
    page's groups are laid over other parts of it (frame_backdrop_serial). */
+static uint32_t *pane_frost_pixels;
 static const uint32_t *pane_frost(App*a){
-    static uint32_t *frost;static const void *frost_theme;static const uint32_t *frost_wall;static unsigned frost_serial;
+    static const void *frost_theme;static const uint32_t *frost_wall;static unsigned frost_serial;
     const uint32_t *wall=theme_frame_backdrop(a);
     if(!wall)return NULL;
-    if(!frost&&!(frost=malloc((size_t)NW*NH*sizeof(uint32_t))))return NULL;
+    if(!pane_frost_pixels&&!(pane_frost_pixels=malloc((size_t)NW*NH*sizeof(uint32_t))))return NULL;
     if(frost_theme!=(const void*)ui_theme||frost_wall!=wall||frost_serial!=frame_backdrop_serial){
-        canvas_blur(frost,wall);frost_theme=ui_theme;frost_wall=wall;frost_serial=frame_backdrop_serial;}
-    return frost;
+        canvas_blur(pane_frost_pixels,wall);frost_theme=ui_theme;frost_wall=wall;frost_serial=frame_backdrop_serial;}
+    return pane_frost_pixels;
 }
 /* Glass's iridescent rim (the owner's render of the phone's home page): rose at the top left, lavender at the top
    right, mint down the left and apricot at the bottom right, brightest at the top. */

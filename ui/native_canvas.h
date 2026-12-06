@@ -400,7 +400,7 @@ static const unsigned char canvas_bayer[8][8]={{0,32,8,40,2,34,10,42},{48,16,56,
 static void canvas_backdrop(uint32_t*out,const uint8_t*source,int width,int height){
     static float top[3][CANVAS_MAX_WIDTH],bottom[3][CANVAS_MAX_WIDTH],noise[8][CANVAS_MAX_WIDTH];static bool noise_ready;
     /* Worked out once, not at every call (2026-11-14 review). */
-    if(!noise_ready){for(int y=0;y<8;y++)for(int x=0;x<NW;x++)noise[y][x]=(float)canvas_bayer[y][x&7]/64.f;noise_ready=true;}
+    if(!noise_ready){for(int y=0;y<8;y++)for(int x=0;x<CANVAS_MAX_WIDTH;x++)noise[y][x]=(float)canvas_bayer[y][x&7]/64.f;noise_ready=true;}
     int mixed=-1;
     for(int y=0;y<NH;y++){
         /* Keep the original backdrop on fixed pages. Reflect it below the
@@ -470,14 +470,15 @@ static void canvas_blur(uint32_t*restrict out,const uint32_t*restrict source){
     }
     for(int x=0;x<NW;x++){
         int position=2*x+1-BLUR_STEP,cell=position<0?-1:position/(2*BLUR_STEP);
-        weight[x]=position-cell*2*BLUR_STEP;first[x]=cell<0?0:cell;second[x]=cell+1<BLUR_W?cell+1:BLUR_W-1;
+        weight[x]=position-cell*2*BLUR_STEP;
+        first[x]=cell<0?0:cell<BLUR_W?cell:BLUR_W-1;second[x]=cell+1<BLUR_W?cell+1:BLUR_W-1;
         for(int y=0;y<8;y++)noise[y][x]=(uint32_t)canvas_bayer[y][x&7]*64u;
     }
     int mixed=-2;
     for(int y=0;y<NH;y++){
         int position=2*y+1-BLUR_STEP,cell=position<0?-1:position/(2*BLUR_STEP);uint32_t fall=(uint32_t)(position-cell*2*BLUR_STEP),rise=16u-fall;
         if(cell!=mixed){
-            mixed=cell;int top=cell<0?0:cell,bottom=cell+1<BLUR_H?cell+1:BLUR_H-1;
+            mixed=cell;int top=cell<0?0:cell<BLUR_H?cell:BLUR_H-1,bottom=cell+1<BLUR_H?cell+1:BLUR_H-1;
             for(int c=0;c<3;c++)for(int x=0;x<NW;x++){
                 uint32_t right=(uint32_t)weight[x],left=16u-right;
                 upper[c][x]=plane[c][top][first[x]]*left+plane[c][top][second[x]]*right;

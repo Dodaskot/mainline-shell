@@ -130,6 +130,7 @@ typedef struct ShellWayland {
     pid_t browser_focus_pid;
     bool square_frame;
     bool mobile,mobile_apps,mobile_activated,mobile_keyboard_target;
+    int canvas_scale_rejected;
     char pid_path[PATH_LEN];
     int pid_fd;
 } ShellWayland;
@@ -609,6 +610,7 @@ static void shell_wl_preferred_scale(void *data,struct wp_fractional_scale_v1 *f
     ShellWayland *w=data;
     if(scale&&w->page.preferred_scale!=scale){
         w->page.preferred_scale=scale;
+        w->canvas_scale_rejected=0;
         shell_wl_refresh_strip_size(w);
         w->app->dirty=true;
     }
@@ -3096,9 +3098,10 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         fprintf(stderr,"shell-profile submit frame=%u draw_us=%" PRIu64 " helper_us=%" PRIu64 " copy_us=%" PRIu64 " compose_us=%" PRIu64 " light_only=%d\n",
             w->page.submitted+1,(start_ns-shell_profile.draw_ns)/1000,(read_ns-start_ns)/1000,(copy_ns-read_ns)/1000,(composed-copy_ns)/1000,light_only);
         if(read_ns!=start_ns)
-            fprintf(stderr,"shell-profile glass frame=%u upload_us=%u draw_us=%u requested_rows=%u light_stamp=%u light=%a,%a,%a\n",
+            fprintf(stderr,"shell-profile glass frame=%u upload_us=%u draw_us=%u requested_rows=%u light_stamp=%u light=%a,%a,%a canvas_scale=%d helper_raster=%ux%u\n",
                     w->page.submitted+1,gg.last.upload_us,gg.last.draw_us,rows?rows:(unsigned)NH,
-                    glass_live.stamp,(double)glass_live.azimuth,(double)glass_live.height_exact,(double)glass_live.power_exact);
+                    glass_live.stamp,(double)glass_live.azimuth,(double)glass_live.height_exact,(double)glass_live.power_exact,
+                    canvas_scale,gg.sh->w,gg.sh->h);
         profile_commit(w->page.surface,w->page.submitted+1);
     }
     if(b->alpha&&w->mobile)shell_wl_cut_out_cards(b,w);
@@ -3314,6 +3317,74 @@ static void mobile_edge_update(bool wanted){
         mobile_panel_edge=NULL;mobile_edge_down=false;
     }
 }
+
+/* Live scale changes keep the UI model and Wayland surfaces. Replace the
+ * software rasters together so input, snapshots and optics share one grid. */
+static bool shell_wl_retarget_mobile_canvas(ShellWayland *w){
+    if(!w->mobile||!w->page.configured)return false;
+    const char *forced=getenv("MAINLINE_SHELL_CANVAS_DENSITY");
+    if(forced&&forced[0])return false;
+    uint32_t preferred=w->page.viewport?w->page.preferred_scale:(uint32_t)w->page.scale*SHELL_SCALE_DENOMINATOR;
+    if(!preferred)return false;
+    int scale=(int)CLAMP(preferred,CANVAS_SCALE_ONE,2u*CANVAS_SCALE_ONE);
+    if(scale==canvas_scale||scale==w->canvas_scale_rejected)return false;
+
+    App *a=w->app;
+    int width=CW*scale/CANVAS_SCALE_ONE,height=CH*scale/CANVAS_SCALE_ONE;
+    struct {
+        uint32_t **current;
+        bool preserve;
+        uint32_t *replacement;
+    } raster[]={
+        {&a->pixels,true,NULL},
+        {&a->backdrop,false,NULL},
+        {&a->tr.from,false,NULL},
+        {&a->tr.to,false,NULL},
+        {&a->qs.backdrop,true,NULL},
+        {&a->menu_backdrop,true,NULL},
+        {&a->lock_backdrop,true,NULL},
+        {&a->web_menu_plain,true,NULL},
+    };
+    for(unsigned i=0;i<G_N_ELEMENTS(raster);i++){
+        if(!*raster[i].current)continue;
+        raster[i].replacement=malloc((size_t)width*height*sizeof(uint32_t));
+        if(!raster[i].replacement){
+            for(unsigned k=0;k<i;k++)free(raster[k].replacement);
+            w->canvas_scale_rejected=scale;
+            fprintf(stderr,"mainline-shell: cannot allocate a mobile canvas at %d/120\n",scale);
+            return false;
+        }
+    }
+
+    gg_client_stop(false);
+    gg_synced=gg_light_dirty=false;
+    transition_cancel(a);
+    optical_begin(NULL);
+    for(unsigned i=0;i<G_N_ELEMENTS(raster);i++){
+        uint32_t *old=*raster[i].current,*replacement=raster[i].replacement;
+        /* A frozen image underneath a modal keeps its contents until the
+         * modal closes. Interactive controls are painted again from their layout. */
+        if(raster[i].preserve&&old)
+            compose_native_stride(old,NW,replacement,width,height,0,0,width,height);
+        free(old);
+        *raster[i].current=replacement;
+    }
+    g_clear_pointer(&a->tr.soft_from,free);g_clear_pointer(&a->tr.soft_to,free);
+    g_clear_pointer(&a->shell.glass,free);a->shell.glass_theme=NULL;
+    g_clear_pointer(&pane_frost_pixels,free);
+    g_clear_pointer(&aero_bar_glass,free);aero_bar_theme=NULL;
+    g_clear_pointer(&aero_base,free);
+    g_clear_pointer(&a->w7.snap,free);g_clear_pointer(&a->w7.scratch,free);a->w7.anim=W7_ANIM_NONE;
+    free(w->reflow_backdrop.pixels);w->reflow_backdrop=(ShellReflowBackdrop){0};
+    g_clear_pointer(&w->surface_canvas,free);
+    for(unsigned i=0;i<G_N_ELEMENTS(w->surfaces);i++)shell_wl_surface_damage(w->surfaces[i]);
+    canvas_set_density(scale);
+    theme_backdrop(a);
+    a->dirty=true;
+    if(shell_profile.enabled)fprintf(stderr,"shell-profile mobile canvas scale=%d raster=%dx%d\n",scale,NW,NH);
+    return true;
+}
+
 static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_helper,const char*gpu_libs){
     if(geteuid()==0){fprintf(stderr,"mainline-shell: run the Wayland session as an ordinary user\n");return 2;}
     if(shell_wl_mode)return shell_wl_mode_run(a,smoke_frames);
@@ -3441,6 +3512,10 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         hold_tick(a);
         mobile_dock_tick(a);
         {int minute=(int)(time(NULL)/60);if(minute!=a->clock_minute){a->clock_minute=minute;a->dirty=true;}}
+        if(shell_wl_retarget_mobile_canvas(w)){
+            start_gpu=a->glass_gpu&&desktop_gpu_available();
+            gpu_deadline=0;
+        }
         if(start_gpu&&w->page.callbacks){
             start_gpu=false;
             if(a->glass_gpu&&gg.sock<0&&gg_client_spawn(gpu_helper,gpu_libs,-1)){

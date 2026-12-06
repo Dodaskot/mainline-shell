@@ -18,20 +18,24 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, artifacts, gpu, maximum_startup):
+def exercise(stage, artifacts, gpu, maximum_startup, maximum_live):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"theme": "daylight", "language": 0, "glass_motion": False,
-                                    "effects": 2 if maximum_startup else 1}))
+                                    "effects": 2 if maximum_startup or maximum_live else 1}))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
-    if maximum_startup:
+    if maximum_startup or maximum_live:
         env["A22X_GPU_PANES"] = "1"
-        fixture = Path(env["HOME"]) / "Native scale.txt"
+        folder = Path(env["HOME"])
+        if maximum_live:
+            folder /= "DPI folder"
+            folder.mkdir()
+        fixture = folder / "Native scale.txt"
         fixture.write_text("Visible file on the native optical grid.\n")
     trace = artifacts / "shell.log"
     phases = {}
@@ -75,6 +79,66 @@ def exercise(stage, artifacts, gpu, maximum_startup):
 
             wait_for(painted, f"painted {name}", shell)
 
+        def open_files():
+            import gi
+            gi.require_version("Atspi", "2.0")
+            from gi.repository import Atspi, GLib
+
+            Atspi.init()
+
+            def child(parent, name):
+                if parent is None:
+                    return None
+                parent.clear_cache()
+                try:
+                    return next((node for index in range(parent.get_child_count())
+                                 if (node := parent.get_child_at_index(index)) and node.get_name() == name), None)
+                except GLib.Error:
+                    return None
+
+            app = wait_for(lambda: child(Atspi.get_desktop(0), "Mainline Shell"), "Mainline accessibility", shell)
+
+            def control(page, name):
+                return child(child(app, page), name)
+
+            files = wait_for(lambda: control("Home", "Files"), "Home Files button", shell)
+            assert files.do_action(0)
+            if maximum_live:
+                directory = wait_for(lambda: control("Files", folder.name), "DPI folder", shell)
+                assert directory.do_action(0)
+
+            def files_state():
+                page = child(app, "Files")
+                sort = child(page, "Sort by")
+                if sort is None or child(page, fixture.name) is None:
+                    return None
+                size = sort.get_extents(Atspi.CoordType.WINDOW)
+                assert size.height == 48, size
+                return {"row": fixture.name, "sort_height_lp": size.height}
+
+            wait_for(files_state, "painted file row and toolbar", shell)
+            return control, files_state
+
+        def maximum_frame(scale, logical, offset, name):
+            rows = math.floor(logical[1] * scale)
+            source = (round(scale * 120), math.floor(720 * scale), math.floor(1600 * scale))
+
+            def presented():
+                log = trace.read_text()
+                assert "CPU material fallback" not in log
+                log = log[offset:]
+                for frame in re.finditer(r"shell-profile glass frame=(\d+) [^\n]* requested_rows=(\d+)[^\n]*", log):
+                    if int(frame[2]) != rows:
+                        continue
+                    profile = re.search(r"canvas_scale=(\d+) helper_raster=(\d+)x(\d+)", frame[0])
+                    if not profile or tuple(map(int, profile.groups())) != source:
+                        continue
+                    if re.search(r"shell-profile presented frame=" + frame[1] + r"\b", log[frame.end():]):
+                        return {"painted_rows": rows, "frame": int(frame[1]), "source": list(source)}
+                return None
+
+            return wait_for(presented, f"{name} Maximum presentation at {scale}×", shell)
+
         # Use odd logical extents to exercise the edge where configure sizes
         # round to the nearest pixel while the source canvas floors them.
         logical = (543, 1203) if maximum_startup else (540, 1200)
@@ -93,7 +157,9 @@ def exercise(stage, artifacts, gpu, maximum_startup):
             ("200", 2, (1080, 2400), "normal", (540, 1200)),
             ("100", 1, (540, 1200), "normal", (540, 1200)),
         )
+        files_state = None
         for name, scale, mode, transform, logical in steps:
+            offset = len(trace.read_text())
             start = 0
             if name != cold_name:
                 start = len(frames())
@@ -103,7 +169,30 @@ def exercise(stage, artifacts, gpu, maximum_startup):
                         "destination": logical}
             phases[name] = wait_for(lambda: expected if expected in frames()[start:] else None,
                                     f"{name} native {expected}", shell)
+            if maximum_live:
+                if files_state is None:
+                    control, files_state = open_files()
+                phases[name]["files"] = wait_for(files_state, "same Files folder after output change", shell)
+                phases[name]["maximum"] = maximum_frame(scale, logical, offset, name)
             capture(name, pixels)
+
+        if maximum_live:
+            panel = wait_for(lambda: control("Files", "Panel"), "Files status bar Panel", shell)
+            assert panel.do_action(0)
+            wait_for(lambda: control("Panel", "Close"), "Panel over Files", shell)
+            capture("panel-100", (540, 1200))
+            offset = len(trace.read_text())
+            resize(1.25, (675, 1500), "normal")
+            panel_frame = maximum_frame(1.25, (540, 1200), offset, "rescaled Panel")
+            close = wait_for(lambda: control("Panel", "Close"), "Panel still open at 125%", shell)
+            capture("panel-125", (675, 1500))
+            assert close.do_action(0)
+            phases["panel"] = {"maximum": panel_frame, "files_after_close": wait_for(
+                files_state, "same Files folder after closing the rescaled Panel", shell)}
+            capture("files-after-panel", (675, 1500))
+            phases["shell_pid"] = shell.pid
+            (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            return
 
         if maximum_startup:
             rows = math.floor(logical[1] * cold_scale)
@@ -120,34 +209,12 @@ def exercise(stage, artifacts, gpu, maximum_startup):
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             assert phases["maximum"] == {"painted_rows": rows, "canvas_scale": cold_scale}, phases
 
-            import gi
-            gi.require_version("Atspi", "2.0")
-            from gi.repository import Atspi, GLib
-
-            Atspi.init()
-
-            def child(parent, name):
-                if parent is None:
-                    return None
-                parent.clear_cache()
-                try:
-                    return next((node for index in range(parent.get_child_count())
-                                 if (node := parent.get_child_at_index(index)) and node.get_name() == name), None)
-                except GLib.Error:
-                    return None
-
-            app = wait_for(lambda: child(Atspi.get_desktop(0), "Mainline Shell"), "Mainline accessibility", shell)
-            files = wait_for(lambda: child(child(app, "Home"), "Files"), "Home Files button", shell)
             offset = len(trace.read_text())
-            assert files.do_action(0)
-            sort = wait_for(lambda: child(child(app, "Files"), "Sort by"), "Files toolbar", shell)
-            wait_for(lambda: child(child(app, "Files"), fixture.name), "painted file row", shell)
-            sort_height = sort.get_extents(Atspi.CoordType.WINDOW).height
-            assert sort_height == 48, sort_height
+            _, files_state = open_files()
             wait_for(lambda: "shell-profile glass frame=" in trace.read_text()[offset:],
                      "Maximum frame on Files", shell)
             capture("maximum-files", cold_mode)
-            phases["maximum-files"] = {"row": fixture.name, "sort_height_lp": sort_height}
+            phases["maximum-files"] = files_state()
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             return
 
@@ -195,9 +262,11 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--gpu", action="store_true", help="use the staged glass helper")
-    parser.add_argument("--maximum-startup", type=float, choices=(1., 1.25, 1.5, 2.),
+    grouping = parser.add_mutually_exclusive_group()
+    grouping.add_argument("--maximum-startup", type=float, choices=(1., 1.25, 1.5, 2.),
                         help="also require native Maximum helper input at a fresh output scale")
+    grouping.add_argument("--maximum-live", action="store_true", help="keep Files open across live GPU raster changes")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or bool(args.maximum_startup),
-             args.maximum_startup)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or args.maximum_live or bool(args.maximum_startup),
+             args.maximum_startup, args.maximum_live)
