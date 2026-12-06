@@ -611,20 +611,26 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             card = wait_for(lambda: home("Applications", "Bands fixture"), "external XDG search result", shell)
             phases["apps-350"] = verify_mobile_search(home, "Applications", "apps-350", 3.5, (1260, 2800), material_offset)
             area = card.get_extents(Atspi.CoordType.WINDOW)
-            icon_y = (area.height - 24) // 2 if area.height == 48 else 15
-            x, y = (math.floor(value * 3.5 + .5) for value in (area.x + 16, area.y + icon_y))
-            crop = (x, y, x + 84, y + 84)
+            row = area.height == 48
+            glyph = 24 if row else 36
+            icon_x, icon_y = (16, (area.height - 24) // 2) if row else ((area.width - glyph) // 2, 17)
+            x, y = (math.floor(value * 3.5 + .5) for value in (area.x + icon_x, area.y + icon_y))
+            physical = round(glyph * 3.5)
+            crop = (x, y, x + physical, y + physical)
             with Image.open(artifacts / "apps-350.png") as screen:
                 sample = screen.crop(crop).convert("RGB")
             sample.save(artifacts / "apps-xdg-350.png")
             red, green = [(int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)) for value in bands]
-            sharp = sum(sample.getpixel((col, row)) == (red, green)[((col - 8) // 2) % 2]
-                        for row in range(20, 64) for col in range(8, 76))
-            total = 44 * 68
+            stride = physical // 42
+            left, right = 4 * stride, 38 * stride
+            top, bottom = 10 * stride, 32 * stride
+            sharp = sum(sample.getpixel((col, py)) == (red, green)[((col - left) // stride) % 2]
+                        for py in range(top, bottom) for col in range(left, right))
+            total = (right - left) * (bottom - top)
             (artifacts / "xdg-350.json").write_text(json.dumps({"crop": crop, "exact_pixels": sharp,
                                                               "sampled_pixels": total}, indent=2) + "\n")
             assert sharp >= total * .95, (sharp, total)
-            assert f"mobile-apps-symbol {x} {y} 84 app-icon xdg\n" in material.read_text()
+            assert f"mobile-apps-symbol {x} {y} {physical} app-icon xdg\n" in material.read_text()
             assert card.do_action(0)
             wait_for(launched.exists, "Gio launched the selected .desktop entry", shell)
             assert wait_for(lambda: home("Applications", "Home"), "Apps Home key", shell).do_action(0)

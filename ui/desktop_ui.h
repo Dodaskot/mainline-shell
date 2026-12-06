@@ -20,7 +20,7 @@ enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_PREVIOUS,D_NEXT,D_BROWSER,
 #define APP_BATCH 24
 #define APP_GRID_COLS 3
 #define APP_GRID_STEP 174
-#define APP_VISIBLE 40
+#define APP_VISIBLE 96
 #define APP_ID_LEN 512
 
 static int home_touch_target_lp=DESKTOP_CONTROL_LP;

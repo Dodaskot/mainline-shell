@@ -380,7 +380,8 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     assert portrait_search[3] == 48, portrait_search
     apps_before = {name: box(element(apps, name, Atspi.Role.PUSH_BUTTON))
                    for name in ("Files", "Browser", "Terminal", "Player")}
-    assert {extent[2:] for extent in apps_before.values()} == {(158, 105)}, apps_before
+    assert {extent[2:] for extent in apps_before.values()} == {(101, 104)}, apps_before
+    assert len({apps_before[name][0] for name in ("Files", "Browser", "Terminal")}) == 3, apps_before
     screenshot("apps-logical-portrait")
 
     tap(apps, "Search applications", Atspi.Role.ENTRY)
@@ -496,7 +497,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         screenshot("apps-ime-side-result")
         resize(636, 1386)
         short_search["636x1386"] = wait_for(lambda: result_with_keyboard(False), "restored search with keyboard", session)
-        assert short_search["636x1386"]["result"][2:] == (192, 128)
+        assert short_search["636x1386"]["result"][2:] == (90, 104)
         tap(apps, "Enter")
         wait_for(lambda: named(apps, "Enter") is None, "restored search without keyboard", session)
         assert Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1) == "ter"
