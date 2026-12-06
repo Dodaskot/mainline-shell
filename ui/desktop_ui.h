@@ -63,6 +63,8 @@ static struct {
     uint32_t task_ids[WINDOW_ACTION_CAPACITY];
     pid_t pid;bool catalog_job,hide_after,locker,system_keyboard,config_failed;
     uint64_t checked_at,save_at,job_started;
+    struct timespec app_lens_seen;
+    bool app_lens_pending;
     char config_path[PATH_LEN],result_path[PATH_LEN],os_name[192],last_config[1024];
 } desktop_state = {.pins = {0, 1, 2, 3}};
 
@@ -104,6 +106,33 @@ static void desktop_load_pins(const Json *json) {
     memcpy(desktop_state.pins, order, sizeof(order));
 }
 
+static int desktop_config_app_lens(const Json *j){
+    char name[GG_ICON_NAME];
+    jstring(j,0,"app_icon_shape",name,sizeof(name));
+    int shape=app_lens_shape(name);
+    return shape>=0?shape:APP_LENS_CONTINUOUS;
+}
+
+static void desktop_refresh_app_lens(App *a){
+    if(desktop_state.app_lens_pending)return;
+    struct stat st;
+    if(stat(desktop_state.config_path,&st)<0)return;
+    struct timespec seen=desktop_state.app_lens_seen;
+    if(st.st_mtim.tv_sec==seen.tv_sec&&st.st_mtim.tv_nsec==seen.tv_nsec)return;
+    char *data=desktop_read_json(desktop_state.config_path);
+    if(!data)return;
+    JsonToken tokens[160];Json j;
+    if(json_parse(&j,data,tokens,160)>0){
+        int shape=desktop_config_app_lens(&j);
+        desktop_state.app_lens_seen=st.st_mtim;
+        if(shape!=mainline_app_lens_shape){
+            mainline_app_lens_shape=shape;
+            a->dirty=true;
+        }
+    }
+    free(data);
+}
+
 static void desktop_prefs_load(App*a){
     char*data=desktop_read_json(desktop_state.config_path);if(!data)return;
     JsonToken tokens[160];Json j;if(json_parse(&j,data,tokens,160)>0){
@@ -118,10 +147,7 @@ static void desktop_prefs_load(App*a){
         for(int k=0;k<MAINLINE_GLASS_LIGHT_CONTROLS;k++)glass_setting_set(k,(int)json_uint(&j,json_get(&j,0,keys[k]),glass_setting(k)));
         glass_mirror_wanted=json_bool(&j,json_get(&j,0,"glass_mirror"),1);
         glass_refraction_wanted=json_bool(&j,json_get(&j,0,"glass_refraction"),1);
-        char icon_shape[GG_ICON_NAME];
-        jstring(&j,0,"app_icon_shape",icon_shape,sizeof(icon_shape));
-        int shape=app_lens_shape(icon_shape);
-        mainline_app_lens_shape=shape>=0?shape:APP_LENS_CONTINUOUS;
+        mainline_app_lens_shape=desktop_config_app_lens(&j);
         a->glass_gpu=json_bool(&j,json_get(&j,0,"glass_gpu"),true);
         a->glass_motion=json_bool(&j,json_get(&j,0,"glass_motion"),true);
     }free(data);
@@ -179,19 +205,39 @@ static void desktop_lock_wallpaper(App *a){
 }
 static void desktop_prefs_save(App*a){
     if(!desktop_state.config_path[0])return;
+    desktop_refresh_app_lens(a);
     desktop_lock_wallpaper(a);
+    /* Compare only the local preferences. A shape changed by another window
+       needs a repaint but must not trigger a write of older local settings. */
     char data[1024];int length=snprintf(data,sizeof(data),
-        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_mirror\":%s,\"glass_refraction\":%s,\"app_icon_shape\":\"%s\",\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
-        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_mirror_wanted?"true":"false",glass_refraction_wanted?"true":"false",app_lens_ids[mainline_app_lens_shape],a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
+        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_mirror\":%s,\"glass_refraction\":%s,\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]",
+        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_mirror_wanted?"true":"false",glass_refraction_wanted?"true":"false",a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
         desktop_state.pins[0],desktop_state.pins[1],desktop_state.pins[2],desktop_state.pins[3]);
-    if(length<0||(size_t)length>=sizeof(data)||!strcmp(data,desktop_state.last_config))return;
-    char temporary[PATH_LEN];if(snprintf(temporary,sizeof(temporary),"%s.%ld.tmp",desktop_state.config_path,(long)getpid())>=(int)sizeof(temporary))return;
+    if(length<0||(size_t)length>=sizeof(data)||
+       (!desktop_state.app_lens_pending&&!strcmp(data,desktop_state.last_config)))return;
+    char temporary[PATH_LEN],lock_path[PATH_LEN];
+    if(snprintf(temporary,sizeof(temporary),"%s.%ld.tmp",desktop_state.config_path,(long)getpid())>=(int)sizeof(temporary)||
+       snprintf(lock_path,sizeof(lock_path),"%s.lock",desktop_state.config_path)>=(int)sizeof(lock_path))return;
+    int guard=open(lock_path,O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
+    if(guard<0){
+        if(!desktop_state.config_failed){toast(a,"Settings could not be saved");desktop_state.config_failed=true;}
+        return;
+    }
+    if(flock(guard,LOCK_EX|LOCK_NB)<0){close(guard);return;}
+    desktop_refresh_app_lens(a);
+    int suffix=snprintf(data+length,sizeof(data)-(size_t)length,
+                        ",\"app_icon_shape\":\"%s\"}\n",app_lens_ids[mainline_app_lens_shape]);
+    if(suffix<0||(size_t)suffix>=sizeof(data)-(size_t)length){close(guard);return;}
+    size_t total=(size_t)(length+suffix);
     int fd=open(temporary,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);bool ok=fd>=0;
-    if(fd>=0){size_t done=0;while(done<(size_t)length){ssize_t n=write(fd,data+done,(size_t)length-done);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}done+=(size_t)n;}if(fsync(fd)<0)ok=false;if(close(fd)<0)ok=false;}
+    if(fd>=0){size_t done=0;while(done<total){ssize_t n=write(fd,data+done,total-done);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}done+=(size_t)n;}if(fsync(fd)<0)ok=false;if(close(fd)<0)ok=false;}
     if(ok)ok=rename(temporary,desktop_state.config_path)==0;
+    close(guard);
     if(!ok){unlink(temporary);if(!desktop_state.config_failed){toast(a,"Settings could not be saved");desktop_state.config_failed=true;}}
     else{
+        data[length]=0;
         copy(desktop_state.last_config,sizeof(desktop_state.last_config),data);
+        desktop_state.app_lens_pending=false;
         desktop_state.config_failed=false;
         if(desktop_mobile_session)wayland_mobile_preferences_changed();
     }
@@ -1283,6 +1329,7 @@ static bool desktop_action(App*a,int id){
     if(!desktop_mode)return false;
     if(id>=D_APP_LENS&&id<D_APP_LENS+APP_LENS_COUNT){
         mainline_app_lens_shape=id-D_APP_LENS;
+        desktop_state.app_lens_pending=true;
         desktop_prefs_save(a);
         a->dirty=true;
         return true;

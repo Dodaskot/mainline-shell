@@ -885,6 +885,24 @@ int main(int argc,char **argv){
     glass_setting_set(0,glass_ranges[0].initial);glass_mirror_wanted=false;a->glass_motion=false;
     desktop_prefs_save(a);assert(!desktop_state.config_failed);
     struct stat saved;assert(stat(desktop_state.config_path,&saved)==0&&S_ISREG(saved.st_mode)&&!(saved.st_mode&0077));
+    char prefs_lock[PATH_LEN];
+    assert(snprintf(prefs_lock,sizeof(prefs_lock),"%s.lock",desktop_state.config_path)<(int)sizeof(prefs_lock));
+    int guard=open(prefs_lock,O_RDWR|O_CLOEXEC);
+    assert(guard>=0&&flock(guard,LOCK_EX|LOCK_NB)==0);
+    assert(desktop_action(a,D_APP_LENS+APP_LENS_CIRCLE)&&desktop_state.app_lens_pending);
+    char *persisted=desktop_read_json(desktop_state.config_path);
+    assert(persisted&&strstr(persisted,"app-lens-continuous"));free(persisted);
+    assert(close(guard)==0);
+    desktop_prefs_save(a);
+    assert(!desktop_state.app_lens_pending);
+    /* A renderer with an old selection refreshes it before saving another preference. */
+    mainline_app_lens_shape=APP_LENS_SQUARE;
+    desktop_state.app_lens_seen=(struct timespec){0};
+    glass_refraction_wanted=false;
+    desktop_prefs_save(a);
+    assert(mainline_app_lens_shape==APP_LENS_CIRCLE);
+    persisted=desktop_read_json(desktop_state.config_path);
+    assert(persisted&&strstr(persisted,"app-lens-circle"));free(persisted);
     assert(theme_select(a,themes[0].code));ui_terminal=&terminal_schemes[0];ui_language=0;
     ui_effects=0;a->nav_mode=NAV_GESTURES;glass_mirror_wanted=true;a->glass_motion=true;
     desktop_prefs_load(a);
