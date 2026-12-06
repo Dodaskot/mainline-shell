@@ -206,25 +206,6 @@ static void window_geometry_begin(struct mainline_toplevel *window, struct wlr_b
     wl_event_source_timer_update(server->transition_timer, WINDOW_MOTION_TICK_MS);
 }
 
-static struct wlr_box window_geometry_sample(struct window_geometry_motion *motion, double progress) {
-    double square=progress*progress;
-    double ease=square*(3-2*progress);
-    double tangent=progress*(1-progress)*(1-progress);
-    double ease_rate=6*progress*(1-progress)/motion->duration;
-    double tangent_rate=(1-progress)*(1-3*progress);
-    const struct wlr_box from=motion->from, to=motion->target;
-    const int origin[]={from.x,from.y,from.width,from.height};
-    const int target[]={to.x,to.y,to.width,to.height};
-    int next[4];
-    for (size_t i=0; i<4; i++) {
-        double delta=(double)target[i]-origin[i];
-        double velocity=motion->initial_velocity[i];
-        next[i]=(int)lround(origin[i]+delta*ease+velocity*motion->duration*tangent);
-        motion->velocity[i]=delta*ease_rate+velocity*tangent_rate;
-    }
-    return (struct wlr_box){next[0],next[1],next[2]>0?next[2]:1,next[3]>0?next[3]:1};
-}
-
 static void window_geometry_tick(struct mainline_server *server, uint64_t now) {
     const bool held = window_geometry_has_contact(server);
     struct window_geometry_motion *motion, *next;
@@ -260,7 +241,8 @@ static void window_geometry_tick(struct mainline_server *server, uint64_t now) {
             continue;
         }
         double progress = (double)elapsed / motion->duration;
-        struct wlr_box box = window_geometry_sample(motion, progress);
+        struct wlr_box box=window_motion_sample(motion->from,motion->target,motion->duration,
+            motion->initial_velocity,motion->velocity,progress);
         if (!wlr_box_equal(&box, &motion->next)) {
             motion->next = box;
             window_geometry_schedule(motion);

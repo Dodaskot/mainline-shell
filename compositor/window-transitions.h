@@ -15,6 +15,8 @@ enum {
     WINDOW_SNAPSHOT_MAX_PIXELS = 8 * 1024 * 1024,
 };
 
+struct window_dock_motion;
+
 struct window_transition {
     struct wl_list link;
     struct wlr_scene_tree *tree;
@@ -24,7 +26,31 @@ struct window_transition {
     unsigned duration;
     float from, to, opacity;
     bool snapshot, awaiting_unmap;
+    struct window_dock_motion *dock;
 };
+
+static void window_dock_motion_tick(struct window_transition *transition,double progress);
+
+/* A cubic path joins the rendered geometry and its current velocity to an
+ * endpoint at rest. The same path is used when a retained buffer heads to the dock. */
+static struct wlr_box window_motion_sample(struct wlr_box from,struct wlr_box to,unsigned duration,
+        const double initial_velocity[4],double velocity[4],double progress) {
+    double square=progress*progress;
+    double ease=square*(3-2*progress);
+    double tangent=progress*(1-progress)*(1-progress);
+    double ease_rate=6*progress*(1-progress)/duration;
+    double tangent_rate=(1-progress)*(1-3*progress);
+    const int origin[]={from.x,from.y,from.width,from.height};
+    const int target[]={to.x,to.y,to.width,to.height};
+    int next[4];
+    for (size_t i=0; i<4; i++) {
+        double delta=(double)target[i]-origin[i];
+        double initial=initial_velocity[i];
+        next[i]=(int)lround(origin[i]+delta*ease+initial*duration*tangent);
+        velocity[i]=delta*ease_rate+initial*tangent_rate;
+    }
+    return (struct wlr_box){next[0],next[1],next[2]>0?next[2]:1,next[3]>0?next[3]:1};
+}
 
 static uint64_t window_motion_clock(void) {
     struct timespec time;
@@ -124,6 +150,7 @@ static void window_transition_finish(struct window_transition *transition) {
             window_tree_opacity(&transition->tree->node, 1);
         }
     }
+    free(transition->dock);
     free(transition);
 }
 
@@ -143,6 +170,9 @@ static int window_transition_tick(void *data) {
             window_transition_finish(transition);
         } else if (!transition->awaiting_unmap) {
             float t = (float)elapsed / (float)transition->duration;
+            if (transition->dock) {
+                window_dock_motion_tick(transition,t);
+            }
             float eased = t * t * (3.f - 2.f * t);
             transition->opacity = transition->from + (transition->to - transition->from) * eased;
             window_tree_opacity(&transition->tree->node, transition->opacity);
@@ -262,22 +292,15 @@ static struct wlr_scene_tree *window_snapshot_create(struct mainline_toplevel *w
     return snapshot.tree;
 }
 
-static void window_animate_visibility(struct mainline_toplevel *window, bool show) {
+static void window_animate_map(struct mainline_toplevel *window) {
     struct mainline_server *server = window->server;
     unsigned duration = window_motion_duration(window);
-    float opacity = window->transition ? window->transition->opacity : (show ? 0.f : 1.f);
+    float opacity = window->transition ? window->transition->opacity : 0.f;
     window_transition_finish(window->transition);
     if (!duration || wl_list_length(&server->transitions) >= WINDOW_MOTION_MAX_JOBS) {
         return;
     }
-    struct wlr_scene_tree *tree = show ? window->scene_tree : window_visibility_snapshot(window);
-    if (!tree) {
-        return;
-    }
-    if (window_transition_start(server, &window->transition, tree, !show, false,
-            duration, opacity, show ? 1.f : 0.f) && !show) {
-        wlr_scene_node_set_enabled(&tree->node, true);
-    }
+    window_transition_start(server, &window->transition, window->scene_tree, false, false, duration, opacity, 1.f);
 }
 
 static void request_window_close(struct mainline_toplevel *window) {

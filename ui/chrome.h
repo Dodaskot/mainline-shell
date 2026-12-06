@@ -33,6 +33,7 @@ static struct {
     DockWidth dock_width;
     uint32_t focused_window;
     unsigned group_windows[CHROME_ITEMS];
+    int window_items[DESKTOP_CLIENT_WINDOWS];
     ChromeItem items[CHROME_ITEMS];
     int item_count;
     unsigned revision;          /* desktop_client.revision drawn */
@@ -127,6 +128,7 @@ static void chrome_read_pins(char pins[][APP_ID_LEN],int *count,int capacity){
 static void chrome_collect(void){
     chrome.item_count=0;
     memset(chrome.group_windows,0,sizeof(chrome.group_windows));
+    for(unsigned n=0;n<G_N_ELEMENTS(chrome.window_items);n++)chrome.window_items[n]=-1;
     chrome_item("home");chrome_item("apps");
     char pins[CHROME_ITEMS][APP_ID_LEN];int count;
     chrome_read_pins(pins,&count,CHROME_ITEMS);
@@ -159,6 +161,7 @@ static void chrome_collect(void){
         if(!window->app_id[0])continue;
         ChromeItem *item=chrome_item(window->app_id);
         if(!item)continue;
+        chrome.window_items[n]=(int)(item-chrome.items);
         if(!item->window)item->window=window->id;
         item->running=true;
         chrome.group_windows[item-chrome.items]++;

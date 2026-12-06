@@ -301,6 +301,9 @@ struct mainline_toplevel {
 	bool server_decoration;
 	struct window_transition *transition, *closing;
 	struct window_geometry_motion *geometry_motion;
+	struct wlr_surface *dock_anchor_surface;
+	struct wlr_box dock_anchor;
+	struct wl_listener dock_anchor_destroy;
 	struct mainline_output *output;
 	uint32_t workspace;
 	uint32_t id;
@@ -427,6 +430,7 @@ static enum caption_target caption_accessibility_focused(const struct mainline_t
 #include "window-client.h"
 #include "window-transitions.h"
 #include "window-geometry-motion.h"
+#include "window-dock-motion.h"
 #include "window-light.h"
 #include "window-decoration.h"
 #include "caption-accessibility.h"
@@ -2417,7 +2421,7 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 		}
 	}
 	if (transition && minimized) {
-		window_animate_visibility(toplevel, false);
+		window_animate_dock(toplevel, false);
 		window_geometry_stop(toplevel);
 	}
 	toplevel->minimized = minimized;
@@ -2428,7 +2432,7 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 #endif
 	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, !minimized);
 	if (transition && !minimized) {
-		window_animate_visibility(toplevel, true);
+		window_animate_dock(toplevel, true);
 	}
 	if (toplevel->foreign) {
 		wlr_foreign_toplevel_handle_v1_set_minimized(toplevel->foreign, minimized);
@@ -2440,6 +2444,11 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 		}
 		toplevel->server->focused = NULL;
 		focus_next(toplevel->server);
+	}
+	if (minimized && toplevel->transition && toplevel->transition->dock) {
+		/* The next focused window may already cover the original bounds.
+		 * Keep the retiring picture visible above the workspace until it reaches the dock. */
+		wlr_scene_node_raise_to_top(&toplevel->transition->tree->node);
 	}
 	arrange_all(toplevel->server);
 	desktop_changed(toplevel->server);
@@ -2648,7 +2657,7 @@ static void map_toplevel(struct mainline_toplevel *toplevel, struct mainline_out
 	}
 	focus_toplevel(toplevel);
 	if (!toplevel->server->mobile && !toplevel->transition) {
-		window_animate_visibility(toplevel, true);
+		window_animate_map(toplevel);
 	}
 }
 
@@ -2676,6 +2685,7 @@ static void unmap_toplevel(struct mainline_toplevel *toplevel) {
 	}
 
 	wl_list_remove(&toplevel->link);
+	window_dock_anchor_clear(toplevel);
 	if (toplevel->foreign) {
 		wl_list_remove(&toplevel->foreign_activate.link);
 		wl_list_remove(&toplevel->foreign_minimize.link);

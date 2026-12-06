@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_desktop_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_desktop_v1" version="7">
+  <interface name="mainline_desktop_v1" version="8">
     <description summary="desktop state and policy for the Mainline session">
       One snapshot contains output and toplevel events followed by done.
       Toplevels are sent in most-recent-focus order, with the newest first.
@@ -125,6 +125,18 @@
         This request applies only to the connected desktop compositor. It
         receives a result before the compositor closes its Wayland connections.
       </description>
+    </request>
+    <request name="set_dock_anchor" since="8">
+      <description summary="locate a native dock icon for a window">
+        Coordinates are relative to the shell-owned dock surface. The
+        compositor uses this rectangle for window minimization and restore.
+      </description>
+      <arg name="window" type="uint"/>
+      <arg name="dock" type="object" interface="wl_surface"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </request>
   </interface>
 </protocol>

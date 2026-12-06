@@ -141,6 +141,18 @@ static void chrome_dock_finish(ShellWlSurface *s,App *a,ShellWlBuffer *b,const S
         return;
     }
     ChromeDockLayout d=chrome_dock_layout(s->width);
+    if(desktop_client.proxy&&desktop_client.version>=MAINLINE_DESKTOP_V1_SET_DOCK_ANCHOR_SINCE_VERSION){
+        for(int i=0;i<s->button_count;i++){
+            int item=s->buttons[i].action-CHROME_ITEM;
+            Rect r;
+            if(item<0||item>=chrome.item_count||!shell_wl_surface_control(s,i,&r))continue;
+            int size=MIN(CHROME_ICON,MIN(r.w,r.h)-4);
+            if(size<12)continue;
+            for(int j=0;j<desktop_client.now.window_count;j++)if(chrome.window_items[j]==item)
+                mainline_desktop_v1_set_dock_anchor(desktop_client.proxy,desktop_client.now.windows[j].id,
+                    s->surface,r.x+(r.w-size)/2,r.y+(r.h-size)/2,size,size);
+        }
+    }
     if(d.overflow){
         float unit=(float)b->width/(float)s->width;
         int start=d.x,end=d.x+MIN(d.room,d.count*d.slot-CHROME_DOCK_PAD);
