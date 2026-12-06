@@ -24,7 +24,7 @@ IDENTITY = "org.mainline.DockMotion"
 def green_bounds(picture):
     red, green, blue = picture.split()
     candidates = ImageChops.darker(ImageChops.subtract(green, red), ImageChops.subtract(green, blue))
-    return candidates.point(lambda value: 255 if value > 48 else 0).getbbox()
+    return candidates.point(lambda value: 255 if value > 24 else 0).getbbox()
 
 
 def exercise(stage, output):
@@ -95,12 +95,19 @@ def exercise(stage, output):
         anchor = wait_for(dock_point, "settled running-app dock icon", server)
         assert abs(anchor[0]-WIDTH//2) >= 80, anchor
 
+        # Both endpoints are inside this region. Keep PNG encoding and disk
+        # writes short enough to follow the picture during its whole flight.
+        left, top = WIDTH // 4, HEIGHT // 4
+        region = f"{left},{top} {WIDTH // 2}x{HEIGHT - top}"
+
         def capture(name):
-            with Image.open(BytesIO(run("grim", "-l", "1", "-"))) as image:
-                rgb = image.convert("RGB")
-            bounds = green_bounds(rgb)
-            rgb.save(output / f"{name}.png")
-            return bounds
+            payload = run("grim", "-l", "0", "-g", region, "-")
+            with Image.open(BytesIO(payload)) as image:
+                bounds = green_bounds(image.convert("RGB"))
+            (output / f"{name}.png").write_bytes(payload)
+            if bounds:
+                x0, y0, x1, y1 = bounds
+                return (x0 + left, y0 + top, x1 + left, y1 + top)
 
         initial = wait_for(lambda: capture("before"), "green app's foreground surface", server)
         def width(box):
@@ -116,7 +123,6 @@ def exercise(stage, output):
             bounds = capture(f"minimize-{index:02}")
             if bounds:
                 toward.append(bounds)
-            time.sleep(.015)
         wait_for(lambda: capture("minimized") is None, "minimized pixels have left the output", server)
         assert window(row["app"])["hidden"]
         closer = [box for box in toward if width(box) < width(initial)*.6]
