@@ -260,6 +260,7 @@ typedef struct {
 typedef struct DesktopEditor {
     PangoLayout *layout;
     GArray *lines;
+    double pixels_per_unit;
 } DesktopEditor;
 
 /* Preserve original UTF-8 byte offsets for clipboard, cursor and hit testing.
@@ -276,24 +277,33 @@ static bool desktop_editor_prepare(App *a, const char *s, int width,int mode)
     if ((mode==DESKTOP_EDITOR_ATLAS&&!desktop_system_text(s)) || !g_utf8_validate(s, -1, NULL)) return false;
     DesktopEditor *editor = g_new0(DesktopEditor, 1);
     a->desktop_editor = editor;
-    editor->layout = pango_layout_copy(desktop_single_line("", 0, -1)->layout);
+    editor->pixels_per_unit = canvas_unit;
+    if (mode == DESKTOP_EDITOR_PC) {
+        /* Wrap, select and position the PC document in logical pixels. A change
+           of the shared canvas density must not move any of these positions. */
+        PangoContext *context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+        pango_context_set_round_glyph_positions(context, FALSE);
+        editor->layout = pango_layout_new(context);
+        g_object_unref(context);
+        editor->pixels_per_unit = 1.;
+        PangoFontDescription *font = pango_font_description_new();
+        pango_font_description_set_family(font, "sans-serif");
+        pango_font_description_set_absolute_size(font, 17 * PANGO_SCALE);
+        pango_layout_set_font_description(editor->layout, font);
+        pango_font_description_free(font);
+    } else editor->layout = pango_layout_copy(desktop_single_line("", 0, -1)->layout);
     if(mobile){
         PangoFontDescription *font=pango_font_description_new();
         pango_font_description_set_family(font,"monospace");
         pango_font_description_set_absolute_size(font,nx(16)*PANGO_SCALE);
         pango_layout_set_font_description(editor->layout,font);
         pango_font_description_free(font);
-    }else if(mode==DESKTOP_EDITOR_PC){
-        PangoFontDescription *font=pango_font_description_new();
-        pango_font_description_set_family(font,"sans-serif");
-        pango_font_description_set_absolute_size(font,nx(17)*PANGO_SCALE);
-        pango_layout_set_font_description(editor->layout,font);
-        pango_font_description_free(font);
     }
     pango_layout_set_single_paragraph_mode(editor->layout, FALSE);
     pango_layout_set_ellipsize(editor->layout, PANGO_ELLIPSIZE_NONE);
     pango_layout_set_wrap(editor->layout, PANGO_WRAP_WORD_CHAR);
-    pango_layout_set_width(editor->layout, nx(width) * PANGO_SCALE);
+    int pango_width = mode == DESKTOP_EDITOR_PC ? width : nx(width);
+    pango_layout_set_width(editor->layout, pango_width * PANGO_SCALE);
     pango_layout_set_text(editor->layout, s, -1);
     editor->lines = g_array_new(FALSE, FALSE, sizeof(DesktopEditorLine));
     PangoLayoutIter *iter = pango_layout_get_iter(editor->layout);
@@ -312,6 +322,7 @@ static int desktop_editor_x(App *a, int index)
 {
     PangoRectangle strong;
     pango_layout_get_cursor_pos(a->desktop_editor->layout, index, &strong, NULL);
+    if(a->desktop_editor->pixels_per_unit==1.)return PANGO_PIXELS(strong.x);
     return canvas_units_round(PANGO_PIXELS(strong.x));
 }
 
@@ -319,7 +330,8 @@ static size_t desktop_editor_position(App *a, const char *s, int row, int x)
 {
     DesktopEditorLine *line = &g_array_index(a->desktop_editor->lines, DesktopEditorLine, row);
     int index, trailing;
-    pango_layout_line_x_to_index(line->line, nx(x) * PANGO_SCALE - line->x, &index, &trailing);
+    int position = a->desktop_editor->pixels_per_unit == 1. ? x : nx(x);
+    pango_layout_line_x_to_index(line->line, position * PANGO_SCALE - line->x, &index, &trailing);
     return (size_t)(g_utf8_offset_to_pointer(s + index, trailing) - s);
 }
 
@@ -345,8 +357,13 @@ static void desktop_editor_paint(App *a, Rect box, unsigned first, size_t scroll
             }
             g_free(ranges);
         }
-        cairo_move_to(cr, (double)row->x / PANGO_SCALE, nx(y) + canvas_px(29));
+        cairo_save(cr);
+        cairo_translate(cr, 0, nx(y) + canvas_px(29));
+        double scale = canvas_unit / a->desktop_editor->pixels_per_unit;
+        cairo_scale(cr, scale, scale);
+        cairo_move_to(cr, (double)row->x / PANGO_SCALE, 0);
         pango_cairo_show_layout_line(cr, row->line);
+        cairo_restore(cr);
     }
     cairo_destroy(cr);
     cairo_surface_flush(surface);

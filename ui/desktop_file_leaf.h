@@ -269,51 +269,49 @@ static void desktop_text_pill(App *a,const DesktopTextLayout *o){
     }
 }
 
-static void desktop_text_find_query(App *a,Rect field,int end){
-    Rect text_box={field.x+42,field.y,MAX(1,end-field.x-42),field.h};
-    if(!mobile_text.query[0]){
-        mobile_text.query_scroll=0;
-        desktop_settings_label(a,text_box,DESKTOP_FONT_BODY,1,MUTED,tr("Find in document"));
-        if(mobile_text.find_focus)flat_fill(a,(Rect){text_box.x-1,field.y+10,2,field.h-20},1,ORANGE);
-        return;
-    }
-    DesktopText *query=desktop_single_line(mobile_text.query,DESKTOP_FONT_BODY,-1);
-    int caret=desktop_browser_address_cursor(query,mobile_text_query_caret());
-    int available=nx(text_box.w)-2,height=0;
-    mobile_text.query_scroll=CLAMP(mobile_text.query_scroll,MAX(0,caret-available),caret);
-    mobile_text.query_scroll=MIN(mobile_text.query_scroll,MAX(0,MAX(query->measured,caret)-available));
-    int origin=nx(text_box.x)-mobile_text.query_scroll;
+static Rect desktop_text_query_box(const DesktopTextLayout *o){
+    Rect field=o->find;
+    int end=field.x+field.w-10;
+    if(o->extra)end=MIN(end,o->left-6);
+    return (Rect){field.x+42,field.y,MAX(1,end-field.x-42),field.h};
+}
+
+static DesktopText *desktop_text_query_layout(Rect box,int *origin,int *caret){
+    DesktopText *query=desktop_layout_scaled(mobile_text.query,DESKTOP_FONT_BODY,-1,1,18,false,1.);
+    *caret=desktop_browser_address_cursor(query,mobile_text_query_caret());
+    int available=MAX(0,box.w-1);
+    /* The desktop extension of Find uses logical pixels for its scroll position. */
+    mobile_text.query_scroll=CLAMP(mobile_text.query_scroll,MAX(0,*caret-available),*caret);
+    mobile_text.query_scroll=MIN(mobile_text.query_scroll,MAX(0,MAX(query->measured,*caret)-available));
+    *origin=box.x-mobile_text.query_scroll;
+    return query;
+}
+
+static void desktop_text_query_paint(cairo_t *cr,Rect box){
+    int origin,caret,height;
+    DesktopText *query=desktop_text_query_layout(box,&origin,&caret);
     pango_layout_get_pixel_size(query->layout,NULL,&height);
-    fx_flush(a);
-    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)a->pixels,CAIRO_FORMAT_RGB24,NW,NH,NW*4);
-    cairo_t *cr=cairo_create(surface);
-    cairo_rectangle(cr,nx(text_box.x),nx(field.y),nx(text_box.w),nx(field.h));
+    cairo_save(cr);
+    cairo_rectangle(cr,box.x,box.y,box.w,box.h);
     cairo_clip(cr);
     cairo_set_source_rgb(cr,((TEXT>>16)&255u)/255.,((TEXT>>8)&255u)/255.,(TEXT&255u)/255.);
-    cairo_move_to(cr,origin,nx(field.y)+(nx(field.h)-height)/2.);
+    cairo_move_to(cr,origin,box.y+(box.h-height)/2.);
     pango_cairo_show_layout(cr,query->layout);
     if(mobile_text.find_focus){
         cairo_set_source_rgb(cr,((ORANGE>>16)&255u)/255.,((ORANGE>>8)&255u)/255.,(ORANGE&255u)/255.);
-        cairo_rectangle(cr,origin+caret,nx(field.y+10),2,nx(field.h-20));
+        cairo_rectangle(cr,origin+caret,box.y+10,1,box.h-20);
         cairo_fill(cr);
     }
-    cairo_destroy(cr);
-    cairo_surface_flush(surface);
-    cairo_surface_destroy(surface);
+    cairo_restore(cr);
 }
 
 static void desktop_text_query_point_at(App *a){
     DesktopTextLayout o=desktop_text_layout(a);
     if(!o.finding||!inside(o.find,a->pointer_x,a->pointer_y))return;
-    int x0=o.find.x+42;
-    DesktopText *query=desktop_single_line(mobile_text.query,DESKTOP_FONT_BODY,-1);
-    int index=0,trailing=0;
-    int origin=nx(x0)-mobile_text.query_scroll;
-    pango_layout_xy_to_index(query->layout,(nx(a->pointer_x)-origin)*PANGO_SCALE,0,&index,&trailing);
-    if(index>=0&&(size_t)index<=strlen(mobile_text.query)){
-        const char *point=g_utf8_offset_to_pointer(mobile_text.query+index,trailing);
-        mobile_text_query_set_caret(a,(size_t)(point-mobile_text.query));
-    }
+    int origin,caret,index=0,trailing=0;
+    DesktopText *query=desktop_text_query_layout(desktop_text_query_box(&o),&origin,&caret);
+    pango_layout_xy_to_index(query->layout,(a->pointer_x-origin)*PANGO_SCALE,0,&index,&trailing);
+    mobile_text_query_set_position(a,index,trailing);
 }
 
 static void desktop_text_status(App *a,const DesktopTextLayout *o){
@@ -377,9 +375,8 @@ static void render_desktop_text(App *a){
     if(o.finding){
         desktop_settings_tile(a,o.find,D_TEXT_FIND,12,-1);
         desktop_text_symbol(a,ICON_SEARCH,o.find.x+12,o.find.y+9,22,ORANGE);
-        int end=o.find.x+o.find.w-10;
-        if(o.extra)end=MIN(end,o.left-6);
-        desktop_text_find_query(a,o.find,end);
+        if(!mobile_text.query[0])
+            desktop_settings_label(a,desktop_text_query_box(&o),DESKTOP_FONT_BODY,1,MUTED,tr("Find in document"));
         register_labeled_button(a,o.find,D_TEXT_FIND,true,0,tr("Find in document"));
         desktop_media_button(a,o.find_next,D_TEXT_FIND_NEXT,ICON_CHEVRON,-1,tr("Find next"),mobile_text.query[0]!=0,false,false);
         desktop_media_button(a,o.find_close,A_BACK,ICON_CLOSE,-1,tr("Close search"),true,false,false);
@@ -396,17 +393,21 @@ static void render_desktop_text(App *a){
 
 /* Paint the document into the composed frame. SCALE is output pixels per logical unit. */
 static void desktop_text_paint_foreground(App *a,uint32_t *pixels,int width,int height,double scale){
-    if(!desktop_text_page(a)||!a->desktop_editor||scale<=0.)return;
+    if(!desktop_text_page(a)||scale<=0.)return;
     Rect content=text_content(desktop_text_box(a));
     cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
                                                                width,height,width*4);
     cairo_t *cr=cairo_create(surface);
     cairo_scale(cr,scale,scale);
+    DesktopTextLayout o=desktop_text_layout(a);
+    if(o.finding)desktop_text_query_paint(cr,desktop_text_query_box(&o));
+    DesktopEditor *editor=a->desktop_editor;
+    if(!editor)goto finish;
     cairo_rectangle(cr,content.x,content.y,content.w,content.h);
     cairo_clip(cr);
     size_t start,end;
     mobile_text_range(a,&start,&end);
-    const double unit=1./((double)canvas_unit*PANGO_SCALE);
+    const double unit=1./(editor->pixels_per_unit*PANGO_SCALE);
     unsigned first=(unsigned)(a->fs_scroll/TEXT_ROW_HEIGHT);
     for(unsigned index=first;index<a->text_row_count;index++){
         double y=content.y+(double)((int64_t)index*TEXT_ROW_HEIGHT-(int64_t)a->fs_scroll);
@@ -427,9 +428,9 @@ static void desktop_text_paint_foreground(App *a,uint32_t *pixels,int width,int 
         }
         cairo_save(cr);
         cairo_translate(cr,content.x,y);
-        cairo_scale(cr,1./(double)canvas_unit,1./(double)canvas_unit);
         cairo_set_source_rgb(cr,((TEXT>>16)&255u)/255.,((TEXT>>8)&255u)/255.,(TEXT&255u)/255.);
-        cairo_move_to(cr,(double)row->x/PANGO_SCALE,DESKTOP_TEXT_BASELINE);
+        cairo_scale(cr,1./editor->pixels_per_unit,1./editor->pixels_per_unit);
+        cairo_move_to(cr,(double)row->x/PANGO_SCALE,DESKTOP_TEXT_BASELINE*editor->pixels_per_unit/1.5);
         pango_cairo_show_layout_line(cr,row->line);
         cairo_restore(cr);
     }
@@ -443,6 +444,7 @@ static void desktop_text_paint_foreground(App *a,uint32_t *pixels,int width,int 
         cairo_rectangle(cr,content.x+strong.x*unit,y+3,1.6,TEXT_ROW_HEIGHT-6);
         cairo_fill(cr);
     }
+finish:
     cairo_destroy(cr);
     cairo_surface_flush(surface);
     cairo_surface_destroy(surface);

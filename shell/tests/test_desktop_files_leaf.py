@@ -47,7 +47,7 @@ def exercise(stage, out, gpu, density=False, reference=None):
     documents.mkdir(parents=True)
     pictures.mkdir(parents=True)
     notes = documents/'Notes.txt'
-    notes.write_text('Mainline Shell\nDaylight design notes\n')
+    notes.write_text('Mainline Shell\nDaylight design notes' + (' — Київ café' if density else '') + '\n')
     copy = documents/'Copy.txt'
     Image.new('RGB', (640, 360), (60, 140, 220)).save(pictures/'Wide.png')
     lib = stage/'lib/mainline-shell'
@@ -187,20 +187,23 @@ def exercise(stage, out, gpu, density=False, reference=None):
         def save():
             (out/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
 
-        def editor_density():
+        def editor_buffer(percentage):
             def rendered():
                 trace = (out/'files.log').read_text()
                 if gpu:
-                    glass = set(re.findall(r'^shell-profile glass frame=(\d+) ',trace,re.M))
-                    if not glass.intersection(re.findall(r'^shell-profile presented frame=(\d+) ',trace,re.M)):
+                    glass = set(re.findall(r'^shell-profile glass frame=(\d+) ', trace, re.M))
+                    if not glass.intersection(re.findall(r'^shell-profile presented frame=(\d+) ', trace, re.M)):
                         return None
                 frames = committed_buffers(trace)
-                if frames and frames[-1]['preferred_scale'] == 240 and frames[-1]['shm'] == (1760, 1400):
+                expected = (880 * percentage // 100, 700 * percentage // 100)
+                if frames and frames[-1]['preferred_scale'] == 120 * percentage // 100 and frames[-1]['shm'] == expected:
                     return frames[-1]
+            return wait_for(rendered, f'Files editor 880×700 lp at {percentage}%', files)
 
+        def editor_density():
             output = next(o['rect'] for o in state()['outputs'] if o['name'] == OUTPUT)
             move(output['x'] + 10, output['y'] + 10)
-            frame = wait_for(rendered, 'Files editor 880×700 lp at 200%', files)
+            frame = editor_buffer(200)
             window_box = window()['rect']
             assert window()['output'] == OUTPUT
             regions = {'Caption': [2 * v for v in (57, 14, 185, 38)]}
@@ -237,6 +240,68 @@ def exercise(stage, out, gpu, density=False, reference=None):
             assert set(ink) == set(regions), ink
             if reference:
                 assert ink == baseline['ink'], (ink, baseline['ink'])
+
+        def editor_document_density():
+            document = box('Text', Atspi.Role.ENTRY)
+            content_x, content_y = document['x'] + 18, document['y'] + 14
+            sample_width = 330
+            regions = {f'Document line {i+1}': [2*v for v in
+                       (content_x, content_y+28*i, content_x+sample_width, content_y+28*(i+1))]
+                       for i in range(2)}
+
+            key(33, mods=4)  # Ctrl+F
+            field = node('Find in document', Atspi.Role.ENTRY)
+            for code in (32, 18, 31, 23, 34, 49):  # design
+                key(code)
+            wait_for(lambda: Atspi.Text.get_text(field, 0, -1) == 'design', 'typed Find query', files)
+            search = box('Find in document', Atspi.Role.ENTRY)
+            current = window()['rect']
+            move(current['x'] + search['x'] + 42, current['y'] + search['y'] + search['height']//2)
+            pointer.send('press')
+            pointer.send('release')
+            key(45)  # Insert x at the pointed caret, before the existing word.
+            wait_for(lambda: Atspi.Text.get_text(field, 0, -1) == 'xdesign', 'pointed Find caret', files)
+            key(14)
+            wait_for(lambda: Atspi.Text.get_text(field, 0, -1) == 'design', 'restored Find query', files)
+            key(28)
+            doc = node('Text', Atspi.Role.ENTRY)
+
+            def found_match():
+                if Atspi.Text.get_n_selections(doc) != 1:
+                    return False
+                selection = Atspi.Text.get_selection(doc, 0)
+                return Atspi.Text.get_text(doc, selection.start_offset, selection.end_offset) == 'design'
+
+            wait_for(found_match, 'matching document selection', files)
+            assert search['height'] == 40
+            regions['Find query'] = [2*v for v in (search['x']+42, search['y']+7, search['x']+154, search['y']+34)]
+            capture('editor-find')
+            result = receipt['density']
+            result['document_regions'] = regions
+            if reference:
+                baseline = json.loads(reference.read_text())['density']
+                assert regions == baseline['document_regions']
+                mask_pairs = {}
+                for name, region in regions.items():
+                    image = 'editor-find.png' if name == 'Find query' else 'editor-density.png'
+                    mask_pairs[name] = [foreground_samples(path, s['window'], s['output'], {name: region},
+                                                           coverage=.70, local_background=gpu)[name]
+                                        for path,s in ((out/image, result), (reference.with_name(image), baseline))]
+                overlap = {name: sum(x & y for x,y in zip(a,b))/sum(x | y for x,y in zip(a,b))
+                           for name,(a,b) in mask_pairs.items()}
+                result['document_overlap'] = overlap
+                assert min(overlap.values()) >= .96, overlap
+            else:
+                unchanged = Atspi.Text.get_text(doc, 0, -1)
+                result['document_scale_replay'] = {}
+                for percentage in (125, 150, 200):
+                    run('wlr-randr', '--output', OUTPUT, '--scale', str(percentage/100))
+                    result['document_scale_replay'][percentage] = editor_buffer(percentage)
+                    field = node('Find in document', Atspi.Role.ENTRY)
+                    doc = node('Text', Atspi.Role.ENTRY)
+                    assert Atspi.Text.get_text(field, 0, -1) == 'design'
+                    assert Atspi.Text.get_text(doc, 0, -1) == unchanged and found_match()
+                    capture(f'editor-find-{percentage}')
 
         try:
             wait_for(lambda: window() and window()['focused'], 'Files focused', files)
@@ -275,6 +340,7 @@ def exercise(stage, out, gpu, density=False, reference=None):
             receipt['checks']['caret_text_and_typing_through_atspi'] = True
             if density:
                 editor_density()
+                editor_document_density()
                 return
 
             key(31, mods=4)  # Ctrl+S
