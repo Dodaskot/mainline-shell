@@ -1005,7 +1005,7 @@ static void render_photo_view(App*a){
     const PhotoItem*it=photo_item(a);
     bool shown=it&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
     if(a->ph.pixels&&a->ph.shown[0]){
-        photo_draw(a,0,0,NW,NATIVE_HEIGHT,0x000000u,a->ph.swipe_dx*canvas_half/2,a->ph.dragging||a->ph.swiping);
+        photo_draw(a,0,0,NW,NATIVE_HEIGHT,0x000000u,a->ph.swipe_dx*canvas_scale/CANVAS_SCALE_ONE,a->ph.dragging||a->ph.swiping);
         /* the picture before, while the next one comes or cannot: dimmed, so it is not taken for the one named */
         if(!shown)veil(a,(Rect){0,0,CW,CH},0,0x000000u,205);
     }

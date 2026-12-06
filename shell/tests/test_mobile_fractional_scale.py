@@ -4,6 +4,7 @@
 import argparse
 from contextlib import ExitStack, closing
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -17,16 +18,21 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, artifacts, gpu):
+def exercise(stage, artifacts, gpu, maximum_startup):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"theme": "daylight", "language": 0, "glass_motion": False}))
+    settings.write_text(json.dumps({"theme": "daylight", "language": 0, "glass_motion": False,
+                                    "effects": 2 if maximum_startup else 1}))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
+    if maximum_startup:
+        env["A22X_GPU_PANES"] = "1"
+        fixture = Path(env["HOME"]) / "Native scale.txt"
+        fixture.write_text("Visible file on the native optical grid.\n")
     trace = artifacts / "shell.log"
     phases = {}
     with ExitStack() as stack:
@@ -69,19 +75,27 @@ def exercise(stage, artifacts, gpu):
 
             wait_for(painted, f"painted {name}", shell)
 
-        resize(1.25, (675, 1500), "normal")
+        # Use odd logical extents to exercise the edge where configure sizes
+        # round to the nearest pixel while the source canvas floors them.
+        logical = (543, 1203) if maximum_startup else (540, 1200)
+        cold_scale = maximum_startup or 1.25
+        cold_mode = tuple(math.floor(extent * cold_scale + .5) for extent in logical)
+        resize(cold_scale, cold_mode, "normal")
         shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"],
                                             dict(env, WAYLAND_DEBUG="client"), trace))
-        for name, scale, mode, transform, logical in (
-            ("125-cold", 1.25, (675, 1500), "normal", (540, 1200)),
+        cold_name = f"{round(cold_scale * 100)}-cold"
+        cold = (cold_name, cold_scale, cold_mode, "normal", logical)
+        steps = (cold,) if maximum_startup else (
+            cold,
             ("150", 1.5, (810, 1800), "normal", (540, 1200)),
             ("150-90", 1.5, (810, 1800), "90", (1200, 540)),
             ("125-270", 1.25, (675, 1500), "270", (1200, 540)),
             ("200", 2, (1080, 2400), "normal", (540, 1200)),
             ("100", 1, (540, 1200), "normal", (540, 1200)),
-        ):
+        )
+        for name, scale, mode, transform, logical in steps:
             start = 0
-            if name != "125-cold":
+            if name != cold_name:
                 start = len(frames())
                 resize(scale, mode, transform)
             pixels = mode if transform == "normal" else mode[::-1]
@@ -90,6 +104,52 @@ def exercise(stage, artifacts, gpu):
             phases[name] = wait_for(lambda: expected if expected in frames()[start:] else None,
                                     f"{name} native {expected}", shell)
             capture(name, pixels)
+
+        if maximum_startup:
+            rows = math.floor(logical[1] * cold_scale)
+
+            def optical_frame():
+                log = trace.read_text()
+                assert "CPU material fallback" not in log
+                pane = re.search(r"gg-panes count=[1-9]\d* unit=(\d+\.\d+)", log)
+                frame = re.search(r"shell-profile glass frame=[^\n]+ requested_rows=(\d+)", log)
+                return {"painted_rows": int(frame[1]), "canvas_scale": float(pane[1])} if pane and frame else None
+
+            phases["maximum"] = wait_for(optical_frame, "Maximum panes and helper rows", shell)
+            capture("maximum-home", cold_mode)
+            (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            assert phases["maximum"] == {"painted_rows": rows, "canvas_scale": cold_scale}, phases
+
+            import gi
+            gi.require_version("Atspi", "2.0")
+            from gi.repository import Atspi, GLib
+
+            Atspi.init()
+
+            def child(parent, name):
+                if parent is None:
+                    return None
+                parent.clear_cache()
+                try:
+                    return next((node for index in range(parent.get_child_count())
+                                 if (node := parent.get_child_at_index(index)) and node.get_name() == name), None)
+                except GLib.Error:
+                    return None
+
+            app = wait_for(lambda: child(Atspi.get_desktop(0), "Mainline Shell"), "Mainline accessibility", shell)
+            files = wait_for(lambda: child(child(app, "Home"), "Files"), "Home Files button", shell)
+            offset = len(trace.read_text())
+            assert files.do_action(0)
+            sort = wait_for(lambda: child(child(app, "Files"), "Sort by"), "Files toolbar", shell)
+            wait_for(lambda: child(child(app, "Files"), fixture.name), "painted file row", shell)
+            sort_height = sort.get_extents(Atspi.CoordType.WINDOW).height
+            assert sort_height == 48, sort_height
+            wait_for(lambda: "shell-profile glass frame=" in trace.read_text()[offset:],
+                     "Maximum frame on Files", shell)
+            capture("maximum-files", cold_mode)
+            phases["maximum-files"] = {"row": fixture.name, "sort_height_lp": sort_height}
+            (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            return
 
         resize(1.25, (675, 1500), "normal")
         client = stack.enter_context(process(["foot", "--title", "Mobile DPI fixture", "/bin/sh"], env,
@@ -135,6 +195,9 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--gpu", action="store_true", help="use the staged glass helper")
+    parser.add_argument("--maximum-startup", type=float, choices=(1., 1.25, 1.5, 2.),
+                        help="also require native Maximum helper input at a fresh output scale")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or bool(args.maximum_startup),
+             args.maximum_startup)

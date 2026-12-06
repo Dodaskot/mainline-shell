@@ -1288,17 +1288,27 @@ static bool layout_rebase_valid(const ShellGroup *g,const ShellRasterGrid *grid)
     return s.x>=0&&s.y>=g->paint_before&&s.w>0&&s.h>0&&s.x<=CW-s.w&&s.y<=CH-s.h-g->paint_after&&d.w>0&&d.h>0;
 }
 
+/* Fractional destination endpoints round to the nearest pixel while the
+ * source canvas floors them. Copy matching mobile grids pixel for pixel;
+ * a one-pixel difference belongs at the edge, never across the whole pane. */
+static bool layout_native_mobile_group(const ShellGroup *g,Rect raster,const ShellRasterGrid *grid){
+    return desktop_mobile_session&&g->source.w==g->destination.w&&g->source.h==g->destination.h&&
+           abs(grid->width-nx(grid->surface_width))<=1&&abs(grid->height-nx(grid->surface_height))<=1&&
+           abs(raster.w-nx(g->source.w))<=1&&abs(raster.h-nx(g->source.h))<=1;
+}
+
 static void layout_rebase_group(const ShellGroup *group,const uint32_t *wall,uint32_t *mapped,
                                 const ShellRasterGrid *grid){
     const int width=grid->width,height=grid->height;
     Rect d=layout_raster_box(grid,group->destination),s=group->source;
     int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[CANVAS_MAX_WIDTH];
+    bool native=layout_native_mobile_group(group,d,grid);
     for(int x=0;x<sw;x++){
-        int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
+        int dx=d.x+(native?MIN(x,d.w-1):(int)((int64_t)(2*x+1)*d.w/(2*sw)));
         xmap[x]=CLAMP(dx,0,width-1)*NW/width;
     }
     for(int y=-nx(group->paint_before);y<sh+nx(group->paint_after);y++){
-        int dy=d.y+layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh);
+        int dy=d.y+(native?y:layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh));
         dy=CLAMP(dy,0,height-1);
         const uint32_t *row=wall+(size_t)(dy*NATIVE_HEIGHT/height)*NW;
         uint32_t *target=mapped+(size_t)(sy+y)*NW+sx;
@@ -1440,16 +1450,17 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
         if(d.w<=0||d.h<=0)continue;
         int left=MAX(0,d.x),right=MIN(width,d.x+d.w);
         if(left>=right)continue;
-        int sh=nx(s.h),sy0=nx(s.y);
+        int sw=nx(s.w),sh=nx(s.h),sy0=nx(s.y);
+        bool native=layout_native_mobile_group(&g,d,grid);
         int first=-MIN(d.y,(int)((int64_t)nx(g.paint_before)*d.h/sh));
         int limit=MIN(height-d.y,d.h+(int)(((int64_t)nx(g.paint_after)*d.h+sh-1)/sh));
         if(desktop_own_glass_frame&&s.w>0&&(d.w!=nx(s.w)||d.h!=sh)){
             layout_compose_desktop_group(source,source_wall,stride,frame,width,g,d,left,right,first,limit);
             continue;
         }
-        for(int x=left;x<right;x++)xmap[x]=nx(s.x)+(int)((int64_t)(x-d.x)*nx(s.w)/d.w);
+        for(int x=left;x<right;x++)xmap[x]=nx(s.x)+(native?MIN(x-d.x,sw-1):(int)((int64_t)(x-d.x)*sw/d.w));
         for(int y=first;y<limit;y++){
-            int sy=sy0+layout_floor_ratio((int64_t)y*sh,d.h);
+            int sy=sy0+(native?MIN(y,sh+nx(g.paint_after)-1):layout_floor_ratio((int64_t)y*sh,d.h));
             const uint32_t *row=source+(size_t)sy*stride;
             const uint32_t *background=source_wall?source_wall+(size_t)sy*NW:NULL;
             uint32_t *target=frame+(size_t)(d.y+y)*width;

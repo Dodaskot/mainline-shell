@@ -8,7 +8,7 @@ static bool desktop_system_text(const char *s)
 {
     /* Mainline Luma: every UI label is shaped and painted from one Pango layout. The atlases hold
        1.5x canvas glyphs only, so a denser canvas shapes every label too (native_canvas.h). */
-    if (mainline_material_font() || canvas_half != 3) return true;
+    if (mainline_material_font() || canvas_scale != CANVAS_SCALE_REFERENCE) return true;
     while (*s) {
         uint32_t cp = utf8_next(&s);
         if (cp < 127) continue;

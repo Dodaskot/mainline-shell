@@ -12726,7 +12726,7 @@ static void scroll_compose(uint32_t*dest,int from,int to,Rect view,unsigned int 
     memcpy(dest,newer,(size_t)NW*NH*sizeof(*dest));
     if(from==to||fraction==255)return;
     int y0=nx(view.y),y1=nx(view.y+view.h),x=nx(view.x),width=nx(view.x+view.w)-x;
-    int distance=(int)((scroll_presenter.offset[to]-scroll_presenter.offset[from])*canvas_half/2);
+    int distance=(int)((scroll_presenter.offset[to]-scroll_presenter.offset[from])*canvas_scale/CANVAS_SCALE_ONE);
     int dy=(int)lround((double)distance*fraction/255.);
     for(int y=y0;y<y1;y++){
         int a=y+dy,b=a-distance;

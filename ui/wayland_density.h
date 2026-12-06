@@ -8,10 +8,10 @@
  * keeps the 1.5x canvas, which 1x and 1.5x outputs show exactly as before.
  *
  *   MAINLINE_SHELL_CANVAS_DENSITY=1.5|2  forces one;
- *   a mobile session follows MAINLINE_SHELL_MOBILE_SCALE (the scale its
- *   compositor gives the panel); otherwise the outputs are read once through
- *   wlr-output-management. The density then holds for the renderer's life:
- *   a later scale change takes effect when the renderer starts again.
+ *   a mobile session uses its output's exact scale in the supported 1–2 range.
+ *   MAINLINE_SHELL_MOBILE_SCALE supplies a fallback if the compositor does not
+ *   advertise output management. The canvas allocation keeps its initial
+ *   density for the renderer's life.
  */
 #ifndef MAINLINE_WAYLAND_DENSITY_H
 #define MAINLINE_WAYLAND_DENSITY_H
@@ -118,17 +118,27 @@ static void canvas_choose_density_for(const char *output)
 {
     const char *forced = getenv("MAINLINE_SHELL_CANVAS_DENSITY"), *profile = getenv("MAINLINE_SHELL_SESSION_PROFILE");
     const char *mobile = getenv("MAINLINE_SHELL_MOBILE_SCALE");
-    int half = 3;
+    const bool phone = profile && !strcmp(profile, "mobile");
+    int scale = CANVAS_SCALE_REFERENCE;
     const char *why = "default";
-    if (forced && *forced) { half = strtod(forced, NULL) >= 1.75 ? 4 : 3; why = "MAINLINE_SHELL_CANVAS_DENSITY"; }
-    else if (profile && !strcmp(profile, "mobile") && mobile && *mobile) {
-        half = atoi(mobile) >= 2 ? 4 : 3; why = "MAINLINE_SHELL_MOBILE_SCALE";
+    if (forced && *forced) {
+        scale = strtod(forced, NULL) >= 1.75 ? 2 * CANVAS_SCALE_ONE : CANVAS_SCALE_REFERENCE;
+        why = "MAINLINE_SHELL_CANVAS_DENSITY";
     } else {
-        double scale = density_output_scale(output);
-        if (scale > 0) { half = scale >= 1.75 ? 4 : 3; why = "outputs"; }
+        double reported = density_output_scale(output);
+        if (reported > 0) {
+            scale = phone ? (int)lround(CLAMP(reported, 1., 2.) * CANVAS_SCALE_ONE) :
+                    reported >= 1.75 ? 2 * CANVAS_SCALE_ONE : CANVAS_SCALE_REFERENCE;
+            why = "outputs";
+        } else if (phone && mobile && *mobile) {
+            scale = CLAMP(atoi(mobile), 1, 2) * CANVAS_SCALE_ONE;
+            why = "MAINLINE_SHELL_MOBILE_SCALE";
+        }
     }
-    canvas_set_density(half);
-    if (half != 3) fprintf(stderr, "mainline-shell: canvas density %.1fx (%s)\n", canvas_unit, why);
+    canvas_set_density(scale);
+    if (scale != CANVAS_SCALE_REFERENCE || phone)
+        fprintf(stderr, "mainline-shell: canvas density %.*fx (%s)\n",
+                scale % (CANVAS_SCALE_ONE / 2) ? 2 : 1, (double)canvas_unit, why);
 }
 static __attribute__((unused)) void canvas_choose_density(void) { canvas_choose_density_for(NULL); }
 #endif

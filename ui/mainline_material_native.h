@@ -219,7 +219,7 @@ static bool mainline_material_draw_symbol(App *a, const char *name, int x, int y
     if (!level) return false;
     const int box = nx(size);
     /* The 1.5x canvas keeps the sizes it was tuned with (up to 66 px); 72 and 80 px are for the 2x canvas. */
-    const int largest = canvas_half == 3 ? 66 : ML_MATERIAL_MAX_PX;
+    const int largest = canvas_scale == CANVAS_SCALE_REFERENCE ? 66 : ML_MATERIAL_MAX_PX;
     const MlMaterialIcon *asset = mainline_material_icon(name, size, box, largest, false);
     if (!asset) return false;
     Rect mark={x,y,size,size};
