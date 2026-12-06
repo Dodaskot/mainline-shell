@@ -111,6 +111,13 @@ static void mobile_home_label(App *a,Rect r,int font,int lines,uint32_t color,co
     desktop_fixed_label(a,r,font,lines,mobile_label_step(font),center,color,label);
 }
 
+static void mobile_fixed_icon(App *a,int glyph,int x,int y,int size,uint32_t color){
+    /* Maximum's optical pass samples artwork from under each pane before the
+       Wayland foreground is painted. Keep its symbols in that optical input. */
+    bool refracted=gg_mode&&ui_effects==FX_MAX&&!gg_matte_page();
+    if(refracted||!desktop_fixed_queue_symbol(a,glyph,x,y,size,color))icon(a,glyph,x,y,size,color);
+}
+
 /* A page's title in its caption bar: the pages' title face, as Home, Apps, Files and the Player have it, when it
    fits one line. A longer (localized) title keeps every word in two lines of the caption face, not an ellipsis. */
 static void mobile_caption_title(App *a,Rect r,const char *label){
@@ -191,7 +198,8 @@ static void mobile_home_button(App *a,Rect r,int id,int glyph,const char *label,
     int radius=id==D_EDIT_PINS||id==D_CLOSE+WINDOW_ACTION_CAPACITY?r.h/2:14;
     if(id==D_SETTINGS||id==D_EDIT_PINS)mobile_home_neutral_tile(a,r,id,radius);
     else desktop_settings_tile(a,r,id,radius,-1);
-    if(glyph)icon(a,glyph,r.x+(r.w-MOBILE_ICON_LP)/2,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
+    if(glyph)mobile_fixed_icon(a,glyph,r.x+(r.w-MOBILE_ICON_LP)/2,r.y+(r.h-MOBILE_ICON_LP)/2,
+                              MOBILE_ICON_LP,enabled?ORANGE:MUTED);
     else mobile_home_label(a,(Rect){r.x+6,r.y,r.w-12,r.h},MOBILE_FONT_BODY,1,enabled?TEXT:MUTED,label,true);
     register_labeled_button(a,r,id,enabled,0,label);
 }

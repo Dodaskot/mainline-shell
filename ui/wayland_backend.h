@@ -3010,7 +3010,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
             layout_file_foreground(a,&w->page.layout,b->pixels,&grid);
         layout_files_ink(&w->page.layout,b->pixels,&grid);
         if(!transition){
-            const char *role=desktop_window_page?desktop_window_page:"desktop";
+            const char *role=mobile_files_fixed(a)?"mobile-files":desktop_window_page?desktop_window_page:"desktop";
             layout_fixed_labels(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,role);
             layout_browser_address_ink(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,true);
             layout_fixed_symbols(&w->page.layout,b->pixels,&grid,role);

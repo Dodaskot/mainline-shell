@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 import unicodedata
@@ -77,12 +78,13 @@ def compare_mobile_ink(output, reference):
     regions = {
         "files.png": {"title": (141, 108, 390, 162), "breadcrumb": (105, 230, 465, 273),
                       "search": (115, 352, 410, 391), "order": (753, 352, 946, 391),
-                      "filename": (123, 461, 266, 500)},
+                      "filename": (123, 461, 266, 500), "search icon": (47, 344, 104, 402),
+                      "file icon": (53, 478, 105, 535)},
         "sort.png": {"first sort option": (390, 1774, 690, 1823)},
     }
     before, after = [json.loads((directory / "result.json").read_text()) for directory in (reference, output)]
     assert (before["canvas"], after["canvas"]) == ("1.5", "2")
-    for key in ("language", "profile", "gpu", "responsive"):
+    for key in ("language", "profile", "gpu", "effects", "responsive"):
         assert before[key] == after[key], key
     origin = {"x": 0, "y": 0}
     overlap = {}
@@ -98,9 +100,13 @@ def compare_mobile_ink(output, reference):
             overlap[name] = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
     (output / "foreground-overlap.json").write_text(json.dumps(overlap, indent=2) + "\n")
     assert min(overlap.values()) >= .94, overlap
+    for directory in (reference, output):
+        marks = [line.split()[3:] for line in (directory / "material.log").read_text().splitlines()
+                 if line.startswith("mobile-files-symbol ")]
+        assert ["48", "search", "exact"] in marks and ["48", "document", "exact"] in marks, directory
 
 
-def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=False, canvas=None):
+def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=False, canvas=None, effects=1):
     locale = LOCALES[language]
     by_name, newest, oldest, largest = locale.sort_options
     import gi
@@ -119,7 +125,8 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
         os.utime(path, (timestamp, timestamp))
     config = runtime / "config/mainline-shell"
     config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": locale.setting, "animation": 5}))
+    (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": locale.setting, "animation": 5,
+                                                       "effects": effects}))
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_HELPER=str(lib / "desktop.py"),
@@ -130,6 +137,9 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
     env["MAINLINE_SHELL_SESSION_PROFILE"] = profile
     if canvas:
         env["MAINLINE_SHELL_CANVAS_DENSITY"] = canvas
+        env["MAINLINE_MATERIAL_TRACE"] = str(output / "material.log")
+        env["A22X_GPU_PANES"] = "1"
+        env["MAINLINE_SHELL_PROFILE"] = "1"
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
                                                   env, output / "compositor.log"))
@@ -377,14 +387,25 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                     "cancel": locale.cancel, "submit": locale.open_folder,
                     "literal_path": literal, "literal_marker": marker.name, "rotations": rotations}
 
+        def gpu_presented():
+            trace = (output / "files.log").read_text()
+            rendered = set(re.findall(r"^shell-profile glass frame=(\d+) ", trace, re.M))
+            presented = set(re.findall(r"^shell-profile presented frame=(\d+) ", trace, re.M))
+            return max(map(int, rendered & presented), default=0)
+
+        previous_gpu = 0
         if mobile:
             files = wait_for(lambda: nodes(locale.home).get(locale.files),
                              "mobile Files launcher", client)
+            if gpu and canvas:
+                previous_gpu = gpu_presented()
             assert files.do_action(0)
         rows = wait_for(lambda: matching(*NAMES), "literal English filenames", client)
         assert all(rows[name].get_extents(Atspi.CoordType.WINDOW).width > 0 for name in NAMES)
         if gpu:
             wait_for(lambda: "glass on the GPU:" in (output / "files.log").read_text(), "GPU material", client)
+            if canvas:
+                wait_for(lambda: gpu_presented() > previous_gpu, "Files GPU frame presented after opening the route", client)
         if path_dialog_only:
             result = {"profile": profile, "language": language, "path_dialog": path_dialog()}
             (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
@@ -564,7 +585,15 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             assert box(context_button)[2:] == (48, 48)
         activate_menu_control(context_button)
         context = wait_for(lambda: matching(locale.copy, locale.move, *close_control), "localized file context actions", client)
-        capture_text("file-context.png", locale.copy, locale.move)
+        if mobile and effects == 2:
+            # Maximum's highlights enter the wide OCR segmentation. Read each painted row inside its rim.
+            for name, label in (("copy", locale.copy), ("move", locale.move)):
+                x, y, w, h, scale = displayed_rect(context[label])
+                crop = tuple(round(v * scale) for v in (x + w / 4, y + 8, x + 3 * w / 4, y + h - 8))
+                capture_text(f"file-context-{name}.png", label, crop=crop, segmentation="7")
+            capture("file-context.png")
+        else:
+            capture_text("file-context.png", locale.copy, locale.move)
         if mobile and language == "de":
             assert {box(context[name])[3] for name in ("Auswählen", locale.copy, locale.move)} == {48}
             tap(pointer, context["Auswählen"], 540, 1204)
@@ -607,6 +636,7 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             density_log = "canvas density 2.0x (MAINLINE_SHELL_CANVAS_DENSITY)"
             assert (density_log in (output / "files.log").read_text()) == (canvas == "2")
             result["canvas"] = canvas
+            result["effects"] = effects
         if not mobile:
             result["table_header"] = {"crop": header_crop, "normalized_ocr": header_text}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
@@ -624,13 +654,14 @@ if __name__ == "__main__":
     parser.add_argument("--path-dialog-only", action="store_true", help="run only the localized folder path dialog")
     parser.add_argument("--mobile-canvas", choices=("1.5", "2"), help="set the internal mobile render canvas scale")
     parser.add_argument("--mobile-density-reference", type=Path, help="compare portrait ink with a 1.5× canvas run")
+    parser.add_argument("--mobile-maximum", action="store_true", help="exercise the Maximum glass material")
     args = parser.parse_args()
-    if args.mobile_canvas and args.profile != "mobile":
-        parser.error("--mobile-canvas requires --profile mobile")
+    if (args.mobile_canvas or args.mobile_maximum) and args.profile != "mobile":
+        parser.error("mobile rendering options require --profile mobile")
     if args.mobile_density_reference and (args.mobile_canvas != "2" or args.path_dialog_only):
         parser.error("--mobile-density-reference requires a full --mobile-canvas 2 run")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language, args.path_dialog_only,
-             args.mobile_canvas)
+             args.mobile_canvas, 2 if args.mobile_maximum else 1)
     if args.mobile_density_reference:
         compare_mobile_ink(args.artifacts, args.mobile_density_reference)

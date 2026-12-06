@@ -94,7 +94,7 @@ static void mobile_files_action_button(App *a,Rect r,int action,int glyph,const 
     desktop_settings_tile(a,r,action,14,tone);
     int indent=glyph?42:9;
     uint32_t color=enabled?TEXT:MUTED;
-    if(glyph)icon(a,glyph,r.x+10,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
+    if(glyph)mobile_fixed_icon(a,glyph,r.x+10,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
     mobile_home_label(a,(Rect){r.x+indent,r.y,r.w-indent-9,r.h},MOBILE_FONT_BODY,2,color,label,!glyph);
     register_labeled_button(a,r,action,enabled,0,label);
 }
@@ -170,7 +170,7 @@ static void mobile_files_breadcrumb(App *a,Rect r){
     Rect edit={r.x+r.w-key_width,r.y,key_width,r.h};
     mobile_home_button(a,edit,D_FILE_PATH,ICON_TUNE,tr("Edit folder path"),ui_free(a)&&files_browse(a));
     int available=r.w-key_width,root_width=at_root?available:available*52/100;
-    icon(a,A_FILES,r.x+9,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
+    mobile_fixed_icon(a,A_FILES,r.x+9,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
     mobile_home_label(a,(Rect){r.x+38,r.y,root_width-44,r.h},MOBILE_FONT_BODY,1,TEXT,root,false);
     if(at_root)return;
     register_labeled_button(a,(Rect){r.x,r.y,root_width,r.h},D_FILE_HOME,files_browse(a),0,root);
@@ -182,12 +182,12 @@ static void mobile_files_breadcrumb(App *a,Rect r){
         parent_path(parent);
         const char *name=strrchr(parent,'/')+1;
         int width=rest/2;
-        icon(a,ICON_CHEVRON,x+3,r.y+15,18,MUTED);
+        mobile_fixed_icon(a,ICON_CHEVRON,x+3,r.y+15,18,MUTED);
         mobile_home_label(a,(Rect){x+22,r.y,width-24,r.h},MOBILE_FONT_BODY,1,TEXT,name,false);
         register_labeled_button(a,(Rect){x,r.y,width,r.h},D_FILE_PARENT,files_browse(a),0,name);
         x+=width;rest-=width;
     }
-    icon(a,ICON_CHEVRON,x+3,r.y+15,18,MUTED);
+    mobile_fixed_icon(a,ICON_CHEVRON,x+3,r.y+15,18,MUTED);
     mobile_home_label(a,(Rect){x+22,r.y,rest-27,r.h},MOBILE_FONT_BODY,1,TEXT,leaf,false);
 }
 
@@ -220,12 +220,12 @@ static void mobile_files_toolbar(App *a){
     int sort_width=MIN(154,(pad+w-x)/2);
     Rect search={x,y,pad+w-x-sort_width-gap,touch},sort={pad+w-sort_width,y,sort_width,touch};
     desktop_settings_tile(a,search,A_FS_QUERY,15,-1);
-    icon(a,ICON_SEARCH,search.x+10,search.y+12,MOBILE_ICON_LP,ORANGE);
+    mobile_fixed_icon(a,ICON_SEARCH,search.x+10,search.y+12,MOBILE_ICON_LP,ORANGE);
     mobile_home_label(a,(Rect){search.x+43,search.y,search.w-51,search.h},MOBILE_FONT_BODY,1,
                       a->fs_query[0]?TEXT:MUTED,a->fs_query[0]?a->fs_query:tr("Search in folder"),false);
     register_labeled_button(a,search,A_FS_QUERY,!a->job.pid,0,tr("Search in folder"));
     desktop_settings_tile(a,sort,D_FILE_SORT,15,-1);
-    icon(a,ICON_CHEVRON,sort.x+sort.w-26,sort.y+15,18,MUTED);
+    mobile_fixed_icon(a,ICON_CHEVRON,sort.x+sort.w-26,sort.y+15,18,MUTED);
     unsigned order=a->fs_filters.sort<G_N_ELEMENTS(desktop_file_orders)?a->fs_filters.sort:0;
     mobile_home_label(a,(Rect){sort.x+10,sort.y,sort.w-38,sort.h},MOBILE_FONT_BODY,2,TEXT,tr(desktop_file_orders[order]),false);
     register_labeled_button(a,sort,D_FILE_SORT,!a->job.pid,0,tr(desktop_file_sort_label));
@@ -246,12 +246,12 @@ static void mobile_files_row(App *a,Rect row,const FileEntry *entry,int index,un
     desktop_settings_tile(a,row,id,16,chosen?0:tone);
     if(chosen)mobile_state_glow(a,row,16,0);
     int glyph_left=row.x+12+(selecting?31:0),title_left=glyph_left+37;
-    icon(a,mobile_files_icon(entry),glyph_left,row.y+(row.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
+    mobile_fixed_icon(a,mobile_files_icon(entry),glyph_left,row.y+(row.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
     if(selecting){
         Rect check={row.x+10,row.y+(row.h-19)/2,19,19};
         if(chosen){
             flat_fill(a,check,5,ORANGE);
-            icon(a,ICON_CHECK,check.x,check.y,19,ON_ORANGE);
+            mobile_fixed_icon(a,ICON_CHECK,check.x,check.y,19,ON_ORANGE);
         }else tile_outline(a,check,5,1,MUTED,220);
     }
     int right=row.x+row.w-(selecting?10:touch+13);
