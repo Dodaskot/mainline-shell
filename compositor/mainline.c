@@ -1709,12 +1709,16 @@ static void update_window_layout(struct mainline_toplevel *toplevel) {
 	bool size_changed = next.width != area.width || next.height != area.height;
 	struct wlr_scene_node *node = &toplevel->scene_tree->node;
 	struct wlr_box current = window_geometry(toplevel);
+	current.x = node->x;
+	current.y = node->y;
 	if (toplevel->xdg_toplevel && toplevel->surface->mapped &&
 			(node->x != area.x || node->y != area.y) &&
-			(current.width > area.width || current.height > area.height)) {
+			(current.width > area.width || current.height > area.height) &&
+			wlr_output_layout_intersects(toplevel->server->output_layout, NULL, &current)) {
 		/* Keep the old buffer at its original position while shrinking it
 		 * into a smaller placed area, for example when leaving fullscreen
-		 * for a right snap beside a differently scaled display. */
+		 * for a right snap beside a differently scaled display. A buffer
+		 * off the layout cannot receive the frame callback needed to resize. */
 		if (!toplevel->restore_pending || size_changed) {
 			toplevel->restore_serial = window_set_size(toplevel, area.width, area.height);
 		}
