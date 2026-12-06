@@ -612,13 +612,14 @@ def panel_fixture(work, env, result, stack):
 
 
 def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=False):
-    with tempfile.TemporaryDirectory(prefix="ml-mobile-test.", dir="/tmp") as directory, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="mlm.") as directory, ExitStack() as stack:
         work = Path(directory)
         env = os.environ.copy()
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
         for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            path = work / key.lower()
+            # The mobile launcher adds its own subdirectory and socket names.
+            path = work / ("run" if key == "XDG_RUNTIME_DIR" else key.lower())
             path.mkdir(mode=0o700)
             env[key] = str(path)
         env.update(DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/no-system-bus", GIO_USE_VFS="local",
