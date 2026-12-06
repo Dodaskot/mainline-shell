@@ -810,6 +810,9 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     case ICON_TERMINAL:
         layout_file_type_vector(cr,"terminal");
         break;
+    case ICON_DOCUMENT:
+        layout_file_type_vector(cr,"document");
+        break;
     case FILE_INK_TYPE:
         layout_file_type_vector(cr,artwork);
         break;

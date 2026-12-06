@@ -2440,7 +2440,8 @@ static void shell_wl_render(App *a,bool live){
     fixed_label_count=0;
     fixed_symbol_count=0;
     desktop_browser_entry_ink.pending=false;
-    fixed_defer_ink=live&&(desktop_settings_window_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a)||desktop_browser_fixed(a))&&
+    fixed_defer_ink=live&&(desktop_settings_window_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a)||
+                          desktop_browser_fixed(a)||desktop_text_fixed(a))&&
         !w7_on()&&!a->toast_until&&
         !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
     render(a);

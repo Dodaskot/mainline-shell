@@ -159,7 +159,9 @@ static void desktop_media_button(App *a, Rect box, int action, int glyph, int to
     if(selected)veil(a,box,12,ORANGE,28u);
     if(glyph){
         int x=show_label?box.x+10:box.x+(box.w-22)/2;
-        icon(a,glyph,x,box.y+(box.h-22)/2,22,enabled?ORANGE:MUTED);
+        int y=box.y+(box.h-22)/2;
+        uint32_t ink=enabled?ORANGE:MUTED;
+        if(!desktop_fixed_queue_symbol(a,glyph,x,y,22,ink))icon(a,glyph,x,y,22,ink);
     }
     if(show_label){
         int inset=glyph?42:10;

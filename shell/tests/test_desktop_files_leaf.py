@@ -11,12 +11,14 @@ from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
+import re
 import select
 import subprocess
 import time
 
 from PIL import Image
 from private_bus import start_private_test
+from test_desktop_fractional_scale import committed_buffers, foreground_samples
 from test_motion_wayland import process
 from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
@@ -26,7 +28,7 @@ FILES = 'org.dodaskot.MainlineShell.Files'
 PHONE = ('Backspace', 'Space', 'Enter', '↑', '↓', 'Volume', 'Keyboard')
 
 
-def exercise(stage, out, gpu):
+def exercise(stage, out, gpu, density=False, reference=None):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi, GLib
@@ -35,8 +37,10 @@ def exercise(stage, out, gpu):
     home = runtime/'home'
     config = Path(os.environ['XDG_CONFIG_HOME'])
     (config/'mainline-shell').mkdir(mode=0o700, parents=True)
-    (config/'mainline-shell/settings.json').write_text(json.dumps(
-        {'language': 0, 'theme': 'daylight', 'animation': 5, 'effects': 2 if gpu else 1}))
+    settings = {'language': 0, 'theme': 'daylight', 'animation': 5, 'effects': 2 if gpu else 1}
+    if density:
+        settings.update(glass_motion=False, glass_gpu=gpu)
+    (config/'mainline-shell/settings.json').write_text(json.dumps(settings))
     (config/'mainline-shell/desktop.json').write_text('{"panel_defaults":{"height":38,"dock_mode":"always"}}')
     (config/'user-dirs.dirs').write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_PICTURES_DIR="$HOME/Pictures"\n')
     documents, pictures = home/'Documents', home/'Pictures'
@@ -50,7 +54,7 @@ def exercise(stage, out, gpu):
     control = lib/'mainline-desktop-control'
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT='1',
                MAINLINE_SHELL_DESKTOP='1', MAINLINE_SHELL_GPU=str(lib/'glass_gpu') if gpu else '0',
-               WLR_HEADLESS_OUTPUTS='1', GDK_BACKEND='wayland', GTK_USE_PORTAL='0',
+               WLR_HEADLESS_OUTPUTS='2' if density else '1', GDK_BACKEND='wayland', GTK_USE_PORTAL='0',
                DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={runtime}/absent-system', XKB_DEFAULT_LAYOUT='us')
     env.pop('MAINLINE_SHELL_SESSION_PROFILE', None)
     subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.a11y.Bus', '--object-path', '/org/a11y/bus',
@@ -68,7 +72,12 @@ def exercise(stage, out, gpu):
         def state(): return json.loads(run(control, 'state'))
         def window(): return next((w for w in state()['windows'] if w['app'] == FILES and w['rect']['width']), None)
         def manage(action): return run(control, 'window', str(window()['id']), action)
-        run('wlr-randr', '--output', OUTPUT, '--custom-mode', '2560x1440@60Hz', '--scale', '1.5')
+        if density:
+            run('wlr-randr', '--output', OUTPUT, '--custom-mode', '1920x2560@60Hz', '--scale', '2', '--pos', '0,0',
+                '--output', 'HEADLESS-2', '--custom-mode', '2560x1440@60Hz', '--scale', '2' if reference else '1',
+                '--pos', '960,0')
+        else:
+            run('wlr-randr', '--output', OUTPUT, '--custom-mode', '2560x1440@60Hz', '--scale', '1.5')
         shell = stack.enter_context(process([lib/'native-session-start'], env, out/'chrome.log'))
 
         def chrome_painted():
@@ -78,8 +87,12 @@ def exercise(stage, out, gpu):
                 return max(frame.getpixel((frame.width//2, frame.height//2))[:3]) > 10
         wait_for(chrome_painted, 'native wallpaper', shell)
         run(control, 'focus-output', OUTPUT)
+        files_env = dict(env, MAINLINE_SHELL_SIZE='880x700' if density else '1040x712')
+        if density:
+            files_env.update(WAYLAND_DEBUG='client', MAINLINE_SHELL_PROFILE='1',
+                             MAINLINE_MATERIAL_TRACE=str(out/'material.log'))
         files = stack.enter_context(process([stage/'bin/mainline-shell', '--desktop-page', 'files'],
-                                            dict(env, MAINLINE_SHELL_SIZE='1040x712'), out/'files.log'))
+                                            files_env, out/'files.log'))
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
@@ -128,8 +141,10 @@ def exercise(stage, out, gpu):
                 send('m 0 0')
 
         def move(x, y):
-            rect = state()['outputs'][0]['rect']
-            pointer.send(f'move {x} {y} {rect["width"]} {rect["height"]}')
+            rects = [o['rect'] for o in state()['outputs'] if o['active']]
+            width = max(r['x'] + r['width'] for r in rects)
+            height = max(r['y'] + r['height'] for r in rects)
+            pointer.send(f'move {x} {y} {width} {height}')
 
         def node(name, role=None):
             return wait_for(lambda: find(name, role), name, files)
@@ -172,6 +187,57 @@ def exercise(stage, out, gpu):
         def save():
             (out/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
 
+        def editor_density():
+            def rendered():
+                trace = (out/'files.log').read_text()
+                if gpu:
+                    glass = set(re.findall(r'^shell-profile glass frame=(\d+) ',trace,re.M))
+                    if not glass.intersection(re.findall(r'^shell-profile presented frame=(\d+) ',trace,re.M)):
+                        return None
+                frames = committed_buffers(trace)
+                if frames and frames[-1]['preferred_scale'] == 240 and frames[-1]['shm'] == (1760, 1400):
+                    return frames[-1]
+
+            output = next(o['rect'] for o in state()['outputs'] if o['name'] == OUTPUT)
+            move(output['x'] + 10, output['y'] + 10)
+            frame = wait_for(rendered, 'Files editor 880×700 lp at 200%', files)
+            window_box = window()['rect']
+            assert window()['output'] == OUTPUT
+            regions = {'Caption': [2 * v for v in (57, 14, 185, 38)]}
+            expected_labels = {(112, 0, 96): 'Caption'}
+            for name in ('Save', 'Save as'):
+                b = box(name)
+                assert b['height'] == 40
+                regions[name] = [2 * v for v in (b['x'] + 35, b['y'] + 9, b['x'] + b['width'] - 9, b['y'] + 30)]
+                expected_labels[2*(b['x']+42), 2*b['y'], 2*b['height']] = name
+            label = 'editor-density'
+            capture(label)
+            result = {'buffer': frame, 'window': window_box, 'output': output, 'regions': regions}
+            receipt['density'] = result
+            if reference:
+                baseline = json.loads(reference.read_text())['density']
+                assert regions == baseline['regions']
+                assert all(window_box[axis] - output[axis] == baseline['window'][axis] - baseline['output'][axis]
+                           for axis in ('x', 'y'))
+                a = foreground_samples(out/f'{label}.png', window_box, output, regions, coverage=.70,
+                                       local_background=gpu)
+                b = foreground_samples(reference.with_name(f'{label}.png'), baseline['window'], baseline['output'],
+                                       regions, coverage=.70, local_background=gpu)
+                result['painted_overlap'] = {name: sum(x & y for x, y in zip(a[name], b[name])) /
+                                             sum(x | y for x, y in zip(a[name], b[name])) for name in regions}
+                assert min(result['painted_overlap'].values()) >= .94, result['painted_overlap']
+            ink = {}
+            for line in (out/'material.log').read_text().splitlines():
+                fields = line.split()
+                if len(fields) == 8 and fields[0] == 'files-foreground' and fields[5] == '2.0000':
+                    name = expected_labels.get(tuple(int(fields[n]) for n in (1, 2, 4)))
+                    if name:
+                        ink[name] = fields[6:]
+            result['ink'] = ink
+            assert set(ink) == set(regions), ink
+            if reference:
+                assert ink == baseline['ink'], (ink, baseline['ink'])
+
         try:
             wait_for(lambda: window() and window()['focused'], 'Files focused', files)
             node('Actions for Documents')
@@ -207,6 +273,9 @@ def exercise(stage, out, gpu):
             no_phone_controls('editor')
             capture('editor')
             receipt['checks']['caret_text_and_typing_through_atspi'] = True
+            if density:
+                editor_density()
+                return
 
             key(31, mods=4)  # Ctrl+S
             page('Save text')
@@ -326,7 +395,11 @@ if __name__ == '__main__':
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--gpu', action='store_true')
+    parser.add_argument('--density', action='store_true', help='Capture the editor at 2× in a mixed-scale session')
+    parser.add_argument('--density-reference', type=Path, help='Compare a uniform 2× session to a mixed-scale receipt')
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu)
-    print('PASS desktop Files editor, dialogs, properties and photo on fixed logical units')
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu,
+             args.density or bool(args.density_reference), args.density_reference)
+    print('PASS desktop Files editor output density' if args.density or args.density_reference else
+          'PASS desktop Files editor, dialogs, properties and photo on fixed logical units')

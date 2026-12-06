@@ -238,11 +238,15 @@ static int desktop_text_measure(const char *s,int font){
     return canvas_units_ceil(desktop_single_line(s,font,-1)->measured);
 }
 
+static void desktop_text_symbol(App *a,int glyph,int x,int y,int size,uint32_t ink){
+    if(!desktop_fixed_queue_symbol(a,glyph,x,y,size,ink))icon(a,glyph,x,y,size,ink);
+}
+
 static void desktop_text_pill(App *a,const DesktopTextLayout *o){
     Rect pill=o->pill;
     if(pill.w<DESKTOP_CONTROL_LP)return;
     desktop_settings_tile(a,pill,0,14,-1);
-    icon(a,ICON_DOCUMENT,pill.x+12,pill.y+9,22,ORANGE);
+    desktop_text_symbol(a,ICON_DOCUMENT,pill.x+12,pill.y+9,22,ORANGE);
     /* Labels stay out of the stretched column, so they are never widened. */
     int end=pill.x+pill.w-12;
     if(o->extra)end=MIN(end,o->left-6);
@@ -257,9 +261,9 @@ static void desktop_text_pill(App *a,const DesktopTextLayout *o){
     desktop_settings_label(a,(Rect){x,pill.y,name_w,pill.h},DESKTOP_FONT_TITLE,1,TEXT,name);
     if(rest>0){
         x+=name_w+8;
-        icon(a,ICON_CHEVRON,x,pill.y+13,14,MUTED);
+        desktop_text_symbol(a,ICON_CHEVRON,x,pill.y+13,14,MUTED);
         x+=20;
-        icon(a,A_FILES,x,pill.y+10,20,ORANGE);
+        desktop_text_symbol(a,A_FILES,x,pill.y+10,20,ORANGE);
         x+=28;
         desktop_settings_label(a,(Rect){x,pill.y,MAX(1,end-x),pill.h},DESKTOP_FONT_BODY,1,MUTED,folder);
     }
@@ -372,7 +376,7 @@ static void render_desktop_text(App *a){
     }else desktop_media_button(a,o.primary,A_FS_EDIT,ICON_DOCUMENT,1,tr("Edit text"),desktop_text_editable(a),false,true);
     if(o.finding){
         desktop_settings_tile(a,o.find,D_TEXT_FIND,12,-1);
-        icon(a,ICON_SEARCH,o.find.x+12,o.find.y+9,22,ORANGE);
+        desktop_text_symbol(a,ICON_SEARCH,o.find.x+12,o.find.y+9,22,ORANGE);
         int end=o.find.x+o.find.w-10;
         if(o.extra)end=MIN(end,o.left-6);
         desktop_text_find_query(a,o.find,end);
