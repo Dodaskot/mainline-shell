@@ -472,14 +472,17 @@ static void render_mobile_browser_fullscreen(App *a){
     Rect exit=mobile_browser_fullscreen_exit();
     Rect viewport=mobile_browser_page_viewport(a);
     const uint32_t *frame=mobile_browser_frame_ready(a,viewport)?web_current_frame(a):NULL;
-    if(frame){
+    if(frame&&a->web_fw>0&&a->web_fh>0){
+        /* The frame is packed in device pixels. The viewport above only
+         * describes its size in CSS pixels. */
+        int width=nx(desktop_file_output_width),height=nx(desktop_file_output_height);
         int x0=nx(exit.x),y0=nx(exit.y),w=nx(exit.w),h=nx(exit.h);
         for(int y=0;y<h;y++){
-            int y_source=MIN(viewport.h-1,(int)((int64_t)(y+y0)*viewport.h/nx(desktop_file_output_height)));
-            const uint32_t *source=frame+(size_t)y_source*viewport.w;
+            int y_source=MIN(a->web_fh-1,(int)((int64_t)(y+y0)*a->web_fh/height));
+            const uint32_t *source=frame+(size_t)y_source*a->web_fw;
             uint32_t *target=a->pixels+(size_t)(y+y0)*NW+x0;
             for(int x=0;x<w;x++){
-                int x_source=MIN(viewport.w-1,(int)((int64_t)(x+x0)*viewport.w/nx(desktop_file_output_width)));
+                int x_source=MIN(a->web_fw-1,(int)((int64_t)(x+x0)*a->web_fw/width));
                 target[x]=source[x_source];
             }
         }

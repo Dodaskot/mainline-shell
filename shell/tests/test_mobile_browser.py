@@ -17,11 +17,12 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import gi
-from PIL import Image
+from PIL import Image, ImageStat
 
 gi.require_version('Atspi', '2.0')
 from gi.repository import Atspi, GLib
 
+from test_desktop_fractional_scale import ID, committed_buffers
 from test_motion_wayland import process
 from test_native_bindings import build_input
 from test_sway_session import ROOT, VirtualPointer, wait_for
@@ -39,6 +40,32 @@ PAGES = {
     '/reference': ('Fixture reference', '#a65432', '<a href="/file">Download file</a>'),
 }
 PAYLOAD = 'Документ WebKit\n'.encode()
+
+DENSITY_PROBE = """
+<style>
+#surface:fullscreen {
+    background: linear-gradient(to right, #ed3030 0 50%, #30dcf0 50% 100%) !important;
+}
+#dpi-raster { position: absolute; left: 40px; top: 104px; width: 96px; height: 24px; pointer-events: none }
+</style>
+<canvas id="dpi-raster"></canvas>
+<script>
+function paintRaster() {
+    const canvas = document.querySelector('#dpi-raster');
+    const width = Math.round(96 * devicePixelRatio), height = Math.round(24 * devicePixelRatio);
+    if (canvas.width === width && canvas.height === height) return;
+    canvas.width = width;
+    canvas.height = height;
+    const pixels = canvas.getContext('2d');
+    for (let x = 0; x < width; x++) {
+        pixels.fillStyle = x % 2 ? '#fff' : '#000';
+        pixels.fillRect(x, 0, 1, height);
+    }
+}
+paintRaster();
+setInterval(paintRaster, 80);
+</script>
+"""
 
 VIDEO_PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -118,6 +145,8 @@ class Site(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         title, color, body = PAGES[url.path]
+        if self.server.output_density and url.path == '/':
+            body += DENSITY_PROBE
         if url.path == '/article' and self.server.clipboard:
             body = ('<input aria-label="Note"><input id="second" aria-label="Second field">'
                     '<input id="password" type="password" aria-label="Synthetic password">'
@@ -132,13 +161,15 @@ class Site(BaseHTTPRequestHandler):
                 'function report() {const note=document.querySelector("input");'
                 'const other=document.querySelector("#second"), secret=document.querySelector("#password");'
                 'fetch("/metrics?"+new URLSearchParams({page:location.pathname,width:innerWidth,height:innerHeight,'
-                'fullscreen:!!document.fullscreenElement,value:note?note.value:"",cookie:document.cookie,'
+                'dpr:devicePixelRatio,fullscreen:!!document.fullscreenElement,value:note?note.value:"",cookie:document.cookie,'
                 'other:other?.value||"",passwordMatch:secret?.value==="masked-test-clipboard",'
                 'focus:document.activeElement?.getAttribute("aria-label")||""}));}'
                 'addEventListener("fullscreenchange", report);'
                 'addEventListener("resize", report); addEventListener("input", report);'
                 'addEventListener("focusin", report); addEventListener("click", report);'
-                'addEventListener("pageshow", report); report();</script>')
+                'addEventListener("pageshow", report);'
+                + ('setInterval(report,160);' if self.server.output_density else '')
+                + 'report();</script>')
         self.send_response(200)
         self.send_header('Content-type', 'text/html; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
@@ -174,13 +205,15 @@ class Site(BaseHTTPRequestHandler):
             pass
 
 
-def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, clipboard=False, direct_profile=False):
+def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, clipboard=False, direct_profile=False,
+                output_density=False):
     with tempfile.TemporaryDirectory(prefix='ml-browser.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), Site))
         server.requests, server.views = [], []
         server.video = video_fixture(work / 'fixture.mp4') if video else None
         server.clipboard = clipboard
+        server.output_density = output_density
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         stack.callback(server.shutdown)
@@ -197,6 +230,8 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
                MAINLINE_SHELL_BROWSER_HOST_RULES='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
         if cpu:
             env['MAINLINE_SHELL_GPU'] = str(work / 'absent-gles')
+        if output_density:
+            env.update(WAYLAND_DEBUG='client', MAINLINE_SHELL_PROFILE='1')
         downloads = Path(env['HOME']) / 'Received over Browser'
         (Path(env['XDG_CONFIG_HOME']) / 'user-dirs.dirs').write_text('XDG_DOWNLOAD_DIR="$HOME/Received over Browser"\n')
         settings = Path(env['XDG_CONFIG_HOME']) / 'mainline-shell'
@@ -218,7 +253,10 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         else:
             command = [stage / 'bin/mainline-shell-mobile', '--headless-test']
             socket_pattern = 'ml-mobile.*/wayland-*'
-        session = stack.enter_context(process(command, env, result / 'session.log'))
+        trace = result / 'session.log'
+        session = stack.enter_context(process(command, env, trace))
+        if output_density:
+            env.pop('WAYLAND_DEBUG')
         runtime = Path(env['XDG_RUNTIME_DIR'])
         display = wait_for(lambda: next((path for path in runtime.glob(socket_pattern) if path.is_socket()), None),
                            'private mobile Wayland display', session)
@@ -352,13 +390,119 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
             nodes = controls('Search or type an address', Atspi.Role.ENTRY)
             return nodes and Atspi.Text.get_text(nodes[0], 0, -1) == value
 
-        resize(390, 630)
+        if output_density:
+            resize(400, 640)
+        else:
+            resize(390, 630)
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
         keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ready'
+        if output_density:
+            assert find('Browser').do_action(0)
+            find('Wikipedia')
+            assert find('Search or type an address', last=True).do_action(0)
+            entry = find('Search or type an address', Atspi.Role.ENTRY)
+            address = f'http://127.0.0.1:{server.server_port}/'
+            assert Atspi.EditableText.set_text_contents(entry, address)
+            wait_for(lambda: text_expected(address), 'literal loopback URL', session)
+            click_control('Enter', minimum=48)
+
+            def set_density(percentage):
+                scale = percentage / 100
+                size = (round(400 * scale), round(640 * scale))
+                run('wlr-randr', '--output', output()['name'], '--scale', str(scale),
+                    '--custom-mode', f'{size[0]}x{size[1]}@60Hz')
+
+                def committed_density():
+                    log = trace.read_text()
+                    layer = re.search(r'\.get_layer_surface\(new id zwlr_layer_surface_v1' + ID
+                                      + r', (wl_surface' + ID + r'), [^\n]*"mainline-shell"\)', log)
+                    frames = committed_buffers(log, layer[1]) if layer else []
+                    expected = {'shm': size, 'buffer_scale': 1, 'preferred_scale': round(120 * scale),
+                                'destination': (400, 640)}
+                    return expected if frames and frames[-1] == expected else None
+
+                return wait_for(committed_density, f'Browser layer at {percentage}%', session)
+
+            def sample_page(label, percentage, css, fullscreen):
+                ratio = percentage / 100
+                expected_size = (round(400 * ratio), round(640 * ratio))
+
+                def metrics():
+                    return next((row for row in reversed(server.views)
+                                 if row.get('page') == ['/'] and row.get('fullscreen') == [str(fullscreen).lower()]
+                                 and tuple(int(row[key][0]) for key in ('width', 'height')) == css
+                                 and abs(float(row['dpr'][0]) - ratio) < .006), None)
+
+                props = wait_for(metrics, f'Chromium CSS viewport at {percentage}%', session, 22)
+
+                def page_pixels():
+                    with Image.open(frame(label)) as capture:
+                        if capture.size != expected_size:
+                            return None
+                        image = capture.convert('RGB')
+                    if fullscreen:
+                        red = image.getpixel((round(83 * ratio), round(44 * ratio)))
+                        cyan = image.getpixel((round(322 * ratio), round(44 * ratio)))
+                        return image if red == (237, 48, 48) and cyan == (48, 220, 240) else None
+                    # The 96 CSS px strip contains alternating one-device-pixel columns.
+                    start_x, stop_x = round(53 * ratio), round(155 * ratio)
+                    goal = round(96 * ratio)
+                    for y in range(round(125 * ratio), round(265 * ratio)):
+                        previous, length = None, 0
+                        for x in range(start_x, stop_x):
+                            pixel = image.getpixel((x, y))
+                            if pixel not in ((0, 0, 0), (255, 255, 255)):
+                                previous, length = None, 0
+                                continue
+                            length = length + 1 if previous is not None and previous != pixel else 1
+                            previous = pixel
+                            if length == goal:
+                                return goal
+                    return None
+
+                return float(props['dpr'][0]), wait_for(page_pixels, f'painted {label}', session)
+
+            receipts = {'page': [], 'fullscreen': []}
+            receipt = result / 'density-receipt.json'
+            for index, percentage in enumerate((200, 125, 150, 100, 200)):
+                buffer = set_density(percentage)
+                dpr, stripes = sample_page(f'page-{index}-{percentage}', percentage, (368, 520), False)
+                receipts['page'].append({'percentage': percentage, 'buffer': buffer, 'dpr': dpr, 'stripes': stripes})
+            receipt.write_text(json.dumps(receipts, indent=2))
+
+            if not cpu:
+                click(72, 172)
+                exit_control = find('Exit full screen').get_extents(Atspi.CoordType.WINDOW)
+                assert (exit_control.x, exit_control.y, exit_control.width, exit_control.height) == (16, 16, 48, 48)
+                for percentage in (100, 125, 150, 200):
+                    buffer = set_density(percentage)
+                    label = f'fullscreen-{percentage}'
+                    sample_page(label, percentage, (400, 640), True)
+                    # Repaint chrome with the new page raster and wait for its GLES presentation.
+                    start = trace.stat().st_size
+                    pointer.send('move 302 295 400 640')
+
+                    def presented_glass():
+                        log = trace.read_bytes()[start:].decode(errors='replace')
+                        frames = set(re.findall(r'^shell-profile glass frame=(\d+) ', log, re.M))
+                        return frames.intersection(re.findall(r'^shell-profile presented frame=(\d+) ', log, re.M))
+
+                    wait_for(presented_glass, 'fullscreen GLES chrome presentation', session)
+                    dpr, image = sample_page(label, percentage, (400, 640), True)
+                    ratio = percentage / 100
+                    patch = tuple(round(v * ratio) for v in (49, 37, 56, 44))
+                    red, green, blue = ImageStat.Stat(image.crop(patch)).mean
+                    receipts['fullscreen'].append({'percentage': percentage, 'buffer': buffer,
+                                                   'dpr': dpr, 'red_side_rgb': [red, green, blue]})
+                    receipt.write_text(json.dumps(receipts, indent=2))
+                    assert red - blue > 35, (percentage, red, green, blue)
+                click_control('Exit full screen', height=48)
+                sample_page('fullscreen-restored', 200, (368, 520), False)
+            return
         click_control('Browser')
         find('Wikipedia')
         time.sleep(.36)
@@ -861,6 +1005,8 @@ def main():
                           help='Verify decoded mobile video through the direct Wayland browser profile')
     scenario.add_argument('--clipboard', action='store_true',
                           help='Verify ordinary Wayland text paste in browser forms')
+    scenario.add_argument('--output-density', action='store_true',
+                          help='Check native Chromium pixels and fullscreen glass across live scale changes')
     parser.add_argument('--direct-profile', action='store_true',
                         help='Exercise the direct profile in the test compositor')
     parser.add_argument('--allow-sandbox-fallback', action='store_true',
@@ -870,7 +1016,8 @@ def main():
     if (options.video or options.clipboard) and options.allow_sandbox_fallback:
         parser.error('Video and clipboard tests require an operational WebKit sandbox')
     run_browser(options.stage.resolve(), options.artifacts.resolve(), options.cpu,
-                options.allow_sandbox_fallback, options.video, options.clipboard, options.direct_profile)
+                options.allow_sandbox_fallback, options.video, options.clipboard, options.direct_profile,
+                options.output_density)
 
 
 if __name__ == '__main__':
