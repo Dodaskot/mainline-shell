@@ -136,7 +136,8 @@ static bool mainline_record_glass_icon(App *a, const char *name, Rect mark, unsi
                    inside(a->buttons[a->button_count-1].r,cx,cy)));
     if(pressed&&a->mouse_shown&&!inside(a->pressed_rect,a->mouse_x,a->mouse_y))pressed=false;
     pressed|=ml_optical_key.w&&inside(ml_optical_key,cx,cy);
-    bool hovered=desktop_pointer_over(a,ml_optical_hit.w?ml_optical_hit:mark);
+    Rect hit=ml_optical_hit.w?ml_optical_hit:mark;
+    bool hovered=!desktop_pane_static&&a->mouse_shown&&inside(hit,a->mouse_x,a->mouse_y);
     MlOpticalTrack *track=mainline_optical_track(a,name,mark,hovered,pressed);
     float hover=track?CLAMP(track->motion.hover.value,0.f,1.f):(float)hovered;
     float contact=track?CLAMP(track->motion.contact.value,0.f,1.f):(float)pressed;

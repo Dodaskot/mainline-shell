@@ -435,7 +435,12 @@ static void mobile_dock_key(App *a, Rect key, int tab, int glyph, bool selected,
         mobile_touch_glow(a, key, radius, 3, pressed(a, id));
     const char *label = desktop_tab_label(tab);
     int size=MIN(MOBILE_DOCK_ICON_LP,MIN(key.w,key.h)-8);
-    if(size>0)icon(a,glyph,key.x+(key.w-size)/2,key.y+(key.h-size)/2,size,ORANGE);
+    if(size>0){
+        Rect saved=ml_optical_hit;
+        ml_optical_hit=key;
+        icon(a,glyph,key.x+(key.w-size)/2,key.y+(key.h-size)/2,size,ORANGE);
+        ml_optical_hit=saved;
+    }
     register_labeled_button(a, key, id, true, 0, label);
 }
 

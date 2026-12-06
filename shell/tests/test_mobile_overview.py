@@ -139,6 +139,9 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, anim
         env.update(WLR_RENDERER="gles2", WLR_RENDER_DRM_DEVICE=str(drm_device))
     if gpu:
         env["MAINLINE_MATERIAL_TRACE"] = str(artifacts / "material.log")
+    optical_trace = artifacts / "optical-motion.log"
+    if gpu and animated:
+        env["MAINLINE_ICON_MOTION_TRACE"] = str(optical_trace)
 
     def run(*command):
         return subprocess.check_output(command, env=env, timeout=6)
@@ -238,6 +241,12 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, anim
         pointer.send(f"move {x + w // 2} {y + h // 2} 360 800")
         wait_for(tooltip_visible, "a pointer over the mobile dock opens its tooltip", shell)
         capture("dock-tooltip", (360, 800))
+        if gpu and animated:
+            def optical_hover():
+                return optical_trace.exists() and any(
+                    entry[0] == "layers" and float(entry[2]) > .8
+                    for line in optical_trace.read_text().splitlines() if len(entry := line.split()) == 7)
+            wait_for(optical_hover, "the dock icon responds through the common GPU light", shell)
         pointer.send("move 180 400 360 800")
         wait_for(lambda: not tooltip_visible(), "leaving the dock hides its tooltip", shell)
         tap(apps_button, (360, 800))
