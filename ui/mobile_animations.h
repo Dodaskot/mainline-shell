@@ -48,7 +48,8 @@ static void render_mobile_animations(App *a){
         int action=A_ANIMATION_ITEM+n;
         if(row.y+height>view.y&&row.y<view.y+view.h){
             desktop_settings_tile(a,row,action,18,n);
-            mobile_animation_icon(a,row.x+16,row.y+22,n,selected);
+            if(!mainline_animation_icon(a,(Rect){row.x+15,row.y+(row.h-44)/2,44,44},n,selected))
+                mobile_animation_icon(a,row.x+16,row.y+22,n,selected);
             mobile_home_label(a,(Rect){row.x+70,row.y+6,row.w-109,26},MOBILE_FONT_BODY,1,TEXT,tr(animation_names[n]),false);
             mobile_home_label(a,(Rect){row.x+70,row.y+28,row.w-109,39},MOBILE_FONT_SECONDARY,2,MUTED,tr(animation_notes[n]),false);
             int cx=row.x+row.w-24,cy=row.y+height/2;

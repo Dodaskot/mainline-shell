@@ -162,6 +162,25 @@ static void ml_icon_geometry_clear(MlIconGeometry *geometry)
     *geometry = (MlIconGeometry){0};
 }
 
+static const Json *ml_icon_procedural_geometry(const char *root,const char *name,int *array)
+{
+    if(strncmp(name,"animation-",10)&&strcmp(name,"browser-tab-count"))return NULL;
+    static Json catalog;
+    static JsonToken tokens[16384];
+    static bool attempted;
+    if(!attempted){
+        attempted=true;
+        char path[PATH_MAX];
+        int length=snprintf(path,sizeof(path),"%s/icons/scalable/procedural/runtime-states.json",root);
+        if(length<=0||(size_t)length>=sizeof(path)||
+           !ml_icon_geometry_json(path,&catalog,tokens,G_N_ELEMENTS(tokens)))
+            catalog=(Json){0};
+    }
+    int states=json_get(&catalog,0,"states");
+    *array=json_get(&catalog,states,name);
+    return &catalog;
+}
+
 static void ml_icon_geometry_load(MlIconGeometry *geometry, const char *name, int size)
 {
     const char *root = ml_material_root();
@@ -191,26 +210,32 @@ static void ml_icon_geometry_load(MlIconGeometry *geometry, const char *name, in
         return;
     }
     if (!root) return;
-    char path[PATH_MAX];
-    int length = snprintf(path, sizeof(path), "%s/icons/scalable/geometry/%s.json", root, name);
-    if (length <= 0 || (size_t)length >= sizeof(path)) return;
-    Json json;
-    JsonToken tokens[256];
-    if (!ml_icon_geometry_json(path, &json, tokens, G_N_ELEMENTS(tokens))) return;
-    int array = json_get(&json, 0, "layers");
+    Json file={0};
+    JsonToken local_tokens[256];
+    int array=-1;
+    const Json *json=ml_icon_procedural_geometry(root,name,&array);
+    if(!json){
+        char path[PATH_MAX];
+        int length=snprintf(path,sizeof(path),"%s/icons/scalable/geometry/%s.json",root,name);
+        if(length<=0||(size_t)length>=sizeof(path)||
+           !ml_icon_geometry_json(path,&file,local_tokens,G_N_ELEMENTS(local_tokens)))return;
+        json=&file;
+        array=json_get(json,0,"layers");
+    }
+    const JsonToken *tokens=json->tokens;
     if (array >= 0 && tokens[array].type == J_ARRAY) {
-        for (int token = array + 1; token < json.count && tokens[token].parent == array;
-             token = json_next(&json, token)) {
+        for (int token = array + 1; token < json->count && tokens[token].parent == array;
+             token = json_next(json, token)) {
             char pigment[32], fragment[4096];
             MlIconLayer layer = {
-                .height = ml_icon_geometry_number(&json, token, "height"),
-                .opacity = ml_icon_geometry_number(&json, token, "opacity"),
+                .height = ml_icon_geometry_number(json, token, "height"),
+                .opacity = ml_icon_geometry_number(json, token, "opacity"),
             };
             if (geometry->count == ML_ICON_LAYERS || !(layer.height > 0 && layer.height <= 3) ||
                 !(layer.opacity >= 0 && layer.opacity <= 1) ||
-                json_string(&json, json_get(&json, token, "pigment"), pigment, sizeof(pigment)) <= 0 ||
+                json_string(json, json_get(json, token, "pigment"), pigment, sizeof(pigment)) <= 0 ||
                 !ml_icon_pigment(root, pigment, sizeof(pigment), &layer.pigment) ||
-                json_string(&json, json_get(&json, token, "mask"), fragment, sizeof(fragment)) <= 0) {
+                json_string(json, json_get(json, token, "mask"), fragment, sizeof(fragment)) <= 0) {
                 ml_icon_geometry_clear(geometry);
                 break;
             }
@@ -224,7 +249,7 @@ static void ml_icon_geometry_load(MlIconGeometry *geometry, const char *name, in
             geometry->layers[geometry->count++] = layer;
         }
     }
-    g_free((char *)json.text);
+    g_free((char *)file.text);
     if (!geometry->size) {
         geometry->size = size;
         snprintf(geometry->name, sizeof(geometry->name), "%s", name);

@@ -397,6 +397,7 @@ static void desktop_browser_toolbar(App *a){
     Rect count={counter,y,control,control};
     char text[8];snprintf(text,sizeof(text),"%d",a->web_tab_count);
     desktop_settings_tile(a,count,A_WEB_TABS,12,-1);
+    if(!a->web_menu)mainline_tab_counter_icon(a,count);
     desktop_fixed_label(a,count,DESKTOP_FONT_BODY,1,18,true,TEXT,text);
     desktop_browser_register(a,count,A_WEB_TABS,true,tr("Tabs"),-1);
     desktop_browser_control(a,(Rect){end-control,y,control,control},A_WEB_MENU,tr("Menu"),0,true);

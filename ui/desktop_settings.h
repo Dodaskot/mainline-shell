@@ -827,7 +827,11 @@ static void desktop_settings_choice(App *a,Rect row,int id,const char *label,con
     if(row.y+row.h>a->clip.y&&row.y<a->clip.y+a->clip.h){
         if(chosen)desktop_settings_glow(a,row,16,tone);
         desktop_settings_tile(a,row,id,16,chosen?tone:-1);
-        Rect title={row.x+16,row.y+(note?8:0),row.w-72,note?22:row.h};
+        int text_left=16;
+        if(id>=A_ANIMATION_ITEM&&id<A_ANIMATION_ITEM+ANIMATION_COUNT&&
+           mainline_animation_icon(a,(Rect){row.x+14,row.y+(row.h-44)/2,44,44},id-A_ANIMATION_ITEM,chosen))
+            text_left=70;
+        Rect title={row.x+text_left,row.y+(note?8:0),row.w-56-text_left,note?22:row.h};
         raw_text(raw);desktop_settings_label(a,title,DESKTOP_FONT_BODY,1,TEXT,raw?label:tr(label));raw_text(false);
         if(note)desktop_settings_label(a,(Rect){title.x,row.y+30,title.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr(note));
         int cx=row.x+row.w-30,cy=row.y+row.h/2;

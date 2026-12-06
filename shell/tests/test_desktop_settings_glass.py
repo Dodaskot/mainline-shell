@@ -29,7 +29,7 @@ MODES = {
 }
 
 
-def exercise(stage, output, mode, gpu, system_only, presets_only):
+def exercise(stage, output, mode, gpu, system_only, presets_only, procedural):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -54,6 +54,8 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
     registry = Atspi.get_desktop(0)
     physical, transform, scale, size = MODES[mode]
     settings_env = dict(env, WAYLAND_DEBUG="client")
+    if procedural:
+        settings_env["MAINLINE_MATERIAL_TRACE"] = str(output / "material.log")
     if system_only and mode == "portrait":
         settings_env["MAINLINE_SHELL_SIZE"] = "360x400"
 
@@ -259,6 +261,45 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
             return first if window()["rect"] == first else None
 
         original = wait_for(window, "Settings toplevel", client)
+        if procedural:
+            click("Maximize")
+            wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
+            click("Appearance")
+            click("Animations")
+            x, y, _, height = geometry(("Slide",))["Slide"]
+            layout = window()["rect"]
+            x += layout["x"] + 14
+            y += layout["y"] + (height - 44) // 2
+            region = (x, y, x + 44, y + 44)
+            if gpu:
+                wait_for(lambda: re.search(r"^animation-slide-1100 \d+ \d+ masked GG$",
+                                           (output / "material.log").read_text(), re.M),
+                         "the standing Slide mask uses shared glass", client)
+            capture("animation-gallery")
+            click("Slide")
+            frames = []
+            started = time.monotonic()
+            for index in range(10):
+                if index:
+                    time.sleep(.045)
+                path = capture(f"slide-{index:02}")
+                with Image.open(path) as image:
+                    frames.append(image.convert("RGB").crop(region).tobytes())
+            time.sleep(max(0., 1.25 - (time.monotonic() - started)))
+            capture("slide-settled")
+            distinct = len(set(frames))
+            assert distinct >= 3, distinct
+            poses = []
+            if gpu:
+                trace = (output / "material.log").read_text()
+                poses = sorted({int(pose) for pose in re.findall(r"^animation-slide-(\d+) \d+ \d+ masked GG$", trace, re.M)})
+                assert 1100 in poses and len(poses) >= 5 and min(poses) < 275, poses
+            (output / "procedural.json").write_text(json.dumps({
+                "surface": "Settings / Appearance / Animations", "gpu": gpu, "region": region,
+                "distinct_presented_regions": distinct, "shared_glass_frame_times_ms": poses
+            }, indent=2) + "\n")
+            return
+
         if presets_only:
             click("Maximize")
             wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
@@ -537,8 +578,12 @@ if __name__ == "__main__":
     task = parser.add_mutually_exclusive_group()
     task.add_argument("--system", action="store_true", help="Test the System information and Power pages")
     task.add_argument("--preset-crops", action="store_true", help="Compare fixed-scale crops after clicking the glass presets")
+    task.add_argument("--procedural", action="store_true", help="Capture live procedural icons in the animation gallery")
     args = parser.parse_args()
     if args.preset_crops and args.mode != "qhd":
         parser.error("--preset-crops uses QHD at 100% scale for pixel-aligned A/B captures")
+    if args.procedural and args.mode != "qhd":
+        parser.error("--procedural uses fixed QHD geometry for pixel-aligned captures")
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu, args.system, args.preset_crops)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu, args.system, args.preset_crops,
+             args.procedural)

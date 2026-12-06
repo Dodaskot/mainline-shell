@@ -1215,6 +1215,7 @@ static void render_web_starting(App*a){
 
 #ifdef MAINLINE_SHELL
 #include "desktop_fixed_ink.h"
+#include "procedural_icons_ui.h"
 #include "desktop_browser.h"
 #endif
 

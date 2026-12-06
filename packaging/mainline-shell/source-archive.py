@@ -71,7 +71,7 @@ def selected(name: str) -> bool:
     # Preserve the font/icon provenance generators, without importing their host assets.
     return name in ('ui/tools/generate_app_icons.py', 'ui/tools/generate_native_fonts.py', 'ui/tools/generate_glass_fonts.py', 'ui/tools/generate_i18n.py',
                     'ui/tools/make_material_icon_map.py', 'ui/tools/import_material_pack.py',
-                    'ui/tools/make_browser_portal.py')
+                    'ui/tools/make_browser_portal.py', 'ui/tools/generate_procedural_icons.py')
 
 def git(*args: str) -> bytes:
     return subprocess.check_output(['git', *args], cwd=ROOT)

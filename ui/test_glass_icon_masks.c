@@ -35,6 +35,18 @@ static void check_atlas(const char *root)
     g_free((char *)index.text);
     assert(count == 183 && layers > count);
     printf("%d canonical geometries, %d pigment layers\n", count, layers);
+    static const char *const modes[]={"zoom","blur","slide","fade","dissolve","off"};
+    for(unsigned mode=0;mode<G_N_ELEMENTS(modes);mode++){
+        for(int elapsed=0;elapsed<=1100;elapsed+=25){
+            char name[GG_ICON_NAME];
+            snprintf(name,sizeof(name),"animation-%s-%d",modes[mode],elapsed);
+            const MlIconGeometry *geometry=ml_icon_geometry(name,24);
+            assert(geometry&&geometry->count>=2);
+        }
+    }
+    const MlIconGeometry *counter=ml_icon_geometry("browser-tab-count",24);
+    assert(counter&&counter->count==2);
+    puts("270 animation states and the browser counter use their supplied layers");
     for (int digit = 0; digit < 11; digit++) {
         char name[GG_ICON_NAME];
         if (digit == 10) strcpy(name, "clock-mark-colon");
