@@ -730,6 +730,33 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     case A_FILES:
         layout_file_type_vector(cr,"files");
         break;
+    case ICON_BROWSER:
+        cairo_arc(cr,24,24,18,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){24,11,29,24,24,37,19,24,24,11},5);
+        break;
+    case ICON_PLAY_OUTLINE:
+        layout_file_ink_path(cr,(const double[]){12,7,40,24,12,41,12,7},4);
+        break;
+    case ICON_LAYERS:
+    case A_OS:
+        layout_file_ink_path(cr,(const double[]){5,15,24,5,43,15,24,25,5,15},5);
+        layout_file_ink_path(cr,(const double[]){5,24,24,34,43,24},3);
+        layout_file_ink_path(cr,(const double[]){5,33,24,43,43,33},3);
+        break;
+    case FIXED_HOME_CAPTION:
+        for(int i=0;i<4;i++)cairo_rectangle(cr,5+(i%2)*24,5+(i/2)*24,14,14);
+        cairo_stroke(cr);
+        break;
+    case ICON_WINDOWS:
+        layout_file_ink_path(cr,(const double[]){15,9,43,9,43,30,37,30},4);
+        layout_file_ink_path(cr,(const double[]){6,17,36,17,36,40,6,40,6,17},5);
+        break;
+    case ICON_ROTATE:
+        cairo_arc(cr,24,25,14,11*M_PI/6,10*M_PI/3);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){8,11,17,13,14,22},3);
+        break;
     case ICON_BACK:
         layout_file_ink_path(cr,(const double[]){30,10,16,24,30,38},3);
         break;
@@ -872,7 +899,7 @@ static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Re
     }
 }
 
-static bool layout_settings_raster(const ShellLayout *layout,const ShellRasterGrid *grid,Rect box,Rect clip,
+static bool layout_fixed_raster(const ShellLayout *layout,const ShellRasterGrid *grid,Rect box,Rect clip,
                                    Rect *ink,Bounds *bounds)
 {
     for(unsigned n=0;n<layout->count;n++){
@@ -894,40 +921,42 @@ static bool layout_settings_raster(const ShellLayout *layout,const ShellRasterGr
     return false;
 }
 
-static void layout_settings_ink(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,double scale)
+static void layout_fixed_labels(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,
+                                double scale,const char *role)
 {
-    for(unsigned i=0;i<settings_ink_count;i++){
-        const SettingsInk *label=&settings_ink[i];
+    for(unsigned i=0;i<fixed_label_count;i++){
+        const FixedPageLabel *label=&fixed_labels[i];
         Rect ink;
         Bounds bounds;
-        if(!layout_settings_raster(layout,grid,label->box,label->clip,&ink,&bounds))continue;
-        DesktopText *item=desktop_settings_paint_ink(label,pixels,grid->width,bounds,ink.x,ink.y,ink.w,ink.h,scale);
+        if(!layout_fixed_raster(layout,grid,label->box,label->clip,&ink,&bounds))continue;
+        DesktopText *item=desktop_fixed_paint_label(label,pixels,grid->width,bounds,ink.x,ink.y,ink.w,ink.h,scale);
         FILE *trace=mainline_material_trace();
         if(trace&&item->mask){
             const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
             gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
             char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
-            fprintf(trace,"settings-foreground %d %d %d %d %.4f %s %s\n",ink.x,ink.y,ink.w,ink.h,
+            fprintf(trace,"%s-foreground %d %d %d %d %.4f %s %s\n",role,ink.x,ink.y,ink.w,ink.h,
                     scale,label->ceramic?"ceramic":"normal",digest);
             g_free(digest);
         }
     }
 }
 
-static void layout_settings_symbols(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid)
+static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,const char *role)
 {
-    if(!settings_symbol_count)return;
+    if(!fixed_symbol_count)return;
     cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
                                                                grid->width,grid->height,grid->width*4);
     cairo_t *cr=cairo_create(surface);
-    for(unsigned i=0;i<settings_symbol_count;i++){
-        const SettingsSymbol *symbol=&settings_symbols[i];
+    for(unsigned i=0;i<fixed_symbol_count;i++){
+        const FixedPageSymbol *symbol=&fixed_symbols[i];
         Rect box;
         Bounds clip;
-        if(!layout_settings_raster(layout,grid,symbol->box,symbol->clip,&box,&clip))continue;
+        if(!layout_fixed_raster(layout,grid,symbol->box,symbol->clip,&box,&clip))continue;
         int glyph=symbol->glyph;
         const char *name=mainline_material_icon_name(glyph);
         switch(glyph){
+        case FIXED_HOME_CAPTION: name="home-grid-caption"; break;
         case ICON_THEME: name="appearance-cube"; break;
         case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
         case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
@@ -936,9 +965,14 @@ static void layout_settings_symbols(const ShellLayout *layout,uint32_t *pixels,c
         int size=MIN(box.w,box.h);
         box=(Rect){box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
         unsigned level=mainline_material_level(symbol->color);
-        const MlMaterialIcon *asset=level&&name?
+        const uint8_t *image=symbol->image[0]?icon_raster(symbol->image,size):NULL;
+        const MlMaterialIcon *asset=!image&&level&&name?
             mainline_material_icon(name,symbol->box.w,size,ML_MATERIAL_MAX_PX,true):NULL;
-        if(asset){
+        if(image){
+            cairo_surface_flush(surface);
+            icon_raster_blit(pixels,grid->width,clip,box.x,box.y,image,size);
+            cairo_surface_mark_dirty(surface);
+        }else if(asset){
             cairo_surface_flush(surface);
             mainline_material_blit(pixels,grid->width,clip,box.x,box.y,asset,level,false,symbol->cover);
             cairo_surface_mark_dirty(surface);
@@ -947,20 +981,20 @@ static void layout_settings_symbols(const ShellLayout *layout,uint32_t *pixels,c
             layout_file_ink_vector(cr,clip,box,glyph,NULL,color);
         }
         FILE *trace=mainline_material_trace();
-        if(trace)fprintf(trace,"settings-symbol %d %d %d %s %s\n",box.x,box.y,size,
-                         name?name:"caption-close",asset?"exact":"vector");
+        if(trace&&role)fprintf(trace,"%s-symbol %d %d %d %s %s\n",role,box.x,box.y,size,
+                               image?"app-icon":name?name:"caption-close",image?"xdg":asset?"exact":"vector");
     }
     cairo_destroy(cr);
     cairo_surface_flush(surface);
     cairo_surface_destroy(surface);
 }
 
-static void desktop_settings_snapshot_symbols(uint32_t *pixels)
+static void desktop_fixed_snapshot_symbols(uint32_t *pixels)
 {
     ShellLayout layout={0};
     layout_box(&layout,(Rect){0,0,CW,CH},0,0,1.0,0,0);
     ShellRasterGrid grid={.surface_width=CW,.surface_height=CH,.width=NW,.height=NH};
-    layout_settings_symbols(&layout,pixels,&grid);
+    layout_fixed_symbols(&layout,pixels,&grid,NULL);
 }
 
 /* Anchor scrolled foreground to the table's column. Mapping a partially visible cell by itself

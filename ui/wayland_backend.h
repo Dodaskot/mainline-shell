@@ -2437,12 +2437,13 @@ static void shell_wl_render(App *a,bool live){
     desktop_file_ink_count=0;
     desktop_file_dialog_entry_deferred=false;
     desktop_file_defer_ink=true;
-    settings_ink_count=0;
-    settings_symbol_count=0;
-    settings_defer_ink=live&&desktop_settings_window_fixed(a)&&!w7_on()&&!a->toast_until&&
+    fixed_label_count=0;
+    fixed_symbol_count=0;
+    fixed_defer_ink=live&&(desktop_settings_window_fixed(a)||desktop_home_fixed(a)||desktop_apps_fixed(a))&&
+        !w7_on()&&!a->toast_until&&
         !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
     render(a);
-    settings_defer_ink=false;
+    fixed_defer_ink=false;
     desktop_file_defer_ink=false;
     a->painting_home_gutter=false;
     if(mapped)a->backdrop=wall;
@@ -3005,8 +3006,9 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
             layout_file_foreground(a,&w->page.layout,b->pixels,&grid);
         layout_files_ink(&w->page.layout,b->pixels,&grid);
         if(!transition){
-            layout_settings_ink(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR);
-            layout_settings_symbols(&w->page.layout,b->pixels,&grid);
+            const char *role=desktop_window_page?desktop_window_page:"desktop";
+            layout_fixed_labels(&w->page.layout,b->pixels,&grid,(double)raster_scale/SHELL_SCALE_DENOMINATOR,role);
+            layout_fixed_symbols(&w->page.layout,b->pixels,&grid,role);
         }
         desktop_text_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));
         desktop_photo_paint_foreground(a,b->pixels,grid.width,grid.height,(double)grid.width/MAX(1,grid.surface_width));

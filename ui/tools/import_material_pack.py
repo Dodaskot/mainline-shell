@@ -46,6 +46,12 @@ SETTINGS_EXACT = {
     56: ("tune",),
     64: SETTINGS_TILES,
 }
+HOME_EXACT = {
+    28: ("home-grid-caption", "layers"),
+    42: ("home-grid-caption", "layers"),
+    45: ("browser", "files", "os", "play-outline", "terminal"),
+    56: ("home-grid-caption", "layers"),
+}
 
 
 def sha256(path: Path) -> str:
@@ -78,10 +84,11 @@ def main() -> None:
                 if not source.is_file():
                     raise SystemExit(f"Missing {variant} {size}px artwork: {name}")
                 copy(source, f"{base}/{size}/{name}.png")
-    for size, names_at_size in SETTINGS_EXACT.items():
-        for name in names_at_size:
-            relative = f"icons/compact/png/{size}/{name}.png"
-            copy(pack / relative, relative)
+    for collection in (SETTINGS_EXACT, HOME_EXACT):
+        for size, names_at_size in collection.items():
+            for name in names_at_size:
+                relative = f"icons/compact/png/{size}/{name}.png"
+                copy(pack / relative, relative)
     for font in FONTS:
         copy(pack / "fonts" / font, f"fonts/{font}")
     copy(pack / "fonts/LICENSE.txt", "fonts/LICENSE.txt")
@@ -92,7 +99,8 @@ def main() -> None:
                  "source_revision": manifest.get("source_revision"), "release": release},
         "selection": {"artwork": len(names), "excluded_identities": list(OWN_IDENTITIES),
                       "compact_px": list(COMPACT), "clear_px": list(CLEAR), "fonts": list(FONTS),
-                      "settings_exact_px": {str(size): list(items) for size, items in SETTINGS_EXACT.items()}},
+                      "settings_exact_px": {str(size): list(items) for size, items in SETTINGS_EXACT.items()},
+                      "home_exact_px": {str(size): list(items) for size, items in HOME_EXACT.items()}},
         "licenses": {"icons": "MIT (LICENSE.icons)", "fonts": "Mainline Luma Font License 1.0 (fonts/LICENSE.txt)"},
         "files": files,
     }

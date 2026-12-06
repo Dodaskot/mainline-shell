@@ -338,91 +338,12 @@ static void desktop_setting_row(App *a,Rect row,int id,int glyph,const char *lab
     register_labeled_button(a,row,id,enabled,0,tr(label));
 }
 
-typedef struct {
-    Rect box,clip;
-    int font,lines,step;
-    uint32_t color;
-    bool strong,ceramic;
-    char text[PATH_LEN];
-} SettingsInk;
-
-/* Settings pages only queue visible or partially visible labels. */
-static SettingsInk settings_ink[96];
-static unsigned settings_ink_count;
-static bool settings_defer_ink;
-
-typedef struct {
-    Rect box,clip;
-    int glyph;
-    uint32_t color,cover;
-} SettingsSymbol;
-
-static SettingsSymbol settings_symbols[96];
-static unsigned settings_symbol_count;
-
-static bool desktop_settings_queue_symbol(App *a,int glyph,int x,int y,int size,uint32_t color)
-{
-    if(!settings_defer_ink||settings_symbol_count>=G_N_ELEMENTS(settings_symbols))return false;
-    Rect clip=a->clip_active?a->clip:(Rect){0,0,CW,CH};
-    if(x>=clip.x+clip.w||x+size<=clip.x||y>=clip.y+clip.h||y+size<=clip.y)return true;
-    Rect box={x,y,size,size};
-    settings_symbols[settings_symbol_count++]=(SettingsSymbol){
-        .box=box,.clip=clip,.glyph=glyph,.color=color,.cover=glass_icon_cover_tint(a,box),
-    };
-    return true;
-}
-
-static void desktop_settings_label(App *a,Rect box,int font,int lines,uint32_t color,const char *s){
-    int step=font==DESKTOP_FONT_SECONDARY?16:font==DESKTOP_FONT_TITLE?21:font==DESKTOP_FONT_CAPTION?25:18;
-    if(settings_defer_ink&&settings_ink_count<G_N_ELEMENTS(settings_ink)&&box.w>0&&strlen(s)<PATH_LEN){
-        Rect clip=a->clip_active?a->clip:(Rect){0,0,CW,CH};
-        if(box.x>=clip.x+clip.w||box.x+box.w<=clip.x||box.y>=clip.y+clip.h||box.y+box.h<=clip.y)return;
-        SettingsInk *label=&settings_ink[settings_ink_count++];
-        label->box=box;
-        label->clip=clip;
-        label->font=font;
-        label->lines=lines;
-        label->step=step;
-        label->color=color;
-        label->strong=desktop_text_strong;
-        label->ceramic=mainline_material_ceramic(font);
-        copy(label->text,sizeof(label->text),s);
-        return;
-    }
-    DesktopText *layout=desktop_layout(s,font,box.w,lines,nx(step),false);
-    int top=box.y+(box.h-layout->lines*step)/2;
-    desktop_paint_layout(a,nx(box.x),nx(top),color,layout);
-}
-
-static DesktopText *desktop_settings_paint_ink(const SettingsInk *label,uint32_t *pixels,int pitch,
-                                                Bounds clip,int x,int y,int width,int height,double scale)
-{
-    bool strong=desktop_text_strong_use(label->strong);
-    DesktopText *item=desktop_layout_scaled(label->text,label->font,label->box.w,label->lines,
-                                          (int)lround(label->step*scale),false,scale);
-    desktop_text_strong_use(strong);
-    int top=y+(height-item->lines*item->spacing)/2;
-    desktop_paint_raster_text(pixels,pitch,clip,x,top,width,label->color,item,label->ceramic);
-    return item;
-}
-
-/* The standing page defers ink, but transition endpoints contain a complete canvas. */
-static void desktop_settings_snapshot_ink(uint32_t *pixels)
-{
-    for(unsigned i=0;i<settings_ink_count;i++){
-        const SettingsInk *label=&settings_ink[i];
-        Rect box=label->box,clip=label->clip;
-        Bounds bounds={MAX(0,nx(clip.x)),MAX(0,nx(clip.y)),MIN(NW,nx(clip.x+clip.w)),MIN(NH,nx(clip.y+clip.h))};
-        desktop_settings_paint_ink(label,pixels,NW,bounds,nx(box.x),nx(box.y),nx(box.w),nx(box.h),canvas_unit);
-    }
-}
-
 static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
     switch(glyph){
     case ICON_THEME: case ICON_WIFI: case ICON_SUN: case ICON_DISPLAY: case ICON_SPEAKER:
     case ICON_NAV: case ICON_TUNE: case ICON_BACK: case ICON_SEARCH: case ICON_CLOSE:
     case ICON_CHECK: case ICON_CHEVRON:
-        if(desktop_settings_queue_symbol(a,glyph,x,y,size,c))return;
+        if(desktop_fixed_queue_symbol(a,glyph,x,y,size,c))return;
         break;
     }
     if(glyph==ICON_THEME){

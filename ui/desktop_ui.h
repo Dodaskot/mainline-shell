@@ -753,6 +753,7 @@ static void desktop_home(App*a){
     register_labeled_button(a, field, D_HOME_FIND, true, 0, tr("Search applications"));
 
 }
+#include "desktop_fixed_ink.h"
 #include "desktop_settings.h"
 #include "desktop_theme.h"
 #include "desktop_glass_settings.h"
@@ -819,8 +820,9 @@ static void desktop_home_step_focus(App *a,int step){
 
 static void desktop_home_continue_fixed(App *a,Rect box,int id,int glyph,const char *title,const char *detail,int top){
     desktop_settings_tile(a,box,id,12,-1);
-    icon(a,glyph,box.x+10,box.y+(box.h-22)/2,22,ORANGE);
-    icon(a,ICON_CHEVRON,box.x+box.w-27,box.y+(box.h-16)/2,16,MUTED);
+    if(!desktop_fixed_queue_symbol(a,glyph,box.x+10,box.y+(box.h-22)/2,22,ORANGE))
+        icon(a,glyph,box.x+10,box.y+(box.h-22)/2,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_CHEVRON,box.x+box.w-27,box.y+(box.h-16)/2,16,MUTED);
     Rect title_box={box.x+42,box.y,box.w-75,detail?box.h/2+4:box.h};
     desktop_settings_label(a,title_box,DESKTOP_FONT_BODY,1,TEXT,title);
     if(detail){
@@ -846,7 +848,8 @@ static const char *desktop_window_detail(const char *app){
 }
 
 static void desktop_home_card_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
-    icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,x,y,size,c);
+    if(glyph==ICON_PLAY)glyph=ICON_PLAY_OUTLINE;
+    if(!desktop_fixed_queue_symbol(a,glyph,x,y,size,c))icon(a,glyph,x,y,size,c);
 }
 
 static void desktop_home_draw_fixed(App *a){
@@ -919,7 +922,7 @@ static void desktop_home_draw_fixed(App *a){
         const char *name=tr(home_apps[app].label);
         desktop_settings_label(a,(Rect){card.x+22,card.y+58,card.w-44,48},DESKTOP_FONT_TITLE,2,TEXT,name);
         if(desktop_state.edit_pins&&desktop_state.selected_pin==slot+1)
-            icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
+            desktop_settings_group_icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
         desktop_home_control(a,card,id,name,top-viewport.y+(int)a->home_scroll);
     }
     a->clip_active=false;
@@ -927,7 +930,7 @@ static void desktop_home_draw_fixed(App *a){
                      a->home_scroll,a->home_content,ORANGE);
     Rect field=desktop_home_search();
     desktop_settings_tile(a,field,D_HOME_FIND,12,-1);
-    icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-22)/2,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-22)/2,22,ORANGE);
     desktop_settings_label(a,(Rect){field.x+42,field.y,field.w-52,field.h},DESKTOP_FONT_BODY,1,MUTED,tr("Search applications"));
     desktop_home_control(a,field,D_HOME_FIND,tr("Search applications"),-1);
 }
@@ -936,7 +939,7 @@ static void desktop_home_draw_fixed(App *a){
 
 static void desktop_apps_button(App *a,Rect box,int id,int glyph,const char *label){
     desktop_settings_tile(a,box,id,12,-1);
-    icon(a,glyph,box.x+(box.w-22)/2,box.y+(box.h-22)/2,22,ORANGE);
+    desktop_home_card_icon(a,glyph,box.x+(box.w-22)/2,box.y+(box.h-22)/2,22,ORANGE);
     register_labeled_button(a,box,id,true,0,tr(label));
 }
 
@@ -944,11 +947,11 @@ static void desktop_apps_card(App *a,Rect card,int id,int glyph,int tone,
                               const char *name,const DesktopApp *entry){
     desktop_settings_tile(a,card,id,18,tone);
     const int size=36,x=card.x+(card.w-size)/2,y=card.y+24;
-    if(entry&&entry->has_icon)desktop_app_icon(a,x,y,size,entry);
+    if(entry&&entry->has_icon){
+        if(!desktop_fixed_queue_image(a,glyph,x,y,size,ORANGE,entry->icon_path))desktop_app_icon(a,x,y,size,entry);
+    }
     else desktop_home_card_icon(a,glyph,x,y,size,ORANGE);
-    const int step=20;
-    DesktopText *layout=desktop_layout(name,DESKTOP_FONT_TITLE,card.w-24,2,nx(step),true);
-    desktop_paint_layout(a,nx(card.x+12),nx(card.y+67+(48-layout->lines*step)/2),TEXT,layout);
+    desktop_fixed_label(a,(Rect){card.x+12,card.y+67,card.w-24,48},DESKTOP_FONT_TITLE,2,20,true,TEXT,name);
     register_labeled_button(a,card,id,true,0,name);
     button_glyph(a,id,glyph);
 }
@@ -964,7 +967,7 @@ static void desktop_apps_draw_fixed(App *a){
     Rect search={start,top,end-start,control};
     desktop_apps_button(a,back,A_BACK,ICON_BACK,"Back");
     desktop_settings_tile(a,search,D_SEARCH,14,-1);
-    icon(a,ICON_SEARCH,search.x+10,search.y+(control-22)/2,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_SEARCH,search.x+10,search.y+(control-22)/2,22,ORANGE);
     if(search.w>46)
         desktop_settings_label(a,(Rect){search.x+40,search.y,search.w-46,search.h},DESKTOP_FONT_BODY,1,
             queried?TEXT:MUTED,queried?desktop_state.query:tr("Search applications"));
@@ -1102,8 +1105,13 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
        capitals (28 lp). */
     const int glyph_size=28,icon_top=(DESKTOP_CAPTION_LP-glyph_size)/2;
     bool settings=desktop_settings_window_fixed(a);
-    if(home)desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    bool fixed=home||settings||desktop_apps_fixed(a);
+    if(home){
+        if(!desktop_fixed_queue_symbol(a,FIXED_HOME_CAPTION,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE))
+            desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    }
     else if(settings)desktop_settings_group_icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    else if(fixed)desktop_home_card_icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
     else icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
     /* The wide Browser's toolbar begins in the caption (DESKTOP_BROWSER_TITLE_END): a name too long for that room
        keeps the title size rather than run under Home or end in an ellipsis. */
@@ -1122,7 +1130,7 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
         else if(!desktop_caption_key(a,key,12))desktop_settings_tile(a,key,id,12,-1);
         const int symbol=id==D_CAPTION_CLOSE?FILE_INK_CAPTION_CLOSE:id==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
             desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
-        if(!settings||!desktop_settings_queue_symbol(a,symbol,key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,ink))
+        if(!fixed||!desktop_fixed_queue_symbol(a,symbol,key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,ink))
             desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
         else if(settings)
