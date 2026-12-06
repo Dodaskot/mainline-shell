@@ -738,6 +738,29 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
     case A_FILES:
         layout_file_type_vector(cr,"files");
         break;
+    case ICON_DRIVE:
+    case ICON_DRIVE_SYSTEM:
+    case ICON_DRIVE_SD:
+    case ICON_DRIVE_ERROR:
+        layout_file_ink_path(cr,(const double[]){12,6,31,6,40,15,40,42,12,42,12,6},6);
+        layout_file_ink_path(cr,(const double[]){20,14,20,20},2);
+        layout_file_ink_path(cr,(const double[]){27,14,27,20},2);
+        break;
+    case ICON_DRIVE_USB:
+        layout_file_ink_path(cr,(const double[]){18,17,18,5,30,5,30,17},4);
+        layout_file_ink_path(cr,(const double[]){13,17,35,17,35,37,29,43,19,43,13,37,13,17},7);
+        layout_file_ink_path(cr,(const double[]){22,10,22,12},2);
+        layout_file_ink_path(cr,(const double[]){26,10,26,12},2);
+        layout_file_ink_path(cr,(const double[]){24,27,24,29},2);
+        break;
+    case ICON_DRIVE_LOCKED:
+        layout_file_ink_path(cr,(const double[]){10,22,38,22,38,42,10,42,10,22},5);
+        cairo_move_to(cr,14,22);
+        cairo_line_to(cr,14,17);
+        cairo_arc(cr,24,17,10,M_PI,2*M_PI);
+        cairo_line_to(cr,34,22);
+        cairo_stroke(cr);
+        break;
     case ICON_HOME:
         layout_file_ink_path(cr,(const double[]){5,23,24,7,43,23},3);
         layout_file_ink_path(cr,(const double[]){10,21,10,42,38,42,38,21},4);

@@ -133,11 +133,11 @@ static void render_mobile_file_volumes(App *a,const char *title,const char *subt
         if(v->bytes)snprintf(detail,sizeof(detail),"%s · %s",access,size);
         else copy(detail,sizeof(detail),access);
         desktop_settings_tile(a,row,id,14,enabled?i%6:-1);
-        icon(a,mobile_file_volume_icon(v),row.x+10,row.y+12,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
+        mobile_fixed_icon(a,mobile_file_volume_icon(v),row.x+10,row.y+12,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
         int text_width=row.w-78;
         mobile_home_label(a,(Rect){row.x+44,row.y+2,text_width,24},MOBILE_FONT_BODY,1,enabled?TEXT:MUTED,label,false);
         mobile_home_label(a,(Rect){row.x+44,row.y+23,text_width,22},MOBILE_FONT_SECONDARY,1,MUTED,detail,false);
-        if(enabled)icon(a,ICON_CHEVRON,row.x+row.w-28,row.y+14,20,MUTED);
+        if(enabled)mobile_fixed_icon(a,ICON_CHEVRON,row.x+row.w-28,row.y+14,20,MUTED);
         register_labeled_button(a,row,id,enabled,0,label);
     }
     a->clip_active=false;

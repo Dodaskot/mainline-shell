@@ -19,7 +19,7 @@ from test_sway_session import VirtualPointer, wait_for
 
 
 def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_ink=None, settings_scale=False,
-             panel_ink=None, home_ink=None):
+             panel_ink=None, home_ink=None, volumes_ink=False):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
@@ -30,7 +30,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
-    if maximum_startup or maximum_live or files_ink or settings_scale or panel_ink or home_ink:
+    if maximum_startup or maximum_live or files_ink or settings_scale or panel_ink or home_ink or volumes_ink:
         import gi
         gi.require_version("Atspi", "2.0")
         from gi.repository import Atspi, GLib
@@ -45,8 +45,14 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
         fixture = folder / ("Їжак Ω.txt" if files_ink else "Native scale.txt")
         fixture.write_text("Visible file on the native optical grid.\n")
     material = artifacts / "material.log"
-    if files_ink or panel_ink or home_ink:
-        env.update(MAINLINE_MATERIAL_TRACE=str(material), MAINLINE_MATERIAL_TEXT=files_ink or panel_ink or home_ink)
+    if files_ink or panel_ink or home_ink or volumes_ink:
+        env.update(MAINLINE_MATERIAL_TRACE=str(material),
+                   MAINLINE_MATERIAL_TEXT=files_ink or panel_ink or home_ink or "normal")
+    if volumes_ink:
+        home = runtime / "volume-picker-home"
+        home.mkdir()
+        env["HOME"] = str(home)
+        (home / "VolumeProbe").write_text("The selected volume opened.\n")
     if home_ink:
         system_data = runtime / "empty-system-data"
         system_data.mkdir()
@@ -216,7 +222,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
 
         # Use odd logical extents to exercise the edge where configure sizes
         # round to the nearest pixel while the source canvas floors them.
-        logical = (543, 1203) if maximum_startup else (360, 800) if home_ink else (540, 1200)
+        logical = (543, 1203) if maximum_startup else (360, 800) if home_ink or volumes_ink else (540, 1200)
         cold_scale = maximum_startup or (3.5 if home_ink else 1.25)
         cold_mode = tuple(math.floor(extent * cold_scale + .5) for extent in logical)
         resize(cold_scale, cold_mode, "normal")
@@ -297,8 +303,8 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                         "destination": logical}
             phases[name] = wait_for(lambda: expected if expected in frames()[start:] else None,
                                     f"{name} native {expected}", shell)
-            if settings_scale:
-                # Only the initial Home buffer is needed before opening Settings.
+            if settings_scale or volumes_ink:
+                # The remaining scale changes happen with the chosen page open.
                 break
             if home_ink:
                 if home is None:
@@ -376,6 +382,100 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                 phases[name]["painted"] = capture(name, pixels, phases[name]["files"]["ink_lp"], scale)
             else:
                 capture(name, pixels)
+
+        if volumes_ink:
+            control = accessibility()
+
+            def widget(page, label):
+                while GLib.MainContext.default().iteration(False):
+                    pass
+                return control(page, label)
+
+            def activate(page, label):
+                def enabled():
+                    node = widget(page, label)
+                    return node if node and node.get_state_set().contains(Atspi.StateType.SENSITIVE) else None
+                button = wait_for(enabled, f"{page} {label}", shell)
+                assert button.do_action(0)
+
+            activate("Home", "Files")
+            wait_for(lambda: re.search(r"\[recovery-ui:files-list\] exit=0[^\n]*\n[\s\S]*?"
+                                      r"shell-profile presented frame=", trace.read_text(errors="replace")),
+                     "Files list completed and presented", shell)
+            activate("Files", "Folder actions")
+            activate("Files", "Volumes")
+            page = "Storage volumes"
+            phases = {}
+            for name, scale, size, transform in (
+                ("125", 1.25, (360, 800), "normal"), ("150-90", 1.5, (800, 360), "90"),
+                ("100-270", 1., (800, 360), "270"), ("200", 2., (360, 800), "normal"),
+                ("350", 3.5, (360, 800), "normal"), ("125-return", 1.25, (360, 800), "normal"),
+            ):
+                offset = material.stat().st_size if name != "125" and material.exists() else 0
+                first = len(frames())
+                pixels = tuple(round(axis * scale) for axis in size)
+                mode = pixels if transform == "normal" else pixels[::-1]
+                resize(scale, mode, transform)
+                expected = {"shm": pixels, "buffer_scale": 1, "preferred_scale": round(scale * 120),
+                            "destination": size}
+                if name != "125":
+                    wait_for(lambda: expected in frames()[first:], f"{name} volume picker buffer", shell)
+
+                def geometry():
+                    nodes = [widget(page, label) for label in ("Home", "Linux filesystem", "Refresh volumes")]
+                    if not all(node and node.get_state_set().contains(Atspi.StateType.SENSITIVE) for node in nodes):
+                        return None
+                    boxes = [(area.x, area.y, area.width, area.height) for node in nodes
+                             for area in [node.get_extents(Atspi.CoordType.WINDOW)]]
+                    home, root = boxes[:2]
+                    wide = size[0] > size[1]
+                    if (home[1] == root[1]) != wide or boxes[2][0] + boxes[2][2] > size[0]:
+                        return None
+                    return boxes if all(h == 48 and w >= 48 and x+w <= size[0] and y+h <= size[1]
+                                        for x, y, w, h in boxes) else None
+
+                boxes = wait_for(geometry, f"{name} picker geometry", shell)
+                x, y, _, _ = boxes[0]
+                regions = {"volume": (x+44, y+5, x+108, y+23),
+                           "drive": (x+10, y+12, x+34, y+36)}
+                pixels_seen = capture(f"volumes-{name}", pixels, regions, scale)
+                raster_x, raster_y = (math.floor(axis * scale + .5) for axis in (x+44, y+2))
+                icon_x, icon_y = (math.floor(axis * scale + .5) for axis in (x+10, y+12))
+                recent = material.read_bytes()[offset:].decode() if material.exists() else ""
+                label = re.findall(rf"^mobile-volumes-foreground {raster_x} {raster_y} \d+ \d+ "
+                                   rf"{scale:.4f} normal ([a-f0-9]{{64}})$", recent, re.M)
+                icon = re.findall(rf"^mobile-volumes-symbol {icon_x} {icon_y} {round(24 * scale)} "
+                                  r"storage (exact|vector)$", recent, re.M)
+                phases[name] = {**expected, "controls_lp": boxes, "painted": pixels_seen,
+                                "label_mask": label[-1] if label else None, "drive": icon[-1] if icon else None}
+
+            x, y, w, h = phases["125-return"]["controls_lp"][0]
+            pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+            enter = trace.stat().st_size
+            pointer.send(f"move {x + w // 2} {y + h // 2} 360 800")
+            wait_for(lambda: re.search(rb"wl_pointer[#@]\d+\.enter\(", trace.read_bytes()[enter:]),
+                     "pointer entered the restored volume picker", shell)
+            end = trace.stat().st_size
+            pointer.send("press")
+            pointer.send("release")
+            wait_for(lambda: re.search(rb"\[recovery-ui:files-list\] exit=0[^\n]*\n[\s\S]*?"
+                                      rb"shell-profile presented frame=", trace.read_bytes()[end:]),
+                     "selected Home volume listed and presented", shell)
+
+            def painted_file():
+                path = artifacts / "volumes-opened-home.png"
+                crop_path = artifacts / "volumes-opened-file.png"
+                run("grim", "-o", "HEADLESS-1", path)
+                with Image.open(path) as frame:
+                    frame.crop((45, 245, 420, 355)).save(crop_path)
+                words = run("tesseract", crop_path, "stdout", "-l", "eng", "--psm", "6").decode()
+                return "VolumeProbe" if "volumeprobe" in words.casefold().split() else None
+
+            opened = wait_for(painted_file, "visible file from selected Home volume", shell)
+            (artifacts / "receipt.json").write_text(json.dumps({"scales": phases, "opened_file": opened}, indent=2) + "\n")
+            assert all(row["label_mask"] and row["drive"] for row in phases.values()), phases
+            assert phases["125"]["label_mask"] == phases["125-return"]["label_mask"]
+            return
 
         if settings_scale:
             control = accessibility()
@@ -636,6 +736,8 @@ if __name__ == "__main__":
                           help="verify the open mobile shade's label masks across output changes")
     grouping.add_argument("--home-ink", choices=("normal", "ceramic"),
                           help="verify Home and Applications search at final density, including 275/350 percent")
+    grouping.add_argument("--volumes-ink", action="store_true",
+                          help="keep the mobile volume picker open and verify its text and drive artwork at final DPI")
     parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
     args = parser.parse_args()
     if args.theme != "daylight" and not args.maximum_live:
@@ -643,4 +745,4 @@ if __name__ == "__main__":
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or args.maximum_live or bool(args.maximum_startup),
              args.maximum_startup, args.maximum_live, args.theme, args.files_ink, args.settings_scale,
-             args.panel_ink, args.home_ink)
+             args.panel_ink, args.home_ink, args.volumes_ink)
