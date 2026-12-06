@@ -1,0 +1,5450 @@
+{
+  "name": "Mainline Shell • Glass icon atlas",
+  "formula_revision": 1,
+  "source_revision": "08df174915e9cf1407920c3bf3e0f82e85019b03",
+  "view_box": [
+    0,
+    0,
+    48,
+    48
+  ],
+  "master_pixels": [
+    4176,
+    7405
+  ],
+  "palette": {
+    "petrol": "#126277",
+    "lagoon": "#16B5BA",
+    "ice": "#82DFFC",
+    "cobalt": "#3E71D3",
+    "amber": "#F6A63D",
+    "honey": "#FFD578",
+    "rose": "#DF5480",
+    "coral": "#F48166",
+    "iris": "#8769CB",
+    "lilac": "#B39CE9",
+    "emerald": "#319E85",
+    "mint": "#77DCC0",
+    "slate": "#607691",
+    "frost": "#BDD6DE",
+    "chalk": "#E9F8F3",
+    "ink": "#285163"
+  },
+  "aliases": {
+    "caption-minimize": "gtk-caption-minimize",
+    "caption-maximize": "gtk-caption-maximize",
+    "caption-restore": "gtk-caption-restore",
+    "caption-close": "gtk-caption-close",
+    "moon": "gtk-moon"
+  },
+  "theme_aliases": {
+    "application-x-executable-symbolic": "overview",
+    "audio-volume-high-symbolic": "speaker",
+    "audio-volume-muted-symbolic": "mute",
+    "audio-x-generic-symbolic": "music",
+    "avatar-default-symbolic": "greeter-account",
+    "battery-level-0-charging-symbolic": "battery-0-charging",
+    "battery-level-0-symbolic": "battery-0",
+    "battery-level-10-charging-symbolic": "battery-10-charging",
+    "battery-level-10-symbolic": "battery-10",
+    "battery-level-100-charged-symbolic": "battery-100-charging",
+    "battery-level-100-charging-symbolic": "battery-100-charging",
+    "battery-level-100-symbolic": "battery-100",
+    "battery-level-20-charging-symbolic": "battery-20-charging",
+    "battery-level-20-symbolic": "battery-20",
+    "battery-level-30-charging-symbolic": "battery-30-charging",
+    "battery-level-30-symbolic": "battery-30",
+    "battery-level-40-charging-symbolic": "battery-40-charging",
+    "battery-level-40-symbolic": "battery-40",
+    "battery-level-50-charging-symbolic": "battery-50-charging",
+    "battery-level-50-symbolic": "battery-50",
+    "battery-level-60-charging-symbolic": "battery-60-charging",
+    "battery-level-60-symbolic": "battery-60",
+    "battery-level-70-charging-symbolic": "battery-70-charging",
+    "battery-level-70-symbolic": "battery-70",
+    "battery-level-80-charging-symbolic": "battery-80-charging",
+    "battery-level-80-symbolic": "battery-80",
+    "battery-level-90-charging-symbolic": "battery-90-charging",
+    "battery-level-90-symbolic": "battery-90",
+    "bluetooth-active-symbolic": "bluetooth-on",
+    "bluetooth-disabled-symbolic": "bluetooth-off",
+    "bluetooth-disconnected-symbolic": "bluetooth-on",
+    "changes-prevent-symbolic": "lock",
+    "go-down-symbolic": "arrow-down",
+    "go-home-symbolic": "home",
+    "go-next-symbolic": "arrow-right",
+    "go-previous-symbolic": "arrow-left",
+    "go-up-symbolic": "arrow-up",
+    "input-keyboard-symbolic": "gtk-keyboard",
+    "network-wireless-connected-symbolic": "wifi-signal-0",
+    "network-wireless-offline-symbolic": "wifi-offline",
+    "network-wireless-signal-excellent-symbolic": "wifi-signal-3",
+    "network-wireless-signal-good-symbolic": "wifi-signal-2",
+    "network-wireless-signal-none-symbolic": "wifi-none",
+    "network-wireless-signal-ok-symbolic": "wifi-signal-1",
+    "network-wireless-signal-weak-symbolic": "wifi-signal-0",
+    "preferences-desktop-keyboard-shortcuts-symbolic": "gtk-keyboard",
+    "preferences-system-symbolic": "tune",
+    "preferences-system-windows-symbolic": "windows",
+    "smartphone-symbolic": "phone",
+    "system-lock-screen-symbolic": "lock",
+    "video-display-symbolic": "monitor",
+    "view-grid-symbolic": "overview",
+    "view-reveal-symbolic": "gtk-eye",
+    "window-close-symbolic": "gtk-close",
+    "window-restore-symbolic": "windows"
+  },
+  "icons": [
+    {
+      "name": "browser",
+      "atlas_id": 1,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9839
+      ],
+      "native_labels": [
+        "ICON_BROWSER"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4433
+        }
+      ],
+      "geometry": "geometry/browser.json",
+      "atlas_rect": [
+        90,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "files",
+      "atlas_id": 2,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        21
+      ],
+      "native_labels": [
+        "A_FILES"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4408
+        }
+      ],
+      "geometry": "geometry/files.json",
+      "atlas_rect": [
+        534,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "terminal",
+      "atlas_id": 3,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9864
+      ],
+      "native_labels": [
+        "ICON_TERMINAL"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4483
+        }
+      ],
+      "geometry": "geometry/terminal.json",
+      "atlas_rect": [
+        978,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "play",
+      "atlas_id": 4,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9805
+      ],
+      "native_labels": [
+        "ICON_PLAY"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4444
+        }
+      ],
+      "geometry": "geometry/play.json",
+      "atlas_rect": [
+        1422,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "gear",
+      "atlas_id": 5,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9801
+      ],
+      "native_labels": [
+        "ICON_GEAR"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4437
+        }
+      ],
+      "geometry": "geometry/gear.json",
+      "atlas_rect": [
+        1866,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "windows",
+      "atlas_id": 6,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9863
+      ],
+      "native_labels": [
+        "ICON_WINDOWS"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4482
+        }
+      ],
+      "geometry": "geometry/windows.json",
+      "atlas_rect": [
+        2310,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "home",
+      "atlas_id": 7,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9862
+      ],
+      "native_labels": [
+        "ICON_HOME"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4481
+        }
+      ],
+      "geometry": "geometry/home.json",
+      "atlas_rect": [
+        2754,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "clock",
+      "atlas_id": 8,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9830
+      ],
+      "native_labels": [
+        "ICON_CLOCK"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4432
+        }
+      ],
+      "geometry": "geometry/clock.json",
+      "atlas_rect": [
+        3198,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "mainline-shell-logo",
+      "atlas_id": 9,
+      "group": "Програми й оболонка",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "mainline-shell"
+      ],
+      "source": [
+        {
+          "file": "shell/session/mainline-shell.svg",
+          "line": 1,
+          "symbol": "svg",
+          "original_view_box": [
+            0,
+            0,
+            128,
+            128
+          ],
+          "original_content_bounds": [
+            4,
+            4,
+            120,
+            120
+          ],
+          "normalization": "multiply all coordinates by0.375; actual input SVG is preserved separately"
+        }
+      ],
+      "geometry": "geometry/mainline-shell-logo.json",
+      "atlas_rect": [
+        3642,
+        260,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "app-fallback",
+      "atlas_id": 10,
+      "group": "Програми й оболонка",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/mobile_dock.h",
+          "line": 271,
+          "symbol": "mobile_dock_cell_plain"
+        }
+      ],
+      "geometry": "geometry/app-fallback.json",
+      "atlas_rect": [
+        90,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "android",
+      "atlas_id": 11,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9849
+      ],
+      "native_labels": [
+        "ICON_ANDROID"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4479
+        }
+      ],
+      "geometry": "geometry/android.json",
+      "atlas_rect": [
+        534,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "appearance-cube",
+      "atlas_id": 12,
+      "group": "Програми й оболонка",
+      "native_ids": [],
+      "native_labels": [
+        "ICON_THEME"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_settings.h",
+          "line": 211,
+          "symbol": "desktop_settings_group_icon",
+          "code": "static void desktop_settings_group_icon(App *a,int glyph,int x,int y,int size,uint32_t c){\n    if(glyph==ICON_THEME){\n        ICON_PATH(24,5,41,15,41,34,24,44,7,34,7,15,24,5);\n        ICON_PATH(7,15,24,25,41,15);\n        ICON_PATH(24,25,24,44);\n    }else icon(a,glyph,x,y,size,c);\n}"
+        }
+      ],
+      "geometry": "geometry/appearance-cube.json",
+      "atlas_rect": [
+        978,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "document",
+      "atlas_id": 13,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9873
+      ],
+      "native_labels": [
+        "ICON_DOCUMENT"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4412
+        }
+      ],
+      "geometry": "geometry/document.json",
+      "atlas_rect": [
+        1422,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "image",
+      "atlas_id": 14,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9850
+      ],
+      "native_labels": [
+        "ICON_IMAGE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4474
+        }
+      ],
+      "geometry": "geometry/image.json",
+      "atlas_rect": [
+        1866,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "layers",
+      "atlas_id": 15,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9874
+      ],
+      "native_labels": [
+        "ICON_LAYERS"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4410
+        }
+      ],
+      "geometry": "geometry/layers.json",
+      "atlas_rect": [
+        2310,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "linux",
+      "atlas_id": 16,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        600,
+        5100,
+        9853,
+        9855,
+        9858
+      ],
+      "native_labels": [
+        "A_SYSTEMS",
+        "ICON_LINUX",
+        "ICON_INSTALL_LINUX",
+        "ICON_LINUX_SYSTEM",
+        "ICON_TERM_COLORS"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4423
+        }
+      ],
+      "geometry": "geometry/linux.json",
+      "atlas_rect": [
+        2754,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "music",
+      "atlas_id": 17,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9809,
+        9861
+      ],
+      "native_labels": [
+        "ICON_MUSIC",
+        "ICON_APP_PLAYER"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4451
+        }
+      ],
+      "geometry": "geometry/music.json",
+      "atlas_rect": [
+        3198,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        1,
+        5
+      ]
+    },
+    {
+      "name": "os",
+      "atlas_id": 18,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        5000
+      ],
+      "native_labels": [
+        "A_OS"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4421
+        }
+      ],
+      "geometry": "geometry/os.json",
+      "atlas_rect": [
+        3642,
+        597,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "name": "overview",
+      "atlas_id": 19,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9841
+      ],
+      "native_labels": [
+        "ICON_OVERVIEW"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4485
+        }
+      ],
+      "geometry": "geometry/overview.json",
+      "atlas_rect": [
+        90,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "theme",
+      "atlas_id": 20,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9832,
+        9857
+      ],
+      "native_labels": [
+        "ICON_THEME",
+        "ICON_EFFECTS"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4489
+        }
+      ],
+      "geometry": "geometry/theme.json",
+      "atlas_rect": [
+        534,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "video",
+      "atlas_id": 21,
+      "group": "Програми й оболонка",
+      "native_ids": [
+        9810
+      ],
+      "native_labels": [
+        "ICON_VIDEO"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4452
+        }
+      ],
+      "geometry": "geometry/video.json",
+      "atlas_rect": [
+        978,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        1,
+        6
+      ]
+    },
+    {
+      "name": "backup",
+      "atlas_id": 22,
+      "group": "Система й пристрої",
+      "native_ids": [
+        2,
+        9856
+      ],
+      "native_labels": [
+        "A_BACKUP",
+        "ICON_DIAGNOSTICS"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4405
+        }
+      ],
+      "geometry": "geometry/backup.json",
+      "atlas_rect": [
+        1422,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "cpu",
+      "atlas_id": 23,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9843
+      ],
+      "native_labels": [
+        "ICON_CPU"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4465
+        }
+      ],
+      "geometry": "geometry/cpu.json",
+      "atlas_rect": [
+        1866,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "display",
+      "atlas_id": 24,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9829,
+        9859
+      ],
+      "native_labels": [
+        "ICON_DISPLAY",
+        "ICON_ANIMATION"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4431
+        }
+      ],
+      "geometry": "geometry/display.json",
+      "atlas_rect": [
+        2310,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        1,
+        4,
+        6
+      ]
+    },
+    {
+      "name": "download",
+      "atlas_id": 25,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9872
+      ],
+      "native_labels": [
+        "ICON_DOWNLOAD"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4409
+        }
+      ],
+      "geometry": "geometry/download.json",
+      "atlas_rect": [
+        2754,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "erase",
+      "atlas_id": 26,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9835
+      ],
+      "native_labels": [
+        "ICON_ERASE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4420
+        }
+      ],
+      "geometry": "geometry/erase.json",
+      "atlas_rect": [
+        3198,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "flash",
+      "atlas_id": 27,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9823
+      ],
+      "native_labels": [
+        "ICON_FLASH"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4426
+        }
+      ],
+      "geometry": "geometry/flash.json",
+      "atlas_rect": [
+        3642,
+        934,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "info",
+      "atlas_id": 28,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9848
+      ],
+      "native_labels": [
+        "ICON_INFO"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4478
+        }
+      ],
+      "geometry": "geometry/info.json",
+      "atlas_rect": [
+        90,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "leaf",
+      "atlas_id": 29,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9846
+      ],
+      "native_labels": [
+        "ICON_LEAF"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4472
+        }
+      ],
+      "geometry": "geometry/leaf.json",
+      "atlas_rect": [
+        534,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "lock",
+      "atlas_id": 30,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9831,
+        9870
+      ],
+      "native_labels": [
+        "ICON_LOCK",
+        "ICON_DRIVE_LOCKED"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4488
+        }
+      ],
+      "geometry": "geometry/lock.json",
+      "atlas_rect": [
+        978,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "logout",
+      "atlas_id": 31,
+      "group": "Система й пристрої",
+      "native_ids": [
+        52526
+      ],
+      "native_labels": [
+        "D_LOGOUT"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/mobile_system.h",
+          "line": 114,
+          "symbol": "mobile_power_icon",
+          "code": "static void mobile_power_icon(App *a,int glyph,int x,int y,int size,uint32_t c){\n    if(glyph!=D_LOGOUT){\n        icon(a,glyph,x,y,size,c);\n        return;\n    }\n    ICON_PATH(27,8,7,8,7,40,27,40);\n    ICON_PATH(19,24,42,24);\n    ICON_PATH(34,16,42,24,34,32);\n}"
+        }
+      ],
+      "geometry": "geometry/logout.json",
+      "atlas_rect": [
+        1422,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "monitor",
+      "atlas_id": 32,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9875
+      ],
+      "native_labels": [
+        "ICON_MONITOR"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4411
+        }
+      ],
+      "geometry": "geometry/monitor.json",
+      "atlas_rect": [
+        1866,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "power",
+      "atlas_id": 33,
+      "group": "Система й пристрої",
+      "native_ids": [
+        7
+      ],
+      "native_labels": [
+        "A_POWER"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4415
+        }
+      ],
+      "geometry": "geometry/power.json",
+      "atlas_rect": [
+        2310,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "ram",
+      "atlas_id": 34,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9844
+      ],
+      "native_labels": [
+        "ICON_RAM"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4468
+        }
+      ],
+      "geometry": "geometry/ram.json",
+      "atlas_rect": [
+        2754,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "restore",
+      "atlas_id": 35,
+      "group": "Система й пристрої",
+      "native_ids": [
+        3,
+        9860
+      ],
+      "native_labels": [
+        "A_RESTORE",
+        "ICON_INSTALL"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4406
+        }
+      ],
+      "geometry": "geometry/restore.json",
+      "atlas_rect": [
+        3198,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "rotate",
+      "atlas_id": 36,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9851
+      ],
+      "native_labels": [
+        "ICON_ROTATE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4475
+        }
+      ],
+      "geometry": "geometry/rotate.json",
+      "atlas_rect": [
+        3642,
+        1271,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "shield",
+      "atlas_id": 37,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9847
+      ],
+      "native_labels": [
+        "ICON_SHIELD"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4477
+        }
+      ],
+      "geometry": "geometry/shield.json",
+      "atlas_rect": [
+        90,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "storage",
+      "atlas_id": 38,
+      "group": "Система й пристрої",
+      "native_ids": [
+        5,
+        9866,
+        9867,
+        9868,
+        9871
+      ],
+      "native_labels": [
+        "A_STORAGE",
+        "ICON_DRIVE",
+        "ICON_DRIVE_SYSTEM",
+        "ICON_DRIVE_SD",
+        "ICON_DRIVE_ERROR"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4414
+        }
+      ],
+      "geometry": "geometry/storage.json",
+      "atlas_rect": [
+        534,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "sun",
+      "atlas_id": 39,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9802
+      ],
+      "native_labels": [
+        "ICON_SUN"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4439
+        }
+      ],
+      "geometry": "geometry/sun.json",
+      "atlas_rect": [
+        978,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "system",
+      "atlas_id": 40,
+      "group": "Система й пристрої",
+      "native_ids": [
+        6
+      ],
+      "native_labels": [
+        "A_SYSTEM"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4416
+        }
+      ],
+      "geometry": "geometry/system.json",
+      "atlas_rect": [
+        1422,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "thermo",
+      "atlas_id": 41,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9845
+      ],
+      "native_labels": [
+        "ICON_THERMO"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4470
+        }
+      ],
+      "geometry": "geometry/thermo.json",
+      "atlas_rect": [
+        1866,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        1,
+        5
+      ]
+    },
+    {
+      "name": "torch",
+      "atlas_id": 42,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9840
+      ],
+      "native_labels": [
+        "ICON_TORCH"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4435
+        }
+      ],
+      "geometry": "geometry/torch.json",
+      "atlas_rect": [
+        2310,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        2,
+        5
+      ]
+    },
+    {
+      "name": "tune",
+      "atlas_id": 43,
+      "group": "Система й пристрої",
+      "native_ids": [
+        9826
+      ],
+      "native_labels": [
+        "ICON_TUNE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4491
+        }
+      ],
+      "geometry": "geometry/tune.json",
+      "atlas_rect": [
+        2754,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "verify",
+      "atlas_id": 44,
+      "group": "Система й пристрої",
+      "native_ids": [
+        4
+      ],
+      "native_labels": [
+        "A_VERIFY"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4407
+        }
+      ],
+      "geometry": "geometry/verify.json",
+      "atlas_rect": [
+        3198,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "bluetooth",
+      "atlas_id": 45,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9800
+      ],
+      "native_labels": [
+        "ICON_BLUETOOTH"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4436
+        }
+      ],
+      "geometry": "geometry/bluetooth.json",
+      "atlas_rect": [
+        3642,
+        1608,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        1,
+        6
+      ]
+    },
+    {
+      "name": "bluetooth-connected",
+      "atlas_id": 46,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4691,
+          "symbol": "bt_status",
+          "code": "static int bt_status(App *a, int right) {\n    if (!a->bt.known || !a->bt.available) return right;\n    bool connected = false;\n    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)\n        if (a->bt.devices[n].connected) connected = true;\n\n    int size = 30, y = 27, x = right - size;\n    if (connected) {\n        x -= 10;\n        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);\n        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);\n        return x - 18;\n    }\n    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);\n    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);\n    return x - 8;\n}"
+        }
+      ],
+      "geometry": "geometry/bluetooth-connected.json",
+      "atlas_rect": [
+        90,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "bluetooth-off",
+      "atlas_id": 47,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4691,
+          "symbol": "bt_status",
+          "code": "static int bt_status(App *a, int right) {\n    if (!a->bt.known || !a->bt.available) return right;\n    bool connected = false;\n    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)\n        if (a->bt.devices[n].connected) connected = true;\n\n    int size = 30, y = 27, x = right - size;\n    if (connected) {\n        x -= 10;\n        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);\n        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);\n        return x - 18;\n    }\n    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);\n    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);\n    return x - 8;\n}"
+        }
+      ],
+      "geometry": "geometry/bluetooth-off.json",
+      "atlas_rect": [
+        534,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "bluetooth-on",
+      "atlas_id": 48,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4691,
+          "symbol": "bt_status",
+          "code": "static int bt_status(App *a, int right) {\n    if (!a->bt.known || !a->bt.available) return right;\n    bool connected = false;\n    for (unsigned n = 0; a->bt.powered && n < a->bt.count; ++n)\n        if (a->bt.devices[n].connected) connected = true;\n\n    int size = 30, y = 27, x = right - size;\n    if (connected) {\n        x -= 10;\n        rounded(a, (Rect){x-10,y-4,size+20,size+8}, (size+8)/2, ORANGE);\n        icon(a, ICON_BLUETOOTH, x, y, size, ON_ORANGE);\n        return x - 18;\n    }\n    icon(a, ICON_BLUETOOTH, x, y, size, a->bt.powered ? TEXT : MUTED);\n    if (!a->bt.powered) vector_line(a, x+4, y+4, x+size-4, y+size-4, 3, MUTED);\n    return x - 8;\n}"
+        }
+      ],
+      "geometry": "geometry/bluetooth-on.json",
+      "atlas_rect": [
+        978,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "name": "earbuds",
+      "atlas_id": 49,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9814
+      ],
+      "native_labels": [
+        "ICON_EARBUDS"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4456
+        }
+      ],
+      "geometry": "geometry/earbuds.json",
+      "atlas_rect": [
+        1422,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "headphones",
+      "atlas_id": 50,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9811
+      ],
+      "native_labels": [
+        "ICON_HEADPHONES"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4453
+        }
+      ],
+      "geometry": "geometry/headphones.json",
+      "atlas_rect": [
+        1866,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "keyboard",
+      "atlas_id": 51,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9834
+      ],
+      "native_labels": [
+        "ICON_KEYBOARD"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4419
+        }
+      ],
+      "geometry": "geometry/keyboard.json",
+      "atlas_rect": [
+        2310,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "keyboard-bt",
+      "atlas_id": 52,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9812
+      ],
+      "native_labels": [
+        "ICON_KEYBOARD_BT"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4454
+        }
+      ],
+      "geometry": "geometry/keyboard-bt.json",
+      "atlas_rect": [
+        2754,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "link",
+      "atlas_id": 53,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/mobile_link_info.h",
+          "line": 83,
+          "symbol": "mobile_link_glyph",
+          "code": "static void mobile_link_glyph(App *a,int x,int y){\n    int size=MOBILE_ICON_LP;\n    uint32_t c=ORANGE;\n    icon_ring(a,x,y,size,c,16,16,9);\n    icon_ring(a,x,y,size,c,32,32,9);\n    ICON_PATH(18,18,30,30);\n}"
+        }
+      ],
+      "geometry": "geometry/link.json",
+      "atlas_rect": [
+        3198,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "mouse",
+      "atlas_id": 54,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9813
+      ],
+      "native_labels": [
+        "ICON_MOUSE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4455
+        }
+      ],
+      "geometry": "geometry/mouse.json",
+      "atlas_rect": [
+        3642,
+        1945,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "mute",
+      "atlas_id": 55,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9804
+      ],
+      "native_labels": [
+        "ICON_MUTE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4441
+        }
+      ],
+      "geometry": "geometry/mute.json",
+      "atlas_rect": [
+        90,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "phone",
+      "atlas_id": 56,
+      "group": "Підключення та звук",
+      "native_ids": [
+        7160,
+        9822,
+        9854
+      ],
+      "native_labels": [
+        "A_ANDROID",
+        "ICON_PHONE",
+        "ICON_INSTALL_ANDROID"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4425
+        }
+      ],
+      "geometry": "geometry/phone.json",
+      "atlas_rect": [
+        534,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "phone-bt",
+      "atlas_id": 57,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9821
+      ],
+      "native_labels": [
+        "ICON_PHONE_BT"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4486
+        }
+      ],
+      "geometry": "geometry/phone-bt.json",
+      "atlas_rect": [
+        978,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "speaker",
+      "atlas_id": 58,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9803
+      ],
+      "native_labels": [
+        "ICON_SPEAKER"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4440
+        }
+      ],
+      "geometry": "geometry/speaker.json",
+      "atlas_rect": [
+        1422,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "speaker-box",
+      "atlas_id": 59,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9815
+      ],
+      "native_labels": [
+        "ICON_SPEAKER_BOX"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4457
+        }
+      ],
+      "geometry": "geometry/speaker-box.json",
+      "atlas_rect": [
+        1866,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "usb",
+      "atlas_id": 60,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9833,
+        9869
+      ],
+      "native_labels": [
+        "ICON_USB",
+        "ICON_DRIVE_USB"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4490
+        }
+      ],
+      "geometry": "geometry/usb.json",
+      "atlas_rect": [
+        2310,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "vibrate",
+      "atlas_id": 61,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9828
+      ],
+      "native_labels": [
+        "ICON_VIBRATE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4430
+        }
+      ],
+      "geometry": "geometry/vibrate.json",
+      "atlas_rect": [
+        2754,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "wifi",
+      "atlas_id": 62,
+      "group": "Підключення та звук",
+      "native_ids": [
+        9838
+      ],
+      "native_labels": [
+        "ICON_WIFI"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4487
+        }
+      ],
+      "geometry": "geometry/wifi.json",
+      "atlas_rect": [
+        3198,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "wifi-none",
+      "atlas_id": 63,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "network-wireless-signal-none-symbolic"
+      ],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "geometry": "geometry/wifi-none.json",
+      "atlas_rect": [
+        3642,
+        2282,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "wifi-offline",
+      "atlas_id": 64,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "network-wireless-offline-symbolic"
+      ],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "geometry": "geometry/wifi-offline.json",
+      "atlas_rect": [
+        90,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "wifi-signal-0",
+      "atlas_id": 65,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "geometry": "geometry/wifi-signal-0.json",
+      "atlas_rect": [
+        534,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        1,
+        5
+      ]
+    },
+    {
+      "name": "wifi-signal-1",
+      "atlas_id": 66,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "geometry": "geometry/wifi-signal-1.json",
+      "atlas_rect": [
+        978,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        2,
+        5
+      ]
+    },
+    {
+      "name": "wifi-signal-2",
+      "atlas_id": 67,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "geometry": "geometry/wifi-signal-2.json",
+      "atlas_rect": [
+        1422,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "wifi-signal-3",
+      "atlas_id": 68,
+      "group": "Підключення та звук",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4678,
+          "symbol": "wifi_status",
+          "code": "static int wifi_status(App *a, int right) {\n    if (!a->wifi_connected) return right;\n    int x = right - 48, y = 22, size = 38;\n    uint32_t c = TEXT;\n    ICON_PATH(24,40,24,40);\n    for (unsigned k = 0; k < 3; ++k) {\n        unsigned threshold = 10 + k * 30;\n        bool active = a->wifi_signal_percent <= 100 && a->wifi_signal_percent >= threshold;\n        icon_arc(a, x, y, size, active ? TEXT : MUTED, 24, 40, 8 + 9 * (int)k, 225, 315);\n    }\n    return x - 4;\n}"
+        },
+        {
+          "file": "ui/mobile_home.h",
+          "line": 134,
+          "symbol": "mobile_home_status",
+          "code": "static void mobile_home_status(App *a,const char *clock){\n    int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();\n    mobile_home_label(a,(Rect){x,4,94,34},MOBILE_FONT_BODY,1,TEXT,clock,false);\n    int right=w-x;\n    if(a->battery[0]){\n        right-=26;\n        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;\n        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);\n        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);\n        flat_fill(a,(Rect){right+23,16,2,6},1,ink);\n    }\n    if(a->wifi_connected){\n        right-=25;\n        int size=20,x=right,y=9;\n        uint32_t c=TEXT;\n        ICON_PATH(24,40,24,40);\n        for(unsigned n=0;n<3;n++)\n            icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,\n                     24,40,8+9*(int)n,225,315);\n    }\n    if(a->bt.known&&a->bt.available&&a->bt.powered)\n        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);\n}"
+        }
+      ],
+      "geometry": "geometry/wifi-signal-3.json",
+      "atlas_rect": [
+        1866,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "arrow-down",
+      "atlas_id": 69,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "geometry": "geometry/arrow-down.json",
+      "atlas_rect": [
+        2310,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        1,
+        6
+      ]
+    },
+    {
+      "name": "arrow-left",
+      "atlas_id": 70,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "geometry": "geometry/arrow-left.json",
+      "atlas_rect": [
+        2754,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "arrow-right",
+      "atlas_id": 71,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "geometry": "geometry/arrow-right.json",
+      "atlas_rect": [
+        3198,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "arrow-up",
+      "atlas_id": 72,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4589,
+          "symbol": "button",
+          "code": "static void button(App*a,Rect r,const char*label,int action,bool enabled,bool primary,int asked){\n    /* The pages' one wide button at the bottom (28,1320, 664 wide, about 104 high: hold to confirm, review, wipe...)\n       comes down to just above the gesture handle when no bar is under it (2026-11-30, a tester, #8: Partition a card,\n       Dalvik/ART cache, Android factory reset, Format a volume, Wipe cache and more left an empty band under it). */\n    if(r.x==28&&r.y==1320&&r.w==664&&r.h>=100&&r.h<=108)r.y+=foot_drop(a);\n    int hold=hold_time(asked);  /* drawn with the hold it registers (register_button shortens ASKED itself) */\n    uint32_t bg=enabled?(primary?ORANGE:PANEL2):(primary?ORANGE_DARK:PANEL),fg=enabled?(primary?ON_ORANGE:TEXT):(primary?TEXT:MUTED);\n    int radius=r.w<120?14:(r.h/2>44?44:r.h/2);bool down=enabled&&pressed(a,action);if(down&&ui_theme->bento)radius=radius*3/5; /* The shape answers the touch. */\n    /* Windows 7's buttons (a light theme with its look): grey; the primary one, or a chosen one of a row, light blue as\n       Windows 7 shows its default and its pressed buttons, with dark text; pressed, a deeper blue */\n    bool seven=fx_aero()&&fx_light();\n    /* Keys keep their compact keyboard treatment; action buttons share the\n       raised material of the tiles. Identity, not size, distinguishes them. */\n    bool key=(action>=A_KB_KEY&&action<A_KB_KEY+(int)(sizeof(a->keyboard_keys)/sizeof(a->keyboard_keys[0])))||\n        (action>=A_KB_SHIFT&&action<=A_KB_ENTER)||(action>=A_TERM_TAB&&action<=A_TERM_RIGHT)||\n        (action>=A_FS_LEFT&&action<=A_FS_DOWN_LINE);\n    bool inlaid=enabled&&!key&&glass_theme_profile()!=0;\n    if(seven){fx_over(a,r);if(!enabled)aero_button_off(a,r,radius);else if(primary)aero_button_blue(a,r,radius,down);else aero_button(a,r,radius,down);fg=enabled?TEXT:MUTED;}\n    else if(inlaid){\n        glass_inlay=true;surface(a,r,radius,bg,action);\n        glass_close_inlay(a,r,(Rect){r.x,r.y,0,0});\n    }else rounded(a,r,radius,bg);\n    /* surface() already applies the inlaid button's press once. The hold fill\n       below and the label remain in front of its glass. */\n    if(down&&!seven&&!inlaid)veil(a,r,radius,primary?0u:0xffffffu,24);\n    if(hold&&down){\n        /* A hold fills the button from the left, so progress reads without a separate bar. */\n        uint64_t elapsed=a->now-a->pressed_at;int fill=(int)((elapsed>=(uint64_t)hold?(uint64_t)hold:elapsed)*(uint64_t)r.w/(uint64_t)hold);\n        bool clipped=a->clip_active;Rect saved=a->clip,part={r.x,r.y,fill,r.h};\n        if(clipped){int right=part.x+part.w<saved.x+saved.w?part.x+part.w:saved.x+saved.w,bottom=part.y+part.h<saved.y+saved.h?part.y+part.h:saved.y+saved.h;part.x=part.x>saved.x?part.x:saved.x;part.y=part.y>saved.y?part.y:saved.y;part.w=right-part.x;part.h=bottom-part.y;}\n        if(part.w>0&&part.h>0){a->clip_active=true;a->clip=part;veil(a,r,radius,primary&&!seven?ON_ORANGE:ORANGE,primary&&!seven?70:110);a->clip_active=clipped;a->clip=saved;}\n    }\n    int cx=r.x+r.w/2,cy=r.y+r.h/2;\n    if(!strcmp(label,\"↑\")||!strcmp(label,\"↓\")){int direction=!strcmp(label,\"↑\")?-1:1;\n        vector_line(a,cx,cy-15*direction,cx,cy+15*direction,2,fg);vector_line(a,cx,cy+15*direction,cx-8,cy+7*direction,2,fg);vector_line(a,cx,cy+15*direction,cx+8,cy+7*direction,2,fg);}\n    else if(!strcmp(label,\"←\")||!strcmp(label,\"→\")){int direction=!strcmp(label,\"←\")?-1:1;\n        vector_line(a,cx-15*direction,cy,cx+15*direction,cy,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy-8,2,fg);vector_line(a,cx+15*direction,cy,cx+7*direction,cy+8,2,fg);}\n    else if(!strcmp(label,\"...\")){for(int n=-1;n<=1;n++)vector_circle(a,cx+n*10,cy,2,2,fg);}\n    else{\n        /* Translations differ in length: step down a size, then shorten, rather than overflow. */\n        int font=text_width(label,1)<=r.w-24?1:0;\n        if(text_width(label,font)<=r.w-16)centered(a,r,font,fg,label);\n        else if(!button_two_lines(a,r,fg,label))ellipsis(a,r.x+10,r.y+(r.h-24)/2,r.w-20,0,fg,label);\n    }\n    register_labeled_button(a,r,action,enabled,asked,tr(label));\n}"
+        }
+      ],
+      "geometry": "geometry/arrow-up.json",
+      "atlas_rect": [
+        3642,
+        2619,
+        444,
+        337
+      ],
+      "page_column_row": [
+        3,
+        4,
+        6
+      ]
+    },
+    {
+      "name": "back",
+      "atlas_id": 73,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9825
+      ],
+      "native_labels": [
+        "ICON_BACK"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4428
+        }
+      ],
+      "geometry": "geometry/back.json",
+      "atlas_rect": [
+        90,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "blocked",
+      "atlas_id": 74,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 6337,
+          "symbol": "file_icon",
+          "code": "static void file_icon(App*a,const FileEntry*e,int x,int y){\n    uint32_t color=file_color(e);\n    bool violet=false;\n#ifdef MAINLINE_SHELL\n    violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;\n    if(violet)color=ORANGE;\n#endif\n    if(file_is_directory(e)){icon(a,A_FILES,x,y,38,color);return;}\n    if(!strcmp(e->type,\"symlink\")){vector_circle(a,x+12,y+13,9,2,color);vector_circle(a,x+25,y+26,9,2,color);vector_line(a,x+12,y+13,x+25,y+26,3,color);return;}\n    if(!file_is_regular(e)){vector_circle(a,x+19,y+19,16,2,color);vector_line(a,x+8,y+30,x+30,y+8,3,color);return;}\n    /* pictures, music and videos by what they are, in a colour of their own (2026-11-28, the owner: livelier icons) */\n    {bool video=false;\n     if(picture_file_name(e->name)){icon(a,ICON_IMAGE,x,y,38,violet?color:ui_theme->tile_ink[2]);return;}\n     if(media_name(e->name,&video)){icon(a,video?ICON_VIDEO:ICON_MUSIC,x,y,38,violet?color:ui_theme->tile_ink[video?5:3]);return;}}\n    if(file_is_executable(e)){\n        vector_line(a,x+3,y+6,x+35,y+6,2,color);vector_line(a,x+3,y+6,x+3,y+32,2,color);vector_line(a,x+35,y+6,x+35,y+32,2,color);vector_line(a,x+3,y+32,x+35,y+32,2,color);\n        vector_line(a,x+9,y+13,x+15,y+19,2,color);vector_line(a,x+15,y+19,x+9,y+25,2,color);vector_line(a,x+21,y+25,x+29,y+25,2,color);return;\n    }\n    vector_line(a,x+8,y+3,x+24,y+3,2,color);vector_line(a,x+24,y+3,x+31,y+10,2,color);vector_line(a,x+31,y+10,x+31,y+35,2,color);vector_line(a,x+31,y+35,x+8,y+35,2,color);vector_line(a,x+8,y+35,x+8,y+3,2,color);\n    vector_line(a,x+24,y+3,x+24,y+10,2,color);vector_line(a,x+24,y+10,x+31,y+10,2,color);vector_line(a,x+13,y+18,x+26,y+18,2,color);vector_line(a,x+13,y+25,x+26,y+25,2,color);\n}"
+        }
+      ],
+      "geometry": "geometry/blocked.json",
+      "atlas_rect": [
+        534,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "check",
+      "atlas_id": 75,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9842
+      ],
+      "native_labels": [
+        "ICON_CHECK"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4463
+        }
+      ],
+      "geometry": "geometry/check.json",
+      "atlas_rect": [
+        978,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "chevron",
+      "atlas_id": 76,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9824
+      ],
+      "native_labels": [
+        "ICON_CHEVRON"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4427
+        }
+      ],
+      "geometry": "geometry/chevron.json",
+      "atlas_rect": [
+        1422,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "close",
+      "atlas_id": 77,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9819
+      ],
+      "native_labels": [
+        "ICON_CLOSE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4461
+        }
+      ],
+      "geometry": "geometry/close.json",
+      "atlas_rect": [
+        1866,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "expand",
+      "atlas_id": 78,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9818
+      ],
+      "native_labels": [
+        "ICON_EXPAND"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4460
+        }
+      ],
+      "geometry": "geometry/expand.json",
+      "atlas_rect": [
+        2310,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "focus",
+      "atlas_id": 79,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/mobile_overview.h",
+          "line": 43,
+          "symbol": "mobile_overview_action",
+          "code": "static void mobile_overview_action(App *a,Rect r,int action,bool close,const char *title){\n    const char *verb=tr(close?\"Close\":\"Focus\");\n    mobile_home_foreground_tile(a,r,action,17);\n    int size=MOBILE_ICON_LP,x=r.x+8,y=r.y+(r.h-size)/2;\n    uint32_t c=ORANGE;\n    if(close)icon(a,ICON_CLOSE,x,y,size,c);\n    else{\n        ICON_PATH(7,18,7,7,18,7);\n        ICON_PATH(30,7,41,7,41,18);\n        ICON_PATH(41,30,41,41,30,41);\n        ICON_PATH(18,41,7,41,7,30);\n    }\n    mobile_home_label(a,(Rect){r.x+34,r.y,r.w-40,r.h},MOBILE_FONT_SECONDARY,1,TEXT,verb,false);\n    /* A clipped row can remain visible during a scroll, but only expose its\n       actions once the complete touch target fits inside the viewport. */\n    if(r.y<a->clip.y||r.y+r.h>a->clip.y+a->clip.h)return;\n    char name[320];\n    snprintf(name,sizeof(name),\"%s: %s\",verb,title);\n    register_labeled_button(a,r,action,true,0,name);\n}"
+        }
+      ],
+      "geometry": "geometry/focus.json",
+      "atlas_rect": [
+        2754,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "grid-view",
+      "atlas_id": 80,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_files.h",
+          "line": 751,
+          "symbol": "desktop_file_view_button",
+          "code": "static void desktop_file_view_button(App *a,Rect r){\n    static const char *const grid[LANGUAGE_COUNT]={\"Grid\",\"Сітка\",\"Raster\",\"Cuadrícula\",\"Grille\",\"Siatka\"};\n    static const char *const list[LANGUAGE_COUNT]={\"List\",\"Список\",\"Liste\",\"Lista\",\"Liste\",\"Lista\"};\n    surface(a,r,20,PANEL,D_FILE_VIEW);\n    int x=r.x+r.w/2-17,y=r.y+r.h/2-15;\n    if(desktop_files_grid){\n        for(int i=0;i<3;i++)vector_line(a,x,y+i*13,x+34,y+i*13,3,TEXT);\n    }else{\n        for(int i=0;i<4;i++)tile_outline(a,(Rect){x+(i%2)*20,y+(i/2)*19,14,13},3,2,TEXT,255);\n    }\n    register_labeled_button(a,r,D_FILE_VIEW,!a->job.pid,0,desktop_file_word(desktop_files_grid?list:grid));\n}"
+        }
+      ],
+      "geometry": "geometry/grid-view.json",
+      "atlas_rect": [
+        3198,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "home-grid-caption",
+      "atlas_id": 81,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_ui.h",
+          "line": 1056,
+          "symbol": "desktop_home_caption_icon",
+          "code": "static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){\n    ICON_PATH(5,5,19,5,19,19,5,19,5,5);\n    ICON_PATH(29,5,43,5,43,19,29,19,29,5);\n    ICON_PATH(5,29,19,29,19,43,5,43,5,29);\n    ICON_PATH(29,29,43,29,43,43,29,43,29,29);\n}"
+        }
+      ],
+      "geometry": "geometry/home-grid-caption.json",
+      "atlas_rect": [
+        3642,
+        2956,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "language",
+      "atlas_id": 82,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9827
+      ],
+      "native_labels": [
+        "ICON_LANGUAGE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4429
+        }
+      ],
+      "geometry": "geometry/language.json",
+      "atlas_rect": [
+        90,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "list-view",
+      "atlas_id": 83,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_files.h",
+          "line": 751,
+          "symbol": "desktop_file_view_button",
+          "code": "static void desktop_file_view_button(App *a,Rect r){\n    static const char *const grid[LANGUAGE_COUNT]={\"Grid\",\"Сітка\",\"Raster\",\"Cuadrícula\",\"Grille\",\"Siatka\"};\n    static const char *const list[LANGUAGE_COUNT]={\"List\",\"Список\",\"Liste\",\"Lista\",\"Liste\",\"Lista\"};\n    surface(a,r,20,PANEL,D_FILE_VIEW);\n    int x=r.x+r.w/2-17,y=r.y+r.h/2-15;\n    if(desktop_files_grid){\n        for(int i=0;i<3;i++)vector_line(a,x,y+i*13,x+34,y+i*13,3,TEXT);\n    }else{\n        for(int i=0;i<4;i++)tile_outline(a,(Rect){x+(i%2)*20,y+(i/2)*19,14,13},3,2,TEXT,255);\n    }\n    register_labeled_button(a,r,D_FILE_VIEW,!a->job.pid,0,desktop_file_word(desktop_files_grid?list:grid));\n}"
+        }
+      ],
+      "geometry": "geometry/list-view.json",
+      "atlas_rect": [
+        534,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "minus",
+      "atlas_id": 84,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_glass_settings.h",
+          "line": 64,
+          "symbol": "desktop_glass_step_buttons",
+          "code": "static void desktop_glass_step_buttons(App *a,Rect group,int row_y,int field,int offset){\n    static const char *titles[]={\"Light direction\",\"Light height\",\"Light strength\",\"Rainbow\"};\n    static const int glyphs[]={ICON_SUN,ICON_EXPAND,ICON_TORCH,ICON_TUNE};\n    int x=group.x+8,right=group.x+group.w-8,w=group.w-16;\n    int value=glass_setting(field),low=glass_ranges[field].low,high=glass_ranges[field].high;\n    int controls_x=x+(w>=430?184:MAX(108,w*41/100));\n    int row_middle=row_y+DESKTOP_CONTROL_LP/2;\n    char amount[20],name[120];\n    snprintf(amount,sizeof(amount),field<2?\"%d°\":\"%d%%\",value);\n    if(w>=430)icon(a,glyphs[field],x+4,row_middle-11,22,ORANGE);\n    int inset=w>=430?34:4;\n    desktop_settings_label(a,(Rect){x+inset,row_y,controls_x-x-inset-8,23},DESKTOP_FONT_BODY,1,TEXT,tr(titles[field]));\n    desktop_settings_label(a,(Rect){x+inset,row_y+20,controls_x-x-inset-8,20},DESKTOP_FONT_SECONDARY,1,MUTED,amount);\n\n    Rect minus={controls_x,row_y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};\n    Rect plus={right-DESKTOP_CONTROL_LP,row_y,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};\n    int start=minus.x+minus.w+10,end=plus.x-10,knob=start+(end-start)*(value-low)/(high-low);\n    if(end>start){\n        flat_fill(a,(Rect){start,row_middle-3,end-start,6},3,LINE);\n        if(knob>start)flat_fill(a,(Rect){start,row_middle-3,knob-start,6},3,ORANGE);\n        vector_circle(a,knob,row_middle,6,6,ui_theme->knob);\n    }\n    Rect buttons[]={minus,plus};\n    for(int dir=0;dir<2;dir++){\n        Rect key=buttons[dir];\n        int id=(dir?A_GLASS_UP:A_GLASS_DOWN)+field,cx=key.x+key.w/2;\n        bool enabled=glass_ranges[field].wraps||(dir?value<high:value>low);\n        desktop_settings_tile(a,key,id,12,-1);\n        line(a,cx-7,row_middle,cx+7,row_middle,2,enabled?TEXT:MUTED);\n        if(dir)line(a,cx,row_middle-7,cx,row_middle+7,2,enabled?TEXT:MUTED);\n        snprintf(name,sizeof(name),\"%s %s\",tr(titles[field]),dir?\"+\":\"−\");\n        desktop_settings_control(a,key,id,enabled,name,offset);\n    }\n}"
+        }
+      ],
+      "geometry": "geometry/minus.json",
+      "atlas_rect": [
+        978,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "more-horizontal",
+      "atlas_id": 85,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/mobile_browser.h",
+          "line": 157,
+          "symbol": "mobile_browser_key",
+          "code": "static void mobile_browser_key(App *a,Rect rect,int action,int glyph,const char *label,bool enabled){\n    desktop_settings_tile(a,rect,action,14,-1);\n    int x=rect.x+rect.w/2,y=rect.y+rect.h/2;\n    uint32_t ink=enabled?ORANGE:MUTED;\n    if(action==A_WEB_NEW_TAB)web_glyph_plus(a,x,y,10,ink);\n    else if(action==A_WEB_RELOAD)web_glyph_reload(a,x,y,ink);\n    else if(action==A_WEB_FORWARD||action==A_WEB_HISTORY){\n        int direction=action==A_WEB_FORWARD?1:-1;\n        vector_line(a,x-9*direction,y,x+9*direction,y,2,ink);\n        vector_line(a,x+9*direction,y,x+2*direction,y-6,2,ink);\n        vector_line(a,x+9*direction,y,x+2*direction,y+6,2,ink);\n    }\n    else if(action==A_WEB_MENU){\n        for(int n=-1;n<=1;n++)vector_circle(a,x+n*6,y,1.5f,1.5f,ink);\n    }else if(glyph)icon(a,glyph,x-MOBILE_ICON_LP/2,y-MOBILE_ICON_LP/2,MOBILE_ICON_LP,ink);\n    else mobile_home_label(a,(Rect){rect.x+5,rect.y,rect.w-10,rect.h},MOBILE_FONT_BODY,1,enabled?TEXT:MUTED,label,true);\n    mobile_browser_register(a,rect,action,enabled,label);\n}"
+        }
+      ],
+      "geometry": "geometry/more-horizontal.json",
+      "atlas_rect": [
+        1422,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "more-vertical",
+      "atlas_id": 86,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/web_ui.h",
+          "line": 759,
+          "symbol": "web_glyph_menu",
+          "code": "static void web_glyph_menu(App*a,int cx,int cy,uint32_t c){for(int n=-1;n<=1;n++)vector_circle(a,cx,cy+n*12,3,6,c);}"
+        }
+      ],
+      "geometry": "geometry/more-vertical.json",
+      "atlas_rect": [
+        1866,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "nav",
+      "atlas_id": 87,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9837
+      ],
+      "native_labels": [
+        "ICON_NAV"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4417
+        }
+      ],
+      "geometry": "geometry/nav.json",
+      "atlas_rect": [
+        2310,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "plus",
+      "atlas_id": 88,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/web_ui.h",
+          "line": 761,
+          "symbol": "web_glyph_plus",
+          "code": "static void web_glyph_plus(App*a,int cx,int cy,int r,uint32_t c){vector_line(a,cx-r,cy,cx+r,cy,4,c);vector_line(a,cx,cy-r,cx,cy+r,4,c);}"
+        }
+      ],
+      "geometry": "geometry/plus.json",
+      "atlas_rect": [
+        2754,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "reload",
+      "atlas_id": 89,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/web_ui.h",
+          "line": 867,
+          "symbol": "web_glyph_reload",
+          "code": "static void web_glyph_reload(App*a,int cx,int cy,uint32_t c){\n    const float start=-1.0f,sweep=5.0f,radius=13.f,end=start+sweep;\n    vector_arc(a,cx,cy,13,4,start,sweep,c);\n    float px=(float)cx+radius*cosf(end)-2.f*cosf(end),py=(float)cy+radius*sinf(end)-2.f*sinf(end);  /* the stroke's middle */\n    float tx=-sinf(end),ty=cosf(end),nx_=cosf(end),ny_=sinf(end);\n    float tipx=px+tx*6.f,tipy=py+ty*6.f;\n    vector_line(a,(int)lroundf(tipx),(int)lroundf(tipy),(int)lroundf(tipx-tx*9.f+nx_*7.f),(int)lroundf(tipy-ty*9.f+ny_*7.f),4,c);\n    vector_line(a,(int)lroundf(tipx),(int)lroundf(tipy),(int)lroundf(tipx-tx*9.f-nx_*7.f),(int)lroundf(tipy-ty*9.f-ny_*7.f),4,c);\n}"
+        }
+      ],
+      "geometry": "geometry/reload.json",
+      "atlas_rect": [
+        3198,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        1,
+        5
+      ]
+    },
+    {
+      "name": "search",
+      "atlas_id": 90,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9865
+      ],
+      "native_labels": [
+        "ICON_SEARCH"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4484
+        }
+      ],
+      "geometry": "geometry/search.json",
+      "atlas_rect": [
+        3642,
+        3293,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        2,
+        5
+      ]
+    },
+    {
+      "name": "symlink",
+      "atlas_id": 91,
+      "group": "Керування й навігація",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 6337,
+          "symbol": "file_icon",
+          "code": "static void file_icon(App*a,const FileEntry*e,int x,int y){\n    uint32_t color=file_color(e);\n    bool violet=false;\n#ifdef MAINLINE_SHELL\n    violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;\n    if(violet)color=ORANGE;\n#endif\n    if(file_is_directory(e)){icon(a,A_FILES,x,y,38,color);return;}\n    if(!strcmp(e->type,\"symlink\")){vector_circle(a,x+12,y+13,9,2,color);vector_circle(a,x+25,y+26,9,2,color);vector_line(a,x+12,y+13,x+25,y+26,3,color);return;}\n    if(!file_is_regular(e)){vector_circle(a,x+19,y+19,16,2,color);vector_line(a,x+8,y+30,x+30,y+8,3,color);return;}\n    /* pictures, music and videos by what they are, in a colour of their own (2026-11-28, the owner: livelier icons) */\n    {bool video=false;\n     if(picture_file_name(e->name)){icon(a,ICON_IMAGE,x,y,38,violet?color:ui_theme->tile_ink[2]);return;}\n     if(media_name(e->name,&video)){icon(a,video?ICON_VIDEO:ICON_MUSIC,x,y,38,violet?color:ui_theme->tile_ink[video?5:3]);return;}}\n    if(file_is_executable(e)){\n        vector_line(a,x+3,y+6,x+35,y+6,2,color);vector_line(a,x+3,y+6,x+3,y+32,2,color);vector_line(a,x+35,y+6,x+35,y+32,2,color);vector_line(a,x+3,y+32,x+35,y+32,2,color);\n        vector_line(a,x+9,y+13,x+15,y+19,2,color);vector_line(a,x+15,y+19,x+9,y+25,2,color);vector_line(a,x+21,y+25,x+29,y+25,2,color);return;\n    }\n    vector_line(a,x+8,y+3,x+24,y+3,2,color);vector_line(a,x+24,y+3,x+31,y+10,2,color);vector_line(a,x+31,y+10,x+31,y+35,2,color);vector_line(a,x+31,y+35,x+8,y+35,2,color);vector_line(a,x+8,y+35,x+8,y+3,2,color);\n    vector_line(a,x+24,y+3,x+24,y+10,2,color);vector_line(a,x+24,y+10,x+31,y+10,2,color);vector_line(a,x+13,y+18,x+26,y+18,2,color);vector_line(a,x+13,y+25,x+26,y+25,2,color);\n}"
+        }
+      ],
+      "geometry": "geometry/symlink.json",
+      "atlas_rect": [
+        90,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "trash",
+      "atlas_id": 92,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9836
+      ],
+      "native_labels": [
+        "ICON_TRASH"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4418
+        }
+      ],
+      "geometry": "geometry/trash.json",
+      "atlas_rect": [
+        534,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "zoom",
+      "atlas_id": 93,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9852
+      ],
+      "native_labels": [
+        "ICON_ZOOM"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4476
+        }
+      ],
+      "geometry": "geometry/zoom.json",
+      "atlas_rect": [
+        978,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        1,
+        6
+      ]
+    },
+    {
+      "name": "zoom-out",
+      "atlas_id": 94,
+      "group": "Керування й навігація",
+      "native_ids": [
+        9877
+      ],
+      "native_labels": [
+        "ICON_ZOOM_OUT"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4898,
+          "symbol": "ICON_ZOOM_OUT"
+        }
+      ],
+      "geometry": "geometry/zoom-out.json",
+      "atlas_rect": [
+        1422,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "next",
+      "atlas_id": 95,
+      "group": "Мультимедіа та дії",
+      "native_ids": [
+        9808
+      ],
+      "native_labels": [
+        "ICON_NEXT"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4450
+        }
+      ],
+      "geometry": "geometry/next.json",
+      "atlas_rect": [
+        1866,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "pause",
+      "atlas_id": 96,
+      "group": "Мультимедіа та дії",
+      "native_ids": [
+        9806
+      ],
+      "native_labels": [
+        "ICON_PAUSE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4448
+        }
+      ],
+      "geometry": "geometry/pause.json",
+      "atlas_rect": [
+        2310,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        4,
+        4,
+        6
+      ]
+    },
+    {
+      "name": "play-outline",
+      "atlas_id": 97,
+      "group": "Мультимедіа та дії",
+      "native_ids": [
+        9876
+      ],
+      "native_labels": [
+        "ICON_PLAY_OUTLINE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4447
+        }
+      ],
+      "geometry": "geometry/play-outline.json",
+      "atlas_rect": [
+        2754,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "prev",
+      "atlas_id": 98,
+      "group": "Мультимедіа та дії",
+      "native_ids": [
+        9807
+      ],
+      "native_labels": [
+        "ICON_PREV"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4449
+        }
+      ],
+      "geometry": "geometry/prev.json",
+      "atlas_rect": [
+        3198,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "queue",
+      "atlas_id": 99,
+      "group": "Мультимедіа та дії",
+      "native_ids": [
+        9820
+      ],
+      "native_labels": [
+        "ICON_QUEUE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4462
+        }
+      ],
+      "geometry": "geometry/queue.json",
+      "atlas_rect": [
+        3642,
+        3630,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "repeat",
+      "atlas_id": 100,
+      "group": "Мультимедіа та дії",
+      "native_ids": [
+        9817
+      ],
+      "native_labels": [
+        "ICON_REPEAT"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4459
+        }
+      ],
+      "geometry": "geometry/repeat.json",
+      "atlas_rect": [
+        90,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "shuffle",
+      "atlas_id": 101,
+      "group": "Мультимедіа та дії",
+      "native_ids": [
+        9816
+      ],
+      "native_labels": [
+        "ICON_SHUFFLE"
+      ],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/recovery_ui.c",
+          "line": 4458
+        }
+      ],
+      "geometry": "geometry/shuffle.json",
+      "atlas_rect": [
+        534,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "shortcut-github",
+      "atlas_id": 102,
+      "group": "Швидкі посилання",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "geometry": "geometry/shortcut-github.json",
+      "atlas_rect": [
+        978,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "shortcut-google",
+      "atlas_id": 103,
+      "group": "Швидкі посилання",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "geometry": "geometry/shortcut-google.json",
+      "atlas_rect": [
+        1422,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "shortcut-wikipedia",
+      "atlas_id": 104,
+      "group": "Швидкі посилання",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "geometry": "geometry/shortcut-wikipedia.json",
+      "atlas_rect": [
+        1866,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "shortcut-youtube",
+      "atlas_id": 105,
+      "group": "Швидкі посилання",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "ui/desktop_browser.h",
+          "line": 369,
+          "symbol": "desktop_browser_shortcut_icon",
+          "code": "static void desktop_browser_shortcut_icon(App *a,int index,int x,int y,int size,uint32_t c){\n    if(index==0){\n        ICON_PATH(5,11,43,11,43,37,5,37,5,11);\n        ICON_PATH(20,16,33,24,20,32,20,16);\n    }else if(index==1){\n        ICON_PATH(5,9,13,39,23,17,31,39,43,9);\n    }else if(index==2){\n        icon_ring(a,x,y,size,c,24,24,19);\n        ICON_PATH(14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32);\n    }else{\n        icon_ring(a,x,y,size,c,24,24,18);\n        ICON_PATH(23,23,42,23,42,29,39,34,35,38);\n    }\n}"
+        }
+      ],
+      "geometry": "geometry/shortcut-youtube.json",
+      "atlas_rect": [
+        2310,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "battery-0",
+      "atlas_id": 106,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-0.json",
+      "atlas_rect": [
+        2754,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "battery-0-charging",
+      "atlas_id": 107,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-0-charging.json",
+      "atlas_rect": [
+        3198,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "battery-10",
+      "atlas_id": 108,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-10.json",
+      "atlas_rect": [
+        3642,
+        3967,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "battery-10-charging",
+      "atlas_id": 109,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-10-charging.json",
+      "atlas_rect": [
+        90,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "battery-20",
+      "atlas_id": 110,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-20-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-20.json",
+      "atlas_rect": [
+        534,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "battery-20-charging",
+      "atlas_id": 111,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-20-charging-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-20-charging.json",
+      "atlas_rect": [
+        978,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "battery-25",
+      "atlas_id": 112,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-25.json",
+      "atlas_rect": [
+        1422,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "battery-25-charging",
+      "atlas_id": 113,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-25-charging.json",
+      "atlas_rect": [
+        1866,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        1,
+        5
+      ]
+    },
+    {
+      "name": "battery-30",
+      "atlas_id": 114,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-30-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-30.json",
+      "atlas_rect": [
+        2310,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        2,
+        5
+      ]
+    },
+    {
+      "name": "battery-30-charging",
+      "atlas_id": 115,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-30-charging-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-30-charging.json",
+      "atlas_rect": [
+        2754,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "battery-40",
+      "atlas_id": 116,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-40-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-40.json",
+      "atlas_rect": [
+        3198,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "battery-40-charging",
+      "atlas_id": 117,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-40-charging-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-40-charging.json",
+      "atlas_rect": [
+        3642,
+        4304,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        1,
+        6
+      ]
+    },
+    {
+      "name": "battery-50",
+      "atlas_id": 118,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-50.json",
+      "atlas_rect": [
+        90,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "battery-50-charging",
+      "atlas_id": 119,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-50-charging.json",
+      "atlas_rect": [
+        534,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "battery-60",
+      "atlas_id": 120,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-60-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-60.json",
+      "atlas_rect": [
+        978,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        5,
+        4,
+        6
+      ]
+    },
+    {
+      "name": "battery-60-charging",
+      "atlas_id": 121,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-60-charging-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-60-charging.json",
+      "atlas_rect": [
+        1422,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "battery-70",
+      "atlas_id": 122,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-70-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-70.json",
+      "atlas_rect": [
+        1866,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "battery-70-charging",
+      "atlas_id": 123,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-70-charging-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-70-charging.json",
+      "atlas_rect": [
+        2310,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "battery-75",
+      "atlas_id": 124,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-75.json",
+      "atlas_rect": [
+        2754,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "battery-75-charging",
+      "atlas_id": 125,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-75-charging.json",
+      "atlas_rect": [
+        3198,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "battery-80",
+      "atlas_id": 126,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-80-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-80.json",
+      "atlas_rect": [
+        3642,
+        4641,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "battery-80-charging",
+      "atlas_id": 127,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-80-charging-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-80-charging.json",
+      "atlas_rect": [
+        90,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "battery-90",
+      "atlas_id": 128,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-90-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-90.json",
+      "atlas_rect": [
+        534,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "battery-90-charging",
+      "atlas_id": 129,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "battery-level-90-charging-symbolic"
+      ],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-90-charging.json",
+      "atlas_rect": [
+        978,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "battery-100",
+      "atlas_id": 130,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-100.json",
+      "atlas_rect": [
+        1422,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "battery-100-charging",
+      "atlas_id": 131,
+      "group": "Стани батареї",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/StatusRow.qml",
+          "line": 162,
+          "symbol": "batteryGlyph"
+        }
+      ],
+      "geometry": "geometry/battery-100-charging.json",
+      "atlas_rect": [
+        1866,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "gtk-bluetooth",
+      "atlas_id": 132,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "bluetooth"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-bluetooth.json",
+      "atlas_rect": [
+        2310,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "gtk-brightness",
+      "atlas_id": 133,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "brightness"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-brightness.json",
+      "atlas_rect": [
+        2754,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "gtk-caption-close",
+      "atlas_id": 134,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "caption-close"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-caption-close.json",
+      "atlas_rect": [
+        3198,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "gtk-caption-maximize",
+      "atlas_id": 135,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "caption-maximize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-caption-maximize.json",
+      "atlas_rect": [
+        3642,
+        4978,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "gtk-caption-minimize",
+      "atlas_id": 136,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "caption-minimize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-caption-minimize.json",
+      "atlas_rect": [
+        90,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "gtk-caption-restore",
+      "atlas_id": 137,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "caption-restore"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-caption-restore.json",
+      "atlas_rect": [
+        534,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        1,
+        5
+      ]
+    },
+    {
+      "name": "gtk-caption-snap-left",
+      "atlas_id": 138,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "caption-snap-left"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-caption-snap-left.json",
+      "atlas_rect": [
+        978,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        2,
+        5
+      ]
+    },
+    {
+      "name": "gtk-caption-snap-right",
+      "atlas_id": 139,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "caption-snap-right"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-caption-snap-right.json",
+      "atlas_rect": [
+        1422,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "gtk-caption-unsnap",
+      "atlas_id": 140,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "caption-unsnap"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-caption-unsnap.json",
+      "atlas_rect": [
+        1866,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "gtk-chevron",
+      "atlas_id": 141,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "chevron"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-chevron.json",
+      "atlas_rect": [
+        2310,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        1,
+        6
+      ]
+    },
+    {
+      "name": "gtk-chevron-up",
+      "atlas_id": 142,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "chevron-up"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-chevron-up.json",
+      "atlas_rect": [
+        2754,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "gtk-close",
+      "atlas_id": 143,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "close"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-close.json",
+      "atlas_rect": [
+        3198,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "gtk-compass",
+      "atlas_id": 144,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "compass"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-compass.json",
+      "atlas_rect": [
+        3642,
+        5315,
+        444,
+        337
+      ],
+      "page_column_row": [
+        6,
+        4,
+        6
+      ]
+    },
+    {
+      "name": "gtk-eye",
+      "atlas_id": 145,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "eye"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-eye.json",
+      "atlas_rect": [
+        90,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "gtk-folder",
+      "atlas_id": 146,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "folder"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-folder.json",
+      "atlas_rect": [
+        534,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "gtk-headphones",
+      "atlas_id": 147,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "headphones"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-headphones.json",
+      "atlas_rect": [
+        978,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "gtk-home-grid",
+      "atlas_id": 148,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "home-grid"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-home-grid.json",
+      "atlas_rect": [
+        1422,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "gtk-keyboard",
+      "atlas_id": 149,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "keyboard"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-keyboard.json",
+      "atlas_rect": [
+        1866,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "gtk-lock",
+      "atlas_id": 150,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "lock"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-lock.json",
+      "atlas_rect": [
+        2310,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "gtk-maximize",
+      "atlas_id": 151,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "maximize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-maximize.json",
+      "atlas_rect": [
+        2754,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "gtk-minimize",
+      "atlas_id": 152,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "minimize"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-minimize.json",
+      "atlas_rect": [
+        3198,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "gtk-monitor",
+      "atlas_id": 153,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "monitor"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-monitor.json",
+      "atlas_rect": [
+        3642,
+        5652,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "gtk-moon",
+      "atlas_id": 154,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "moon"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-moon.json",
+      "atlas_rect": [
+        90,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "gtk-mouse",
+      "atlas_id": 155,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "mouse"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-mouse.json",
+      "atlas_rect": [
+        534,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "gtk-next",
+      "atlas_id": 156,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "next"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-next.json",
+      "atlas_rect": [
+        978,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "gtk-notifications",
+      "atlas_id": 157,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "notifications"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-notifications.json",
+      "atlas_rect": [
+        1422,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "gtk-pause",
+      "atlas_id": 158,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "pause"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-pause.json",
+      "atlas_rect": [
+        1866,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "gtk-play",
+      "atlas_id": 159,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "play"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-play.json",
+      "atlas_rect": [
+        2310,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        3,
+        4
+      ]
+    },
+    {
+      "name": "gtk-previous",
+      "atlas_id": 160,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "previous"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-previous.json",
+      "atlas_rect": [
+        2754,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        4,
+        4
+      ]
+    },
+    {
+      "name": "gtk-refresh",
+      "atlas_id": 161,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "refresh"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-refresh.json",
+      "atlas_rect": [
+        3198,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        1,
+        5
+      ]
+    },
+    {
+      "name": "gtk-restore",
+      "atlas_id": 162,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "restore"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-restore.json",
+      "atlas_rect": [
+        3642,
+        5989,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        2,
+        5
+      ]
+    },
+    {
+      "name": "gtk-search",
+      "atlas_id": 163,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "search"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-search.json",
+      "atlas_rect": [
+        90,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        3,
+        5
+      ]
+    },
+    {
+      "name": "gtk-sliders",
+      "atlas_id": 164,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "sliders"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-sliders.json",
+      "atlas_rect": [
+        534,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        4,
+        5
+      ]
+    },
+    {
+      "name": "gtk-speaker",
+      "atlas_id": 165,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "speaker"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-speaker.json",
+      "atlas_rect": [
+        978,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        1,
+        6
+      ]
+    },
+    {
+      "name": "gtk-speaker-off",
+      "atlas_id": 166,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "speaker-off"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-speaker-off.json",
+      "atlas_rect": [
+        1422,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "gtk-stack",
+      "atlas_id": 167,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "stack"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-stack.json",
+      "atlas_rect": [
+        1866,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        3,
+        6
+      ]
+    },
+    {
+      "name": "gtk-terminal",
+      "atlas_id": 168,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "terminal"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-terminal.json",
+      "atlas_rect": [
+        2310,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        7,
+        4,
+        6
+      ]
+    },
+    {
+      "name": "gtk-wifi",
+      "atlas_id": 169,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "wifi"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-wifi.json",
+      "atlas_rect": [
+        2754,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "gtk-workspaces",
+      "atlas_id": 170,
+      "group": "Сумісні символи оболонки",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [
+        "workspaces"
+      ],
+      "source": [
+        {
+          "file": "shell/session/desktop_widgets.py",
+          "symbol": "PATHS/CIRCLES"
+        }
+      ],
+      "geometry": "geometry/gtk-workspaces.json",
+      "atlas_rect": [
+        3198,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        2,
+        1
+      ]
+    },
+    {
+      "name": "greeter-account",
+      "atlas_id": 171,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 25,
+          "symbol": "case \"account\""
+        }
+      ],
+      "geometry": "geometry/greeter-account.json",
+      "atlas_rect": [
+        3642,
+        6326,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        3,
+        1
+      ]
+    },
+    {
+      "name": "greeter-back",
+      "atlas_id": 172,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 87,
+          "symbol": "back"
+        }
+      ],
+      "geometry": "geometry/greeter-back.json",
+      "atlas_rect": [
+        90,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        4,
+        1
+      ]
+    },
+    {
+      "name": "greeter-chevron",
+      "atlas_id": 173,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 77,
+          "symbol": "case \"chevron\""
+        }
+      ],
+      "geometry": "geometry/greeter-chevron.json",
+      "atlas_rect": [
+        534,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        1,
+        2
+      ]
+    },
+    {
+      "name": "greeter-erase",
+      "atlas_id": 174,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 92,
+          "symbol": "erase"
+        }
+      ],
+      "geometry": "geometry/greeter-erase.json",
+      "atlas_rect": [
+        978,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "greeter-eye",
+      "atlas_id": 175,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 40,
+          "symbol": "case \"eye\""
+        }
+      ],
+      "geometry": "geometry/greeter-eye.json",
+      "atlas_rect": [
+        1422,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        3,
+        2
+      ]
+    },
+    {
+      "name": "greeter-eye-hidden",
+      "atlas_id": 176,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 41,
+          "symbol": "case \"eyeHidden\""
+        }
+      ],
+      "geometry": "geometry/greeter-eye-hidden.json",
+      "atlas_rect": [
+        1866,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        4,
+        2
+      ]
+    },
+    {
+      "name": "greeter-keyboard",
+      "atlas_id": 177,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 52,
+          "symbol": "case \"keyboard\""
+        }
+      ],
+      "geometry": "geometry/greeter-keyboard.json",
+      "atlas_rect": [
+        2310,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "greeter-lock",
+      "atlas_id": 178,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 33,
+          "symbol": "case \"lock\""
+        }
+      ],
+      "geometry": "geometry/greeter-lock.json",
+      "atlas_rect": [
+        2754,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "greeter-power",
+      "atlas_id": 179,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 71,
+          "symbol": "case \"power\""
+        }
+      ],
+      "geometry": "geometry/greeter-power.json",
+      "atlas_rect": [
+        3198,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "greeter-restart",
+      "atlas_id": 180,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 104,
+          "symbol": "restart"
+        }
+      ],
+      "geometry": "geometry/greeter-restart.json",
+      "atlas_rect": [
+        3642,
+        6663,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        4,
+        3
+      ]
+    },
+    {
+      "name": "greeter-session",
+      "atlas_id": 181,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 63,
+          "symbol": "case \"session\""
+        }
+      ],
+      "geometry": "geometry/greeter-session.json",
+      "atlas_rect": [
+        90,
+        7000,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        1,
+        4
+      ]
+    },
+    {
+      "name": "greeter-suspend",
+      "atlas_id": 182,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 110,
+          "symbol": "suspend"
+        }
+      ],
+      "geometry": "geometry/greeter-suspend.json",
+      "atlas_rect": [
+        534,
+        7000,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        2,
+        4
+      ]
+    },
+    {
+      "name": "greeter-up",
+      "atlas_id": 183,
+      "group": "Екран входу",
+      "native_ids": [],
+      "native_labels": [],
+      "gtk_names": [],
+      "source": [
+        {
+          "file": "shell/greeter/SignInIcon.qml",
+          "line": 82,
+          "symbol": "up"
+        }
+      ],
+      "geometry": "geometry/greeter-up.json",
+      "atlas_rect": [
+        978,
+        7000,
+        444,
+        337
+      ],
+      "page_column_row": [
+        8,
+        3,
+        4
+      ]
+    }
+  ]
+}

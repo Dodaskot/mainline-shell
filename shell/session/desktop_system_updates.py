@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Count distro packages and run the native system upgrade in an interactive terminal."""
+"""Refresh the shared Home update count using the native distro backend."""
 
 from dataclasses import dataclass
+import fcntl
+import json
 import os
 from pathlib import Path
 import platform
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 @dataclass(frozen=True)
@@ -99,10 +102,15 @@ def pending(backend):
             output = query([backend.tool, "-Qu", "--color", "never"], (0, 1))
             if output.returncode == 1 and (output.stderr.strip() or output.stdout.strip()):
                 raise ValueError(output.stderr.strip() or "pacman did not finish checking for updates.")
-        updates = {match[1] for line in output.stdout.splitlines()
-                   if (match := re.fullmatch(r"(\S+) \S+ -> \S+", line.strip()))}
-        if output.stdout.strip() and not updates:
-            raise ValueError("Could not read the pacman update list.")
+        updates = set()
+        for line in output.stdout.splitlines():
+            if not line.strip():
+                continue
+            match = re.fullmatch(r"(\S+) \S+ -> \S+( \[ignored\])?", line.strip())
+            if not match:
+                raise ValueError("Could not read the pacman update list.")
+            if not match[2]:
+                updates.add(match[1])
         return len(updates)
     if backend.kind == "APT":
         output = query([backend.tool, "--simulate", "dist-upgrade"])
@@ -174,6 +182,40 @@ def run_in_terminal():
         return 1
 
 
+def refresh(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = directory / "system-updates.json"
+    with (directory / "system-updates.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            cached = json.loads(target.read_text())
+            state = cached["state"]
+            ttl = 120 if state == "error" else 1800
+            age = time.time() - cached["checked_at"]
+            count = cached.get("count")
+            valid = state in ("unsupported", "error") or (state == "ready" and type(count) is int and count >= 0)
+            if valid and 0 <= age < ttl:
+                return cached
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+        result = dict(check(), checked_at=int(time.time()))
+        with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as receipt:
+            path = Path(receipt.name)
+            try:
+                json.dump(result, receipt)
+                receipt.flush()
+                path.replace(target)
+            finally:
+                path.unlink(missing_ok=True)
+        return result
+
+
 if __name__ == "__main__":
-    # The dedicated terminal supplies the same -i argument as an interactive user shell.
-    sys.exit(run_in_terminal() if sys.argv[1:] == ["-i"] else 2)
+    if sys.argv[1:] == ["-i"]:
+        sys.exit(run_in_terminal())
+    if sys.argv[1:] != ["--refresh"]:
+        sys.exit(2)
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    if not cache.is_absolute():
+        cache = Path.home() / ".cache"
+    print(json.dumps(refresh(cache / "mainline-shell")))

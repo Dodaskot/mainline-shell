@@ -21,7 +21,7 @@ static struct {
 
 static const struct {const char *id,*label;int glyph,tone;} desktop_widget_types[]={
     {"widget:clock","Clock",ICON_CLOCK,3},{"widget:volume","Volume",ICON_SPEAKER,2},
-    {"widget:network","Wi-Fi",ICON_WIFI,0}
+    {"widget:network","Wi-Fi",ICON_WIFI,0},{"widget:resources","Resources",ICON_CPU,4}
 };
 
 static const DesktopItem *desktop_item_find(const char *id){
@@ -131,8 +131,21 @@ static void desktop_item_draw(App *a,Rect tile,const DesktopItem *item,int index
                 tr(!a->wifi_available?"Unavailable":a->wifi_on?"Not connected":"Wi-Fi off");
             copy(value,sizeof(value),status);
         }
+        bool resources=!strcmp(item->id,"widget:resources");
+        if(resources){
+            const HomeResources *data=&home_resources;
+            char cpu[12],gpu[12],ram[20];
+            snprintf(cpu,sizeof(cpu),"%d%%",data->stats.cpu_percent);
+            snprintf(gpu,sizeof(gpu),"%d%%",data->gpu);
+            snprintf(ram,sizeof(ram),"%llu%%",(unsigned long long)(data->stats.mem_total_kb?
+                    100u*(data->stats.mem_total_kb-data->stats.mem_avail_kb)/data->stats.mem_total_kb:0));
+            const char *unknown=tr("Unavailable");
+            snprintf(value,sizeof(value),"CPU %s",data->stats.cpu_known?cpu:unknown);
+            snprintf(detail,sizeof(detail),"GPU %s · RAM %s",data->gpu_known?gpu:unknown,data->stats.mem_known?ram:unknown);
+        }
         desktop_settings_label(a,(Rect){tile.x+32,tile.y+4,tile.w-39,32},DESKTOP_FONT_SECONDARY,1,TEXT,item->title);
-        desktop_settings_label(a,(Rect){tile.x+10,tile.y+34,tile.w-20,28},DESKTOP_FONT_TITLE,1,TEXT,value);
+        desktop_settings_label(a,(Rect){tile.x+10,tile.y+34,tile.w-20,28},
+                               resources?DESKTOP_FONT_BODY:DESKTOP_FONT_TITLE,1,TEXT,value);
         desktop_settings_label(a,(Rect){tile.x+10,tile.y+63,tile.w-20,20},DESKTOP_FONT_SECONDARY,1,MUTED,detail);
     }else{
         DesktopText *layout=desktop_layout(item->title,DESKTOP_FONT_SECONDARY,tile.w-12,2,nx(16),false);

@@ -253,6 +253,26 @@ static void desktop_logout(struct wl_client *client, struct wl_resource *resourc
 	}
 }
 
+static void desktop_set_dock_anchor(struct wl_client *client,struct wl_resource *resource,
+		uint32_t id,struct wl_resource *dock,int x,int y,int width,int height) {
+	struct mainline_server *server=wl_resource_get_user_data(resource);
+	if(server->locked||server->mobile||wl_resource_get_client(dock)!=client||
+			!client_is_shell_program(client,"mainline-shell")||
+			x<0||x>8192||y<0||y>8192||width<1||width>128||height<1||height>128) {
+		return;
+	}
+	struct wlr_surface *surface=wlr_surface_from_resource(dock);
+	struct wlr_layer_surface_v1 *layer=wlr_layer_surface_v1_try_from_wlr_surface(surface);
+	if(!layer||(strcmp(layer->namespace,"mainline-handle")&&strcmp(layer->namespace,"mainline-dock")))return;
+	struct mainline_toplevel *window;
+	wl_list_for_each(window,&server->toplevels,link) {
+		if(window->id==id&&window->output&&window->output->wlr_output==layer->output) {
+			window_dock_anchor_set(window,surface,(struct wlr_box){x,y,width,height});
+			return;
+		}
+	}
+}
+
 static const struct mainline_desktop_v1_interface desktop_impl = {
 	.destroy = desktop_destroy,
 	.get_state = desktop_get_state,
@@ -263,6 +283,7 @@ static const struct mainline_desktop_v1_interface desktop_impl = {
 	.move_to_workspace = desktop_move_to_workspace,
 	.reload_decoration_theme = desktop_reload_decoration_theme,
 	.logout = desktop_logout,
+	.set_dock_anchor = desktop_set_dock_anchor,
 };
 
 static void desktop_resource_destroy(struct wl_resource *resource) {

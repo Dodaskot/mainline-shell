@@ -356,18 +356,23 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         click(*wait_for(center, f"visible bounds for {name}", session))
 
     home = frame("Home")
-    # Home's full-width favourites (the owner's reference): two columns across 360 lp, 3:2 but at least 140 lp tall.
-    # The page scrolls below the first row at 360x640, so the second row may be cut by the viewport.
-    favorites = {name: box(element(home, name)) for name in ("Files", "Browser", "Terminal", "Player")}
-    assert favorites["Files"][2:] == favorites["Browser"][2:] == (158, 140), favorites
-    assert favorites["Files"][1] == favorites["Browser"][1] < favorites["Terminal"][1] == favorites["Player"][1]
-    assert [favorites[n][0] for n in ("Terminal", "Player")] == [favorites[n][0] for n in ("Files", "Browser")]
-    assert all(favorites[n][2] == 158 for n in ("Terminal", "Player")), favorites
-    # No page title or Settings key at the top: the clock card and the search lead the page.
-    assert named(home, "Settings") is None
+    resting_dock = {name: box(element(home, name)) for name in ("Home", "Apps")}
+    left, right = resting_dock["Home"], resting_dock["Apps"]
+    assert left[2:] == right[2:] == (50, 58), resting_dock
+    assert right[0] - left[0] == 56 and left[0] + right[0] + right[2] == 360, resting_dock
+    favorites = {name: box(element(home, name)) for name in ("Files", "Browser")}
+    assert favorites["Files"][2:] == favorites["Browser"][2:], favorites
+    assert favorites["Files"][2] == 158 and favorites["Files"][3] >= 100, favorites
+    assert box(element(home, "Settings"))[2:] == (48, 48)
     home_search = box(element(home, "Search applications"))
     assert home_search[2] == 328 and home_search[3] >= 48, home_search
     screenshot("home-logical-portrait")
+    scroll(156, 474, 380)
+    favorites.update({name: box(element(home, name)) for name in ("Terminal", "Player")})
+    assert [favorites[n][0] for n in ("Terminal", "Player")] == [favorites[n][0] for n in ("Files", "Browser")]
+    assert all(favorites[n][2:] == (158, 140) for n in ("Terminal", "Player")), favorites
+    scroll(156, 473, -380)
+    wait_for(lambda: named(home, "Settings"), "Home returned to the small Settings control", session)
     tap(home, "Edit favorites")
     element(home, "Done")
     screenshot("home-edit-favorites")
@@ -380,7 +385,8 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     assert portrait_search[3] == 48, portrait_search
     apps_before = {name: box(element(apps, name, Atspi.Role.PUSH_BUTTON))
                    for name in ("Files", "Browser", "Terminal", "Player")}
-    assert {extent[2:] for extent in apps_before.values()} == {(158, 105)}, apps_before
+    assert {extent[2:] for extent in apps_before.values()} == {(101, 104)}, apps_before
+    assert len({apps_before[name][0] for name in ("Files", "Browser", "Terminal")}) == 3, apps_before
     screenshot("apps-logical-portrait")
 
     tap(apps, "Search applications", Atspi.Role.ENTRY)
@@ -455,7 +461,8 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
                 second_row = bounds[columns:]
                 assert [item[0] for item in second_row] == [item[0] for item in first_row], bounds
                 assert second_row[0][1] == second_row[1][1] > first_row[0][1], bounds
-            assert named(home, "Settings") is None and box(element(home, "Search applications"))[3] >= 48
+            assert box(element(home, "Settings"))[2:] == (48, 48)
+            assert box(element(home, "Search applications"))[3] >= 48
             screenshot(f"home-logical-{width}x{height}")
             tap(home, "Apps")
             apps = frame("Applications")
@@ -496,7 +503,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         screenshot("apps-ime-side-result")
         resize(636, 1386)
         short_search["636x1386"] = wait_for(lambda: result_with_keyboard(False), "restored search with keyboard", session)
-        assert short_search["636x1386"]["result"][2:] == (192, 128)
+        assert short_search["636x1386"]["result"][2:] == (90, 104)
         tap(apps, "Enter")
         wait_for(lambda: named(apps, "Enter") is None, "restored search without keyboard", session)
         assert Atspi.Text.get_text(element(apps, "Search applications", Atspi.Role.ENTRY), 0, -1) == "ter"
@@ -504,9 +511,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         tap(apps, "Home")
 
         def language_route(settings, group, title):
-            # Home has no Settings key: Settings opens from its tile in Apps.
-            tap(frame("Home"), "Apps")
-            tap(frame("Applications"), settings)
+            tap(frame("Home"), settings)
             tap(frame(settings), group)
             tap(frame(group), title)
             return frame(title)
@@ -575,7 +580,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
     return {"favorites": favorites, "apps": apps_before, "home_search": home_search, "search": portrait_search,
             "landscape_search": landscape_search, "landscape_enter": ime_action, "query_survived_rotation": True,
             "continued_input_after_rotate": True, "viewport_matrix": matrix, "language_matrix": language_matrix,
-            "short_search": short_search}
+            "short_search": short_search, "resting_dock": resting_dock}
 
 
 def panel_fixture(work, env, result, stack):
@@ -611,13 +616,14 @@ def panel_fixture(work, env, result, stack):
 
 
 def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=False):
-    with tempfile.TemporaryDirectory(prefix="ml-mobile-test.", dir="/tmp") as directory, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="mlm.") as directory, ExitStack() as stack:
         work = Path(directory)
         env = os.environ.copy()
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
         for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            path = work / key.lower()
+            # The mobile launcher adds its own subdirectory and socket names.
+            path = work / ("run" if key == "XDG_RUNTIME_DIR" else key.lower())
             path.mkdir(mode=0o700)
             env[key] = str(path)
         env.update(DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/no-system-bus", GIO_USE_VFS="local",
@@ -627,6 +633,11 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         settings.mkdir(mode=0o700)
         (settings / "settings.json").write_text(json.dumps({
             "theme": "daylight", "language": 0, "effects": 2, "glass_motion": True, "glass_light": 0, "glass_height": 45,
+        }))
+        package_cache = Path(env["XDG_CACHE_HOME"]) / "mainline-shell"
+        package_cache.mkdir(mode=0o700)
+        (package_cache / "system-updates.json").write_text(json.dumps({
+            "state": "ready", "count": 7, "checked_at": int(time.time()),
         }))
         sensor = work / "iio/iio:device0"
         sensor.mkdir(parents=True)
@@ -757,9 +768,31 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                                        resize_home if home_apps_matrix else None)
 
         typed = work / "typed"
-        reader = ("import os,sys,tty; print(sys.argv[2], flush=True); "
-                  "tty.setraw(0); f=open(sys.argv[1],'wb',buffering=0); "
-                  "exec('while True: f.write(os.read(0,1))')")
+        reader = r"""
+import os
+from pathlib import Path
+import signal
+import sys
+import tty
+
+def repaint(*args):
+    global alternate
+    alternate = not alternate
+    os.write(1, b"\x1b]11;#325a7a\x1b\\\x1b[?1000;1006h" if alternate else b"\x1b]111\x1b\\\x1b[?1000;1006l")
+
+print(sys.argv[2], flush=True)
+tty.setraw(0)
+base = Path(sys.argv[1])
+alternate = False
+signal.signal(signal.SIGUSR1, repaint)
+base.with_suffix(".pid").write_text(str(os.getpid()))
+with base.open("wb", buffering=0) as keys, base.with_suffix(".mouse").open("wb", buffering=0) as mouse:
+    while True:
+        byte = os.read(0, 1)
+        if not byte:
+            break
+        (mouse if alternate else keys).write(byte)
+"""
         foot = stack.enter_context(process(["foot", "-a", "org.mainline.MobileFixture", "-T", "Mobile fixture",
                                              "python3", "-c", reader, typed, "External client running"],
                                             env, result / "foot.log"))
@@ -767,22 +800,51 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         window = wait_for(lambda: next(iter(windows()), None), "external toplevel", session)
         assert window["app"] == "org.mainline.MobileFixture" and window["maximized"], window
         subprocess.run([control, "window", str(window["id"]), "fullscreen"], env=env, check=True, timeout=3)
-        # One bar under the application, where it stands on every page: Home at the left, Apps at the right.
+        # The dock overlays the full-size app. In fullscreen a bottom-edge tap reveals it temporarily.
         bar_y = height - 52
-        home_key, apps_key, icon = (56, bar_y), (width - 56, bar_y), (width // 2, bar_y)
-        def bar_under_application(name):
-            if not screenshot(name, "Apps", segmentation=11):
+        home_key = (width // 2 - 56, bar_y)
+        apps_key = (width // 2 + 56, bar_y)
+        icon = (width // 2, bar_y)
+        def dock_over_application(name, *, visible):
+            if not screenshot(name, "External client running"):
                 return False
             with Image.open(result / f"{name}.png") as image:
-                # the application ends where the bar's strip begins; nothing of a second bar lies above it
-                strip = round(92 * image.height / height)
-                above = image.getpixel((image.width // 4, image.height - strip - 6))[:3]
-                ground = image.getpixel((6, image.height - strip + 6))[:3]
-                return max(above) < 90 and min(ground) > 150
+                y = round(bar_y * image.height / height)
+                gutter = image.getpixel((6, y))[:3]
+                center = image.getpixel((image.width // 2, y))[:3]
+                return max(gutter) < 90 and (max(center) > 100 if visible else center == gutter)
 
-        wait_for(lambda: bar_under_application("external-fullscreen"), "the bar under a fullscreen application", session)
-        bar = wait_for(lambda: windows()[0]["rect"], "window laid out above the bar", session)
-        assert bar["height"] == height - 92, bar
+        wait_for(lambda: dock_over_application("external-fullscreen", visible=False), "fullscreen with a hidden dock", session)
+        native_box = wait_for(lambda: (rect := windows()[0]["rect"])["height"] == height and rect,
+                              "fullscreen client has the full output geometry", session)
+        assert native_box == {"x": 0, "y": 0, "width": width, "height": height}, native_box
+
+        def reveal_dock():
+            click(width // 2, height - 2)
+            wait_for(lambda: dock_over_application("external-dock-revealed", visible=True),
+                     "bottom edge reveals the dock over the external app", session)
+
+        reveal_dock()
+        def surface_samples(name):
+            screenshot(name)
+            with Image.open(result / f"{name}.png") as image:
+                body = (round((icon[0]+23)*image.width/width), round((bar_y+18)*image.height/height))
+                outside = (12, body[1])
+                return {"dock": image.getpixel(body)[:3], "application": image.getpixel(outside)[:3]}
+
+        dark_samples = surface_samples("external-dock-dark")
+        painter_pid = int(typed.with_suffix(".pid").read_text())
+        os.kill(painter_pid, signal.SIGUSR1)
+        def painted_backdrop():
+            samples = surface_samples("external-dock-blue")
+            return samples if samples["application"] == (50, 90, 122) and samples["dock"] != dark_samples["dock"] else None
+        blue_samples = wait_for(painted_backdrop, "live external backdrop transmitted through the dock", session)
+        click(12, bar_y+18)
+        wait_for(lambda: b"\x1b[<0;" in typed.with_suffix(".mouse").read_bytes(),
+                 "click outside the painted dock reaches Foot", session)
+        os.kill(painter_pid, signal.SIGUSR1)
+        wait_for(lambda: surface_samples("external-dock-restored")["application"] == dark_samples["application"],
+                 "the app restored its background", session)
         time.sleep(1.7)
         assert sensor_reads(axis, .8) == 0, "covered shell still sampled IIO"
 
@@ -853,6 +915,7 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
 
         # The bar's two keys open their pages over the application; its icon returns to it.
         for point, name, text in ((home_key, "home", "Favorites"), (apps_key, "apps", "Search applications")):
+            reveal_dock()
             click(*point)
             wait_for(lambda: screenshot(f"external-{name}", text), f"{name} from fullscreen", session)
             click(*icon)
@@ -861,6 +924,7 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
             assert windows()[0]["id"] == window["id"] and windows()[0]["fullscreen"]
 
         # The Panel has no key in the bar: Home's status readings are its key (and the top edge its gesture).
+        reveal_dock()
         click(*home_key)
         status = wait_for(lambda: shell_control("Home", "Panel"), "the status row's Panel key", session)
         click(status.x + status.width // 2, status.y + status.height // 2)
@@ -872,6 +936,7 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         resume()
 
         # A hold on the application's icon stands its windows above the icon; a card returns to its window.
+        reveal_dock()
         move(*icon)
         pointer.send("press")
         card = wait_for(lambda: shell_control("Home", "Focus: Mobile fixture"), "the held icon's window card", session)
@@ -886,16 +951,18 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         click(card.x + card.width // 2, card.y + card.height // 2)
         wait_for(lambda: shell_control("Home", "Focus: Mobile fixture") is None, "the cards leave", session)
         wait_for(lambda: screenshot("external-held-returned", "External client running"), "a card's window", session)
-        assert windows()[0]["rect"]["height"] == height - 92, windows()[0]
+        assert windows()[0]["rect"]["height"] == height, windows()[0]
 
         # A swipe up from the bar lifts the window overview out of it.
-        move(98, bar_y)
+        reveal_dock()
+        move(*home_key)
         pointer.send("press")
         for step in range(1, 13):
-            move(98, bar_y - 8 * step)
+            move(home_key[0], bar_y - 8 * step)
             time.sleep(.04)
         pointer.send("release")
-        wait_for(lambda: screenshot("external-swipe", "Clear all"), "upward swipe from the bar", session)
+        wait_for(lambda: shell_control("Windows", "Clear all"), "upward swipe from the bar", session)
+        screenshot("external-swipe")
         wait_for(lambda: sensor_reads(axis, .3), "visible shell resumed IIO", session)
         resume()
 
@@ -907,15 +974,13 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                 x, y = image.width // 4, round(image.height * .76)
                 return min(image.getpixel((x, y))[:3]) > 120
         wait_for(keyboard_visible, "system keyboard", session)
-        # The keys stand on the bar, which has not moved: the window gives up the keys' height only.
-        with Image.open(result / "keyboard.png") as image:
-            assert min(image.getpixel((6, image.height - round(92 * image.height / height) + 6))[:3]) > 150, "bar under the keys"
-        keys = wait_for(lambda: height - 92 - windows()[0]["rect"]["height"] or None, "room made for the keys", session)
+        # The app gives up only the keyboard's bottom-anchored height.
+        keys = wait_for(lambda: height - windows()[0]["rect"]["height"] or None, "room made for the keys", session)
         assert 250 <= keys <= 330, keys
         # Five rows of one height, as the Recovery's: the letters' first row is the second, the layout key
         # begins the fifth.
         row = keys / 5
-        letters, layout_key = round(height - 92 - keys + 1.5 * row), (29, round(height - 92 - .5 * row))
+        letters, layout_key = round(height - keys + 1.5 * row), (29, round(height - .5 * row))
         click(45, letters)
         data = wait_for(lambda: typed.read_bytes(), "phone OSK key in external PTY", session)
         assert data.isalpha(), data
@@ -962,8 +1027,10 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         replacement = wait_for(lambda: renderer() if renderer() not in (first_renderer, None) else None,
                                "replacement mobile renderer", session)
         assert foot.poll() is None and windows()[0]["id"] == window["id"]
-        wait_for(lambda: bar_under_application("external-after-restart"), "the bar after renderer restart", session)
-        assert windows()[0]["rect"]["height"] == height - 92, windows()[0]
+        wait_for(lambda: dock_over_application("external-after-restart", visible=False),
+                 "fullscreen dock starts hidden after renderer restart", session)
+        reveal_dock()
+        assert windows()[0]["rect"]["height"] == height, windows()[0]
 
         action(b"logout")
         assert session.wait(timeout=12) == 0
@@ -972,7 +1039,9 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
                 "rotation": head["transform"], "renderer": first_renderer, "replacement": replacement,
                 "initial_output_before_session_start": initial,
                 "landscape_panel": landscape_panel, "home_apps": home_apps,
-                "pages": ["home", "apps", "panel", "windows"], "bar": {"strip": 92, "keys": keys, "held_windows": True},
+                "pages": ["home", "apps", "panel", "windows"],
+                "bar": {"fullscreen_edge_reveal": True, "app_height": native_box["height"], "keys": keys, "held_windows": True,
+                        "background_samples": {"dark": dark_samples, "blue": blue_samples}, "outside_click": True},
                 "external_swipe": True, "external_osk": data.decode(),
                 "fullscreen_and_window_id_preserved": True, "keyboard_layout_persisted": True, "alternate_visible_and_typed": alternate_key.decode(),
                 "iio": {"visible": "reads", "covered": "paused", "returned": "reads"}}

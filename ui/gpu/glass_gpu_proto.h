@@ -38,6 +38,20 @@ typedef struct{
     float body,band,rim,hot;      /* how much of its own colour its flat takes; its share of the wide highlight, of the rim's light, of the caustic */
     float spare[4];             /* helper-private geometry atlas coordinates; zero in the UI protocol */
 }GgPane;
+/* Icon instances at canvas density. The helper loads the ordered contours
+   and pigments from the installed pack. This list belongs to a pane
+   submission and remains valid on light-only draws. */
+enum { GG_ICON_INSTANCES = 112, GG_ICON_NAME = 28, GG_MASKED_ICONS = 1u, GG_MASKED_CLOCK = 2u, GG_MASKED_LENSES = 4u };
+typedef struct {
+    char name[GG_ICON_NAME];
+    int16_t x, y, clip[4];
+    uint16_t size, level;
+    float depth, lift;
+} GgIcon;
+typedef struct {
+    uint32_t count;
+    GgIcon items[GG_ICON_INSTANCES];
+} GgIcons;
 /* Move a pane between raster grids. Its relative optical height and colour
    are material parameters. The spread of its shadow remains a pixel distance. */
 static inline void gg_scale_pane(GgPane *pane,float scale){
@@ -99,7 +113,12 @@ typedef struct{
        canvas pixel: 1.5/canvas_unit. Zero means one. The optical passes scale the panes by it and keep the frame's
        own raster; the readable pass ignores it. */
     float optical_scale;
+    uint32_t surface_flags;
+    GgIcons icons;
+    char render_node[32];  /* Basename of the DRM node selected for the EGL display. */
 }GgShared;
+/* Optional surface policy. A zero-initialized header enables reflections. */
+enum { GG_NO_SURFACE_REFLECTIONS = 1u, GG_NO_REFRACTION = 2u, GG_SOFT_SURFACE = 4u };
 _Static_assert(sizeof(GgPane)==112,"a pane is seven vec4");
 #define GG_SHARED_HEAD 65536u      /* the header's room; the frames follow, each in a slot of whole 64 KiB pages */
 _Static_assert(sizeof(GgShared)<=65536u,"the header fits its room");
@@ -122,7 +141,8 @@ typedef struct{uint32_t magic,serial;int32_t status;       /* 0: done */
     uint32_t upload_us,draw_us,present_us;                 /* what the helper spent: uploading, drawing (to glFinish), showing */
     uint64_t presented_ns;                                 /* CLOCK_MONOTONIC when the frame was on its way to the panel */
     uint64_t gpu_ns;                                    /* elapsed GPU commands, valid only when gpu_timer_valid */
-    uint32_t gpu_timer_valid,helper_cpu_us;                /* EXT_disjoint_timer_query; actual helper thread CPU time */
+    union { uint32_t gpu_timer_valid, hello_features; };  /* captures vs optional helper capabilities */
+    uint32_t helper_cpu_us;                               /* actual helper thread CPU time */
     uint32_t shared_fd_count;                            /* hello only: GG_SLOTS SCM_RIGHTS, or zero for upload fallback */
     char note[96];}GgReply;
 #endif

@@ -175,7 +175,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     A_TERMINAL=500,A_TERM_REFRESH,A_TERM_START,A_TERM_CLOSE,A_TERM_LIVE,A_TERM_TAB,A_TERM_ESCAPE,A_TERM_INTERRUPT,A_TERM_EOF,A_TERM_LEFT,A_TERM_UP,A_TERM_DOWN,A_TERM_RIGHT,
     A_SYSTEMS=600,A_SYS_REFRESH,A_SYS_FILES,A_SYS_IMPORT,A_SYS_USE_MANIFEST,A_SYS_CANCEL_PICK,A_SYS_PLAN_CONFIRM,A_SYS_PLAN_PREV,A_SYS_PLAN_NEXT,A_SYS_RESUME,A_SYS_ROLLBACK,A_SYS_RECOVER_CONFIRM,A_SYS_REMOVE,A_SYS_REMOVE_CONFIRM,A_SYS_SLOT=700,
     A_INSTALL=800,A_INSTALL_REFRESH,A_INSTALL_BOOT,A_INSTALL_STOCK,A_INSTALL_SOURCE,A_INSTALL_BACKUP,A_INSTALL_REVIEW,A_INSTALL_USE_SOURCE,A_INSTALL_CANCEL_PICK,A_INSTALL_PATH_PREV,A_INSTALL_PATH_NEXT,A_INSTALL_CONFIRM,A_INSTALL_FILES,A_INSTALL_RESULT_DONE,A_INSTALL_POWER,A_INSTALL_PENDING=900,
-    A_FS_VOLUME_ITEM=1000,A_FS_ENTRY=2000,A_FS_ENTRY_MENU=2100,A_KB_KEY=3000,A_OS=5000,A_TIMEOUT=5010,A_SYS_DESKTOP=5020,A_SYS_ACCOUNT_KEEP=5030,A_SYS_ACCOUNT_NEW,A_SYS_SETUP_NEXT,A_SYS_FIELD_USER,A_SYS_FIELD_PASS,A_FLASH=5070,A_FS_FORMAT_EXT4=5040,A_FS_FORMAT_VFAT,A_FS_FORMAT_F2FS,A_FS_CHECK,A_FS_RESIZE,A_FS_FORMAT_EXFAT,A_JOB_CANCEL=5050,A_JOB_KEEP,A_JOB_CANCEL_YES,A_LOCK_SET=5060,A_LOCK_CLEAR,A_FLASH_TARGET=5200,A_FLASH_CONFIRM=5220,A_FLASH_CANCEL_PICK,A_RESTORE_IMAGE,A_LANGUAGE,A_LANGUAGE_ITEM=5240,A_VIBRATION=5260,A_TZ_DOWN=5270,A_TZ_UP,A_THEME=5280,A_TERMINAL_THEME=5300,A_USB_EJECT=5330,A_ANIMATIONS=5340,A_ANIMATION_ITEM=5350,A_LOCK_MODE=5360,A_ACCESS_TOGGLE=5370,A_ACCESS_ALLOW,A_ACCESS_DENY,A_THEME_ITEM=5400,A_TERMINAL_THEME_ITEM=5440,A_THEME_ADD=5480,A_TERMINAL_ADD,A_THEME_USE,A_THEME_RESTORE,A_THEME_CANCEL_PICK,A_LOCK_KEYBOARD,A_THEME_PHOTO,A_THEME_REMOVE=5500,A_NAV_MODE=5520,A_NAV_BACK=5530,A_NAV_HOME,A_NAV_TERMINAL,A_MENU_CLOSE,A_EFFECTS=5540/*..5542*/,A_WEB_KEEP=5545,A_GLASS=5546,A_GLASS_RESET,A_GLASS_MOTION,A_GLASS_MIRROR,A_GLASS_DOWN=5550/*..5553*/,A_GLASS_UP=5554/*..5557*/,A_GLASS_STYLE=5558/*..5559*/,A_GLASS_GPU=5564,A_W7_MIN=5560,A_W7_MAX,A_W7_CLOSE,A_W7_START,A_W7_TASK=5570/*..5573*/,A_W7_DESK=5575/*..5578*/,A_W7_MENU=5580/*..5596*/,A_W7_TRAY=5597,A_W7_SHOW_DESKTOP=5598,A_W7_COLOR=5660,A_W7_SWATCH=5661/*..5676*/,A_W7_INTENSITY=5677,A_W7_COLOR_SAVE,A_W7_COLOR_CANCEL,A_SYS_WIFI=5600,A_SYS_WIFI_CLEAR,A_SYS_SCRIPT,A_SYS_SCRIPT_CLEAR,A_SYS_USE_SCRIPT,A_SYS_FIELD_SSID,A_SYS_FIELD_WIFI_PASS,A_SYS_APP=5880,A_SYS_MOUNT=5640,A_SYS_MOUNT_RO,A_SYS_MOUNT_RW,A_SYS_MOUNT_CANCEL,A_SYS_DONE_RESTART=5650,A_SYS_DONE_SYSTEMS,A_SYS_DONE_HOME,ICON_LINUX=5100,A_QS_WIFI=9500,A_QS_BT,A_QS_TORCH,A_QS_SOUND,A_QS_TERMINAL,A_QS_GEAR,A_QS_BRIGHTNESS,A_QS_TORCH_BAR,A_QS_VOLUME,A_QS_MEDIA_PREV,A_QS_MEDIA_PLAY,A_QS_MEDIA_NEXT,A_QS_MEDIA_OPEN,A_QS_MEDIA_SEEK,A_QS_JOB,A_QS_BROWSER,A_QS_OUTPUT,A_PLAYER=9540,A_PL_TAB=9541/*..9542*/,A_PL_PLAY=9543,A_PL_PREV,A_PL_NEXT,A_PL_SHUFFLE,A_PL_REPEAT,A_PL_SEEK,A_PL_VOLUME,A_PL_OUTPUT,A_PL_ADD,A_PL_FULL,A_PL_EXIT_FULL,A_PL_SHOW_CONTROLS,A_PL_CLOSE_PIP,A_PL_OUT_CLOSE,A_PL_OUT_ITEM=9560/*..9584*/,A_FS_PLAY=9590,A_FS_ENQUEUE=9591,A_TAB=9610/*..9613*/,A_JOB_OPEN=9620,A_JOB_COLLAPSE,A_JOB_DETAILS,A_HOME_SYSTEM=9630/*..9635*/,A_HOME_TOOL=9640/*..9659*/,A_BLUETOOTH=9700,A_BT_TOGGLE,A_BT_SCAN,A_BT_CONNECT,A_BT_FORGET,A_BT_SHEET_CLOSE,A_BT_PAIR_YES,A_BT_PAIR_NO,A_BT_DEVICE=9710/*..9733*/,A_BT_DISCONNECT=9740/*..9763*/,A_PL_ITEM=10000/*..10095*/,A_PL_REMOVE=10100/*..10195*/,A_PH_ITEM=10200/*..10295*/,A_PH_REMOVE=10300/*..10395*/,
+    A_FS_VOLUME_ITEM=1000,A_FS_ENTRY=2000,A_FS_ENTRY_MENU=2100,A_KB_KEY=3000,A_OS=5000,A_TIMEOUT=5010,A_SYS_DESKTOP=5020,A_SYS_ACCOUNT_KEEP=5030,A_SYS_ACCOUNT_NEW,A_SYS_SETUP_NEXT,A_SYS_FIELD_USER,A_SYS_FIELD_PASS,A_FLASH=5070,A_FS_FORMAT_EXT4=5040,A_FS_FORMAT_VFAT,A_FS_FORMAT_F2FS,A_FS_CHECK,A_FS_RESIZE,A_FS_FORMAT_EXFAT,A_JOB_CANCEL=5050,A_JOB_KEEP,A_JOB_CANCEL_YES,A_LOCK_SET=5060,A_LOCK_CLEAR,A_FLASH_TARGET=5200,A_FLASH_CONFIRM=5220,A_FLASH_CANCEL_PICK,A_RESTORE_IMAGE,A_LANGUAGE,A_LANGUAGE_ITEM=5240,A_VIBRATION=5260,A_TZ_DOWN=5270,A_TZ_UP,A_THEME=5280,A_TERMINAL_THEME=5300,A_USB_EJECT=5330,A_ANIMATIONS=5340,A_ANIMATION_ITEM=5350,A_LOCK_MODE=5360,A_ACCESS_TOGGLE=5370,A_ACCESS_ALLOW,A_ACCESS_DENY,A_THEME_ITEM=5400,A_TERMINAL_THEME_ITEM=5440,A_THEME_ADD=5480,A_TERMINAL_ADD,A_THEME_USE,A_THEME_RESTORE,A_THEME_CANCEL_PICK,A_LOCK_KEYBOARD,A_THEME_PHOTO,A_THEME_REMOVE=5500,A_NAV_MODE=5520,A_NAV_BACK=5530,A_NAV_HOME,A_NAV_TERMINAL,A_MENU_CLOSE,A_EFFECTS=5540/*..5542*/,A_WEB_KEEP=5545,A_GLASS=5546,A_GLASS_RESET,A_GLASS_MOTION,A_GLASS_MIRROR,A_GLASS_DOWN=5550/*..5553*/,A_GLASS_UP=5554/*..5557*/,A_GLASS_STYLE=5558/*..5559*/,A_GLASS_GPU=5564,A_GLASS_REFRACTION=5565,A_W7_MIN=5560,A_W7_MAX,A_W7_CLOSE,A_W7_START,A_W7_TASK=5570/*..5573*/,A_W7_DESK=5575/*..5578*/,A_W7_MENU=5580/*..5596*/,A_W7_TRAY=5597,A_W7_SHOW_DESKTOP=5598,A_W7_COLOR=5660,A_W7_SWATCH=5661/*..5676*/,A_W7_INTENSITY=5677,A_W7_COLOR_SAVE,A_W7_COLOR_CANCEL,A_SYS_WIFI=5600,A_SYS_WIFI_CLEAR,A_SYS_SCRIPT,A_SYS_SCRIPT_CLEAR,A_SYS_USE_SCRIPT,A_SYS_FIELD_SSID,A_SYS_FIELD_WIFI_PASS,A_SYS_APP=5880,A_SYS_MOUNT=5640,A_SYS_MOUNT_RO,A_SYS_MOUNT_RW,A_SYS_MOUNT_CANCEL,A_SYS_DONE_RESTART=5650,A_SYS_DONE_SYSTEMS,A_SYS_DONE_HOME,ICON_LINUX=5100,A_QS_WIFI=9500,A_QS_BT,A_QS_TORCH,A_QS_SOUND,A_QS_TERMINAL,A_QS_GEAR,A_QS_BRIGHTNESS,A_QS_TORCH_BAR,A_QS_VOLUME,A_QS_MEDIA_PREV,A_QS_MEDIA_PLAY,A_QS_MEDIA_NEXT,A_QS_MEDIA_OPEN,A_QS_MEDIA_SEEK,A_QS_JOB,A_QS_BROWSER,A_QS_OUTPUT,A_PLAYER=9540,A_PL_TAB=9541/*..9542*/,A_PL_PLAY=9543,A_PL_PREV,A_PL_NEXT,A_PL_SHUFFLE,A_PL_REPEAT,A_PL_SEEK,A_PL_VOLUME,A_PL_OUTPUT,A_PL_ADD,A_PL_FULL,A_PL_EXIT_FULL,A_PL_SHOW_CONTROLS,A_PL_CLOSE_PIP,A_PL_OUT_CLOSE,A_PL_OUT_ITEM=9560/*..9584*/,A_FS_PLAY=9590,A_FS_ENQUEUE=9591,A_TAB=9610/*..9613*/,A_JOB_OPEN=9620,A_JOB_COLLAPSE,A_JOB_DETAILS,A_HOME_SYSTEM=9630/*..9635*/,A_HOME_TOOL=9640/*..9659*/,A_BLUETOOTH=9700,A_BT_TOGGLE,A_BT_SCAN,A_BT_CONNECT,A_BT_FORGET,A_BT_SHEET_CLOSE,A_BT_PAIR_YES,A_BT_PAIR_NO,A_BT_DEVICE=9710/*..9733*/,A_BT_DISCONNECT=9740/*..9763*/,A_PL_ITEM=10000/*..10095*/,A_PL_REMOVE=10100/*..10195*/,A_PH_ITEM=10200/*..10295*/,A_PH_REMOVE=10300/*..10395*/,
     A_PH_BACK=10400,A_PH_PREV,A_PH_NEXT,A_PH_ROTATE,A_PH_ZOOM,A_PH_INFO,A_PH_SLIDE,A_PH_QUEUE,A_PH_FULL,A_PH_TAB,A_PH_VIEW,A_PH_TAP,A_PH_BACKGROUND,
 #ifdef MAINLINE_SHELL
     A_PH_ZOOM_IN,A_PH_ZOOM_OUT,A_PH_EXPAND,A_PL_DESKTOP_QUEUE,
@@ -240,7 +240,16 @@ enum AndroidPasswordPolicy { ANDROID_PASSWORD_EACH_MOUNT, ANDROID_PASSWORD_START
 static const char*const android_password_policy_codes[ANDROID_PASSWORD_POLICY_COUNT]={"each_mount","startup","first_access"};
 
 typedef struct { int x,y,w,h; } Rect;
-typedef struct { Rect r; int action,hold_ms; bool enabled; int glyph; } Button;
+typedef struct {
+    Rect r;
+    int action,hold_ms;
+    bool enabled;
+    int glyph;
+#ifdef MAINLINE_SHELL
+    Rect focus_box;
+    unsigned focus_shape;
+#endif
+} Button;
 typedef struct { unsigned int type,date,sort; } BrowserFilters;
 #define SYS_ROWS 48
 #define SYS_SUMMARY 4
@@ -370,7 +379,8 @@ typedef struct {
 
     int web_fd,web_mode,web_x,web_y,web_frame_slot,web_fw,web_fh,web_fullscreen;pid_t web_pid;bool web_visible,web_drag,web_frame_changed,web_can_back,web_can_forward;
     bool web_engine_shown;  /* the engine of this start has shown a page: a tab that loads is not the browser starting */
-    bool web_view_sent,web_view_visible,web_visible_video_playing;
+    bool web_view_sent,web_view_visible;
+    uint64_t web_video_idle_until;
     /* 2026-11-20: frames straight from the compositor (web_frames_fd), and page frames shown
      * from the shared slot without a copy in pixels (web_pixels_stale until a full render). */
     int web_frames_fd,web_frame_source;bool web_pixels_stale;
@@ -384,6 +394,14 @@ typedef struct {
     /* Tabs as Chrome on Android shows them (web_ui.h): address, title and a small picture each. */
     struct {char url[2049],title[300];uint32_t*thumb;unsigned int id;} web_tabs[WEB_TABS];
     int web_tab_count,web_tab;unsigned int web_tab_id,web_tab_request,web_tab_ack;
+#ifdef MAINLINE_SHELL
+    struct {
+        uint32_t *from,*shown;
+        int width,height,shown_width,shown_height,direction;
+        uint64_t armed,started;
+        float initial_velocity,velocity;
+    } web_tab_motion;
+#endif
     bool web_grid,web_menu,web_downloads_from_settings;char web_title[300];uint64_t web_snack_until;
     /* Desktop site, the Downloads and Settings pages of the browser, and where downloads go (settings.py web_downloads). */
     /* Recent screens (recents_ui.h). */
@@ -695,6 +713,14 @@ typedef struct {
     WebFloat wf;  /* the browser in a window over the other pages (web_ui.h) */
 } App;
 
+#ifndef MAINLINE_SHELL
+static const bool desktop_mobile_session=false;
+static const char *const desktop_window_page=NULL;
+#define MIN(a,b) ((a)<(b)?(a):(b))
+#define MAX(a,b) ((a)>(b)?(a):(b))
+#define CLAMP(v,low,high) ((v)>(high)?(high):((v)<(low)?(low):(v)))
+#endif
+
 #ifdef MAINLINE_SHELL
 /* Display/session adapters live outside the recovery startup path. */
 #include "desktop_geometry.h"
@@ -735,7 +761,7 @@ enum { D_FILE_PATH=53500, D_FILE_HOME, D_FILE_PARENT, D_FILE_OPTIONS, D_FILE_SOR
        D_FILE_PREVIEW=53516,D_FILE_PREVIEW_OPEN,D_FILE_VIEW,D_FILE_HISTORY_BACK,D_FILE_SORT_ITEM=53520,D_FILE_CONTEXT=53600,
        D_FILE_PREVIEW_ROW=54000 };
 enum { D_SETTINGS_SEARCH=53700, D_SETTINGS_CLEAR, D_SETTINGS_WALLPAPER, D_SETTINGS_WALLPAPER_RESET, D_SETTINGS_GROUP=53710 };
-enum { D_GLASS_SLIDER=53730 };
+enum { D_GLASS_SLIDER=53730,D_APP_LENS=53740 };
 enum { D_TEXT_MENU=53880,D_TEXT_KEYBOARD,D_TEXT_FIND,D_TEXT_FIND_NEXT,D_TEXT_SELECT,D_TEXT_SELECT_ALL };
 static bool desktop_can_rotate(void);
 static bool desktop_rotation_enabled(void);
@@ -879,6 +905,7 @@ static bool mobile_panel_scroll_drag(App *a,int x,int y);
 static Rect mobile_home_viewport(const App *a);
 static bool mobile_overview_pointer(App *a,bool down,int x,int y);
 static bool mobile_overview_reveal_pointer(App *a,bool down,int x,int y);
+static void mobile_overview_cancel(App *a);
 static bool desktop_media_fixed(const App *a);
 static bool mobile_player_fixed(const App *a);
 static Rect mobile_player_viewport(void);
@@ -1492,7 +1519,11 @@ static void glass_edge(App*a,Rect r,int radius,int width,int inset,uint32_t ink,
 }
 static void glass_root_rim(uint32_t *pixels,int stride,Bounds b,Rect box,float radius,int width){
     bool light=fx_light();
+#ifdef MAINLINE_SHELL
+    glass_edge_pixels(pixels,stride,b,box,radius,width,0xffffffu,light?86u:45u,light?38u:0u);
+#else
     glass_edge_pixels(pixels,stride,b,box,radius,width,0xffffffu,light?255u:85u,light?80u:0u);
+#endif
     glass_edge_pixels(pixels,stride,b,box,radius,width,light?EDGE:0u,0,light?90u:40u);
 }
 /* Gloss: light over the upper part of a panel, strongest at its top. */
@@ -1971,7 +2002,12 @@ typedef struct{int dif;uint8_t f,ba;uint32_t hue;}LensShade;
    through the bevel drawn apart into a wide spectrum. */
 enum{GLASS_REAL,GLASS_RAINBOW,GLASS_STYLE_COUNT};
 typedef struct{float azimuth,height,power,dispersion;unsigned int version;int style;}GlassLight;
-static GlassLight glass_light={315.f,45.f,1.f,.7f,1u,GLASS_REAL};
+#ifdef MAINLINE_SHELL
+enum { GLASS_DEFAULT_DISPERSION = 15 };
+#else
+enum { GLASS_DEFAULT_DISPERSION = 70 };
+#endif
+static GlassLight glass_light={315.f,45.f,1.f,GLASS_DEFAULT_DISPERSION/100.f,1u,GLASS_REAL};
 /* The light as the glass is lit now: the settings', turned as the phone is held and stronger or weaker with the light
    in the room (motion_ui.h; 2026-11-28, the owner: «the light's angle changing with how the phone is held, and the
    light sensor, to simulate the light and where it is»). STAMP changes whenever what the panes show must be made
@@ -2379,6 +2415,15 @@ static GlassMirrorRun glass_mirror_runs[GLASS_MIRROR_N];static int glass_mirror_
 static uint8_t glass_mirror_alpha[GLASS_MIRROR_N];static uint32_t glass_mirror_color[GLASS_MIRROR_N];static bool glass_mirror_colored;  /* the table itself, entry by entry */
 static unsigned int glass_mirror_version;static int glass_mirror_light=-1,glass_mirror_power=-1;
 static bool glass_mirror_wanted=true;  /* the setting: the room mirrored in the glass */
+static bool glass_refraction_wanted=true;
+static uint32_t glass_surface_flags(void){
+    uint32_t flags=(glass_mirror_wanted?0u:GG_NO_SURFACE_REFLECTIONS)|
+                   (glass_refraction_wanted?0u:GG_NO_REFRACTION);
+#ifdef MAINLINE_SHELL
+    flags|=GG_SOFT_SURFACE;
+#endif
+    return flags;
+}
 static inline float glass_mirror_edge(float x,float half,float ramp){
     float t=(half+ramp-fabsf(x))/ramp;t=t<0.f?0.f:(t>1.f?1.f:t);return t*t*(3.f-2.f*t);
 }
@@ -2769,7 +2814,7 @@ static int glass_width(const Liquid*L,const GlassLook*look){
     return B>most?most:B;
 }
 static void glass_lens(App*a,const Liquid*L,float zoom,bool light,const GlassBase*base,bool mirrors,const GlassLook*look){
-    Bounds bd=canvas_bounds(a);GlassPass S;S.L=L;S.zoom=zoom>1.03f;S.k=S.zoom?1.f/zoom:1.f;
+    Bounds bd=canvas_bounds(a);GlassPass S;S.L=L;S.zoom=glass_refraction_wanted&&zoom>1.03f;S.k=S.zoom?1.f/zoom:1.f;
     S.glow=look->glow;S.kfg=look->kf;S.kbg=look->kb;S.ink=0xffffffu;
     S.kbinv=(1u<<24)/(S.kbg?S.kbg:256u);
     if(S.glow){S.ink=mix_rgb(0xffffffu,S.glow,light?60u:110u);for(int i=0;i<17;i++)S.ramp[i]=mix_rgb(S.glow,0xfff1dcu,(unsigned int)(i*255/16));
@@ -2791,7 +2836,7 @@ static void glass_lens(App*a,const Liquid*L,float zoom,bool light,const GlassBas
     S.col=cols;S.row=rows;
     /* what the pane showed: the frosted picture under its own colour, a colour to each row (as canvas_rounded laid it) */
     static uint32_t tints[CANVAS_MAX_HEIGHT];
-    S.frost=base&&base->alpha<255u?base->frost:NULL;S.tint=tints;S.tint_alpha=S.frost?base->alpha:0u;
+    S.frost=glass_refraction_wanted&&base&&base->alpha<255u?base->frost:NULL;S.tint=tints;S.tint_alpha=S.frost?base->alpha:0u;
     S.rest=256-(int)(S.tint_alpha+(S.tint_alpha>>7));
     if(S.tint_alpha)for(int y=S.ya;y<S.yb;y++)tints[y]=base->top==base->bottom?base->top:canvas_mix(base->top,base->bottom,((float)(y-L->y0)+.5f)/(float)h);
     /* where this pane sees the light; the ring's tables are relative to that direction: the edges' and the corners'
@@ -2943,7 +2988,10 @@ static void glass_lay(App*a,const Liquid*L,float zoom,bool light,const GlassBase
    how high it is, how strong, and how far the glass splits colours. Kept by settings.py (glass_light, glass_height,
    glass_power, glass_dispersion). */
 enum{GLASS_AZIMUTH,GLASS_HEIGHT,GLASS_POWER,GLASS_DISPERSION,GLASS_SETTING_COUNT};
-static const struct{int low,high,step,initial;bool wraps;}glass_ranges[GLASS_SETTING_COUNT]={{0,359,15,315,true},{15,75,5,45,false},{0,200,10,100,false},{0,100,10,70,false}};
+static const struct{int low,high,step,initial;bool wraps;}glass_ranges[GLASS_SETTING_COUNT]={{0,359,15,315,true},{15,75,5,45,false},{0,200,10,100,false},{0,100,10,GLASS_DEFAULT_DISPERSION,false}};
+#ifdef MAINLINE_SHELL
+enum { MAINLINE_GLASS_LIGHT_CONTROLS = GLASS_DISPERSION };
+#endif
 static int glass_setting(int which){
     switch(which){case GLASS_AZIMUTH:return (int)lroundf(glass_light.azimuth);case GLASS_HEIGHT:return (int)lroundf(glass_light.height);
     case GLASS_POWER:return (int)lroundf(glass_light.power*100.f);default:return (int)lroundf(glass_light.dispersion*100.f);}
@@ -3288,7 +3336,10 @@ static void aero_glow(App*a,int x,int y,int w,int h){
    not taken yet (PENDING_OUT: where it will be, PENDING_AT: when it was handed over). PANES: the page's panes as they
    are noted, copied to the shared memory when the frame is handed over. */
 typedef struct{pid_t pid;int sock,mem;GgShared*sh;uint32_t*room,*frame,*under,*unders[2],*out,*outs[2],*dense;int cur,under_sent;size_t size;bool ready,failed,panel;uint32_t serial;char note[96];GgReply last;GlassFrameStamp pending_frame,last_frame;
-    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+    GgCpuAccess cpu;bool scanout_protocol,pending_external,last_external,masked_icons,masked_clock,masked_lenses;uint32_t pending_target;uint64_t pending_lease,pending_scanout_serial,pending_gpu_ns;bool pending,obsolete,warming;uint32_t pending_serial;const uint32_t*published,*pending_out;uint64_t pending_at;bool refine;GgPane panes[GG_PANES];}GgClient;
+#ifdef MAINLINE_SHELL
+static GgIcons gg_page_icons;
+#endif
 #define GG_STARTUP_TIMEOUT_MS 12000u
 #define GG_STRIDE ((size_t)gg_stride(NW))   /* a row of the shared frames, pixels */
 static GgClient gg={.sock=-1,.mem=-1};
@@ -3340,7 +3391,9 @@ static bool gg_preview_matte;
 static bool gg_matte_page(void){return gg_preview_matte||gg_readable();}
 static bool gg_mode;       /* this frame's liquid glass is the GPU's */
 static int gg_count;       /* the panes noted in this frame */
+#ifdef MAINLINE_SHELL
 static bool gg_art[GG_PANES];  /* a pane has its own symbol under its glass (glass_art_under) */
+#endif
 /* Maximum with the GPU helper: every raised pane of the PC and the phone is the physical glass of Recovery f03433d
    (2026-12-04, the owner). Without the helper, and in Balanced, the clean CPU material stays. */
 static bool glass_max_gpu(void){return gg_mode&&ui_effects==FX_MAX&&!gg_matte_page()&&gg_count<GG_PANES;}
@@ -3424,6 +3477,9 @@ static bool gg_client_receive_hello(int timeout_ms){
     for(unsigned int slot=2;slot<=3;slot++)if(!gg_cpu_begin(&gg.cpu,slot,false)||!gg_cpu_end(&gg.cpu,slot)){
         gg_client_stop(true);return false;}
     snprintf(gg.note,sizeof(gg.note),"%s",hello.note);gg.ready=true;
+    gg.masked_icons=(hello.hello_features&GG_MASKED_ICONS)!=0;
+    gg.masked_clock=(hello.hello_features&GG_MASKED_CLOCK)!=0;
+    gg.masked_lenses=(hello.hello_features&GG_MASKED_LENSES)!=0;
     fprintf(stderr,"[recovery-ui:gpu] glass on the GPU: %s\n",gg.note);
     return true;
 }
@@ -3681,6 +3737,12 @@ static bool gg_hand_part(const App*a,unsigned int flags,unsigned int out_rows,un
         }
     }
     if(flags&GG_NEW_PANES){memcpy(gg.sh->panes,gg.panes,(size_t)gg_count*sizeof(GgPane));gg.sh->pane_count=(uint32_t)gg_count;gg.sh->look=gg_theme()->look;
+        gg.sh->surface_flags=glass_surface_flags();
+#ifdef MAINLINE_SHELL
+        gg.sh->look.dispersion=glass_light.dispersion;
+        gg.sh->icons.count=gg.masked_icons?gg_page_icons.count:0;
+        memcpy(gg.sh->icons.items,gg_page_icons.items,gg.sh->icons.count*sizeof(GgIcon));
+#endif
         gg.sh->optical_scale=ui_effects==FX_MAX?1.f/canvas_ratio:1.f;
         if(getenv("A22X_GPU_PANES")){static int dumped=-1;if(dumped!=gg_count){dumped=gg_count;
             fprintf(stderr,"gg-panes count=%d unit=%.2f\n",gg_count,(double)canvas_unit);
@@ -4025,6 +4087,7 @@ static void glass_inlay_art(App*a,Rect tile,Rect art){
         }
     }
 }
+#ifdef MAINLINE_SHELL
 /* --- a tile's symbol lies under its glass (2026-12-04, the owner: «icons under the glass, text over it») ---------
    The Shell's tiles close their inlay before their content (desktop_settings_tile), so their icons stood on the
    glass. In Maximum on the GPU a symbol drawn onto an inlaid pane is moved at once into what the glass bends
@@ -4056,6 +4119,7 @@ static void glass_art_under(App*a,Rect art,bool state){
         }
     }
 }
+#endif
 /* The software panes apply their transmitted color to the ink itself.
    Limiting this to the glyph leaves the frame and lettering at full contrast. */
 static struct {Rect box; const uint32_t *pixels; uint32_t tint;} glass_icon_cover;
@@ -4088,8 +4152,10 @@ static void glass_close_inlay(App*a,Rect tile,Rect art){
 static bool desktop_pc_glass(void){return desktop_window_page&&!desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
 /* A PC window of the Shell in any material: its icons take the accent tint (mainline_material_native.h) and its
    headings the strong weight (desktop_text.h). */
+#ifdef MAINLINE_SHELL
 static bool w7_on(void);
 static bool desktop_pc_window(void){return desktop_window_page&&!desktop_mobile_session&&!w7_on();}
+#endif
 /* The phone's raised panes take the same clean material (2026-12-04, the mobile render audit: the lens left dark
    corners, rainbow rims and a washed tint). Only the panes: float_shadow, accents and Files keep their phone paths. */
 static bool desktop_mobile_clean(void){return desktop_mobile_session&&!fx_aero()&&ui_effects!=FX_OFF;}
@@ -4101,6 +4167,7 @@ static void desktop_pane_glow(App*a,Rect r,int radius,uint32_t glow,bool pressed
     uint32_t halo=light?mix_rgb(glow,0xffffffu,pressed_down?70u:110u):mix_rgb(glow,0xffffffu,120u);
     canvas_drop_shadow(a->pixels,b,x0,y0,x1,y1,native,0,0,nx(pressed_down?11:9),halo,light?(pressed_down?235u:210u):(pressed_down?150u:120u));
 }
+#ifdef MAINLINE_SHELL
 /* Close: an even red tint that glows, not a gradient (2026-12-03, the owner). Returns the cross's ink. */
 static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     bool light=fx_light();Bounds b=canvas_bounds(a);
@@ -4112,6 +4179,7 @@ static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
     if(ui_effects!=FX_OFF)glass_edge(a,key,radius,2,0,0xffffffu,light?200u:80u,light?110u:30u);
     return light?(down?0xa00f25u:0xc4192fu):0xffdfe3u;
 }
+#endif
 /* The theme's backdrop blurred, once per picture: the frost the phone's panes lie on. The picture is another one
    when the theme's own changes (a photo set as the background of the theme in use keeps the theme) and when the
    page's groups are laid over other parts of it (frame_backdrop_serial). */
@@ -4167,9 +4235,11 @@ static void desktop_pane_shade(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     uint32_t shade=light?mix_rgb(ui_theme->shadow,glow?glow:bottom,120u):0u;
     if(over){
         desktop_pane_glow(a,r,radius,glow?glow:mix_rgb(ui_theme->accent,0xffffffu,120u),down);
+#ifdef MAINLINE_SHELL
         /* Daylight's frame draws every pixel near its ground toward the body's tint, and the hover's light is near
            the ground: a lit pane is kept as drawn, as the caption keys are (desktop_solid_pane), or it never shows. */
         if(desktop_pc_glass())desktop_solid_pane(r,radius);
+#endif
     }
     else if(r.h>=24)canvas_drop_shadow(a->pixels,b,x0+canvas_px(3),y0+canvas_px(3),x1-canvas_px(3),y1-canvas_px(3),native,0,nx(glass?4:3),nx(glass?9:7),shade,light?(glass?84u:72u):140u);
     if(glass&&!frost)top=mix_rgb(top,bottom,120u);
@@ -4780,6 +4850,35 @@ static void human_bytes(uint64_t bytes,char*out,size_t n){
     if(i==0)snprintf(out,n,"%"PRIu64" B",bytes);else snprintf(out,n,"%.1f %s",v,units[i]);
 }
 /* Every icon sits on one 48-unit grid and its stroke scales with it. */
+#include "browser_portal_geometry.h"
+
+static void browser_portal_canvas(App *a,int x,int y,int size,uint32_t ink,bool pigments){
+    Bounds bounds=canvas_bounds(a);
+    float scale=(float)size*canvas_unit/48.f,ox=(float)x*canvas_unit,oy=(float)y*canvas_unit;
+    for(unsigned layer=0;layer<sizeof(browser_portal_layers)/sizeof(browser_portal_layers[0]);layer++){
+        const BrowserPortalCommand *path=browser_portal_layers[layer].path;
+        uint32_t color=pigments?browser_portal_layers[layer].pigment:ink;
+        float width=fmaxf(browser_portal_layers[layer].width*scale,1.15f);
+        float px=path[0].points[0],py=path[0].points[1];
+        for(int i=1;i<6&&path[i].type;i++){
+            const float *p=path[i].points;
+            if(path[i].type=='L'){
+                canvas_capsule(a->pixels,bounds,ox+px*scale,oy+py*scale,ox+p[0]*scale,oy+p[1]*scale,width,color);
+                px=p[0];py=p[1];
+                continue;
+            }
+            float start_x=px,start_y=py;
+            for(int step=1;step<=8;step++){
+                float t=step/8.f,u=1.f-t;
+                float qx=u*u*u*start_x+3*u*u*t*p[0]+3*u*t*t*p[2]+t*t*t*p[4];
+                float qy=u*u*u*start_y+3*u*u*t*p[1]+3*u*t*t*p[3]+t*t*t*p[5];
+                canvas_capsule(a->pixels,bounds,ox+px*scale,oy+py*scale,ox+qx*scale,oy+qy*scale,width,color);
+                px=qx;py=qy;
+            }
+        }
+    }
+}
+
 static float icon_stroke(int size){return(float)size*.117f*canvas_ratio;}
 static void icon_path(App*a,int x,int y,int size,uint32_t c,const int*p,int points){
     Bounds b=canvas_bounds(a);float scale=(float)size*canvas_unit/48.f,ox=(float)x*canvas_unit,oy=(float)y*canvas_unit,stroke=icon_stroke(size);
@@ -4799,7 +4898,7 @@ static bool w7_icon(App*a,int id,int x,int y,int size,bool enabled);
 static bool w7_icon_box(App*a,int id,Rect box,bool enabled);
 static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     /* a theme's own picture of it (aero_ui.h, Windows 7's look): in its place */
-    if(w7_icon(a,id,x,y,size,c!=MUTED))return;
+    if(id!=ICON_BROWSER&&w7_icon(a,id,x,y,size,c!=MUTED))return;
 #ifdef MAINLINE_SHELL
     bool state=id==ICON_CHEVRON||id==ICON_CHECK||id==ICON_CLOSE||id==ICON_BACK;
     /* Mainline Soft Glass artwork of the exact size, else the vector below (mainline_material_native.h) */
@@ -4852,7 +4951,13 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case ICON_VIBRATE:ICON_PATH(16,8,32,8,32,40,16,40,16,8);ICON_PATH(9,16,5,20,9,24,5,28,9,32);ICON_PATH(39,16,43,20,39,24,43,28,39,32);break;
     case ICON_DISPLAY:icon_ring(a,x,y,size,c,24,24,9);ICON_PATH(24,5,24,9);ICON_PATH(24,39,24,43);ICON_PATH(5,24,9,24);ICON_PATH(39,24,43,24);ICON_PATH(10,10,13,13);ICON_PATH(35,35,38,38);ICON_PATH(38,10,35,13);ICON_PATH(13,35,10,38);break;
     case ICON_CLOCK:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,13,24,24,32,29);break;
-    case ICON_BROWSER:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,11,29,24,24,37,19,24,24,11);break;
+    case ICON_BROWSER:
+#ifdef MAINLINE_SHELL
+        browser_portal_canvas(a,x,y,size,c,mainline_material_level(c)==255);
+#else
+        browser_portal_canvas(a,x,y,size,c,false);
+#endif
+        break;
     /* A hand torch, head up: the head, the barrel and its switch. */
     case ICON_TORCH:ICON_PATH(13,7,35,7,31,19,17,19,13,7);ICON_PATH(17,19,17,42,31,42,31,19);ICON_PATH(24,26,24,32);break;
     case ICON_BLUETOOTH:ICON_PATH(14,15,34,33,24,42,24,6,34,15,14,33);break;
@@ -4932,7 +5037,7 @@ static void register_button(App*a,Rect r,int action,bool enabled,int hold){
 #ifdef MAINLINE_SHELL
         a->accessible_labels[a->button_count][0]=0;
 #endif
-        a->buttons[a->button_count++]=(Button){r,action,hold,enabled,0};
+        a->buttons[a->button_count++]=(Button){.r=r,.action=action,.hold_ms=hold,.enabled=enabled};
     }
 }
 static void register_labeled_button(App *a,Rect r,int action,bool enabled,int hold,const char *label){
@@ -6559,7 +6664,7 @@ static void render_glass_settings(App*a){
 #endif
      register_labeled_button(a,r,A_GLASS_GPU,enabled,0,tr("Glass on the GPU"));
      y+=row_step;}
-    bool changed=!a->glass_motion||!glass_mirror_wanted||glass_light.style!=GLASS_REAL;for(int k=0;k<GLASS_SETTING_COUNT;k++)changed|=glass_setting(k)!=glass_ranges[k].initial;
+    bool changed=!a->glass_motion||!glass_mirror_wanted||!glass_refraction_wanted||glass_light.style!=GLASS_REAL;for(int k=0;k<GLASS_SETTING_COUNT;k++)changed|=glass_setting(k)!=glass_ranges[k].initial;
     button(a,(Rect){28,y+8,664,84},"Reset light and glass",A_GLASS_RESET,changed,false,0);y+=108;
 #ifdef MAINLINE_SHELL
     if(desktop_mode)return;
@@ -6720,7 +6825,8 @@ static void render_display(App*a){
     int thumb=a->display_brightness_drag?24:20;
     vector_circle(a,knob,1064,thumb,thumb,light_ready?ORANGE:MUTED);
     vector_circle(a,knob,1064,thumb-5,thumb-5,ui_theme->knob);}
-    if(a->button_count<MAX_BUTTONS)a->buttons[a->button_count++]=(Button){display_slider_rect(),A_DISPLAY_BRIGHTNESS,0,display_slider_usable(a),0};
+    if(a->button_count<MAX_BUTTONS)a->buttons[a->button_count++]=(Button){
+        .r=display_slider_rect(),.action=A_DISPLAY_BRIGHTNESS,.enabled=display_slider_usable(a)};
     text(a,52,1126,0,MUTED,"1%");text(a,590,1126,0,MUTED,"100%");
     const char*light_note=a->display_brightness_drag?"Adjusting brightness.":(a->display_light_note[0]?a->display_light_note:"Short press Power to turn the screen off or on.");
     /* Double tap to wake lives with the display (2026-11-22, a tester, #10), in one row under the brightness. */
@@ -8281,7 +8387,12 @@ static bool home_foreground_redraw(App*a);
 static void desktop_focus_ring(App *a)
 {
     if(!desktop_focus_visible||a->focus<0||a->focus>=a->button_count||!a->buttons[a->focus].enabled)return;
-    Rect r=a->buttons[a->focus].r;
+    const Button *button=&a->buttons[a->focus];
+    if(button->focus_shape){
+        mainline_app_lens_focus(a,button->focus_box,button->focus_shape-1);
+        return;
+    }
+    Rect r=button->r;
     /* Follow the rounded controls: 12 lp for a 40 lp control, up to the 18 lp of tiles.
        A dark and a light outline keep the ring visible on every theme. */
     int radius=CLAMP(r.h*3/10,6,18);
@@ -8415,7 +8526,12 @@ static void render(App*a){
     home_stats_frame_end(a);home_status_frame_end(a);
     a->dirty=false;
 }
-static void cancel_pointer(App*a){a->sound_swallow=a->sound_bar_drag=a->torch_bar_drag=false;a->mu.slider_drag=0;a->mu.mobile_pip.active=false;if(a->android_pattern_drag)pattern_wipe(a);web_cancel_touch(a);a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->nav_settle_end=0;stop_inertia(a,"cancel");if(a->pointer_down)a->pointer_requires_release=true;a->pressed_action=0;a->pointer_down=false;a->display_brightness_drag=false;a->editor_drag=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;}
+static void cancel_pointer(App*a){
+#ifdef MAINLINE_SHELL
+    mobile_overview_cancel(a);
+#endif
+    a->sound_swallow=a->sound_bar_drag=a->torch_bar_drag=false;a->mu.slider_drag=0;a->mu.mobile_pip.active=false;if(a->android_pattern_drag)pattern_wipe(a);web_cancel_touch(a);a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->nav_settle_end=0;stop_inertia(a,"cancel");if(a->pointer_down)a->pointer_requires_release=true;a->pressed_action=0;a->pointer_down=false;a->display_brightness_drag=false;a->editor_drag=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;
+}
 /* The page under a finger changed or was read again: what the finger pressed is gone. A navigation
  * gesture belongs to no page and goes on (2026-11-11, on the phone: Home swiped while the volumes
  * were still read was dropped when that read ended). */
@@ -10796,8 +10912,9 @@ static void move_text_cursor(App*a,int action_id){
 static void tap_text_cursor(App*a){
     size_t*cursor=NULL,*scroll=NULL,capacity=0;char*s=editable_text(a,&cursor,&scroll,&capacity);(void)capacity;if(!s)return;
     Rect content=text_content(text_box(a));bool prompt=a->screen==FILE_PROMPT;text_layout(a,prompt,content.w);
-    int tap_x=a->pointer_x,tap_y=a->pointer_y;
+    int tap_y=a->pointer_y;
 #ifdef MAINLINE_SHELL
+    int tap_x=a->pointer_x;
     if(!prompt&&desktop_text_fixed(a))tap_x=desktop_text_tap_x(a,&tap_y);
 #endif
     int64_t y=(int64_t)tap_y-content.y+(int64_t)*scroll;if(y<0)y=0;
@@ -11800,8 +11917,9 @@ static void action_run(App*a,int id){
     if(id==A_GLASS){screen(a,GLASS_SETTINGS);return;}
     if(id==A_BACK&&a->screen==GLASS_SETTINGS){screen(a,TOOLS);return;}
     if(id==A_BACK&&a->screen==WINDOW_COLOR){screen(a,THEME);return;}
-    if(id==A_GLASS_RESET){for(int k=0;k<GLASS_SETTING_COUNT;k++)glass_setting_set(k,glass_ranges[k].initial);glass_style_set(GLASS_REAL);a->glass_motion=true;if(!glass_mirror_wanted){glass_mirror_wanted=true;glass_live.stamp++;}settings_changed(a);a->dirty=true;return;}
+    if(id==A_GLASS_RESET){for(int k=0;k<GLASS_SETTING_COUNT;k++)glass_setting_set(k,glass_ranges[k].initial);glass_style_set(GLASS_REAL);a->glass_motion=true;if(!glass_mirror_wanted||!glass_refraction_wanted){glass_mirror_wanted=glass_refraction_wanted=true;glass_live.stamp++;}settings_changed(a);a->dirty=true;return;}
     if(id==A_GLASS_MIRROR){glass_mirror_wanted=!glass_mirror_wanted;glass_live.stamp++;settings_changed(a);a->dirty=true;return;}
+    if(id==A_GLASS_REFRACTION){glass_refraction_wanted=!glass_refraction_wanted;glass_live.stamp++;settings_changed(a);a->dirty=true;return;}
     if(id>=A_GLASS_STYLE&&id<A_GLASS_STYLE+GLASS_STYLE_COUNT){glass_style_set(id-A_GLASS_STYLE);settings_changed(a);a->dirty=true;return;}
     if(id==A_GLASS_MOTION){a->glass_motion=!a->glass_motion;motion_tick(a);settings_changed(a);a->dirty=true;return;}
     if(id==A_GLASS_GPU){a->glass_gpu=!a->glass_gpu;gg_wanted=a->glass_gpu;
@@ -17646,7 +17764,14 @@ int main(int argc,char**argv){
             glass_live_fine=gg.ready;glass_live_set(az,el,pw);glass_live.stamp++;}
         /* A22X_W7_TILT=DEGREES (2026-11-29): the light turned as by the phone's tilt, for pictures of the reflection moving */
         {const char*tilt=getenv("A22X_W7_TILT");if(tilt){glass_live.azimuth=glass_light.azimuth+(float)atof(tilt);glass_live.stamp++;}}
+#ifdef MAINLINE_SHELL
+        gg_page_icons.count=0;
+        if(gg.masked_icons&&!getenv("A22X_GPU_STRESS"))ml_glass_icon_recording=&gg_page_icons;
+#endif
         render(a);
+#ifdef MAINLINE_SHELL
+        ml_glass_icon_recording=NULL;
+#endif
         /* A22X_GPU_STRESS=N[,SIDE] (a preview's): N more small tiles of glass (SIDE units square, 46) laid in a grid
            over the page, through the page's own path, for checking a page of more panes than one sheet of the helper's
            light cells holds, and of more than its list. */

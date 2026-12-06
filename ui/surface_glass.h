@@ -5,11 +5,12 @@
  */
 #ifndef MAINLINE_SURFACE_GLASS_H
 #define MAINLINE_SURFACE_GLASS_H
-#include "gpu/glass_gpu.h"
+#include "icon_glass_draw.h"
 
 static void shell_wl_glass_groups(const ShellLayout *layout);
 static struct {
     Gg gpu;
+    GgIcons icons;
     uint32_t *under,*room;
     bool failed;
 } surface_glass;
@@ -42,7 +43,7 @@ static bool surface_glass_begin(const App *a){
     return surface_glass.under!=NULL||surface_glass_fail("insufficient canvas memory");
 }
 static bool surface_glass_finish(App *a,int rows){
-    if(!gg_count||rows<=0)return true;
+    if((!gg_count&&!surface_glass.icons.count)||rows<=0)return true;
     Gg *g=&surface_glass.gpu;
     if(!g->started||g->h<rows){
         /* Keep the context for both the panel and dock. Round up so small layout changes reuse
@@ -69,7 +70,13 @@ static bool surface_glass_finish(App *a,int rows){
     gg_upload(g,NULL,surface_glass.under,NULL);
     g->stride=NW;g->out_rows=rows;
     gg_panes(g,gg.panes,gg_count,1.f/canvas_ratio);
-    gg_draw(g,&gg_theme()->look,glass_live.azimuth,glass_live.height_exact,glass_live.power_exact);
+    gg_surface_policy(g,glass_surface_flags());
+    if(surface_glass.icons.count&&!gg_mask_setup(g))
+        return surface_glass_fail("cannot initialize GPU icon masks");
+    GgLook material=gg_theme()->look;
+    material.dispersion=glass_light.dispersion;
+    gg_draw(g,&material,glass_live.azimuth,glass_live.height_exact,glass_live.power_exact);
+    if(!ml_icon_glass_draw(g,&surface_glass.icons))return surface_glass_fail("GPU icon draw failed");
     if(!gg_out(g,a->pixels)||gg_glGetError()!=0)
         return surface_glass_fail("GLES draw or readback failed");
     return true;

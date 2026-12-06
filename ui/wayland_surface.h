@@ -170,7 +170,7 @@ struct ShellWlSurface {
     uint32_t entered;           /* outputs the surface is on: bits of ShellWayland.outputs[] */
     uint32_t output_global;     /* the registry name of spec.output */
     int width,height,scale;
-    bool configured,ready,dirty,closed,pointer_inside,keyboard_focused;
+    bool configured,ready,dirty,closed,pointer_inside,keyboard_focused,animating,optics_animating;
     unsigned submitted,released,callbacks;
     ShellLayout layout;         /* canvas strips (source, layout units) to the surface (destination, logical) */
     int strip_rows;             /* canvas rows (lp) the strips of this frame take */
@@ -181,6 +181,8 @@ struct ShellWlSurface {
     char labels[MS_WL_SURFACE_BUTTONS][MS_WL_SURFACE_LABEL];
     int button_count,focus,hover,pressed;
     uint64_t pressed_at;
+    uint64_t optical_key_until;
+    Rect optical_key;
     double pointer_x,pointer_y;
     GSList *touch_ids;           /* contacts that went down on this surface */
     int touch_id;                /* contact driving the control; -1 after a multi-touch cancel */
@@ -480,6 +482,7 @@ SHELL_WL_API void shell_wl_surface_destroy(ShellWlSurface *s){
     ShellWayland *w=&shell_wl;
     if(!shell_wl_surface_made(s))return;
     for(int n=0;n<MS_WL_SURFACES;n++)if(w->surfaces[n]==s)w->surfaces[n]=NULL;
+    mainline_optical_forget(s);
     shell_wl_surface_release_input(s);
     accessible_surface_removed(s);
     if(s->frame)wl_callback_destroy(s->frame);
@@ -658,7 +661,12 @@ static bool shell_wl_surface_draw(ShellWlSurface *s,App *a){
             gg.under=surface_glass.under;gg_mode=true;gg_count=0;
             optical_begin(a->pixels);
         }
+        surface_glass.icons.count=0;
+        ml_glass_icon_recording=optics?&surface_glass.icons:NULL;
+        mainline_optical_begin(s,a->now<s->optical_key_until?s->optical_key:(Rect){0});
         s->spec.ops->render(s,a);
+        s->optics_animating=mainline_optical_end();
+        ml_glass_icon_recording=NULL;
         if(!optics)break;
         shell_wl_glass_groups(&s->layout);
         bool ok=surface_glass_finish(a,MIN(NH,nx(s->strip_rows+SHELL_WL_STRIP_GAP)));
@@ -779,8 +787,11 @@ static void shell_wl_surface_key(ShellWlSurface *s,uint32_t raw_key,bool pressed
         desktop_focus_visible=true;s->dirty=true;
         return;
     }
-    if((symbol==XKB_KEY_Return||symbol==XKB_KEY_KP_Enter||symbol==XKB_KEY_space)&&s->focus>=0)
+    if((symbol==XKB_KEY_Return||symbol==XKB_KEY_KP_Enter||symbol==XKB_KEY_space)&&s->focus>=0&&s->focus<s->button_count){
+        s->optical_key=s->buttons[s->focus].r;
+        s->optical_key_until=milliseconds()+90u;
         shell_wl_surface_activate(s,a,s->focus);
+    }
 }
 
 /* -- the loop's part -------------------------------------------------------------------------------------------- */
@@ -795,6 +806,7 @@ SHELL_WL_API void shell_wl_surfaces_tick(App *a){
             if(shell_wl.surfaces[n]==s)shell_wl_surface_destroy(s);
             continue;
         }
+        if(s->optics_animating||a->now<s->optical_key_until)s->dirty=true;
         if(s->spec.ops->tick)s->spec.ops->tick(s,a);
     }
 }
@@ -813,7 +825,7 @@ SHELL_WL_API int shell_wl_surfaces_count(void){
 SHELL_WL_API bool shell_wl_surfaces_busy(void){
     for(int n=0;n<MS_WL_SURFACES;n++){
         const ShellWlSurface *s=shell_wl.surfaces[n];
-        if(s&&(s->pressed>=0||s->dirty))return true;
+        if(s&&(s->pressed>=0||s->dirty||s->animating||s->optics_animating||shell_wl.app->now<s->optical_key_until))return true;
     }
     return false;
 }

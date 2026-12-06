@@ -283,6 +283,7 @@ static void mobile_browser_toolbar(App *a,MobileBrowserLayout page){
     mobile_browser_address(a,page.address,A_WEB_ADDRESS,allowed);
     Rect tabs={head.x+head.w-2*touch-gap,head.y,touch,touch};
     desktop_settings_tile(a,tabs,A_WEB_TABS,14,3);
+    if(allowed)mainline_tab_counter_icon(a,tabs);
     char count[24],label[64];
     snprintf(count,sizeof(count),"%d",a->web_tab_count);
     snprintf(label,sizeof(label),tr("Tabs: %d"),a->web_tab_count);

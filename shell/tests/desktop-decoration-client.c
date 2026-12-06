@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Control configure acknowledgements and surface commits independently. */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include <stdbool.h>
 #include <poll.h>
 #include <signal.h>
@@ -100,18 +100,19 @@ static const struct wl_buffer_listener buffer_listener = {.release = buffer_rele
 static bool paint(struct client *client) {
 	int width = client->width, height = client->height, stride = width * 4;
 	size_t bytes = (size_t)stride * height;
-	char filename[] = "/tmp/mainline-decoration-XXXXXX";
-	int fd = mkstemp(filename);
+	int fd = memfd_create("mainline-decoration", MFD_CLOEXEC);
 	if (fd < 0) {
+		perror("memfd_create");
 		return false;
 	}
-	unlink(filename);
 	if (ftruncate(fd, bytes) < 0) {
+		perror("ftruncate");
 		close(fd);
 		return false;
 	}
 	uint32_t *pixels = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (pixels == MAP_FAILED) {
+		perror("mmap");
 		close(fd);
 		return false;
 	}

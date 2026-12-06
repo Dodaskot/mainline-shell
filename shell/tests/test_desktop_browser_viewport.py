@@ -31,7 +31,7 @@ DOWNLOAD = b"Native Browser viewport download fixture\n"
 KEYS = {symbol: code for row, start in (("1234567890", 2), ("qwertyuiop", 16),
                                        ("asdfghjkl", 30), ("zxcvbnm", 44))
         for code, symbol in enumerate(row, start)}
-KEYS.update({".": 52, "/": 53, ":": 39, "\n": 28})
+KEYS.update({"-": 12, ".": 52, "/": 53, ":": 39, "\n": 28})
 PAGE = b"""<!doctype html>
 <meta name=viewport content="width=device-width, initial-scale=1">
 <title>Responsive Browser Fixture</title>
@@ -76,6 +76,11 @@ class LocalPage(BaseHTTPRequestHandler):
             body = b'<!doctype html><title>Right edge reached</title><p>Right edge reached</p>'
         elif target.path == "/download":
             body = DOWNLOAD
+        elif target.path in ("/tab-red", "/tab-green"):
+            color = "#e51e33" if target.path.endswith("red") else "#0fcf59"
+            body = (f"<!doctype html><title>{target.path[5:]}</title>"
+                    f"<style>html,body{{background:{color};height:100%;margin:0}}</style>"
+                    f"<script>addEventListener('pointerdown',()=>fetch('/hit-{target.path[5:]}'));</script>").encode()
         else:
             body = b"ok"
         self.send_response(200)
@@ -95,7 +100,8 @@ class LocalPage(BaseHTTPRequestHandler):
         pass
 
 
-def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=None, theme="daylight"):
+def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=None, theme="daylight",
+             fullscreen=False, tab_motion=False, reduced_tab_motion=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -105,6 +111,8 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     settings.mkdir(parents=True, mode=0o700)
     prefs = {"theme": theme, "language": 0, "animation": 5, "effects": 2, "glass_gpu": helper}
+    if tab_motion and not reduced_tab_motion:
+        prefs["animation"] = 3
     if density:
         prefs["glass_motion"] = False
     (settings / "settings.json").write_text(json.dumps(prefs))
@@ -114,6 +122,8 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
                MAINLINE_SHELL_PROFILE="1",
                WLR_HEADLESS_OUTPUTS="2" if density else "1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                MAINLINE_SHELL_BROWSER_HOST_RULES="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+    if fullscreen:
+        env["MAINLINE_TEST_IDLE_SECONDS"] = "8"
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus",
                     "--object-path", "/org/a11y/bus", "--method", "org.freedesktop.DBus.Properties.Set",
                     "org.a11y.Status", "IsEnabled", "<true>"], env=env, capture_output=True, check=True, timeout=4)
@@ -121,7 +131,13 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
     root = Atspi.get_desktop(0)
     result = {}
     with ExitStack() as stack:
-        http = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), LocalPage))
+        if fullscreen:
+            from test_mobile_browser import Site, video_fixture
+            http = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Site))
+            http.views = []
+            http.video = video_fixture(runtime / "fullscreen.mp4")
+        else:
+            http = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), LocalPage))
         http.requests = []
         stack.callback(lambda: (artifacts / "http-requests.json").write_text(json.dumps(http.requests, indent=2) + "\n"))
         worker = threading.Thread(target=http.serve_forever, daemon=True)
@@ -154,6 +170,10 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         app_env = dict(env, MAINLINE_SHELL_SIZE="680x620" if density else "540x520")
+        if tab_motion and helper:
+            app_env["MAINLINE_MATERIAL_TRACE"] = str(artifacts / "material.log")
+        if fullscreen:
+            app_env["WAYLAND_DEBUG"] = "client"
         if density:
             app_env.update(WAYLAND_DEBUG="client", MAINLINE_MATERIAL_TRACE=str(artifacts / "material.log"),
                            MAINLINE_MATERIAL_TEXT="ceramic" if helper else "normal")
@@ -236,9 +256,10 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
             return {"x": window_box["x"] + 16, "y": window_box["y"] + top,
                     "width": window_box["width"] - 32, "height": window_box["height"] - top - 16}
 
-        def capture(name):
+        def capture(name, region=None):
             path = artifacts / (name + ".png")
-            run("grim", "-l", "1", "-o", OUTPUT, path)
+            source = ("-g", region) if region else ("-o", OUTPUT)
+            run("grim", "-l", "0" if region else "1", *source, path)
             with Image.open(path) as frame:
                 return frame.convert("RGB")
 
@@ -269,6 +290,55 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
 
         address_name = "Search or type an address"
         control_box("YouTube")
+        if tab_motion:
+            red, green = (229, 30, 51), (15, 207, 89)
+            center = None
+
+            def open_tab(path, color):
+                nonlocal center
+                click_control(address_name)
+                type_text(f"http://127.0.0.1:{http.server_port}/{path}")
+                replay(("k 28 1", "k 28 0"))
+                box = page_box(rect(path))
+                center = box["x"]+box["width"]//2, box["y"]+box["height"]//2
+                wait_for(lambda: capture(path).getpixel(center) == color, f"{path} visible", app)
+
+            open_tab("tab-red", red)
+            shortcut(4, KEYS["t"])
+            control_box("YouTube")
+            open_tab("tab-green", green)
+            def switch(label, target):
+                region = f"{center[0]-24},{center[1]-16} 48x32"
+                started = time.monotonic()
+                shortcut(4, 15)
+                colors = []
+                for n in range(16):
+                    image = capture(f"{label}-{n:02}", region)
+                    colors.append({"ms": round((time.monotonic()-started)*1000), "rgb": image.getpixel((24, 16))})
+                wait_for(lambda: capture(label+"-settled").getpixel(center) == target, f"{label} settled", app)
+                mixed = set()
+                for frame in colors:
+                    pixel = frame["rgb"]
+                    ratio = (pixel[1]-red[1])/(green[1]-red[1])
+                    candidate = tuple(round(a+(b-a)*ratio) for a,b in zip(red,green))
+                    if .07 < ratio < .93 and max(abs(a-b) for a,b in zip(pixel,candidate)) < 12:
+                        mixed.add(pixel)
+                assert (len(mixed)>=1 if not reduced_tab_motion else not mixed), colors
+                return {"colors": colors, "composited_colors": sorted(mixed)}
+
+            result["back_to_red"] = switch("red-between", red)
+            result["forward_to_green"] = switch("green-between", green)
+            click(*center)
+            wait_for(lambda: ("/hit-green", {}) in http.requests, "input reaches the restored real tab", app)
+            if helper:
+                wait_for(lambda: re.search(r"^browser-tab-count \d+ \d+ masked GG$",
+                                           (artifacts / "material.log").read_text(), re.M),
+                         "the tab counter uses shared masked glass", app)
+            result["target_received_input"] = True
+            result["reduced_motion"] = reduced_tab_motion
+            (artifacts / "tab-motion.json").write_text(json.dumps(result, indent=2) + "\n")
+            return
+
         if density:
             trace = artifacts / "browser.log"
             material = artifacts / "material.log"
@@ -455,6 +525,83 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
         address_height = top.height
         result["chrome"] = {"address_height_lp": address_height, "toolbar_correct": True,
                             "first_gpu_presentation": gpu_frame}
+        if fullscreen:
+            trace = artifacts / "browser.log"
+            original = wait_for(window, "floating Browser", app)
+            content = page_box(original["rect"])
+            full_width, full_height = view_size
+            assert window()["rect"] == original["rect"]
+
+            def metrics(width, height, dom):
+                last = http.views[-1] if http.views else {}
+                return last if (last.get("width"), last.get("height"), last.get("fullscreen")) == (
+                    [str(width)], [str(height)], [str(dom).lower()]) else None
+
+            def full_view(dom, label):
+                def committed():
+                    state = window()
+                    if not state or not state["fullscreen"]:
+                        return None
+                    if state["rect"] != {"x": 0, "y": 0, "width": full_width, "height": full_height}:
+                        return None
+                    return metrics(full_width, full_height, dom)
+                state = wait_for(committed, label, app)
+                capture(label)
+                return state
+
+            def exit_fullscreen(label):
+                replay(("k 1 1", "k 1 0"))
+                def restored():
+                    state = window()
+                    return state and not state["fullscreen"] and state["id"] == original["id"] and \
+                        state["rect"] == original["rect"] and metrics(content["width"], content["height"], False)
+                return wait_for(restored, label, app)
+
+            wait_for(lambda: metrics(content["width"], content["height"], False) and
+                     http.views[-1]["ready"] == ["4"], "real Chromium video document buffered", app)
+            replay(("k 87 1", "k 87 0"))
+            f11 = full_view(False, "fullscreen-f11")
+            exit_fullscreen("Escape restored the F11 window")
+            click_control("Menu")
+            click_control("Full screen")
+            menu = full_view(False, "fullscreen-menu")
+            exit_fullscreen("Escape restored the menu window")
+
+            click(content["x"] + 75, content["y"] + 72)
+            wait_for(lambda: http.views and http.views[-1]["paused"] == ["false"], "video playing", app)
+            click(content["x"] + 75, content["y"] + 120)
+            dom = full_view(True, "fullscreen-dom")
+            wait_for(lambda: "create_inhibitor(" in trace.read_text(), "desktop video inhibitor", app)
+
+            def unlocked():
+                command = subprocess.run([control, "focus-output", OUTPUT], env=env, timeout=3,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return command.returncode == 0
+
+            start = time.monotonic()
+            while time.monotonic() - start < 16.25:
+                assert unlocked(), "the desktop locked while fullscreen video played"
+                time.sleep(.25)
+            played = time.monotonic() - start
+            last = metrics(full_width, full_height, True)
+            assert last and last["paused"] == ["false"] and float(last["time"][0]) >= 16, last
+            frame = capture("fullscreen-playing")
+            red, green, blue = frame.getpixel((full_width // 2, full_height // 2))
+            assert blue > 225 and red < 30 and green < 30, (red, green, blue)
+            restored = exit_fullscreen("Escape restored the DOM fullscreen window")
+            http.pause_video = True
+            wait_for(lambda: http.views[-1]["paused"] == ["true"] and http.views[-1]["ended"] == ["false"],
+                     "Chromium paused before the clip ended", app)
+            wait_for(lambda: re.search(r"zwp_idle_inhibitor_v1[#@]\d+\.destroy\(", trace.read_text()),
+                     "desktop inhibitor released", app)
+            released = time.monotonic()
+            wait_for(lambda: not unlocked(), "locked after the desktop Chromium pause", app, timeout=11)
+            result.update(f11=f11, menu=menu, dom=dom, restored=restored, last_playing=last,
+                          played_without_input_s=played, lock_after_release_s=time.monotonic()-released)
+            capture("fullscreen-video-locked")
+            (artifacts / "fullscreen-receipt.json").write_text(json.dumps(result, indent=2) + "\n")
+            print("PASS native desktop Chromium DOM fullscreen, F11, menu, Escape and video idle")
+            return
         page_ready("compact", 540, 520, time.monotonic())
         identifier = str(window()["id"])
         began = time.monotonic()
@@ -538,10 +685,16 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--4k", dest="check_4k", action="store_true")
     parser.add_argument("--gpu", action="store_true", help="Use and verify the Shell glass GPU helper")
+    parser.add_argument("--fullscreen-video", action="store_true", help="Check all fullscreen routes with decoded video")
+    parser.add_argument("--tab-motion", action="store_true", help="Observe real Chromium tab switches")
+    parser.add_argument("--reduced-tab-motion", action="store_true", help="Verify immediate tab switches in Reduced Motion")
     parser.add_argument("--density", action="store_true", help="Move the Browser across mixed-DPI outputs")
     parser.add_argument("--density-reference", type=Path, help="Compare uniform double scale to a mixed-DPI result.json")
     parser.add_argument("--theme", choices=("daylight", "graphite", "aurora", "amoled"), default="daylight")
     args = parser.parse_args()
+    if args.reduced_tab_motion and not args.tab_motion:
+        parser.error("--reduced-tab-motion requires --tab-motion")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.check_4k, args.gpu,
-             args.density or bool(args.density_reference), args.density_reference, args.theme)
+             args.density or bool(args.density_reference), args.density_reference, args.theme, args.fullscreen_video,
+             args.tab_motion, args.reduced_tab_motion)

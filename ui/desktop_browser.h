@@ -3,9 +3,6 @@
 #define MAINLINE_DESKTOP_BROWSER_H
 
 enum {
-    D_BROWSER_TAB_PREVIOUS = 53500,
-    D_BROWSER_TAB_NEXT,
-    D_BROWSER_START_ADDRESS,
     DESKTOP_BROWSER_TITLE_END = 126,
     DESKTOP_BROWSER_TAB_WIDTH = 142,
     DESKTOP_BROWSER_SHORTCUT_WIDTH = 132,
@@ -79,6 +76,28 @@ static bool desktop_browser_fixed(const App *a){
         !(a->web_visible&&a->web_note[0]&&a->now<a->web_snack_until);
 }
 
+static bool desktop_browser_fullscreen(const App *a)
+{
+    return desktop_browser_native() && a->screen==WEB_BROWSER && !a->locked &&
+           (a->web_fullscreen=='N'||a->web_fullscreen=='W');
+}
+
+static void desktop_browser_toggle_fullscreen(App *a)
+{
+    if(!desktop_browser_native()||!web_page_shown(a))return;
+    if(desktop_browser_fullscreen(a)){
+        web_send(a,"F0");
+        a->web_fullscreen=0;
+    }else{
+        a->web_fullscreen='W';
+        a->web_mode=0;
+        a->web_menu=false;
+        a->web_menu_out_at=0;
+    }
+    a->focus=-1;
+    a->dirty=true;
+}
+
 static Rect desktop_browser_page_viewport(void){
     const int pad=DESKTOP_CONTENT_MARGIN_LP,top=desktop_browser_body_top();
     int width=CLAMP(desktop_file_output_width-2*pad,0,WEB_DESKTOP_SLOT_EDGE);
@@ -87,9 +106,19 @@ static Rect desktop_browser_page_viewport(void){
     return (Rect){(desktop_file_output_width-width)/2,top,width,height};
 }
 
+static Rect desktop_browser_content_viewport(const App *a)
+{
+    if(!desktop_browser_fullscreen(a))return desktop_browser_page_viewport();
+    int width=CLAMP(desktop_file_output_width,0,WEB_DESKTOP_SLOT_EDGE);
+    int height=CLAMP(desktop_file_output_height,0,WEB_DESKTOP_SLOT_EDGE);
+    if(width>0)height=MIN(height,(int)(WEB_DESKTOP_SLOT_PIXELS/(size_t)width));
+    return (Rect){0,0,width,height};
+}
+
 static void desktop_browser_request_viewport(App *a){
-    if(a->web_fd<0||!desktop_browser_fixed(a)||web_slot_pixels(a)!=WEB_DESKTOP_SLOT_PIXELS)return;
-    Rect box=desktop_browser_page_viewport();
+    if(a->web_fd<0||(!desktop_browser_fixed(a)&&!desktop_browser_fullscreen(a))||
+       web_slot_pixels(a)!=WEB_DESKTOP_SLOT_PIXELS)return;
+    Rect box=desktop_browser_content_viewport(a);
     int pixel_width,pixel_height;
     shell_wl_browser_pixels(a,box,&pixel_width,&pixel_height);
     if(!box.w||!box.h||(box.w==a->web_css_width&&box.h==a->web_css_height&&
@@ -107,7 +136,8 @@ static void desktop_browser_request_viewport(App *a){
 }
 
 static bool desktop_browser_live_frame(const App *a){
-    return a->web_visible&&a->web_frame_generation&&desktop_browser_fixed(a)&&web_page_shown(a)&&!web_page_covered(a);
+    return a->web_visible&&a->web_frame_generation&&(desktop_browser_fixed(a)||desktop_browser_fullscreen(a))&&
+           web_page_shown(a)&&!web_page_covered(a);
 }
 
 static bool desktop_browser_input_ready(const App *a,Rect box){
@@ -367,6 +397,7 @@ static void desktop_browser_toolbar(App *a){
     Rect count={counter,y,control,control};
     char text[8];snprintf(text,sizeof(text),"%d",a->web_tab_count);
     desktop_settings_tile(a,count,A_WEB_TABS,12,-1);
+    if(!a->web_menu)mainline_tab_counter_icon(a,count);
     desktop_fixed_label(a,count,DESKTOP_FONT_BODY,1,18,true,TEXT,text);
     desktop_browser_register(a,count,A_WEB_TABS,true,tr("Tabs"),-1);
     desktop_browser_control(a,(Rect){end-control,y,control,control},A_WEB_MENU,tr("Menu"),0,true);

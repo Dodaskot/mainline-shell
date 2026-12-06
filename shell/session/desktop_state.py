@@ -27,7 +27,7 @@ NEW_MODULES = ("power",)
 ZONES = ("left", "center", "right")
 DEFAULT_PANEL = {
     "height": 42, "handle": 26, "time": "24h-date", "density": "regular",
-    "dock_mode": "always",
+    "dock_mode": "fullscreen",
     "hold_ms": 450, "dock_mm": 10.0, "overview_mm": 24.0, "px_per_mm": 0.0,
     "motion_ms": 180,
     "left": ["clock"], "center": ["workspaces", "power"], "right": list(MODULES[2:8]),
@@ -266,7 +266,7 @@ def panel_profile(saved):
     result["overview_mm"] = max(result["dock_mm"] + 4, result["overview_mm"])
     for field, options in (("time", ("24h", "24h-date", "12h", "12h-date")),
                            ("density", ("compact", "regular", "large")),
-                           ("dock_mode", ("always", "gesture"))):
+                           ("dock_mode", ("fullscreen", "always", "gesture"))):
         if saved.get(field) in options:
             result[field] = saved[field]
     return result

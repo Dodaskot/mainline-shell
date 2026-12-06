@@ -29,7 +29,7 @@ MODES = {
 }
 
 
-def exercise(stage, output, mode, gpu, system_only, presets_only):
+def exercise(stage, output, mode, gpu, system_only, presets_only, procedural):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -39,7 +39,8 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
     (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": 0, "animation": 5,
-                                                      "effects": 2, "glass_gpu": gpu}))
+                                                      "effects": 2, "glass_gpu": gpu,
+                                                      "glass_style": 1, "glass_dispersion": 100}))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0", WLR_HEADLESS_OUTPUTS="1",
                LC_ALL="C.UTF-8", LANGUAGE="en", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
@@ -53,6 +54,8 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
     registry = Atspi.get_desktop(0)
     physical, transform, scale, size = MODES[mode]
     settings_env = dict(env, WAYLAND_DEBUG="client")
+    if procedural:
+        settings_env["MAINLINE_MATERIAL_TRACE"] = str(output / "material.log")
     if system_only and mode == "portrait":
         settings_env["MAINLINE_SHELL_SIZE"] = "360x400"
 
@@ -172,6 +175,7 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
             wait_for(lambda: checked("Maximum"), "Light and glass page", client)
             # The shell has one glass: the retired Realistic glass / Rainbow choice is gone.
             assert visible("Realistic glass") is None
+            assert all(visible(label) is None for label in ("Rainbow", "Rainbow amount", "Rainbow −", "Rainbow +"))
             options = ("Back", "Off", "Balanced", "Maximum")
             option_layout = geometry(options)
             assert option_layout["Back"][2] == 40 and {box[3] for box in option_layout.values()} == {40}, option_layout
@@ -186,8 +190,8 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                     key(15)
                     wait_for(lambda: focused(name), f"compact Light and glass Tab on {name}", client)
                 for name in ("Light direction −", "Light direction +", "Light height −", "Light height +",
-                             "Light strength −", "Light strength +", "Rainbow −", "Rainbow +",
-                             "Reflection on the glass", "Glass on the GPU", "Reset light and glass"):
+                             "Light strength −", "Light strength +",
+                             "Reflection on the glass", "Refraction", "Glass on the GPU", "Reset light and glass"):
                     if name == "Glass on the GPU" and not gpu:
                         continue
                     key(15)
@@ -200,28 +204,42 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
                 click("Balanced")
                 wait_for(lambda: checked("Balanced"), "balanced material quality", client)
                 capture("light-and-glass-balanced")
-                for label in ("Light direction", "Light height", "Light strength", "Rainbow"):
+                for label in ("Light direction", "Light height", "Light strength"):
                     assert visible(label + " −")[3] == visible(label + " +")[3] == 40
                     click(label + " +")
                 wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
-                         {"glass_light": 330, "glass_height": 50, "glass_power": 110,
-                          "glass_dispersion": 80, "effects": 1}.items()),
+                         {"glass_light": 330, "glass_height": 50, "glass_power": 110, "effects": 1}.items()),
                          "saved light and glass parameters", client)
-                assert "glass_style" not in json.loads(prefs.read_text())
+                assert {"glass_style", "glass_dispersion"}.isdisjoint(json.loads(prefs.read_text()))
                 motion = nodes()["Light follows the phone"]
                 assert motion.get_role() == Atspi.Role.TOGGLE_BUTTON
                 assert not enabled("Light follows the phone")
                 assert checked("Reflection on the glass")
+                assert checked("Refraction")
+                click("Refraction")
+                wait_for(lambda: not checked("Refraction") and checked("Reflection on the glass"),
+                         "refraction disabled independently", client)
+                wait_for(lambda: json.loads(prefs.read_text()).get("glass_refraction") is False,
+                         "saved refraction preference", client)
                 click("Reflection on the glass")
                 wait_for(lambda: not checked("Reflection on the glass"), "reflection disabled", client)
                 click("Reset light and glass")
-                wait_for(lambda: checked("Reflection on the glass"), "restored material", client)
+                wait_for(lambda: checked("Reflection on the glass") and checked("Refraction"),
+                         "restored material", client)
                 wait_for(lambda: all(json.loads(prefs.read_text()).get(key) == value for key, value in
                          {"glass_light": 315, "glass_height": 45, "glass_power": 100,
-                          "glass_dispersion": 70, "glass_mirror": True}.items()),
+                          "glass_mirror": True, "glass_refraction": True}.items()),
                          "saved reset light and glass parameters", client)
                 click("Maximum")
                 wait_for(lambda: checked("Maximum"), "restored maximum quality", client)
+                assert checked("Continuous corners")
+                for label, saved_shape in (("Square", "square"), ("Circle", "circle"),
+                                           ("Symbol only", "symbol"), ("Continuous corners", "continuous")):
+                    click(label)
+                    wait_for(lambda: checked(label)
+                             and json.loads(prefs.read_text()).get("app_icon_shape") == f"app-lens-{saved_shape}",
+                             f"selected and saved {label} app icon shape", client)
+                capture("app-icon-shapes")
             click("Back")
             wait_for(lambda: visible("Light and glass"), "back to Appearance", client)
             return option_layout
@@ -243,6 +261,45 @@ def exercise(stage, output, mode, gpu, system_only, presets_only):
             return first if window()["rect"] == first else None
 
         original = wait_for(window, "Settings toplevel", client)
+        if procedural:
+            click("Maximize")
+            wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
+            click("Appearance")
+            click("Animations")
+            x, y, _, height = geometry(("Slide",))["Slide"]
+            layout = window()["rect"]
+            x += layout["x"] + 14
+            y += layout["y"] + (height - 44) // 2
+            region = (x, y, x + 44, y + 44)
+            if gpu:
+                wait_for(lambda: re.search(r"^animation-slide-1100 \d+ \d+ masked GG$",
+                                           (output / "material.log").read_text(), re.M),
+                         "the standing Slide mask uses shared glass", client)
+            capture("animation-gallery")
+            click("Slide")
+            frames = []
+            started = time.monotonic()
+            for index in range(10):
+                if index:
+                    time.sleep(.045)
+                path = capture(f"slide-{index:02}")
+                with Image.open(path) as image:
+                    frames.append(image.convert("RGB").crop(region).tobytes())
+            time.sleep(max(0., 1.25 - (time.monotonic() - started)))
+            capture("slide-settled")
+            distinct = len(set(frames))
+            assert distinct >= 3, distinct
+            poses = []
+            if gpu:
+                trace = (output / "material.log").read_text()
+                poses = sorted({int(pose) for pose in re.findall(r"^animation-slide-(\d+) \d+ \d+ masked GG$", trace, re.M)})
+                assert 1100 in poses and len(poses) >= 5 and min(poses) < 275, poses
+            (output / "procedural.json").write_text(json.dumps({
+                "surface": "Settings / Appearance / Animations", "gpu": gpu, "region": region,
+                "distinct_presented_regions": distinct, "shared_glass_frame_times_ms": poses
+            }, indent=2) + "\n")
+            return
+
         if presets_only:
             click("Maximize")
             wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
@@ -521,8 +578,12 @@ if __name__ == "__main__":
     task = parser.add_mutually_exclusive_group()
     task.add_argument("--system", action="store_true", help="Test the System information and Power pages")
     task.add_argument("--preset-crops", action="store_true", help="Compare fixed-scale crops after clicking the glass presets")
+    task.add_argument("--procedural", action="store_true", help="Capture live procedural icons in the animation gallery")
     args = parser.parse_args()
     if args.preset_crops and args.mode != "qhd":
         parser.error("--preset-crops uses QHD at 100% scale for pixel-aligned A/B captures")
+    if args.procedural and args.mode != "qhd":
+        parser.error("--procedural uses fixed QHD geometry for pixel-aligned captures")
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu, args.system, args.preset_crops)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu, args.system, args.preset_crops,
+             args.procedural)

@@ -3346,6 +3346,8 @@ Shortcut for %s
 Shortcut profile exceeds the size limit
 Shortcuts applied
 Show on gesture or click
+Hide in fullscreen
+Dock tooltip
 Snap left
 Snap right
 Snap window left
@@ -3413,3 +3415,11 @@ Desktop widgets
 Remove from desktop
 Text actions
 Wi-Fi off
+Failed
+Refraction
+App icon shape
+Square
+Continuous corners
+Circle
+Symbol only
+Resources

@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "shell"))
@@ -68,6 +69,49 @@ CASES = [  # name, size, scale
     ("shared", 48, 2), ("shared", 20, 1), ("small", 24, 1), ("small", 25, 1), ("vector", 96, 1), ("vector", 48, 1),
     ("vector", 30, 1), ("deep", 128, 1), ("deep", 72, 1), ("deep", 40, 1), ("legacy", 48, 1), ("missing", 48, 1),
 ]
+
+
+def canonical_atlas(tool, work):
+    assets = ROOT / "ui/materials/icons/scalable"
+    index = json.loads((assets / "index.json").read_text())
+    bindings = json.loads((assets / "runtime-bindings.json").read_text())
+    palette = index["palette"]
+    names = {record["name"] for record in index["icons"]}
+    assert len(names) == len(index["icons"]) == 183
+    for record in index["icons"]:
+        name = record["name"]
+        geometry = json.loads((assets / record["geometry"]).read_text())
+        svg = ET.parse(assets / f"svg/{name}.svg").getroot()
+        assert geometry["name"] == name and geometry["view_box"] == index["view_box"]
+        assert svg.attrib["viewBox"] == "0 0 48 48"
+        for layer, group in zip(geometry["layers"], svg, strict=True):
+            assert group.attrib["data-optical-role"] == layer["role"], name
+            assert float(group.attrib["data-thickness"]) == layer["height"], name
+            assert float(group.attrib["opacity"]) == layer["opacity"], name
+            pigment = palette.get(layer["pigment"], layer["pigment"])
+            colors = {value for shape in group.iter() for key, value in shape.attrib.items()
+                      if key in ("fill", "stroke") and value != "none"}
+            assert colors == {pigment}, (name, colors, pigment)
+    for mapping in ("native_labels_to_artwork", "legacy_path_to_artwork", "short_aliases", "theme_aliases"):
+        assert set(bindings[mapping].values()) <= names, mapping
+    browser = assets / "svg/browser.svg"
+    assert browser.read_bytes() == (assets / "svg/gtk-compass.svg").read_bytes()
+    assert not list((ROOT / "ui/materials/icons/compact").glob("png/*/browser.png"))
+    assert not list((ROOT / "ui/materials/icons/compact").glob("png/*/gtk-compass.png"))
+    output = work / "portal.rgba"
+    for logical in (16, 24, 32, 48, 64):
+        for scale in (1, 1.25, 1.5, 2):
+            pixels = round(logical * scale)
+            subprocess.run([tool, "raster", browser, str(pixels), output], check=True, timeout=10)
+            data = output.read_bytes()
+            assert len(data) == 4 * pixels * pixels
+            def at(x, y):
+                offset = 4 * (int(y * pixels / 48) * pixels + int(x * pixels / 48))
+                return data[offset:offset + 4]
+            assert at(15, 29)[3] == at(35, 29)[3] == 0, (logical, scale)
+            red, green, blue, alpha = at(41, 34)
+            assert red > green > blue and alpha >= 120, (logical, scale, at(41, 34))
+    print("ok   183 canonical geometries and pigments, Browser openings at 20 size and scale combinations")
 
 
 def main():
@@ -159,6 +203,7 @@ def main():
         rc = subprocess.run([tool, "filter"], env=env, timeout=20).returncode
         print(f"{'ok  ' if rc == 0 else 'FAIL'} filter checks rc={rc}")
         failures += rc != 0
+        canonical_atlas(tool, root)
     print("icon pipeline:", "PASS" if not failures else f"{failures} FAILED")
     return 1 if failures else 0
 

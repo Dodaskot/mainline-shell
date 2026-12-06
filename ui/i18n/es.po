@@ -9576,3 +9576,33 @@ msgstr "Acciones de texto"
 
 msgid "Wi-Fi off"
 msgstr "Wi-Fi desactivado"
+
+msgid "Failed"
+msgstr "Falló la comprobación"
+
+msgid "Refraction"
+msgstr "Refracción"
+
+msgid "App icon shape"
+msgstr "Forma del icono de aplicación"
+
+msgid "Square"
+msgstr "Cuadrado"
+
+msgid "Continuous corners"
+msgstr "Esquinas suaves"
+
+msgid "Circle"
+msgstr "Círculo"
+
+msgid "Symbol only"
+msgstr "Solo símbolo"
+
+msgid "Resources"
+msgstr "Recursos"
+
+msgid "Hide in fullscreen"
+msgstr "Ocultar en pantalla completa"
+
+msgid "Dock tooltip"
+msgstr "Información del dock"

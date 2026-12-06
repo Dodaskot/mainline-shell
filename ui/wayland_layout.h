@@ -809,9 +809,21 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         layout_file_ink_path(cr,(const double[]){23,23,42,23,42,29,39,34,35,38},5);
         break;
     case ICON_BROWSER:
-        cairo_arc(cr,24,24,18,0,2*M_PI);
-        cairo_stroke(cr);
-        layout_file_ink_path(cr,(const double[]){24,11,29,24,24,37,19,24,24,11},5);
+        for(unsigned layer=0;layer<sizeof(browser_portal_layers)/sizeof(browser_portal_layers[0]);layer++){
+            const BrowserPortalCommand *path=browser_portal_layers[layer].path;
+            if(mainline_material_level(color)==255){
+                uint32_t pigment=browser_portal_layers[layer].pigment;
+                cairo_set_source_rgb(cr,((pigment>>16)&255u)/255.,((pigment>>8)&255u)/255.,(pigment&255u)/255.);
+            }
+            cairo_set_line_width(cr,fmax(browser_portal_layers[layer].width,1.15*48./MIN(box.w,box.h)));
+            cairo_move_to(cr,path[0].points[0],path[0].points[1]);
+            for(int i=1;i<6&&path[i].type;i++){
+                const float *p=path[i].points;
+                if(path[i].type=='L')cairo_line_to(cr,p[0],p[1]);
+                else cairo_curve_to(cr,p[0],p[1],p[2],p[3],p[4],p[5]);
+            }
+            cairo_stroke(cr);
+        }
         break;
     case ICON_PLAY_OUTLINE:
         layout_file_ink_path(cr,(const double[]){12,7,40,24,12,41,12,7},4);
@@ -1174,6 +1186,8 @@ static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,cons
         if(!layout_fixed_raster(layout,grid,symbol->box,symbol->clip,&box,&clip))continue;
         int glyph=symbol->glyph;
         const char *name=mainline_material_icon_name(glyph);
+        const char *caption=desktop_caption_artwork(glyph);
+        if(caption)name=caption;
         switch(glyph){
         case FIXED_BROWSER_MENU: name="more-horizontal"; break;
         case FIXED_BROWSER_RELOAD: name="reload"; break;
@@ -1181,9 +1195,6 @@ static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,cons
         case FIXED_BROWSER_DARK: name="gtk-moon"; break;
         case FIXED_HOME_CAPTION: name="home-grid-caption"; break;
         case ICON_THEME: name="appearance-cube"; break;
-        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
-        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
-        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
         }
         int size=MIN(box.w,box.h);
         box=(Rect){box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
@@ -1262,8 +1273,10 @@ static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const Sh
         }
         const int glyph=part->glyph;
         const bool flat=glyph==FILE_INK_SORT_CHEVRON||glyph==FILE_INK_MORE||glyph==FILE_INK_NEW_FOLDER||
-                        glyph==FILE_INK_ROW_MORE||glyph==FILE_INK_CAPTION_CLOSE;
+                        glyph==FILE_INK_ROW_MORE;
         const char *name=part->glyph==FILE_INK_TYPE?part->artwork:mainline_material_icon_name(glyph);
+        const char *caption=desktop_caption_artwork(glyph);
+        if(caption)name=caption;
         switch(glyph){
         case FILE_INK_LIST: name="list-view"; break;
         case FILE_INK_GRID: name="grid-view"; break;
@@ -1271,10 +1284,6 @@ static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const Sh
         case FILE_INK_MORE: name="folder-actions"; break;
         case FILE_INK_ROW_MORE: name="row-actions"; break;
         case FILE_INK_NEW_FOLDER: name="new-folder-icon"; break;
-        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
-        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
-        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
-        case FILE_INK_CAPTION_CLOSE: name="caption-close"; break;
         }
         const int size=MIN(box.w,box.h);
         const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};

@@ -8,7 +8,7 @@ CROSS_COMPILE ?= aarch64-linux-gnu-
 ARM64_TUNE ?= -O3 -mcpu=cortex-a76 -fno-semantic-interposition
 UI_HEADERS = mainline_material_assets.h mainline_material_native.h mainline_material_icons.h shell_ui.h gpu/glass_gpu_proto.h glass_dma_ui.h motion_sample.h glass_trace.h web_ui.h sound_ui.h motion_ui.h aero_ui.h aero_media_ui.h $(wildcard font_w7.h) photo_ui.h stb_image.h android_tools_types.h android_tools_ui.h android_session_ui.h automount_ui.h android_format_ui.h android_data_backup_ui.h androidlog_ui.h updates_ui.h json_min.h font_data.h font_extra.h glass_font_data.h clock_font.h native_canvas.h i18n_data.h flash_ui.h theme.h theme_file_format.h theme_files.h theme_editor.h theme_assets.h kinetic_scroll.h terminal_model.h terminal_ui.h terminal_font.h systems_ui.h install_types.h install_ui.h wifi_ui.h installer_ui.h images_ui.h adb_ui.h packages_ui.h identity_ui.h android_plan_ui.h wipe_ui.h android_ui.h card_ui.h copies_ui.h source_ui.h screenshot_ui.h charger_ui.h shells_ui.h locale_ui.h zones_data.h app_icons_data.h tux_data.h linuxdata_ui.h \
 	qs_types.h shade_ui.h media_ui.h media_client.h player_ui.h bluetooth_ui.h file_install_ui.h recents_ui.h
-UI_HEADERS += keyboard_rows.h battery_probe.h glass_scanout_ui.h glass_scanout_client.h gpu/glass_scanout_proto.h
+UI_HEADERS += app_lens_shape.h icon_optical_motion.h keyboard_rows.h battery_probe.h glass_scanout_ui.h glass_scanout_client.h gpu/glass_scanout_proto.h browser_portal_geometry.h
 
 all: a22x-recovery-ui
 
@@ -43,6 +43,14 @@ glass-native-optics-test: .wayland-shell/test-glass-native-optics mainline-shell
 .wayland-shell/test-glass-native-optics: test_glass_native_optics.c glass_dma_ui.h $(wildcard gpu/*.h)
 	mkdir -p .wayland-shell
 	$(CC) $(CFLAGS) -Wno-unused-function test_glass_native_optics.c $(LDFLAGS) -o $@ -ldl -lm
+
+.PHONY: glass-icon-mask-test
+glass-icon-mask-test: .wayland-shell/test-glass-icon-masks
+	MAINLINE_MATERIAL_ASSETS="$(CURDIR)/materials" ./.wayland-shell/test-glass-icon-masks "$(GLASS_TEST_ARTIFACTS)"
+
+.wayland-shell/test-glass-icon-masks: test_glass_icon_masks.c app_lens_shape.h icon_glass_geometry.h mainline_material_assets.h json_min.c $(wildcard gpu/*.h)
+	mkdir -p .wayland-shell
+	$(CC) $(CFLAGS) -Wno-unused-function $(MS_WL_CFLAGS) test_glass_icon_masks.c json_min.c $(LDFLAGS) -o $@ $(MS_WL_LIBS) -lm
 
 # Exact retained-foreground/full-render equivalence; optional GLASS_TEST_HELPER exercises real GPU OUT.
 .PHONY: home-stats-gpu-test
@@ -290,7 +298,9 @@ MS_PROTOCOLS = $(MS_WL)/virtual-keyboard-protocol.c $(MS_WL)/presentation-time-p
 MS_WL_PKGS = wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk gio-unix-2.0 librsvg-2.0 polkit-agent-1
 MS_WL_CFLAGS = $(shell pkg-config --cflags $(MS_WL_PKGS))
 MS_WL_LIBS = $(shell pkg-config --libs $(MS_WL_PKGS)) -ldl
-MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_fixed_ink.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h field_menu.h shell_terminal.h terminal_pty.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h wayland_surface.h surface_glass.h $(wildcard gpu/glass_*.h) desktop_protocol_client.h icon_theme.h icon_raster.h $(wildcard chrome*.h) session_lock.h notice_banner.h session_keyboard_wayland.h polkit_agent.h $(MS_WL)/protocols.stamp
+MS_GG_PKGS = librsvg-2.0 fontconfig pangocairo pangoft2
+MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h dock_width.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_fixed_ink.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h field_menu.h shell_terminal.h terminal_pty.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h wayland_surface.h wayland_tooltip.h surface_glass.h $(wildcard gpu/glass_*.h) desktop_protocol_client.h icon_theme.h icon_raster.h icon_glass_geometry.h $(wildcard chrome*.h) session_lock.h notice_banner.h session_keyboard_wayland.h polkit_agent.h $(MS_WL)/protocols.stamp
+MS_RENDERER_DEPS += native_home_resources.h icon_glass_draw.h
 .PHONY: wayland wayland-clean
 wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-shell-unlock mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor mainline-shell-audio
 
@@ -344,8 +354,8 @@ mainline-shell-keyboard: MS_ENTRY = -DMAINLINE_SHELL_KEYBOARD
 mainline-shell mainline-shell-keyboard: wayland_entry.c $(MS_WL)/recovery-ui.o
 	$(CC) $(CFLAGS) -std=c11 $(MS_ENTRY) -I$(MS_WL) $(MS_WL_CFLAGS) wayland_entry.c $(MS_WL)/recovery-ui.o json_min.c $(MS_PROTOCOLS) $(LDFLAGS) -o $@ $(LDLIBS) $(MS_WL_LIBS) -pthread
 
-mainline-shell-glass-gpu: gpu/glass_gpu.c $(wildcard gpu/*.h)
-	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL gpu/glass_gpu.c $(LDFLAGS) -o $@ -ldl -lm
+mainline-shell-glass-gpu: gpu/glass_gpu.c $(wildcard gpu/*.h) app_lens_shape.h icon_glass_geometry.h icon_glass_draw.h mainline_material_assets.h clock_font.h font_data.h json_min.c
+	$(CC) $(CFLAGS) -std=c11 -DMAINLINE_SHELL $(shell pkg-config --cflags $(MS_GG_PKGS)) gpu/glass_gpu.c json_min.c $(LDFLAGS) -o $@ -ldl -lm $(shell pkg-config --libs $(MS_GG_PKGS))
 
 MS_MEDIA_LIBS = libavformat libavcodec libavutil libswscale libswresample alsa
 mainline-shell-player: ../media/a22x_media.c

@@ -22,7 +22,7 @@ for asset in font_w7.h app_icons_data.h; do
 done
 "$here/fetch-sources.sh" "$inputs" >&2
 package=mainline-shell-mobile-native
-version="$(cat "$here/../VERSION")-41.1"
+version="$(cat "$here/../VERSION")-41.3"
 stage=$(mktemp -d)
 work=$(mktemp -d)
 trap 'rm -rf -- "$stage" "$work"' EXIT
@@ -46,6 +46,7 @@ install -m755 "$artifacts/mainline-shell-glass-gpu" "$lib/glass_gpu"
 install -Dm644 "$here/../pam/mainline-shell" "$stage/etc/pam.d/mainline-shell"
 printf '/etc/pam.d/mainline-shell\n' > "$stage/DEBIAN/conffiles"
 install -m644 "$root/shell/session/desktop_sleep.py" "$lib/desktop_sleep.py"
+install -m644 "$root/shell/session/desktop_system_updates.py" "$lib/desktop_system_updates.py"
 install -m755 "$artifacts/mainline-compositor" "$root/shell/session/mobile-session-start" "$lib/"
 install -m644 "$root"/shell/*.py "$root"/archive_members.py "$root"/file_types.py \
     "$root"/theme_codec.py "$root"/terminal.py "$root"/operation_lock.py "$lib/"
@@ -57,6 +58,8 @@ install -d "$lib/materials"
 cp -R "$root/ui/materials/." "$lib/materials/"
 find "$lib/materials" -type d -exec chmod 755 {} +
 find "$lib/materials" -type f -exec chmod 644 {} +
+install -Dm644 "$root/ui/materials/icons/scalable/svg/browser.svg" \
+    "$stage/usr/share/icons/hicolor/scalable/apps/org.dodaskot.MainlineShell.Browser.svg"
 python3 "$root/shell/session/build_theme_assets.py" --terminal-only "$root/ui" "$lib"
 install -d "$stage/usr/bin" "$stage/usr/share/wayland-sessions"
 sed -e "s|/usr/lib/mainline-shell|/usr/lib/$package|g" -e "s/mainline-shell-mobile \[/$package [/g" \

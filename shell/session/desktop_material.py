@@ -17,7 +17,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 try:
     import cairo
@@ -34,8 +34,8 @@ CHROME_NAMES = {"arrow-up": "arrow-up", "arrow-down": "arrow-down", "check": "ch
 OWN_IDENTITIES = ("shortcut-", "greeter-", "mainline-shell-logo")
 
 
-def _root():
-    forced = os.environ.get("MAINLINE_MATERIAL_ASSETS")
+def _root(use_override=True):
+    forced = os.environ.get("MAINLINE_MATERIAL_ASSETS") if use_override else None
     if forced:
         path = Path(forced)
         return path if path.is_absolute() and path.is_dir() else None
@@ -46,6 +46,7 @@ def _root():
 
 
 ROOT = _root()
+BUNDLED_ROOT = _root(use_override=False)
 LIGHT = True
 TRACE = os.environ.get("MAINLINE_MATERIAL_TRACE") if os.environ.get("MAINLINE_MATERIAL_TRACE", "").startswith("/") else None
 
@@ -260,17 +261,22 @@ def _vector_state(widget):
 
 def paint(widget, cr, name, size):
     """Paint NAME's glass at the exact device size; False leaves the vector to draw."""
-    artwork = asset(name)
+    portal = name in ("browser", "compass", "gtk-compass")
+    artwork = "browser" if portal else asset(name)
     if not artwork or _vector_state(widget):
         return False
     scale = widget.get_scale_factor()
     box = round(size * scale)
     # Compact glass on light themes and small glyphs; the clear glass only when the pack carries it.
     compact = LIGHT or size <= 24
-    pixels = fit(box, compact)
-    if not pixels and not compact:
-        compact, pixels = True, fit(box, True)
-    surface = _surface(artwork, pixels, compact) if pixels else None
+    if portal:
+        pixels = box
+        surface = _portal_surface(pixels)
+    else:
+        pixels = fit(box, compact)
+        if not pixels and not compact:
+            compact, pixels = True, fit(box, True)
+        surface = _surface(artwork, pixels, compact) if pixels else None
     if TRACE:
         with open(TRACE, "a") as trace:
             print(artwork, box, pixels, "compact" if compact else "clear", "miss" if surface is None else "hit", file=trace)
@@ -300,9 +306,29 @@ def paint(widget, cr, name, size):
 
 def attach(drawing, name, size):
     """Let a vector icon's DrawingArea show the glass artwork when the pack has it."""
-    if asset(name):
+    if name in ("browser", "compass", "gtk-compass") or asset(name):
         drawing.connect("draw", lambda widget, cr: paint(widget, cr, name, size))
     return drawing
+
+
+def _portal_surface(pixels):
+    if not cairo or not BUNDLED_ROOT or pixels <= 0:
+        return None
+    key = ("browser-portal", pixels)
+    if key not in _surfaces:
+        path = BUNDLED_ROOT / "icons/scalable/svg/browser.svg"
+        try:
+            image = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), pixels, pixels, True)
+        except GLib.Error:
+            return None
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, pixels, pixels)
+        context = cairo.Context(surface)
+        Gdk.cairo_set_source_pixbuf(context, image, 0, 0)
+        context.paint()
+        if len(_surfaces) > 256:
+            _surfaces.clear()
+        _surfaces[key] = surface
+    return _surfaces[key]
 
 
 class MaterialIcon(Gtk.DrawingArea):

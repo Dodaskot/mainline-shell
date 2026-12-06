@@ -207,6 +207,11 @@ struct mainline_server {
 	struct wlr_seat *seat;
 	struct wlr_idle_notifier_v1 *idle_notifier;
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+	struct wlr_backend *parent_idle_backend;
+	struct wl_registry *parent_idle_registry;
+	struct zwp_idle_inhibit_manager_v1 *parent_idle_manager;
+	struct wl_listener parent_idle_destroy;
+	uint32_t parent_idle_name;
 	struct wl_event_source *idle_timer;
 	uint64_t idle_last;
 	bool idle_blanked, idle_requested, idle_inhibited;
@@ -239,6 +244,7 @@ struct mainline_server {
 	struct wl_global *overview_global;
 	struct wl_event_source *overview_timer;
 	struct overview_view *overview;
+	struct wl_list preview_hidden_surfaces;
 	struct mainline_output *active_output;
 	uint32_t next_window_id;
 	struct wl_list outputs;
@@ -263,6 +269,7 @@ struct mainline_output {
 	struct wl_list link;
 	struct mainline_server *server;
 	struct wlr_output *wlr_output;
+	struct zwp_idle_inhibitor_v1 *parent_inhibitor;
 	struct wl_listener frame;
 	struct wl_listener present;
 	struct wl_listener screenshot_commit;
@@ -300,6 +307,9 @@ struct mainline_toplevel {
 	bool server_decoration;
 	struct window_transition *transition, *closing;
 	struct window_geometry_motion *geometry_motion;
+	struct wlr_surface *dock_anchor_surface;
+	struct wlr_box dock_anchor;
+	struct wl_listener dock_anchor_destroy;
 	struct mainline_output *output;
 	uint32_t workspace;
 	uint32_t id;
@@ -309,7 +319,7 @@ struct mainline_toplevel {
 	int committed_width, committed_height;
 	bool restore_pending;
 	struct parked_window *parked;
-	bool maximized, fullscreen, minimized;
+	bool maximized, fullscreen, minimized, focused_before;
 	enum window_snap snap;
 	struct wlr_foreign_toplevel_handle_v1 *foreign;
 	struct wl_listener foreign_activate, foreign_minimize, foreign_maximize, foreign_fullscreen, foreign_close;
@@ -418,6 +428,7 @@ static void binding_configure(struct mainline_server *server, int fd, bool apply
 static bool client_is_shell_program(const struct wl_client *client, const char *program);
 static void window_geometry_tick(struct mainline_server *server, uint64_t now);
 static void window_geometry_reset(struct mainline_server *server);
+static struct wlr_box window_geometry_shown(const struct mainline_toplevel *window);
 static struct wlr_scene_tree *window_visibility_snapshot(struct mainline_toplevel *window);
 static void window_decoration_draw_at(struct mainline_toplevel *window, bool refresh, int width);
 static void stop_compositor(struct mainline_server *server);
@@ -426,8 +437,10 @@ static enum caption_target caption_accessibility_focused(const struct mainline_t
 #include "window-client.h"
 #include "window-transitions.h"
 #include "window-geometry-motion.h"
+#include "window-dock-motion.h"
 #include "window-light.h"
 #include "window-decoration.h"
+#include "idle-parent-wayland.h"
 #include "caption-accessibility.h"
 #include "scene-glass.h"
 #include "overview-preview.h"
@@ -488,7 +501,8 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 		return;
 	}
 	workspace_reveal(toplevel);
-	if (toplevel->minimized) {
+	bool restoring = toplevel->minimized;
+	if (restoring) {
 		set_window_minimized(toplevel, false);
 	}
 	struct wlr_seat *seat = server->seat;
@@ -498,16 +512,19 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 
 		return;
 	}
-	if (server->focused && server->focused != toplevel) {
-		window_set_activated(server->focused, false);
-		if (server->focused->foreign) {
-			wlr_foreign_toplevel_handle_v1_set_activated(server->focused->foreign, false);
+	struct mainline_toplevel *previous = server->focused;
+	if (previous && previous != toplevel) {
+		window_set_activated(previous, false);
+		if (previous->foreign) {
+			wlr_foreign_toplevel_handle_v1_set_activated(previous->foreign, false);
 		}
 	}
 	server->focused = toplevel;
 	server->active_output = toplevel->output;
 
 	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
+	if (toplevel->focused_before && !restoring) window_animate_focus(toplevel, previous);
+	toplevel->focused_before = true;
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);
 
@@ -1743,6 +1760,9 @@ static bool arrange_layers(struct mainline_output *output) {
 			}
 			if (surface->surface->mapped) {
 				wlr_scene_layer_surface_v1_configure(layer->scene, &full, &usable);
+				if (server->mobile && !strcmp(surface->namespace, "mainline-keyboard")) {
+					wlr_scene_node_raise_to_top(&layer->scene->tree->node);
+				}
 				/* The dock's scene tree floats over fullscreen as well. Keep the
 				 * window at the full output size, and hide the other top panels. */
 				bool hide = fullscreen && !server->mobile && !dock &&
@@ -2231,6 +2251,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, destroy);
 	struct mainline_server *server = output->server;
+	parent_idle_output(output, false);
 	if (server->screenshot_output == output) cancel_screenshot(server);
 	mobile_rotation_finish(output);
 	overview_output_removed(server, output->wlr_output);
@@ -2369,6 +2390,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	watch_output_drm(output);
 
 	wl_list_insert(&server->outputs, &output->link);
+	parent_idle_attach(output);
 
 	struct wlr_output_layout_output *l_output = wlr_output_layout_add_auto(server->output_layout,
 		wlr_output);
@@ -2413,7 +2435,7 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 		}
 	}
 	if (transition && minimized) {
-		window_animate_visibility(toplevel, false);
+		window_animate_dock(toplevel, false);
 		window_geometry_stop(toplevel);
 	}
 	toplevel->minimized = minimized;
@@ -2424,7 +2446,7 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 #endif
 	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, !minimized);
 	if (transition && !minimized) {
-		window_animate_visibility(toplevel, true);
+		window_animate_dock(toplevel, true);
 	}
 	if (toplevel->foreign) {
 		wlr_foreign_toplevel_handle_v1_set_minimized(toplevel->foreign, minimized);
@@ -2436,6 +2458,11 @@ static void set_window_minimized(struct mainline_toplevel *toplevel, bool minimi
 		}
 		toplevel->server->focused = NULL;
 		focus_next(toplevel->server);
+	}
+	if (minimized && toplevel->transition && toplevel->transition->dock) {
+		/* The next focused window may already cover the original bounds.
+		 * Keep the retiring picture visible above the workspace until it reaches the dock. */
+		wlr_scene_node_raise_to_top(&toplevel->transition->tree->node);
 	}
 	arrange_all(toplevel->server);
 	desktop_changed(toplevel->server);
@@ -2644,7 +2671,7 @@ static void map_toplevel(struct mainline_toplevel *toplevel, struct mainline_out
 	}
 	focus_toplevel(toplevel);
 	if (!toplevel->server->mobile && !toplevel->transition) {
-		window_animate_visibility(toplevel, true);
+		window_animate_map(toplevel);
 	}
 }
 
@@ -2672,6 +2699,7 @@ static void unmap_toplevel(struct mainline_toplevel *toplevel) {
 	}
 
 	wl_list_remove(&toplevel->link);
+	window_dock_anchor_clear(toplevel);
 	if (toplevel->foreign) {
 		wl_list_remove(&toplevel->foreign_activate.link);
 		wl_list_remove(&toplevel->foreign_minimize.link);
@@ -3271,6 +3299,7 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&layer_shell->events.new_surface, &server.new_layer_surface);
 
 	wl_list_init(&server.toplevels);
+	wl_list_init(&server.preview_hidden_surfaces);
 	wl_list_init(&server.transitions);
 	wl_list_init(&server.geometry_motions);
 	if (!server.mobile) {
@@ -3380,11 +3409,13 @@ int main(int argc, char *argv[]) {
 	rotation_touch_fixture_init(&server, event_loop);
 #endif
 	start_xwayland(&server, compositor);
-	if (!server.mobile) {
-		server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);
-		if (server.overview_timer) {
-			server.overview_global = wl_global_create(server.wl_display,
-				&mainline_overview_v1_interface, 1, &server, overview_bind);
+	server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);
+	if (server.overview_timer) {
+		server.overview_global = wl_global_create(server.wl_display,
+			&mainline_overview_v1_interface, 2, &server, overview_bind);
+		if (server.overview_global) {
+			wl_global_create(server.wl_display, &mainline_preview_privacy_v1_interface,
+				1, &server, overview_privacy_bind);
 		}
 	}
 	if (optind < argc) {

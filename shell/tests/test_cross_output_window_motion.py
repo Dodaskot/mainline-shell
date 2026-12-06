@@ -146,7 +146,7 @@ def measure(stage, artifacts, animated, rotation, reverse):
         # A floating window could finish within the panel margins even if a
         # reservation was lost. Maximize separately to expose the usable area.
         run(lib / "mainline-desktop-control", "window", str(after["id"]), "maximize")
-        wait_for(lambda: window()["rect"]["height"] == target_height - TOP - FRAME_HEIGHT - HANDLE,
+        wait_for(lambda: window()["rect"]["height"] == target_height - TOP - FRAME_HEIGHT,
                  "target work area after transfer", foot)
         time.sleep(MOTION_MS / 1000 + .16)
         maximized = window()
@@ -184,7 +184,7 @@ def verify(result, animated, expect_motion):
     assert before["id"] == after["id"] and after["output"] == target and after["focused"] and not after["hidden"], result
     x, y, right, bottom = box(after["rect"])
     assert target_x <= x < right <= target_x + target_width, after
-    assert TOP + FRAME_HEIGHT <= y < bottom <= target_height - HANDLE, after
+    assert TOP + FRAME_HEIGHT <= y < bottom <= target_height, after
     assert not contains(box(after["rect"]), result["point"]), after
     protocol = result["protocol"]
     preferred = {LEFT: 120, RIGHT: 150}
@@ -195,7 +195,7 @@ def verify(result, animated, expect_motion):
     maximized = result["target_maximized"]
     assert maximized["id"] == after["id"] and maximized["output"] == target and maximized["maximized"]
     x, y, right, bottom = box(maximized["rect"])
-    expected_area = (0, TOP + FRAME_HEIGHT, target_width, target_height - HANDLE)
+    expected_area = (0, TOP + FRAME_HEIGHT, target_width, target_height)
     assert (x - target_x, y, right - target_x, bottom) == expected_area, maximized
     rendered_area = result["target_work_area_pixels"]
     assert rendered_area and all(abs(a - b) <= 2 for a, b in zip(rendered_area, expected_area)), rendered_area

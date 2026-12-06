@@ -25,7 +25,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
 
 
-def make_media(home, work):
+def make_media(home, work, idle_seconds=6):
     (home / "Audio").mkdir()
     (home / "Clips").mkdir()
     (home / "Pictures").mkdir()
@@ -37,21 +37,21 @@ def make_media(home, work):
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
                     str(home / "Audio/Tone.wav")], check=True, timeout=15)
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=8:d=12",
-                    "-f", "lavfi", "-i", "color=blue:s=320x180:r=8:d=12", "-filter_complex",
+                    "-f", "lavfi", "-i", f"color=blue:s=320x180:r=8:d={2 * idle_seconds}", "-filter_complex",
                     "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-c:v", "mpeg4",
                     "-g", "8", str(home / "Clips/Clip.mp4")], check=True, timeout=20)
     return alsa
 
 
 def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscreen_scale=False, cpu=False,
-             photo_scale=False, idle_video=None):
-    with tempfile.TemporaryDirectory(prefix="ml-mob-player.", dir="/tmp") as name, ExitStack() as stack:
+             photo_scale=False, idle_video=None, idle_seconds=6):
+    with tempfile.TemporaryDirectory(prefix="mlp.") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
         for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            directory = work / key.lower()
+            directory = work / ("run" if key == "XDG_RUNTIME_DIR" else key.lower())
             directory.mkdir(mode=0o700)
             env[key] = str(directory)
         home = Path(env["HOME"])
@@ -59,10 +59,10 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
         settings.mkdir(mode=0o700)
         (settings / "settings.json").write_text(json.dumps({"theme": "daylight", "effects": 2, "language": 0}))
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2",
-                   LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", ALSA_CONFIG_PATH=str(make_media(home, work)),
+                   LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", ALSA_CONFIG_PATH=str(make_media(home, work, idle_seconds)),
                    PULSE_SERVER=f"unix:{work}/absent-pulse", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system")
         if idle_video:
-            env["MAINLINE_TEST_IDLE_SECONDS"] = "6"
+            env["MAINLINE_TEST_IDLE_SECONDS"] = str(idle_seconds)
         if fullscreen_scale or photo_scale or idle_video:
             env.update(MAINLINE_SHELL_PROFILE="1", WAYLAND_DEBUG="client")
         if cpu:
@@ -235,7 +235,7 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
             folder(name)
 
         if idle_video:
-            timeout = 6
+            timeout = idle_seconds
             home_folder("Clips")
             click("Clip.mp4")
             if idle_video == "fullscreen-pause":
@@ -687,12 +687,15 @@ if __name__ == "__main__":
     mode.add_argument("--photo-scale", action="store_true", help="Change DPI while viewing, zooming and rotating a photo")
     mode.add_argument("--idle-video", choices=("pause", "fullscreen-pause", "end", "close", "decoder-crash", "manual-lock"),
                       help="Keep playing past two idle deadlines, then verify the terminal condition")
+    parser.add_argument("--idle-seconds", type=int, choices=(6, 30, 60), default=6,
+                        help="Set the isolated idle timer for the video regression")
     parser.add_argument("--cpu", action="store_true", help="Disable the GPU glass helper")
     parser.add_argument("--startup-timeout", type=float, default=12, help="Seconds to allow for the first UI frame")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
     report = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(), args.pip_only,
-                      args.startup_timeout, args.fullscreen_scale, args.cpu, args.photo_scale, args.idle_video)
+                      args.startup_timeout, args.fullscreen_scale, args.cpu, args.photo_scale, args.idle_video,
+                      args.idle_seconds)
     (args.results / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
     if args.idle_video:
         print(f"PASS native mobile Player idle inhibition and {args.idle_video}")

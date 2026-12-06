@@ -24,8 +24,11 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"theme": theme, "language": 0, "glass_motion": False,
-                                    "effects": 2 if maximum_startup or maximum_live else 1}))
+    preferences = {"theme": theme, "language": 0, "glass_motion": False,
+                   "effects": 2 if maximum_startup or maximum_live else 1}
+    if settings_scale:
+        preferences.update(glass_style=1, glass_dispersion=100)
+    settings.write_text(json.dumps(preferences))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
@@ -45,7 +48,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
         fixture = folder / ("Їжак Ω.txt" if files_ink else "Native scale.txt")
         fixture.write_text("Visible file on the native optical grid.\n")
     material = artifacts / "material.log"
-    if files_ink or panel_ink or home_ink or volumes_ink:
+    if files_ink or panel_ink or home_ink or volumes_ink or settings_scale:
         env.update(MAINLINE_MATERIAL_TRACE=str(material),
                    MAINLINE_MATERIAL_TEXT=files_ink or panel_ink or home_ink or "normal")
     if volumes_ink:
@@ -579,6 +582,53 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                           "keyboard_closed": True, "cleared": True})
             phases["live-search"] = phase
             capture("settings-search-returned", phase["shm"])
+            portrait = settings_view("glass controls", 1, (540, 1200), "normal", (540, 1200))
+            tap("Appearance", (540, 1200))
+            light = wait_for(lambda: control("Appearance", "Glass"), "Appearance glass settings", shell)
+            assert light.do_action(0)
+            for label in ("Light direction", "Light height", "Light strength"):
+                wait_for(lambda: control("Glass", label), f"mobile {label} control", shell)
+            assert all(control("Glass", label) is None for label in ("Rainbow", "Rainbow amount"))
+            refraction = wait_for(lambda: control("Glass", "Refraction"), "mobile refraction switch", shell)
+            assert refraction.do_action(0)
+            def refraction_disabled():
+                saved = json.loads(settings.read_text())
+                return saved if saved.get("glass_refraction") is False and saved.get("glass_mirror") is True else None
+            wait_for(refraction_disabled, "mobile refraction saved independently", shell)
+            reflection = wait_for(lambda: control("Glass", "Reflection on the glass"), "mobile reflection switch", shell)
+            assert reflection.do_action(0)
+            def reflection_disabled():
+                saved = json.loads(settings.read_text())
+                return saved if saved.get("glass_mirror") is False else None
+            saved = wait_for(reflection_disabled, "mobile reflection preference saved", shell)
+            assert {"glass_style", "glass_dispersion"}.isdisjoint(saved)
+            assert saved["glass_refraction"] is False
+            portrait.update({"retired_rainbow": True, "reflection_saved": saved["glass_mirror"],
+                             "refraction_saved": saved["glass_refraction"]})
+            capture("settings-light-and-glass", portrait["shm"])
+            maximum = wait_for(lambda: control("Glass", "Maximum"), "maximum material before shape previews", shell)
+            assert maximum.do_action(0)
+            wait_for(lambda: json.loads(settings.read_text()).get("effects") == 2, "Maximum saved", shell)
+            def lens_shape(label, name):
+                node = control("Glass", label)
+                return (node and node.get_state_set().contains(Atspi.StateType.CHECKED)
+                        and json.loads(settings.read_text()).get("app_icon_shape") == f"app-lens-{name}")
+            if not control("Glass", "Square"):
+                pointer.send("move 270 800 540 1200")
+                pointer.send("scroll 6")
+            for label, name in (("Square", "square"), ("Circle", "circle"),
+                                ("Symbol only", "symbol"), ("Continuous corners", "continuous")):
+                choice = wait_for(lambda: control("Glass", label), f"{label} shape control", shell)
+                assert choice.get_role() == Atspi.Role.RADIO_BUTTON and choice.do_action(0)
+                wait_for(lambda: lens_shape(label, name), f"{label} selected and saved", shell)
+            portrait["app_icon_shapes"] = ["square", "circle", "symbol", "continuous"]
+            if gpu:
+                for shape in ("square", "circle", "continuous"):
+                    wait_for(lambda: re.search(rf"app-lens-{shape} \d+ \d+ masked GG", material.read_text()),
+                             f"{shape} submitted to the shared shader", shell)
+                assert "app-lens-symbol" not in material.read_text()
+            capture("settings-app-icon-shapes", portrait["shm"])
+            phases["glass-controls"] = portrait
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
             return
 
@@ -591,20 +641,26 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             card = wait_for(lambda: home("Applications", "Bands fixture"), "external XDG search result", shell)
             phases["apps-350"] = verify_mobile_search(home, "Applications", "apps-350", 3.5, (1260, 2800), material_offset)
             area = card.get_extents(Atspi.CoordType.WINDOW)
-            icon_y = (area.height - 24) // 2 if area.height == 48 else 15
-            x, y = (math.floor(value * 3.5 + .5) for value in (area.x + 16, area.y + icon_y))
-            crop = (x, y, x + 84, y + 84)
+            row = area.height == 48
+            glyph = 24 if row else 36
+            icon_x, icon_y = (16, (area.height - 24) // 2) if row else ((area.width - glyph) // 2, 17)
+            x, y = (math.floor(value * 3.5 + .5) for value in (area.x + icon_x, area.y + icon_y))
+            physical = round(glyph * 3.5)
+            crop = (x, y, x + physical, y + physical)
             with Image.open(artifacts / "apps-350.png") as screen:
                 sample = screen.crop(crop).convert("RGB")
             sample.save(artifacts / "apps-xdg-350.png")
             red, green = [(int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)) for value in bands]
-            sharp = sum(sample.getpixel((col, row)) == (red, green)[((col - 8) // 2) % 2]
-                        for row in range(20, 64) for col in range(8, 76))
-            total = 44 * 68
+            stride = physical // 42
+            left, right = 4 * stride, 38 * stride
+            top, bottom = 10 * stride, 32 * stride
+            sharp = sum(sample.getpixel((col, py)) == (red, green)[((col - left) // stride) % 2]
+                        for py in range(top, bottom) for col in range(left, right))
+            total = (right - left) * (bottom - top)
             (artifacts / "xdg-350.json").write_text(json.dumps({"crop": crop, "exact_pixels": sharp,
                                                               "sampled_pixels": total}, indent=2) + "\n")
             assert sharp >= total * .95, (sharp, total)
-            assert f"mobile-apps-symbol {x} {y} 84 app-icon xdg\n" in material.read_text()
+            assert f"mobile-apps-symbol {x} {y} {physical} app-icon xdg\n" in material.read_text()
             assert card.do_action(0)
             wait_for(launched.exists, "Gio launched the selected .desktop entry", shell)
             assert wait_for(lambda: home("Applications", "Home"), "Apps Home key", shell).do_action(0)
@@ -697,13 +753,13 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
         resized_dock = wait_for(lambda: strip(180, (810, 1800), start), "rescaled dock while Foot is open", shell)
         assert dock["destination"] == resized_dock["destination"]
         run("grim", "-o", "HEADLESS-1", artifacts / "150-strip.png")
-        # The Home key is at the left of the mobile dock.
+        # Home is one 56 lp slot to the left of the single running app.
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         start = len(frames())
         traffic = trace.read_text()
         enter = re.compile(r"wl_pointer" + ID + r"\.enter\(\d+, " + re.escape(surface(traffic)) + r",")
         offset = len(traffic)
-        pointer.send("move 36 1156 540 1200")
+        pointer.send("move 214 1156 540 1200")
         wait_for(lambda: enter.search(trace.read_text()[offset:]), "pointer on the resized dock", shell)
         pointer.send("press")
         pointer.send("release")

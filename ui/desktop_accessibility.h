@@ -702,6 +702,7 @@ static int accessible_toggle(const App *a, int action)
 {
     switch (action) {
     case A_GLASS_MIRROR: return glass_mirror_wanted;
+    case A_GLASS_REFRACTION: return glass_refraction_wanted;
     case A_GLASS_MOTION: return a->glass_motion&&(!desktop_glass_fixed(a)||desktop_motion_present());
     case A_GLASS_GPU: return gg.ready;
     case A_QS_WIFI: return a->wifi_on;
@@ -871,6 +872,7 @@ static void accessible_sync(App *a)
         if (!label || !*label) continue;
         Button *button = &a->buttons[i];
         bool effect = button->action >= A_EFFECTS && button->action < A_EFFECTS + FX_COUNT;
+        bool lens = button->action >= D_APP_LENS && button->action < D_APP_LENS + APP_LENS_COUNT;
         bool animation = button->action >= A_ANIMATION_ITEM && button->action < A_ANIMATION_ITEM + ANIMATION_COUNT;
         bool language = button->action >= A_LANGUAGE_ITEM && button->action < A_LANGUAGE_ITEM + LANGUAGE_COUNT;
         const Theme *theme = accessible_theme(a, button->action);
@@ -890,7 +892,7 @@ static void accessible_sync(App *a)
             g_strcmp0(atk_object_get_name(ATK_OBJECT(node)), label)) {
             accessible_trim(accessible_page, seen);
             AtkRole role = entry ? ATK_ROLE_ENTRY : slider ? ATK_ROLE_SLIDER :
-                (effect || theme || animation || language) ? ATK_ROLE_RADIO_BUTTON :
+                (effect || lens || theme || animation || language) ? ATK_ROLE_RADIO_BUTTON :
                 toggle >= 0 ? ATK_ROLE_TOGGLE_BUTTON : ATK_ROLE_PUSH_BUTTON;
             GType type = entry ? mainline_entry_get_type() : slider ? mainline_slider_get_type() : mainline_button_get_type();
             node = (MainlineAccessible *)accessible_object(type, role, label);
@@ -924,6 +926,7 @@ static void accessible_sync(App *a)
             }
         }
         bool checked = (effect && button->action == A_EFFECTS + (int)ui_effects) || (theme && desktop_theme_selected(a,theme)) ||
+            (lens && button->action == D_APP_LENS + mainline_app_lens_shape) ||
             (animation && button->action == A_ANIMATION_ITEM + (int)a->animation) ||
             (language && button->action == A_LANGUAGE_ITEM + (int)ui_language) ||
             (toggle > 0 && button->enabled);

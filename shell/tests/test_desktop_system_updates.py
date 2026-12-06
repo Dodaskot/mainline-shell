@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 from argparse import Namespace
+import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +32,7 @@ class SystemUpdatesTests(unittest.TestCase):
              "bash 1 -> 2\npython 1 -> 2\npython 1 -> 2\n", 0, 2),
             (updates.Backend("pacman", "/usr/bin/pacman", "/usr/bin/checkupdates"), "", 2, 0),
             (updates.Backend("pacman", "/usr/bin/pacman"), "", 1, 0),
+            (updates.Backend("pacman", "/usr/bin/pacman"), "firefox 146.0.1-1 -> 161.0.1-1 [ignored]\n", 0, 0),
             (updates.Backend("APT", "/usr/bin/apt-get"),
              "2 upgraded, 1 newly installed, 0 to remove and 5 not upgraded.\n", 0, 2),
             (updates.Backend("DNF", "/usr/bin/dnf5"), "python.x86_64\npython.i686\npython.x86_64\n", 0, 2),
@@ -79,6 +82,27 @@ class SystemUpdatesTests(unittest.TestCase):
                 patch.object(updates.subprocess, "run", return_value=Namespace(returncode=1)) as run:
             self.assertEqual(updates.run_in_terminal(), 1)
         run.assert_called_once_with(["refresh"], check=False)
+
+    def test_reads_zero_from_the_shared_cache_without_a_query(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(updates, "check", return_value={
+                "state": "ready", "count": 0}) as query:
+            directory = Path(work)
+            first = updates.refresh(directory)
+            self.assertEqual(first["count"], 0)
+            self.assertEqual(updates.refresh(directory), first)
+            self.assertEqual(json.loads((directory / "system-updates.json").read_text()), first)
+            query.assert_called_once()
+
+    def test_retries_an_old_error_and_rejects_an_invalid_ready_result(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(updates, "check", return_value={
+                "state": "unsupported"}) as query:
+            directory = Path(work)
+            target = directory / "system-updates.json"
+            target.write_text(json.dumps({"state": "error", "checked_at": 1}))
+            self.assertEqual(updates.refresh(directory)["state"], "unsupported")
+            target.write_text(json.dumps({"state": "ready", "checked_at": int(updates.time.time())}))
+            self.assertEqual(updates.refresh(directory)["state"], "unsupported")
+            self.assertEqual(query.call_count, 2)
 
 
 if __name__ == "__main__":

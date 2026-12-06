@@ -6,6 +6,7 @@
 
 #include <drm_fourcc.h>
 #include <fontconfig/fontconfig.h>
+#include <librsvg/rsvg.h>
 #include <pango/pangocairo.h>
 #include <wlr/interfaces/wlr_buffer.h>
 
@@ -292,23 +293,42 @@ static void caption_material_tint(cairo_surface_t *surface, uint32_t tint) {
 	cairo_surface_mark_dirty(surface);
 }
 
+static cairo_surface_t *caption_canonical_artwork(const char *root, const char *name, int pixels) {
+	char path[PATH_MAX];
+	int length = snprintf(path, sizeof(path), "%s/icons/scalable/svg/%s.svg", root, name);
+	if (length < 0 || (size_t)length >= sizeof(path)) return NULL;
+	RsvgHandle *geometry = rsvg_handle_new_from_file(path, NULL);
+	if (!geometry) return NULL;
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixels, pixels);
+	cairo_t *cr = cairo_create(surface);
+	const RsvgRectangle viewport = {0, 0, pixels, pixels};
+	bool ok = rsvg_handle_render_document(geometry, cr, &viewport, NULL) &&
+		cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	cairo_destroy(cr);
+	g_object_unref(geometry);
+	if (ok) return surface;
+	cairo_surface_destroy(surface);
+	return NULL;
+}
+
 static cairo_surface_t *caption_material(enum caption_target target, bool maximized, int pixels, bool light,
 		uint32_t tint) {
 	static const char *const names[] = {"gtk-caption-minimize", "gtk-caption-maximize", "gtk-caption-close"};
 	static struct { const char *name; int pixels; bool light; uint32_t tint; cairo_surface_t *surface; } cache[24];
-	static int count;
+	static size_t next;
 	const char *name = target == CAPTION_TARGET_MAXIMIZE && maximized ? "gtk-caption-restore" :
 		names[target == CAPTION_TARGET_MINIMIZE ? 0 : target == CAPTION_TARGET_MAXIMIZE ? 1 : 2];
 	tint = caption_material_tinted() ? tint | 0xff000000u : 0;
-	for (int i = 0; i < count; ++i) {
+	for (size_t i = 0; i < sizeof(cache) / sizeof(*cache); ++i) {
 		if (cache[i].name == name && cache[i].pixels == pixels && cache[i].light == light && cache[i].tint == tint) {
 			return cache[i].surface;
 		}
 	}
 	const char *root = caption_material_root();
 	char path[PATH_MAX];
-	cairo_surface_t *surface = NULL;
-	if (root && pixels > 0 && pixels <= 512 &&
+	if (!root || pixels < 1 || pixels > 512) return NULL;
+	cairo_surface_t *surface = caption_canonical_artwork(root, name, pixels);
+	if (!surface &&
 			snprintf(path, sizeof(path), "%s/icons/compact/png/%d/%s.png", root, pixels, name) < (int)sizeof(path) &&
 			!access(path, R_OK)) {
 		surface = cairo_image_surface_create_from_png(path);
@@ -322,9 +342,9 @@ static cairo_surface_t *caption_material(enum caption_target target, bool maximi
 			caption_material_deepen(surface);
 		}
 	}
-	if (count < (int)(sizeof(cache) / sizeof(cache[0]))) {
-		cache[count++] = (typeof(cache[0])){name, pixels, light, tint, surface};
-	}
+	size_t slot = next++ % (sizeof(cache) / sizeof(*cache));
+	if (cache[slot].surface) cairo_surface_destroy(cache[slot].surface);
+	cache[slot] = (typeof(cache[0])){name, pixels, light, tint, surface};
 	return surface;
 }
 
@@ -443,11 +463,10 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 	cairo_save(cr);
 	cairo_translate(cr, x + (w - glyph) / 2,
 		y + (CAPTION_BUTTON_HEIGHT - glyph) / 2 + (pushed ? 1 : 0));
-	/* A hot Close keeps its red vector glyph on the red glow. */
 	uint32_t face = palette->glass;
 	bool light = ((face >> 16 & 255) * 299 + (face >> 8 & 255) * 587 + (face & 255) * 114) / 1000 > 140;
-	if (close_hot || !caption_material_glyph(cr, target, visual->maximized, glyph,
-			visual->focused || hover ? 1 : .86, light, palette->accent)) {
+	if (!caption_material_glyph(cr, target, visual->maximized, glyph,
+			visual->focused || hover ? 1 : .86, light, close_hot ? ink : palette->accent)) {
 		cairo_scale(cr, glyph / 24, glyph / 24);
 		cairo_set_source_rgba(cr, CAPTION_RGB(ink), visual->focused || hover ? 1 : .86);
 		caption_glyph(cr, target, visual->maximized);

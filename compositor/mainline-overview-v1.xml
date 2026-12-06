@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mainline_overview_v1">
   <copyright>SPDX-License-Identifier: MIT</copyright>
-  <interface name="mainline_overview_v1" version="1">
-    <description summary="private compositor-rendered previews for the desktop overview">
-      This interface belongs to the compositor's desktop chrome connection.
+  <interface name="mainline_overview_v1" version="2">
+    <description summary="private compositor-rendered window previews">
+      This interface belongs to the compositor's shell connection.
       A preview displays inside an owned layer-shell overview surface.
     </description>
     <request name="destroy" type="destructor"/>
@@ -12,7 +12,7 @@
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
   </interface>
-  <interface name="mainline_overview_view_v1" version="1">
+  <interface name="mainline_overview_view_v1" version="2">
     <description summary="replace the visible preview slots atomically">
       Slot geometry is in logical coordinates relative to the overview surface.
       Each commit replaces the previous slots. Windows closed or unavailable
@@ -27,5 +27,29 @@
       <arg name="height" type="int"/>
     </request>
     <request name="commit"/>
+    <request name="set_toplevel_slot" since="2">
+      <description summary="place a window identified by its foreign toplevel handle">
+        The window argument is a zwlr_foreign_toplevel_handle_v1 from this
+        connection. The preview keeps its proportions as it crosses an edge
+        of the overview.
+      </description>
+      <arg name="window" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+  </interface>
+  <interface name="mainline_preview_privacy_v1" version="1">
+    <description summary="control preview visibility for your own surface">
+      Suppression applies to the entire toplevel rooted at this wl_surface.
+      It takes effect immediately and remains in effect until reverted or the
+      surface is destroyed. Destroying this manager does not clear it.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="set_hidden">
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="hidden" type="uint"/>
+    </request>
   </interface>
 </protocol>

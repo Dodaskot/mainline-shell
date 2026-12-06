@@ -56,10 +56,9 @@ static void desktop_system_read_storage(void){
     if(!path)path="";
     copy(desktop_system_storage.home,sizeof(desktop_system_storage.home),path);
     desktop_system_storage.free_space[0]=0;
-    struct statvfs results;
-    if(path[0]&&statvfs(path,&results)==0&&results.f_frsize&&results.f_bavail<=UINT64_MAX/results.f_frsize)
-        human_bytes((uint64_t)results.f_bavail*results.f_frsize,desktop_system_storage.free_space,
-                    sizeof(desktop_system_storage.free_space));
+    uint64_t available;
+    if(native_storage_space(path,&available))
+        human_bytes(available,desktop_system_storage.free_space,sizeof(desktop_system_storage.free_space));
 }
 
 static void desktop_system_read(App *a){

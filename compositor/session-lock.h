@@ -260,19 +260,22 @@ static void idle_check_buffer(struct wlr_scene_buffer *buffer, int x, int y, voi
 }
 
 static void mainline_idle_update_inhibition(struct mainline_server *server) {
-	struct idle_visible visible = { .manager = server->idle_inhibit };
-	if (!server->locked && !wl_list_empty(&server->idle_inhibit->inhibitors)) {
-		struct mainline_output *output;
-		wl_list_for_each(output, &server->outputs, link) {
-			if (!output->wlr_output->enabled) continue;
+	bool found = false;
+	bool check = !server->locked && !wl_list_empty(&server->idle_inhibit->inhibitors);
+	struct mainline_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct idle_visible visible = { .manager = server->idle_inhibit };
+		if (check && output->wlr_output->enabled) {
 			struct wlr_scene_output *scene = wlr_scene_get_scene_output(server->scene, output->wlr_output);
 			if (scene) wlr_scene_output_for_each_buffer(scene, idle_check_buffer, &visible);
-			if (visible.found) break;
 		}
+		parent_idle_output(output, visible.found);
+		found |= visible.found;
+		if (found && !server->parent_idle_manager) break;
 	}
-	if (visible.found == server->idle_inhibited) return;
-	server->idle_inhibited = visible.found;
-	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, visible.found);
+	if (found == server->idle_inhibited) return;
+	server->idle_inhibited = found;
+	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, found);
 	/* Start a fresh timeout when the last visible inhibitor stops. */
 	server->idle_last = mainline_idle_now();
 }

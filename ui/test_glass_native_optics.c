@@ -15,7 +15,7 @@ static uint32_t room[MAX_WIDTH*MAX_HEIGHT], frame[MAX_WIDTH*MAX_HEIGHT], under[M
 static uint8_t readback[MAX_WIDTH*MAX_HEIGHT*4];
 
 typedef struct {int width,height;} Size;
-typedef struct {float azimuth,slope;} Pose;
+typedef struct {float azimuth,slope;uint32_t surface_flags;} Pose;
 typedef struct {unsigned changed,inlay,large,large_inlay,max_delta;} Difference;
 
 static void paint_backing(Size size){
@@ -86,6 +86,7 @@ static void render(Size source,Size output,bool project,const Pose *poses,int co
     for(int i=0;i<count;i++){
         GgShared pose={.view_serial=1,.view_slope={poses[i].slope,poses[i].slope*.25f}};
         gg_view_pose(&gpu,&pose,1);
+        gg_surface_policy(&gpu,poses[i].surface_flags);
         gg_draw_optics(&gpu,&gg_look_default,poses[i].azimuth,36.f,.86f,target,0,output.width,output.height);
         read_pixels(target,output,pixels+(size_t)i*output.width*output.height);
     }
@@ -144,6 +145,8 @@ static void render_service(const char *helper,Size canvas,Size output,const Pose
     }
     for(int i=0;i<count;i++){
         unsigned flags=GG_OUT|(i?0:GG_UPLOAD_FRAME|GG_UPLOAD_UNDER|GG_NEW_PANES);
+        if(i&&poses[i].surface_flags!=poses[i-1].surface_flags)flags|=GG_NEW_PANES;
+        shared->surface_flags=poses[i].surface_flags;
         GgMsg command={.magic=GG_MAGIC,.flags=flags,.azimuth=poses[i].azimuth,.height=36.f,.power=.86f,
                        .serial=(unsigned)i+1};
         shared->view_serial=command.serial;
@@ -204,15 +207,68 @@ static void save(const char *dir,const char *name,const uint32_t *pixels,Size si
     assert(fclose(file)==0);
 }
 
+static void check_surface_policy(const char *artifacts,const char *helper,Size canvas,Size output,
+                                 uint32_t *frames){
+    const Pose cycle[]={
+        {28.f,0.f,0},{28.f,0.f,GG_NO_SURFACE_REFLECTIONS},
+        {28.f,0.f,GG_NO_REFRACTION},{28.f,0.f,0}
+    };
+    if(helper)render_service(helper,canvas,output,cycle,4,frames);
+    else render(canvas,output,true,cycle,4,frames);
+    size_t count=(size_t)output.width*output.height;
+    Difference reflection=compare(frames,output,frames+count,output);
+    Difference refraction=compare(frames,output,frames+2*count,output);
+    Difference independent=compare(frames+count,output,frames+2*count,output);
+    Difference restored=compare(frames,output,frames+3*count,output);
+    printf("%s surface policy · reflection %u (%u inlay) · refraction %u (%u inlay) · distinct %u · restored %u\n",
+           helper?"service":"direct",reflection.changed,reflection.inlay,
+           refraction.changed,refraction.inlay,independent.changed,restored.changed);
+    assert(reflection.changed>100&&reflection.inlay>20&&refraction.changed>100&&refraction.inlay>20);
+    assert(independent.changed>100&&restored.changed==0);
+    if(helper||!artifacts)return;
+    save(artifacts,"surface-reflections-disabled",frames+count,output);
+    save(artifacts,"surface-refraction-disabled",frames+2*count,output);
+}
+
+static unsigned upper_highlight(const uint32_t *pixels,Size output){
+    unsigned strength=0;
+    for(int y=72;y<91;y++){
+        for(int x=20;x<140;x++){
+            uint32_t rgb=pixels[(size_t)y*output.width+x];
+            unsigned value=(54u*(rgb>>16&255u)+183u*(rgb>>8&255u)+19u*(rgb&255u))/256u;
+            if(value>225u)strength+=value-225u;
+        }
+    }
+    return strength;
+}
+
+static void check_soft_surface(const char *artifacts,const char *helper,Size canvas,Size output,
+                               uint32_t *frames){
+    const Pose cycle[]={{315.f,0.f,0},{315.f,0.f,GG_SOFT_SURFACE}};
+    if(helper)render_service(helper,canvas,output,cycle,2,frames);
+    else render(canvas,output,true,cycle,2,frames);
+    size_t count=(size_t)output.width*output.height;
+    Difference diff=compare(frames,output,frames+count,output);
+    unsigned original=upper_highlight(frames,output),soft=upper_highlight(frames+count,output);
+    printf("%s soft glass · changed %u (%u inlay) · upper highlight energy %u → %u\n",
+           helper?"service":"direct",diff.changed,diff.inlay,original,soft);
+    assert(diff.changed>100&&diff.inlay>20&&soft<original);
+    if(!helper){
+        save(artifacts,"upper-highlight-original",frames,output);
+        save(artifacts,"upper-highlight-soft",frames+count,output);
+    }
+}
+
 int main(int argc,char **argv){
     static uint32_t reference[3*MAX_WIDTH*MAX_HEIGHT],separate[3*MAX_WIDTH*MAX_HEIGHT];
     static uint32_t service_reference[3*MAX_WIDTH*MAX_HEIGHT];
+    static uint32_t policies[4*MAX_WIDTH*MAX_HEIGHT];
     static uint32_t coarse[CANVAS_WIDTH*CANVAS_HEIGHT];
     assert(argc<=3);
     const char *artifacts=argc>1&&argv[1][0]?argv[1]:NULL;
     const char *helper=argc>2?argv[2]:NULL;
     const Size canvas={CANVAS_WIDTH,CANVAS_HEIGHT};
-    const Pose poses[]={{28.f,0.f},{235.f,.56f},{28.f,0.f}};
+    const Pose poses[]={{28.f,0.f,0},{235.f,.56f,0},{28.f,0.f,0}};
     const int scales[]={100,125,150,200};
     render(canvas,canvas,false,poses,1,coarse);
     save(artifacts,"legacy-rest",coarse,canvas);
@@ -240,6 +296,8 @@ int main(int argc,char **argv){
             save(artifacts,"native-tilt",reference+count,output);
             save(artifacts,"projected-rest",separate,output);
             save(artifacts,"projected-tilt",separate+count,output);
+            check_surface_policy(artifacts,NULL,canvas,output,policies);
+            check_soft_surface(artifacts,NULL,canvas,output,policies);
             if(helper){
                 render_service(helper,output,output,poses,3,service_reference);
                 render_service(helper,canvas,output,poses,3,separate);
@@ -258,6 +316,8 @@ int main(int argc,char **argv){
                 save(artifacts,"service-rest",separate,output);
                 save(artifacts,"service-tilt",separate+count,output);
                 assert(rest.inlay==0&&tilt.inlay==0);
+                check_surface_policy(artifacts,helper,canvas,output,policies);
+                check_soft_surface(artifacts,helper,canvas,output,policies);
             }
         }
     }

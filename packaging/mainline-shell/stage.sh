@@ -17,6 +17,7 @@ share="$dest$prefix/share"
 install -Dm755 "$root/ui/mainline-shell" "$lib/mainline-shell"
 install -Dm755 "$root/ui/mainline-shell-unlock" "$lib/mainline-shell-unlock"
 install -Dm644 "$root/shell/session/desktop_sleep.py" "$lib/desktop_sleep.py"
+install -Dm644 "$root/shell/session/desktop_system_updates.py" "$lib/desktop_system_updates.py"
 install -Dm644 "$here/pam/mainline-shell" "$dest/etc/pam.d/mainline-shell"
 install -Dm755 "$root/ui/mainline-shell-keyboard" "$lib/mainline-shell-keyboard"
 install -Dm755 "$root/ui/mainline-shell-output-modes" "$lib/mainline-shell-output-modes"
@@ -78,6 +79,7 @@ else
     fi
 fi
 install -Dm644 "$root/shell/session/mainline-shell.svg" "$share/icons/hicolor/scalable/apps/mainline-shell.svg"
+install -Dm644 "$root/ui/materials/icons/scalable/svg/browser.svg" "$share/icons/hicolor/scalable/apps/org.dodaskot.MainlineShell.Browser.svg"
 greeter="$share/sddm/themes/mainline-shell"
 for file in Main.qml Tones.qml Surface.qml LoginButton.qml Backdrop.qml PinPad.qml SignInIcon.qml LockCover.qml StatusRow.qml TouchKeyboard.qml metadata.desktop theme.conf; do
     install -Dm644 "$root/shell/greeter/$file" "$greeter/$file"

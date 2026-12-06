@@ -7,8 +7,11 @@ enum {
     MOBILE_HOME_STATUS_HEIGHT = 42, MOBILE_APPS_TOP = 146, MOBILE_OVERVIEW_TOP = 126,
     MOBILE_KEY_ROW = 62, MOBILE_KEY_GAP = 6,
     MOBILE_HOME_TITLE_FONT = 1, MOBILE_HOME_CLOCK_FONT = 2,
-    MOBILE_TABLET_WIDTH = 720, MOBILE_APPS_SIDE_KEYBOARD = 314,
+    MOBILE_APPS_SIDE_KEYBOARD = 314,
     MOBILE_APPS_MIN_KEY_ROW = 24, MOBILE_APPS_COMPACT_GAP = 4,
+    MOBILE_APP_MIN_CELL_LP = 84, MOBILE_APP_MAX_CELL_LP = 120,
+    MOBILE_APP_CELL_HEIGHT_LP = 104, MOBILE_APP_LENS_LP = 62,
+    MOBILE_APP_GLYPH_LP = 36,
 };
 
 typedef struct {int columns,width,height,left,step;} MobileHomeGrid;
@@ -23,15 +26,16 @@ static bool mobile_home_fixed(const App *a){
 static int mobile_home_width(void){return MIN(CW,desktop_file_output_width);}
 static int mobile_home_height(void){return MIN(CH,desktop_file_output_height);}
 
-static MobileHomeGrid mobile_home_grid(int width_available){
+static MobileHomeGrid mobile_app_grid(int width_available){
     int inner=width_available-2*MOBILE_PAGE_MARGIN_LP;
-    bool wide=desktop_file_output_width>=MOBILE_TABLET_WIDTH||mobile_home_width()>mobile_home_height();
-    int capacity=(inner+MOBILE_GRID_GAP_LP)/(MOBILE_CARD_MIN_WIDTH_LP+MOBILE_GRID_GAP_LP);
-    int columns=CLAMP(capacity,1,wide?4:2);
-    int width=MIN(MOBILE_CARD_MAX_WIDTH_LP,(inner-MOBILE_GRID_GAP_LP*(columns-1))/columns);
-    int height=(2*width+1)/3;
+    int letters=canvas_units_ceil(desktop_single_line("MMMMM",MOBILE_FONT_SECONDARY,-1)->measured);
+    int minimum=MAX(MOBILE_APP_MIN_CELL_LP,MAX(MOBILE_CONTROL_LP,letters+8));
+    int capacity=(inner+MOBILE_GRID_GAP_LP)/(minimum+MOBILE_GRID_GAP_LP);
+    int columns=MAX(1,capacity);
+    int width=MIN(MOBILE_APP_MAX_CELL_LP,(inner-MOBILE_GRID_GAP_LP*(columns-1))/columns);
     int left=(width_available-width*columns-MOBILE_GRID_GAP_LP*(columns-1))/2;
-    return (MobileHomeGrid){columns,width,height,left,height+MOBILE_GRID_GAP_LP};
+    return (MobileHomeGrid){columns,width,MOBILE_APP_CELL_HEIGHT_LP,left,
+                           MOBILE_APP_CELL_HEIGHT_LP+MOBILE_GRID_GAP_LP};
 }
 
 static int mobile_home_nav_top(const App *a){
@@ -50,11 +54,11 @@ static MobileAppsLayout mobile_apps_layout(const App *a){
 
     int keyboard_width=width-16,top=bottom-mobile_apps_keyboard_height(key_height);
     const int side_reservation=MOBILE_APPS_SIDE_KEYBOARD+8;
-    bool short_stack=top-MOBILE_APPS_TOP-MOBILE_GRID_GAP_LP<mobile_home_grid(width).height;
-    if(short_stack&&width-side_reservation>=2*MOBILE_PAGE_MARGIN_LP+MOBILE_CARD_MIN_WIDTH_LP){
+    bool short_stack=top-MOBILE_APPS_TOP-MOBILE_GRID_GAP_LP<MOBILE_APP_CELL_HEIGHT_LP;
+    if(short_stack&&width-side_reservation>=2*MOBILE_PAGE_MARGIN_LP+MOBILE_APP_MIN_CELL_LP){
         layout.view.w=width-side_reservation;
         keyboard_width=MOBILE_APPS_SIDE_KEYBOARD;
-        if(layout.view.h<mobile_home_grid(layout.view.w).height){
+        if(layout.view.h<MOBILE_APP_CELL_HEIGHT_LP){
             layout.compact=true;
             layout.search_y=MOBILE_HOME_STATUS_HEIGHT;
             layout.view.y=layout.search_y+MOBILE_CONTROL_LP+MOBILE_APPS_COMPACT_GAP;
@@ -81,7 +85,7 @@ static MobileAppsLayout mobile_apps_layout(const App *a){
 }
 
 static MobileHomeGrid mobile_apps_grid(MobileAppsLayout layout){
-    if(!layout.compact)return mobile_home_grid(layout.view.w);
+    if(!layout.compact)return mobile_app_grid(layout.view.w);
     return (MobileHomeGrid){1,layout.view.w-2*MOBILE_PAGE_MARGIN_LP,MOBILE_CONTROL_LP,MOBILE_PAGE_MARGIN_LP,
                            MOBILE_CONTROL_LP+MOBILE_APPS_COMPACT_GAP};
 }
@@ -267,9 +271,10 @@ static void mobile_home_status(App *a,const char *clock){
     register_labeled_button(a,(Rect){w-x-112,0,112+x,MOBILE_HOME_STATUS_HEIGHT-4},D_DOCK_PANEL,true,0,desktop_tab_label(TAB_TOOLS));
 }
 
-/* The bar: Home, the open applications, Apps (mobile_dock.h). It stands at one place on every page and under an
+/* The bar: Home, the open applications, Apps (mobile_dock.h). It stands at one place on every page and over an
    external application, and is never drawn a second time. */
 static void mobile_home_nav(App *a){
+    if(mobile_dock_alone&&mobile_dock.fullscreen_hidden){mobile_dock.body=(Rect){0};return;}
     Rect bar={MOBILE_PAGE_MARGIN_LP,mobile_home_nav_top(a),mobile_home_width()-2*MOBILE_PAGE_MARGIN_LP,MOBILE_BAR_LP};
     mobile_dock_draw(a,bar,false);
     if(a->nav_mode==NAV_GESTURES){
@@ -303,26 +308,24 @@ static void mobile_home_card_shadow(App *a,GgPane *pane){
     }
 }
 
-static void mobile_home_card(App *a,Rect r,int id,int glyph,int tone,const char *title,const char *detail,
-                             const DesktopApp *entry){
-    int panes_before=gg_count;
-    desktop_settings_tile(a,r,id,18,tone);
-    if(ui_theme->material==MATERIAL_DAYLIGHT&&gg_mode&&gg_readable()&&gg_count==panes_before+1){
-        GgPane *pane=&gg.panes[panes_before];
-        if(pane->kind==GG_INLAID_BUTTON&&pane->glow[3]>0.f)
-            mobile_home_card_shadow(a,pane);
-    }
+static void mobile_app_card(App *a,Rect r,int id,int glyph,const char *title,const DesktopApp *entry){
     bool row=r.h==MOBILE_CONTROL_LP;
-    int icon_y=r.y+(row?(r.h-MOBILE_ICON_LP)/2:15);
+    Rect lens=row?(Rect){r.x+9,r.y+5,38,38}:
+                  (Rect){r.x+(r.w-MOBILE_APP_LENS_LP)/2,r.y+4,MOBILE_APP_LENS_LP,MOBILE_APP_LENS_LP};
+    if(row)mobile_home_neutral_tile(a,r,id,14);
+    ml_optical_hit=r;
+    mainline_app_lens(a,lens,mainline_app_lens_shape);
+    int size=row?MOBILE_ICON_LP:MOBILE_APP_GLYPH_LP;
+    int icon_x=row?r.x+16:lens.x+(lens.w-size)/2;
+    int icon_y=lens.y+(lens.h-size)/2;
     if(entry&&entry->has_icon){
-        bool refracted=gg_mode&&ui_effects==FX_MAX&&!gg_matte_page();
-        if(refracted||!desktop_fixed_queue_image(a,glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE,entry->icon_path))
-            desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);
-    }else mobile_fixed_icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
-    Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+16,r.y+43,r.w-32,detail?24:40};
-    mobile_home_label(a,label,MOBILE_FONT_BODY,detail?1:2,TEXT,title,false);
-    if(detail)mobile_home_label(a,(Rect){r.x+16,r.y+65,r.w-32,r.h-68},MOBILE_FONT_SECONDARY,2,MUTED,detail,false);
-    register_labeled_button(a,r,id,true,0,title);
+        if(!desktop_fixed_queue_image(a,glyph,icon_x,icon_y,size,ORANGE,entry->icon_path))
+            desktop_app_icon(a,icon_x,icon_y,size,entry);
+    }else mobile_fixed_icon(a,glyph,icon_x,icon_y,size,ORANGE);
+    ml_optical_hit=(Rect){0};
+    Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+2,lens.y+lens.h+2,r.w-4,r.y+r.h-lens.y-lens.h-2};
+    mobile_home_label(a,label,row?MOBILE_FONT_BODY:MOBILE_FONT_SECONDARY,2,TEXT,title,!row);
+    desktop_app_lens_button(a,r,lens,id,title);
 }
 
 static Rect mobile_home_card_rect(MobileHomeGrid grid,int index,int y){
@@ -344,12 +347,11 @@ static void mobile_home_media(App *a,Rect row){
     mobile_home_button(a,next,A_QS_MEDIA_NEXT,ICON_NEXT,tr("Next"),desktop_media_allowed(a,A_QS_MEDIA_NEXT));
 }
 
-/* The phone's Home (2026-12-04, the owner's reference): no page title, date or Settings key at the top; a large
-   glass clock card with the time across it and the date under it, the search, Favorites as bold-headed coloured
-   glass tiles across the whole width, and Continue as one grouped card of rows. The owner chose full-width tiles
-   over the 144-192 lp compact card bounds; sizes stay in logical pixels, and landscape reflows into two panes. */
+/* Home keeps its primary controls and readings in the leading column.
+   Favorites and Continue move to the other column when the viewport allows it. */
 enum {
-    MOBILE_HOME_CLOCK_LP=176, MOBILE_HOME_SEARCH_LP=56, MOBILE_HOME_SECTION_LP=48, MOBILE_HOME_ROW_LP=72,
+    MOBILE_HOME_CLOCK_LP=144, MOBILE_HOME_CLOCK_SHORT_LP=96, MOBILE_HOME_SEARCH_LP=56,
+    MOBILE_HOME_SECTION_LP=48, MOBILE_HOME_ROW_LP=72,
     MOBILE_FAVORITE_WIDE_LP=200, MOBILE_FAVORITE_NARROW_LP=140, MOBILE_FAVORITE_MIN_HEIGHT_LP=140,
     MOBILE_FAVORITE_MAX_HEIGHT_LP=176, MOBILE_FAVORITE_ICON_LP=44, MOBILE_HOME_ROW_ICON_LP=40,
     MOBILE_HOME_SIDE_LP=720, MOBILE_HOME_SECTION_GAP=22,
@@ -367,14 +369,65 @@ static MobileHomeGrid mobile_favorites_grid(int x,int width){
     return (MobileHomeGrid){columns,tile,height,x,height+gap};
 }
 
+static bool mobile_home_clock_digits(App *a,Rect area,const char *clock)
+{
+    if(strlen(clock)!=5||clock[2]!=':')return false;
+    int advance=4*ML_CLOCK_DIGIT_ADVANCE+ML_CLOCK_COLON_ADVANCE;
+    int size=MIN(MIN(area.h,82),area.w*ML_CLOCK_MARK_HEIGHT/advance);
+    if(size<1)return false;
+    char names[5][GG_ICON_NAME];
+    const MlIconGeometry *geometry[5];
+    for(int i=0;i<5;i++){
+        if(i!=2&&(clock[i]<'0'||clock[i]>'9'))return false;
+        if(i==2)copy(names[i],sizeof(names[i]),"clock-mark-colon");
+        else snprintf(names[i],sizeof(names[i]),"clock-mark-%c",clock[i]);
+        geometry[i]=ml_icon_geometry(names[i],nx(size));
+        if(!geometry[i])return false;
+    }
+    int left=area.x+(area.w-advance*size/ML_CLOCK_MARK_HEIGHT)/2;
+    int top=area.y+(area.h-size)/2;
+    int cursor=0;
+    unsigned recorded=ml_glass_icon_recording?ml_glass_icon_recording->count:0;
+    if(ml_glass_icon_recording&&(ml_glass_icon_recording!=&gg_page_icons||gg.masked_clock)){
+        bool complete=true;
+        for(int i=0;i<5&&complete;i++){
+            complete=mainline_record_glass_icon(a,names[i],
+                (Rect){left+cursor*size/ML_CLOCK_MARK_HEIGHT,top,size,size},255);
+            cursor+=i==2?ML_CLOCK_COLON_ADVANCE:ML_CLOCK_DIGIT_ADVANCE;
+        }
+        if(complete)return true;
+        ml_glass_icon_recording->count=recorded;
+    }
+    Bounds clip=canvas_bounds(a);
+    cursor=0;
+    for(int i=0;i<5;i++){
+        const MlIconLayer *layer=&geometry[i]->layers[0];
+        const GgMask *mask=&layer->mask;
+        int x0=nx(left+cursor*size/ML_CLOCK_MARK_HEIGHT),y0=nx(top),pitch=mask->size+2*GG_MASK_GUTTER;
+        for(int y=MAX(y0,clip.y0);y<MIN(y0+mask->size,clip.y1);y++){
+            uint32_t *target=a->pixels+(size_t)y*NW;
+            const _Float16 *shape=mask->pixels+2*((size_t)(y-y0+1)*pitch+1);
+            for(int x=MAX(x0,clip.x0);x<MIN(x0+mask->size,clip.x1);x++){
+                unsigned coverage=(unsigned)(214.f*(float)shape[2*(x-x0)+1]+.5f);
+                if(coverage)target[x]=canvas_blend(target[x],layer->pigment,coverage);
+            }
+        }
+        cursor+=i==2?ML_CLOCK_COLON_ADVANCE:ML_CLOCK_DIGIT_ADVANCE;
+    }
+    return true;
+}
+
 static void mobile_home_clock(App *a,Rect card,const char *clock,const char *date){
     mobile_home_neutral_tile(a,card,0,26);
-    int font=MOBILE_FONT_HERO;
-    if(desktop_layout(clock,font,-1,1,nx(mobile_label_step(font)),true)->measured>nx(card.w-24))font=3;
-    int step=mobile_label_step(font),date_step=mobile_label_step(MOBILE_FONT_HERO_DATE);
-    int y=card.y+(card.h-step-date_step)/2-4;
-    mobile_home_label(a,(Rect){card.x+12,y,card.w-24,step},font,1,TEXT,clock,true);
-    mobile_home_label(a,(Rect){card.x+12,y+step,card.w-24,date_step+4},MOBILE_FONT_HERO_DATE,1,TEXT,date,true);
+    mobile_home_button(a,(Rect){card.x+card.w-MOBILE_CONTROL_LP-8,card.y+8,MOBILE_CONTROL_LP,MOBILE_CONTROL_LP},
+                       D_SETTINGS,ICON_TUNE,tr("Settings"),true);
+    mobile_home_label(a,(Rect){card.x+12,card.y+6,card.w-MOBILE_CONTROL_LP-32,26},
+                      MOBILE_FONT_HERO_DATE,1,TEXT,date,false);
+    Rect digits={card.x+12,card.y+40,card.w-24,card.h-46};
+    if(!mobile_home_clock_digits(a,digits,clock)){
+        int font=card.h==MOBILE_HOME_CLOCK_SHORT_LP?3:MOBILE_FONT_HERO;
+        mobile_home_label(a,digits,font,1,TEXT,clock,true);
+    }
 }
 
 static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const char *title,const char *detail,
@@ -385,6 +438,7 @@ static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const c
         GgPane *pane=&gg.panes[panes_before];
         if(pane->kind==GG_INLAID_BUTTON&&pane->glow[3]>0.f)mobile_home_card_shadow(a,pane);
     }
+    mainline_app_lens(a,(Rect){r.x+11,r.y+9,54,54},mainline_app_lens_shape);
     mobile_fixed_icon(a,glyph,r.x+16,r.y+14,MOBILE_FAVORITE_ICON_LP,ORANGE);
     /* every tile sets its name at the same height: the room the longest note needs */
     int note_y=r.y+r.h-14-note_lines*19,title_y=note_y-29;
@@ -445,10 +499,17 @@ static int mobile_home_layout(App *a,bool draw,const char *clock,const char *dat
     int count=mobile_home_rows(rows,desktop_home_rows(a));
 
     /* the clock, the search and what plays: the left pane in landscape */
-    if(draw)mobile_home_clock(a,(Rect){pad,y,left_w,MOBILE_HOME_CLOCK_LP},clock,date);
-    y+=MOBILE_HOME_CLOCK_LP+gap+2;
+    int clock_height=mobile_home_height()<700?MOBILE_HOME_CLOCK_SHORT_LP:MOBILE_HOME_CLOCK_LP;
+    bool resources_first=side||mobile_home_height()>=560;
+    if(draw)mobile_home_clock(a,(Rect){pad,y,left_w,clock_height},clock,date);
+    y+=clock_height+gap+2;
     if(draw)mobile_home_search(a,(Rect){pad,y,left_w,MOBILE_HOME_SEARCH_LP},D_HOME_FIND,NULL);
     y+=MOBILE_HOME_SEARCH_LP;
+    if(resources_first){
+        y+=gap;
+        if(draw)native_home_draw_resources(a,(Rect){pad,y,left_w,HOME_RESOURCE_HEIGHT});
+        y+=HOME_RESOURCE_HEIGHT;
+    }
     if(a->media.playing){
         y+=gap;
         if(draw)mobile_home_media(a,(Rect){pad,y,left_w,56});
@@ -481,6 +542,11 @@ static int mobile_home_layout(App *a,bool draw,const char *clock,const char *dat
     }
     y+=((HOME_PIN_COUNT+grid.columns-1)/grid.columns)*grid.step-gap;
 
+    if(!resources_first){
+        y+=gap;
+        if(draw)native_home_draw_resources(a,(Rect){right_x,y,right_w,HOME_RESOURCE_HEIGHT});
+        y+=HOME_RESOURCE_HEIGHT;
+    }
     if(count){
         y+=MOBILE_HOME_SECTION_GAP;
         if(draw)mobile_home_label(a,(Rect){right_x,y,right_w,MOBILE_HOME_SECTION_LP},MOBILE_FONT_SECTION,1,TEXT,
@@ -523,12 +589,11 @@ static void mobile_apps_catalog_geometry(const App *a,int *columns,int *step,int
 }
 
 static void mobile_apps_builtin(App *a,Rect r,int index){
-    static const int tones[]={0,1,2,3,4,5};
     if(index<(int)HOME_PIN_COUNT)
-        mobile_home_card(a,r,D_BUILTIN+index,home_apps[index].icon,tones[index],tr(home_apps[index].label),NULL,NULL);
+        mobile_app_card(a,r,D_BUILTIN+index,home_apps[index].icon,tr(home_apps[index].label),NULL);
     else if(index==HOME_PIN_COUNT)
-        mobile_home_card(a,r,D_SETTINGS,ICON_TUNE,tones[index],tr("Settings"),NULL,NULL);
-    else mobile_home_card(a,r,D_TASKS,ICON_OVERVIEW,tones[index],tr("Windows"),NULL,NULL);
+        mobile_app_card(a,r,D_SETTINGS,ICON_TUNE,tr("Settings"),NULL);
+    else mobile_app_card(a,r,D_TASKS,ICON_WINDOWS,tr("Windows"),NULL);
 }
 
 /* The Recovery's keyboard (2026-12-04, the owner: «not the one the Recovery had, that one is handier, bring it
@@ -669,7 +734,7 @@ static void mobile_apps_draw(App *a,MobileAppsLayout layout){
         if(slots==APP_VISIBLE)break;
         DesktopApp *entry=&batch->entries[app%APP_BATCH];
         desktop_state.visible_apps[slots]=entry;
-        mobile_home_card(a,card,D_APP+slots,A_OS,-1,entry->name,NULL,entry);
+        mobile_app_card(a,card,D_APP+slots,A_OS,entry->name,entry);
         slots++;
     }
     if(desktop_state.catalog_failed)
@@ -690,6 +755,7 @@ static void mobile_apps_draw(App *a,MobileAppsLayout layout){
 
 static void render_mobile_home(App *a){
     char clock[24],date[128];
+    mobile_reveal_finish(a);
     /* under an external application the shell shows its bar alone */
     if(mobile_dock_alone){mobile_home_nav(a);return;}
     clock_text(a,clock,sizeof(clock),date,sizeof(date));

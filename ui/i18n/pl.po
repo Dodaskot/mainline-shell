@@ -9576,3 +9576,33 @@ msgstr "Działania na tekście"
 
 msgid "Wi-Fi off"
 msgstr "Wi-Fi wyłączone"
+
+msgid "Failed"
+msgstr "Sprawdzanie nie powiodło się"
+
+msgid "Refraction"
+msgstr "Załamanie światła"
+
+msgid "App icon shape"
+msgstr "Kształt ikony aplikacji"
+
+msgid "Square"
+msgstr "Kwadrat"
+
+msgid "Continuous corners"
+msgstr "Łagodne narożniki"
+
+msgid "Circle"
+msgstr "Koło"
+
+msgid "Symbol only"
+msgstr "Tylko symbol"
+
+msgid "Resources"
+msgstr "Zasoby"
+
+msgid "Hide in fullscreen"
+msgstr "Ukrywaj w trybie pełnoekranowym"
+
+msgid "Dock tooltip"
+msgstr "Podpowiedź doku"

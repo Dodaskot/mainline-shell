@@ -29,6 +29,7 @@
 #define WEB_CARD_W 324
 #define WEB_CARD_H 456
 #define WEB_SNACK_MS 2500u
+#define WEB_VIDEO_IDLE_LEASE_MS 2200u
 
 static void web_scan_downloads(App*a);
 static bool start_files_job(App*a,int kind);
@@ -39,8 +40,11 @@ static bool web_page_shown(const App*a);
 static bool web_float_visible(const App*a);
 #ifdef MAINLINE_SHELL
 #include "desktop_downloads.h"
+enum { D_BROWSER_TAB_PREVIOUS=53500,D_BROWSER_TAB_NEXT,D_BROWSER_START_ADDRESS,D_BROWSER_FULLSCREEN };
 static void web_tab_new(App*a);
 static bool desktop_browser_fixed(const App *a);
+static bool desktop_browser_native(void);
+static bool desktop_browser_fullscreen(const App *a);
 static bool mobile_browser_fullscreen(const App *a);
 static void render_mobile_browser_fullscreen(App *a);
 static void desktop_browser_request_viewport(App *a);
@@ -50,7 +54,20 @@ static size_t web_slot_pixels(const App *a){
     return a->web_slot_pixels?a->web_slot_pixels:WEB_SLOT_PIXELS;
 }
 
+#ifdef MAINLINE_SHELL
+enum { WEB_TAB_MOTION_MS=180, WEB_TAB_MOTION_WAIT_MS=800, WEB_TAB_MOTION_PIXELS=4*1024*1024 };
+
+static void web_tab_motion_clear(App *a){
+    free(a->web_tab_motion.from);
+    free(a->web_tab_motion.shown);
+    memset(&a->web_tab_motion,0,sizeof(a->web_tab_motion));
+}
+#endif
+
 static void web_close(App *a){
+#ifdef MAINLINE_SHELL
+    web_tab_motion_clear(a);
+#endif
     if(a->web_fd>=0){close(a->web_fd);a->web_fd=-1;}
     if(a->web_frames_fd>=0){close(a->web_frames_fd);a->web_frames_fd=-1;}
     if(a->web_map){munmap(a->web_map,web_slot_pixels(a)*sizeof(uint32_t)*WEB_SLOTS);a->web_map=NULL;}
@@ -58,9 +75,9 @@ static void web_close(App *a){
     a->web_viewport_width=a->web_viewport_height=a->web_css_width=a->web_css_height=0;
     free(a->web_frame);a->web_frame=NULL;
     if(a->web_drag)a->pointer_down=false;
-    a->web_visible=a->web_drag=a->web_frame_changed=a->web_pixels_stale=false;
-    a->web_view_sent=a->web_visible_video_playing=false;
+    a->web_visible=a->web_drag=a->web_frame_changed=a->web_pixels_stale=false;a->web_view_sent=false;
     a->web_can_back=a->web_can_forward=false;
+    a->web_video_idle_until=0;
     a->web_loading=false;a->web_download=-2;
     a->web_frame_slot=a->web_frame_source=-1;a->web_fullscreen=0;
     a->web_tab_ack=a->web_tab_request;
@@ -280,11 +297,11 @@ static void web_control_message(App *a,char *msg,ssize_t n){
     /* The session acknowledges each selection only after leaving the previous
      * target. Downloads and general engine status remain global. */
     if(a->web_tab_ack!=a->web_tab_request&&strchr("UWHKVMLB",msg[0]))return;
+    if(msg[0]=='M'){web_media_message(a,msg+1);return;}
     if(msg[0]=='B'&&n==2&&(msg[1]=='0'||msg[1]=='1')){
-        a->web_visible_video_playing=msg[1]=='1';
+        a->web_video_idle_until=msg[1]=='1'?a->now+WEB_VIDEO_IDLE_LEASE_MS:0;
         return;
     }
-    if(msg[0]=='M'){web_media_message(a,msg+1);return;}
     if(msg[0]=='H'&&n==3){
         bool back=msg[1]=='1',forward=msg[2]=='1';
         if(back!=a->web_can_back||forward!=a->web_can_forward)a->dirty=true;
@@ -293,10 +310,11 @@ static void web_control_message(App *a,char *msg,ssize_t n){
         copy(a->web_url,sizeof(a->web_url),msg+1);a->dirty=true;
         if(a->web_tab_count&&strcmp(msg+1,"about:blank"))copy(a->web_tabs[a->web_tab].url,sizeof(a->web_tabs[0].url),msg+1);
 #ifdef MAINLINE_SHELL
-    }else if(msg[0]=='V'&&n==2&&msg[1]=='N'&&desktop_mobile_session){
+    }else if(msg[0]=='V'&&n==2&&msg[1]=='N'&&(desktop_mobile_session||desktop_browser_native())){
         if(!web_page_shown(a)||a->web_menu||a->locked||a->qs.visible){web_send(a,"F0");return;}
-        a->web_fullscreen='N';a->web_mode=0;a->web_kb_shown=false;a->focus=-1;a->dirty=true;
-    }else if(msg[0]=='V'&&n==2&&msg[1]=='0'&&desktop_mobile_session){
+        if(a->web_fullscreen!='W')a->web_fullscreen='N';
+        a->web_mode=0;a->web_kb_shown=false;a->focus=-1;a->dirty=true;
+    }else if(msg[0]=='V'&&n==2&&msg[1]=='0'&&(desktop_mobile_session||desktop_browser_native())){
         if(a->web_fullscreen=='N'){a->web_fullscreen=0;a->focus=-1;a->dirty=true;}
 #endif
     }else if(msg[0]=='V'&&n==2&&(msg[1]=='0'||msg[1]=='P'||msg[1]=='L')){
@@ -525,6 +543,9 @@ static float web_ease(uint64_t start,uint64_t now,unsigned int ms){
 /* The browser is starting: its engine runs but no page has been shown yet (the ring turns). */
 static bool web_starting(const App*a){return a->screen==WEB_BROWSER&&a->web_fd>=0&&!a->web_visible&&!a->web_mode&&!a->web_grid&&!a->web_page&&!web_ntp(a);}
 static bool web_animating(const App*a){
+#ifdef MAINLINE_SHELL
+    if(a->screen==WEB_BROWSER&&a->web_tab_motion.from)return true;
+#endif
     return web_starting(a)||(a->screen==WEB_BROWSER&&((a->web_mode&&web_ease(a->web_kb_at,a->now,WEB_KB_MS)<1.f)||
                                     (a->web_menu&&(a->web_menu_out_at||web_ease(a->web_menu_at,a->now,WEB_MENU_MS)<1.f))||
                                     (a->web_grid&&web_ease(a->web_grid_at,a->now,WEB_GRID_MS)<1.f)));
@@ -585,6 +606,7 @@ static void web_update_visibility(App*a){
     if((!a->web_view_sent||visible!=a->web_view_visible)&&web_send(a,visible?"V1":"V0")){
         a->web_view_sent=true;a->web_view_visible=visible;
     }
+    if(!visible)a->web_video_idle_until=0;
 }
 static void web_tick(App*a){
     web_update_visibility(a);
@@ -645,8 +667,9 @@ static bool web_tab_select(App*a,const char *restore){
     }
     a->web_frame_slot=a->web_frame_source=-1;
     a->web_frame_generation=0;
-    a->web_visible=a->web_frame_changed=a->web_pixels_stale=a->web_loading=a->web_visible_video_playing=false;
+    a->web_visible=a->web_frame_changed=a->web_pixels_stale=a->web_loading=false;
     a->web_fullscreen=0;
+    a->web_video_idle_until=0;
     web_media_message(a,"");
     char cmd[2080];
     snprintf(cmd,sizeof(cmd),"I%u %u %s",a->web_tab_request,*id,restore);
@@ -655,7 +678,40 @@ static bool web_tab_select(App*a,const char *restore){
     return false;
 }
 
+#ifdef MAINLINE_SHELL
+static void web_tab_motion_arm(App *a,int index){
+    if(index==a->web_tab||a->animation==ANIM_OFF||a->web_fullscreen||a->screen!=WEB_BROWSER||
+       !desktop_mode||(!desktop_mobile_session&&!desktop_window_page)||web_blank(a->web_tabs[index].url)){
+        web_tab_motion_clear(a);
+        return;
+    }
+    uint32_t *pixels=a->web_tab_motion.shown;
+    int width=a->web_tab_motion.shown_width,height=a->web_tab_motion.shown_height;
+    float velocity=a->web_tab_motion.velocity;
+    a->web_tab_motion.shown=NULL;
+    web_tab_motion_clear(a);
+    if(!pixels&&a->web_visible&&a->web_fw>0&&a->web_fh>0){
+        const uint32_t *frame=web_current_frame(a);
+        size_t count=(size_t)a->web_fw*a->web_fh;
+        if(frame&&count<=WEB_TAB_MOTION_PIXELS){
+            pixels=malloc(count*sizeof(*pixels));
+            if(pixels)memcpy(pixels,frame,count*sizeof(*pixels));
+            width=a->web_fw;height=a->web_fh;
+        }
+    }
+    if(!pixels)return;
+    a->web_tab_motion.from=pixels;
+    a->web_tab_motion.width=width;a->web_tab_motion.height=height;
+    a->web_tab_motion.direction=index>a->web_tab?1:-1;
+    a->web_tab_motion.armed=a->now?a->now:1;
+    a->web_tab_motion.initial_velocity=velocity;
+}
+#endif
+
 static void web_tab_show(App*a,int index){
+#ifdef MAINLINE_SHELL
+    web_tab_motion_arm(a,index);
+#endif
     if(a->web_drag){web_send(a,"X");a->web_drag=a->pointer_down=false;}
     a->web_tab=index;a->web_grid=a->web_menu=false;a->web_mode=0;a->page_scroll=0;
     const char*url=a->web_tabs[index].url;
@@ -899,10 +955,11 @@ static void render_web_menu(App*a){
 #ifdef MAINLINE_SHELL
     if(desktop_mode){
         static const struct WebMenuItem desktop_items[]={
-            {"New tab",A_WEB_NEW_TAB},{"Desktop site",A_WEB_DESKTOP},{"Dark sites",A_WEB_DARK},
+            {"Full screen",D_BROWSER_FULLSCREEN},{"New tab",A_WEB_NEW_TAB},{"Desktop site",A_WEB_DESKTOP},{"Dark sites",A_WEB_DARK},
             {"Keyboard",A_WEB_KEYBOARD},{"Downloads",A_WEB_DOWNLOADS},{"Browser settings",A_WEB_SETTINGS},
             {"Open in system browser",D_SYSTEM_BROWSER},{"Close all tabs",A_WEB_CLOSE_TABS},{"Quit browser",A_WEB_QUIT}};
-        items=desktop_items;count=(int)(sizeof(desktop_items)/sizeof(desktop_items[0]));
+        int skip=!desktop_browser_native();
+        items=desktop_items+skip;count=(int)(sizeof(desktop_items)/sizeof(desktop_items[0]))-skip;
     }
 #endif
     Rect full={280,96,424,112+count*80+16};
@@ -936,6 +993,9 @@ static void render_web_menu(App*a){
         Rect r={panel.x+8,panel.y+116+n*80,panel.w-16,80};
         bool enabled=(items[n].action==A_WEB_KEYBOARD||items[n].action==A_WEB_DESKTOP||items[n].action==A_WEB_FLOAT)?page:
                      items[n].action==A_WEB_NEW_TAB?a->web_tab_count<WEB_TABS:true;
+#ifdef MAINLINE_SHELL
+        if(items[n].action==D_BROWSER_FULLSCREEN)enabled=page;
+#endif
         if(pressed(a,items[n].action))veil(a,r,18,TEXT,24);
         text(a,r.x+24,r.y+22,1,enabled?TEXT:MUTED,items[n].label);
         if(items[n].action==A_WEB_DESKTOP||items[n].action==A_WEB_DARK){
@@ -944,6 +1004,12 @@ static void render_web_menu(App*a){
             if(on){vector_line(a,box.x+8,box.y+19,box.x+15,box.y+26,4,ON_ORANGE);vector_line(a,box.x+15,box.y+26,box.x+28,box.y+10,4,ON_ORANGE);}
             else rounded(a,(Rect){box.x+3,box.y+3,box.w-6,box.h-6},6,PANEL);
         }
+#ifdef MAINLINE_SHELL
+        if(items[n].action==D_BROWSER_FULLSCREEN){
+            register_labeled_button(a,r,items[n].action,enabled,0,tr(items[n].label));
+            continue;
+        }
+#endif
         register_button(a,r,items[n].action,enabled,0);
     }
     a->clip=saved;a->clip_active=clipped;
@@ -1198,12 +1264,14 @@ static void render_web_starting(App*a){
 
 #ifdef MAINLINE_SHELL
 #include "desktop_fixed_ink.h"
+#include "procedural_icons_ui.h"
 #include "desktop_browser.h"
 #endif
 
 static void render_web(App *a){
 #ifdef MAINLINE_SHELL
     if(mobile_browser_fullscreen(a)){render_mobile_browser_fullscreen(a);return;}
+    if(desktop_browser_fullscreen(a)){rectangle(a,(Rect){0,0,CW,CH},0xff000000u);return;}
 #endif
     if((a->web_fullscreen=='P'||a->web_fullscreen=='L')&&a->web_visible){
         rectangle(a,(Rect){0,0,CW,CH},0xff000000u);web_render_frame(a);a->web_pixels_stale=false;return;
@@ -1350,6 +1418,7 @@ static bool web_action(App *a,int id){
 #endif
     }
 #ifdef MAINLINE_SHELL
+    else if(id==D_BROWSER_FULLSCREEN)desktop_browser_toggle_fullscreen(a);
     else if(id==D_BROWSER_TAB_PREVIOUS||id==D_BROWSER_TAB_NEXT){
         int last=MAX(0,a->web_tab_count-desktop_browser_visible_tabs(a));
         int step=id==D_BROWSER_TAB_PREVIOUS?-1:1;
@@ -1367,7 +1436,7 @@ static bool web_action(App *a,int id){
     else if(id==A_BACK&&a->web_fullscreen){
         web_send(a,"F0");
 #ifdef MAINLINE_SHELL
-        if(a->web_fullscreen=='N'){a->web_fullscreen=0;a->focus=-1;}
+        if(a->web_fullscreen=='N'||a->web_fullscreen=='W'){a->web_fullscreen=0;a->focus=-1;}
 #endif
     }
     else if(id==A_BACK){

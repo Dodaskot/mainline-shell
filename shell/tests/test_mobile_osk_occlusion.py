@@ -79,13 +79,13 @@ def focused_client(state_file):
 
 
 def exercise(stage, control, result):
-    with tempfile.TemporaryDirectory(prefix="ml-ime.", dir="/tmp") as directory, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="ml-ime.") as directory, ExitStack() as stack:
         work = Path(directory)
         env = os.environ.copy()
         for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(name, None)
         for name in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            location = work / name.lower()
+            location = work / ("run" if name == "XDG_RUNTIME_DIR" else name.lower())
             location.mkdir(mode=0o700)
             env[name] = str(location)
         env.update(DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/no-system-bus", GIO_USE_VFS="local",
@@ -166,7 +166,11 @@ def exercise(stage, control, result):
                 return current, current_client, head, pixels, cursor_pixels
 
             target = f"{name} field and caret" if require_caret else f"{name} field"
-            current, current_client, head, pixels, cursor_pixels = wait_for(visible_entry, target, session)
+            try:
+                current, current_client, head, pixels, cursor_pixels = wait_for(visible_entry, target, session)
+            except RuntimeError as error:
+                subprocess.run(["grim", path], env=env, check=True, timeout=3)
+                raise RuntimeError(f"{error}. GTK: {client()}. Compositor: {state()}") from error
             assert current["fullscreen"] == fullscreen and current["id"] == window["id"], (name, current)
             assert current_client["focused"], (name, current_client)
             if selection:
@@ -178,8 +182,12 @@ def exercise(stage, control, result):
 
         before = capture("portrait-before-osk")
         keyboard_or_logout(b"keyboard-toggle")
-        wait_for(lambda: client()["size"][1] < before["client"]["size"][1],
-                 "fullscreen reserves keyboard", session)
+        try:
+            wait_for(lambda: client()["size"][1] < before["client"]["size"][1],
+                     "fullscreen reserves keyboard", session)
+        except RuntimeError as error:
+            subprocess.run(["grim", result / "portrait-osk-timeout.png"], env=env, check=True, timeout=3)
+            raise RuntimeError(f"{error}. Before: {before['client']}. Now: {client()}. Compositor: {state()}") from error
         portrait = capture("portrait-with-osk")
         assert portrait["bottom_reserved_lp"] > before["bottom_reserved_lp"]
         configure("--transform", head["name"], "270")
@@ -190,7 +198,8 @@ def exercise(stage, control, result):
         head = wait_for(lambda: output() if output()["transform"] == "normal" else None,
                         "landscape with visible keyboard", session)
         width, height = head["rect"]["width"], head["rect"]["height"]
-        wait_for(lambda: client()["size"][0] == width, "rotated client allocation", session)
+        wait_for(lambda: client()["size"][0] == width and 100 <= height-client()["size"][1] <= height//2+12,
+                 "rotated client allocation after the keyboard reflows", session)
         landscape = capture("landscape-with-osk")
         assert landscape["client"]["size"][1] < height, landscape
 
@@ -200,14 +209,15 @@ def exercise(stage, control, result):
         scaled = capture("landscape-scale1-with-osk")
         assert scaled["client"]["size"][1] < large["rect"]["height"], scaled
         configure("--scale", "2")
-        wait_for(lambda: client()["size"][0] == width and output()["scale"] == 2, "restored output scale", session)
+        wait_for(lambda: client()["size"] == landscape["client"]["size"] and output()["scale"] == 2,
+                 "restored output scale and keyboard reservation", session)
 
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
-        # Space is the wide key of the fifth row, which stands on the bar's 92 lp strip.
-        keys = height - 92 - landscape["client"]["size"][1]
+        # Space is the wide key in the bottom row of the overlay keyboard.
+        keys = height - landscape["client"]["size"][1]
         assert 100 <= keys <= height // 2 + 12, ("five rows of keys under half of the turned output", keys)
-        pointer.send(f"move {round(width * .47)} {round(height - 92 - keys / 10)} {width} {height}")
+        pointer.send(f"move {round(width * .47)} {round(height - keys / 10)} {width} {height}")
         pointer.send("press")
         pointer.send("release")
         wait_for(lambda: client()["text"] == "  this selection", "Space replaces the selected text", session)
@@ -224,8 +234,7 @@ def exercise(stage, control, result):
         wait_for(lambda: not state()["windows"][0]["fullscreen"], "fullscreen exits to mobile maximization", session)
         maximized = capture("landscape-restored-maximized", selection=False, fullscreen=False)
         assert maximized["window"]["maximized"] and maximized["client"]["text"] == "  this selection"
-        # The external app owns the output except for the bottom bar and
-        # transparent top edge. A downward edge swipe raises the native panel.
+        # A downward swipe over the external app's top edge raises the native panel.
         pointer.send(f"move {width//2} 4 {width} {height}")
         pointer.send("press")
         for y in (16, 36, 64, 96, 128):

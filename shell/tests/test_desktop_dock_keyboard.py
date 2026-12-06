@@ -21,7 +21,6 @@ from test_sway_session import ROOT, VirtualPointer, wait_for
 
 
 APP = "mainline.test.dock-keyboard"
-SEARCH = "Search apps (Super+Space)"
 
 
 def exercise(stage, out):
@@ -33,6 +32,7 @@ def exercise(stage, out):
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     settings.mkdir(parents=True, mode=0o700)
     (settings / "settings.json").write_text('{"theme":"graphite","language":0,"animation":"off"}')
+    (settings / "desktop.json").write_text('{"panel_defaults":{"dock_mode":"always"}}')
     lib = stage / "lib/mainline-shell" if stage else ROOT / "compositor"
     chrome = lib / "desktop_chrome.py" if stage else ROOT / "shell/session/desktop_chrome.py"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
@@ -70,7 +70,12 @@ def exercise(stage, out):
         return [(node.get_name(), node.get_role_name()) for node in focused()]
 
     def dock_has_focus():
-        return any(node.get_name() == SEARCH and node.get_role() == Atspi.Role.PUSH_BUTTON for node in focused())
+        return any(node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_parent().get_name() == "Dock"
+                   for node in focused())
+
+    def tooltip_visible():
+        return any(node.get_name() == "Dock tooltip" and node.get_state_set().contains(Atspi.StateType.SHOWING)
+                   for node in nodes(root))
 
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
@@ -127,7 +132,7 @@ def exercise(stage, out):
             return image.crop((0, image.height - 65, image.width, image.height))
 
         wait_for(lambda: len(state()["windows"]) == 8, "eight real dock clients", compositor)
-        wait_for(lambda: sum(node.get_name() == SEARCH for node in nodes(root)) == 2,
+        wait_for(lambda: sum(node.get_name() == "Windows (Super+Tab)" for node in nodes(root)) == 2,
                  "permanent dock on both outputs", desktop)
         prior = next(window for window in state()["windows"] if window["focused"])
         assert prior["output"] == port, prior
@@ -144,6 +149,8 @@ def exercise(stage, out):
         shot("02b-neighbor-after-shortcut", neighbor)
         (out / "shortcut.json").write_text(json.dumps({"focus": active, "prior": prior}, indent=2) + "\n")
         assert dock_has_focus(), active
+        wait_for(tooltip_visible, "a keyboard-focused dock item shows its tooltip", desktop)
+        shot("02c-portrait-dock-tooltip")
         assert next(window for window in state()["windows"] if window["id"] == prior["id"])["rect"] == prior["rect"]
 
         def focused_app():
@@ -152,7 +159,7 @@ def exercise(stage, out):
         for _ in range(14):
             if focused_app():
                 break
-            key(15)  # Tab through controls from Search into app items.
+            key(15)  # Tab through controls from Home into app items.
             time.sleep(.08)
         assert focused_app(), focus_nodes()
         visited = []
@@ -191,6 +198,7 @@ def exercise(stage, out):
         wait_for(dock_has_focus, "dock reachable again", desktop)
         key(1)
         wait_for(lambda: not focus_nodes(), "Escape returns keyboard from dock", desktop)
+        wait_for(lambda: not tooltip_visible(), "closing the keyboard dock dismisses its tooltip", desktop)
         verify_app_key(target, 30)
         key(32, 64)
         wait_for(dock_has_focus, "dock focused for outside click", desktop)
@@ -237,7 +245,8 @@ def exercise(stage, out):
         assert all(high <= 1 for _, high in neighbor_delta.getextrema()), neighbor_delta.getbbox()
         (out / "result.json").write_text(json.dumps({"classes": "private native Wayland, real Foot clients",
               "portrait": port, "neighbor": neighbor, "visited": visited, "activated": target,
-              "keyboard_input_restored": True, "fullscreen_launcher_preserved": True}, indent=2) + "\n")
+              "keyboard_input_restored": True, "keyboard_tooltip": True,
+              "fullscreen_launcher_preserved": True}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ enum { D_APPS=49000,D_TASKS,D_SETTINGS,D_REFRESH,D_PREVIOUS,D_NEXT,D_BROWSER,
 #define APP_BATCH 24
 #define APP_GRID_COLS 3
 #define APP_GRID_STEP 174
-#define APP_VISIBLE 40
+#define APP_VISIBLE 96
 #define APP_ID_LEN 512
 
 static int home_touch_target_lp=DESKTOP_CONTROL_LP;
@@ -114,11 +114,14 @@ static void desktop_prefs_load(App*a){
         char terminal[64];jstring(&j,0,"terminal_scheme",terminal,sizeof(terminal));if(terminal[0])(void)terminal_select(terminal);
         value=(unsigned)json_uint(&j,json_get(&j,0,"navigation"),a->nav_mode);if(value<=NAV_OFF)a->nav_mode=(int)value;
         value=(unsigned)json_uint(&j,json_get(&j,0,"animation"),a->animation);if(value<ANIMATION_COUNT){a->animation=value;a->animate=value!=ANIM_OFF&&a->tr.from&&a->tr.to;}
-        static const char*keys[]={"glass_light","glass_height","glass_power","glass_dispersion"};
-        for(int k=0;k<GLASS_SETTING_COUNT;k++)glass_setting_set(k,(int)json_uint(&j,json_get(&j,0,keys[k]),glass_setting(k)));
-        /* The shell has one glass: an old file's "glass_style" (the retired «Rainbow» choice) is read past and
-           the next save leaves it out. */
+        static const char*keys[]={"glass_light","glass_height","glass_power"};
+        for(int k=0;k<MAINLINE_GLASS_LIGHT_CONTROLS;k++)glass_setting_set(k,(int)json_uint(&j,json_get(&j,0,keys[k]),glass_setting(k)));
         glass_mirror_wanted=json_bool(&j,json_get(&j,0,"glass_mirror"),1);
+        glass_refraction_wanted=json_bool(&j,json_get(&j,0,"glass_refraction"),1);
+        char icon_shape[GG_ICON_NAME];
+        jstring(&j,0,"app_icon_shape",icon_shape,sizeof(icon_shape));
+        int shape=app_lens_shape(icon_shape);
+        mainline_app_lens_shape=shape>=0?shape:APP_LENS_CONTINUOUS;
         a->glass_gpu=json_bool(&j,json_get(&j,0,"glass_gpu"),true);
         a->glass_motion=json_bool(&j,json_get(&j,0,"glass_motion"),true);
     }free(data);
@@ -178,8 +181,8 @@ static void desktop_prefs_save(App*a){
     if(!desktop_state.config_path[0])return;
     desktop_lock_wallpaper(a);
     char data[1024];int length=snprintf(data,sizeof(data),
-        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_dispersion\":%d,\"glass_mirror\":%s,\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
-        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_setting(3),glass_mirror_wanted?"true":"false",a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
+        "{\"schema\":\"mainline.shell.settings.v1\",\"theme\":\"%s\",\"effects\":%u,\"language\":%u,\"navigation\":%d,\"animation\":%u,\"terminal_scheme\":\"%s\",\"glass_light\":%d,\"glass_height\":%d,\"glass_power\":%d,\"glass_mirror\":%s,\"glass_refraction\":%s,\"app_icon_shape\":\"%s\",\"glass_motion\":%s,\"glass_gpu\":%s,\"notification_palette\":[%u,%u,%u],\"lock_palette\":[%u,%u,%u,%u,%u],\"pins\":[%u,%u,%u,%u]}\n",
+        ui_theme->code,ui_effects,ui_language,a->nav_mode,(unsigned)a->animation,ui_terminal->code,glass_setting(0),glass_setting(1),glass_setting(2),glass_mirror_wanted?"true":"false",glass_refraction_wanted?"true":"false",app_lens_ids[mainline_app_lens_shape],a->glass_motion?"true":"false",a->glass_gpu?"true":"false",ui_theme->panel,ui_theme->text,ui_theme->grad_top,ui_theme->bg,ui_theme->panel,ui_theme->text,ui_theme->accent,ui_theme->on_accent,
         desktop_state.pins[0],desktop_state.pins[1],desktop_state.pins[2],desktop_state.pins[3]);
     if(length<0||(size_t)length>=sizeof(data)||!strcmp(data,desktop_state.last_config))return;
     char temporary[PATH_LEN];if(snprintf(temporary,sizeof(temporary),"%s.%ld.tmp",desktop_state.config_path,(long)getpid())>=(int)sizeof(temporary))return;
@@ -756,6 +759,7 @@ static void desktop_home(App*a){
 #include "desktop_settings.h"
 #include "desktop_theme.h"
 #include "desktop_glass_settings.h"
+#include "native_home_resources.h"
 
 typedef struct { int action, top, height; } HomeControl;
 static HomeControl home_controls[24];
@@ -863,7 +867,7 @@ static void desktop_home_draw_fixed(App *a){
     int continue_height=continue_count?32+continue_count*(row_height+8):0;
     Rect viewport=desktop_home_viewport(a);
     a->home_content=16+51+continue_height+row_height+gap+
-        card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap);
+        card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap)+HOME_RESOURCE_HEIGHT+gap;
     a->home_scroll=MIN(a->home_scroll,home_max_scroll(a));
     int y=viewport.y+16-(int)a->home_scroll;
     home_control_count=0;
@@ -917,6 +921,7 @@ static void desktop_home_draw_fixed(App *a){
         Rect card={x,top,DESKTOP_HOME_CARD_WIDTH_LP,DESKTOP_HOME_CARD_HEIGHT_LP};
         int id=D_PIN+(int)slot;
         desktop_settings_tile(a,card,id,22,tones[app]);
+        mainline_app_lens(a,(Rect){card.x+16,card.y+21,36,36},mainline_app_lens_shape);
         desktop_home_card_icon(a,home_apps[app].icon,card.x+22,card.y+27,24,ORANGE);
         const char *name=tr(home_apps[app].label);
         desktop_settings_label(a,(Rect){card.x+22,card.y+58,card.w-44,48},DESKTOP_FONT_TITLE,2,TEXT,name);
@@ -924,6 +929,7 @@ static void desktop_home_draw_fixed(App *a){
             desktop_settings_group_icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
         desktop_home_control(a,card,id,name,top-viewport.y+(int)a->home_scroll);
     }
+    native_home_draw_resources(a,(Rect){pad,y+card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap),width,HOME_RESOURCE_HEIGHT});
     a->clip_active=false;
     scroll_indicator(a,(Rect){viewport.w-9,viewport.y+4,3,MAX(0,viewport.h-8)},
                      a->home_scroll,a->home_content,ORANGE);
@@ -934,6 +940,15 @@ static void desktop_home_draw_fixed(App *a){
     desktop_home_control(a,field,D_HOME_FIND,tr("Search applications"),-1);
 }
 
+static void desktop_app_lens_button(App *a,Rect hit,Rect lens,int id,const char *name){
+    int index=a->button_count;
+    register_labeled_button(a,hit,id,true,0,name);
+    if(index<a->button_count&&mainline_app_lens_shape!=APP_LENS_SYMBOL){
+        a->buttons[index].focus_box=lens;
+        a->buttons[index].focus_shape=(unsigned)mainline_app_lens_shape+1u;
+    }
+}
+
 #include "mobile_home.h"
 
 static void desktop_apps_button(App *a,Rect box,int id,int glyph,const char *label){
@@ -942,16 +957,19 @@ static void desktop_apps_button(App *a,Rect box,int id,int glyph,const char *lab
     register_labeled_button(a,box,id,true,0,tr(label));
 }
 
-static void desktop_apps_card(App *a,Rect card,int id,int glyph,int tone,
+static void desktop_apps_card(App *a,Rect card,int id,int glyph,
                               const char *name,const DesktopApp *entry){
-    desktop_settings_tile(a,card,id,18,tone);
     const int size=36,x=card.x+(card.w-size)/2,y=card.y+24;
+    Rect lens={card.x+(card.w-56)/2,card.y+14,56,56};
+    ml_optical_hit=card;
+    mainline_app_lens(a,lens,mainline_app_lens_shape);
     if(entry&&entry->has_icon){
         if(!desktop_fixed_queue_image(a,glyph,x,y,size,ORANGE,entry->icon_path))desktop_app_icon(a,x,y,size,entry);
     }
     else desktop_home_card_icon(a,glyph,x,y,size,ORANGE);
+    ml_optical_hit=(Rect){0};
     desktop_fixed_label(a,(Rect){card.x+12,card.y+67,card.w-24,48},DESKTOP_FONT_TITLE,2,20,true,TEXT,name);
-    register_labeled_button(a,card,id,true,0,name);
+    desktop_app_lens_button(a,card,lens,id,name);
     button_glyph(a,id,glyph);
 }
 
@@ -990,8 +1008,7 @@ static void desktop_apps_draw_fixed(App *a){
         Rect card={left+(index%columns)*stride,y,DESKTOP_HOME_CARD_WIDTH_LP,DESKTOP_HOME_CARD_HEIGHT_LP};
         if(index<local){
             const int app=builtins[index];
-            static const int tones[]={0,1,2,5};
-            desktop_apps_card(a,card,D_BUILTIN+app,home_apps[app].icon,tones[app],tr(home_apps[app].label),NULL);
+            desktop_apps_card(a,card,D_BUILTIN+app,home_apps[app].icon,tr(home_apps[app].label),NULL);
         }else{
             int app=index-local;
             DesktopAppBatch *batch=desktop_batch(app/APP_BATCH);
@@ -999,8 +1016,7 @@ static void desktop_apps_draw_fixed(App *a){
             if(slots==APP_VISIBLE)break;
             DesktopApp *entry=&batch->entries[app%APP_BATCH];
             desktop_state.visible_apps[slots]=entry;
-            int tone=(int)(g_str_hash(entry->id)%G_N_ELEMENTS(ui_theme->tile_fill));
-            desktop_apps_card(a,card,D_APP+slots,A_OS,tone,entry->name,entry);
+            desktop_apps_card(a,card,D_APP+slots,A_OS,entry->name,entry);
             ++slots;
         }
     }
@@ -1041,15 +1057,38 @@ static void desktop_show(App*a,int view){
 #include "mobile_bluetooth_pairing.h"
 #include "mobile_link_info.h"
 #include "mobile_pip.h"
+static const char *desktop_caption_artwork(int glyph)
+{
+    switch(glyph){
+    case FILE_INK_CAPTION_MIN: return "gtk-caption-minimize";
+    case FILE_INK_CAPTION_MAX: return "gtk-caption-maximize";
+    case FILE_INK_CAPTION_RESTORE: return "gtk-caption-restore";
+    case FILE_INK_CAPTION_CLOSE: return "gtk-caption-close";
+    default: return NULL;
+    }
+}
+
+static int desktop_caption_glyph(int action)
+{
+    if(action==D_CAPTION_CLOSE)return FILE_INK_CAPTION_CLOSE;
+    if(action==D_CAPTION_MIN)return FILE_INK_CAPTION_MIN;
+    return desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+}
+
+static bool desktop_caption_record(App *a,Rect key,Rect mark,int glyph)
+{
+    Rect saved=ml_optical_hit;
+    ml_optical_hit=key;
+    bool drawn=mainline_record_glass_icon(a,desktop_caption_artwork(glyph),mark,255);
+    ml_optical_hit=saved;
+    return drawn;
+}
+
 static void desktop_caption_icon(App *a, Rect button, int action, int size, uint32_t c)
 {
     int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
-    /* the glass caption artwork, Restore while maximized; a hot Close keeps its vector on the red glow */
-    /* Close's artwork is red; at rest the cross is the caption's dark ink like its neighbours (the renders 00/01/05),
-       so Close always takes its vector: dark on the light key, red on the red glow. */
-    if(action!=D_CAPTION_CLOSE&&
-       mainline_material_draw_named(a,action==D_CAPTION_MIN?"gtk-caption-minimize":
-                                    desktop_caption_maximized?"gtk-caption-restore":"gtk-caption-maximize",x,y,size,c))return;
+    const char *name=desktop_caption_artwork(desktop_caption_glyph(action));
+    if(mainline_material_draw_named(a,name,x,y,size,c))return;
     uint32_t transmitted=glass_icon_cover_tint(a,(Rect){x,y,size,size});
     if(transmitted&&!glass_max_gpu())c=mix_rgb(c,transmitted,ui_effects==FX_MAX?42u:26u);
     switch (action) {
@@ -1128,9 +1167,10 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
             if(desktop_pc_glass())desktop_solid_pane(key,12);
         }
         else if(!desktop_caption_key(a,key,12))desktop_settings_tile(a,key,id,12,-1);
-        const int symbol=id==D_CAPTION_CLOSE?FILE_INK_CAPTION_CLOSE:id==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
-            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
-        if(!fixed||!desktop_fixed_queue_symbol(a,symbol,key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,ink))
+        const int symbol=desktop_caption_glyph(id);
+        Rect mark={key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,22};
+        if(!desktop_caption_record(a,key,mark,symbol)&&
+           (!fixed||!desktop_fixed_queue_symbol(a,symbol,mark.x,mark.y,mark.w,ink)))
             desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
         else if(settings)
@@ -1203,10 +1243,10 @@ static void desktop_caption(App *a)
         }
         if (ui_effects != FX_OFF && !desktop_pc_glass())
             veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
-        const int glyph=close?FILE_INK_CAPTION_CLOSE:action==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
-            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+        const int glyph=desktop_caption_glyph(action);
         const Rect symbol={key.x+(key.w-34)/2,key.y+(key.h-34)/2,34,34};
-        if(!desktop_file_queue_ink(a,symbol,glyph,ink))desktop_caption_icon(a,key,action,34,ink);
+        if(!desktop_caption_record(a,key,symbol,glyph)&&!desktop_file_queue_ink(a,symbol,glyph,ink))
+            desktop_caption_icon(a,key,action,34,ink);
         register_labeled_button(a, key, action, true, 0, tr(labels[n]));
         if (hover && !a->mouse_down) hint = labels[n];
     }
@@ -1241,6 +1281,12 @@ static bool desktop_action(App*a,int id){
     if(id==D_COPY_TEXT||id==D_PASTE_TEXT){clipboard_start(a,id==D_PASTE_TEXT);return true;}
     if(id>=A_NAV_MODE&&id<A_NAV_MODE+3){a->nav_mode=(unsigned)(id-A_NAV_MODE);a->dirty=true;return true;}
     if(!desktop_mode)return false;
+    if(id>=D_APP_LENS&&id<D_APP_LENS+APP_LENS_COUNT){
+        mainline_app_lens_shape=id-D_APP_LENS;
+        desktop_prefs_save(a);
+        a->dirty=true;
+        return true;
+    }
     if(desktop_settings_window_action(a,id))return true;
     if(desktop_file_action(a,id)||desktop_settings_action(a,id)||desktop_display_action(a,id)||notices_action(a,id)||
        desktop_radio_action(a,id)||desktop_power_action(a,id)||desktop_system_action(a,id))return true;
@@ -1446,7 +1492,7 @@ static bool desktop_action(App*a,int id){
     case A_PH_QUEUE:case A_PH_FULL:case A_PH_ZOOM:case A_PH_SLIDE:case A_PH_VIEW:case A_PH_BACKGROUND:
     case A_PH_ZOOM_IN:case A_PH_ZOOM_OUT:case A_PH_EXPAND:case A_PL_DESKTOP_QUEUE:
     case A_PL_PIP_RETURN:case A_PL_PIP_RESIZE:
-    case A_THEME:case A_HOME_THEME:case A_GLASS:case A_GLASS_MIRROR:case A_ANIMATIONS:case A_LANGUAGE:case A_TERMINAL_THEME:
+    case A_THEME:case A_HOME_THEME:case A_GLASS:case A_GLASS_MIRROR:case A_GLASS_REFRACTION:case A_ANIMATIONS:case A_LANGUAGE:case A_TERMINAL_THEME:
     case A_FS_PREV:case A_FS_NEXT:case A_FS_OPEN:case A_FS_UP:case A_FS_VOLUME:case A_FS_REFRESH:
     case A_FS_READ:case A_FS_EDIT:case A_FS_NEW_FILE:case A_FS_MKDIR:case A_FS_RENAME:case A_FS_COPY:case A_FS_DELETE:case A_FS_PROMPT_NEXT:case A_FS_CONFIRM:
     case A_FS_SAVE_AS:case A_FS_SAVE:case A_FS_CANCEL_EDIT:case A_FS_DISCARD:case A_FS_DEST_NEXT:case A_FS_CONFIRM_PREV:case A_FS_CONFIRM_NEXT:

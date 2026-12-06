@@ -35,7 +35,7 @@ BUS_INTERFACE = Gio.DBusNodeInfo.new_for_xml("""
 BUS_PANELS = {"editor", "bindings", "quick", "power", "home", "launcher", "overview", "notifications", "updates", "audio"}
 BUILTINS = {"files", "browser", "terminal", "player", "settings", "home"}
 DESKTOP_ITEMS = 20
-DESKTOP_WIDGETS = ("clock", "volume", "network")
+DESKTOP_WIDGETS = ("clock", "volume", "network", "resources")
 ERRORS = (OSError, ValueError, KeyError, TypeError, ShellError, GLib.Error, subprocess.SubprocessError)
 MAX_PACKET = 128 * 1024
 

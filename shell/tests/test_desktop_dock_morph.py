@@ -16,7 +16,7 @@ from test_motion_wayland import process
 from test_sway_session import ROOT, VirtualPointer, wait_for
 
 OUTPUT = "HEADLESS-1"
-SEARCH = "Search apps (Super+Space)"
+APPS = "Apps"
 
 
 def exercise(out, compositor, control):
@@ -78,7 +78,7 @@ def exercise(out, compositor, control):
     def handle():
         return next((row for row in frames() if "Open dock" in row[3] and row[1] == 144), None)
     def dock():
-        return next((row for row in frames() if SEARCH in row[3]), None)
+        return next((row for row in frames() if "Windows (Super+Tab)" in row[3]), None)
     def click(name):
         for _, _, _, buttons in frames():
             if name in buttons:
@@ -145,11 +145,11 @@ def exercise(out, compositor, control):
         full = until(lambda: (row:=visible_dock()) and "More dock items" not in row[3] and row, "held contact reveals full preview")
         held_width = full[1]
         pointer.send("release")
-        settled = until(lambda: (row := visible_dock()) and row[1] == held_width and SEARCH in row[3] and "More dock items" not in row[3] and row, "interactive dock after hold")
+        settled = until(lambda: (row := visible_dock()) and row[1] == held_width and "More dock items" not in row[3] and row, "interactive dock after hold")
         shot("03-settled")
         assert "More dock items" not in settled[3], (held_width,settled[:3],list(settled[3]))
-        search = settled[3][SEARCH].get_extents(Atspi.CoordType.WINDOW)
-        move((1280-settled[1])//2+search.x+search.width//2,720-10-settled[2]+search.y+search.height//2)
+        apps = settled[3][APPS].get_extents(Atspi.CoordType.WINDOW)
+        move((1280-settled[1])//2+apps.x+apps.width//2,720-10-settled[2]+apps.y+apps.height//2)
         pointer.send("press")
         pointer.send("release")
         until(lambda: any("Search apps and actions" in row[3] for row in frames()), "settled dock launches Applications")
@@ -200,12 +200,16 @@ def exercise(out, compositor, control):
         until(lambda: not state()["windows"], "close fullscreen fixture")
         mode(2560,1440)
         save_profile(dock_mode="always")
-        first = until(lambda: (row := visible_dock()) and not handle() and row,"fixed dock on wide output")
+        first = until(lambda: (row := visible_dock()) and not handle() and row[1] == held_width and row,
+                      "settled empty dock on wide output")
         for i, app_id in enumerate(fixtures):
             stack.enter_context(process(["foot", "-a", app_id, "sleep", "240"], env, out / f"client-{i}.log"))
             if i == 1:
-                until(lambda: (row := dock()) and len(state()["windows"]) == 2 and row[1] > first[1],
-                      "the two running windows widen the fixed dock")
+                growing = until(lambda: (row := dock()) and len(state()["windows"]) == 2 and
+                                first[1] < row[1] < first[1] + 140 and row[1],
+                                "the two running windows show an intermediate dock width")
+                until(lambda: (row := dock()) and row[1] == first[1] + 140,
+                      "the permanent dock settles at the width of two additional slots")
         pinned.extend(app + ".desktop" for app in fixtures)
         save_profile()
         until(lambda: len(state()["windows"]) == 16,"16 independent windows")
@@ -264,7 +268,8 @@ def exercise(out, compositor, control):
               "empty gesture dock returns to its natural width")
         (out/"receipt.json").write_text(json.dumps({"gesture":"real seat pointer grab", "settled_width":held_width,
              "empty_width":first[1],"wide_width":wide[1],"narrow_width":narrow[1],"windows":16,
-             "two_window_width":few[1],"lift_widths":lifts,"external_focus_revealed":True,"manual_scroll_preserved":True,
+             "two_window_width":few[1],"permanent_growing_width":growing,"lift_widths":lifts,
+             "external_focus_revealed":True,"manual_scroll_preserved":True,
              "reduced_motion":True,"fullscreen_gesture_reveals_dock":True},indent=2)+"\n")
 
 
