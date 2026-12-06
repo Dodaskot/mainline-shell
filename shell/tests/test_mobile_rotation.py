@@ -68,6 +68,8 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                MAINLINE_SHELL_GPU='0', MAINLINE_SHELL_PROFILE='1', MAINLINE_TEST_ROTATION_TRACE='1',
                WLR_RENDERER='pixman', XDG_DATA_DIRS=str(stage/'share')+':/usr/local/share:/usr/share',
                DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={runtime}/absent-system')
+    if lock_during_preview:
+        env['WAYLAND_DEBUG'] = 'server'
     if touch_compositor:
         compositor = lib/'mainline-compositor'
         compositor.unlink()
@@ -320,12 +322,33 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                          'resumed Shell committed under the lock', session)
                 wait_for(lambda: painted_lock('locked-after-resume'), 'lock cover after renderer resume', locker)
 
-            after = receipt['captures']['locked-90']['commit']
-            frames = [(int(seq),kind) for seq,_,_,_,kind in OUTPUT_COMMIT.findall(log.read_text()) if before <= int(seq) <= after]
-            assert frames[0][1] == 'preview' and frames[-1][1] == 'none' and all(kind != 'fallback' for _,kind in frames), frames
-            receipt['lock_transition'] = {'acknowledged': True, 'preview_commit': before, 'first_locked_capture': after,
-                                          'output_frames': frames, 'locked_output_change_denied': True,
-                                          'resumed_commit_under_lock': True}
+            trace = log.read_text()
+            request = re.search(r'ext_session_lock_manager_v1#\d+\.lock\(new id (ext_session_lock_v1#\d+)\)', trace)
+            assert request, 'missing compositor lock request'
+            confirmed = re.search(r'-> '+re.escape(request[1])+r'\.locked\(\)', trace)
+            assert confirmed and request.end() < confirmed.start(), 'missing compositor lock acknowledgement'
+            last = receipt['captures']['locked-after-resume']['commit']
+            pending, locked = [], []
+            for commit in OUTPUT_COMMIT.finditer(trace):
+                seq, kind = int(commit[1]), commit[5]
+                if before <= seq <= last:
+                    frames = pending if commit.start() < request.start() else locked
+                    frames.append((seq,kind))
+            receipt['lock_transition'] = {'acknowledged': True, 'preview_commit': before,
+                                          'first_locked_capture': receipt['captures']['locked-90']['commit'],
+                                          'pre_request_frames': pending, 'locked_frames': locked,
+                                          'locked_output_change_denied': True, 'resumed_commit_under_lock': True}
+            save()
+            # The preview timer can expire while the locker is still starting.
+            # Once the compositor receives the lock request, neither cover may be presented.
+            pending_covers = [kind for _,kind in pending]
+            cover_order = ('preview', 'fallback')
+            assert pending_covers and pending_covers[0] == 'preview', pending
+            assert all(kind in cover_order for kind in pending_covers), pending
+            assert pending_covers == sorted(pending_covers, key=cover_order.index), pending
+            assert locked and locked[-1][0] == last and all(kind == 'none' for _,kind in locked), locked
+            first_present = next((frame for frame in PRESENT.finditer(trace) if int(frame[1]) == locked[0][0]), None)
+            assert first_present and request.end() < first_present.start() < confirmed.start(), locked
 
         desktop = None
         try:
