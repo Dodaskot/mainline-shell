@@ -10092,3 +10092,6 @@ msgstr "Textaktionen"
 
 msgid "Wi-Fi off"
 msgstr "WLAN aus"
+
+msgid "Failed"
+msgstr "Prüfung fehlgeschlagen"

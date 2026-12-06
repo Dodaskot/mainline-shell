@@ -59,6 +59,8 @@ static int serve(int sock,int mem,int card){
     GgReply hello;memset(&hello,0,sizeof(hello));hello.magic=GG_MAGIC;
     if(!gg_start_shared(&g,(int)sh->w,(int)sh->h,(int)gg_stride(sh->w),mem,GG_SHARED_HEAD,slot)){hello.status=-1;snprintf(hello.note,sizeof(hello.note),"%.90s",g.error);(void)send(sock,&hello,sizeof(hello),MSG_NOSIGNAL);return 4;}
 #ifdef MAINLINE_SHELL
+    const char *node=gg_render_node(&g);
+    if(node)snprintf(sh->render_node,sizeof(sh->render_node),"%s",node);
     hello.hello_features=ml_material_root()?GG_MASKED_ICONS:0;
 #endif
     GgScan scan;bool shown=card>=0&&gg_scan_open(&g,&scan,card);

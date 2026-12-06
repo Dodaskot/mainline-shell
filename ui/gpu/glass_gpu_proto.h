@@ -115,6 +115,7 @@ typedef struct{
     float optical_scale;
     uint32_t surface_flags;
     GgIcons icons;
+    char render_node[32];  /* Basename of the DRM node selected for the EGL display. */
 }GgShared;
 /* Optional surface policy. A zero-initialized header enables reflections. */
 enum { GG_NO_SURFACE_REFLECTIONS = 1u };

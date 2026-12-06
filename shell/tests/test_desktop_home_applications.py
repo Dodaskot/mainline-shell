@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import select
 import subprocess
+import time
 
 from private_bus import start_private_test
 from test_desktop_fractional_scale import committed_buffers, foreground_samples
@@ -47,6 +48,11 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
     if density:
         settings["glass_motion"] = False
     (config / "settings.json").write_text(json.dumps(settings))
+    cache = Path(env["XDG_CACHE_HOME"]) / "mainline-shell"
+    cache.mkdir(parents=True)
+    (cache / "system-updates.json").write_text(json.dumps({
+        "state": "ready", "count": 7, "checked_at": int(time.time()),
+    }))
     (config / "desktop.json").write_text('{"panel_defaults":{"height":38,"dock_mode":"always"}}')
     applications = Path(env["XDG_DATA_HOME"]) / "applications"
     applications.mkdir(parents=True)

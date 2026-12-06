@@ -46,6 +46,7 @@ install -m755 "$artifacts/mainline-shell-glass-gpu" "$lib/glass_gpu"
 install -Dm644 "$here/../pam/mainline-shell" "$stage/etc/pam.d/mainline-shell"
 printf '/etc/pam.d/mainline-shell\n' > "$stage/DEBIAN/conffiles"
 install -m644 "$root/shell/session/desktop_sleep.py" "$lib/desktop_sleep.py"
+install -m644 "$root/shell/session/desktop_system_updates.py" "$lib/desktop_system_updates.py"
 install -m755 "$artifacts/mainline-compositor" "$root/shell/session/mobile-session-start" "$lib/"
 install -m644 "$root"/shell/*.py "$root"/archive_members.py "$root"/file_types.py \
     "$root"/theme_codec.py "$root"/terminal.py "$root"/operation_lock.py "$lib/"

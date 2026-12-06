@@ -9576,3 +9576,6 @@ msgstr "Działania na tekście"
 
 msgid "Wi-Fi off"
 msgstr "Wi-Fi wyłączone"
+
+msgid "Failed"
+msgstr "Sprawdzanie nie powiodło się"

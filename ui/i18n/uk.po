@@ -10224,3 +10224,6 @@ msgstr "Дії з текстом"
 
 msgid "Wi-Fi off"
 msgstr "Wi-Fi вимкнено"
+
+msgid "Failed"
+msgstr "Перевірка не вдалася"

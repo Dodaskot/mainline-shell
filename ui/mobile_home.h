@@ -343,12 +343,11 @@ static void mobile_home_media(App *a,Rect row){
     mobile_home_button(a,next,A_QS_MEDIA_NEXT,ICON_NEXT,tr("Next"),desktop_media_allowed(a,A_QS_MEDIA_NEXT));
 }
 
-/* The phone's Home (2026-12-04, the owner's reference): no page title, date or Settings key at the top; a large
-   glass clock card with the time across it and the date under it, the search, Favorites as bold-headed coloured
-   glass tiles across the whole width, and Continue as one grouped card of rows. The owner chose full-width tiles
-   over the 144-192 lp compact card bounds; sizes stay in logical pixels, and landscape reflows into two panes. */
+/* Home keeps its primary controls and readings in the leading column.
+   Favorites and Continue move to the other column when the viewport allows it. */
 enum {
-    MOBILE_HOME_CLOCK_LP=176, MOBILE_HOME_SEARCH_LP=56, MOBILE_HOME_SECTION_LP=48, MOBILE_HOME_ROW_LP=72,
+    MOBILE_HOME_CLOCK_LP=144, MOBILE_HOME_CLOCK_SHORT_LP=96, MOBILE_HOME_SEARCH_LP=56,
+    MOBILE_HOME_SECTION_LP=48, MOBILE_HOME_ROW_LP=72,
     MOBILE_FAVORITE_WIDE_LP=200, MOBILE_FAVORITE_NARROW_LP=140, MOBILE_FAVORITE_MIN_HEIGHT_LP=140,
     MOBILE_FAVORITE_MAX_HEIGHT_LP=176, MOBILE_FAVORITE_ICON_LP=44, MOBILE_HOME_ROW_ICON_LP=40,
     MOBILE_HOME_SIDE_LP=720, MOBILE_HOME_SECTION_GAP=22,
@@ -368,12 +367,13 @@ static MobileHomeGrid mobile_favorites_grid(int x,int width){
 
 static void mobile_home_clock(App *a,Rect card,const char *clock,const char *date){
     mobile_home_neutral_tile(a,card,0,26);
-    int font=MOBILE_FONT_HERO;
+    mobile_home_button(a,(Rect){card.x+card.w-MOBILE_CONTROL_LP-8,card.y+8,MOBILE_CONTROL_LP,MOBILE_CONTROL_LP},
+                       D_SETTINGS,ICON_TUNE,tr("Settings"),true);
+    mobile_home_label(a,(Rect){card.x+12,card.y+6,card.w-MOBILE_CONTROL_LP-32,26},
+                      MOBILE_FONT_HERO_DATE,1,TEXT,date,false);
+    int font=card.h==MOBILE_HOME_CLOCK_SHORT_LP?3:MOBILE_FONT_HERO;
     if(desktop_layout(clock,font,-1,1,nx(mobile_label_step(font)),true)->measured>nx(card.w-24))font=3;
-    int step=mobile_label_step(font),date_step=mobile_label_step(MOBILE_FONT_HERO_DATE);
-    int y=card.y+(card.h-step-date_step)/2-4;
-    mobile_home_label(a,(Rect){card.x+12,y,card.w-24,step},font,1,TEXT,clock,true);
-    mobile_home_label(a,(Rect){card.x+12,y+step,card.w-24,date_step+4},MOBILE_FONT_HERO_DATE,1,TEXT,date,true);
+    mobile_home_label(a,(Rect){card.x+12,card.y+30,card.w-24,card.h-36},font,1,TEXT,clock,true);
 }
 
 static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const char *title,const char *detail,
@@ -444,10 +444,17 @@ static int mobile_home_layout(App *a,bool draw,const char *clock,const char *dat
     int count=mobile_home_rows(rows,desktop_home_rows(a));
 
     /* the clock, the search and what plays: the left pane in landscape */
-    if(draw)mobile_home_clock(a,(Rect){pad,y,left_w,MOBILE_HOME_CLOCK_LP},clock,date);
-    y+=MOBILE_HOME_CLOCK_LP+gap+2;
+    int clock_height=mobile_home_height()<700?MOBILE_HOME_CLOCK_SHORT_LP:MOBILE_HOME_CLOCK_LP;
+    bool resources_first=side||mobile_home_height()>=560;
+    if(draw)mobile_home_clock(a,(Rect){pad,y,left_w,clock_height},clock,date);
+    y+=clock_height+gap+2;
     if(draw)mobile_home_search(a,(Rect){pad,y,left_w,MOBILE_HOME_SEARCH_LP},D_HOME_FIND,NULL);
     y+=MOBILE_HOME_SEARCH_LP;
+    if(resources_first){
+        y+=gap;
+        if(draw)native_home_draw_resources(a,(Rect){pad,y,left_w,HOME_RESOURCE_HEIGHT});
+        y+=HOME_RESOURCE_HEIGHT;
+    }
     if(a->media.playing){
         y+=gap;
         if(draw)mobile_home_media(a,(Rect){pad,y,left_w,56});
@@ -480,6 +487,11 @@ static int mobile_home_layout(App *a,bool draw,const char *clock,const char *dat
     }
     y+=((HOME_PIN_COUNT+grid.columns-1)/grid.columns)*grid.step-gap;
 
+    if(!resources_first){
+        y+=gap;
+        if(draw)native_home_draw_resources(a,(Rect){right_x,y,right_w,HOME_RESOURCE_HEIGHT});
+        y+=HOME_RESOURCE_HEIGHT;
+    }
     if(count){
         y+=MOBILE_HOME_SECTION_GAP;
         if(draw)mobile_home_label(a,(Rect){right_x,y,right_w,MOBILE_HOME_SECTION_LP},MOBILE_FONT_SECTION,1,TEXT,

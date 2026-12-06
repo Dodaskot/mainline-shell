@@ -754,6 +754,7 @@ static void desktop_home(App*a){
 #include "desktop_settings.h"
 #include "desktop_theme.h"
 #include "desktop_glass_settings.h"
+#include "native_home_resources.h"
 
 typedef struct { int action, top, height; } HomeControl;
 static HomeControl home_controls[24];
@@ -861,7 +862,7 @@ static void desktop_home_draw_fixed(App *a){
     int continue_height=continue_count?32+continue_count*(row_height+8):0;
     Rect viewport=desktop_home_viewport(a);
     a->home_content=16+51+continue_height+row_height+gap+
-        card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap);
+        card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap)+HOME_RESOURCE_HEIGHT+gap;
     a->home_scroll=MIN(a->home_scroll,home_max_scroll(a));
     int y=viewport.y+16-(int)a->home_scroll;
     home_control_count=0;
@@ -922,6 +923,7 @@ static void desktop_home_draw_fixed(App *a){
             desktop_settings_group_icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
         desktop_home_control(a,card,id,name,top-viewport.y+(int)a->home_scroll);
     }
+    native_home_draw_resources(a,(Rect){pad,y+card_rows*(DESKTOP_HOME_CARD_HEIGHT_LP+gap),width,HOME_RESOURCE_HEIGHT});
     a->clip_active=false;
     scroll_indicator(a,(Rect){viewport.w-9,viewport.y+4,3,MAX(0,viewport.h-8)},
                      a->home_scroll,a->home_content,ORANGE);

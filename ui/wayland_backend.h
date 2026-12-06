@@ -3577,6 +3577,8 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(a->nav_settle_end){if(a->now>=a->nav_settle_end)a->nav_settle_end=0;a->dirty=true;}
         if(a->kb_bubble_until){if(a->now>=a->kb_bubble_until){a->kb_bubble_until=0;a->kb_bubble_cp=0;}a->dirty=true;}
         if(a->toast_until&&a->now>=a->toast_until){a->toast_until=0;a->dirty=true;}
+        if(desktop_home_fixed(a)||(mobile_home_fixed(a)&&desktop_state.view==0))
+            native_home_resources_tick(a);
         animation_demo_tick(a);
         if(a->pointer_down||a->kinetic.active||recents_animating(a)||mobile_overview_animating(a)||mobile_dock_animating(a))a->dirty=true;
         if(a->qs.visible&&!a->pointer_down&&!a->qs.dragging&&a->qs.target>0){

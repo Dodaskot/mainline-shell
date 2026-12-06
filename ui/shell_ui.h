@@ -693,8 +693,8 @@ static void home_section(App*a,int y,int glyph,const char*title,const char*link,
     text_fonts=old_fonts;register_button(a,r,action,true,0);
 }
 /* The phone's state, read straight from the kernel's files every two seconds (no helper, no job). */
-static void home_stats_scan(App*a){
-    HomeStats*s=&a->shell.stats;s->scanned=true;
+static void home_stats_scan(HomeStats*s){
+    s->scanned=true;
     DIR*d=opendir("/sys/class/thermal");struct dirent*e;
     while(d&&(e=readdir(d))&&s->zone_count<4){
         if(strncmp(e->d_name,"thermal_zone",12))continue;
@@ -709,11 +709,9 @@ static void home_stats_scan(App*a){
     if(d)closedir(d);
 }
 static int home_mem_percent(const HomeStats*s){return s->mem_known&&s->mem_total_kb?(int)(((s->mem_total_kb-s->mem_avail_kb)*100+s->mem_total_kb/2)/s->mem_total_kb):0;}
-static void home_stats_sample(App*a){
-    HomeStats*s=&a->shell.stats;s->at=a->now?a->now:1;
-    if(a->preview||!a->device){s->cpu_known=s->mem_known=s->temp_known=true;s->cpu_percent=8;s->cur_khz=2000000;s->max_khz=2203000;
-        s->mem_total_kb=3565158;s->mem_avail_kb=3565158-838860;s->temp_mc=32000;s->shown_cpu=8;s->shown_mem=home_mem_percent(s);return;}
-    if(!s->scanned)home_stats_scan(a);
+static void home_stats_read(HomeStats*s){
+    if(!s->scanned)home_stats_scan(s);
+    s->cpu_known=s->mem_known=s->temp_known=false;
     FILE*f=fopen("/proc/stat","r");unsigned long long v[8]={0};
     if(f){if(fscanf(f,"cpu %llu %llu %llu %llu %llu %llu %llu %llu",&v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7])==8){
             unsigned long long idle=v[3]+v[4],total=v[0]+v[1]+v[2]+v[3]+v[4]+v[5]+v[6]+v[7];
@@ -727,11 +725,18 @@ static void home_stats_sample(App*a){
         snprintf(path,sizeof(path),"%s/cpuinfo_max_freq",s->policies[n]);long m=sysfs_number(path,-1);if(m>0&&(unsigned long)m>most)most=(unsigned int)m;}
     s->cur_khz=cur;s->max_khz=most;
     f=fopen("/proc/meminfo","r");
-    if(f){char line[128];uint64_t total=0,avail=0;
-        while(fgets(line,sizeof(line),f)){unsigned long long k;if(sscanf(line,"MemTotal: %llu",&k)==1)total=k;else if(sscanf(line,"MemAvailable: %llu",&k)==1)avail=k;}
-        fclose(f);if(total&&avail<=total){s->mem_total_kb=total;s->mem_avail_kb=avail;s->mem_known=true;}}
+    if(f){char line[128];uint64_t total=0,avail=0;bool have_avail=false;
+        while(fgets(line,sizeof(line),f)){unsigned long long k;if(sscanf(line,"MemTotal: %llu",&k)==1)total=k;
+            else if(sscanf(line,"MemAvailable: %llu",&k)==1){avail=k;have_avail=true;}}
+        fclose(f);if(total&&have_avail&&avail<=total){s->mem_total_kb=total;s->mem_avail_kb=avail;s->mem_known=true;}}
     long warmest=-1000000000L;for(int n=0;n<s->zone_count;n++){long t=sysfs_number(s->zones[n],-1000000000L);if(t>warmest)warmest=t;}
     if(warmest>-40000&&warmest<200000){s->temp_mc=(int)warmest;s->temp_known=true;}
+}
+static void home_stats_sample(App*a){
+    HomeStats*s=&a->shell.stats;s->at=a->now?a->now:1;
+    if(a->preview||!a->device){s->cpu_known=s->mem_known=s->temp_known=true;s->cpu_percent=8;s->cur_khz=2000000;s->max_khz=2203000;
+        s->mem_total_kb=3565158;s->mem_avail_kb=3565158-838860;s->temp_mc=32000;s->shown_cpu=8;s->shown_mem=home_mem_percent(s);return;}
+    home_stats_read(s);
 }
 /* While the home page shows on a lit panel, every two seconds; a change draws it again. */
 /* The meters follow a reading: at once, or with the effects at maximum over a few frames (a change of state

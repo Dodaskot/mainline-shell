@@ -356,18 +356,19 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         click(*wait_for(center, f"visible bounds for {name}", session))
 
     home = frame("Home")
-    # Home's full-width favourites (the owner's reference): two columns across 360 lp, 3:2 but at least 140 lp tall.
-    # The page scrolls below the first row at 360x640, so the second row may be cut by the viewport.
-    favorites = {name: box(element(home, name)) for name in ("Files", "Browser", "Terminal", "Player")}
-    assert favorites["Files"][2:] == favorites["Browser"][2:] == (158, 140), favorites
-    assert favorites["Files"][1] == favorites["Browser"][1] < favorites["Terminal"][1] == favorites["Player"][1]
-    assert [favorites[n][0] for n in ("Terminal", "Player")] == [favorites[n][0] for n in ("Files", "Browser")]
-    assert all(favorites[n][2] == 158 for n in ("Terminal", "Player")), favorites
-    # No page title or Settings key at the top: the clock card and the search lead the page.
-    assert named(home, "Settings") is None
+    favorites = {name: box(element(home, name)) for name in ("Files", "Browser")}
+    assert favorites["Files"][2:] == favorites["Browser"][2:], favorites
+    assert favorites["Files"][2] == 158 and favorites["Files"][3] >= 100, favorites
+    assert box(element(home, "Settings"))[2:] == (48, 48)
     home_search = box(element(home, "Search applications"))
     assert home_search[2] == 328 and home_search[3] >= 48, home_search
     screenshot("home-logical-portrait")
+    scroll(156, 474, 380)
+    favorites.update({name: box(element(home, name)) for name in ("Terminal", "Player")})
+    assert [favorites[n][0] for n in ("Terminal", "Player")] == [favorites[n][0] for n in ("Files", "Browser")]
+    assert all(favorites[n][2:] == (158, 140) for n in ("Terminal", "Player")), favorites
+    scroll(156, 473, -380)
+    wait_for(lambda: named(home, "Settings"), "Home returned to the small Settings control", session)
     tap(home, "Edit favorites")
     element(home, "Done")
     screenshot("home-edit-favorites")
@@ -456,7 +457,8 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
                 second_row = bounds[columns:]
                 assert [item[0] for item in second_row] == [item[0] for item in first_row], bounds
                 assert second_row[0][1] == second_row[1][1] > first_row[0][1], bounds
-            assert named(home, "Settings") is None and box(element(home, "Search applications"))[3] >= 48
+            assert box(element(home, "Settings"))[2:] == (48, 48)
+            assert box(element(home, "Search applications"))[3] >= 48
             screenshot(f"home-logical-{width}x{height}")
             tap(home, "Apps")
             apps = frame("Applications")
@@ -505,9 +507,7 @@ def exercise_home_apps(session, click, screenshot, rotate, scroll, resize=None):
         tap(apps, "Home")
 
         def language_route(settings, group, title):
-            # Home has no Settings key: Settings opens from its tile in Apps.
-            tap(frame("Home"), "Apps")
-            tap(frame("Applications"), settings)
+            tap(frame("Home"), settings)
             tap(frame(settings), group)
             tap(frame(group), title)
             return frame(title)
@@ -629,6 +629,11 @@ def exercise(stage, control, result, home_apps_matrix=False, controls_fixture=Fa
         settings.mkdir(mode=0o700)
         (settings / "settings.json").write_text(json.dumps({
             "theme": "daylight", "language": 0, "effects": 2, "glass_motion": True, "glass_light": 0, "glass_height": 45,
+        }))
+        package_cache = Path(env["XDG_CACHE_HOME"]) / "mainline-shell"
+        package_cache.mkdir(mode=0o700)
+        (package_cache / "system-updates.json").write_text(json.dumps({
+            "state": "ready", "count": 7, "checked_at": int(time.time()),
         }))
         sensor = work / "iio/iio:device0"
         sensor.mkdir(parents=True)

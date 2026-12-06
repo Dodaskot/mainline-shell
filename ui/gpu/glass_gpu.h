@@ -47,6 +47,9 @@ typedef unsigned int GgGLuint;typedef int GgGLint;typedef int GgGLsizei;typedef 
 #define GG_EGL_PBUFFER_BIT 0x0001
 #define GG_EGL_OPENGL_ES_API 0x30A0
 #define GG_EGL_CONTEXT_MAJOR_VERSION 0x3098
+#define GG_EGL_DEVICE_EXT 0x322C
+#define GG_EGL_DRM_DEVICE_FILE_EXT 0x3233
+#define GG_EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
 #define GG_EGL_EXTENSIONS 0x3055
 #define GG_EGL_LINUX_DMA_BUF_EXT 0x3270
 #define GG_EGL_WIDTH 0x3057
@@ -213,6 +216,20 @@ static bool gg_load(Gg*g){
 #undef GG_FN
     gg_glEGLImageTargetTexture2DOES=(void(*)(GgGLenum,void*))gg_eglGetProcAddress("glEGLImageTargetTexture2DOES");
     return true;
+}
+
+static inline const char *gg_render_node(const Gg *g)
+{
+    unsigned int (*display_attribute)(GgEGLDisplay,GgEGLint,intptr_t *) =
+        (void *)gg_eglGetProcAddress("eglQueryDisplayAttribEXT");
+    const char *(*device_string)(void *,GgEGLint) =
+        (void *)gg_eglGetProcAddress("eglQueryDeviceStringEXT");
+    intptr_t device=0;
+    if(!display_attribute||!device_string||
+       !display_attribute(g->display,GG_EGL_DEVICE_EXT,&device)||!device)return NULL;
+    const char *node=device_string((void *)device,GG_EGL_DRM_RENDER_NODE_FILE_EXT);
+    if(!node)node=device_string((void *)device,GG_EGL_DRM_DEVICE_FILE_EXT);
+    return node&&!strncmp(node,"/dev/dri/",9)?node+9:NULL;
 }
 
 /* A pane's quads (instanced), by MODE: 1 its shadow (four strips round it, as far as the shadow reaches); 2 its rim

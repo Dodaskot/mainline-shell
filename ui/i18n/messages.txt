@@ -3406,3 +3406,4 @@ Desktop widgets
 Remove from desktop
 Text actions
 Wi-Fi off
+Failed
