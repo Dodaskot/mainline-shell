@@ -65,7 +65,7 @@ def client(title):
     Gtk.main()
 
 
-def exercise(stage, out):
+def exercise(stage, out, auto_hide):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi, GLib
@@ -74,7 +74,10 @@ def exercise(stage, out):
     settings = Path(os.environ['XDG_CONFIG_HOME']) / 'mainline-shell'
     settings.mkdir(parents=True, mode=0o700)
     (settings / 'settings.json').write_text('{"theme":"daylight","language":0,"animation":"off"}')
-    (settings / 'desktop.json').write_text(json.dumps({'panel_defaults': {'height': PANEL, 'dock_mode': 'always'}}))
+    panel = {'height': PANEL}
+    if not auto_hide:
+        panel['dock_mode'] = 'always'
+    (settings / 'desktop.json').write_text(json.dumps({'panel_defaults': panel}))
     lib = stage / 'lib/mainline-shell'
     control = lib / 'mainline-desktop-control'
     client_source = Path(__file__).with_name('xwayland-geometry-client.c')
@@ -297,22 +300,36 @@ def exercise(stage, out):
             'x': 0, 'y': 0, 'width': LARGE_WIDTH, 'height': LARGE_HEIGHT} else None, 'left fullscreen on its own output', compositor)
         def fullscreen_frame():
             image = snapshot(LEFT, '07-fullscreen-left')
-            # The app still covers the full output outside the dock.
-            if all(image.getpixel(point) == COLOURS[overlap]
-                   for point in ((18, 8), (12, LARGE_HEIGHT-2), (LARGE_WIDTH-12, LARGE_HEIGHT-2))):
+            edges = ((18, 8), (12, LARGE_HEIGHT-2), (LARGE_WIDTH-12, LARGE_HEIGHT-2))
+            if auto_hide:
+                edges += (left_dock, search, (LARGE_WIDTH//2, LARGE_HEIGHT-2))
+            if all(image.getpixel(point) == COLOURS[overlap] for point in edges):
                 return image
 
         frame = wait_for(fullscreen_frame, 'fullscreen window painted to all output edges', compositor)
-        assert all(frame.getpixel(point) != COLOURS[overlap] for point in (left_dock, search)), "fullscreen obscures the dock"
+
+        def reveal():
+            click((LARGE_WIDTH//2, LARGE_HEIGHT-2))
+            wait_for(lambda: all(snapshot(LEFT, '07-fullscreen-with-revealed-dock').getpixel(point) != COLOURS[overlap]
+                                 for point in (left_dock, search)), 'bottom edge reveals the dock', compositor)
+
+        if auto_hide:
+            reveal()
+        else:
+            assert all(frame.getpixel(point) != COLOURS[overlap] for point in (left_dock, search)), "fullscreen obscures the dock"
         press_count = len(read_events(logs[overlap]))
         click(search)
         wait_for(loaded_launcher, 'dock opens the launcher over fullscreen', chrome)
         launcher_frame = snapshot(LEFT, '07-fullscreen-with-launcher')
-        assert launcher_frame.getpixel(left_dock) != COLOURS[overlap], 'launcher hides the dock'
+        if not auto_hide:
+            assert launcher_frame.getpixel(left_dock) != COLOURS[overlap], 'launcher hides the dock'
         assert not any('press' in event for event in read_events(logs[overlap])[press_count:])
         keyboard_key(1)
         wait_for(lambda: not loaded_launcher(), 'dismiss fullscreen launcher', chrome)
         focused_key(logs[overlap], 33, 'f')
+        if auto_hide:
+            wait_for(fullscreen_frame, 'dock hides again when the launcher closes', compositor)
+            reveal()
         click(left_dock)
         wait_for(loaded_popup, 'dock opens overview over fullscreen', chrome)
         keyboard_key(1)
@@ -356,15 +373,16 @@ def exercise(stage, out):
         right_edge = (LARGE_WIDTH + overlay_size.width)//2
         intersection = (min(right_edge-22, popup_x+445), LARGE_HEIGHT-dock_height-32)
         assert intersection[0] > popup_x+10 and popup_frame.getpixel(intersection) == X11_COLOUR, intersection
-        overlay_paint = snapshot(LEFT, '10-shell-popup-over-x11')
-        assert overlay_paint.getpixel(intersection) != X11_COLOUR, intersection
+        wait_for(lambda: snapshot(LEFT, '10-shell-popup-over-x11').getpixel(intersection) != X11_COLOUR,
+                 'shell popup frame painted above parentless X11', compositor)
         keyboard_key(1)
         wait_for(lambda: not loaded_popup(), 'dismiss shell popup above X11', chrome)
         focused_key(logs[overlap], 18, 'e')
 
         report.update(maximized=maximized, fullscreen=fullscreen, fullscreen_neighbor_pixel=list(neighbor_panel),
                       visible_click_and_popup_reopen=True, unrelated_window_receives_input=True, focus_restored=True,
-                      fullscreen_dock_visible=True, fullscreen_dock_input=True,
+                      fullscreen_policy='fullscreen default' if auto_hide else 'always',
+                      fullscreen_dock_visible=True, fullscreen_dock_input=True, edge_reveal=auto_hide,
                       shell_popup_above_x11=list(intersection))
         (out / 'receipt.json').write_text(json.dumps(report, indent=2) + '\n')
         print('PASS dock stacking, workarea, per-output fullscreen, popovers and actual client input')
@@ -378,6 +396,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
+    parser.add_argument('--auto-hide', action='store_true', help='check the default fullscreen edge reveal')
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve())
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.auto_hide)

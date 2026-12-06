@@ -17,7 +17,7 @@ static void chrome_dock_animate(double target);
 static void chrome_dock_overview(bool show,bool commit);
 
 static int chrome_dock_extent(void){
-    return chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
+    return chrome.gesture?chrome_dock_edge_height():CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
 }
 
 static ChromeDockLayout chrome_dock_layout(int width){
@@ -130,6 +130,7 @@ static void chrome_dock_finish(ShellWlSurface *s,App *a,ShellWlBuffer *b,const S
         /* Only the grip is painted. The full logical handle remains a touch target. */
         int left=(b->width-(int)(65.0*b->width/s->width))/2,top=(b->height-(int)(4.0*b->height/s->height))/2;
         memset(b->pixels,0,(size_t)b->width*b->height*4);
+        if(chrome_dock_fullscreen_hidden())return;
         cairo_surface_t *dst=cairo_image_surface_create_for_data((unsigned char*)b->pixels,CAIRO_FORMAT_ARGB32,b->width,b->height,b->width*4);
         cairo_t *cr=cairo_create(dst);
         cairo_set_source_rgba(cr,((TEXT>>16)&255)/255.,((TEXT>>8)&255)/255.,(TEXT&255)/255.,.82);
@@ -335,7 +336,7 @@ static void chrome_dock_open(void){
     }else if(chrome.gesture){
         chrome_dock_close();chrome.scroll=0;
         if(shell_wl.app->animation!=ANIM_OFF&&chrome.motion_ms){
-            chrome.raised=chrome_raise_dock(MIN(w,144),chrome.handle_height,false);
+            chrome.raised=chrome_raise_dock(MIN(w,144),chrome_dock_edge_height(),false);
             chrome_dock_animate(1.);
         }else chrome.raised=chrome_raise_dock(w,CHROME_DOCK_HEIGHT,false);
     }else{
@@ -350,7 +351,8 @@ static void chrome_dock_preview(double fraction){
     if(!chrome.motion_ms||shell_wl.app->animation==ANIM_OFF||!chrome.gesture)return;
     if(fraction<=0){if(chrome_contact.preview)chrome_dock_close();return;}
     int target=chrome_dock_layout(0).width,minw=MIN(144,target);
-    int w=minw+(int)lround((target-minw)*fraction),h=chrome.handle_height+(int)lround((CHROME_DOCK_HEIGHT-chrome.handle_height)*fraction);
+    int edge=chrome_dock_edge_height();
+    int w=minw+(int)lround((target-minw)*fraction),h=edge+(int)lround((CHROME_DOCK_HEIGHT-edge)*fraction);
     if(!chrome.raised){chrome_contact.preview=true;chrome.raised=chrome_raise_dock(w,h,true);}
     else if(chrome_contact.preview)shell_wl_surface_set_size(chrome.raised,w,h);
 }
@@ -373,7 +375,8 @@ static void chrome_dock_motion(App *a){
     double progress=chrome_morph.from+(chrome_morph.target-chrome_morph.from)*t*t*(3.-2.*t);
     int target=chrome_dock_layout(0).width,base=MIN(144,target);
     int w=base+(int)lround((target-base)*progress);
-    int h=chrome.handle_height+(int)lround((CHROME_DOCK_HEIGHT-chrome.handle_height)*progress);
+    int edge=chrome_dock_edge_height();
+    int h=edge+(int)lround((CHROME_DOCK_HEIGHT-edge)*progress);
     chrome_morph.progress=progress;
     if(t>=1.){
         chrome_morph.began=0;

@@ -10248,3 +10248,6 @@ msgstr "Тільки іконка"
 
 msgid "Resources"
 msgstr "Ресурси"
+
+msgid "Hide in fullscreen"
+msgstr "Ховати в повноекранному режимі"

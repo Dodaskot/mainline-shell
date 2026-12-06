@@ -3346,6 +3346,7 @@ Shortcut for %s
 Shortcut profile exceeds the size limit
 Shortcuts applied
 Show on gesture or click
+Hide in fullscreen
 Snap left
 Snap right
 Snap window left

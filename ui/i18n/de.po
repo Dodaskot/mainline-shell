@@ -10116,3 +10116,6 @@ msgstr "Nur Symbol"
 
 msgid "Resources"
 msgstr "Ressourcen"
+
+msgid "Hide in fullscreen"
+msgstr "Im Vollbild ausblenden"

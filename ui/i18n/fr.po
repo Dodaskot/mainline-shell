@@ -9600,3 +9600,6 @@ msgstr "Symbole seul"
 
 msgid "Resources"
 msgstr "Ressources"
+
+msgid "Hide in fullscreen"
+msgstr "Masquer en plein écran"

@@ -107,7 +107,9 @@ static void chrome_editor_render(void){
             chrome_row(editor_angles[n],NULL,ICON_ROTATE,3,"edit-angle",editor_rotations[n],true);
         chrome_pair("Apply rotation","edit-rotate","",editor.display[0],"Save display layout","save-layout","",true);
     }else if(editor.tab==1){
-        chrome_row("Bottom dock",tr(!strcmp(p->mode,"always")?"Always":"Show on gesture or click"),ICON_LAYERS,3,"edit-cycle","mode",true);
+        const char *mode=!strcmp(p->mode,"always")?"Always":
+                         !strcmp(p->mode,"gesture")?"Show on gesture or click":"Hide in fullscreen";
+        chrome_row("Bottom dock",tr(mode),ICON_LAYERS,3,"edit-cycle","mode",true);
         const char *density=!strcmp(p->density,"compact")?"Compact":!strcmp(p->density,"large")?"Large":"Regular";
         const char *clock=!strcmp(p->time,"12h-date")?"12h with date":!strcmp(p->time,"12h")?"12h":
                           !strcmp(p->time,"24h")?"24h":"24h with date";
@@ -166,7 +168,8 @@ static bool chrome_editor_action(const char *cmd,const char *value){
         if(i>=0&&(unsigned)i<G_N_ELEMENTS(editor_numbers))
             p->nums[i]=CLAMP(p->nums[i]+(!strcmp(cmd,"edit-plus")?1:-1)*editor_numbers[i].step,editor_numbers[i].min,editor_numbers[i].max);
     }else if(!strcmp(cmd,"edit-cycle")){
-        if(!strcmp(value,"mode"))copy(p->mode,sizeof(p->mode),!strcmp(p->mode,"always")?"gesture":"always");
+        if(!strcmp(value,"mode"))copy(p->mode,sizeof(p->mode),!strcmp(p->mode,"always")?"gesture":
+                                    !strcmp(p->mode,"gesture")?"fullscreen":"always");
         else if(!strcmp(value,"density"))copy(p->density,sizeof(p->density),!strcmp(p->density,"compact")?"regular":!strcmp(p->density,"regular")?"large":"compact");
         else copy(p->time,sizeof(p->time),!strcmp(p->time,"24h-date")?"24h":!strcmp(p->time,"24h")?"12h-date":!strcmp(p->time,"12h-date")?"12h":"24h-date");
     }else if(!strcmp(cmd,"edit-module")){editor.choice=editor.choice==100+i?0:100+i;return true;}
