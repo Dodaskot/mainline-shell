@@ -2783,6 +2783,7 @@ static void shell_wl_desktop_frame(ShellWlBuffer *buffer,uint32_t scale,bool squ
 
 #define MAINLINE_WAYLAND_SURFACE_IMPLEMENTATION
 #include "wayland_surface.h"
+#include "wayland_tooltip.h"
 
 /* Keep the decoded picture opaque inside its own viewport. The window and
  * the inlaid controls still use the common rounded ARGB frame. */
@@ -3106,6 +3107,36 @@ static Rect shell_wl_mobile_overlay_box(const ShellWayland *w,Rect box){
     return box;
 }
 
+static void shell_wl_mobile_tooltip_tick(App *a){
+    ShellWayland *w=&shell_wl;
+    const char *label=NULL,*output=NULL;
+    Rect control={0};
+    bool focus=w->page.keyboard_focused&&desktop_focus_visible&&a->focus>=0;
+    int index=focus?a->focus:a->mouse_shown?button_at(a,a->mouse_x,a->mouse_y):-1;
+    if(index>=0&&index<a->button_count&&w->page.configured&&w->page.submitted&&
+       (mobile_home_fixed(a)||mobile_panel_fixed(a))&&!a->pointer_down&&!a->tr.active&&
+       !mobile_dock_popup_open()&&!mobile_dock.fullscreen_hidden&&!mobile_dock.dragging&&
+       !mobile_dock_animating(a)){
+        const Button *button=&a->buttons[index];
+        int action=button->action;
+        if(button->enabled&&(action==A_TAB+TAB_OVERVIEW||action==A_TAB+TAB_SYSTEMS||
+           (action>=D_DOCK_APP&&action<D_DOCK_APP+MOBILE_DOCK_APPS))&&
+           inside(mobile_dock.body,button->r.x+button->r.w/2,button->r.y+button->r.h/2)&&
+           layout_control(&w->page.layout,button->r,&control)){
+            label=a->accessible_labels[index];
+            for(int i=0;i<MS_WL_OUTPUTS;i++){
+                if(w->outputs[i].handle&&w->outputs[i].name==w->mobile_output){
+                    output=w->outputs[i].connector;
+                    break;
+                }
+            }
+        }
+    }
+    int x=control.x+control.w/2;
+    int bottom=CLAMP(w->page.height-control.y+6,0,MAX(0,w->page.height-34));
+    shell_tooltip_update(a,label,output,w->page.width,x,bottom,focus);
+}
+
 static void shell_wl_mobile_overlay_input(ShellWayland *w,bool was_strip){
     if(w->geometry!=SHELL_GEOMETRY_STRIP){
         if(was_strip)wl_surface_set_input_region(w->page.surface,NULL);
@@ -3397,6 +3428,7 @@ static void shell_wl_close(void){
     ShellWayland*w=&shell_wl;
     shell_wl_clipboard_close(w);
     g_clear_pointer(&w->page.touch_ids,g_slist_free);
+    shell_tooltip_close();
     shell_wl_surfaces_close();
     desktop_client_close();
     if(w->session_lock_manager)ext_session_lock_manager_v1_destroy(w->session_lock_manager);
@@ -3806,6 +3838,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         }
         shell_wl_update_media_inhibitor(w);
         /* Surfaces beside the page (banners, ...) draw after it, in the same shared canvas's turn. */
+        if(w->mobile)shell_wl_mobile_tooltip_tick(a);
         shell_wl_surfaces_tick(a);
         if(!shell_wl_surfaces_present(a)){rc=1;break;}
         accessible_sync_surfaces();

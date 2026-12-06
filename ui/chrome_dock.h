@@ -302,69 +302,20 @@ static const ShellWlSurfaceOps chrome_dock_ops={
     .action=chrome_dock_action,.closed=chrome_raised_closed
 };
 
-static struct {
-    ShellWlSurface *surface;
-    char label[192];
-    uint64_t since;
-    int item_x;
-} chrome_dock_tip;
-
-static void chrome_dock_tip_hide(void){
-    if(chrome_dock_tip.surface)shell_wl_surface_destroy(chrome_dock_tip.surface);
-    chrome_dock_tip.surface=NULL;
-}
-
-static void chrome_dock_tip_closed(ShellWlSurface *s,App *a){
-    (void)s;(void)a;
-    chrome_dock_tip.surface=NULL;
-}
-
-static void chrome_dock_tip_render(ShellWlSurface *s,App *a){
-    Rect body=shell_wl_surface_strip(s,0,0,s->width,s->height);
-    desktop_settings_tile(a,body,0,12,-1);
-    chrome_label(a,(Rect){body.x+10,body.y,body.w-20,body.h},DESKTOP_FONT_SECONDARY,TEXT,chrome_dock_tip.label);
-}
-
-static void chrome_dock_tip_finish(ShellWlSurface *s,App *a,ShellWlBuffer *b,const ShellRasterGrid *grid){
-    (void)a;
-    shell_wl_surface_glass_body(s,b,grid,12);
-}
-
-static const ShellWlSurfaceOps chrome_dock_tip_ops={
-    .render=chrome_dock_tip_render,.finish=chrome_dock_tip_finish,.closed=chrome_dock_tip_closed,
-};
-
 static void chrome_dock_tip_tick(App *a,bool popup){
     ShellWlSurface *dock=chrome.raised?chrome.raised:chrome.dock;
-    Rect control;
+    Rect control={0};
+    const char *label=NULL;
+    int x=0;
     int hover=dock&&dock->pointer_inside?dock->hover:-1;
     bool focus=dock&&dock->keyboard_focused&&dock->focus>=0&&desktop_focus_visible;
     int index=focus?dock->focus:hover;
-    if(!dock||popup||chrome_collapsed(dock)||dock->animating||dock->pressed>=0||
-       !shell_wl_surface_control(dock,index,&control)){
-        chrome_dock_tip_hide();
-        chrome_dock_tip.label[0]=0;
-        return;
+    if(dock&&!popup&&!chrome_collapsed(dock)&&!dock->animating&&dock->pressed<0&&
+       shell_wl_surface_control(dock,index,&control)){
+        label=dock->labels[index];
+        x=(chrome.width-dock->width)/2+control.x+control.w/2;
     }
-    const char *label=dock->labels[index];
-    int x=(chrome.width-dock->width)/2+control.x+control.w/2;
-    if(strcmp(chrome_dock_tip.label,label)||chrome_dock_tip.item_x!=x){
-        chrome_dock_tip_hide();
-        copy(chrome_dock_tip.label,sizeof(chrome_dock_tip.label),label);
-        chrome_dock_tip.item_x=x;
-        chrome_dock_tip.since=a->now;
-    }
-    if(!label[0]||chrome_dock_tip.surface||(!focus&&a->now<chrome_dock_tip.since+480))return;
-    int limit=MIN(chrome.width-24,300);
-    if(limit<48)return;
-    int width=CLAMP(canvas_units_ceil(desktop_single_line(label,DESKTOP_FONT_SECONDARY,limit-20)->measured)+20,48,limit);
-    int left=CLAMP(x-width/2,12,chrome.width-width-12);
-    ShellWlSurfaceSpec spec={.role=SHELL_WL_LAYER,.name="mainline-dock-tooltip",.title=tr("Dock tooltip"),
-        .output=chrome.output,.layer=SHELL_WL_LAYER_OVERLAY,
-        .anchor=SHELL_WL_ANCHOR_LEFT|SHELL_WL_ANCHOR_BOTTOM,.width=width,.height=30,.exclusive_zone=-1,
-        .margin={0,0,CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP+8,left},.ops=&chrome_dock_tip_ops};
-    chrome_dock_tip.surface=shell_wl_surface_create(&spec);
-    if(chrome_dock_tip.surface)shell_wl_surface_set_input(chrome_dock_tip.surface,NULL,0);
+    shell_tooltip_update(a,label,chrome.output,chrome.width,x,CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP+8,focus);
 }
 
 static ShellWlSurface *chrome_raise_dock(int w,int h,bool preview){

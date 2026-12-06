@@ -367,7 +367,7 @@ static bool chrome_start(App *a,const char *output){
     return true;
 }
 static void chrome_stop(App *a){
-    (void)a;chrome_dock_tip_hide();chrome_popup_shutdown();chrome_wallpaper_reset();
+    (void)a;shell_tooltip_close();chrome_popup_shutdown();chrome_wallpaper_reset();
 }
 static const ShellWlMode chrome_mode={
     "--chrome","OUTPUT","desktop chrome for a Wayland output",

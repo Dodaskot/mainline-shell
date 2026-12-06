@@ -227,7 +227,20 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
         # opens it for a tap, the keyboard and a screen reader; a swipe up from the bar lifts it (below).
         home = page(home_label)
         assert named(home, windows_label) is None, "the bar offers no Windows key"
-        tap(window_button(home, apps_label), (360, 800))
+        apps_button = window_button(home, apps_label)
+        tooltip_label = "Підказка дока" if ukrainian else "Dock tooltip"
+
+        def tooltip_visible():
+            tooltip = named(app, tooltip_label)
+            return tooltip and tooltip.get_state_set().contains(Atspi.StateType.SHOWING)
+
+        x, y, w, h = box(apps_button)
+        pointer.send(f"move {x + w // 2} {y + h // 2} 360 800")
+        wait_for(tooltip_visible, "a pointer over the mobile dock opens its tooltip", shell)
+        capture("dock-tooltip", (360, 800))
+        pointer.send("move 180 400 360 800")
+        wait_for(lambda: not tooltip_visible(), "leaving the dock hides its tooltip", shell)
+        tap(apps_button, (360, 800))
         tap(window_button(page(catalog_label), windows_label), (360, 800))
         empty = page(windows_label)
         wait_for(lambda: empty.get_description() == empty_label, "empty overview", shell)
@@ -474,6 +487,7 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
                     assert all(not color_bounds(image, color) for color in (neighbor_color, center_color, repaint_color))
             preview["opt_out_and_lock_hide_content"] = True
         return {"views": frames, "scale": 2, "language": "uk" if ukrainian else "en", "live_previews": preview,
+                "dock_hover_tooltip": True,
                 "focused_window": target, "closed_windows": sorted(closed),
                 "presentation": {"samples": len(presented), "flags": sorted({int(entry[1]) for entry in presented}),
                                  "refresh_ns": sorted({int(entry[5]) for entry in presented}),

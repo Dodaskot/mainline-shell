@@ -168,6 +168,12 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 		return;
 	}
 	if (layer->server->mobile) {
+		if (!strcmp(role, "mainline-dock-tooltip") && root->current.height == 30 &&
+				client_is_shell_program(wl_resource_get_client(root->resource), "mainline-shell")) {
+			scene_glass_set(&layer->glass, layer->server, layer->scene->tree, 12,
+				root->current.width, root->current.height);
+			return;
+		}
 		/* The mobile input region contains the dock's body and its separate
 		 * bottom gesture edge. Sample only the actual dock rectangle. */
 		if (!strcmp(role, "mainline-shell") &&
