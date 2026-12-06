@@ -48,4 +48,5 @@ static void rotation_touch_fixture_init(struct mainline_server *server, struct w
 	}
 	wlr_touch_init(&rotation_fixture_touch, &rotation_fixture_impl, "Rotation test touchscreen");
 	add_touch_device(server, &rotation_fixture_touch.base);
+	set_input_capabilities(server);
 }

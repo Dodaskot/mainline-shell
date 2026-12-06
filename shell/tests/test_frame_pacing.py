@@ -168,7 +168,8 @@ def check_pointer_timestamps(pointer, log, shell, artifacts, env, start_offset):
     return results
 
 
-def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regression=False):
+def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regression=False,
+             touch_compositor=None):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -195,18 +196,23 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regr
                MAINLINE_SHELL_SESSION_PROFILE="mobile", WLR_HEADLESS_OUTPUTS="1", LC_ALL="C.UTF-8", LANGUAGE="en",
                GTK_USE_PORTAL="0", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
     env.pop("WAYLAND_DEBUG", None)
+    if touch_compositor:
+        touch_fifo = runtime / "fling-touch"
+        os.mkfifo(touch_fifo, 0o600)
+        env["MAINLINE_TEST_ROTATION_TOUCH_FIFO"] = str(touch_fifo)
     receipt = {"gpu": gpu, "output": {"mode": "1080x2408@60Hz", "scale": 2}, "scenarios": {}}
 
     with ExitStack() as stack:
-        compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"], env,
-                                                 artifacts / "compositor.log"))
+        compositor_log = artifacts / "compositor.log"
+        compositor = stack.enter_context(process(
+            [touch_compositor or lib / "mainline-compositor", "--headless-test"], env, compositor_log))
         env["WAYLAND_DISPLAY"] = wait_for(lambda: next((p.name for p in runtime.glob("wayland-*") if p.is_socket()),
                                                        None), "private Wayland display", compositor)
         subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "1080x2408@60Hz", "--scale", "2"],
                        env=env, check=True, timeout=5)
         log = artifacts / "renderer.log"
         shell_env = dict(env, MAINLINE_SHELL_PROFILE="1", MAINLINE_SHELL_IIO_ROOT=str(sensor_root))
-        if queued_fling or timestamp_regression:
+        if queued_fling or timestamp_regression or touch_compositor:
             shell_env["WAYLAND_DEBUG"] = "client"
         shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"], shell_env, log))
         wait_for(lambda: PRESENTED.search(log.read_text(errors="replace")), "first presented mobile frame", shell,
@@ -279,20 +285,53 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regr
         wait_for(lambda: control("Files", "Pacing fixture 00.txt"), "overflowing Files list", shell)
         subprocess.run(["grim", "-l", "1", artifacts / "files-before-fling.png"], env=env, check=True, timeout=5)
 
-        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+        if touch_compositor:
+            wait_for(lambda: ".get_touch(" in log.read_text(errors="replace"),
+                     "renderer bound the fixture's wl_touch", shell)
+            touch_fd = os.open(touch_fifo, os.O_WRONLY | os.O_NONBLOCK)
+            stack.callback(os.close, touch_fd)
+
+            def touch(action, y=None):
+                position = "" if y is None else f" 0.5 {y / 1204:.10f}"
+                os.write(touch_fd, f"{action}{position}\n".encode())
+
+            def press(y):
+                touch("down", y)
+
+            def motion(y):
+                touch("motion", y)
+
+            def release():
+                offset = compositor_log.stat().st_size
+                touch("up")
+                wait_for(lambda: b"rotation touch fixture up\n" in compositor_log.read_bytes()[offset:],
+                         "compositor processed fixture touch up", compositor)
+        else:
+            pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+
+            def press(_y):
+                pointer.send("press")
+
+            def motion(y):
+                pointer.send(f"move 270 {y} 540 1204")
+
+            def release():
+                pointer.send("release")
+
         flings = []
 
         def fling():
             for number, direction in enumerate((1, -1, 1), 1):
                 first_y = 920 if direction > 0 else 380
-                pointer.send(f"move 270 {first_y} 540 1204")
+                if not touch_compositor:
+                    motion(first_y)
                 held_start = log.stat().st_size
                 pressed_ns = time.monotonic_ns()
-                pointer.send("press")
+                press(first_y)
 
                 def move_steps(first, last, interval):
                     for step in range(first, last + 1):
-                        pointer.send(f"move 270 {first_y - direction * 45 * step} 540 1204")
+                        motion(first_y - direction * 45 * step)
                         if step < 12 or queued_fling:
                             time.sleep(interval)
 
@@ -302,7 +341,7 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regr
                     move_steps(8, 12, .025 if queued_fling else .055)
                     held_end = log.stat().st_size
                     released_ns = time.monotonic_ns()
-                    pointer.send("release")
+                    release()
 
                 def settled():
                     tail = log.read_bytes()[held_end:].decode(errors="replace")
@@ -326,12 +365,24 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regr
                                "initial_velocity_px_s": float(begin[2]), "inertia_elapsed_ms": int(stop[2]),
                                "log_offsets": [held_start, held_end, feedback_end],
                                "drag": held, "inertia": released})
+                if touch_compositor:
+                    wire = log.read_bytes()[held_start:feedback_end].decode(errors="replace")
+                    touch_events = r"wl_touch[#@]\d+\.(down|motion|up|cancel)\("
+                    events = re.findall(touch_events, wire)
+                    assert events == ["down", *(["motion"] * 12), "up"], events
+                    samples = [int(stamp) for stamp in re.findall(r"wl_touch[#@]\d+\.motion\((\d+),", wire)]
+                    span = (samples[-1] - samples[-5]) & 0xFFFFFFFF
+                    if queued_fling:
+                        resumed = re.findall(touch_events, text)
+                        assert resumed[-6:] == ["motion"] * 5 + ["up"] and span >= 60, (resumed, samples)
+                    flings[-1]["last_five_wayland_motion_span_ms"] = span
                 subprocess.run(["grim", "-l", "1", artifacts / f"files-fling-{number}.png"],
                                env=env, check=True, timeout=5)
 
-        scenario("pointer-fling", fling)
-        receipt["scenarios"]["pointer-fling"].update(surface="Files", fixture_rows=file_count,
-                                                     queued_fling=queued_fling, flings=flings)
+        gesture = "touch-fling" if touch_compositor else "pointer-fling"
+        scenario(gesture, fling)
+        receipt["scenarios"][gesture].update(surface="Files", fixture_rows=file_count,
+                                             queued_fling=queued_fling, flings=flings)
         if timestamp_regression:
             receipt["timestamp_regression"] = check_pointer_timestamps(
                 pointer, log, shell, artifacts, env, flings[-1]["settled_offset_px"])
@@ -357,10 +408,15 @@ if __name__ == "__main__":
                         help="deliver the end of each gesture while the private renderer is paused")
     parser.add_argument("--timestamp-regression", action="store_true",
                         help="exercise modulo-32-bit and backwards timestamps on the Files layer")
+    parser.add_argument("--touch-compositor", type=Path,
+                        help="inject gestures through the .protocols/mobile-rotation-touch test compositor")
     parser.add_argument("--duration", type=float, default=3.0, help="seconds per continuous motion")
     args = parser.parse_args()
+    if args.touch_compositor and args.timestamp_regression:
+        parser.error("--timestamp-regression uses the virtual pointer")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.duration,
-                       args.queued_fling, args.timestamp_regression)
+                       args.queued_fling, args.timestamp_regression,
+                       args.touch_compositor.resolve() if args.touch_compositor else None)
     (args.artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
