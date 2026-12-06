@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import select
 import subprocess
 import tempfile
@@ -18,8 +19,9 @@ import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
+from test_desktop_fractional_scale import ID, committed_buffers
 from test_motion_wayland import process
 from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
@@ -30,7 +32,7 @@ MATCH = 'Єнот'
 REPLACEMENT = MATCH + '\n'
 
 
-def run_editor(stage, result, cpu, link_properties=False):
+def run_editor(stage, result, cpu, link_properties=False, scale_transition=False):
     with tempfile.TemporaryDirectory(prefix='ml-text.', dir='/tmp') as tmp, ExitStack() as stack:
         work = Path(tmp)
         env = os.environ.copy()
@@ -45,9 +47,12 @@ def run_editor(stage, result, cpu, link_properties=False):
                    DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={work}/absent-system', GTK_USE_PORTAL='0')
         if cpu:
             env['MAINLINE_SHELL_GPU'] = str(work / 'absent-gles')
+        if scale_transition:
+            env.update(WAYLAND_DEBUG='client', MAINLINE_SHELL_PROFILE='1')
         home = Path(env['HOME'])
         fixture = home / 'Notebook.txt'
-        fixture.write_text(BASE)
+        document_text = f'Needle {MATCH} with UTF-8\nLast line' if scale_transition else BASE
+        fixture.write_text(document_text)
         link = home / 'Посилання на Notebook.txt'
         if link_properties:
             link.symlink_to(fixture.name)
@@ -61,8 +66,10 @@ def run_editor(stage, result, cpu, link_properties=False):
         settings = Path(env['XDG_CONFIG_HOME']) / 'mainline-shell'
         settings.mkdir(mode=0o700)
         (settings / 'settings.json').write_text(json.dumps({'theme': 'daylight', 'effects': 2, 'language': 0}))
-        session = stack.enter_context(process([stage / 'bin/mainline-shell-mobile', '--headless-test'], env,
-                                              result / 'session.log'))
+        trace = result / 'session.log'
+        session = stack.enter_context(process([stage / 'bin/mainline-shell-mobile', '--headless-test'], env, trace))
+        if scale_transition:
+            env.pop('WAYLAND_DEBUG')
         runtime = Path(env['XDG_RUNTIME_DIR'])
         display = wait_for(lambda: next((path for path in runtime.glob('ml-mobile.*/wayland-*') if path.is_socket()), None),
                            'private mobile Wayland display', session)
@@ -183,9 +190,81 @@ def run_editor(stage, result, cpu, link_properties=False):
 
             click(wait_for(visible_center, f'{name} in the current output', session), hold)
 
-        resize(390, 630)
+        resize(*(400, 640) if scale_transition else (390, 630))
         pointer = VirtualPointer(work, env)
         stack.callback(pointer.close)
+        if scale_transition:
+            assert accessible(None, 'Files').do_action(0)
+            assert accessible(None, fixture.name).do_action(0)
+            assert accessible(None, 'Edit text').do_action(0)
+            press_control(None, 'Keyboard')
+            accessible(None, 'Space')
+            offset = document_text.index(MATCH) + 2
+            doc = accessible(None, 'Text')
+            assert Atspi.Text.set_caret_offset(doc, offset)
+
+            def presented_since(start, scale=None):
+                log = trace.read_text()
+                suffix = log[start:]
+                submits = re.findall(r'^shell-profile submit frame=(\d+) ', suffix, re.M)
+                if not submits or not re.search(rf'^shell-profile presented frame={submits[-1]} ', suffix, re.M):
+                    return None
+                if not cpu and not re.search(rf'^shell-profile glass frame={submits[-1]} ', suffix, re.M):
+                    return None
+                if scale is None:
+                    return True
+                surface = re.search(r'\.get_layer_surface\(new id zwlr_layer_surface_v1' + ID
+                                    + r', (wl_surface' + ID + r'), [^\n]*"mainline-shell"\)', log)
+                frames = committed_buffers(log, surface[1]) if surface else []
+                expected = {'shm': (round(400 * scale), round(640 * scale)), 'buffer_scale': 1,
+                            'preferred_scale': round(120 * scale), 'destination': (400, 640)}
+                return expected if frames and frames[-1] == expected else None
+
+            def sample(label, scale):
+                doc = accessible(None, 'Text')
+                assert Atspi.Text.get_text(doc, 0, -1) == document_text
+                assert Atspi.Text.get_caret_offset(doc) == offset
+                field = doc.get_extents(Atspi.CoordType.WINDOW)
+                region = tuple(round(v * scale) for v in (field.x + 22, field.y + 16,
+                                                          field.x + field.width - 22,
+                                                          field.y + field.height - 5))
+                with Image.open(frame(label)) as image:
+                    assert image.size == (round(400 * scale), round(640 * scale))
+                    return (field.x, field.y, field.width, field.height), image.crop(region).convert('RGB')
+
+            results = []
+            for percentage in (125, 150, 100, 200):
+                scale = percentage / 100
+                start = trace.stat().st_size
+                run('wlr-randr', '--output', state()['outputs'][0]['name'], '--scale', str(scale),
+                    '--custom-mode', f'{round(400 * scale)}x{round(640 * scale)}@60Hz')
+                protocol = wait_for(lambda: presented_since(start, scale), f'presented {percentage}% editor', session)
+                original_rect, original = sample(f'{percentage}-retained', scale)
+                # Make a fresh Pango layout at the same scale and restore the
+                # exact document and caret before comparing the painted pixels.
+                assert Atspi.EditableText.set_text_contents(accessible(None, 'Text'), document_text + 'x')
+                wait_for(lambda: Atspi.Text.get_text(accessible(None, 'Text'), 0, -1) == document_text + 'x',
+                         'temporary editor layout', session)
+                assert Atspi.EditableText.set_text_contents(accessible(None, 'Text'), document_text)
+                start = trace.stat().st_size
+                assert Atspi.Text.set_caret_offset(accessible(None, 'Text'), offset)
+                wait_for(lambda: presented_since(start), 'presented editor with restored caret', session)
+                fresh_rect, fresh = sample(f'{percentage}-fresh', scale)
+                assert fresh_rect == original_rect
+                assert fresh.convert('L').getextrema()[0] < 85
+                difference = ImageChops.difference(original, fresh)
+                results.append({'percentage': percentage, 'rect': original_rect, 'buffer': protocol,
+                                'comparison_pixels': fresh.width * fresh.height,
+                                'different_region': difference.getbbox()})
+                (result / 'density-receipt.json').write_text(json.dumps(results, indent=2) + '\n')
+                assert difference.getbbox() is None, results[-1]
+            press_control(None, 'Space')
+            expected = document_text[:offset] + ' ' + document_text[offset:]
+            wait_for(lambda: Atspi.Text.get_text(accessible(None, 'Text'), 0, -1) == expected
+                     and Atspi.Text.get_caret_offset(accessible(None, 'Text')) == offset + 1,
+                     'inline keyboard text at the scaled UTF-8 caret', session)
+            frame('scaled-keyboard-insert')
+            return
         click(find('01-home', 'Files'))
         keyboard = stack.enter_context(subprocess.Popen([build_input(work)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
@@ -578,10 +657,13 @@ def main():
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--cpu', action='store_true')
-    parser.add_argument('--link-properties', action='store_true', help='exercise a real symbolic link in Files')
+    scenario = parser.add_mutually_exclusive_group()
+    scenario.add_argument('--link-properties', action='store_true', help='exercise a real symbolic link in Files')
+    scenario.add_argument('--scale-transition', action='store_true', help='compare editor ink after live DPI changes')
     options = parser.parse_args()
     options.artifacts.mkdir(parents=True, exist_ok=True)
-    run_editor(options.stage.resolve(), options.artifacts.resolve(), options.cpu, options.link_properties)
+    run_editor(options.stage.resolve(), options.artifacts.resolve(), options.cpu, options.link_properties,
+               options.scale_transition)
 
 
 if __name__ == '__main__':

@@ -3379,6 +3379,8 @@ static bool shell_wl_retarget_mobile_canvas(ShellWayland *w){
     g_clear_pointer(&w->surface_canvas,free);
     for(unsigned i=0;i<G_N_ELEMENTS(w->surfaces);i++)shell_wl_surface_damage(w->surfaces[i]);
     canvas_set_density(scale);
+    /* The mobile editor shapes its Pango rows at the canvas density. */
+    a->text_row_count=0;
     theme_backdrop(a);
     a->dirty=true;
     if(shell_profile.enabled)fprintf(stderr,"shell-profile mobile canvas scale=%d raster=%dx%d\n",scale,NW,NH);
