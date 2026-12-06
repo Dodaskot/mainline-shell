@@ -112,7 +112,7 @@ def build_preview_painter(path):
     return binary
 
 
-def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
+def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, animated):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -122,7 +122,7 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"theme": "daylight", "language": int(ukrainian), "effects": 2,
-                                    "animation": 5, "glass_motion": False}) + "\n")
+                                    "animation": 2 if animated else 5, "glass_motion": False}) + "\n")
     labels = ("Домівка", "Вікна", "Активувати", "Закрити", "Вікон: {}", "Немає відкритих вікон", "Очистити все",
               "Програми") \
         if ukrainian else ("Home", "Windows", "Focus", "Close", "Windows: {}", "No application windows", "Clear all",
@@ -274,7 +274,17 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
             return found, middle
 
         def wait_middle(frame, size, title, reason):
-            return wait_for(lambda: cards(frame, size)[1] == title or None, reason, shell)
+            def centered():
+                found, middle = cards(frame, size)
+                if middle != title:
+                    return False
+                x, _, w, _ = found[title][0]
+                return abs(x + w // 2 - size[0] // 2) <= 1
+            try:
+                return wait_for(centered, reason, shell)
+            except RuntimeError as error:
+                capture("carousel-settle-failure", size)
+                raise RuntimeError(f"{reason}: {cards(frame, size)}") from error
 
         # The Recovery-style carousel (2026-12-04): the most recent window in the middle, older ones to the left,
         # each card whole on screen when in the middle, with a 48 lp Close key above it; Clear all is 48 lp tall.
@@ -325,7 +335,7 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
             capture(name, size)
 
         frame = page(windows_label)
-        order = frames["portrait-return"]["order"]  # left to right: oldest first
+        order = list(clients)  # real mapping order, including cards whose visible bounds are clipped away
         newest, oldest = order[-1], order[0]
         assert frames["portrait-return"]["middle"] == newest, frames["portrait-return"]
         pointer.send("move 180 400 360 800")
@@ -382,6 +392,7 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
         centre = (card[0] + card[2] // 2, card[1] + card[3] // 2)
         swipe(centre, (centre[0] + 120, centre[1]))  # sideways: the older neighbour comes to the middle
         older = wait_for(lambda: (now := cards(frame, (360, 800))[1]) != middle and now, "a sideways swipe", shell)
+        wait_middle(frame, (360, 800), older, "the swipe settles on the selected card")
         card = cards(frame, (360, 800))[0][older][0]
         centre = (card[0] + card[2] // 2, card[1] + card[3] // 2)
         swipe(centre, (centre[0], max(60, centre[1] - 260)))  # up: its window closes
@@ -487,7 +498,7 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device):
                     assert all(not color_bounds(image, color) for color in (neighbor_color, center_color, repaint_color))
             preview["opt_out_and_lock_hide_content"] = True
         return {"views": frames, "scale": 2, "language": "uk" if ukrainian else "en", "live_previews": preview,
-                "dock_hover_tooltip": True,
+                "dock_hover_tooltip": True, "animation_enabled": animated,
                 "focused_window": target, "closed_windows": sorted(closed),
                 "presentation": {"samples": len(presented), "flags": sorted({int(entry[1]) for entry in presented}),
                                  "refresh_ns": sorted({int(entry[5]) for entry in presented}),
@@ -507,9 +518,10 @@ if __name__ == "__main__":
     parser.add_argument("--ukrainian", action="store_true", help="exercise longer localized actions")
     parser.add_argument("--preview-content", action="store_true", help="measure native client pixels and preview privacy")
     parser.add_argument("--drm-device", type=Path, help="use GLES on this render node")
+    parser.add_argument("--animated", action="store_true", help="use native gesture settling with inherited velocity")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.ukrainian, args.preview_content,
-                       args.drm_device)
+                       args.drm_device, args.animated)
     (args.artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))

@@ -897,6 +897,7 @@ static bool mobile_panel_scroll_drag(App *a,int x,int y);
 static Rect mobile_home_viewport(const App *a);
 static bool mobile_overview_pointer(App *a,bool down,int x,int y);
 static bool mobile_overview_reveal_pointer(App *a,bool down,int x,int y);
+static void mobile_overview_cancel(App *a);
 static bool desktop_media_fixed(const App *a);
 static bool mobile_player_fixed(const App *a);
 static Rect mobile_player_viewport(void);
@@ -8507,7 +8508,12 @@ static void render(App*a){
     home_stats_frame_end(a);home_status_frame_end(a);
     a->dirty=false;
 }
-static void cancel_pointer(App*a){a->sound_swallow=a->sound_bar_drag=a->torch_bar_drag=false;a->mu.slider_drag=0;a->mu.mobile_pip.active=false;if(a->android_pattern_drag)pattern_wipe(a);web_cancel_touch(a);a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->nav_settle_end=0;stop_inertia(a,"cancel");if(a->pointer_down)a->pointer_requires_release=true;a->pressed_action=0;a->pointer_down=false;a->display_brightness_drag=false;a->editor_drag=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;}
+static void cancel_pointer(App*a){
+#ifdef MAINLINE_SHELL
+    mobile_overview_cancel(a);
+#endif
+    a->sound_swallow=a->sound_bar_drag=a->torch_bar_drag=false;a->mu.slider_drag=0;a->mu.mobile_pip.active=false;if(a->android_pattern_drag)pattern_wipe(a);web_cancel_touch(a);a->gesture=GESTURE_NONE;a->gesture_ready=a->gesture_terminal=false;a->nav_settle_end=0;stop_inertia(a,"cancel");if(a->pointer_down)a->pointer_requires_release=true;a->pressed_action=0;a->pointer_down=false;a->display_brightness_drag=false;a->editor_drag=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;
+}
 /* The page under a finger changed or was read again: what the finger pressed is gone. A navigation
  * gesture belongs to no page and goes on (2026-11-11, on the phone: Home swiped while the volumes
  * were still read was dropped when that read ended). */

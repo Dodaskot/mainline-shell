@@ -755,6 +755,7 @@ static void mobile_apps_draw(App *a,MobileAppsLayout layout){
 
 static void render_mobile_home(App *a){
     char clock[24],date[128];
+    mobile_reveal_finish(a);
     /* under an external application the shell shows its bar alone */
     if(mobile_dock_alone){mobile_home_nav(a);return;}
     clock_text(a,clock,sizeof(clock),date,sizeof(date));
