@@ -8,6 +8,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -42,7 +43,7 @@ def make_media(home, work):
     return alsa
 
 
-def exercise(stage, control, result, pip_only=False, startup_timeout=12):
+def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscreen_scale=False, cpu=False):
     with tempfile.TemporaryDirectory(prefix="ml-mob-player.", dir="/tmp") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
@@ -59,8 +60,14 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12):
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2",
                    LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", ALSA_CONFIG_PATH=str(make_media(home, work)),
                    PULSE_SERVER=f"unix:{work}/absent-pulse", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system")
+        if fullscreen_scale:
+            env.update(MAINLINE_SHELL_PROFILE="1", WAYLAND_DEBUG="client")
+        if cpu:
+            env["MAINLINE_SHELL_GPU"] = "0"
         session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"], env,
                                               result / "session.log"))
+        if fullscreen_scale:
+            env.pop("WAYLAND_DEBUG")
         runtime = Path(env["XDG_RUNTIME_DIR"])
         display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*") if path.is_socket()), None),
                            "private mobile Wayland display", session, timeout=startup_timeout)
@@ -311,9 +318,9 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12):
         wait_for(lambda: fit("video-paused-sought", "blue"), "paused seek into decoded blue video", session)
         click("Full screen")
         pose("0", (640, 360))
-        time.sleep(1.0)
-        box = wait_for(lambda: fit("full-landscape", "blue"), "same paused video rotated", session)
-        assert box[0] in range(0, 5) and box[2] in range(1275, 1281), box
+        box = wait_for(lambda: (region := fit("full-landscape", "blue")) and region[0] in range(0, 5)
+                       and region[2] in range(1275, 1281) and region, "rotated fullscreen video filled the picture",
+                       session)
         assert target("Exit full screen")[2:4] == [48, 48]
         run("wlr-randr", "--output", output()["name"], "--custom-mode", "1600x720", "--scale", "2")
         wait_for(lambda: output()["rect"]["width"] == 800, "wide fullscreen", session)
@@ -326,6 +333,87 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12):
         if not node("Exit full screen"):
             tap(400, 180)
         assert target("Exit full screen")[2:4] == [48, 48]
+        if fullscreen_scale:
+            phases = []
+            initial_controls = None
+            trace = result / "session.log"
+            names = ("Exit full screen", "Play", "Playback position")
+
+            def fullscreen_controls():
+                layout = {name: node(name) for name in names}
+                if all(value and value[-1] for value in layout.values()):
+                    return {name: value[:4] for name, value in layout.items()}
+                if (show := node("Show controls")) and show[-1]:
+                    x, y, width, height, _ = show
+                    tap(x + width // 2, y + height // 2)
+                    move(8, 8)
+                return None
+
+            for percentage in (200, 125, 150, 100, 200):
+                scale = percentage / 100
+                size = (round(800 * scale), round(360 * scale))
+                offset = 0 if not phases else trace.stat().st_size
+                run("wlr-randr", "--output", output()["name"], "--scale", str(scale),
+                    "--custom-mode", f"{size[0]}x{size[1]}@60Hz")
+                wait_for(lambda: (output()["rect"]["width"], output()["rect"]["height"]) == (800, 360),
+                         "fixed logical fullscreen size", session)
+
+                def painted_frame():
+                    layout = fullscreen_controls()
+                    if not layout:
+                        return None
+                    with trace.open("rb") as log:
+                        log.seek(offset)
+                        events = log.read().decode(errors="replace")
+                    presented = re.findall(r"^shell-profile presented frame=(\d+) ", events, re.M)
+                    if not presented:
+                        return None
+                    frame_id = int(presented[-1])
+                    gpu = re.search(rf"^shell-profile glass frame={frame_id} .* canvas_scale={round(120 * scale)} ",
+                                    events, re.M)
+                    if not cpu and not gpu:
+                        return None
+                    label = f"density-{len(phases)}-{percentage}"
+                    region = fit(label, "blue", False)
+                    with Image.open(result / f"{label}.png") as picture:
+                        if picture.size != size or not region:
+                            return None
+                        image = picture.convert("RGB")
+                        marks = [image.getpixel((round(x * scale), round(180 * scale))) for x in (40, 400, 760)]
+                        if marks[0] != (0, 0, 0) or marks[2] != (0, 0, 0):
+                            return None
+                        if marks[1][2] - max(marks[1][:2]) <= 100:
+                            return None
+                        if abs(region[0] - 80 * scale) > 4 or abs(region[2] - 720 * scale) > 4:
+                            return None
+                        for name in ("Exit full screen", "Play"):
+                            x, y, w, h = layout[name]
+                            control = image.getpixel((round((x + w / 4) * scale), round((y + h / 4) * scale)))
+                            if max(control[:2]) < 70:
+                                return None
+                    return {"percentage": percentage, "size_px": size, "video_bounds_px": region,
+                            "samples_rgb": marks, "controls_lp": layout, "frame": frame_id, "gpu": bool(gpu)}
+
+                phase = wait_for(painted_frame, f"presented paused movie at {percentage}%", session, timeout=15)
+                layout = phase["controls_lp"]
+                if initial_controls is None:
+                    initial_controls = layout
+                assert layout == initial_controls, (percentage, layout, initial_controls)
+                assert layout["Exit full screen"][2:4] == layout["Play"][2:4] == [48, 48], layout
+                phases.append(phase)
+                (result / "density-receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            layout = wait_for(fullscreen_controls, "fullscreen controls for restore", session)
+            x, y, w, h = layout["Exit full screen"]
+            tap(x + w // 2, y + h // 2)
+            controls()
+            wait_for(lambda: fit("density-restored-player", "blue"),
+                     "same paused movie after exiting fullscreen", session)
+            move(180, 275)
+            pointer.send("scroll 50")
+            wait_for(lambda: (entry := node("Play", "Media player")) and entry[-1],
+                     "paused Play button after scrolling the restored Player", session)
+            screen("density-restored-transport")
+            return {"fullscreen_scale": phases, "restored_paused": True, "cpu_requested": cpu}
         click("Exit full screen")
         run("wlr-randr", "--output", output()["name"], "--custom-mode", "1280x720", "--scale", "2")
         wait_for(lambda: output()["rect"]["width"] == 640, "regular landscape", session)
@@ -424,11 +512,19 @@ if __name__ == "__main__":
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--desktop-control", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
-    parser.add_argument("--pip-only", action="store_true", help="Exercise playback and picture-in-picture placement")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pip-only", action="store_true", help="Exercise playback and picture-in-picture placement")
+    mode.add_argument("--fullscreen-scale", action="store_true", help="Change DPI with a paused fullscreen video")
+    parser.add_argument("--cpu", action="store_true", help="Disable the GPU glass helper")
     parser.add_argument("--startup-timeout", type=float, default=12, help="Seconds to allow for the first UI frame")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
     report = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(), args.pip_only,
-                      args.startup_timeout)
+                      args.startup_timeout, args.fullscreen_scale, args.cpu)
     (args.results / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("PASS native mobile PiP" if args.pip_only else "PASS native mobile Player, touch metrics, paused seek and rotation")
+    if args.fullscreen_scale:
+        print("PASS native mobile Player fullscreen DPI, letterbox and paused restore")
+    elif args.pip_only:
+        print("PASS native mobile PiP")
+    else:
+        print("PASS native mobile Player, touch metrics, paused seek and rotation")
