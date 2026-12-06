@@ -121,7 +121,7 @@ static void scene_glass_set(struct scene_glass_view *view, struct mainline_serve
 
 static void scene_glass_window(struct mainline_toplevel *window) {
 	struct mainline_server *server = window->server;
-	if (!server->glass_marker_buffer || !window->xdg_toplevel || !window->surface->mapped) {
+	if (server->mobile || !server->glass_marker_buffer || !window->xdg_toplevel || !window->surface->mapped) {
 		return;
 	}
 	if (!window->glass.marker) {
@@ -164,6 +164,28 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 	};
 	const char *role = surface->namespace;
 	if (!role) {
+		return;
+	}
+	if (layer->server->mobile) {
+		/* The mobile input region contains the dock's body and its separate
+		 * bottom gesture edge. Sample only the actual dock rectangle. */
+		if (!strcmp(role, "mainline-shell") &&
+				client_is_shell_program(wl_resource_get_client(root->resource), "mainline-shell")) {
+			int count = 0;
+			const pixman_box32_t *rects = pixman_region32_rectangles(&root->input_region, &count);
+			for (int i = 0; root->current.height <= 140 && i < count; i++) {
+				int width = rects[i].x2 - rects[i].x1, height = rects[i].y2 - rects[i].y1;
+				if (width > 0 && height >= 40) {
+					layer->glass.dock = true;
+					scene_glass_set(&layer->glass, layer->server, layer->scene->tree, 24, width, height);
+					if (layer->glass.marker) {
+						wlr_scene_node_set_position(&layer->glass.marker->node, rects[i].x1, rects[i].y1);
+					}
+					return;
+				}
+			}
+			scene_glass_remove(&layer->glass);
+		}
 		return;
 	}
 	layer->glass.dock = !strcmp(role, "mainline-handle") || !strcmp(role, "mainline-dock");
@@ -240,7 +262,7 @@ static void scene_glass_refresh(struct mainline_server *server) {
 static struct wlr_scene *scene_glass_create(struct mainline_server *server) {
 	wl_list_init(&server->glass_views);
 	const char *option = getenv("MAINLINE_SCENE_GLASS");
-	if (server->mobile || !wlr_renderer_is_gles2(server->renderer) ||
+	if (!wlr_renderer_is_gles2(server->renderer) ||
 			(option && !strcmp(option, "0")) ||
 			!wlr_gles2_renderer_check_ext(server->renderer, "GL_OES_vertex_array_object")) {
 		return wlr_scene_create();

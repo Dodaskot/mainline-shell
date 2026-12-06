@@ -27,7 +27,7 @@
 typedef struct {
     struct zwlr_foreign_toplevel_handle_v1 *handle;
     char title[256],app_id[192];
-    bool active,minimized;uint32_t id;
+    bool active,minimized,fullscreen;uint32_t id;
     uint64_t activation_order;
 } ShellWlWindow;
 typedef struct {
@@ -106,6 +106,8 @@ typedef struct ShellWayland {
        surface size and strip height it was committed for; strip_offset maps the strip's rows to the frame's. */
     struct wp_viewport *strip_viewport;
     int geometry,geometry_width,geometry_height,strip_height,strip_offset,touch_offset;
+    Rect mobile_input_body;
+    int mobile_input_edge;
     bool client_fullscreen;
     struct wl_callback *motion_probe;
     DesktopWindowLight window_light;
@@ -425,6 +427,16 @@ static bool wayland_window_close_id(uint32_t id){
     for(int n=0;n<wayland_window_count();n++)if(wayland_window_id(n)==id)return wayland_window_close(n);
     return false;
 }
+static bool shell_wl_external_fullscreen(const ShellWayland *w){
+    const ShellWlWindow *front=NULL;
+    for(int n=0;n<WINDOW_ACTION_CAPACITY;n++){
+        const ShellWlWindow *window=&w->windows[n];
+        if(!window->handle||window->minimized||shell_wl_is_ours(window))continue;
+        if(window->active)return window->fullscreen;
+        if(!front||window->activation_order>front->activation_order)front=window;
+    }
+    return front&&front->fullscreen;
+}
 static bool wayland_has_window_management(void){return shell_wl.toplevel_manager!=NULL;}
 /* How recently the window was in front (larger is later), and whether it is the active one. */
 static int wayland_window_order_of(int index,bool *active){
@@ -465,8 +477,8 @@ static void shell_wl_set_overlay(bool overlay){
     w->overlay=overlay;
     if(!w->page.layer_surface)return;
     if(w->mobile){
-        /* A shell page fills the output and has its own keyboard; an external application has the output above
-         * the bar. The surface changes with the frame drawn for it (shell_wl_layer_geometry), never before. */
+        /* A shell page fills the output and has its own keyboard. The surface changes
+         * with its next frame when the external application takes input again. */
         if(overlay){(void)shell_wl_mobile_control("keyboard-hide");mobile_dock_alone=false;}
         else shell_wl_clear_selection(w);
         w->app->dirty=true;
@@ -477,7 +489,7 @@ static void shell_wl_set_overlay(bool overlay){
     shell_wl_layer_keyboard(overlay);wl_surface_commit(w->page.surface);wl_display_flush(w->display);
 }
 static void wayland_home_hide(void){shell_wl_set_overlay(false);}
-/* A key of the bar under an external application opens a page of the shell: the shell takes the output again. */
+/* A dock key can raise the shell above an external application. */
 static void wayland_mobile_raise(void){
     if(!shell_wl.mobile||shell_wl.overlay)return;
     shell_wl_set_overlay(true);
@@ -521,10 +533,11 @@ static void shell_wl_window_output(void*data,struct zwlr_foreign_toplevel_handle
 }
 static void shell_wl_window_state(void*data,struct zwlr_foreign_toplevel_handle_v1*handle,struct wl_array*states){
     (void)handle;ShellWlWindow*w=data;bool was_active=w->active;uint32_t*state;
-    w->active=false;w->minimized=false;
+    w->active=false;w->minimized=false;w->fullscreen=false;
     wl_array_for_each(state,states){
         if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED)w->active=true;
         if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)w->minimized=true;
+        if(*state==ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_FULLSCREEN)w->fullscreen=true;
     }
     bool new_activation = w->active && !was_active && !shell_wl_is_ours(w);
     if (new_activation) {
@@ -693,11 +706,9 @@ static void shell_wl_surface_leave(void*data,struct wl_surface*surface,struct wl
 }
 static const struct wl_surface_listener shell_wl_surface_listener={.enter=shell_wl_surface_enter,.leave=shell_wl_surface_leave};
 
-/* The frame under an external application with an icon's windows held above it lets the application show
-   through around them: only that frame has an alpha channel. */
+/* An external application remains visible under and around the dock. */
 static bool shell_wl_frame_alpha(const ShellWayland *w){
-    (void)w;
-    return wayland_mobile_app_front()&&mobile_dock_popup_open();
+    return w->mobile&&wayland_mobile_app_front();
 }
 static ShellWlBuffer*shell_wl_buffer(int width,int height){
     ShellWayland*w=&shell_wl;
@@ -781,10 +792,8 @@ static int shell_wl_geometry_wanted(const ShellWayland *w){
     return mobile_dock_popup_open()?SHELL_GEOMETRY_TALL:SHELL_GEOMETRY_STRIP;
 }
 /* The layer surface's place for the frame about to be attached; committed with it, so the picture and the place
-   change together. A page is the whole output above everything. The bar under an external application is a strip
-   of the top layer that reserves its height, so the application is laid out above it and the bar stands where it
-   stands on every page; with an application's windows held above their icon the surface is tall again, and still
-   reserves only the strip. */
+   change together. The strip stays above the app without reducing its work area; it becomes full-height for
+   pages and held-app cards. */
 static void shell_wl_layer_geometry(ShellWayland *w){
     if(!w->mobile||!w->page.layer_surface||w->layer_version<2)return;
     int want=shell_wl_geometry_wanted(w),strip=shell_wl_strip_height(w->app);
@@ -804,7 +813,7 @@ static void shell_wl_layer_geometry(ShellWayland *w){
                                                                                    ZWLR_LAYER_SHELL_V1_LAYER_TOP);
         zwlr_layer_surface_v1_set_anchor(w->page.layer_surface,bottom);
         zwlr_layer_surface_v1_set_size(w->page.layer_surface,0,(uint32_t)(want==SHELL_GEOMETRY_TALL?w->page.height:strip));
-        zwlr_layer_surface_v1_set_exclusive_zone(w->page.layer_surface,strip);
+        zwlr_layer_surface_v1_set_exclusive_zone(w->page.layer_surface,-1);
         /* the application keeps the keyboard: a touch on the bar must not take it */
         zwlr_layer_surface_v1_set_keyboard_interactivity(w->page.layer_surface,ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     }
@@ -3030,36 +3039,77 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     }
 }
 
-/* The tall frame over an external application: the bar's strip and the cards stay whole, and around them the
-   application shows through a light shade (premultiplied alpha). */
-static void shell_wl_cut_out_cards(ShellWlBuffer *b,const ShellWayland *w){
-    const double scale=(double)b->width/MAX(1,w->page.width);
-    const int strip_top=(int)floor((w->page.height-shell_wl_strip_height(w->app))*scale);
-    const uint32_t shade=0x59000000u;
-    const float radius=(float)(20.*scale);
-    for(int y=0;y<b->height;y++){
+/* The dock's layout uses the centered shell canvas. Wayland input and the
+   compositor's backdrop marker use the corresponding surface coordinates. */
+static Rect shell_wl_mobile_overlay_box(const ShellWayland *w,Rect box){
+    box.x+=(w->page.width-mobile_home_width())/2;
+    return box;
+}
+
+static void shell_wl_mobile_overlay_input(ShellWayland *w,bool was_strip){
+    if(w->geometry!=SHELL_GEOMETRY_STRIP){
+        if(was_strip)wl_surface_set_input_region(w->page.surface,NULL);
+        return;
+    }
+    Rect body=shell_wl_mobile_overlay_box(w,mobile_dock.body);
+    body.y-=w->strip_offset;
+    int edge=w->app->nav_mode==NAV_GESTURES||mobile_dock.fullscreen_hidden?12:0;
+    if(was_strip&&edge==w->mobile_input_edge&&!memcmp(&body,&w->mobile_input_body,sizeof(body)))return;
+    struct wl_region *region=wl_compositor_create_region(w->compositor);
+    if(!region)return;
+    if(body.w>0&&body.h>0)wl_region_add(region,body.x,body.y,body.w,body.h);
+    if(edge)wl_region_add(region,0,w->strip_height-edge,w->page.width,edge);
+    wl_surface_set_input_region(w->page.surface,region);
+    wl_region_destroy(region);
+    w->mobile_input_body=body;w->mobile_input_edge=edge;
+}
+
+/* Preserve the rendered material inside the rounded body and composite it
+   over the actual Wayland scene. Outside the dock the strip is clear. */
+static void shell_wl_mobile_overlay_pixels(ShellWlBuffer *b,const ShellWayland *w,const ShellRasterGrid *grid){
+    bool popup=mobile_dock_popup_open();
+    Rect boxes[MOBILE_DOCK_CARDS+2];
+    int radii[MOBILE_DOCK_CARDS+2],count=0;
+    double scale=(double)grid->width/grid->surface_width;
+    Rect body=mobile_dock.body;
+    if(body.w>0){
+        boxes[count]=layout_raster_box(grid,shell_wl_mobile_overlay_box(w,body));
+        radii[count++]=(int)lround(24.*scale);
+    }
+    if(!mobile_dock.fullscreen_hidden&&w->app->nav_mode==NAV_GESTURES){
+        int width=MIN(126,(mobile_home_width()-2*MOBILE_PAGE_MARGIN_LP)/2);
+        Rect grip={(mobile_home_width()-width)/2,mobile_home_height()-9,width,4};
+        boxes[count]=layout_raster_box(grid,shell_wl_mobile_overlay_box(w,grip));
+        radii[count++]=(int)lround(2.*scale);
+    }
+    for(int i=0;popup&&i<mobile_dock.card_count;i++){
+        boxes[count]=layout_raster_box(grid,shell_wl_mobile_overlay_box(w,mobile_dock.cards[i]));
+        radii[count++]=(int)lround(20.*scale);
+    }
+    int strip=(int)floor((w->page.height-shell_wl_strip_height(w->app))*scale);
+    const unsigned shade=popup?60u:0u;
+    const uint32_t outside=shade<<24;
+    for(int y=popup?0:MAX(0,strip);y<b->height;y++){
         uint32_t *row=b->pixels+(size_t)y*b->width;
-        if(y>=strip_top){for(int x=0;x<b->width;x++)row[x]|=0xff000000u;continue;}
-        int filled=0;
-        for(int k=0;k<mobile_dock.card_count;k++){
-            Rect c=mobile_dock.cards[k];
-            float x0=(float)(c.x*scale),y0=(float)(c.y*scale),x1=(float)((c.x+c.w)*scale),y1=(float)((c.y+c.h)*scale);
-            if((float)y+.5f<y0||(float)y+.5f>=y1)continue;
-            int left=MAX(0,(int)floorf(x0)),right=MIN(b->width,(int)ceilf(x1));
-            for(int x=filled;x<left;x++)row[x]=shade;
-            float cy=(float)y+.5f,dy=fmaxf(fmaxf(y0+radius-cy,cy-(y1-radius)),0.f);
-            for(int x=left;x<right;x++){
-                float cx=(float)x+.5f,dx=fmaxf(fmaxf(x0+radius-cx,cx-(x1-radius)),0.f);
-                float cover=dx>0.f&&dy>0.f?CLAMP(radius-sqrtf(dx*dx+dy*dy)+.5f,0.f,1.f):1.f;
-                if(cover>=1.f){row[x]|=0xff000000u;continue;}
-                unsigned part=(unsigned)lroundf(cover*255.f),rest=255u-part,pixel=row[x];
-                unsigned alpha=part+(0x59u*rest+127u)/255u;
-                row[x]=alpha<<24|((((pixel>>16)&255u)*part+127u)/255u)<<16|((((pixel>>8)&255u)*part+127u)/255u)<<8|
-                       (((pixel&255u)*part+127u)/255u);
-            }
-            filled=right;
+        int left=0,right=0,radius=0,height=0,local_y=0;
+        for(int i=0;i<count;i++){
+            Rect rect=boxes[i];
+            if(y<rect.y||y>=rect.y+rect.h)continue;
+            left=MAX(0,rect.x);right=MIN(b->width,rect.x+rect.w);
+            height=rect.h;local_y=y-rect.y;radius=MIN(radii[i],MIN(rect.w,rect.h)/2);
+            break;
         }
-        for(int x=filled;x<b->width;x++)row[x]=shade;
+        for(int x=0;x<left;x++)row[x]=outside;
+        for(int x=right;x<b->width;x++)row[x]=outside;
+        float dy=fmaxf(0.f,radius-.5f-MIN(local_y,height-1-local_y));
+        for(int x=left;x<right;x++){
+            float dx=fmaxf(0.f,radius-.5f-MIN(x-left,right-1-x));
+            float coverage=dx>0.f&&dy>0.f?CLAMP(radius-hypotf(dx,dy)+.5f,0.f,1.f):1.f;
+            unsigned opacity=ui_effects==FX_OFF?255u:height<16?255u:176u;
+            unsigned alpha=(unsigned)lroundf(opacity*coverage);
+            uint32_t pixel=shell_wl_frame_coverage(row[x]|0xff000000u,alpha);
+            row[x]=pixel|((alpha+(shade*(255u-alpha)+127u)/255u)<<24);
+        }
     }
 }
 /* Maximum's glass throws its shade and light as far as Recovery's does, past the few units a layout group keeps
@@ -3219,12 +3269,13 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
                     canvas_scale,gg.sh->w,gg.sh->h);
         profile_commit(w->page.surface,w->page.submitted+1);
     }
-    if(b->alpha&&w->mobile)shell_wl_cut_out_cards(b,w);
+    if(b->alpha&&w->mobile)shell_wl_mobile_overlay_pixels(b,w,&grid);
     w->page.frame=wl_surface_frame(w->page.surface);wl_callback_add_listener(w->page.frame,&shell_wl_frame_listener,&w->page);
     w->frame_requested=milliseconds();
     bool was_strip=w->geometry==SHELL_GEOMETRY_STRIP;
     shell_wl_layer_geometry(w);
     shell_wl_page_viewport(w,b,was_strip);
+    if(w->mobile)shell_wl_mobile_overlay_input(w,was_strip);
     if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->page.surface,w->page.viewport?1:w->page.scale);
     wl_surface_attach(w->page.surface,b->buffer,0,0);
     if(w->compositor_version>=4)wl_surface_damage_buffer(w->page.surface,0,0,b->width,b->height);
@@ -3586,12 +3637,17 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
                 desktop_show(a,0);
             }
             w->mobile_apps=apps;w->mobile_activated=false;
-            /* Under an external application the shell is its bar alone, drawn on Home's ground. */
+            /* Over an external application the shell is its dock alone. */
             bool alone=wayland_mobile_app_front();
             if(alone&&(a->screen!=HOME||desktop_state.view||a->qs.visible)&&!a->locked){
                 desktop_show(a,0);transition_cancel(a);
             }
             if(alone!=mobile_dock_alone){mobile_dock_alone=alone;a->focus=-1;a->dirty=true;}
+            bool fullscreen=alone&&shell_wl_external_fullscreen(w);
+            if(!fullscreen)mobile_dock.reveal_until=0;
+            else if(a->pointer_down&&!mobile_dock.fullscreen_hidden)mobile_dock.reveal_until=a->now+5000;
+            bool hidden=fullscreen&&a->now>=mobile_dock.reveal_until&&!mobile_dock_popup_open();
+            if(hidden!=mobile_dock.fullscreen_hidden){mobile_dock.fullscreen_hidden=hidden;a->dirty=true;}
             if(shell_wl_geometry_wanted(w)!=w->geometry)a->dirty=true;
             mobile_edge_update(alone&&!a->locked);
         }

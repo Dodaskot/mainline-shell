@@ -1744,6 +1744,9 @@ static bool arrange_layers(struct mainline_output *output) {
 			}
 			if (surface->surface->mapped) {
 				wlr_scene_layer_surface_v1_configure(layer->scene, &full, &usable);
+				if (server->mobile && !strcmp(surface->namespace, "mainline-keyboard")) {
+					wlr_scene_node_raise_to_top(&layer->scene->tree->node);
+				}
 				/* The dock's scene tree floats over fullscreen as well. Keep the
 				 * window at the full output size, and hide the other top panels. */
 				bool hide = fullscreen && !server->mobile && !dock &&

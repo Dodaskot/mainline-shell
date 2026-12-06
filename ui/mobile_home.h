@@ -271,9 +271,10 @@ static void mobile_home_status(App *a,const char *clock){
     register_labeled_button(a,(Rect){w-x-112,0,112+x,MOBILE_HOME_STATUS_HEIGHT-4},D_DOCK_PANEL,true,0,desktop_tab_label(TAB_TOOLS));
 }
 
-/* The bar: Home, the open applications, Apps (mobile_dock.h). It stands at one place on every page and under an
+/* The bar: Home, the open applications, Apps (mobile_dock.h). It stands at one place on every page and over an
    external application, and is never drawn a second time. */
 static void mobile_home_nav(App *a){
+    if(mobile_dock_alone&&mobile_dock.fullscreen_hidden){mobile_dock.body=(Rect){0};return;}
     Rect bar={MOBILE_PAGE_MARGIN_LP,mobile_home_nav_top(a),mobile_home_width()-2*MOBILE_PAGE_MARGIN_LP,MOBILE_BAR_LP};
     mobile_dock_draw(a,bar,false);
     if(a->nav_mode==NAV_GESTURES){

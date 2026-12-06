@@ -9,7 +9,7 @@
  * running applications scroll left and right.»
  *
  * One bar, drawn here and nowhere else, always at the same place: over a shell page, and alone in the strip the
- * shell keeps under an external application (wayland_backend.h). Between Home and Apps stands one icon per
+ * shell places over an external application (wayland_backend.h). Between Home and Apps stands one icon per
  * application with a window in the compositor, in the order they were opened. A tap returns to the application's
  * most recent window; a hold (or Up on a focused icon) stands its windows above the icon as cards, each focusing
  * its window and carrying a Close key. More icons than fit move under a finger with its momentum and fade out at
@@ -50,13 +50,15 @@ static struct {
     uint32_t app_ids[MOBILE_DOCK_APPS], window_ids[MOBILE_DOCK_CARDS];
     Rect cards[MOBILE_DOCK_CARDS];   /* the held application's cards this frame, for the backend's cut-out */
     int card_count;
-    Rect strip;
+    Rect strip,body;
     DockWidth width;
     bool column;
+    bool fullscreen_hidden;
+    uint64_t reveal_until;
     int room, content, count;
 } mobile_dock;
 
-/* The bar alone: an external application is in front and the shell's surface is only the strip under it. */
+/* An external application is in front and the shell shows only its dock and edge gesture. */
 static bool mobile_dock_alone;
 
 static struct {
@@ -482,6 +484,7 @@ static void mobile_dock_draw(App *a, Rect bar, bool column) {
     mobile_dock_layout(a, &d, bar, column);
     Rect available=bar;
     bar=d.bar;
+    mobile_dock.body=bar;
     mobile_dock_icons_keep(&d);
     int held = mobile_dock_held_app(&d);
     if (held < 0 && mobile_dock.held[0]) mobile_dock_dismiss_popup(a);

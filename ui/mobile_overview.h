@@ -395,7 +395,16 @@ static bool mobile_overview_reveal_pointer(App *a,bool down,int x,int y){
         if(mobile_reveal.armed){mobile_reveal.x0=x;mobile_reveal.y0=mobile_reveal.last_y=y;mobile_reveal.last_t=a->now;}
         return false;
     }
-    if(!down){mobile_reveal.armed=false;return false;}
+    if(!down){
+        if(mobile_reveal.armed&&mobile_dock_alone&&
+           mobile_reveal.y0>=mobile_home_height()-12&&abs(x-mobile_reveal.x0)<MOBILE_OVERVIEW_SLOP&&
+           abs(y-mobile_reveal.y0)<MOBILE_OVERVIEW_SLOP){
+            mobile_dock.reveal_until=a->now+5000;
+            a->dirty=true;
+        }
+        mobile_reveal.armed=false;
+        return false;
+    }
     if(!mobile_reveal.armed||!a->pointer_down)return false;
     int rise=mobile_reveal.y0-y,aside=abs(x-mobile_reveal.x0);
     if(rise>MOBILE_OVERVIEW_SLOP&&rise>aside){
