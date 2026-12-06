@@ -171,6 +171,17 @@ def exercise(stage, output, drm_device):
         if drm_device:
             wait_for(lambda: f"gpu_node={drm_device.name} " in log.read_text(),
                      "desktop resources select the GPU used by the glass helper", server)
+
+        def resource_description():
+            resource = node("Wallpaper", "Resources")
+            if not resource:
+                return None
+            value = resource.get_description() or ""
+            gpu_value = r"\d+%" if drm_device else "Unavailable"
+            return value if re.fullmatch(rf"CPU (?:\d+%|Unavailable)\nGPU {gpu_value}\nRAM \d+%", value) else None
+
+        description = wait_for(resource_description, "all three resource metrics are accessible", server)
+        (output / "resource-state.json").write_text(json.dumps({"description": description}, indent=2) + "\n")
         session.terminate()
         session.wait(timeout=5)
         chrome("chrome-restarted")

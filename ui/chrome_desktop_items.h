@@ -105,6 +105,19 @@ static void desktop_items_tick(App *a){
     }
 }
 
+static void desktop_resource_widget_lines(char lines[3][64]){
+    const HomeResources *data=&home_resources;
+    const char *unknown=tr("Unavailable");
+    char cpu[12],gpu[12],ram[20];
+    snprintf(cpu,sizeof(cpu),"%d%%",data->stats.cpu_percent);
+    snprintf(gpu,sizeof(gpu),"%d%%",data->gpu);
+    snprintf(ram,sizeof(ram),"%llu%%",(unsigned long long)(data->stats.mem_total_kb?
+        100u*(data->stats.mem_total_kb-data->stats.mem_avail_kb)/data->stats.mem_total_kb:0));
+    snprintf(lines[0],64,"CPU %s",data->stats.cpu_known?cpu:unknown);
+    snprintf(lines[1],64,"GPU %s",data->gpu_known?gpu:unknown);
+    snprintf(lines[2],64,"%s %s",tr("RAM"),data->stats.mem_known?ram:unknown);
+}
+
 static void desktop_item_draw(App *a,Rect tile,const DesktopItem *item,int index){
     int id=DESKTOP_ITEM_FIRST+index;
     if(ui_effects==FX_OFF||fx_aero()||glass_max_gpu())desktop_settings_tile(a,tile,id,16,item->tone);
@@ -117,7 +130,14 @@ static void desktop_item_draw(App *a,Rect tile,const DesktopItem *item,int index
     int y=tile.y+(item->widget?9:10);
     if(!item->icon[0]||!icon_raster_draw(a,x,y,size,item->icon))
         icon(a,item->glyph?item->glyph:ICON_LAYERS,x,y,size,ORANGE);
-    if(item->widget){
+    if(!strcmp(item->id,"widget:resources")){
+        char lines[3][64];
+        desktop_resource_widget_lines(lines);
+        desktop_settings_label(a,(Rect){tile.x+32,tile.y+4,tile.w-39,24},DESKTOP_FONT_SECONDARY,1,TEXT,item->title);
+        for(int row=0;row<3;row++)
+            desktop_settings_label(a,(Rect){tile.x+8,tile.y+29+18*row,tile.w-16,18},
+                                   DESKTOP_FONT_SECONDARY,1,TEXT,lines[row]);
+    }else if(item->widget){
         char value[401],detail[401];
         copy(value,sizeof(value),item->value);
         copy(detail,sizeof(detail),item->detail);
@@ -131,21 +151,9 @@ static void desktop_item_draw(App *a,Rect tile,const DesktopItem *item,int index
                 tr(!a->wifi_available?"Unavailable":a->wifi_on?"Not connected":"Wi-Fi off");
             copy(value,sizeof(value),status);
         }
-        bool resources=!strcmp(item->id,"widget:resources");
-        if(resources){
-            const HomeResources *data=&home_resources;
-            char cpu[12],gpu[12],ram[20];
-            snprintf(cpu,sizeof(cpu),"%d%%",data->stats.cpu_percent);
-            snprintf(gpu,sizeof(gpu),"%d%%",data->gpu);
-            snprintf(ram,sizeof(ram),"%llu%%",(unsigned long long)(data->stats.mem_total_kb?
-                    100u*(data->stats.mem_total_kb-data->stats.mem_avail_kb)/data->stats.mem_total_kb:0));
-            const char *unknown=tr("Unavailable");
-            snprintf(value,sizeof(value),"CPU %s",data->stats.cpu_known?cpu:unknown);
-            snprintf(detail,sizeof(detail),"GPU %s · RAM %s",data->gpu_known?gpu:unknown,data->stats.mem_known?ram:unknown);
-        }
         desktop_settings_label(a,(Rect){tile.x+32,tile.y+4,tile.w-39,32},DESKTOP_FONT_SECONDARY,1,TEXT,item->title);
         desktop_settings_label(a,(Rect){tile.x+10,tile.y+34,tile.w-20,28},
-                               resources?DESKTOP_FONT_BODY:DESKTOP_FONT_TITLE,1,TEXT,value);
+                               DESKTOP_FONT_TITLE,1,TEXT,value);
         desktop_settings_label(a,(Rect){tile.x+10,tile.y+63,tile.w-20,20},DESKTOP_FONT_SECONDARY,1,MUTED,detail);
     }else{
         DesktopText *layout=desktop_layout(item->title,DESKTOP_FONT_SECONDARY,tile.w-12,2,nx(16),false);

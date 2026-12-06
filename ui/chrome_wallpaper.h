@@ -185,8 +185,19 @@ static bool chrome_wall_pointer(ShellWlSurface *s,App *a,ShellWlPointerEvent eve
     (void)a;
     return false;
 }
+static const char *chrome_wall_description(ShellWlSurface *s,int action){
+    (void)s;
+    int index=action-DESKTOP_ITEM_FIRST;
+    if(index<0||index>=desktop_items.count||strcmp(desktop_items.items[index].id,"widget:resources"))return "";
+    char lines[3][64];
+    desktop_resource_widget_lines(lines);
+    static char description[192];
+    snprintf(description,sizeof(description),"%s\n%s\n%s",lines[0],lines[1],lines[2]);
+    return description;
+}
 static const ShellWlSurfaceOps chrome_wall_ops={
-    .background=chrome_wallpaper_finish,.render=chrome_wall_render,.action=chrome_wall_action,.pointer=chrome_wall_pointer
+    .background=chrome_wallpaper_finish,.render=chrome_wall_render,.action=chrome_wall_action,.pointer=chrome_wall_pointer,
+    .description=chrome_wall_description
 };
 
 static void chrome_shadow_finish(ShellWlSurface *s,App *a,ShellWlBuffer *b,const ShellRasterGrid *grid){
