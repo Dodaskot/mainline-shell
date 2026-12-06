@@ -256,9 +256,10 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
             return {"x": window_box["x"] + 16, "y": window_box["y"] + top,
                     "width": window_box["width"] - 32, "height": window_box["height"] - top - 16}
 
-        def capture(name):
+        def capture(name, region=None):
             path = artifacts / (name + ".png")
-            run("grim", "-l", "1", "-o", OUTPUT, path)
+            source = ("-g", region) if region else ("-o", OUTPUT)
+            run("grim", "-l", "0" if region else "1", *source, path)
             with Image.open(path) as frame:
                 return frame.convert("RGB")
 
@@ -307,20 +308,20 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
             control_box("YouTube")
             open_tab("tab-green", green)
             def switch(label, target):
+                region = f"{center[0]-24},{center[1]-16} 48x32"
                 started = time.monotonic()
                 shortcut(4, 15)
                 colors = []
-                for n in range(10):
-                    image = capture(f"{label}-{n:02}")
-                    colors.append({"ms": round((time.monotonic()-started)*1000), "rgb": image.getpixel(center)})
-                    time.sleep(.018)
+                for n in range(16):
+                    image = capture(f"{label}-{n:02}", region)
+                    colors.append({"ms": round((time.monotonic()-started)*1000), "rgb": image.getpixel((24, 16))})
                 wait_for(lambda: capture(label+"-settled").getpixel(center) == target, f"{label} settled", app)
                 mixed = set()
                 for frame in colors:
                     pixel = frame["rgb"]
                     ratio = (pixel[1]-red[1])/(green[1]-red[1])
                     candidate = tuple(round(a+(b-a)*ratio) for a,b in zip(red,green))
-                    if .12 < ratio < .88 and max(abs(a-b) for a,b in zip(pixel,candidate)) < 12:
+                    if .07 < ratio < .93 and max(abs(a-b) for a,b in zip(pixel,candidate)) < 12:
                         mixed.add(pixel)
                 assert (len(mixed)>=1 if not reduced_tab_motion else not mixed), colors
                 return {"colors": colors, "composited_colors": sorted(mixed)}
