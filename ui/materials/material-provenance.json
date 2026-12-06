@@ -983,6 +983,24 @@
   "icons/compact/png/27/wifi.png": "6467975f266f7e4a5f5922756a3c3d8a4111b7f5fe7d07b286745b183e0088b9",
   "icons/compact/png/27/windows.png": "14b03445de9a0ef57fbce9205f7ab68a32bd02a8d32c1316b8b514c1bafcd272",
   "icons/compact/png/27/zoom.png": "e492315f11bad9cf476afcb590e0a3783d923d4e064004aafcd6b0ff60143f52",
+  "icons/compact/png/28/back.png": "6da20a4d218325ee57165d49606751b649024e1e3b41ca051dcf8c060fbe872b",
+  "icons/compact/png/28/browser.png": "0d5384987f79fcb71fadf198935bd2773a94b5d83de816ee5d0fff05af50b98f",
+  "icons/compact/png/28/close.png": "c4164ff1bb1047d64373eb9dffb281a9fa6a917a5e3e955d99f4590db83dd344",
+  "icons/compact/png/28/display.png": "9c5ad5b06e7f3716886a74ab542e7223b08705ff91200243a8b0293b5e893278",
+  "icons/compact/png/28/download.png": "f5d7568a31edde80579aa837380b7ea839037a2073b4c384722da08f21353b20",
+  "icons/compact/png/28/expand.png": "74261e19f36a1c1b15c6eeb5fd78072d673e0597b907883371cfdd0e44638942",
+  "icons/compact/png/28/gtk-caption-maximize.png": "fa2a3574193b7390cebbeee1b847f331df9a194a824c49de22a46d62e4e5bd7b",
+  "icons/compact/png/28/gtk-caption-minimize.png": "b172325afd2d2934e509eb627617aaf74a12bce05eeae534607b27ccbedd327f",
+  "icons/compact/png/28/gtk-caption-restore.png": "d05d6042f687365407059bcaae24fd93d93fc2cdf99f3c9ce266a91a3b471008",
+  "icons/compact/png/28/gtk-moon.png": "90ea77bcce8196f5f86e1e5fb7b41401ee53b2fa2d3538d77201921c4fdd174d",
+  "icons/compact/png/28/home-grid-caption.png": "c2cc5e0b8f02dfb0a526cfa0b0001c06962f924f834b995bd55909a89c65ea93",
+  "icons/compact/png/28/home.png": "0bdde2f0f6d1aa2547b2d2469ef3d6904dd14aba89be90ca8a26d23d4c9c5c4c",
+  "icons/compact/png/28/layers.png": "bd6b4690c40f604e59630c4b28b9e28f00b084a6ff24bca69e0a20a02c9e6d48",
+  "icons/compact/png/28/more-horizontal.png": "8c85af9475dd5bf6e91c6e8285d1691ed9f60e4f3618b99562551d9a7890437b",
+  "icons/compact/png/28/plus.png": "48805c9819a22f31176f133776e61a6bc479cada2a5ab2b3b66818d13fec67ca",
+  "icons/compact/png/28/reload.png": "4eb809c343bef6db2884506c4a1cd55c3be2b0e3ff80d1196d6fe905679cd7b1",
+  "icons/compact/png/28/search.png": "5cc280ad173b8d688b6da9187dc00397a38925b2bab171b2d0f53ec7b28dc090",
+  "icons/compact/png/28/tune.png": "184fd5af8684142e2b284ce9aaf1d203f16e035e68783c6ea1b46646a6d2366e",
   "icons/compact/png/30/android.png": "b0d65954147e23e455bab1cf5ebbf00c46c6f14c6b559b24ce7c8c8c49f180e1",
   "icons/compact/png/30/appearance-cube.png": "fb025973cb269c13ebea67e74e964b0ae3b00260585ec58d3a09aac392017788",
   "icons/compact/png/30/arrow-down.png": "c84343c478bcb8502f413bc321a7e3c0738312387f51b461a4b7148a804b61ed",
@@ -1146,6 +1164,13 @@
   "icons/compact/png/30/wifi.png": "ef2e14ef1aa94942f789c35c8d303c1bd39a08f3e78e79ea48548d1d704963fb",
   "icons/compact/png/30/windows.png": "a5a90e2d031bac617c7e24d7907fad71a12b6f27de7bc962a7c059a1ac2601c8",
   "icons/compact/png/30/zoom.png": "8e5fa604776fd2ac00b0b9021ac8578f4722b97950b51f347d4cf6822202b143",
+  "icons/compact/png/32/appearance-cube.png": "212839058e44165cf92ff4b094c50ee4c2c348b7725815f6ce62db1916bef174",
+  "icons/compact/png/32/display.png": "eac4338ce58d0cdfc973600d03dae28271990b2eef323b30eceb49e896544f2d",
+  "icons/compact/png/32/nav.png": "4452a6494866d9183a9cf2a5c9ef12cc90ef15e5634ecb3b6fadeed5e7568d39",
+  "icons/compact/png/32/speaker.png": "566b991b82965e279afbd136f15696fe6c74061aca4324fc16ea823338051dc8",
+  "icons/compact/png/32/sun.png": "618ef6a7ad83648aaab297965b29f26432c7914bfc3315420b44f2f082e32656",
+  "icons/compact/png/32/tune.png": "f15108e4a48f412ab302889bceee80980ba7a391687713a52545ba77609a94ef",
+  "icons/compact/png/32/wifi.png": "4ebf5f04e634146a7d70aba43f75cd550b65b72200a59cae675ae22d97b5db97",
   "icons/compact/png/33/android.png": "bf8d7209245386cc9dc1aaceed07b2b0a63803ffd3766911977db739b45753a0",
   "icons/compact/png/33/appearance-cube.png": "847e98b8b73f46a49000924bb5c495baac7056f2d9bc11804d3b2b686b936e84",
   "icons/compact/png/33/arrow-down.png": "dc1016cba85ebf9b0341715409ca551086b35fd2478e35adec90a081f7d89eb4",
@@ -1472,6 +1497,13 @@
   "icons/compact/png/36/wifi.png": "cfb3bd2acb00f5ae837934343d5446afb88f6724e6ca600fd4ceb9c730d15d93",
   "icons/compact/png/36/windows.png": "69341874789abae05d1149921eb3cf9eff85b27356dd79ea810485b9c451731c",
   "icons/compact/png/36/zoom.png": "7cf8f4c1ec0fe9642913a44595f0824a46203118830704d98a1dc53905a1ddf1",
+  "icons/compact/png/39/appearance-cube.png": "64ede720f84c24bb77ba6b2ab19304b3c84b70699b3e23683bc7090ffdccaf73",
+  "icons/compact/png/39/display.png": "e0e2fb35add428c91e98695659962e6056a05fb3edc0220da3316f0505b4c6ef",
+  "icons/compact/png/39/nav.png": "299b70544f18cec2a3c763e3a8c5678838b7a9a009d5392d1b3b62f6e99550b8",
+  "icons/compact/png/39/speaker.png": "4a59e9ff965d3ac8d8330c467584741e890967f0c04879753a5cb4dc51e829e6",
+  "icons/compact/png/39/sun.png": "6523f27a01a043b9a6b745cbac5aa0f8130f55ac9fcac02d79b505a6b3675c32",
+  "icons/compact/png/39/tune.png": "930527d28e61eaef3a3e6da3a5131935e0f6d962bebf811cac8665d555c5f90e",
+  "icons/compact/png/39/wifi.png": "3925cfa2eedf7209f95853ede669bd278fce6e48964cce86d1761f1ad4116c42",
   "icons/compact/png/40/android.png": "738a89d4d00419893deccf0d9be55e17c22b3df04458835f78d624b7192e5c39",
   "icons/compact/png/40/appearance-cube.png": "e57cebf1a22a3cf036101011286189f92533f0c915279d6d8509cb5c16b05dc0",
   "icons/compact/png/40/arrow-down.png": "4cfe32e94459d2cc8ad4ce42cde3f52b24b3ee1af29032c1452ce372de5904ce",
@@ -1635,6 +1667,10 @@
   "icons/compact/png/40/wifi.png": "55a7cf1b7bbf5ee9465ae6d5d958a9b647b62dc17e4b78cded4d6c5c948bd5e2",
   "icons/compact/png/40/windows.png": "5853994a52b5593a97e56b48ef838feadb8485bd931435d06f9fc5233bee36cf",
   "icons/compact/png/40/zoom.png": "b4113c7de5d828ab414c5c859dcd56cc80dc46a0836b7796a90fa9b01c564df9",
+  "icons/compact/png/42/browser.png": "b9c5434dd2b9a8c6a27a5d24fb5b163ae76d788737bbdbe08ceed35fd7d08043",
+  "icons/compact/png/42/home-grid-caption.png": "5b53d1f023c9199511a707ad0547dc5112fa26a127ec52234d904a78e86eb832",
+  "icons/compact/png/42/layers.png": "7cdf859293be66d78af80d50f56357b4cd3a986135235cc97c70b2c0697ed5f3",
+  "icons/compact/png/42/tune.png": "d10d87454607d216daa88a82ce0c6eb97cf2bb5c1769c9c95842f8127f3b2282",
   "icons/compact/png/44/android.png": "b56a547699cd1ba30eff008273b21906853cd1555780668ea3dc4f9ce40b0ce2",
   "icons/compact/png/44/appearance-cube.png": "a5f6a25da32e9337da060fc0b4f2b914fb0884d34da244fce97e2ef311f9f549",
   "icons/compact/png/44/arrow-down.png": "17f23a16c025d9971f9cf9c0dd0355b5f5ac3dbcb4957e02c2145ca60b4703f3",
@@ -1798,6 +1834,11 @@
   "icons/compact/png/44/wifi.png": "76b4be600a3fcf71aaf85f745d7f567f994b7cc1cfc4a7f11e65d8cc3a75c751",
   "icons/compact/png/44/windows.png": "826432ccc1e42aa640a6e074459c1bb27251b1b3cec44ace22684ea436ed6f38",
   "icons/compact/png/44/zoom.png": "0a2c505d1b3a6dd146bb1abfed80660c07719f1e1962bd274f6ac72bb2a25037",
+  "icons/compact/png/45/browser.png": "add302f8268d4889157772a7e9e84c91ea4d08eeb47ea6ce779b256fbe39b1db",
+  "icons/compact/png/45/files.png": "22928ba279c10d6d57cb9ae5aad56107d0a241d236291c3ca2ab423bc732a0cf",
+  "icons/compact/png/45/os.png": "998d78a6798f0019a6d6a71b7f4a2c9ac00df4f368790b08904effa7f90e052f",
+  "icons/compact/png/45/play-outline.png": "16833e4d327e083d1e51264f997c461b25f4eb5c9694f062c2d423959efff529",
+  "icons/compact/png/45/terminal.png": "518b7b4c8d4011406ab8435ea0a23d343057b38a4f19df15f8d37841f2b3be25",
   "icons/compact/png/48/android.png": "d25db74bb1b9a5a70e1c70a286885f2ad23a0aae2d031e606c75e084bbb71cf3",
   "icons/compact/png/48/appearance-cube.png": "38adaf58bb64e6ed751a3970e60349c201f9bd2746db3b28a7e2708a15fc74e0",
   "icons/compact/png/48/arrow-down.png": "2a2bf2f636adc09fdc29569a2e42e6d70e28508bac44661aae719034621d23a7",
@@ -2124,6 +2165,10 @@
   "icons/compact/png/54/wifi.png": "43758f374fbbb17a0f5cdd49ab8b22da22e246d24f0ac61a88ddea514f6033de",
   "icons/compact/png/54/windows.png": "fdec48b3651065b879ecc34dfaee41f6a3f5244a7d9c716027d2f36405211b63",
   "icons/compact/png/54/zoom.png": "88259daf519d7f8b20a48539a3946e762b57d248690b27675333fd60214cfcbf",
+  "icons/compact/png/56/browser.png": "84cb1b9330fc08a0809543f74bfca72f37504595d5edd2797f57154e1c68e533",
+  "icons/compact/png/56/home-grid-caption.png": "f50c0b48c9b844e1e52f7c0da7150e65aff3e0034b4aafe876d6aefa1039039b",
+  "icons/compact/png/56/layers.png": "86581ad82d61220ef8bd5744bc55a907f1884f8a5a461157cfd676ad7a87401a",
+  "icons/compact/png/56/tune.png": "d5680d9083416d26615e70bc580b16ef56447b36983cb5ead2fb7b5001ca034b",
   "icons/compact/png/60/android.png": "a175fbe89388015ff476c810adc49e1853dc5f0926c4c9a3f27c657ea066c476",
   "icons/compact/png/60/appearance-cube.png": "4e58c82be6c636e28cf33ec76fa882cc0199268004ec3598258522e3bed5f4d9",
   "icons/compact/png/60/arrow-down.png": "d51cb661e650090b4776991ebeac9647955774cde3ce1f4c39792ad684636c8f",
@@ -2287,6 +2332,13 @@
   "icons/compact/png/60/wifi.png": "3f8dcb0be35628848238ac0928cc075fee0dd0a4b9288c0609ac72622468c5c9",
   "icons/compact/png/60/windows.png": "9b2182fab4e4e440046ee57307ae3913c29dd53157c400fc57f04776b1b15c53",
   "icons/compact/png/60/zoom.png": "5e5ad4e3e6d56e428c8b0cedeeb1e9be1b6065cd78d58ee453932642d5c06d04",
+  "icons/compact/png/64/appearance-cube.png": "8727fe451b1f23b6099e168cde2fdbc02cd4e517ca50a9d3569aa6957716786a",
+  "icons/compact/png/64/display.png": "fdda1a5e40de078209ef2b0953670eadae35132de410023ec1d1ba47305520c4",
+  "icons/compact/png/64/nav.png": "34328bbaab3b74f618c89cad64804856d7c189a9772301c754c5292ff2f2f28e",
+  "icons/compact/png/64/speaker.png": "6f403011765cc3d602a233f28f74191325870b2b9bb2a4172ffeaa0f86102a45",
+  "icons/compact/png/64/sun.png": "53516c4b1c7296dfac139ae35c066d78c2b8bec32c2aac28fca435a352dd060c",
+  "icons/compact/png/64/tune.png": "6c745258095450e32dba1ae4e03a6fa38c83d96cd81d6d058ddb7412a05cedd6",
+  "icons/compact/png/64/wifi.png": "e6f448d1714c05c495c7cc1c11bf5a2ba4cf1c577948ce194e2d58cfc339163a",
   "icons/compact/png/66/android.png": "91a425764bbf7bc412ad524ec144a8b22cf7c599d89381fa72fe8cb0c467fedc",
   "icons/compact/png/66/appearance-cube.png": "af050eb995a2c2f9271fb94626ca0dabc500e7003adee7c8dac0e3161d1989fb",
   "icons/compact/png/66/arrow-down.png": "760534fc27a6dab3628ca87d8660655b32f6b9ce626fafe926175a1823f61b38",
@@ -2775,7 +2827,8 @@
   "icons/compact/png/80/wifi-signal-3.png": "beda836bdf00affbb2717fdd3691386afa73d93267a0a61e68d9bea325d93cf0",
   "icons/compact/png/80/wifi.png": "8420bedcdf53d7d6bb9d4f578f937d5dee258e51f742eeae63547bade8195873",
   "icons/compact/png/80/windows.png": "19702403c7cff4a3894145895c60fa63d2d74279422fca3de2419f5567cc3bdc",
-  "icons/compact/png/80/zoom.png": "8f803e0c540e668d13afff5cc2cfa738d3e97bb97715fed67ab6cc374b50a416"
+  "icons/compact/png/80/zoom.png": "8f803e0c540e668d13afff5cc2cfa738d3e97bb97715fed67ab6cc374b50a416",
+  "icons/compact/png/96/browser.png": "fbedd47f08884a7181cb5b0928bf73cef401c8fa8d019360a0b909007c9b3a51"
  },
  "licenses": {
   "fonts": "Mainline Luma Font License 1.0 (fonts/LICENSE.txt)",
@@ -2803,6 +2856,28 @@
  "schema": "mainline-shell.materials.v1",
  "selection": {
   "artwork": 163,
+  "browser_exact_px": {
+   "28": [
+    "browser",
+    "display",
+    "download",
+    "expand",
+    "gtk-moon",
+    "home",
+    "more-horizontal",
+    "plus",
+    "reload"
+   ],
+   "42": [
+    "browser"
+   ],
+   "56": [
+    "browser"
+   ],
+   "96": [
+    "browser"
+   ]
+  },
   "clear_px": [],
   "compact_px": [
    16,
@@ -2831,6 +2906,71 @@
   "fonts": [
    "MainlineLuma-Regular.ttf",
    "MainlineLuma-Semibold.ttf"
-  ]
+  ],
+  "home_exact_px": {
+   "28": [
+    "home-grid-caption",
+    "layers"
+   ],
+   "42": [
+    "home-grid-caption",
+    "layers"
+   ],
+   "45": [
+    "browser",
+    "files",
+    "os",
+    "play-outline",
+    "terminal"
+   ],
+   "56": [
+    "home-grid-caption",
+    "layers"
+   ]
+  },
+  "settings_exact_px": {
+   "28": [
+    "back",
+    "close",
+    "gtk-caption-maximize",
+    "gtk-caption-minimize",
+    "gtk-caption-restore",
+    "search",
+    "tune"
+   ],
+   "32": [
+    "appearance-cube",
+    "display",
+    "nav",
+    "speaker",
+    "sun",
+    "tune",
+    "wifi"
+   ],
+   "39": [
+    "appearance-cube",
+    "display",
+    "nav",
+    "speaker",
+    "sun",
+    "tune",
+    "wifi"
+   ],
+   "42": [
+    "tune"
+   ],
+   "56": [
+    "tune"
+   ],
+   "64": [
+    "appearance-cube",
+    "display",
+    "nav",
+    "speaker",
+    "sun",
+    "tune",
+    "wifi"
+   ]
+  }
  }
 }

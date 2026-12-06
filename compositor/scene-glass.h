@@ -189,7 +189,8 @@ static void scene_glass_layer(struct mainline_layer *layer) {
 				scene_glass_remove(&layer->glass);
 				return;
 			}
-			scene_glass_set(&layer->glass, layer->server, layer->scene->tree, bodies[i].radius,
+			float radius = !strcmp(role, "mainline-topbar") ? root->current.height * .5f : bodies[i].radius;
+			scene_glass_set(&layer->glass, layer->server, layer->scene->tree, radius,
 				root->current.width, root->current.height);
 			return;
 		}

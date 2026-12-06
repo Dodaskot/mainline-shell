@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 enum { CHROME_SEARCH=56400,CHROME_PREV,CHROME_NEXT,CHROME_WINDOWS,CHROME_HANDLE,CHROME_UPDATES,
-       CHROME_DOCK_HEIGHT=84,CHROME_CUE=28 };
+       CHROME_DOCK_HEIGHT=DESKTOP_DOCK_HEIGHT_LP,CHROME_CUE=28 };
 typedef struct {int width,slot,room,count,first,x,search,windows,updates;bool overflow;} ChromeDockLayout;
 typedef struct {
     bool down,cancel,moved,overview,preview,drag,overview_preview;
@@ -17,6 +17,10 @@ static void chrome_dock_animate(double target);
 static void chrome_dock_overview(bool show,bool commit);
 
 static const char *chrome_search_label(void){return tr("Search apps (Super+Space)");}
+
+static int chrome_dock_extent(void){
+    return chrome.gesture?chrome.handle_height:CHROME_DOCK_HEIGHT+CHROME_DOCK_GAP;
+}
 
 static ChromeDockLayout chrome_dock_layout(int width){
     int slot=chrome.item_width+CHROME_DOCK_PAD;
@@ -60,16 +64,13 @@ static void chrome_dock_tile(App *a,Rect key,int id,const ChromeItem *item,bool 
     if(item->running)veil(a,(Rect){key.x+2,key.y+2,key.w-4,key.h-4},14,
                           mix_rgb(ui_theme->tile_fill[item->tone],0xffffffu,115),item->focused?96u:56u);
     if(hover||down)mobile_touch_face(a,key,16,down);
-    int size=MIN(CHROME_ICON,key.w-4),ix=key.x+(key.w-size)/2,iy=key.y+5;
+    int size=MIN(CHROME_ICON,key.w-4),ix=key.x+(key.w-size)/2,iy=key.y+(key.h-size)/2;
     if(size>0){
         bool drawn=false;
         if(item->glyph==ICON_OVERVIEW)drawn=mainline_material_draw_named(a,"gtk-home-grid",ix,iy,size,ORANGE);
         else if(!item->glyph&&item->icon[0])drawn=icon_raster_draw(a,ix,iy,size,item->icon);
         if(!drawn)icon(a,item->glyph?item->glyph:ICON_WINDOWS,ix,iy,size,ORANGE);
     }
-    raw_text(!item->glyph);
-    chrome_label(a,(Rect){key.x+2,key.y+31,key.w-4,18},DESKTOP_FONT_SECONDARY,TEXT,item->name);
-    raw_text(false);
     if(item->running){
         int mark=item->focused?16:5;
         veil(a,(Rect){key.x+(key.w-mark)/2,key.y+key.h-5,mark,3},2,item->focused?ORANGE:TEXT,220);
@@ -94,6 +95,10 @@ static void chrome_dock_control(ShellWlSurface *s,App *a,int x,int w,int id,int 
 }
 static bool chrome_collapsed(const ShellWlSurface *s){return s==chrome.dock&&chrome.gesture;}
 static void chrome_dock_render(ShellWlSurface *s,App *a){
+    if(s==chrome.dock&&!chrome.keyboard&&!s->keyboard_focused){
+        s->focus=-1;
+        a->focus=-1;
+    }
     if(chrome_collapsed(s)||(s==chrome.raised&&s->height<48)){
         Rect strip=shell_wl_surface_strip(s,0,0,s->width,s->height);
         int w=MIN(65,strip.w);
@@ -187,6 +192,11 @@ static bool chrome_dock_action(ShellWlSurface *s,App *a,int action){
     int index=action-CHROME_ITEM;
     if(index<0||index>=chrome.item_count)return false;
     ChromeItem item=chrome.items[index];
+    if(!strcmp(item.key,"home")){
+        if(chrome_popup_shown("home"))chrome_popup_close();
+        else chrome_popup_open("home");
+        return true;
+    }
     if(chrome.group_windows[index]>1){chrome_dock_menu(s,action);return true;}
     if(!strcmp(item.key,"apps")){chrome_popup_open("launcher");return true;}
     chrome_popup_close();
@@ -311,7 +321,10 @@ static void chrome_dock_close(void){
         chrome.keyboard=false;
         shell_wl_surface_set_layer(chrome.dock,SHELL_WL_LAYER_TOP);
         shell_wl_surface_set_keyboard(chrome.dock,SHELL_WL_KEYBOARD_ON_DEMAND);
-        chrome.dock->focus=-1;
+        /* Release the seat without waiting for a frame. Keep the focused item
+           until wl_keyboard.leave so AT-SPI observes the same handoff. */
+        wl_surface_commit(chrome.dock->surface);
+        wl_display_flush(shell_wl.display);
     }
     if(visible)chrome_send_packet("{\"op\":\"popup-closed\"}");
 }
@@ -322,7 +335,7 @@ static void chrome_dock_open(void){
         return;
     }
     if(chrome.keyboard){chrome_dock_close();return;}
-    if(chrome.fullscreen){chrome_popup_open("launcher");return;}
+    if(chrome.fullscreen&&!chrome.gesture){chrome_popup_open("launcher");return;}
     int w=chrome_dock_layout(0).width;
     if(chrome_contact.preview&&chrome.raised){
         /* The held tile already occupies its final rectangle. Enable the very same

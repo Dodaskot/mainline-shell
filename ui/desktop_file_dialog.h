@@ -21,6 +21,8 @@ static int desktop_leaf_dialog_height(App *a,int width);
 static int desktop_leaf_dialog_draw(App *a,Rect form,bool draw);
 static void desktop_leaf_dialog_background(App *a);
 static uint32_t desktop_file_dialog_pixels[CANVAS_MAX_WIDTH*DESKTOP_FILE_DIALOG_PIXELS];
+static bool desktop_file_dialog_entry_deferred;
+static double desktop_file_dialog_output_scale;
 
 static Rect desktop_file_dialog_form(const App *a){
     if(desktop_leaf_dialog(a)){
@@ -138,41 +140,49 @@ static void desktop_file_review_draw(App *a,Rect form){
                                "Hold 1 second to confirm",ui_free(a)&&last,true);
 }
 
-static DesktopText *desktop_file_dialog_text(const App *a,Rect field,int *origin,int *caret){
-    DesktopText *layout=desktop_single_line(a->fs_prompt,DESKTOP_FONT_BODY,-1);
+static DesktopText *desktop_file_dialog_text(const App *a,int width,double scale,int *origin,int *caret){
+    DesktopText *layout=desktop_layout_scaled(a->fs_prompt,DESKTOP_FONT_BODY,-1,1,0,false,scale);
     PangoRectangle position;
     pango_layout_get_cursor_pos(layout->layout,(int)MIN(strlen(a->fs_prompt),a->prompt_cursor),&position,NULL);
     *caret=PANGO_PIXELS(position.x);
-    int room=nx(MAX(1,field.w-24));
-    *origin=nx(field.x+12)-MAX(0,*caret-room+2);
+    int room=(int)lround(MAX(1,width-24)*scale);
+    *origin=(int)lround(12*scale)-MAX(0,*caret-room+(int)ceil(scale));
     return layout;
+}
+
+static void desktop_file_dialog_entry_ink(const App *a,cairo_t *cr,Rect box,int width,double scale){
+    int origin,caret,height;
+    DesktopText *layout=desktop_file_dialog_text(a,width,scale,&origin,&caret);
+    pango_layout_get_pixel_size(layout->layout,NULL,&height);
+    const int left=(int)lround(10*scale),top=(int)lround(4*scale);
+    cairo_rectangle(cr,box.x+left,box.y+top,MAX(1,box.w-2*left),MAX(1,box.h-2*top));
+    cairo_clip(cr);
+    cairo_set_source_rgb(cr,((TEXT>>16)&255u)/255.,((TEXT>>8)&255u)/255.,(TEXT&255u)/255.);
+    cairo_move_to(cr,box.x+origin,box.y+(box.h-height)/2.);
+    pango_cairo_show_layout(cr,layout->layout);
+    if(a->focus<=0){
+        const int x=(int)lround(box.x+origin+caret-scale/2);
+        cairo_rectangle(cr,x,box.y+lround(10*scale),scale,lround(20*scale));
+        cairo_fill(cr);
+    }
 }
 
 static void desktop_file_dialog_entry(App *a,Rect field,const char *label){
     desktop_settings_label(a,(Rect){field.x,field.y-25,field.w,20},DESKTOP_FONT_SECONDARY,1,MUTED,tr(label));
     desktop_file_dialog_pane(a,field,12,mix_rgb(PANEL2,0xffffffu,fx_light()?88:17),PANEL2);
     if(a->focus<=0)tile_outline(a,field,12,2,ORANGE,190);
-    int origin,caret,height;
-    DesktopText *layout=desktop_file_dialog_text(a,field,&origin,&caret);
-    pango_layout_get_pixel_size(layout->layout,NULL,&height);
-    unsigned num=(TEXT>>16)&255u,green=(TEXT>>8)&255u,blue=TEXT&255u;
-    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)a->pixels,CAIRO_FORMAT_RGB24,
-                                                               NW,NH,NW*4);
-    cairo_t *cr=cairo_create(surface);
-    cairo_rectangle(cr,nx(field.x+10),nx(field.y+4),nx(MAX(1,field.w-20)),nx(field.h-8));
-    cairo_clip(cr);
-    cairo_set_source_rgb(cr,num/255.,green/255.,blue/255.);
-    cairo_move_to(cr,origin,nx(field.y)+(nx(field.h)-height)/2.);
-    pango_cairo_show_layout(cr,layout->layout);
-    if(a->focus<=0){
-        cairo_set_line_width(cr,1.5);
-        cairo_move_to(cr,origin+caret+.5,nx(field.y+10));
-        cairo_line_to(cr,origin+caret+.5,nx(field.y+30));
-        cairo_stroke(cr);
+    if(desktop_file_defer_ink){
+        desktop_file_dialog_entry_deferred=true;
+    }else{
+        cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)a->pixels,CAIRO_FORMAT_RGB24,
+                                                                   NW,NH,NW*4);
+        cairo_t *cr=cairo_create(surface);
+        desktop_file_dialog_entry_ink(a,cr,(Rect){nx(field.x),nx(field.y),nx(field.w),nx(field.h)},
+                                      field.w,canvas_unit);
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        cairo_surface_destroy(surface);
     }
-    cairo_destroy(cr);
-    cairo_surface_flush(surface);
-    cairo_surface_destroy(surface);
     register_labeled_button(a,field,A_FS_CARET,ui_free(a),0,tr(label));
 }
 
@@ -181,8 +191,10 @@ static void desktop_file_dialog_caret_at(App *a){
     if(a->pointer_y<DESKTOP_FILE_DIALOG_Y+field.y||a->pointer_y>=DESKTOP_FILE_DIALOG_Y+field.y+field.h)return;
     a->focus=0;
     int origin,caret,index=0,trailing=0;
-    DesktopText *layout=desktop_file_dialog_text(a,field,&origin,&caret);
-    int x=(nx(a->pointer_x)-origin)*PANGO_SCALE;
+    double scale=desktop_file_dialog_entry_deferred&&desktop_file_dialog_output_scale>0?
+        desktop_file_dialog_output_scale:canvas_unit;
+    DesktopText *layout=desktop_file_dialog_text(a,field.w,scale,&origin,&caret);
+    int x=(int)lround(((a->pointer_x-field.x)*scale-origin)*PANGO_SCALE);
     pango_layout_xy_to_index(layout->layout,x,0,&index,&trailing);
     if(index>=0&&(size_t)index<=strlen(a->fs_prompt))
         a->prompt_cursor=(size_t)(g_utf8_offset_to_pointer(a->fs_prompt+index,trailing)-a->fs_prompt);
@@ -279,13 +291,19 @@ static const char *desktop_file_dialog_target_note(const App *a){
 
 enum {DESKTOP_FILE_MENU_HEADER=60, DESKTOP_FILE_MENU_STEP=DESKTOP_CONTROL_LP+8};
 
+static int desktop_file_menu_header(void){
+    return desktop_files.menu==FILE_MENU_SORT?DESKTOP_FILE_MENU_HEADER:8;
+}
+
 static Rect desktop_file_menu_form(const App *a){
     int width=CLAMP(desktop_file_output_width-DESKTOP_FILE_DIALOG_MARGIN,1,DESKTOP_FILE_DIALOG_WIDTH);
-    return (Rect){0,0,width,DESKTOP_FILE_MENU_HEADER+desktop_file_menu_count(a)*DESKTOP_FILE_MENU_STEP+8};
+    if(desktop_files.menu!=FILE_MENU_SORT)width=MIN(width,264);
+    int bottom=desktop_files.menu==FILE_MENU_SORT?8:0;
+    return (Rect){0,0,width,desktop_file_menu_header()+desktop_file_menu_count(a)*DESKTOP_FILE_MENU_STEP+bottom};
 }
 
 static void desktop_file_menu_overlay(App *a){
-    FileMenuAction actions[5];
+    FileMenuAction actions[6];
     const char *title;
     int count=desktop_file_menu_actions(a,actions,&title);
     int modal_focus=a->focus;
@@ -302,15 +320,16 @@ static void desktop_file_menu_overlay(App *a){
     if(ui_effects==FX_OFF)top=bottom=PANEL;
     canvas_rect(a->pixels,canvas_bounds(a),0,0,nx(form.w),NH,top,255);
     desktop_file_dialog_pane(a,form,DESKTOP_FRAME_RADIUS_LP,top,bottom);
-    Rect close={form.w-16-DESKTOP_CONTROL_LP,10,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
-    /* Sort and folder titles are translated already; an entry title is its literal name. */
-    desktop_settings_label(a,(Rect){16,13,close.x-24,34},DESKTOP_FONT_TITLE,1,TEXT,title);
-    uint32_t face=pressed(a,D_FILE_MENU_CLOSE)?mix_rgb(PANEL,ORANGE,70):PANEL;
-    desktop_file_dialog_pane(a,close,12,ui_effects==FX_OFF?face:mix_rgb(face,0xffffffu,fx_light()?49:20),face);
-    centered(a,close,0,TEXT,"×");
-    register_labeled_button(a,close,D_FILE_MENU_CLOSE,true,0,tr("Close"));
+    if(desktop_files.menu==FILE_MENU_SORT){
+        Rect close={form.w-16-DESKTOP_CONTROL_LP,10,DESKTOP_CONTROL_LP,DESKTOP_CONTROL_LP};
+        desktop_settings_label(a,(Rect){16,13,close.x-24,34},DESKTOP_FONT_TITLE,1,TEXT,title);
+        uint32_t face=pressed(a,D_FILE_MENU_CLOSE)?mix_rgb(PANEL,ORANGE,70):PANEL;
+        desktop_file_dialog_pane(a,close,12,ui_effects==FX_OFF?face:mix_rgb(face,0xffffffu,fx_light()?49:20),face);
+        centered(a,close,0,TEXT,"×");
+        register_labeled_button(a,close,D_FILE_MENU_CLOSE,true,0,tr("Close"));
+    }
     for(int i=0;i<count;i++)
-        desktop_file_dialog_action(a,(Rect){16,DESKTOP_FILE_MENU_HEADER+i*DESKTOP_FILE_MENU_STEP,form.w-32,DESKTOP_CONTROL_LP},
+        desktop_file_dialog_action(a,(Rect){16,desktop_file_menu_header()+i*DESKTOP_FILE_MENU_STEP,form.w-32,DESKTOP_CONTROL_LP},
                                    actions[i].id,actions[i].label,actions[i].enabled,actions[i].selected);
     desktop_file_menu_initial_focus(a);
     /* A pointer leaves no keyboard focus (-1), so no ring is drawn for it. */

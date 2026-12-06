@@ -253,10 +253,10 @@ static void mobile_panel_left_nav(App *a){
     mobile_dock_draw(a,bar,true);
 }
 
-/* Settings and Close: round glass keys beside the title, as the reference's gear. */
+/* Settings and Close: round glass keys beside the title. */
 static void mobile_panel_round(App *a,Rect r,int id,int glyph,const char *label){
     mobile_home_neutral_tile(a,r,id,r.h/2);
-    icon(a,glyph,r.x+(r.w-MOBILE_ICON_LP)/2,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
+    mobile_fixed_icon(a,glyph,r.x+(r.w-MOBILE_ICON_LP)/2,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,ORANGE);
     register_labeled_button(a,r,id,true,0,label);
 }
 
@@ -290,7 +290,7 @@ static void mobile_panel_header(App *a,int origin){
     if(desktop_layout(name,MOBILE_FONT_SECTION,-1,1,nx(32),false)->measured<=nx(title.w))
         mobile_home_label(a,title,MOBILE_FONT_SECTION,1,TEXT,name,false);
     else mobile_home_label(a,title,DESKTOP_FONT_TITLE,2,TEXT,name,false);
-    mobile_panel_round(a,gear,A_QS_GEAR,ICON_GEAR,tr("Settings"));
+    mobile_panel_round(a,gear,A_QS_GEAR,ICON_TUNE,tr("Settings"));
     mobile_panel_round(a,close,A_NAV_BACK,ICON_CLOSE,tr("Close"));
     mobile_panel_tabs(a,(Rect){column.x,y+MOBILE_PANEL_TITLE_LP,column.w,MOBILE_CONTROL_LP});
 }

@@ -819,8 +819,9 @@ static void desktop_home_step_focus(App *a,int step){
 
 static void desktop_home_continue_fixed(App *a,Rect box,int id,int glyph,const char *title,const char *detail,int top){
     desktop_settings_tile(a,box,id,12,-1);
-    icon(a,glyph,box.x+10,box.y+(box.h-22)/2,22,ORANGE);
-    icon(a,ICON_CHEVRON,box.x+box.w-27,box.y+(box.h-16)/2,16,MUTED);
+    if(!desktop_fixed_queue_symbol(a,glyph,box.x+10,box.y+(box.h-22)/2,22,ORANGE))
+        icon(a,glyph,box.x+10,box.y+(box.h-22)/2,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_CHEVRON,box.x+box.w-27,box.y+(box.h-16)/2,16,MUTED);
     Rect title_box={box.x+42,box.y,box.w-75,detail?box.h/2+4:box.h};
     desktop_settings_label(a,title_box,DESKTOP_FONT_BODY,1,TEXT,title);
     if(detail){
@@ -846,7 +847,8 @@ static const char *desktop_window_detail(const char *app){
 }
 
 static void desktop_home_card_icon(App *a,int glyph,int x,int y,int size,uint32_t c){
-    icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,x,y,size,c);
+    if(glyph==ICON_PLAY)glyph=ICON_PLAY_OUTLINE;
+    if(!desktop_fixed_queue_symbol(a,glyph,x,y,size,c))icon(a,glyph,x,y,size,c);
 }
 
 static void desktop_home_draw_fixed(App *a){
@@ -919,7 +921,7 @@ static void desktop_home_draw_fixed(App *a){
         const char *name=tr(home_apps[app].label);
         desktop_settings_label(a,(Rect){card.x+22,card.y+58,card.w-44,48},DESKTOP_FONT_TITLE,2,TEXT,name);
         if(desktop_state.edit_pins&&desktop_state.selected_pin==slot+1)
-            icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
+            desktop_settings_group_icon(a,ICON_CHECK,card.x+card.w-38,card.y+15,22,ORANGE);
         desktop_home_control(a,card,id,name,top-viewport.y+(int)a->home_scroll);
     }
     a->clip_active=false;
@@ -927,7 +929,7 @@ static void desktop_home_draw_fixed(App *a){
                      a->home_scroll,a->home_content,ORANGE);
     Rect field=desktop_home_search();
     desktop_settings_tile(a,field,D_HOME_FIND,12,-1);
-    icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-22)/2,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_SEARCH,field.x+10,field.y+(field.h-22)/2,22,ORANGE);
     desktop_settings_label(a,(Rect){field.x+42,field.y,field.w-52,field.h},DESKTOP_FONT_BODY,1,MUTED,tr("Search applications"));
     desktop_home_control(a,field,D_HOME_FIND,tr("Search applications"),-1);
 }
@@ -936,7 +938,7 @@ static void desktop_home_draw_fixed(App *a){
 
 static void desktop_apps_button(App *a,Rect box,int id,int glyph,const char *label){
     desktop_settings_tile(a,box,id,12,-1);
-    icon(a,glyph,box.x+(box.w-22)/2,box.y+(box.h-22)/2,22,ORANGE);
+    desktop_home_card_icon(a,glyph,box.x+(box.w-22)/2,box.y+(box.h-22)/2,22,ORANGE);
     register_labeled_button(a,box,id,true,0,tr(label));
 }
 
@@ -944,11 +946,11 @@ static void desktop_apps_card(App *a,Rect card,int id,int glyph,int tone,
                               const char *name,const DesktopApp *entry){
     desktop_settings_tile(a,card,id,18,tone);
     const int size=36,x=card.x+(card.w-size)/2,y=card.y+24;
-    if(entry&&entry->has_icon)desktop_app_icon(a,x,y,size,entry);
+    if(entry&&entry->has_icon){
+        if(!desktop_fixed_queue_image(a,glyph,x,y,size,ORANGE,entry->icon_path))desktop_app_icon(a,x,y,size,entry);
+    }
     else desktop_home_card_icon(a,glyph,x,y,size,ORANGE);
-    const int step=20;
-    DesktopText *layout=desktop_layout(name,DESKTOP_FONT_TITLE,card.w-24,2,nx(step),true);
-    desktop_paint_layout(a,nx(card.x+12),nx(card.y+67+(48-layout->lines*step)/2),TEXT,layout);
+    desktop_fixed_label(a,(Rect){card.x+12,card.y+67,card.w-24,48},DESKTOP_FONT_TITLE,2,20,true,TEXT,name);
     register_labeled_button(a,card,id,true,0,name);
     button_glyph(a,id,glyph);
 }
@@ -964,7 +966,7 @@ static void desktop_apps_draw_fixed(App *a){
     Rect search={start,top,end-start,control};
     desktop_apps_button(a,back,A_BACK,ICON_BACK,"Back");
     desktop_settings_tile(a,search,D_SEARCH,14,-1);
-    icon(a,ICON_SEARCH,search.x+10,search.y+(control-22)/2,22,ORANGE);
+    desktop_settings_group_icon(a,ICON_SEARCH,search.x+10,search.y+(control-22)/2,22,ORANGE);
     if(search.w>46)
         desktop_settings_label(a,(Rect){search.x+40,search.y,search.w-46,search.h},DESKTOP_FONT_BODY,1,
             queried?TEXT:MUTED,queried?desktop_state.query:tr("Search applications"));
@@ -1048,6 +1050,8 @@ static void desktop_caption_icon(App *a, Rect button, int action, int size, uint
     if(action!=D_CAPTION_CLOSE&&
        mainline_material_draw_named(a,action==D_CAPTION_MIN?"gtk-caption-minimize":
                                     desktop_caption_maximized?"gtk-caption-restore":"gtk-caption-maximize",x,y,size,c))return;
+    uint32_t transmitted=glass_icon_cover_tint(a,(Rect){x,y,size,size});
+    if(transmitted&&!glass_max_gpu())c=mix_rgb(c,transmitted,ui_effects==FX_MAX?42u:26u);
     switch (action) {
     case D_CAPTION_MIN:
         ICON_PATH(24,10,24,28);
@@ -1082,19 +1086,14 @@ static void desktop_home_caption_icon(App *a,int x,int y,int size,uint32_t c){
     ICON_PATH(29,29,43,29,43,43,29,43,29,29);
 }
 
-/* A caption key in Balanced and Maximum: a light, nearly opaque body at rest, as on the compositor's own captions
-   (Terminal) and the renders 00/01/05, so the three keys read on the window's glass. The pointer makes it glow in
-   the accent's light (desktop_pane_glass); Close glows red instead (desktop_close_glow). Daylight's frame tints and
-   lets the stack show through the whole body, which pulled a light key back into the ground: the key is listed so
-   the frame keeps it as drawn (desktop_solid_pane). Returns false where the window's material draws its keys
-   itself (Minimal, Aero). */
+/* Use a narrow bevel on the caption keys. Preserve their pigment through the frame's tint. */
 static bool desktop_caption_key(App *a,Rect key,int radius){
     if(!desktop_pc_glass())return false;
     bool light=fx_light(),over=desktop_pointer_over(a,key);uint32_t white=0xffffffu;
     uint32_t top=light?mix_rgb(PANEL2,white,170u):mix_rgb(PANEL2,white,44u),bottom=light?mix_rgb(PANEL2,white,90u):mix_rgb(PANEL2,white,16u);
     /* hovered, the key takes a breath of the accent and glows in it, as the dock's tiles do */
     if(over){top=mix_rgb(top,ORANGE,light?22u:40u);bottom=mix_rgb(bottom,ORANGE,light?44u:64u);}
-    desktop_pane_glass(a,key,radius,top,bottom,light?244u:232u,over?ORANGE:0u);
+    desktop_pane_shade(a,key,radius,top,bottom,light?208u:194u,over?ORANGE:0u,true);
     desktop_solid_pane(key,radius);
     return true;
 }
@@ -1104,7 +1103,15 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
     /* The renders' display title (01/05): the name about 1.3 times the body, its glyph about 1.6 times the name's
        capitals (28 lp). */
     const int glyph_size=28,icon_top=(DESKTOP_CAPTION_LP-glyph_size)/2;
-    if(home)desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    bool settings=desktop_settings_window_fixed(a);
+    bool fixed=home||settings||desktop_apps_fixed(a)||desktop_browser_fixed(a)||desktop_text_fixed(a)||
+        desktop_photo_viewer(a)||desktop_player_view(a)||(shell_terminal_window()&&shell_terminal_fixed(a));
+    if(home){
+        if(!desktop_fixed_queue_symbol(a,FIXED_HOME_CAPTION,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE))
+            desktop_home_caption_icon(a,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    }
+    else if(settings)desktop_settings_group_icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
+    else if(fixed)desktop_home_card_icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
     else icon(a,glyph,DESKTOP_CONTENT_MARGIN_LP,icon_top,glyph_size,ORANGE);
     /* The wide Browser's toolbar begins in the caption (DESKTOP_BROWSER_TITLE_END): a name too long for that room
        keeps the title size rather than run under Home or end in an ellipsis. */
@@ -1121,9 +1128,12 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
             if(desktop_pc_glass())desktop_solid_pane(key,12);
         }
         else if(!desktop_caption_key(a,key,12))desktop_settings_tile(a,key,id,12,-1);
-        desktop_caption_icon(a,key,id,22,ink);
+        const int symbol=id==D_CAPTION_CLOSE?FILE_INK_CAPTION_CLOSE:id==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
+            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+        if(!fixed||!desktop_fixed_queue_symbol(a,symbol,key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,ink))
+            desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
-        else if(desktop_settings_window_fixed(a))
+        else if(settings)
             desktop_settings_control(a,key,id,true,labels[n],-1);
         else if(desktop_browser_start_scrolls(a))desktop_browser_register(a,key,id,true,tr(labels[n]),-1);
         else register_labeled_button(a,key,id,true,0,tr(labels[n]));
@@ -1166,9 +1176,11 @@ static void desktop_caption(App *a)
     shell_glass(a, (Rect){8,4,CW-16,desktop_files_own_frame?DESKTOP_FILES_CAPTION_CANVAS-4:82}, 24);
     /* The renders' display title (01): the name about 1.3 times the places' labels (font 2 against their 1), its
        glyph about 1.6 times the name's capitals. */
-    icon(a, title_icon, 26, 21, 46, ORANGE);
+    if(!desktop_file_queue_ink(a,(Rect){26,21,46,46},title_icon,ORANGE))
+        icon(a,title_icon,26,21,46,ORANGE);
     bool strong = desktop_text_strong_use(true);  /* the window's name is bold, as on the renders (desktop_text.h) */
-    text(a, 86, 20, 2, TEXT, title);
+    if(!desktop_file_queue_label(a,(Rect){86,20,180,font_line[2]},2,TEXT,title,"caption-title",false))
+        text(a,86,20,2,TEXT,title);
     desktop_text_strong_use(strong);
     for (int n = 0; n < 3; n++) {
         int action = D_CAPTION_MIN + n;
@@ -1191,7 +1203,10 @@ static void desktop_caption(App *a)
         }
         if (ui_effects != FX_OFF && !desktop_pc_glass())
             veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
-        desktop_caption_icon(a, key, action, 34, ink);
+        const int glyph=close?FILE_INK_CAPTION_CLOSE:action==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
+            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+        const Rect symbol={key.x+(key.w-34)/2,key.y+(key.h-34)/2,34,34};
+        if(!desktop_file_queue_ink(a,symbol,glyph,ink))desktop_caption_icon(a,key,action,34,ink);
         register_labeled_button(a, key, action, true, 0, tr(labels[n]));
         if (hover && !a->mouse_down) hint = labels[n];
     }

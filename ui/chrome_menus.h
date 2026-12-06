@@ -13,6 +13,26 @@ static void chrome_window_command(const DesktopClientWindow *w,const char *label
                      "window",value,SHELL_WL_ROLE_MENU_ITEM,-1,true);
 }
 static void chrome_menu_render(void){
+    if(chrome_kind("desktop-item-menu")){
+        if(desktop_item_find(desktop_items.selected)){
+            chrome_row("Move",NULL,ICON_NAV,3,"desktop-place",desktop_items.selected,true);
+            chrome_row("Remove from desktop",NULL,ICON_TRASH,5,"desktop-remove",desktop_items.selected,true);
+        }
+        return;
+    }
+    if(chrome_kind("widgets-menu")){
+        for(unsigned n=0;n<G_N_ELEMENTS(desktop_widget_types);n++){
+            const char *id=desktop_widget_types[n].id;
+            chrome_row(desktop_widget_types[n].label,NULL,desktop_widget_types[n].glyph,
+                       desktop_widget_types[n].tone,"desktop-add",id,!desktop_item_find(id));
+        }
+        for(int i=0;i<desktop_items.custom_count;i++){
+            const DesktopItem *item=&desktop_items.custom[i];
+            chrome_row_named(item->title,item->title,NULL,item->glyph,item->tone,"desktop-add",item->id,
+                             SHELL_WL_ROLE_MENU_ITEM,-1,!desktop_item_find(item->id));
+        }
+        return;
+    }
     if(chrome_kind("window-menu")){
         const DesktopClientWindow *w=chrome_named_window(chrome_context_window);
         if(!w)return;
@@ -40,6 +60,7 @@ static void chrome_menu_render(void){
         return;
     }
     if(chrome_kind("desktop-menu")){
+        chrome_link("Add widget",ICON_OVERVIEW,"widgets-menu");
         chrome_row("Terminal",NULL,ICON_TERMINAL,3,"launch","terminal",true);
         chrome_row("Files",NULL,A_FILES,2,"launch","files",true);
         chrome_link("Applications",ICON_LAYERS,"launcher");chrome_link("Windows",ICON_WINDOWS,"overview");
@@ -65,6 +86,8 @@ static void chrome_menu_render(void){
                 if(group&&item)chrome_window_command(chrome_named_window(item->window),"Close window","Закрити вікно",MAINLINE_DESKTOP_V1_WINDOW_ACTION_CLOSE,ICON_CLOSE);
             }else chrome_row("Close windows",NULL,ICON_CLOSE,1,"group-close",chrome_context_key,true);
             chrome_row(pinned?"Unpin from dock":"Pin to dock",NULL,ICON_LAYERS,3,pinned?"unpin":"pin",chrome_context_key,true);
+            char desktop_id[256];snprintf(desktop_id,sizeof(desktop_id),"app:%s",chrome_context_key);
+            chrome_row("Add to desktop",NULL,ICON_HOME,3,"desktop-add",desktop_id,!desktop_item_find(desktop_id));
         }
     }
     chrome_link("Configure panel",ICON_TUNE,"editor");

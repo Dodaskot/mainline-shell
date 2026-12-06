@@ -108,9 +108,14 @@ static int mobile_label_step(int font){
 }
 
 static void mobile_home_label(App *a,Rect r,int font,int lines,uint32_t color,const char *label,bool center){
-    int step=mobile_label_step(font);
-    DesktopText *layout=desktop_layout(label,font,r.w,lines,nx(step),center);
-    desktop_paint_layout(a,nx(r.x),nx(r.y+(r.h-layout->lines*step)/2),color,layout);
+    desktop_fixed_label(a,r,font,lines,mobile_label_step(font),center,color,label);
+}
+
+static void mobile_fixed_icon(App *a,int glyph,int x,int y,int size,uint32_t color){
+    /* Maximum's optical pass samples artwork from under each pane before the
+       Wayland foreground is painted. Keep its symbols in that optical input. */
+    bool refracted=gg_mode&&ui_effects==FX_MAX&&!gg_matte_page();
+    if(refracted||!desktop_fixed_queue_symbol(a,glyph,x,y,size,color))icon(a,glyph,x,y,size,color);
 }
 
 /* A page's title in its caption bar: the pages' title face, as Home, Apps, Files and the Player have it, when it
@@ -193,12 +198,55 @@ static void mobile_home_button(App *a,Rect r,int id,int glyph,const char *label,
     int radius=id==D_EDIT_PINS||id==D_CLOSE+WINDOW_ACTION_CAPACITY?r.h/2:14;
     if(id==D_SETTINGS||id==D_EDIT_PINS)mobile_home_neutral_tile(a,r,id,radius);
     else desktop_settings_tile(a,r,id,radius,-1);
-    if(glyph)icon(a,glyph,r.x+(r.w-MOBILE_ICON_LP)/2,r.y+(r.h-MOBILE_ICON_LP)/2,MOBILE_ICON_LP,enabled?ORANGE:MUTED);
+    if(glyph)mobile_fixed_icon(a,glyph,r.x+(r.w-MOBILE_ICON_LP)/2,r.y+(r.h-MOBILE_ICON_LP)/2,
+                              MOBILE_ICON_LP,enabled?ORANGE:MUTED);
     else mobile_home_label(a,(Rect){r.x+6,r.y,r.w-12,r.h},MOBILE_FONT_BODY,1,enabled?TEXT:MUTED,label,true);
     register_labeled_button(a,r,id,enabled,0,label);
 }
 
 #include "mobile_dock.h"
+
+static void mobile_home_battery(App *a,int x){
+    bool low=a->battery_percent<20&&!a->battery_charging;
+    /* Select artwork by charge band while the controls retain the exact
+       percentage. Keep the low art through 19%, even near the next band. */
+    int level=CLAMP((a->battery_percent+5)/10,0,10)*10;
+    if(low)level=MIN(level,10);
+    char name[32];
+    snprintf(name,sizeof(name),"battery-%d%s",level,a->battery_charging?"-charging":"");
+    if(mainline_material_draw_named(a,name,x,7,24,TEXT))return;
+
+    uint32_t ink=low?RED:a->battery_charging?GREEN:TEXT;
+    tile_outline(a,(Rect){x,13,22,12},3,1,ink,255);
+    flat_fill(a,(Rect){x+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);
+    flat_fill(a,(Rect){x+23,16,2,6},1,ink);
+    if(a->battery_charging)icon(a,ICON_FLASH,x+5,13,12,BG);
+}
+
+static void mobile_home_wifi(App *a,int x){
+    unsigned percent=a->wifi_signal_percent;
+    bool known=percent<=100;
+    unsigned bands=known?(percent>=10)+(percent>=40)+(percent>=70):0;
+    const char *names[]={"wifi-signal-0","wifi-signal-1","wifi-signal-2","wifi-signal-3"};
+    int size=24,y=7;
+    if(mainline_material_draw_named(a,known?names[bands]:"wifi-none",x,y,size,TEXT))return;
+
+    uint32_t c=known?TEXT:MUTED;
+    ICON_PATH(24,40,24,40);
+    for(unsigned n=0;n<3;n++)
+        icon_arc(a,x,y,size,n<bands?TEXT:MUTED,24,40,8+9*(int)n,225,315);
+}
+
+static void mobile_home_bluetooth(App *a,int x){
+    bool connected=false;
+    for(unsigned n=0;n<a->bt.count;n++)connected|=a->bt.devices[n].connected;
+    if(mainline_material_draw_named(a,connected?"bluetooth-connected":"bluetooth-on",x,7,24,TEXT))return;
+
+    if(connected){
+        vector_circle(a,x+12,19,10,2,TEXT);
+        icon(a,ICON_BLUETOOTH,x+4,11,16,TEXT);
+    }else icon(a,ICON_BLUETOOTH,x+2,9,20,TEXT);
+}
 
 static void mobile_home_status(App *a,const char *clock){
     int x=MOBILE_PAGE_MARGIN_LP,w=mobile_home_width();
@@ -206,26 +254,14 @@ static void mobile_home_status(App *a,const char *clock){
     int right=w-x;
     if(a->battery[0]){
         right-=26;
-        uint32_t ink=a->battery_percent<20&&!a->battery_charging?RED:TEXT;
-        tile_outline(a,(Rect){right,13,22,12},3,1,ink,255);
-        flat_fill(a,(Rect){right+2,15,MAX(1,18*a->battery_percent/100),8},2,ink);
-        flat_fill(a,(Rect){right+23,16,2,6},1,ink);
+        mobile_home_battery(a,right);
     }
     if(a->wifi_connected){
         right-=25;
-        int size=20,x=right,y=9;
-        uint32_t c=TEXT;
-        char glass[]="wifi-signal-0";unsigned percent=a->wifi_signal_percent;
-        glass[12]=(char)('0'+(percent<=100?(percent>=70)+(percent>=40)+(percent>=10):0));
-        if(!mainline_material_draw_named(a,glass,x,y,size,c)){
-            ICON_PATH(24,40,24,40);
-            for(unsigned n=0;n<3;n++)
-                icon_arc(a,x,y,size,a->wifi_signal_percent>=10+30*n&&a->wifi_signal_percent<=100?TEXT:MUTED,
-                         24,40,8+9*(int)n,225,315);
-        }
+        mobile_home_wifi(a,right);
     }
     if(a->bt.known&&a->bt.available&&a->bt.powered)
-        icon(a,ICON_BLUETOOTH,right-22,10,19,TEXT);
+        mobile_home_bluetooth(a,right-24);
     /* The Panel has no key in the bar any more: it comes down from the top edge, and the status readings are its
        key for a tap, the keyboard and a screen reader. */
     register_labeled_button(a,(Rect){w-x-112,0,112+x,MOBILE_HOME_STATUS_HEIGHT-4},D_DOCK_PANEL,true,0,desktop_tab_label(TAB_TOOLS));
@@ -244,7 +280,7 @@ static void mobile_home_nav(App *a){
 
 static void mobile_home_search(App *a,Rect field,int action,const char *query){
     mobile_home_neutral_tile(a,field,action,field.h/2);  /* a pill, as in the references */
-    icon(a,ICON_SEARCH,field.x+12,field.y+(field.h-24)/2,24,ORANGE);
+    mobile_fixed_icon(a,ICON_SEARCH,field.x+12,field.y+(field.h-24)/2,24,ORANGE);
     mobile_home_label(a,(Rect){field.x+46,field.y,field.w-56,field.h},MOBILE_FONT_BODY,1,query?TEXT:MUTED,
                       query?query:tr("Search applications"),false);
     register_labeled_button(a,field,action,true,0,tr("Search applications"));
@@ -278,8 +314,11 @@ static void mobile_home_card(App *a,Rect r,int id,int glyph,int tone,const char 
     }
     bool row=r.h==MOBILE_CONTROL_LP;
     int icon_y=r.y+(row?(r.h-MOBILE_ICON_LP)/2:15);
-    if(entry&&entry->has_icon)desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);
-    else desktop_home_card_icon(a,glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
+    if(entry&&entry->has_icon){
+        bool refracted=gg_mode&&ui_effects==FX_MAX&&!gg_matte_page();
+        if(refracted||!desktop_fixed_queue_image(a,glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE,entry->icon_path))
+            desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);
+    }else mobile_fixed_icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
     Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+16,r.y+43,r.w-32,detail?24:40};
     mobile_home_label(a,label,MOBILE_FONT_BODY,detail?1:2,TEXT,title,false);
     if(detail)mobile_home_label(a,(Rect){r.x+16,r.y+65,r.w-32,r.h-68},MOBILE_FONT_SECONDARY,2,MUTED,detail,false);
@@ -346,7 +385,7 @@ static void mobile_home_favorite(App *a,Rect r,int id,int glyph,int tone,const c
         GgPane *pane=&gg.panes[panes_before];
         if(pane->kind==GG_INLAID_BUTTON&&pane->glow[3]>0.f)mobile_home_card_shadow(a,pane);
     }
-    icon(a,glyph,r.x+16,r.y+14,MOBILE_FAVORITE_ICON_LP,ORANGE);
+    mobile_fixed_icon(a,glyph,r.x+16,r.y+14,MOBILE_FAVORITE_ICON_LP,ORANGE);
     /* every tile sets its name at the same height: the room the longest note needs */
     int note_y=r.y+r.h-14-note_lines*19,title_y=note_y-29;
     mobile_home_label(a,(Rect){r.x+16,title_y,r.w-32,28},MOBILE_FONT_TILE,1,TEXT,title,false);

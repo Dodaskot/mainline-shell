@@ -10071,3 +10071,24 @@ msgstr "Konto zur Authentifizierung auswählen"
 
 msgid "Waiting for authentication"
 msgstr "Warten auf Authentifizierung"
+
+msgid "Add to desktop"
+msgstr "Zum Desktop hinzufügen"
+
+msgid "Add widget"
+msgstr "Widget hinzufügen"
+
+msgid "Desktop item"
+msgstr "Desktop-Element"
+
+msgid "Desktop widgets"
+msgstr "Desktop-Widgets"
+
+msgid "Remove from desktop"
+msgstr "Vom Desktop entfernen"
+
+msgid "Text actions"
+msgstr "Textaktionen"
+
+msgid "Wi-Fi off"
+msgstr "WLAN aus"

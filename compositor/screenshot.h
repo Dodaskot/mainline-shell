@@ -63,6 +63,12 @@ static void screenshot_commit(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, screenshot_commit);
 	struct mainline_server *server = output->server;
 	const struct wlr_output_event_commit *event = data;
+	if (server->trace_rotation && (event->state->committed & WLR_OUTPUT_STATE_BUFFER)) {
+		fprintf(stderr, "rotation output output=%s commit=%u at=%lld.%09ld transform=%d cover=%s\n",
+			output->wlr_output->name, output->wlr_output->commit_seq,
+			(long long)event->when.tv_sec, event->when.tv_nsec, output->wlr_output->transform,
+			output->rotation_snapshot ? "preview" : output->rotation_cover ? "fallback" : "none");
+	}
 	if (server->screenshot_output != output) return;
 	if (server->locked || !output->wlr_output->enabled) {
 		cancel_screenshot(server);

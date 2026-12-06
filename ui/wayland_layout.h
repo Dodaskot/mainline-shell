@@ -58,7 +58,12 @@ static void layout_file_dialog_group(const App *a,ShellLayout *layout,int width,
     if(!desktop_file_fixed_dialog(a)&&!desktop_file_fixed_menu(a))return;
     Rect form=desktop_file_fixed_menu(a)?desktop_file_menu_form(a):desktop_file_dialog_form(a);
     form.y=DESKTOP_FILE_DIALOG_Y;
-    layout_box(layout,form,(width-form.w)/2,MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2),1.0,0,0);
+    int x=(width-form.w)/2,y=MAX(0,(height+DESKTOP_CAPTION_LP-form.h)/2);
+    if(desktop_file_fixed_menu(a)&&desktop_files.menu_at_pointer){
+        x=CLAMP(desktop_files.menu_x,0,MAX(0,width-form.w));
+        y=CLAMP(desktop_files.menu_y,0,MAX(0,height-form.h));
+    }
+    layout_box(layout,form,x,y,1.0,0,0);
     layout->topmost_first=layout->file_dialog=true;
 }
 
@@ -263,6 +268,14 @@ static ShellLayout layout_photo_window(const App *a,int width,int height){
     return layout;
 }
 
+static void layout_fullscreen_media_controls(ShellLayout *layout,Rect panel,int width,int height){
+    /* Keep controls clickable throughout the dock's handle-to-dock transition.
+       The picture still uses the full output rectangle. */
+    int dock_top=height-DESKTOP_DOCK_HEIGHT_LP-DESKTOP_DOCK_BOTTOM_MARGIN_LP;
+    int top=MAX(0,dock_top-panel.h-DESKTOP_GRID_GAP_LP);
+    layout_box(layout,panel,(width-panel.w)/2,top,1.,0,0);
+}
+
 static ShellLayout layout_media_window(const App *a,int width,int height){
     ShellLayout layout={0};
     if(desktop_photo_wide(a))return layout_photo_window(a,width,height);
@@ -272,7 +285,7 @@ static ShellLayout layout_media_window(const App *a,int width,int height){
         double scale=fmin((double)width/picture.w,(double)height/picture.h);
         layout_box(&layout,picture,0,0,scale,(width-(int)lround(picture.w*scale))/2,
                    (height-(int)lround(picture.h*scale))/2);
-        layout_box(&layout,toolbar,(width-toolbar.w)/2,MAX(0,height-toolbar.h-12),1.,0,0);
+        layout_fullscreen_media_controls(&layout,toolbar,width,height);
         if(info.w>0)layout_box(&layout,info,width-info.w-12,12,1.,0,0);
         return layout;
     }
@@ -284,7 +297,7 @@ static ShellLayout layout_media_window(const App *a,int width,int height){
                    (height-(int)lround(picture.h*scale))/2);
         if(a->mu.controls){
             int panel_width=MIN(CW,width);
-            layout_box(&layout,(Rect){0,MEDIA_PANEL_Y,panel_width,96},(width-panel_width)/2,MAX(0,height-108),1.,0,0);
+            layout_fullscreen_media_controls(&layout,(Rect){0,MEDIA_PANEL_Y,panel_width,96},width,height);
         }
         return layout;
     }
@@ -664,6 +677,623 @@ static void layout_file_foreground(const App *a,const ShellLayout *layout,uint32
     cairo_surface_destroy(surface);
 }
 
+static void layout_file_ink_path(cairo_t *cr,const double *points,unsigned count){
+    cairo_move_to(cr,points[0],points[1]);
+    for(unsigned n=1;n<count;n++)cairo_line_to(cr,points[n*2],points[n*2+1]);
+    cairo_stroke(cr);
+}
+
+/* Recovery's outline vocabulary, for an output size with no matching glass export. */
+static void layout_file_type_vector(cairo_t *cr,const char *artwork){
+    if(!strcmp(artwork,"files")){
+        layout_file_ink_path(cr,(const double[]){6,38,6,11,19,11,24,17,42,17,42,38,6,38},7);
+    }else if(!strcmp(artwork,"terminal")){
+        layout_file_ink_path(cr,(const double[]){5,9,43,9,43,39,5,39,5,9},5);
+        layout_file_ink_path(cr,(const double[]){12,18,19,24,12,30},3);
+        layout_file_ink_path(cr,(const double[]){23,29,34,29},2);
+    }else if(!strcmp(artwork,"symlink")){
+        cairo_arc(cr,15,16,10,0,2*M_PI);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr,32,32,10,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){15,16,32,32},2);
+    }else if(!strcmp(artwork,"blocked")){
+        cairo_arc(cr,24,24,19,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){11,37,37,11},2);
+    }else if(!strcmp(artwork,"image")){
+        layout_file_ink_path(cr,(const double[]){6,9,42,9,42,39,6,39,6,9},5);
+        layout_file_ink_path(cr,(const double[]){6,33,17,22,26,31,31,26,42,37},5);
+        cairo_arc(cr,31,18,4,0,2*M_PI);
+        cairo_stroke(cr);
+    }else if(!strcmp(artwork,"video")){
+        layout_file_ink_path(cr,(const double[]){5,13,31,13,31,35,5,35,5,13},5);
+        layout_file_ink_path(cr,(const double[]){31,20,43,13,43,35,31,28},4);
+    }else if(!strcmp(artwork,"music")){
+        layout_file_ink_path(cr,(const double[]){17,33,17,13,37,7,37,28},4);
+        layout_file_ink_path(cr,(const double[]){17,19,37,13},2);
+        cairo_arc(cr,11,34,6,0,2*M_PI);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr,31,29,6,0,2*M_PI);
+        cairo_stroke(cr);
+    }else{
+        layout_file_ink_path(cr,(const double[]){10,6,29,6,39,16,39,42,10,42,10,6},6);
+        layout_file_ink_path(cr,(const double[]){29,6,29,16,39,16},3);
+        layout_file_ink_path(cr,(const double[]){17,24,32,24},2);
+        layout_file_ink_path(cr,(const double[]){17,32,32,32},2);
+    }
+}
+
+static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,const char *artwork,uint32_t color){
+    cairo_save(cr);
+    cairo_rectangle(cr,clip.x0,clip.y0,clip.x1-clip.x0,clip.y1-clip.y0);
+    cairo_clip(cr);
+    cairo_translate(cr,box.x,box.y);
+    cairo_scale(cr,box.w/48.,box.h/48.);
+    cairo_set_source_rgb(cr,((color>>16)&255u)/255.,((color>>8)&255u)/255.,(color&255u)/255.);
+    cairo_set_line_width(cr,3.7);
+    cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
+    switch(glyph){
+    case A_FILES:
+        layout_file_type_vector(cr,"files");
+        break;
+    case ICON_DRIVE:
+    case ICON_DRIVE_SYSTEM:
+    case ICON_DRIVE_SD:
+    case ICON_DRIVE_ERROR:
+        layout_file_ink_path(cr,(const double[]){12,6,31,6,40,15,40,42,12,42,12,6},6);
+        layout_file_ink_path(cr,(const double[]){20,14,20,20},2);
+        layout_file_ink_path(cr,(const double[]){27,14,27,20},2);
+        break;
+    case ICON_DRIVE_USB:
+        layout_file_ink_path(cr,(const double[]){18,17,18,5,30,5,30,17},4);
+        layout_file_ink_path(cr,(const double[]){13,17,35,17,35,37,29,43,19,43,13,37,13,17},7);
+        layout_file_ink_path(cr,(const double[]){22,10,22,12},2);
+        layout_file_ink_path(cr,(const double[]){26,10,26,12},2);
+        layout_file_ink_path(cr,(const double[]){24,27,24,29},2);
+        break;
+    case ICON_DRIVE_LOCKED:
+        layout_file_ink_path(cr,(const double[]){10,22,38,22,38,42,10,42,10,22},5);
+        cairo_move_to(cr,14,22);
+        cairo_line_to(cr,14,17);
+        cairo_arc(cr,24,17,10,M_PI,2*M_PI);
+        cairo_line_to(cr,34,22);
+        cairo_stroke(cr);
+        break;
+    case ICON_HOME:
+        layout_file_ink_path(cr,(const double[]){5,23,24,7,43,23},3);
+        layout_file_ink_path(cr,(const double[]){10,21,10,42,38,42,38,21},4);
+        break;
+    case ICON_DOWNLOAD:
+        layout_file_ink_path(cr,(const double[]){24,7,24,33},2);
+        layout_file_ink_path(cr,(const double[]){15,24,24,33,33,24},3);
+        layout_file_ink_path(cr,(const double[]){8,41,40,41},2);
+        break;
+    case ICON_EXPAND:
+        layout_file_ink_path(cr,(const double[]){28,8,40,8,40,20},3);
+        layout_file_ink_path(cr,(const double[]){40,8,27,21},2);
+        layout_file_ink_path(cr,(const double[]){20,40,8,40,8,28},3);
+        layout_file_ink_path(cr,(const double[]){8,40,21,27},2);
+        break;
+    case FIXED_BROWSER_ADD:
+        layout_file_ink_path(cr,(const double[]){7,24,41,24},2);
+        layout_file_ink_path(cr,(const double[]){24,7,24,41},2);
+        break;
+    case FIXED_BROWSER_RELOAD:
+        cairo_arc(cr,24,24,15,0,1.56*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){19,5,29,9,24,17},3);
+        break;
+    case FIXED_BROWSER_DARK:
+        cairo_arc(cr,24,24,18,.2,4.4);
+        cairo_stroke(cr);
+        cairo_arc(cr,31,16,14,1.2,3.8);
+        cairo_stroke(cr);
+        break;
+    case FIXED_BROWSER_SHORTCUT:
+        layout_file_ink_path(cr,(const double[]){5,11,43,11,43,37,5,37,5,11},5);
+        layout_file_ink_path(cr,(const double[]){20,16,33,24,20,32,20,16},4);
+        break;
+    case FIXED_BROWSER_SHORTCUT+1:
+        layout_file_ink_path(cr,(const double[]){5,9,13,39,23,17,31,39,43,9},5);
+        break;
+    case FIXED_BROWSER_SHORTCUT+2:
+        cairo_arc(cr,24,24,19,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){14,32,14,24,17,21,17,14,22,17,26,17,31,14,31,21,34,24,34,32},10);
+        break;
+    case FIXED_BROWSER_SHORTCUT+3:
+        cairo_arc(cr,24,24,18,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){23,23,42,23,42,29,39,34,35,38},5);
+        break;
+    case ICON_BROWSER:
+        cairo_arc(cr,24,24,18,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){24,11,29,24,24,37,19,24,24,11},5);
+        break;
+    case ICON_PLAY_OUTLINE:
+        layout_file_ink_path(cr,(const double[]){12,7,40,24,12,41,12,7},4);
+        break;
+    case ICON_PLAY:
+        cairo_move_to(cr,12,7);cairo_line_to(cr,40,24);cairo_line_to(cr,12,41);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        break;
+    case ICON_PAUSE:
+        layout_file_ink_path(cr,(const double[]){16,9,16,39},2);
+        layout_file_ink_path(cr,(const double[]){32,9,32,39},2);
+        break;
+    case ICON_PREV:
+        layout_file_ink_path(cr,(const double[]){11,9,11,39},2);
+        layout_file_ink_path(cr,(const double[]){38,9,16,24,38,39,38,9},4);
+        break;
+    case ICON_NEXT:
+        layout_file_ink_path(cr,(const double[]){37,9,37,39},2);
+        layout_file_ink_path(cr,(const double[]){10,9,32,24,10,39,10,9},4);
+        break;
+    case ICON_SHUFFLE:
+        layout_file_ink_path(cr,(const double[]){6,14,15,14,31,34,40,34},4);
+        layout_file_ink_path(cr,(const double[]){6,34,15,34,31,14,40,14},4);
+        layout_file_ink_path(cr,(const double[]){35,9,40,14,35,19},3);
+        layout_file_ink_path(cr,(const double[]){35,29,40,34,35,39},3);
+        break;
+    case ICON_REPEAT:
+        layout_file_ink_path(cr,(const double[]){9,26,9,14,37,14},3);
+        layout_file_ink_path(cr,(const double[]){32,9,37,14,32,19},3);
+        layout_file_ink_path(cr,(const double[]){39,22,39,34,11,34},3);
+        layout_file_ink_path(cr,(const double[]){16,29,11,34,16,39},3);
+        break;
+    case ICON_INFO:
+        cairo_arc(cr,24,24,18,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){24,21,24,33},2);
+        layout_file_ink_path(cr,(const double[]){24,14,24,15},2);
+        break;
+    case ICON_QUEUE:
+        layout_file_ink_path(cr,(const double[]){6,12,30,12},2);
+        layout_file_ink_path(cr,(const double[]){6,22,30,22},2);
+        layout_file_ink_path(cr,(const double[]){6,32,20,32},2);
+        layout_file_ink_path(cr,(const double[]){36,10,36,35},2);
+        cairo_arc(cr,31,35,5,0,2*M_PI);
+        cairo_stroke(cr);
+        break;
+    case ICON_LAYERS:
+    case A_OS:
+        layout_file_ink_path(cr,(const double[]){5,15,24,5,43,15,24,25,5,15},5);
+        layout_file_ink_path(cr,(const double[]){5,24,24,34,43,24},3);
+        layout_file_ink_path(cr,(const double[]){5,33,24,43,43,33},3);
+        break;
+    case FIXED_HOME_CAPTION:
+        for(int i=0;i<4;i++)cairo_rectangle(cr,5+(i%2)*24,5+(i/2)*24,14,14);
+        cairo_stroke(cr);
+        break;
+    case ICON_WINDOWS:
+        layout_file_ink_path(cr,(const double[]){15,9,43,9,43,30,37,30},4);
+        layout_file_ink_path(cr,(const double[]){6,17,36,17,36,40,6,40,6,17},5);
+        break;
+    case ICON_ROTATE:
+        cairo_arc(cr,24,25,14,11*M_PI/6,10*M_PI/3);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){8,11,17,13,14,22},3);
+        break;
+    case ICON_BACK:
+        layout_file_ink_path(cr,(const double[]){30,10,16,24,30,38},3);
+        break;
+    case ICON_TERMINAL:
+        layout_file_type_vector(cr,"terminal");
+        break;
+    case ICON_DOCUMENT:
+        layout_file_type_vector(cr,"document");
+        break;
+    case ICON_IMAGE:
+        layout_file_type_vector(cr,"image");
+        break;
+    case ICON_MUSIC:
+        layout_file_type_vector(cr,"music");
+        break;
+    case ICON_VIDEO:
+        layout_file_type_vector(cr,"video");
+        break;
+    case FILE_INK_TYPE:
+        layout_file_type_vector(cr,artwork);
+        break;
+    case ICON_SEARCH:
+        cairo_arc(cr,19,19,13,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){28,28,41,41},2);
+        break;
+    case ICON_ZOOM:
+    case ICON_ZOOM_OUT:
+        cairo_arc(cr,21,21,13,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){31,31,41,41},2);
+        layout_file_ink_path(cr,(const double[]){15,21,27,21},2);
+        if(glyph==ICON_ZOOM)layout_file_ink_path(cr,(const double[]){21,15,21,27},2);
+        break;
+    case ICON_CLOSE:
+        layout_file_ink_path(cr,(const double[]){11,11,37,37},2);
+        layout_file_ink_path(cr,(const double[]){37,11,11,37},2);
+        break;
+    case ICON_CHECK:
+        layout_file_ink_path(cr,(const double[]){9,25,19,35,39,13},3);
+        break;
+    case ICON_WIFI:
+        for(int r=8;r<=26;r+=9){
+            cairo_new_sub_path(cr);
+            cairo_arc(cr,24,40,r,5*M_PI/4,7*M_PI/4);
+        }
+        cairo_stroke(cr);
+        cairo_arc(cr,24,40,1.85,0,2*M_PI);
+        cairo_fill(cr);
+        break;
+    case ICON_THEME: /* The Settings Appearance cube. */
+        layout_file_ink_path(cr,(const double[]){24,5,41,15,41,34,24,44,7,34,7,15,24,5},7);
+        layout_file_ink_path(cr,(const double[]){7,15,24,25,41,15},3);
+        layout_file_ink_path(cr,(const double[]){24,25,24,44},2);
+        break;
+    case ICON_DISPLAY:
+    case ICON_SUN:
+        cairo_arc(cr,24,24,8,0,2*M_PI);
+        cairo_stroke(cr);
+        for(int n=0;n<8;n++){
+            double angle=n*M_PI/4,x=cos(angle),y=sin(angle);
+            layout_file_ink_path(cr,(const double[]){24+14*x,24+14*y,24+19*x,24+19*y},2);
+        }
+        break;
+    case ICON_SPEAKER:
+    case ICON_MUTE:
+        layout_file_ink_path(cr,(const double[]){8,19,16,19,26,10,26,38,16,29,8,29,8,19},7);
+        if(glyph==ICON_MUTE){
+            layout_file_ink_path(cr,(const double[]){32,18,42,30},2);
+            layout_file_ink_path(cr,(const double[]){42,18,32,30},2);
+            break;
+        }
+        cairo_arc(cr,26,24,8,-5*M_PI/18,5*M_PI/18);
+        cairo_stroke(cr);
+        cairo_arc(cr,26,24,15,-5*M_PI/18,5*M_PI/18);
+        cairo_stroke(cr);
+        break;
+    case ICON_NAV:
+        layout_file_ink_path(cr,(const double[]){10,40,38,40},2);
+        layout_file_ink_path(cr,(const double[]){24,30,24,8},2);
+        layout_file_ink_path(cr,(const double[]){15,17,24,8,33,17},3);
+        break;
+    case ICON_TUNE:
+        layout_file_ink_path(cr,(const double[]){6,14,24,14},2);
+        layout_file_ink_path(cr,(const double[]){34,14,42,14},2);
+        cairo_arc(cr,29,14,4,0,2*M_PI);
+        cairo_stroke(cr);
+        layout_file_ink_path(cr,(const double[]){6,34,14,34},2);
+        layout_file_ink_path(cr,(const double[]){24,34,42,34},2);
+        cairo_arc(cr,19,34,4,0,2*M_PI);
+        cairo_stroke(cr);
+        break;
+    case ICON_CHEVRON:
+        layout_file_ink_path(cr,(const double[]){18,10,32,24,18,38},3);
+        break;
+    case FILE_INK_SORT_CHEVRON:
+        cairo_set_line_width(cr,6);
+        layout_file_ink_path(cr,(const double[]){6,15,24,33,42,15},3);
+        break;
+    case FILE_INK_NEW_FOLDER:
+        layout_file_ink_path(cr,(const double[]){5,36,5,10,18,10,23,16,40,16,40,36,5,36},7);
+        cairo_set_line_width(cr,2.8);
+        layout_file_ink_path(cr,(const double[]){37,25,37,42},2);
+        layout_file_ink_path(cr,(const double[]){28,34,45,34},2);
+        break;
+    case FILE_INK_MORE:
+    case FILE_INK_ROW_MORE:
+        for(int i=-1;i<=1;i++){
+            cairo_new_sub_path(cr);
+            cairo_arc(cr,24+i*(52./3.),24,4,0,2*M_PI);
+        }
+        cairo_fill(cr);
+        break;
+    case FIXED_BROWSER_MENU:
+        for(int i=-1;i<=1;i++){
+            cairo_new_sub_path(cr);
+            cairo_arc(cr,24+i*(48./22.*5),24,2.9,0,2*M_PI);
+        }
+        cairo_fill(cr);
+        break;
+    case FILE_INK_GRID:
+        for(int i=0;i<4;i++)cairo_rectangle(cr,2+(i%2)*26,3+(i/2)*26,18,17);
+        cairo_stroke(cr);
+        break;
+    case FILE_INK_LIST:
+        for(int i=0;i<3;i++)layout_file_ink_path(cr,(const double[]){2,6+i*18,46,6+i*18},2);
+        break;
+    case FILE_INK_CAPTION_MIN:
+        layout_file_ink_path(cr,(const double[]){24,10,24,28},2);
+        layout_file_ink_path(cr,(const double[]){16,22,24,30,32,22},3);
+        layout_file_ink_path(cr,(const double[]){12,39,36,39},2);
+        break;
+    case FILE_INK_CAPTION_MAX:
+        layout_file_ink_path(cr,(const double[]){28,10,38,10,38,20},3);
+        layout_file_ink_path(cr,(const double[]){38,10,28,20},2);
+        layout_file_ink_path(cr,(const double[]){20,38,10,38,10,28},3);
+        layout_file_ink_path(cr,(const double[]){10,38,20,28},2);
+        break;
+    case FILE_INK_CAPTION_RESTORE:
+        layout_file_ink_path(cr,(const double[]){10,10,20,20},2);
+        layout_file_ink_path(cr,(const double[]){12,20,20,20,20,12},3);
+        layout_file_ink_path(cr,(const double[]){38,38,28,28},2);
+        layout_file_ink_path(cr,(const double[]){36,28,28,28,28,36},3);
+        break;
+    case FILE_INK_CAPTION_CLOSE:
+        layout_file_ink_path(cr,(const double[]){13,13,35,35},2);
+        layout_file_ink_path(cr,(const double[]){35,13,13,35},2);
+        break;
+    }
+    cairo_restore(cr);
+}
+
+static void layout_file_ink_text(uint32_t *pixels,const ShellRasterGrid *grid,Rect box,Bounds clip,
+                                 const DesktopFileInk *part){
+    const int font=part->font;
+    const double scale=(double)box.h/part->box.h;
+    bool strong=desktop_text_strong_use(part->strong);
+    DesktopText *item=desktop_layout_scaled(part->label,font,part->box.w,1,box.h,part->centered,scale);
+    desktop_text_strong_use(strong);
+    int dx=font==0?text_fonts.small_dx:font==1?text_fonts.title_dx:0;
+    int dy=font==0?text_fonts.small_dy:font==1?text_fonts.title_dy:0;
+    int x0=box.x+(int)lround(dx*scale/1.5);
+    int y0=box.y+(int)lround(dy*scale/1.5);
+    bool ceramic=mainline_material_ceramic(font);
+    desktop_paint_raster_text(pixels,grid->width,clip,x0,y0,box.w,part->color,item,ceramic);
+    FILE *trace=mainline_material_trace();
+    if(trace&&part->role&&item->mask){
+        const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
+        gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
+        char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
+        fprintf(trace,"files-foreground %s %d %d %s %s\n",part->role,box.w,box.h,ceramic?"ceramic":"normal",digest);
+        g_free(digest);
+    }
+}
+
+static bool layout_fixed_raster(const ShellLayout *layout,const ShellRasterGrid *grid,Rect box,Rect clip,
+                                   Rect *ink,Bounds *bounds)
+{
+    for(unsigned n=0;n<layout->count;n++){
+        ShellGroup group=layout->groups[n];
+        Rect src=group.source,dst=group.destination;
+        /* The page and the category rail are translated between fixed-size bands. */
+        if(src.w!=dst.w||src.h!=dst.h)continue;
+        int left=MAX(clip.x,src.x),top=MAX(clip.y,src.y);
+        int right=MIN(clip.x+clip.w,src.x+src.w),bottom=MIN(clip.y+clip.h,src.y+src.h);
+        if(MAX(left,box.x)>=MIN(right,box.x+box.w)||MAX(top,box.y)>=MIN(bottom,box.y+box.h))continue;
+        int dx=dst.x-src.x,dy=dst.y-src.y;
+        Rect cut=layout_raster_box(grid,(Rect){left+dx,top+dy,right-left,bottom-top});
+        *bounds=(Bounds){MAX(0,cut.x),MAX(0,cut.y),MIN(grid->width,cut.x+cut.w),MIN(grid->height,cut.y+cut.h)};
+        box.x+=dx;
+        box.y+=dy;
+        *ink=layout_raster_box(grid,box);
+        return true;
+    }
+    return false;
+}
+
+static void layout_fixed_labels(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,
+                                double scale,const char *role)
+{
+    for(unsigned i=0;i<fixed_label_count;i++){
+        const FixedPageLabel *label=&fixed_labels[i];
+        Rect ink;
+        Bounds bounds;
+        if(!layout_fixed_raster(layout,grid,label->box,label->clip,&ink,&bounds))continue;
+        DesktopText *item=desktop_fixed_paint_label(label,pixels,grid->width,bounds,ink.x,ink.y,ink.w,ink.h,scale);
+        FILE *trace=mainline_material_trace();
+        if(trace&&item->mask){
+            const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
+            gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
+            char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
+            fprintf(trace,"%s-foreground %d %d %d %d %.4f %s %s\n",role,ink.x,ink.y,ink.w,ink.h,
+                    scale,label->ceramic?"ceramic":"normal",digest);
+            g_free(digest);
+        }
+    }
+}
+
+static void layout_browser_address_ink(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,
+                                       double scale,bool live)
+{
+    if(!desktop_browser_entry_ink.pending)return;
+    Rect box;
+    Bounds clip;
+    if(!layout_fixed_raster(layout,grid,desktop_browser_entry_ink.box,desktop_browser_entry_ink.clip,&box,&clip))return;
+    clip=(Bounds){MAX(clip.x0,box.x),MAX(clip.y0,box.y),MIN(clip.x1,box.x+box.w),MIN(clip.y1,box.y+box.h)};
+    if(clip.x0>=clip.x1||clip.y0>=clip.y1)return;
+    const char *entry=desktop_browser_entry_ink.text;
+    size_t length=strlen(entry);
+    DesktopText *item=desktop_layout_scaled(entry,DESKTOP_FONT_BODY,-1,1,(int)lround(18*scale),false,scale);
+    int caret=desktop_browser_address_cursor(item,MIN(length,desktop_browser_entry_ink.caret));
+    int anchor=desktop_browser_address_cursor(item,MIN(length,desktop_browser_entry_ink.anchor));
+    int origin=box.x-MAX(0,caret-box.w+(int)ceil(scale));
+    int y=box.y+(int)lround(10*scale),height=(int)lround(20*scale);
+    const uint32_t accent=desktop_browser_entry_ink.accent;
+    if(caret!=anchor){
+        int left=origin+MIN(anchor,caret),right=origin+MAX(anchor,caret);
+        double radius=MIN(5*scale,MIN((right-left)/2.,height/2.));
+        cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
+                                                                   grid->width,grid->height,grid->width*4);
+        cairo_t *cr=cairo_create(surface);
+        cairo_rectangle(cr,clip.x0,clip.y0,clip.x1-clip.x0,clip.y1-clip.y0);
+        cairo_clip(cr);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr,right-radius,y+radius,radius,-M_PI/2,0);
+        cairo_arc(cr,right-radius,y+height-radius,radius,0,M_PI/2);
+        cairo_arc(cr,left+radius,y+height-radius,radius,M_PI/2,M_PI);
+        cairo_arc(cr,left+radius,y+radius,radius,M_PI,3*M_PI/2);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr,(accent>>16&255u)/255.,(accent>>8&255u)/255.,(accent&255u)/255.,70./255.);
+        cairo_fill(cr);
+        cairo_destroy(cr);
+        cairo_surface_flush(surface);
+        cairo_surface_destroy(surface);
+    }
+    desktop_paint_raster_text(pixels,grid->width,clip,origin,box.y+(int)lround(11*scale),item->measured+4,
+                              desktop_browser_entry_ink.ink,item,mainline_material_ceramic(DESKTOP_FONT_BODY));
+    const int caret_width=MAX(1,(int)lround(scale));
+    if(caret==anchor&&desktop_browser_entry_ink.show_caret){
+        int x=origin+caret;
+        for(int py=MAX(y,clip.y0);py<MIN(y+height,clip.y1);py++)
+            for(int px=MAX(x,clip.x0);px<MIN(x+caret_width,clip.x1);px++)
+                pixels[(size_t)py*grid->width+px]=accent;
+    }
+    FILE *trace=mainline_material_trace();
+    if(live&&trace&&item->mask){
+        const uint8_t *alpha=cairo_image_surface_get_data(item->mask);
+        gsize bytes=(gsize)cairo_image_surface_get_stride(item->mask)*cairo_image_surface_get_height(item->mask);
+        char *digest=g_compute_checksum_for_data(G_CHECKSUM_SHA256,alpha,bytes);
+        fprintf(trace,"browser-entry %d %d %d %d %.4f %d %d %d %d %s\n",box.x,box.y,box.w,box.h,scale,
+                origin-box.x,caret,anchor,caret_width,digest);
+        g_free(digest);
+    }
+}
+
+static void desktop_browser_snapshot_entry(uint32_t *pixels)
+{
+    ShellLayout layout={0};
+    layout_box(&layout,(Rect){0,0,CW,CH},0,0,1.0,0,0);
+    ShellRasterGrid grid={.surface_width=CW,.surface_height=CH,.width=NW,.height=NH};
+    layout_browser_address_ink(&layout,pixels,&grid,canvas_unit,false);
+}
+
+static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid,const char *role)
+{
+    if(!fixed_symbol_count)return;
+    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
+                                                               grid->width,grid->height,grid->width*4);
+    cairo_t *cr=cairo_create(surface);
+    for(unsigned i=0;i<fixed_symbol_count;i++){
+        const FixedPageSymbol *symbol=&fixed_symbols[i];
+        Rect box;
+        Bounds clip;
+        if(!layout_fixed_raster(layout,grid,symbol->box,symbol->clip,&box,&clip))continue;
+        int glyph=symbol->glyph;
+        const char *name=mainline_material_icon_name(glyph);
+        switch(glyph){
+        case FIXED_BROWSER_MENU: name="more-horizontal"; break;
+        case FIXED_BROWSER_RELOAD: name="reload"; break;
+        case FIXED_BROWSER_ADD: name="plus"; break;
+        case FIXED_BROWSER_DARK: name="gtk-moon"; break;
+        case FIXED_HOME_CAPTION: name="home-grid-caption"; break;
+        case ICON_THEME: name="appearance-cube"; break;
+        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
+        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
+        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
+        }
+        int size=MIN(box.w,box.h);
+        box=(Rect){box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
+        unsigned level=mainline_material_level(symbol->color);
+        const uint8_t *image=symbol->image[0]?icon_raster(symbol->image,size):NULL;
+        const MlMaterialIcon *asset=!image&&level&&name?
+            mainline_material_icon(name,symbol->box.w,size,ML_MATERIAL_MAX_PX,true):NULL;
+        if(image){
+            cairo_surface_flush(surface);
+            icon_raster_blit(pixels,grid->width,clip,box.x,box.y,image,size);
+            cairo_surface_mark_dirty(surface);
+        }else if(asset){
+            cairo_surface_flush(surface);
+            mainline_material_blit(pixels,grid->width,clip,box.x,box.y,asset,level,false,symbol->cover);
+            cairo_surface_mark_dirty(surface);
+        }else{
+            uint32_t color=symbol->cover?mix_rgb(symbol->color,symbol->cover,26):symbol->color;
+            layout_file_ink_vector(cr,clip,box,glyph,NULL,color);
+        }
+        FILE *trace=mainline_material_trace();
+        if(trace&&role){
+            const char *label=image?"app-icon":name?name:glyph==ICON_ZOOM_OUT?"zoom-out":"caption-close";
+            fprintf(trace,"%s-symbol %d %d %d %s %s\n",role,box.x,box.y,size,label,image?"xdg":asset?"exact":"vector");
+        }
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+}
+
+static void desktop_fixed_snapshot_symbols(uint32_t *pixels)
+{
+    ShellLayout layout={0};
+    layout_box(&layout,(Rect){0,0,CW,CH},0,0,1.0,0,0);
+    ShellRasterGrid grid={.surface_width=CW,.surface_height=CH,.width=NW,.height=NH};
+    layout_fixed_symbols(&layout,pixels,&grid,NULL);
+}
+
+/* Anchor scrolled foreground to the table's column. Mapping a partially visible cell by itself
+ * would put its top in the previous layout band and distort its metrics as it crosses the header. */
+static bool layout_file_ink_position(const ShellLayout *layout,const DesktopFileInk *part,
+                                     const ShellRasterGrid *grid,Rect *logical,Bounds *clip){
+    if(part->clip.h<=0)return layout_control(layout,part->box,logical);
+    Rect column={part->box.x,part->clip.y,part->box.w,part->clip.h};
+    Rect band;
+    if(!layout_control(layout,column,&band))return false;
+    double scale=(double)band.h/column.h;
+    *logical=(Rect){band.x,band.y+(int)lround((part->box.y-column.y)*scale),band.w,
+                    (int)lround(part->box.h*scale)};
+    Rect raster_band=layout_raster_box(grid,band);
+    clip->y0=MAX(clip->y0,raster_band.y);
+    clip->y1=MIN(clip->y1,raster_band.y+raster_band.h);
+    return clip->y1>clip->y0;
+}
+
+/* Stamp Files ink after reflow and framebuffer resampling. The source rectangles
+ * still drive pointer and AT-SPI geometry through the same logical layout. */
+static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const ShellRasterGrid *grid){
+    if(!desktop_file_ink_count)return;
+    Bounds bounds={0,0,grid->width,grid->height};
+    cairo_surface_t *surface=cairo_image_surface_create_for_data((unsigned char *)pixels,CAIRO_FORMAT_RGB24,
+                                                               grid->width,grid->height,grid->width*4);
+    cairo_t *cr=cairo_create(surface);
+    for(unsigned i=0;i<desktop_file_ink_count;i++){
+        const DesktopFileInk *part=&desktop_file_ink[i];
+        Rect logical;
+        Bounds clip=bounds;
+        if(!layout_file_ink_position(layout,part,grid,&logical,&clip))continue;
+        Rect box=layout_raster_box(grid,logical);
+        if(box.w<1||box.h<1)continue;
+        cairo_surface_flush(surface);
+        if(part->glyph==FILE_INK_TEXT){
+            layout_file_ink_text(pixels,grid,box,clip,part);
+            cairo_surface_mark_dirty(surface);
+            continue;
+        }
+        const int glyph=part->glyph;
+        const bool flat=glyph==FILE_INK_SORT_CHEVRON||glyph==FILE_INK_MORE||glyph==FILE_INK_NEW_FOLDER||
+                        glyph==FILE_INK_ROW_MORE||glyph==FILE_INK_CAPTION_CLOSE;
+        const char *name=part->glyph==FILE_INK_TYPE?part->artwork:mainline_material_icon_name(glyph);
+        switch(glyph){
+        case FILE_INK_LIST: name="list-view"; break;
+        case FILE_INK_GRID: name="grid-view"; break;
+        case FILE_INK_SORT_CHEVRON: name="sort-chevron"; break;
+        case FILE_INK_MORE: name="folder-actions"; break;
+        case FILE_INK_ROW_MORE: name="row-actions"; break;
+        case FILE_INK_NEW_FOLDER: name="new-folder-icon"; break;
+        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
+        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
+        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
+        case FILE_INK_CAPTION_CLOSE: name="caption-close"; break;
+        }
+        const int size=MIN(box.w,box.h);
+        const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
+        unsigned level=mainline_material_level(glyph==FILE_INK_TYPE?ORANGE:part->color);
+        const MlMaterialIcon *asset=level&&!flat?
+            mainline_material_icon(name,MIN(logical.w,logical.h),size,ML_MATERIAL_MAX_PX,true):NULL;
+        uint32_t cover=desktop_pc_glass()&&!flat?PANEL2:0;
+        if(asset){
+            mainline_material_blit(pixels,grid->width,clip,icon_box.x,icon_box.y,asset,level,false,cover);
+            cairo_surface_mark_dirty(surface);
+        }else layout_file_ink_vector(cr,clip,icon_box,glyph,part->artwork,cover?mix_rgb(part->color,cover,32u):part->color);
+        FILE *trace=mainline_material_trace();
+        if(trace)fprintf(trace,"files-foreground %s %d %d %s\n",name,box.w,box.h,asset?"exact":"vector");
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+}
+
 /* Extend the same sampling transform through the penumbra above a group. */
 static int layout_floor_ratio(int64_t numerator,int denominator){
     if(numerator<0)return (int)((numerator+1)/denominator)-1;
@@ -681,17 +1311,27 @@ static bool layout_rebase_valid(const ShellGroup *g,const ShellRasterGrid *grid)
     return s.x>=0&&s.y>=g->paint_before&&s.w>0&&s.h>0&&s.x<=CW-s.w&&s.y<=CH-s.h-g->paint_after&&d.w>0&&d.h>0;
 }
 
+/* Fractional destination endpoints round to the nearest pixel while the
+ * source canvas floors them. Copy matching mobile grids pixel for pixel;
+ * a one-pixel difference belongs at the edge, never across the whole pane. */
+static bool layout_native_mobile_group(const ShellGroup *g,Rect raster,const ShellRasterGrid *grid){
+    return desktop_mobile_session&&g->source.w==g->destination.w&&g->source.h==g->destination.h&&
+           abs(grid->width-nx(grid->surface_width))<=1&&abs(grid->height-nx(grid->surface_height))<=1&&
+           abs(raster.w-nx(g->source.w))<=1&&abs(raster.h-nx(g->source.h))<=1;
+}
+
 static void layout_rebase_group(const ShellGroup *group,const uint32_t *wall,uint32_t *mapped,
                                 const ShellRasterGrid *grid){
     const int width=grid->width,height=grid->height;
     Rect d=layout_raster_box(grid,group->destination),s=group->source;
     int sx=nx(s.x),sy=nx(s.y),sw=nx(s.w),sh=nx(s.h),xmap[CANVAS_MAX_WIDTH];
+    bool native=layout_native_mobile_group(group,d,grid);
     for(int x=0;x<sw;x++){
-        int dx=d.x+(int)((int64_t)(2*x+1)*d.w/(2*sw));
+        int dx=d.x+(native?MIN(x,d.w-1):(int)((int64_t)(2*x+1)*d.w/(2*sw)));
         xmap[x]=CLAMP(dx,0,width-1)*NW/width;
     }
     for(int y=-nx(group->paint_before);y<sh+nx(group->paint_after);y++){
-        int dy=d.y+layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh);
+        int dy=d.y+(native?y:layout_floor_ratio((int64_t)(2*y+1)*d.h,2*sh));
         dy=CLAMP(dy,0,height-1);
         const uint32_t *row=wall+(size_t)(dy*NATIVE_HEIGHT/height)*NW;
         uint32_t *target=mapped+(size_t)(sy+y)*NW+sx;
@@ -833,16 +1473,17 @@ static void layout_compose(const App *a,const ShellLayout *layout,const uint32_t
         if(d.w<=0||d.h<=0)continue;
         int left=MAX(0,d.x),right=MIN(width,d.x+d.w);
         if(left>=right)continue;
-        int sh=nx(s.h),sy0=nx(s.y);
+        int sw=nx(s.w),sh=nx(s.h),sy0=nx(s.y);
+        bool native=layout_native_mobile_group(&g,d,grid);
         int first=-MIN(d.y,(int)((int64_t)nx(g.paint_before)*d.h/sh));
         int limit=MIN(height-d.y,d.h+(int)(((int64_t)nx(g.paint_after)*d.h+sh-1)/sh));
         if(desktop_own_glass_frame&&s.w>0&&(d.w!=nx(s.w)||d.h!=sh)){
             layout_compose_desktop_group(source,source_wall,stride,frame,width,g,d,left,right,first,limit);
             continue;
         }
-        for(int x=left;x<right;x++)xmap[x]=nx(s.x)+(int)((int64_t)(x-d.x)*nx(s.w)/d.w);
+        for(int x=left;x<right;x++)xmap[x]=nx(s.x)+(native?MIN(x-d.x,sw-1):(int)((int64_t)(x-d.x)*sw/d.w));
         for(int y=first;y<limit;y++){
-            int sy=sy0+layout_floor_ratio((int64_t)y*sh,d.h);
+            int sy=sy0+(native?MIN(y,sh+nx(g.paint_after)-1):layout_floor_ratio((int64_t)y*sh,d.h));
             const uint32_t *row=source+(size_t)sy*stride;
             const uint32_t *background=source_wall?source_wall+(size_t)sy*NW:NULL;
             uint32_t *target=frame+(size_t)(d.y+y)*width;

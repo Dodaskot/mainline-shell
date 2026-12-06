@@ -2,19 +2,22 @@
 # SPDX-License-Identifier: MIT
 """Check German and Ukrainian Files controls and literal filenames in a Wayland session."""
 import argparse
+import csv
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 import unicodedata
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 import ocr_text
 from private_bus import start_private_test
+from test_desktop_fractional_scale import foreground_samples
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
@@ -70,7 +73,40 @@ def normalized_label(value):
                             if not unicodedata.combining(char)).split())
 
 
-def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=False):
+def compare_mobile_ink(output, reference):
+    # Regions in the portrait fixture's native 1080×2408 pixels, excluding glass edges.
+    regions = {
+        "files.png": {"title": (141, 108, 390, 162), "breadcrumb": (105, 230, 465, 273),
+                      "search": (115, 352, 410, 391), "order": (753, 352, 946, 391),
+                      "filename": (123, 461, 266, 500), "search icon": (47, 344, 104, 402),
+                      "file icon": (53, 478, 105, 535)},
+        "sort.png": {"first sort option": (390, 1774, 690, 1823)},
+    }
+    before, after = [json.loads((directory / "result.json").read_text()) for directory in (reference, output)]
+    assert (before["canvas"], after["canvas"]) == ("1.5", "2")
+    for key in ("language", "profile", "gpu", "effects", "responsive"):
+        assert before[key] == after[key], key
+    origin = {"x": 0, "y": 0}
+    overlap = {}
+    for filename, roles in regions.items():
+        masks = []
+        for directory in (reference, output):
+            path = directory / filename
+            with Image.open(path) as shot:
+                assert shot.size == (1080, 2408), (path, shot.size)
+            masks.append(foreground_samples(path, origin, origin, roles, coverage=.65, local_background=True))
+        for name in roles:
+            a, b = [mask[name] for mask in masks]
+            overlap[name] = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
+    (output / "foreground-overlap.json").write_text(json.dumps(overlap, indent=2) + "\n")
+    assert min(overlap.values()) >= .94, overlap
+    for directory in (reference, output):
+        marks = [line.split()[3:] for line in (directory / "material.log").read_text().splitlines()
+                 if line.startswith("mobile-files-symbol ")]
+        assert ["48", "search", "exact"] in marks and ["48", "document", "exact"] in marks, directory
+
+
+def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=False, canvas=None, effects=1):
     locale = LOCALES[language]
     by_name, newest, oldest, largest = locale.sort_options
     import gi
@@ -89,7 +125,8 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
         os.utime(path, (timestamp, timestamp))
     config = runtime / "config/mainline-shell"
     config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": locale.setting, "animation": 5}))
+    (config / "settings.json").write_text(json.dumps({"theme": "daylight", "language": locale.setting, "animation": 5,
+                                                       "effects": effects}))
     env = dict(os.environ, HOME=str(home), MAINLINE_SHELL_LIBDIR=str(lib),
                MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_HELPER=str(lib / "desktop.py"),
@@ -98,6 +135,11 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
 
     mobile = profile == "mobile"
     env["MAINLINE_SHELL_SESSION_PROFILE"] = profile
+    if canvas:
+        env["MAINLINE_SHELL_CANVAS_DENSITY"] = canvas
+        env["MAINLINE_MATERIAL_TRACE"] = str(output / "material.log")
+        env["A22X_GPU_PANES"] = "1"
+        env["MAINLINE_SHELL_PROFILE"] = "1"
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
                                                   env, output / "compositor.log"))
@@ -148,7 +190,7 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                 return found
             return None
 
-        def capture_text(filename, *labels, crop=None, segmentation="11"):
+        def capture_text(filename, *labels, crop=None, segmentation="11", subtitle=False, contrast=False):
             def heading_visible():
                 capture(filename)
                 screenshot = output / filename
@@ -157,15 +199,46 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                     ocr_input = output / (screenshot.stem + "-ocr.png")
                     with Image.open(screenshot) as image:
                         frame = image.crop(crop) if crop else image
-                        # The thin strokes of small labels survive a 3x Lanczos crop; a whole frame stays 2x.
-                        factor = 3 if crop else 2
-                        frame.resize((frame.width * factor, frame.height * factor),
-                                     Image.Resampling.LANCZOS).save(ocr_input)
-                words = subprocess.check_output(
-                    ["tesseract", ocr_input, "stdout", "-l", locale.ocr, "--psm", segmentation],
-                    env=dict(env, OMP_THREAD_LIMIT="1"), stderr=subprocess.DEVNULL, text=True, timeout=8)
+                        if subtitle:
+                            # The tinted subtitle loses thin numerals when OCR segments both lines together.
+                            line = ImageOps.autocontrast(frame.convert("L"))
+                            ImageOps.expand(line, border=8, fill=255).save(ocr_input)
+                        else:
+                            # The thin strokes of small labels survive a 3x Lanczos crop; a whole frame stays 2x.
+                            factor = 3 if crop else 2
+                            frame = frame.resize((frame.width * factor, frame.height * factor),
+                                                 Image.Resampling.LANCZOS)
+                            if contrast:
+                                frame = ImageOps.expand(ImageOps.autocontrast(frame.convert("L")), border=12, fill=255)
+                            frame.save(ocr_input)
+                ocr_env = dict(env, OMP_THREAD_LIMIT="1")
+
+                def read_ocr(*args):
+                    return subprocess.check_output(["tesseract", *args], env=ocr_env, stderr=subprocess.DEVNULL,
+                                                   text=True, timeout=8)
+
+                if subtitle and language == "uk":
+                    # The numeral 3 and the Cyrillic з have nearly identical outlines. First
+                    # locate the word between the two painted labels, then read it as numerals.
+                    tsv = read_ocr(ocr_input, "stdout", "-l", locale.ocr, "--psm", "7", "tsv")
+                    tokens = [row for row in csv.DictReader(tsv.splitlines(), delimiter="\t") if row["text"]]
+                    if len(tokens) != 3 or tokens[0]["text"].casefold() != "за" or tokens[2]["text"].casefold() != "днів":
+                        return None
+                    left, top, width, height = (int(tokens[1][key]) for key in ("left", "top", "width", "height"))
+                    digits_input = output / (screenshot.stem + "-digits.png")
+                    with Image.open(ocr_input) as image:
+                        digits = image.crop((left - 2, top - 2, left + width + 2, top + height + 2))
+                        digits = digits.resize((digits.width * 2, digits.height * 2), Image.Resampling.LANCZOS)
+                        ImageOps.expand(digits, border=12, fill=255).save(digits_input)
+                    numeral = read_ocr(digits_input, "stdout", "-l", "eng", "--psm", "7", "-c",
+                                       "tessedit_char_whitelist=0123456789").strip()
+                    words = f'{tokens[0]["text"]} {numeral} {tokens[2]["text"]}'
+                else:
+                    words = read_ocr(ocr_input, "stdout", "-l", locale.ocr, "--psm", segmentation)
                 (output / (screenshot.stem + ".ocr.txt")).write_text(words)
                 text = normalized_label(words)
+                if subtitle:
+                    return text if ocr_text.matches(words, labels[0]) else None
                 # Each label must be painted as often as it is listed. OCR may substitute one glyph
                 # of the face (single-storey а read as о); digits and short words must still be exact.
                 return text if all(ocr_text.count(words, label) >= labels.count(label) for label in labels) else None
@@ -249,6 +322,16 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
 
             def capture_dialog(name):
                 x, y, width, _, scale = displayed_rect(ready()[locale.folder_path])
+                if mobile:
+                    # The folder icon and keyboard button can make OCR merge
+                    # the two labels. Read the title and field label separately.
+                    title = tuple(round(value * scale) for value in (x + 35, y - 59, x + width - 50, y - 26))
+                    field = tuple(round(value * scale) for value in (x, y - 26, x + min(width, 232), y - 3))
+                    title_name = f"{Path(name).stem}-title.png"
+                    for filename, region in ((title_name, title), (name, field)):
+                        text = capture_text(filename, locale.folder_path, crop=region, segmentation="7", contrast=True)
+                        assert normalized_label("Folder path") not in text, text
+                    return
                 labels = tuple(round(value * scale) for value in (x, y - 64, x + width, y - 3))
                 text = capture_text(name, locale.folder_path, locale.folder_path, crop=labels, segmentation="6")
                 assert normalized_label("Folder path") not in text, text
@@ -317,14 +400,25 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                     "cancel": locale.cancel, "submit": locale.open_folder,
                     "literal_path": literal, "literal_marker": marker.name, "rotations": rotations}
 
+        def gpu_presented():
+            trace = (output / "files.log").read_text()
+            rendered = set(re.findall(r"^shell-profile glass frame=(\d+) ", trace, re.M))
+            presented = set(re.findall(r"^shell-profile presented frame=(\d+) ", trace, re.M))
+            return max(map(int, rendered & presented), default=0)
+
+        previous_gpu = 0
         if mobile:
             files = wait_for(lambda: nodes(locale.home).get(locale.files),
                              "mobile Files launcher", client)
+            if gpu and canvas:
+                previous_gpu = gpu_presented()
             assert files.do_action(0)
         rows = wait_for(lambda: matching(*NAMES), "literal English filenames", client)
         assert all(rows[name].get_extents(Atspi.CoordType.WINDOW).width > 0 for name in NAMES)
         if gpu:
             wait_for(lambda: "glass on the GPU:" in (output / "files.log").read_text(), "GPU material", client)
+            if canvas:
+                wait_for(lambda: gpu_presented() > previous_gpu, "Files GPU frame presented after opening the route", client)
         if path_dialog_only:
             result = {"profile": profile, "language": language, "path_dialog": path_dialog()}
             (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
@@ -354,12 +448,31 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             return found if locale.search in found and set(NAMES).intersection(found) == set(expected) else None
 
         assert initial[locale.search].do_action(0)
+        date_readings = []
         for index, value in enumerate(locale.dates):
             option = filter_option(value)
+            assert option.get_name() == f"{locale.modified} · {value}"
             assert box(option)[2] > 0 and box(option)[3] > 0
-            capture_text(f"modified-{index}.png", locale.modified, value, crop=filter_crop(option), segmentation="6")
+            crop = filter_crop(option)
+            if mobile and index in (1, 2):
+                left, top, right, bottom = crop
+                width, height = right - left, bottom - top
+                heading = (left + round(.05 * width), top, right, top + height // 2)
+                line = (left + round(.05 * width), top + round(.54 * height),
+                        left + width // 2, top + round(.91 * height))
+                capture_text(f"modified-{index}-heading.png", locale.modified, crop=heading, segmentation="7")
+                date_readings.append(capture_text(f"modified-{index}.png", value, crop=line,
+                                                  segmentation="7", subtitle=True))
+            else:
+                capture_text(f"modified-{index}.png", locale.modified, value, crop=crop, segmentation="6")
             if index < len(locale.dates) - 1:
                 assert option.do_action(0)
+        if mobile:
+            seven, thirty = date_readings
+            assert not ocr_text.matches(seven, locale.dates[1].replace("7", "70"))
+            assert not ocr_text.matches(seven, locale.dates[1].replace("7", "1"))
+            assert not ocr_text.matches(seven, locale.dates[2])
+            assert not ocr_text.matches(thirty, locale.dates[1])
         assert nodes(locale.filters)[locale.apply].do_action(0)
         monthly = wait_for(lambda: dated_files(*NAMES[1:]), "only the 30-day literal filenames", client)
         capture("files-last-thirty-days.png")
@@ -440,18 +553,35 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
             else:
                 assert node.do_action(0)
 
+        def dismiss_context(menu):
+            if mobile:
+                activate_menu_control(menu[locale.close])
+                return
+            assert locale.close not in menu
+            state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
+            output_rect = state["outputs"][0]["rect"]
+            window_rect = next(item["rect"] for item in state["windows"]
+                               if item["app"] == "org.dodaskot.MainlineShell.Files")
+            with closing(VirtualPointer(runtime, env)) as mouse:
+                x = window_rect["x"] - output_rect["x"] + 24
+                y = window_rect["y"] - output_rect["y"] + 85
+                mouse.send(f'move {x} {y} {output_rect["width"]} {output_rect["height"]}')
+                mouse.send("press")
+                mouse.send("release")
+
+        close_control = (locale.close,) if mobile else ()
         assert locale.folder_actions in rows
         activate_menu_control(rows[locale.folder_actions])
-        folder = wait_for(lambda: matching(locale.volumes, locale.edit_path, locale.close),
+        folder = wait_for(lambda: matching(locale.volumes, locale.edit_path, *close_control),
                           "localized folder actions", client)
         if mobile:
             assert box(folder[locale.volumes])[3] == 48
         if mobile and language == "de":
             folder_sizes = ("Neue Textdatei", "Alle auswählen", "Aktualisieren")
             assert {box(folder[name])[3] for name in folder_sizes} == {48}
-        visible_folder_labels = (locale.folder_actions, locale.volumes) if language == "de" else (locale.volumes,)
+        visible_folder_labels = (locale.folder_actions, locale.volumes) if mobile and language == "de" else (locale.volumes,)
         capture_text("folder-actions.png", *visible_folder_labels)
-        activate_menu_control(folder[locale.close])
+        dismiss_context(nodes())
 
         def file_context_action():
             # The pointer release and the return to Files are separate
@@ -467,8 +597,16 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
         if mobile:
             assert box(context_button)[2:] == (48, 48)
         activate_menu_control(context_button)
-        context = wait_for(lambda: matching(locale.copy, locale.move, locale.close), "localized file context actions", client)
-        capture_text("file-context.png", locale.copy, locale.move)
+        context = wait_for(lambda: matching(locale.copy, locale.move, *close_control), "localized file context actions", client)
+        if mobile and effects == 2:
+            # Maximum's highlights enter the wide OCR segmentation. Read each painted row inside its rim.
+            for name, label in (("copy", locale.copy), ("move", locale.move)):
+                x, y, w, h, scale = displayed_rect(context[label])
+                crop = tuple(round(v * scale) for v in (x + w / 4, y + 8, x + 3 * w / 4, y + h - 8))
+                capture_text(f"file-context-{name}.png", label, crop=crop, segmentation="7")
+            capture("file-context.png")
+        else:
+            capture_text("file-context.png", locale.copy, locale.move)
         if mobile and language == "de":
             assert {box(context[name])[3] for name in ("Auswählen", locale.copy, locale.move)} == {48}
             tap(pointer, context["Auswählen"], 540, 1204)
@@ -497,7 +635,7 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
 
             wait_for(toast_visible, "a visible file copy toast in the reflowed list", client)
         else:
-            activate_menu_control(context[locale.close])
+            dismiss_context(context)
         wait_for(lambda: matching(*NAMES, locale.sort_title), "literal filenames after menu actions", client)
         for name in NAMES:
             assert (home / name).read_text() == f"Literal filename fixture: {name}\n"
@@ -507,6 +645,11 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                   "thirty_days_matches": list(NAMES[1:]),
                   "literal_filenames": list(NAMES), "responsive": responsive, "path_dialog": path_dialog(),
                   "menu_labels": [locale.folder_actions, locale.volumes, locale.copy, locale.move]}
+        if canvas:
+            density_log = "canvas density 2.0x (MAINLINE_SHELL_CANVAS_DENSITY)"
+            assert (density_log in (output / "files.log").read_text()) == (canvas == "2")
+            result["canvas"] = canvas
+            result["effects"] = effects
         if not mobile:
             result["table_header"] = {"crop": header_crop, "normalized_ocr": header_text}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
@@ -522,6 +665,16 @@ if __name__ == "__main__":
     parser.add_argument("--language", choices=LOCALES, default="de")
     parser.add_argument("--gpu", action="store_true", help="run the same GUI assertions with the GPU helper")
     parser.add_argument("--path-dialog-only", action="store_true", help="run only the localized folder path dialog")
+    parser.add_argument("--mobile-canvas", choices=("1.5", "2"), help="set the internal mobile render canvas scale")
+    parser.add_argument("--mobile-density-reference", type=Path, help="compare portrait ink with a 1.5× canvas run")
+    parser.add_argument("--mobile-maximum", action="store_true", help="exercise the Maximum glass material")
     args = parser.parse_args()
+    if (args.mobile_canvas or args.mobile_maximum) and args.profile != "mobile":
+        parser.error("mobile rendering options require --profile mobile")
+    if args.mobile_density_reference and (args.mobile_canvas != "2" or args.path_dialog_only):
+        parser.error("--mobile-density-reference requires a full --mobile-canvas 2 run")
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language, args.path_dialog_only)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language, args.path_dialog_only,
+             args.mobile_canvas, 2 if args.mobile_maximum else 1)
+    if args.mobile_density_reference:
+        compare_mobile_ink(args.artifacts, args.mobile_density_reference)

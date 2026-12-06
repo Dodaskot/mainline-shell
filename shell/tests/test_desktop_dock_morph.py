@@ -189,9 +189,12 @@ def exercise(out, compositor, control):
         until(lambda: any(w["fullscreen"] for w in state()["windows"]), "fullscreen")
         before = shot("04-fullscreen")
         press();pointer.send("release")
-        time.sleep(.2)
-        assert not visible_dock()
-        assert ImageChops.difference(before.crop((400,635,880,720)),shot("05-fullscreen-after-click").crop((400,635,880,720))).getbbox() is None
+        until(visible_dock, "click reveals dock over fullscreen")
+        expanded = shot("05-fullscreen-after-click")
+        assert ImageChops.difference(before.crop((400,635,880,720)),expanded.crop((400,635,880,720))).getbbox()
+        dismiss()
+        until(lambda: any(w["id"] == window["id"] and w["fullscreen"] for w in state()["windows"]),
+              "fullscreen survives dock dismissal")
         run(control,"window",str(window["id"]),"fullscreen")
         run(control,"window",str(window["id"]),"close")
         until(lambda: not state()["windows"], "close fullscreen fixture")
@@ -262,7 +265,7 @@ def exercise(out, compositor, control):
         (out/"receipt.json").write_text(json.dumps({"gesture":"real seat pointer grab", "settled_width":held_width,
              "empty_width":first[1],"wide_width":wide[1],"narrow_width":narrow[1],"windows":16,
              "two_window_width":few[1],"lift_widths":lifts,"external_focus_revealed":True,"manual_scroll_preserved":True,
-             "reduced_motion":True,"fullscreen_input_suppressed":True},indent=2)+"\n")
+             "reduced_motion":True,"fullscreen_gesture_reveals_dock":True},indent=2)+"\n")
 
 
 if __name__ == "__main__":

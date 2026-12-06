@@ -188,7 +188,7 @@ enum Action { A_BACK=1,A_BACKUP,A_RESTORE,A_VERIFY,A_STORAGE,A_SYSTEM,A_POWER,A_
     /* Explorer's drives (Windows 7's look, 2026-11-29): a disk, the system's, a memory card, a removable one, a locked one,
        one that cannot be read */
     ICON_DRIVE,ICON_DRIVE_SYSTEM,ICON_DRIVE_SD,ICON_DRIVE_USB,ICON_DRIVE_LOCKED,ICON_DRIVE_ERROR,
-    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,ICON_MONITOR,ICON_PLAY_OUTLINE,
+    ICON_DOWNLOAD,ICON_DOCUMENT,ICON_LAYERS,ICON_MONITOR,ICON_PLAY_OUTLINE,ICON_ZOOM_OUT,
     A_WIFI=5700,A_WIFI_SCAN,A_WIFI_DISCONNECT,A_WIFI_HIDDEN,A_WIFI_FIELD_SSID,A_WIFI_FIELD_PASS,A_WIFI_PAGE_PREV,A_WIFI_PAGE_NEXT,A_WIFI_FORGET,A_WIFI_NET=5720,
     A_WEB_CATALOG=8400,A_WEB_ADDRESS,A_WEB_TYPE,A_WEB_HISTORY,A_WEB_RELOAD,A_WEB_CLEAR,A_WEB_FORWARD,
     A_HOME_THEME=5760,A_BROWSER,
@@ -370,7 +370,7 @@ typedef struct {
 
     int web_fd,web_mode,web_x,web_y,web_frame_slot,web_fw,web_fh,web_fullscreen;pid_t web_pid;bool web_visible,web_drag,web_frame_changed,web_can_back,web_can_forward;
     bool web_engine_shown;  /* the engine of this start has shown a page: a tab that loads is not the browser starting */
-    bool web_view_sent,web_view_visible;
+    bool web_view_sent,web_view_visible,web_visible_video_playing;
     /* 2026-11-20: frames straight from the compositor (web_frames_fd), and page frames shown
      * from the shared slot without a copy in pixels (web_pixels_stale until a full render). */
     int web_frames_fd,web_frame_source;bool web_pixels_stale;
@@ -942,6 +942,7 @@ static void desktop_file_discard_clipboard(void);
 static bool desktop_action(App*a,int action);
 static bool desktop_caption_action(App*a,int action);
 static void desktop_caption(App*a);
+static bool shell_terminal_window(void);
 static bool shell_terminal_fixed(const App*a);
 static void shell_terminal_render(App*a);
 static bool shell_terminal_action(App*a,int id);
@@ -3737,9 +3738,12 @@ static void render(App*a);
    with the backdrop at the canvas's scale, larger than it stands (2026-12-04, the owner: «the background changes its
    size for a moment between pages»). */
 #ifdef MAINLINE_SHELL
-static void shell_wl_render(App *a);
+static void shell_wl_render(App *a,bool live);
+static void desktop_fixed_snapshot_labels(uint32_t *pixels);
+static void desktop_fixed_snapshot_symbols(uint32_t *pixels);
+static void desktop_browser_snapshot_entry(uint32_t *pixels);
 static const uint32_t *shell_wl_page_backdrop(const App *a);
-static void page_render(App*a){if(desktop_mode)shell_wl_render(a);else render(a);}
+static void page_render(App*a){if(desktop_mode)shell_wl_render(a,false);else render(a);}
 /* The backdrop page_render's pictures were drawn over, or NULL where a page carries its ground with it. */
 static const uint32_t *page_backdrop(const App*a){return desktop_mode?shell_wl_page_backdrop(a):NULL;}
 #else
@@ -3977,7 +3981,12 @@ static void gg_page_above(int y){
     float bottom=(float)nx(y);int kept=0;
     for(int k=0;k<gg_count;k++){
         GgPane p=gg.panes[k];p.clip[3]=fminf(p.clip[3],bottom);
-        if(p.clip[3]>p.clip[1])gg.panes[kept++]=p;
+        if(p.clip[3]>p.clip[1]){
+#ifdef MAINLINE_SHELL
+            gg_art[kept]=gg_art[k];
+#endif
+            gg.panes[kept++]=p;
+        }
     }
     gg_count=kept;
 }
@@ -4023,7 +4032,7 @@ static void glass_inlay_art(App*a,Rect tile,Rect art){
    stays whole. Text is not a symbol and stays over the glass. STATE: a control's state (a check, a chevron, a
    cross) stays over the glass too once its tile has its own symbol, or when the tile is no key of that glyph. */
 static void glass_art_under(App*a,Rect art,bool state){
-    if(!glass_max_gpu()||!gg_count)return;
+    if(!gg_mode||ui_effects!=FX_MAX||gg_matte_page()||!gg_count)return;
     float x0=(float)nx(art.x),y0=(float)nx(art.y),x1=(float)nx(art.x+art.w),y1=(float)nx(art.y+art.h);
     int k=gg_count-1;
     for(;k>=0;k--){const GgPane*q=&gg.panes[k];
@@ -4047,6 +4056,24 @@ static void glass_art_under(App*a,Rect art,bool state){
         }
     }
 }
+/* The software panes apply their transmitted color to the ink itself.
+   Limiting this to the glyph leaves the frame and lettering at full contrast. */
+static struct {Rect box; const uint32_t *pixels; uint32_t tint;} glass_icon_cover;
+
+static void glass_icon_cover_set(App *a,Rect pane,uint32_t tint){
+    if(ui_effects==FX_OFF||fx_aero())return;
+    glass_icon_cover.box=pane;glass_icon_cover.pixels=a->pixels;glass_icon_cover.tint=tint;
+}
+
+#ifdef MAINLINE_SHELL
+static uint32_t glass_icon_cover_tint(const App *a,Rect icon){
+    Rect pane=glass_icon_cover.box;
+    if(ui_effects==FX_OFF||fx_aero()||glass_icon_cover.pixels!=a->pixels||
+       !inside(pane,icon.x,icon.y)||!inside(pane,icon.x+icon.w-1,icon.y+icon.h-1))
+        return 0;
+    return glass_icon_cover.tint;
+}
+#endif
 static void glass_close_inlay(App*a,Rect tile,Rect art){
     if(!glass_inlay)return;
     glass_inlay_art(a,tile,art);
@@ -4088,14 +4115,15 @@ static uint32_t desktop_close_glow(App*a,Rect key,int radius,bool down){
 /* The theme's backdrop blurred, once per picture: the frost the phone's panes lie on. The picture is another one
    when the theme's own changes (a photo set as the background of the theme in use keeps the theme) and when the
    page's groups are laid over other parts of it (frame_backdrop_serial). */
+static uint32_t *pane_frost_pixels;
 static const uint32_t *pane_frost(App*a){
-    static uint32_t *frost;static const void *frost_theme;static const uint32_t *frost_wall;static unsigned frost_serial;
+    static const void *frost_theme;static const uint32_t *frost_wall;static unsigned frost_serial;
     const uint32_t *wall=theme_frame_backdrop(a);
     if(!wall)return NULL;
-    if(!frost&&!(frost=malloc((size_t)NW*NH*sizeof(uint32_t))))return NULL;
+    if(!pane_frost_pixels&&!(pane_frost_pixels=malloc((size_t)NW*NH*sizeof(uint32_t))))return NULL;
     if(frost_theme!=(const void*)ui_theme||frost_wall!=wall||frost_serial!=frame_backdrop_serial){
-        canvas_blur(frost,wall);frost_theme=ui_theme;frost_wall=wall;frost_serial=frame_backdrop_serial;}
-    return frost;
+        canvas_blur(pane_frost_pixels,wall);frost_theme=ui_theme;frost_wall=wall;frost_serial=frame_backdrop_serial;}
+    return pane_frost_pixels;
 }
 /* Glass's iridescent rim (the owner's render of the phone's home page): rose at the top left, lavender at the top
    right, mint down the left and apricot at the bottom right, brightest at the top. */
@@ -4122,14 +4150,16 @@ static void glass_iris_rim(App*a,Rect r,int radius,int width,unsigned strength){
         }
     }
 }
-static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,uint32_t glow){
+static void desktop_pane_shade(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,
+                              uint32_t glow,bool caption){
     bool light=fx_light();Bounds b=canvas_bounds(a);uint32_t white=0xffffffu;
     int x0=nx(r.x),y0=nx(r.y),x1=nx(r.x+r.w),y1=nx(r.y+r.h);float native=(float)radius*canvas_unit;
     bool over=desktop_pointer_over(a,r),down=over&&a->pointer_down;
     /* The phone's three looks (2026-12-04, the owner): Balanced is frost, its pane the backdrop blurred under its
        tone; Maximum is glass, clearer, with an iridescent rim and a brighter gloss. The PC keeps one material. */
-    /* glass is for panes of a tile's size: on a button or a field its rim would read as an outline */
-    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u,glass=ui_effects==FX_MAX&&alpha<255u&&r.h>=56&&r.w>=96;
+    bool frosted=desktop_mobile_session&&ui_effects!=FX_OFF&&alpha<255u;
+    bool glass=ui_effects==FX_MAX&&alpha<255u&&(caption||(r.h>=36&&r.w>=36));
+    if(alpha<255u)glass_icon_cover_set(a,r,bottom);
     /* the PC's window is frosted by the compositor already: its Maximum panes take the glass's rim and gloss */
     const uint32_t *frost=frosted?pane_frost(a):NULL;
     fx_over(a,r);
@@ -4155,13 +4185,17 @@ static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bot
     if(glass){
         /* a thick bevel: the iridescent rim outside, a broad band of light inside it, brightest at the top */
         /* a dark ground keeps only a hint of the colours: bright rims there are neon outlines */
-        glass_iris_rim(a,r,radius,canvas_px(4),light?255u:64u);
-        glass_edge(a,r,radius,canvas_px(5),canvas_px(4),white,light?150u:26u,light?70u:6u);
-        glass_edge(a,r,radius,canvas_px(2),canvas_px(4),white,light?235u:60u,light?110u:14u);
+        int rim=caption||r.w<56||r.h<56?2:4;
+        glass_iris_rim(a,r,radius,canvas_px(rim),light?255u:64u);
+        glass_edge(a,r,radius,canvas_px(rim+1),canvas_px(rim),white,light?150u:48u,light?70u:12u);
+        glass_edge(a,r,radius,canvas_px(2),canvas_px(rim),white,light?235u:86u,light?110u:24u);
         return;
     }
     /* the rim: light all round, brightest at the top, never a dark line */
     glass_edge(a,r,radius,canvas_px(2),0,white,light?(over?255u:225u):(over?150u:100u),light?(over?170u:120u):(over?70u:34u));
+}
+static void desktop_pane_glass(App*a,Rect r,int radius,uint32_t top,uint32_t bottom,unsigned alpha,uint32_t glow){
+    desktop_pane_shade(a,r,radius,top,bottom,alpha,glow,false);
 }
 static void liquid_glass(App*a,Rect r,int radius,bool nested,uint32_t tint_top,uint32_t tint_bottom,unsigned int tint_alpha){
     if(fx_aero()){aero_pane(a,r,radius,nested,tint_top,tint_bottom,tint_alpha);return;}
@@ -4769,7 +4803,9 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
 #ifdef MAINLINE_SHELL
     bool state=id==ICON_CHEVRON||id==ICON_CHECK||id==ICON_CLOSE||id==ICON_BACK;
     /* Mainline Soft Glass artwork of the exact size, else the vector below (mainline_material_native.h) */
-    if(mainline_material_draw_icon(a,id,x,y,size,c)){glass_art_under(a,(Rect){x,y,size,size},state);return;}
+    if(mainline_material_draw_icon(a,id,x,y,size,c))return;
+    uint32_t transmitted=glass_icon_cover_tint(a,(Rect){x,y,size,size});
+    if(transmitted&&!glass_max_gpu())c=mix_rgb(c,transmitted,ui_effects==FX_MAX?42u:26u);
     bool previous_symbols=optical_symbols;
     optical_symbols=true;
 #endif
@@ -4859,7 +4895,9 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     /* Pictures (2026-11-28): a picture (a frame, a hill and the sun), turning, and a magnifier. */
     case ICON_IMAGE:ICON_PATH(6,9,42,9,42,39,6,39,6,9);ICON_PATH(6,33,17,22,26,31,31,26,42,37);icon_ring(a,x,y,size,c,31,18,4);break;
     case ICON_ROTATE:icon_arc(a,x,y,size,c,24,25,14,330,600);ICON_PATH(8,11,17,13,14,22);break;  /* clockwise, its head at the top left */
-    case ICON_ZOOM:icon_ring(a,x,y,size,c,21,21,13);ICON_PATH(31,31,41,41);ICON_PATH(15,21,27,21);ICON_PATH(21,15,21,27);break;
+    case ICON_ZOOM:case ICON_ZOOM_OUT:
+        icon_ring(a,x,y,size,c,21,21,13);ICON_PATH(31,31,41,41);ICON_PATH(15,21,27,21);
+        if(id==ICON_ZOOM){ICON_PATH(21,15,21,27);}break;
     case ICON_SHIELD:ICON_PATH(24,5,40,11,40,23,36,33,24,43,12,33,8,23,8,11,24,5);ICON_PATH(16,24,22,30,32,19);break;
     case ICON_INFO:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,21,24,33);ICON_PATH(24,14,24,15);break;
     case ICON_ANDROID:icon_arc(a,x,y,size,c,24,24,14,180,360);ICON_PATH(10,24,38,24);ICON_PATH(17,13,13,7);ICON_PATH(31,13,35,7);
@@ -6738,14 +6776,24 @@ static bool file_is_regular(const FileEntry*e){return !strcmp(e->type,"file")||!
 static bool file_is_executable(const FileEntry*e){return file_is_regular(e)&&e->metadata_supported&&e->mode[0]&&(strtoul(e->mode,NULL,8)&0111u);}
 static uint32_t file_color(const FileEntry*e){return file_is_directory(e)?ORANGE:(file_is_executable(e)?GREEN:(file_is_regular(e)?FILE_BLUE:(!strcmp(e->type,"symlink")?LINK_PURPLE:MUTED)));}
 static const char*file_type_label(const FileEntry*e){return file_is_directory(e)?"Folder":(file_is_executable(e)?"Executable":(file_is_regular(e)?"File":(!strcmp(e->type,"symlink")?"Symbolic link":"Special file / blocked")));}
+#ifdef MAINLINE_SHELL
+static const char *file_material_icon(const FileEntry *e){
+    bool video=false;
+    if(file_is_directory(e))return "files";
+    if(!strcmp(e->type,"symlink"))return "symlink";
+    if(!file_is_regular(e))return "blocked";
+    if(file_is_executable(e))return "terminal";
+    if(picture_file_name(e->name))return "image";
+    if(media_name(e->name,&video))return video?"video":"music";
+    return "document";
+}
+#endif
 static void file_icon(App*a,const FileEntry*e,int x,int y){
     uint32_t color=file_color(e);
     bool violet=false;
 #ifdef MAINLINE_SHELL
     /* the glass artwork names the type itself, so it takes the accent's level (mainline_material_native.h) */
-    {bool video=false;const char*glass=file_is_directory(e)?"files":file_is_executable(e)?"terminal":!strcmp(e->type,"symlink")?"symlink":
-        !file_is_regular(e)?"blocked":picture_file_name(e->name)?"image":media_name(e->name,&video)?(video?"video":"music"):"document";
-     if(mainline_material_draw_named(a,glass,x,y,38,ORANGE))return;}
+    if(mainline_material_draw_named(a,file_material_icon(e),x,y,38,ORANGE))return;
 #endif
 #ifdef MAINLINE_SHELL
     violet=desktop_files_own_frame&&ui_theme->material==MATERIAL_DAYLIGHT;
@@ -8258,6 +8306,7 @@ static void render(App*a){
 #ifdef MAINLINE_SHELL
     desktop_solid_pane_count=0;
 #endif
+    glass_icon_cover.pixels=NULL;
     gg_mode=gg.ready&&!gg.warming&&(ui_effects==FX_MAX||gg_readable())&&!fx_aero();gg_count=0;gg_synced=false;glass_live_fine=gg_mode;
     home_stats_frame_begin(a);home_status_frame_begin(a);
     optical_begin(gg_mode&&!gg_matte_page()?a->pixels:NULL);
@@ -9085,8 +9134,8 @@ static void apply_scroll(App*a,enum ScrollSurface kind,int64_t value){
     else if(kind==SCROLL_INSTALL_REVIEW||kind==SCROLL_INSTALL_PENDING)install_scroll_to(a,kind==SCROLL_INSTALL_PENDING,value);
     else text_scroll_to(a,kind==SCROLL_PROMPT,value);
 }
-static void begin_inertia(App*a,enum ScrollSurface kind,uint64_t now){
-    double velocity=scroll_release_velocity(&a->scroll_samples,now);
+static void begin_inertia(App*a,enum ScrollSurface kind,uint64_t now,uint64_t sample_time){
+    double velocity=scroll_release_velocity(&a->scroll_samples,sample_time);
     if(!kinetic_begin(&a->kinetic,(double)scroll_offset(a,kind),velocity,(double)scroll_limit(a,kind),now))return;
     a->motion_surface=kind;a->motion_frames=0;a->motion_render_total=a->motion_render_max=0;a->dirty=true;
     fprintf(stderr,"[recovery-ui:kinetic-start] surface=%s offset_px=%" PRId64 " velocity_px_s=%.1f\n",scroll_surface_name(kind),scroll_offset(a,kind),velocity);
@@ -11974,7 +12023,15 @@ static void transition_arm(App*a,enum TransitionKind kind,unsigned int duration,
     a->tr.need_source=scanout.bound&&!a->tr.active&&!gg.published;
     a->tr.source_serial=a->tr.destination_serial=0;a->tr.started=milliseconds();a->tr.kind=kind;a->tr.duration=duration;a->tr.origin=origin;a->tr.glyph=glyph;a->tr.cx=cx;a->tr.cy=cy;a->tr.blur=false;a->tr.page_from=a->tr.page_to=-1;
     web_sync_pixels(a);  /* a page frame shown from its slot is not in pixels yet */
-    memcpy(a->tr.from,transition_source(a),(size_t)NW*NH*sizeof(uint32_t));a->tr.active=false;a->tr.armed=true;a->dirty=true;
+    memcpy(a->tr.from,transition_source(a),(size_t)NW*NH*sizeof(uint32_t));
+#ifdef MAINLINE_SHELL
+    if(desktop_mode){
+        desktop_fixed_snapshot_labels(a->tr.from);
+        desktop_browser_snapshot_entry(a->tr.from);
+        desktop_fixed_snapshot_symbols(a->tr.from);
+    }
+#endif
+    a->tr.active=false;a->tr.armed=true;a->dirty=true;
 }
 static bool transition_soft_frames(App*a){
     if(!a->tr.soft_from)a->tr.soft_from=malloc((size_t)NW*NH*sizeof(uint32_t));
@@ -12325,7 +12382,7 @@ static void touch_note(App*a,bool fresh,const char*why){
     last=why;last_at=a->now;
     fprintf(stderr,"[recovery-ui:touch] taken by %s; screen=%d pointer_down=%d job=%d\n",why,(int)a->screen,a->pointer_down,a->job.pid?a->job.kind:0);
 }
-static void pointer(App*a,bool down,int x,int y,uint64_t now){
+static void pointer_timed(App*a,bool down,int x,int y,uint64_t now,uint64_t sample_time){
     bool fresh=down&&!a->pointer_down&&!a->pointer_requires_release;
     if(a->soft_blanked){a->now=now;touch_note(a,fresh,"the screen kept dark");return;}
     a->now=now;a->pointer_x=x;a->pointer_y=y;a->last_activity=now;if(down)a->touch_seen=true;
@@ -12443,7 +12500,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
         a->pointer_down=true;a->scroll_moved=a->scroll_dragging=false;a->scroll_surface=scroll_candidate(a,x,y);a->scroll_touch=a->scroll_surface!=SCROLL_NONE;
         a->scroll_stop_tap=moving!=SCROLL_NONE&&moving==a->scroll_surface;
         a->scroll_start_x=x;a->scroll_start_y=y;a->scroll_start_offset=a->scroll_touch?scroll_offset(a,a->scroll_surface):0;
-        a->scroll_samples.count=0;if(a->scroll_touch)scroll_sample(&a->scroll_samples,now,(double)a->scroll_start_offset);
+        a->scroll_samples.count=0;if(a->scroll_touch)scroll_sample(&a->scroll_samples,sample_time,(double)a->scroll_start_offset);
         int i=button_at(a,x,y);if(i>=0&&!a->scroll_stop_tap){Button*b=&a->buttons[i];a->pressed_action=b->action;a->pressed_hold=b->hold_ms;a->pressed_rect=b->r;a->pressed_glyph=b->glyph;a->pressed_at=now;}else a->pressed_action=0;a->kb_repeated=false;a->kb_repeat_at=0;a->kb_bubble_until=0;a->dirty=true;
     }else if(down&&a->pointer_down){
         if(a->scroll_touch){
@@ -12451,7 +12508,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
             if(abs(dx)>SWIPE_THRESHOLD||abs(dy)>SWIPE_THRESHOLD){a->scroll_moved=true;a->pressed_action=0;}
             if(a->scroll_moved&&abs(dy)>=abs(dx)&&abs(dy)>SWIPE_THRESHOLD)a->scroll_dragging=true;
             if(a->scroll_dragging)apply_scroll(a,a->scroll_surface,a->scroll_start_offset-dy);
-            scroll_sample(&a->scroll_samples,now,(double)scroll_offset(a,a->scroll_surface));
+            scroll_sample(&a->scroll_samples,sample_time,(double)scroll_offset(a,a->scroll_surface));
         }
         if(a->pressed_action&&!inside(a->pressed_rect,x,y))a->pressed_action=0;
         a->dirty=true;
@@ -12462,7 +12519,7 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
         if(id==A_KB_BACKSPACE&&a->kb_repeated)accepted=false;
         enum ScrollSurface kind=a->scroll_surface;bool fling=a->scroll_touch&&a->scroll_dragging;
         if(a->scroll_touch){
-            scroll_sample(&a->scroll_samples,now,(double)scroll_offset(a,kind));
+            scroll_sample(&a->scroll_samples,sample_time,(double)scroll_offset(a,kind));
             if(a->scroll_moved){
                 if(kind==SCROLL_FOLDER)fprintf(stderr,"[recovery-ui:scroll] offset_px=%" PRId64 " first_index=%" PRId64 " total=%u cached_first=%u cached_count=%d tap_suppressed=1\n",a->browser_scroll,a->browser_scroll/FILE_ROW_HEIGHT,a->file_total,a->file_offset,a->file_count);
                 else if(kind==SCROLL_VOLUMES)fprintf(stderr,"[recovery-ui:volumes-scroll] offset_px=%" PRId64 " first_index=%" PRId64 " total=%d tap_suppressed=1\n",a->volume_scroll,a->volume_scroll/VOLUME_ROW_HEIGHT,a->volume_count);
@@ -12473,8 +12530,12 @@ static void pointer(App*a,bool down,int x,int y,uint64_t now){
             }else if(a->scroll_stop_tap)fprintf(stderr,"[recovery-ui:scroll-stop-tap] surface=%s offset_px=%" PRId64 " tap_suppressed=1\n",scroll_surface_name(kind),scroll_offset(a,kind));
         }
         a->pointer_down=false;a->pressed_action=0;a->scroll_touch=a->scroll_moved=a->scroll_dragging=a->scroll_stop_tap=false;a->scroll_surface=SCROLL_NONE;a->dirty=true;
-        if(fling)begin_inertia(a,kind,now);else if(accepted)tap_action(a,id);
+        if(fling)begin_inertia(a,kind,now,sample_time);else if(accepted)tap_action(a,id);
     }
+}
+
+static void pointer(App*a,bool down,int x,int y,uint64_t now){
+    pointer_timed(a,down,x,y,now,now);
 }
 
 typedef struct { int fd,drm;unsigned int vblank_clock; uint8_t*map;uint32_t*frame;size_t length;struct fb_var_screeninfo v;struct fb_fix_screeninfo f;int vx,vy,vw,vh; } Display;
@@ -12670,7 +12731,7 @@ static void scroll_compose(uint32_t*dest,int from,int to,Rect view,unsigned int 
     memcpy(dest,newer,(size_t)NW*NH*sizeof(*dest));
     if(from==to||fraction==255)return;
     int y0=nx(view.y),y1=nx(view.y+view.h),x=nx(view.x),width=nx(view.x+view.w)-x;
-    int distance=(int)((scroll_presenter.offset[to]-scroll_presenter.offset[from])*canvas_half/2);
+    int distance=(int)((scroll_presenter.offset[to]-scroll_presenter.offset[from])*canvas_scale/CANVAS_SCALE_ONE);
     int dy=(int)lround((double)distance*fraction/255.);
     for(int y=y0;y<y1;y++){
         int a=y+dy,b=a-distance;
@@ -16994,6 +17055,13 @@ static int self_test(void){
     FileEntry typed={0};copy(typed.type,sizeof(typed.type),"file");copy(typed.mode,sizeof(typed.mode),"0644");assert(!file_is_executable(&typed)&&file_color(&typed)==FILE_BLUE&&!strcmp(file_type_label(&typed),"File"));copy(typed.mode,sizeof(typed.mode),"0755");assert(!file_is_executable(&typed)&&!strcmp(file_type_label(&typed),"File"));typed.metadata_supported=true;assert(file_is_executable(&typed)&&file_color(&typed)==GREEN);copy(typed.type,sizeof(typed.type),"symlink");assert(!file_is_executable(&typed)&&file_color(&typed)==LINK_PURPLE);copy(typed.type,sizeof(typed.type),"directory");assert(file_color(&typed)==ORANGE);copy(typed.type,sizeof(typed.type),"other");assert(file_color(&typed)==MUTED&&strstr(file_type_label(&typed),"blocked"));tests++;
     ScrollSamples samples={0};scroll_sample(&samples,100,0);scroll_sample(&samples,150,200);scroll_sample(&samples,180,320);assert(scroll_release_velocity(&samples,180)==SCROLL_MAX_SPEED);scroll_sample(&samples,350,320);assert(!scroll_release_velocity(&samples,350));tests++;
     samples.count=0;scroll_sample(&samples,1000,0);scroll_sample(&samples,1100,12);assert(!scroll_release_velocity(&samples,1100));scroll_sample(&samples,900,20);assert(samples.count==1&&!scroll_release_velocity(&samples,900));tests++;
+    samples.count=0;
+    scroll_sample(&samples,scroll_event_time(&samples,UINT32_MAX-31),0);
+    uint64_t after_wrap=scroll_event_time(&samples,8);
+    assert(after_wrap==(uint64_t)UINT32_MAX+9);
+    scroll_sample(&samples,after_wrap,60);
+    assert(scroll_release_velocity(&samples,after_wrap)==1500);
+    assert(scroll_event_time(&samples,7)==7&&samples.count==0);tests++;
     KineticScroll one={0},many={0};assert(kinetic_begin(&one,100,2000,10000,1000));many=one;assert(kinetic_advance(&one,1100,10000));for(uint64_t t=1010;t<=1100;t+=10)(void)kinetic_advance(&many,t,10000);assert(scroll_abs(one.position-many.position)<.001&&scroll_abs(one.velocity-many.velocity)<.001);tests++;
     assert(!kinetic_begin(&one,10,80,1000,1000));assert(kinetic_begin(&one,500,3500,1000,1000));assert(kinetic_advance(&one,2000,1000)&&one.position==1000&&!one.active);assert(kinetic_begin(&one,500,-3500,1000,2000));assert(kinetic_advance(&one,3000,1000)&&!one.position&&!one.active);tests++;
     a->preview=true;a->volume_count=MAX_VOLUMES;a->volume_index=-1;a->volume_id[0]=0;a->volume_scroll=0;

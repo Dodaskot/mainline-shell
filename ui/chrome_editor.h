@@ -107,7 +107,7 @@ static void chrome_editor_render(void){
             chrome_row(editor_angles[n],NULL,ICON_ROTATE,3,"edit-angle",editor_rotations[n],true);
         chrome_pair("Apply rotation","edit-rotate","",editor.display[0],"Save display layout","save-layout","",true);
     }else if(editor.tab==1){
-        chrome_row("Bottom dock",tr(!strcmp(p->mode,"always")?"Always visible outside fullscreen":"Show on gesture or click"),ICON_LAYERS,3,"edit-cycle","mode",true);
+        chrome_row("Bottom dock",tr(!strcmp(p->mode,"always")?"Always":"Show on gesture or click"),ICON_LAYERS,3,"edit-cycle","mode",true);
         const char *density=!strcmp(p->density,"compact")?"Compact":!strcmp(p->density,"large")?"Large":"Regular";
         const char *clock=!strcmp(p->time,"12h-date")?"12h with date":!strcmp(p->time,"12h")?"12h":
                           !strcmp(p->time,"24h")?"24h":"24h with date";

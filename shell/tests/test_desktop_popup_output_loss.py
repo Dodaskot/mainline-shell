@@ -76,6 +76,16 @@ def run_test(stage, directory):
                 continue
         return None
 
+    def dock_updates():
+        node = find("Updates", Atspi.Role.PUSH_BUTTON, LEFT)
+        if node is None:
+            return None
+        try:
+            parent = node.get_parent()
+            return node if parent and parent.get_name() == "Dock" and parent.get_role() == Atspi.Role.FRAME else None
+        except GLib.Error:
+            return None
+
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
                                                   env, directory / "compositor.log"))
@@ -185,19 +195,20 @@ def run_test(stage, directory):
         original_profile = json.loads(profile.read_text())
         (directory / "profile-before.json").write_text(json.dumps(original_profile, indent=2) + "\n")
         report = []
-        cases = (
-                ("quick", "Updates", Atspi.Role.PUSH_BUTTON, 25, 30),
-                ("overview", "Window overview", Atspi.Role.FRAME, 15, 31))
-        for index, (popup, label, role, shortcut, plain_key) in enumerate(cases, start=1):
+        cases = (("quick", "Quick settings", 25, 30), ("overview", "Window overview", 15, 31))
+        for index, (popup, label, shortcut, plain_key) in enumerate(cases, start=1):
             run(control, "window", str(central["id"]), "focus")
             pointer.send("move 3100 360 4080 1280")
             idle = cutouts(f"{index}-idle", (LEFT, CENTER, RIGHT))
             key(shortcut, 64)
-            wait_for(lambda: find(label, role, CENTER), popup + " on invoking output", shell)
+            wait_for(lambda: find(label, Atspi.Role.FRAME, CENTER), popup + " on invoking output", shell)
             time.sleep(.2)
             opened = cutouts(f"{index}-{popup}-before-loss", (LEFT, CENTER, RIGHT))
             changes = popup_changes(idle, opened)
             assert changes[CENTER] > 3000 and changes[LEFT] < 1000 and changes[RIGHT] < 1000, changes
+            # Releases with a persistent Updates control in the Dock must
+            # leave that namesake visible when the Quick settings frame closes.
+            had_dock_updates = popup == "quick" and dock_updates() is not None
             trace_offsets = {app: path.stat().st_size for app, path in traces.items()}
             chrome_offset = chrome_log.stat().st_size
             run("wlr-randr", "--output", CENTER, "--off")
@@ -207,7 +218,8 @@ def run_test(stage, directory):
             elapsed = (time.monotonic() - acknowledged) * 1000
             wait_for(lambda: output(CENTER).get("active") is False, "center output removed from layout", compositor)
             try:
-                wait_for(lambda: not find(label, role), "old popup removed from the accessibility tree", shell, timeout=4)
+                wait_for(lambda: not find(label, Atspi.Role.FRAME), "old popup removed from the accessibility tree",
+                         shell, timeout=4)
                 owner = wait_for(active_app, "focused app after the immediate key", compositor)
                 match = key_trace(plain_key)
 
@@ -219,6 +231,9 @@ def run_test(stage, directory):
                 recipients, chrome_received = wait_for(delivery, "first key received after output disable", compositor, timeout=4)
                 evidence = {"popup": popup, "key_roundtrip_ms_after_disable": elapsed,
                             "expected": owner["app"], "foot_recipients": recipients, "chrome_received": chrome_received}
+                if had_dock_updates:
+                    wait_for(dock_updates, "Updates remains visible in the surviving Dock", shell)
+                    evidence["surviving_dock_updates"] = LEFT
                 (directory / f"{index}-immediate-key.json").write_text(json.dumps(evidence, indent=2) + "\n")
                 assert recipients == [owner["app"]] and not chrome_received, evidence
             finally:
@@ -246,14 +261,14 @@ def run_test(stage, directory):
             assert restored["id"] == central["id"]
             assert current_profile["panels"] == original_profile["panels"]
             assert current_profile["displays"] == original_profile["displays"]
-            assert not find(label, role)
+            assert not find(label, Atspi.Role.FRAME)
             report.append({"removed_popup": popup, "opening_frame_changes": changes, "key_received_by": owner,
                            "new_overview_frame_changes": survivor_changes, "restored_window": restored})
             (directory / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
 
         run(control, "window", str(central["id"]), "focus")
         key(25, 64)
-        wait_for(lambda: find("Updates", Atspi.Role.PUSH_BUTTON), "Quick opens again on center", shell)
+        wait_for(lambda: find("Quick settings", Atspi.Role.FRAME, CENTER), "Quick opens again on center", shell)
         chrome_offset = chrome_log.stat().st_size
         trace_offsets = {app: path.stat().st_size for app, path in traces.items()}
         run("wlr-randr", "--output", LEFT, "--off")
@@ -262,12 +277,16 @@ def run_test(stage, directory):
         wait_for(lambda: contains_key(chrome_log, chrome_offset, match),
                  "Quick on surviving output still owns keyboard", shell)
         assert all(not contains_key(path, trace_offsets[app], match) for app, path in traces.items())
-        wait_for(lambda: find("Updates", Atspi.Role.PUSH_BUTTON),
+        wait_for(lambda: find("Quick settings", Atspi.Role.FRAME, CENTER),
                  "Quick remains accessible after the unrelated output is removed", shell)
         cutouts("3-unrelated-output-removed", (CENTER, RIGHT))
         key(1)
-        wait_for(lambda: not find("Updates", Atspi.Role.PUSH_BUTTON), "Escape dismisses surviving Quick", shell)
-        sent_to_current(35)
+        wait_for(lambda: not find("Quick settings", Atspi.Role.FRAME), "Escape dismisses surviving Quick", shell)
+        owner = sent_to_current(35)
+        (directory / "3-unrelated-key.json").write_text(json.dumps({
+            "removed_output": LEFT, "surviving_popup_output": CENTER, "key_34_received_by": "Quick settings",
+            "key_35_received_by": owner["app"],
+        }, indent=2) + "\n")
 
 
 if __name__ == "__main__":

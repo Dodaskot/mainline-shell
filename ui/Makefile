@@ -35,6 +35,15 @@ glass-dma-test: test_glass_dma.c glass_dma_ui.h gpu/glass_gpu_proto.h
 	$(CC) $(CFLAGS) test_glass_dma.c $(LDFLAGS) -o glass-dma-test $(LDLIBS)
 	./glass-dma-test
 
+# Offscreen Maximum glass against an exact output-raster reference.
+.PHONY: glass-native-optics-test
+glass-native-optics-test: .wayland-shell/test-glass-native-optics mainline-shell-glass-gpu
+	./.wayland-shell/test-glass-native-optics "$(GLASS_TEST_ARTIFACTS)" ./mainline-shell-glass-gpu
+
+.wayland-shell/test-glass-native-optics: test_glass_native_optics.c glass_dma_ui.h $(wildcard gpu/*.h)
+	mkdir -p .wayland-shell
+	$(CC) $(CFLAGS) -Wno-unused-function test_glass_native_optics.c $(LDFLAGS) -o $@ -ldl -lm
+
 # Exact retained-foreground/full-render equivalence; optional GLASS_TEST_HELPER exercises real GPU OUT.
 .PHONY: home-stats-gpu-test
 home-stats-gpu-test: test_home_stats_gpu.c recovery_ui.c json_min.c $(UI_HEADERS)
@@ -274,13 +283,14 @@ MS_VIEWPORTER = $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml
 MS_DESKTOP = ../compositor/mainline-desktop-v1.xml
 MS_OVERVIEW = ../compositor/mainline-overview-v1.xml
 MS_SESSION_LOCK = $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml
+MS_IDLE_INHIBIT = $(WAYLAND_PROTOCOLS)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
 MS_PROTOCOLS = $(MS_WL)/virtual-keyboard-protocol.c $(MS_WL)/presentation-time-protocol.c $(MS_WL)/xdg-shell-protocol.c $(MS_WL)/wlr-layer-shell-protocol.c $(MS_WL)/wlr-foreign-toplevel-protocol.c $(MS_WL)/mainline-window-light-v1.c \
 	$(MS_WL)/fractional-scale-protocol.c $(MS_WL)/viewporter-protocol.c $(MS_WL)/wlr-output-management-protocol.c \
-	$(MS_WL)/mainline-desktop-v1-protocol.c $(MS_WL)/mainline-overview-v1-protocol.c $(MS_WL)/ext-session-lock-v1-protocol.c
+	$(MS_WL)/mainline-desktop-v1-protocol.c $(MS_WL)/mainline-overview-v1-protocol.c $(MS_WL)/ext-session-lock-v1-protocol.c $(MS_WL)/idle-inhibit-v1-protocol.c
 MS_WL_PKGS = wayland-client wayland-cursor xkbcommon pangocairo pangoft2 fontconfig atk-bridge-2.0 atk gio-unix-2.0 librsvg-2.0 polkit-agent-1
 MS_WL_CFLAGS = $(shell pkg-config --cflags $(MS_WL_PKGS))
 MS_WL_LIBS = $(shell pkg-config --libs $(MS_WL_PKGS)) -ldl
-MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h shell_terminal.h terminal_pty.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h wayland_surface.h surface_glass.h $(wildcard gpu/glass_*.h) desktop_protocol_client.h icon_theme.h icon_raster.h $(wildcard chrome*.h) session_lock.h notice_banner.h session_keyboard_wayland.h polkit_agent.h $(MS_WL)/protocols.stamp
+MS_RENDERER_DEPS = recovery_ui.c json_min.c $(filter-out app_icons_data.h font_w7.h,$(UI_HEADERS)) desktop_ui.h desktop_window_resize.h desktop_geometry.h mobile_geometry.h mobile_home.h mobile_dock.h mobile_overview.h mobile_media.h mobile_pip.h mobile_photo.h mobile_files.h mobile_text.h mobile_text_dialog.h mobile_wifi_prompt.h mobile_bluetooth_pairing.h mobile_link_info.h desktop_files.h desktop_file_dialog.h desktop_file_leaf.h desktop_fixed_ink.h desktop_settings.h mobile_settings.h mobile_glass_settings.h mobile_animations.h desktop_theme.h mobile_theme.h desktop_glass_settings.h desktop_browser.h mobile_browser.h mobile_browser_leaves.h desktop_motion.h desktop_window_light.h desktop_iio.h desktop_motion_android.h desktop_display.h mobile_display.h desktop_downloads.h desktop_system.h mobile_system.h desktop_text.h desktop_accessibility.h desktop_controls.h desktop_radios.h desktop_clipboard.h field_menu.h shell_terminal.h terminal_pty.h desktop_notifications.h mobile_notifications.h desktop_panel.h mobile_panel.h wayland_layout.h wayland_profile.h wayland_backend.h wayland_density.h wayland_surface.h surface_glass.h $(wildcard gpu/glass_*.h) desktop_protocol_client.h icon_theme.h icon_raster.h $(wildcard chrome*.h) session_lock.h notice_banner.h session_keyboard_wayland.h polkit_agent.h $(MS_WL)/protocols.stamp
 .PHONY: wayland wayland-clean
 wayland: mainline-shell mainline-shell-glass-gpu mainline-shell-player mainline-shell-unlock mainline-shell-keyboard mainline-shell-output-modes mainline-web-compositor mainline-shell-audio
 
@@ -296,7 +306,7 @@ mainline-shell-audio: audio_client.c
 	$(CC) $(CFLAGS) $(WP_COMPAT) -std=gnu11 $(shell pkg-config --cflags $(WP_API) json-c) $< $(LDFLAGS) -o $@ $(shell pkg-config --libs $(WP_API) json-c) -lm
 
 
-$(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v1.xml $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_DESKTOP) $(MS_OVERVIEW) $(MS_SESSION_LOCK)
+$(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v1.xml $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml wayland-protocols/wlr-layer-shell-unstable-v1.xml wayland-protocols/wlr-foreign-toplevel-management-unstable-v1.xml $(MS_WINDOW_LIGHT) $(MS_FRACTIONAL_SCALE) $(MS_VIEWPORTER) wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_DESKTOP) $(MS_OVERVIEW) $(MS_SESSION_LOCK) $(MS_IDLE_INHIBIT)
 	mkdir -p $(MS_WL)
 	wayland-scanner client-header wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-client.h
 	wayland-scanner private-code wayland-protocols/virtual-keyboard-unstable-v1.xml $(MS_WL)/virtual-keyboard-protocol.c
@@ -306,6 +316,8 @@ $(MS_WL)/protocols.stamp: Makefile wayland-protocols/virtual-keyboard-unstable-v
 	wayland-scanner private-code $(MS_OVERVIEW) $(MS_WL)/mainline-overview-v1-protocol.c
 	wayland-scanner client-header $(MS_SESSION_LOCK) $(MS_WL)/ext-session-lock-v1-client-protocol.h
 	wayland-scanner private-code $(MS_SESSION_LOCK) $(MS_WL)/ext-session-lock-v1-protocol.c
+	wayland-scanner client-header $(MS_IDLE_INHIBIT) $(MS_WL)/idle-inhibit-v1-client-protocol.h
+	wayland-scanner private-code $(MS_IDLE_INHIBIT) $(MS_WL)/idle-inhibit-v1-protocol.c
 	wayland-scanner client-header wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/wlr-output-management-client-protocol.h
 	wayland-scanner private-code wayland-protocols/wlr-output-management-unstable-v1.xml $(MS_WL)/wlr-output-management-protocol.c
 	wayland-scanner client-header $(WAYLAND_PROTOCOLS)/stable/presentation-time/presentation-time.xml $(MS_WL)/presentation-time-client-protocol.h

@@ -3,31 +3,40 @@
 """Exercise native mobile gallery, editor and theme storage in a private seat."""
 import argparse
 from contextlib import ExitStack
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 from PIL import Image
 
+from test_desktop_fractional_scale import ID, committed_buffers
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def preview_label(path, layout):
-    # This fixture uses a 360 × 640 lp portrait at 2×. The label is in the
-    # right card in the grid and the second full-width row in the list.
-    region = (382, 426, 562, 472) if layout == "tiles" else (144, 444, 320, 491)
+def preview_crop(path, layout, logical, scale):
+    # Terminal sits in the right tile or the second full-width list row.
+    left = 191 + (logical[0] - 360) // 2 if layout == "tiles" else 72
+    top, height = (213, 23) if layout == "tiles" else (222, 24)
+    region = tuple(round(extent * scale) for extent in (left, top, left + 90, top + height))
     with Image.open(path) as frame:
-        if frame.size != (720, 1280):
-            return ""
-        crop = io.BytesIO()
-        frame.crop(region).save(crop, format="PNG")
+        if frame.size == tuple(round(extent * scale) for extent in logical):
+            return frame.crop(region).convert("L")
+    return None
+
+
+def preview_label(crop):
+    crop = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
+    encoded = io.BytesIO()
+    crop.save(encoded, format="PNG")
     return subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "7"],
-                          input=crop.getvalue(), capture_output=True, check=True, timeout=5,
+                          input=encoded.getvalue(), capture_output=True, check=True, timeout=5,
                           env=dict(os.environ, OMP_THREAD_LIMIT="1")).stdout.decode().strip()
 
 
@@ -57,7 +66,7 @@ runpy.run_path({str(lib / "files.py")!r}, run_name="__main__")
     return isolated
 
 
-def run(stage, result, volume_picker=False):
+def run(stage, result, volume_picker=False, fractional_preview=False, gpu=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -90,8 +99,14 @@ def run(stage, result, volume_picker=False):
         env.update(MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_MOBILE_SCALE="2",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system", LC_ALL="C.UTF-8", LANG="C.UTF-8",
                    GIO_USE_VFS="local", MAINLINE_TRACE_INPUT="1")
+        log = result / "session.log"
+        if fractional_preview:
+            env.update(WAYLAND_DEBUG="client", MAINLINE_SHELL_PROFILE="1",
+                       MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0")
         session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"],
-                                              env, result / "session.log"))
+                                              env, log))
+        if fractional_preview:
+            env.pop("WAYLAND_DEBUG", None)
         runtime = Path(env["XDG_RUNTIME_DIR"])
         display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*")
                                          if path.is_socket()), None), "private Wayland", session)
@@ -193,7 +208,8 @@ def run(stage, result, volume_picker=False):
 
             def presented():
                 subprocess.run(["grim", path], env=env, check=True, timeout=4)
-                if preview_label(path, layout) == "Terminal":
+                cropped = preview_crop(path, layout, (360, 640), 2)
+                if cropped is not None and preview_label(cropped) == "Terminal":
                     return True
                 if not first.exists():
                     shutil.copyfile(path, first)
@@ -322,6 +338,96 @@ def run(stage, result, volume_picker=False):
         tap(page("Settings"), "Appearance")
         tap(page("Appearance"), "Theme")
         themes = page("Theme")
+        if fractional_preview:
+            tap(themes, "Edit current theme", 48)
+            editor = page("Theme editor")
+            tap(editor, "Tiles", 48)
+            phases = {}
+
+            def preview_phase(label, layout, logical, scale, transform):
+                mode = tuple(round(v * scale) for v in logical)
+                offset = log.stat().st_size
+                numerator = round(scale * 120)
+                source_mode = mode if transform == "normal" else mode[::-1]
+                subprocess.run(["wlr-randr", "--output", head["name"], "--custom-mode",
+                                f"{source_mode[0]}x{source_mode[1]}@60Hz", "--transform", transform,
+                                "--scale", str(scale)], env=env, check=True, timeout=5)
+
+                def committed():
+                    trace = log.read_text(errors="replace")
+                    layer = re.search(r'\.get_layer_surface\(new id zwlr_layer_surface_v1' + ID
+                                      + r', (wl_surface' + ID + r'), [^\n]+, "mainline-shell"\)', trace)
+                    if not layer:
+                        return None
+                    start = len(committed_buffers(trace[:offset], layer[1]))
+                    return next((frame for frame in committed_buffers(trace, layer[1])[start:]
+                                 if frame["shm"] == mode and frame["preferred_scale"] == numerator
+                                 and frame["buffer_scale"] == 1 and frame["destination"] == logical), None)
+
+                frame = wait_for(committed, f"committed {label} preview at output scale", session)
+                state = output()
+                assert state["scale"] == scale and state["transform"] == transform, state
+                assert tuple(state["rect"][key] for key in ("width", "height")) == logical, state
+                controls = {name: bounds(editor, name, 48) for name in ("Colors", "Tiles", "Save")}
+                assert all(x >= 0 and y >= 0 and x + w <= logical[0] and y + h <= logical[1]
+                           for x, y, w, h in controls.values()), controls
+                if logical == (360, 640) and "tiles-baseline" in phases:
+                    assert controls == phases["tiles-baseline"]["controls_lp"], controls
+
+                glass = None
+                if gpu:
+                    def presented():
+                        fresh = log.read_text(errors="replace")[offset:]
+                        for sample in fresh.splitlines():
+                            match = re.match(r"shell-profile glass frame=(\d+) ", sample)
+                            if (match and f"canvas_scale={numerator} " in sample
+                                    and f"requested_rows={mode[1]} " in sample
+                                    and f"shell-profile presented frame={match[1]} " in fresh):
+                                return sample
+                        return None
+
+                    glass = wait_for(presented, f"GLES glass presented at {label}", session)
+                path = result / f"{label}.png"
+
+                def painted():
+                    subprocess.run(["grim", "-o", head["name"], path], env=env, check=True, timeout=4)
+                    cropped = preview_crop(path, layout, logical, scale)
+                    if cropped is None or preview_label(cropped) != "Terminal":
+                        return None
+                    cropped.save(result / f"{label}-ink.png")
+                    # Measure the solid ink; the translucent pane can change
+                    # the luminance of partially covered antialiased edges.
+                    mask = cropped.point(lambda level: 255 if level < 90 else 0)
+                    ink = mask.histogram()[255]
+                    assert ink >= 90 * scale ** 2, (label, ink)
+                    return {"label": "Terminal", "bounds_px": mask.getbbox(), "ink_pixels": ink,
+                            "sha256": hashlib.sha256(mask.tobytes()).hexdigest()}
+
+                phases[label] = {"buffer": frame, "controls_lp": controls,
+                                 "preview": wait_for(painted, f"Terminal painted in {label}", session)}
+                if glass:
+                    phases[label]["glass"] = glass
+
+            # The first command changes orientation, so even the 2× baseline
+            # must have a fresh commit with a new output configuration.
+            preview_phase("tiles-baseline", "tiles", (360, 640), 2, "270")
+            for label, scale, logical, transform in (
+                ("tiles-125", 1.25, (360, 640), "270"),
+                ("tiles-150", 1.5, (360, 640), "270"),
+                ("tiles-100", 1, (360, 640), "270"),
+                ("tiles-landscape", 1.5, (640, 360), "normal"),
+                ("tiles-return", 2, (360, 640), "90"),
+            ):
+                preview_phase(label, "tiles", logical, scale, transform)
+            assert phases["tiles-baseline"]["preview"] == phases["tiles-return"]["preview"], phases
+            scroll(120, 420, 80)
+            tap(editor, "List", 48)
+            scroll(120, 300, -100)
+            preview_phase("list-125", "list", (360, 640), 1.25, "90")
+            preview_phase("list-200", "list", (360, 640), 2, "90")
+            tap(editor, "Back", 48)
+            active("Daylight")
+            return {"preview_phases": phases, "gpu_requested": gpu, "returned_to_gallery": True}
         portrait = {name: bounds(themes, name, 48) for name in ("Back", "Edit current theme", "Add a theme from a file")}
         # The editor has one entry: no unlabelled key repeats it in the header.
         assert find(themes, "Create theme") is None
@@ -432,11 +538,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
-    parser.add_argument("--volume-picker", action="store_true", help="Run the delayed mobile Files volume regression")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--volume-picker", action="store_true", help="Run the delayed mobile Files volume regression")
+    group.add_argument("--fractional-preview", action="store_true",
+                       help="Keep the live theme preview through output scale and orientation changes")
+    parser.add_argument("--gpu", action="store_true", help="Use the GLES glass helper for the fractional preview")
     args = parser.parse_args()
+    if args.gpu and not args.fractional_preview:
+        parser.error("--gpu requires --fractional-preview")
     result = args.results.resolve()
     result.mkdir(parents=True, exist_ok=True)
-    report = run(args.stage.resolve(), result, args.volume_picker)
+    report = run(args.stage.resolve(), result, args.volume_picker, args.fractional_preview, args.gpu)
     (result / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
 

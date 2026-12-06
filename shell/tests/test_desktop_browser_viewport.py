@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Drive a real native Browser and WebKit CSS resize/interaction fixture."""
+"""Drive the native Browser and its Chromium CSS resize/interaction fixture."""
 import argparse
 from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import select
 import subprocess
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from private_bus import start_private_test
+from test_desktop_fractional_scale import committed_buffers, foreground_samples
 from test_motion_wayland import process
 from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
@@ -25,7 +27,7 @@ OUTPUT = "HEADLESS-1"
 APP_ID = "org.dodaskot.MainlineShell.Browser"
 COMPACT = (24, 86, 134)
 WIDE = (21, 128, 61)
-DOWNLOAD = b"WebKit native viewport download fixture\n"
+DOWNLOAD = b"Native Browser viewport download fixture\n"
 KEYS = {symbol: code for row, start in (("1234567890", 2), ("qwertyuiop", 16),
                                        ("asdfghjkl", 30), ("zxcvbnm", 44))
         for code, symbol in enumerate(row, start)}
@@ -93,7 +95,7 @@ class LocalPage(BaseHTTPRequestHandler):
         pass
 
 
-def exercise(stage, artifacts, check_4k, helper=False):
+def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=None, theme="daylight"):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -102,13 +104,15 @@ def exercise(stage, artifacts, check_4k, helper=False):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell"
     settings.mkdir(parents=True, mode=0o700)
-    (settings / "settings.json").write_text(json.dumps({"theme":"daylight","language":0,"animation":5,
-                                                       "effects":2,"glass_gpu":helper}))
+    prefs = {"theme": theme, "language": 0, "animation": 5, "effects": 2, "glass_gpu": helper}
+    if density:
+        prefs["glass_motion"] = False
+    (settings / "settings.json").write_text(json.dumps(prefs))
     (settings.parent / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if helper else "0",
                MAINLINE_SHELL_PROFILE="1",
-               WLR_HEADLESS_OUTPUTS="1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
+               WLR_HEADLESS_OUTPUTS="2" if density else "1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                MAINLINE_SHELL_BROWSER_HOST_RULES="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus",
                     "--object-path", "/org/a11y/bus", "--method", "org.freedesktop.DBus.Properties.Set",
@@ -136,14 +140,25 @@ def exercise(stage, artifacts, check_4k, helper=False):
             run("wlr-randr", "--output", OUTPUT, "--custom-mode", f"{width}x{height}@60Hz")
             view_size[:] = [width, height]
 
-        mode(*view_size)
+        if density:
+            left_scale, right_x = ("2", 1280) if reference else ("1", 2560)
+            run("wlr-randr", "--output", "HEADLESS-2", "--custom-mode", "2560x1440@60Hz", "--scale", left_scale,
+                "--pos", "0,0", "--output", OUTPUT, "--custom-mode", "2560x1920@60Hz", "--transform", "90",
+                "--scale", "2" if reference else "1.25", "--pos", f"{right_x},0")
+            run(lib / "mainline-desktop-control", "focus-output", OUTPUT if reference else "HEADLESS-2")
+        else:
+            mode(*view_size)
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+        app_env = dict(env, MAINLINE_SHELL_SIZE="680x620" if density else "540x520")
+        if density:
+            app_env.update(WAYLAND_DEBUG="client", MAINLINE_MATERIAL_TRACE=str(artifacts / "material.log"),
+                           MAINLINE_MATERIAL_TEXT="ceramic" if helper else "normal")
         app = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "browser"],
-                                          dict(env, MAINLINE_SHELL_SIZE="540x520"), artifacts / "browser.log"))
+                                          app_env, artifacts / "browser.log"))
         control = lib / "mainline-desktop-control"
 
         def window():
@@ -176,7 +191,12 @@ def exercise(stage, artifacts, check_4k, helper=False):
                 return
 
         def move(x, y):
-            pointer.send(f"move {x} {y} {view_size[0]} {view_size[1]}")
+            extent = view_size
+            if density:
+                outputs = [entry["rect"] for entry in json.loads(run(control, "state"))["outputs"]]
+                extent = (max(rect["x"] + rect["width"] for rect in outputs),
+                          max(rect["y"] + rect["height"] for rect in outputs))
+            pointer.send(f"move {x} {y} {extent[0]} {extent[1]}")
 
         def click(x, y):
             move(x, y)
@@ -231,7 +251,7 @@ def exercise(stage, artifacts, check_4k, helper=False):
             wide = box["width"] >= 1000
             expected = {"width": [str(box["width"])], "height": [str(box["height"])], "wide": [str(int(wide))]}
             try:
-                wait_for(lambda: ("/viewport", expected) in http.requests, f"{label} real WebKit CSS viewport", app)
+                wait_for(lambda: ("/viewport", expected) in http.requests, f"{label} real Chromium CSS viewport", app)
             except RuntimeError:
                 (artifacts / "http-requests.json").write_text(json.dumps(http.requests, indent=2) + "\n")
                 capture(f"{label}-failure")
@@ -242,15 +262,169 @@ def exercise(stage, artifacts, check_4k, helper=False):
                 samples = (frame.getpixel((box["x"] + x, box["y"] + box["height"] // 3))
                            for x in (100, box["width"] - 100))
                 return frame if all(all(abs(c - g) <= 5 for c, g in zip(sample, color)) for sample in samples) else None
-            wait_for(visible, f"{label} WebKit media-query repaint", app)
+            wait_for(visible, f"{label} Chromium media-query repaint", app)
             result[label] = {"window": row["rect"], "viewport": box, "reported": expected,
                              "first_visible_ms": round((time.monotonic() - began) * 1000)}
             return box
 
         address_name = "Search or type an address"
         control_box("YouTube")
+        if density:
+            trace = artifacts / "browser.log"
+            material = artifacts / "material.log"
+
+            def sample(output, percentage):
+                def ready():
+                    view = window()
+                    if not view or view["output"] != output:
+                        return None
+                    log = trace.read_text()
+                    frames = committed_buffers(log)
+                    if not frames or (helper and ("glass on the GPU:" not in log or len(frames) < 3)):
+                        return None
+                    frame = frames[-1]
+                    expected = tuple((size * percentage + 50) // 100 for size in (680, 620))
+                    return frame if frame["preferred_scale"] == percentage * 120 // 100 and frame["shm"] == expected else None
+                return wait_for(ready, f"Browser on {output}, {percentage}%", app)
+
+            buffers = {}
+            if not reference:
+                buffers[100] = sample("HEADLESS-2", 100)
+                run(control, "window", str(window()["id"]), "move", OUTPUT)
+                buffers[125] = sample(OUTPUT, 125)
+                run("wlr-randr", "--output", OUTPUT, "--scale", "1.5")
+                buffers[150] = sample(OUTPUT, 150)
+                run("wlr-randr", "--output", OUTPUT, "--scale", "2")
+            buffers[200] = sample(OUTPUT, 200)
+            output = next(o["rect"] for o in json.loads(run(control, "state"))["outputs"] if o["name"] == OUTPUT)
+            target = output["x"] + 140, output["y"] + 300
+            current = rect("Browser")
+            if (current["x"], current["y"]) != target:
+                before = trace.read_text().count(".move(wl_seat")
+                move(current["x"] + 78, current["y"] + 20)
+                pointer.send("press")
+                wait_for(lambda: trace.read_text().count(".move(wl_seat") > before, "Browser move request", app)
+                run(control, "state")
+                move(target[0] + 78, target[1] + 20)
+                pointer.send("release")
+                wait_for(lambda: (window()["rect"]["x"], window()["rect"]["y"]) == target,
+                         "matching Browser capture position", app)
+            move(output["x"] + 80, output["y"] + 80)
+
+            shortcuts = ("YouTube", "Wikipedia", "GitHub", "Google")
+            fields = {"Toolbar address": control_box(address_name),
+                      "Start address": control_box(address_name, lower=True)}
+            boxes = {name: control_box(name) for name in (*shortcuts, "Home", "Close window")}
+            assert fields["Toolbar address"].y < fields["Start address"].y
+            assert all(area.height == 40 for area in fields.values()) and boxes["Close window"].height == 40
+            bounds = rect("Browser")
+            capture("browser")
+            regions, expected = {}, {}
+            for name in shortcuts:
+                b = boxes[name]
+                regions[name] = (2 * (b.x + 6), 2 * (b.y + 55), 2 * (b.x + b.width - 6), 2 * (b.y + 81))
+                expected[2 * (b.x + 8), 2 * (b.y + 58), 36] = name
+            for name, field in fields.items():
+                regions[name] = (2 * (field.x + 32), 2 * (field.y + 6),
+                                 2 * (field.x + min(field.width - 7, 235)), 2 * (field.y + 35))
+                expected[2 * (field.x + 36), 2 * field.y, 80] = name
+            for name in ("Home", "Close window"):
+                b = boxes[name]
+                regions[name] = (2 * (b.x + 8), 2 * (b.y + 8), 2 * (b.x + 32), 2 * (b.y + 32))
+            labels, scales = {}, set()
+            for line in material.read_text().splitlines():
+                if line.startswith("browser-foreground "):
+                    _, x, y, width, height, scale, face, digest = line.split()
+                    scales.add(float(scale))
+                    name = expected.get((int(x), int(y), int(height)))
+                    if name and float(scale) == 2:
+                        labels[name] = [int(width), face, digest]
+            assert set(labels) == set(expected.values()), labels
+            assert {percentage / 100 for percentage in buffers} <= scales, scales
+
+            def entries():
+                found = []
+                for line in material.read_text().splitlines():
+                    if line.startswith("browser-entry "):
+                        _, x, y, width, height, scale, origin, caret, anchor, thickness, digest = line.split()
+                        found.append({"box": list(map(int, (x, y, width, height))), "scale": float(scale),
+                                      "origin": int(origin), "caret": int(caret), "anchor": int(anchor),
+                                      "thickness": int(thickness), "digest": digest})
+                return found
+
+            def visible_caret(name, caret):
+                x, y, _, _ = caret["box"]
+                x += 2 * (bounds["x"] - output["x"]) + caret["origin"] + caret["caret"]
+                y += 2 * (bounds["y"] - output["y"]) + 20
+                area = (x - 3, y, x + 5, y + 40)
+                previous = capture(f"caret-reference-{name}").crop(area)
+
+                def blink():
+                    now = capture(f"caret-blink-{name}").crop(area)
+                    diff = ImageChops.difference(previous, now)
+                    columns = [i for i in range(diff.width)
+                               if sum(max(diff.getpixel((i, j))) > 22 for j in range(diff.height)) >= 30]
+                    return columns if columns == [3, 4] else None
+
+                return wait_for(blink, f"two painted caret pixels in {name}", app)
+
+            edits = {}
+            for name, lower, text in (("Toolbar address", False, "fixture"), ("Start address", True, "middle")):
+                area = click_control(address_name, lower=lower)
+                base_count = len(entries())
+                type_text(text)
+                wait_for(lambda: (lines := entries()) and len(lines) > base_count and lines[-1]["caret"] > 55,
+                         "typed text in Browser address", app)
+                shortcut(4, KEYS["a"])
+                selected = wait_for(lambda: (lines := entries()) and lines[-1]["anchor"] != lines[-1]["caret"] and lines[-1],
+                                    "selected Browser address", app)
+                assert selected["box"][:2] == [2 * (area.x + 36), 2 * area.y] and selected["scale"] == 2, selected
+                assert selected["thickness"] == 2 and selected["origin"] == 0, selected
+                capture(f"selected-{name.split()[0].lower()}")
+                replay(("k 106 1", "k 106 0"))  # Right collapses selection at the end.
+                caret = wait_for(lambda: (lines := entries()) and lines[-1]["anchor"] == lines[-1]["caret"]
+                                 and lines[-1]["caret"] == selected["caret"] and lines[-1], "repositioned caret", app)
+                assert caret["digest"] == selected["digest"] and caret["thickness"] == 2, caret
+                edits[name] = {"selected": selected, "caret": caret, "painted_caret": visible_caret(name.split()[0], caret)}
+                replay(("k 1 1", "k 1 0"))
+            click_control(address_name)
+            type_text("fixture.example/" * 9)
+            scrolling = wait_for(lambda: (lines := entries()) and lines[-1]["origin"] < -20 and lines[-1],
+                                 "final-pixel address scroll", app)
+            assert scrolling["origin"] + scrolling["caret"] == scrolling["box"][2] - scrolling["thickness"]
+            capture("address-overflow")
+            result = {"buffers": buffers, "labels": labels, "regions": regions, "scales": sorted(scales),
+                      "edits": edits, "scrolling": scrolling, "window": bounds, "output": output}
+            if reference:
+                earlier = json.loads(reference.read_text())
+                for key in ("labels", "edits", "scrolling"):
+                    assert result[key] == earlier[key], (key, result[key], earlier[key])
+                overlap = {}
+                for name, region in regions.items():
+                    icon = name in ("Home", "Close window")
+                    options = dict(light_ink=theme != "daylight", coverage=0.35 if icon else 0.8,
+                                   local_background=helper and not icon)
+                    a, b = [foreground_samples(path, receipt["window"], receipt["output"], {name: region}, **options)[name]
+                            for path, receipt in ((artifacts / "browser.png", result),
+                                                  (reference.with_name("browser.png"), earlier))]
+                    overlap[name] = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
+                result["painted_overlap"] = overlap
+                assert min(overlap.values()) >= 0.90, overlap
+            (artifacts / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+            return
         close = control_box("Close window")
         assert close.height == 40
+        gpu_frame = None
+        if helper:
+            def presented_glass():
+                log = (artifacts / "browser.log").read_text()
+                glass = set(re.findall(r"^shell-profile glass frame=(\d+) ", log, re.M))
+                frames = re.findall(r"^shell-profile presented frame=(\d+) ", log, re.M)
+                return next((int(frame) for frame in frames if frame in glass), None)
+
+            # The helper hello precedes CPU warm-up frames. Wait for a GPU frame
+            # to be presented before comparing the inactive field pixel for pixel.
+            gpu_frame = wait_for(presented_glass, "presented GPU Browser glass", app)
         start = capture("start-compact")
         top = click_control(address_name)
         center = control_box(address_name, lower=True)
@@ -279,7 +453,8 @@ def exercise(stage, artifacts, check_4k, helper=False):
         replay(("k 102 1", "k 102 0", "k 111 1", "k 111 0"))  # Home, Delete
         type_text("\n")
         address_height = top.height
-        result["chrome"] = {"address_height_lp": address_height, "toolbar_correct": True}
+        result["chrome"] = {"address_height_lp": address_height, "toolbar_correct": True,
+                            "first_gpu_presentation": gpu_frame}
         page_ready("compact", 540, 520, time.monotonic())
         identifier = str(window()["id"])
         began = time.monotonic()
@@ -333,7 +508,7 @@ def exercise(stage, artifacts, check_4k, helper=False):
             frame = capture("right-link")
             pixel = frame.getpixel((restored["x"] + 320, restored["y"] + restored["height"] // 2))
             return frame if min(pixel) > 240 else None
-        wait_for(right_frame, "linked WebKit page visible", app)
+        wait_for(right_frame, "linked Chromium page visible", app)
         result["restored"]["lower_right_link"] = True
         shortcut(8, 105)  # Alt+Left
         page_ready("history-restored", 540, 520, time.monotonic())
@@ -353,7 +528,7 @@ def exercise(stage, artifacts, check_4k, helper=False):
         assert "glass on the GPU" in (artifacts / "browser.log").read_text()
     result["chrome"]["gpu_material"] = helper
     (artifacts / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("PASS native Browser chrome, tab navigation, rounded page and responsive WebKit CSS viewport")
+    print("PASS native Browser chrome, tab navigation, rounded page and responsive Chromium CSS viewport")
 
 
 if __name__ == "__main__":
@@ -363,6 +538,10 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--4k", dest="check_4k", action="store_true")
     parser.add_argument("--gpu", action="store_true", help="Use and verify the Shell glass GPU helper")
+    parser.add_argument("--density", action="store_true", help="Move the Browser across mixed-DPI outputs")
+    parser.add_argument("--density-reference", type=Path, help="Compare uniform double scale to a mixed-DPI result.json")
+    parser.add_argument("--theme", choices=("daylight", "graphite", "aurora", "amoled"), default="daylight")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.check_4k, args.gpu)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.check_4k, args.gpu,
+             args.density or bool(args.density_reference), args.density_reference, args.theme)

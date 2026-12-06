@@ -189,7 +189,7 @@ def exercise(stage, out):
                                                    f'dock control {name} on {output}', chrome)
             width_out, height_out = (LARGE_WIDTH, LARGE_HEIGHT) if output == LEFT else (NARROW_WIDTH, NARROW_HEIGHT)
             origin_x = 0 if output == LEFT else LARGE_WIDTH
-            # The fixed dock floats DOCK_GAP above the output edge and reserves its frame and the gap.
+            # The fixed dock floats DOCK_GAP above the output edge.
             return (origin_x + (width_out-fw)//2 + x + width//2, height_out-DOCK_GAP-fh+y+height//2), fh+DOCK_GAP
 
         def local(point, output):
@@ -274,15 +274,19 @@ def exercise(stage, out):
 
         manage(overlap, 'focus')
         manage(overlap, 'maximize')
-        expected = {'x': 0, 'y': TOP, 'width': LARGE_WIDTH, 'height': LARGE_HEIGHT-TOP-dock_height}
-        maximized = wait_for(lambda: entry if (entry := window(overlap))['maximized'] and entry['rect'] == expected else None,
-                             'maximized workarea leaves permanent dock reservation', compositor)
+        expected = {'x': 0, 'y': TOP, 'width': LARGE_WIDTH, 'height': LARGE_HEIGHT-TOP}
+        try:
+            maximized = wait_for(lambda: entry if (entry := window(overlap))['maximized'] and entry['rect'] == expected else None,
+                                 'maximized client fills the output below the top bar', compositor)
+        except RuntimeError as error:
+            raise AssertionError((expected, window(overlap))) from error
         expanded = snapshot(LEFT, '05-maximized-workarea')
-        # The fixed dock casts a 14-pixel soft shadow upwards onto the client.
-        assert expanded.getpixel((LARGE_WIDTH//2, LARGE_HEIGHT-dock_height-20)) == COLOURS[overlap]
+        for side in (12, LARGE_WIDTH-12):
+            assert expanded.getpixel((side,left_dock[1])) == COLOURS[overlap]
+            assert expanded.getpixel((side,LARGE_HEIGHT-2)) == COLOURS[overlap]
         assert expanded.getpixel(left_dock) != COLOURS[overlap]
         click(left_dock)
-        wait_for(loaded_popup, 'visible dock button remains clickable beside a maximized client', chrome)
+        wait_for(loaded_popup, 'visible dock button remains clickable over a maximized client', chrome)
         keyboard_key(1)
         wait_for(lambda: not loaded_popup(), 'dismiss maximized overview', chrome)
         focused_key(logs[overlap], 32, 'd')
@@ -291,8 +295,31 @@ def exercise(stage, out):
         manage(overlap, 'fullscreen')
         fullscreen = wait_for(lambda: entry if (entry := window(overlap))['fullscreen'] and entry['rect'] == {
             'x': 0, 'y': 0, 'width': LARGE_WIDTH, 'height': LARGE_HEIGHT} else None, 'left fullscreen on its own output', compositor)
-        frame = snapshot(LEFT, '07-fullscreen-left')
-        assert all(frame.getpixel(point) == COLOURS[overlap] for point in (left_dock, search, (18, 8)))
+        def fullscreen_frame():
+            image = snapshot(LEFT, '07-fullscreen-left')
+            # The app still covers the full output outside the dock.
+            if all(image.getpixel(point) == COLOURS[overlap]
+                   for point in ((18, 8), (12, LARGE_HEIGHT-2), (LARGE_WIDTH-12, LARGE_HEIGHT-2))):
+                return image
+
+        frame = wait_for(fullscreen_frame, 'fullscreen window painted to all output edges', compositor)
+        assert all(frame.getpixel(point) != COLOURS[overlap] for point in (left_dock, search)), "fullscreen obscures the dock"
+        press_count = len(read_events(logs[overlap]))
+        click(search)
+        wait_for(loaded_launcher, 'dock opens the launcher over fullscreen', chrome)
+        launcher_frame = snapshot(LEFT, '07-fullscreen-with-launcher')
+        assert launcher_frame.getpixel(left_dock) != COLOURS[overlap], 'launcher hides the dock'
+        assert not any('press' in event for event in read_events(logs[overlap])[press_count:])
+        keyboard_key(1)
+        wait_for(lambda: not loaded_launcher(), 'dismiss fullscreen launcher', chrome)
+        focused_key(logs[overlap], 33, 'f')
+        click(left_dock)
+        wait_for(loaded_popup, 'dock opens overview over fullscreen', chrome)
+        keyboard_key(1)
+        wait_for(lambda: not loaded_popup(), 'dismiss fullscreen overview', chrome)
+        click((12, LARGE_HEIGHT-2))
+        wait_for(lambda: any('press' in event for event in read_events(logs[overlap])[press_count:]),
+                 'fullscreen window remains clickable beside the dock', compositor)
         second = snapshot(RIGHT, '07-neighbor-during-fullscreen')
         assert second.getpixel(local(right_dock, RIGHT)) == neighbor_panel
         click(right_dock)
@@ -337,6 +364,7 @@ def exercise(stage, out):
 
         report.update(maximized=maximized, fullscreen=fullscreen, fullscreen_neighbor_pixel=list(neighbor_panel),
                       visible_click_and_popup_reopen=True, unrelated_window_receives_input=True, focus_restored=True,
+                      fullscreen_dock_visible=True, fullscreen_dock_input=True,
                       shell_popup_above_x11=list(intersection))
         (out / 'receipt.json').write_text(json.dumps(report, indent=2) + '\n')
         print('PASS dock stacking, workarea, per-output fullscreen, popovers and actual client input')

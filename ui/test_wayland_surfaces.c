@@ -49,7 +49,7 @@ static void click(ShellWlSurface *s,double x,double y){
 }
 
 int main(void){
-    canvas_set_density(3);
+    canvas_set_density(CANVAS_SCALE_REFERENCE);
     App *a=calloc(1,sizeof(*a));assert(a);initialize(a);
     desktop_mode=true;shell_wl.app=a;shell_wl.page.width=540;shell_wl.page.height=1200;shell_wl.page.scale=1;
     shell_wl.page.surface=(struct wl_surface *)0x100;

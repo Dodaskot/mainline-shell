@@ -11,6 +11,7 @@ import select
 import subprocess
 
 from private_bus import start_private_test
+from test_desktop_fractional_scale import committed_buffers, foreground_samples
 from test_motion_wayland import process
 from test_native_bindings import build_input
 from test_sway_session import VirtualPointer, wait_for
@@ -26,7 +27,7 @@ MODES = {
 BUILTINS = ("Files", "Browser", "Terminal", "Player")
 
 
-def exercise(stage, out, mode, measure_only):
+def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=False, theme="daylight"):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -34,24 +35,33 @@ def exercise(stage, out, mode, measure_only):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     lib = stage / "lib/mainline-shell"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
-               MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_GPU="0", WLR_HEADLESS_OUTPUTS="1",
-               MAINLINE_SHELL_SIZE="520x440", GDK_BACKEND="wayland", LC_ALL="C.UTF-8", LANGUAGE="en",
+               MAINLINE_SHELL_DESKTOP="1", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
+               WLR_HEADLESS_OUTPUTS="2" if density else "1", MAINLINE_SHELL_SIZE="680x620" if density else "520x440",
+               GDK_BACKEND="wayland", LC_ALL="C.UTF-8", LANGUAGE="en",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system", GTK_USE_PORTAL="0",
                PATH=f"{stage / 'bin'}:{os.environ['PATH']}")
     env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
     config = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
-    (config / "settings.json").write_text('{"theme":"daylight","language":0,"effects":2,"animation":5}')
+    settings = {"theme": theme, "language": 0, "effects": 2, "animation": 5}
+    if density:
+        settings["glass_motion"] = False
+    (config / "settings.json").write_text(json.dumps(settings))
     (config / "desktop.json").write_text('{"panel_defaults":{"height":38,"dock_mode":"always"}}')
     applications = Path(env["XDG_DATA_HOME"]) / "applications"
     applications.mkdir(parents=True)
     app_data = runtime / "empty-system-data"
     app_data.mkdir()
     launched = runtime / "launched"
+    icon = runtime / "sample.svg"
+    if density:
+        icon.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+                        '<path fill="#dc243a" d="M5 8h54v48H5z"/><path fill="#34d878" d="M16 48l19-30 13 30z"/></svg>')
     for i in range(32):
         command = f"/usr/bin/touch {launched}" if i == 0 else "/usr/bin/true"
         (applications / f"org.mainline.Sample{i:02}.desktop").write_text(
-            f"[Desktop Entry]\nType=Application\nName=Sample application {i:02}\nExec={command}\n")
+            f"[Desktop Entry]\nType=Application\nName=Sample application {i:02}\nExec={command}\n"
+            + (f"Icon={icon}\n" if density and i == 0 else ""))
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus",
                     "--method", "org.freedesktop.DBus.Properties.Set", "org.a11y.Status", "IsEnabled", "<true>"],
                    stdout=subprocess.DEVNULL, check=True, timeout=4)
@@ -76,15 +86,22 @@ def exercise(stage, out, mode, measure_only):
 
         def workarea():
             rect = display()["rect"]
-            return dict(rect, y=rect["y"] + 42, height=rect["height"] - 42 - 94)  # panel 38 + its 4 gap
+            return dict(rect, y=rect["y"] + 42, height=rect["height"] - 42)  # panel 38 + its 4 gap
 
         def window():
             return next((entry for entry in state()["windows"] if entry["app"] == "org.dodaskot.MainlineShell"
                          and entry["rect"]["width"]), None)
 
-        run("wlr-randr", "--output", OUTPUT, "--custom-mode", f"{physical}@60Hz", "--transform", transform,
-            "--scale", scale, "--pos", "0,0")
-        if not measure_only:
+        if density:
+            left_scale, left_width = ("2", 1280) if reference else ("1", 2560)
+            run("wlr-randr", "--output", "HEADLESS-2", "--custom-mode", "2560x1440@60Hz",
+                "--scale", left_scale, "--pos", "0,0", "--output", OUTPUT, "--custom-mode", "2560x1920@60Hz",
+                "--transform", "90", "--scale", "2" if reference else "1.25", "--pos", f"{left_width},0")
+            run(lib / "mainline-desktop-control", "focus-output", OUTPUT if reference else "HEADLESS-2")
+        else:
+            run("wlr-randr", "--output", OUTPUT, "--custom-mode", f"{physical}@60Hz", "--transform", transform,
+                "--scale", scale, "--pos", "0,0")
+        if not measure_only and not density:
             stack.enter_context(process([lib / "native-session-start"], env, out / "chrome.log"))
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         keyboard = stack.enter_context(subprocess.Popen([build_input(runtime)], env=env, stdin=subprocess.PIPE,
@@ -93,6 +110,8 @@ def exercise(stage, out, mode, measure_only):
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
         client = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "home"],
                                              dict(env, MAINLINE_SHELL_PROFILE="1", WAYLAND_DEBUG="client",
+                                                  MAINLINE_MATERIAL_TRACE=str(out / "material.log"),
+                                                  MAINLINE_MATERIAL_TEXT="ceramic" if gpu else "normal",
                                                   XDG_DATA_DIRS=str(app_data)),
                                              out / "home.log"))
 
@@ -123,7 +142,12 @@ def exercise(stage, out, mode, measure_only):
             return {name: wait_for(lambda: box(name), name, client) for name in names}
 
         def move(x, y):
-            pointer.send(f"move {x} {y} {size[0]} {size[1]}")
+            extent = size
+            if density:
+                outputs = [entry["rect"] for entry in state()["outputs"]]
+                extent = (max(rect["x"] + rect["width"] for rect in outputs),
+                          max(rect["y"] + rect["height"] for rect in outputs))
+            pointer.send(f"move {x} {y} {extent[0]} {extent[1]}")
 
         def click(name):
             x, y, w, h = geometry((name,))[name]
@@ -156,6 +180,127 @@ def exercise(stage, out, mode, measure_only):
                 raise RuntimeError(f"{error}. Original {original}; latest {window()}; controls {list(controls())}") from error
 
         original = wait_for(window, "native floating Home", client)
+        if density:
+            def sample(output, percentage):
+                def ready():
+                    view = window()
+                    if not view or view["output"] != output:
+                        return None
+                    trace = (out / "home.log").read_text()
+                    frames = committed_buffers(trace)
+                    if not frames or (gpu and ("glass on the GPU:" not in trace or len(frames) < 3)):
+                        return None
+                    frame = frames[-1]
+                    expected = tuple((dimension * percentage + 50) // 100 for dimension in (680, 620))
+                    return frame if frame["preferred_scale"] == percentage * 120 // 100 and frame["shm"] == expected else None
+                return wait_for(ready, f"Home on {output}, {percentage}%", client)
+
+            buffers = {}
+            if not reference:
+                buffers[100] = sample("HEADLESS-2", 100)
+                run(lib / "mainline-desktop-control", "window", str(original["id"]), "move", OUTPUT)
+                buffers[125] = sample(OUTPUT, 125)
+                run("wlr-randr", "--output", OUTPUT, "--scale", "1.5")
+                buffers[150] = sample(OUTPUT, 150)
+                run("wlr-randr", "--output", OUTPUT, "--scale", "2")
+            buffers[200] = sample(OUTPUT, 200)
+            # Run both density profiles over the same part of the output. The
+            # compositor can clamp the transferred window to an output edge.
+            bounds = display()["rect"]
+            target = (bounds["x"] + 140, bounds["y"] + 300)
+            current = window()["rect"]
+            if (current["x"], current["y"]) != target:
+                wayland_log = out / "home.log"
+                before = wayland_log.read_text().count(".move(wl_seat")
+                move(current["x"] + 190, current["y"] + 20)
+                pointer.send("press")
+                wait_for(lambda: wayland_log.read_text().count(".move(wl_seat") > before, "Home move request", client)
+                state()  # Round trip before motion, after the client requests the compositor grab.
+                move(target[0] + 190, target[1] + 20)
+                pointer.send("release")
+                wait_for(lambda: (window()["rect"]["x"], window()["rect"]["y"]) == target,
+                         "matching Home capture position", client)
+            move(bounds["x"] + 80, bounds["y"] + 80)
+            for app in (False, True):
+                route = "apps" if app else "home"
+                if app:
+                    click("Search applications")
+                    wait_for(lambda: box("Back") and box("Sample application 00"), "the actual Applications catalog", client)
+                phase_boxes = geometry((*BUILTINS, "Search applications", "Close window"))
+                assert {phase_boxes[name][2:] for name in BUILTINS} == {(192, 128)}, phase_boxes
+                assert all(phase_boxes[name][3] == 40 for name in ("Search applications", "Close window")), phase_boxes
+                regions, expected_labels, expected_symbols = {}, {}, {}
+                for name in (*BUILTINS, *(("Sample application 00",) if app else ())):
+                    x, y, w, _ = geometry((name,))[name]
+                    left, top = (12, 67) if app else (22, 58)
+                    regions[name] = (2 * (x + left - 6), 2 * (y + top + 4), 2 * (x + w - left), 2 * (y + top + 44))
+                    expected_labels[2 * (x + left), 2 * (y + top), 96] = name
+                    left, top, icon_size = ((w - 36) // 2, 24, 36) if app else (22, 27, 24)
+                    px, py, size_px = 2 * (x + left), 2 * (y + top), 2 * icon_size
+                    regions[name + " icon"] = (px - 2, py - 2, px + size_px + 2, py + size_px + 2)
+                    expected_symbols[px, py, size_px] = name
+                x, y, _, h = phase_boxes["Search applications"]
+                left = 40 if app else 42
+                regions["Search applications"] = (2 * (x + left - 6), 2 * (y + 8), 2 * (x + 248), 2 * (y + h - 8))
+                expected_labels[2 * (x + left), 2 * y, 2 * h] = "Search applications"
+                shot = out / f"{route}.png"
+                run("grim", "-l", "1", "-o", OUTPUT, shot)
+                labels, symbols, scales = {}, {}, set()
+                for line in (out / "material.log").read_text().splitlines():
+                    if line.startswith("home-foreground "):
+                        _, x, y, w, h, factor, face, digest = line.split()
+                        scales.add(float(factor))
+                        name = expected_labels.get((int(x), int(y), int(h)))
+                        if name and float(factor) == 2:
+                            labels[name] = [int(w), face, digest]
+                    elif line.startswith("home-symbol "):
+                        _, x, y, px, glyph, kind = line.split()
+                        name = expected_symbols.get(tuple(map(int, (x, y, px))))
+                        if name:
+                            symbols[name] = [glyph, kind]
+                assert set(labels) == set(expected_labels.values()), labels
+                assert set(symbols) == set(expected_symbols.values()), symbols
+                assert all(face == ("ceramic" if gpu else "normal") for _, face, _ in labels.values()), labels
+                if app:
+                    assert symbols["Sample application 00"] == ["app-icon", "xdg"], symbols
+                assert all(symbols[name][1] == "exact" for name in BUILTINS), symbols
+                assert {phase / 100 for phase in buffers} <= scales, scales
+                phases[route] = {
+                    "window": window()["rect"], "output": display()["rect"], "regions": regions,
+                    "labels": labels, "symbols": symbols, "controls": {name: list(box) for name, box in phase_boxes.items()},
+                }
+                if app:
+                    from PIL import Image
+                    rect, display_rect = phases[route]["window"], phases[route]["output"]
+                    left, top, right, bottom = regions["Sample application 00 icon"]
+                    ox, oy = 2 * (rect["x"] - display_rect["x"]), 2 * (rect["y"] - display_rect["y"])
+                    with Image.open(shot) as frame:
+                        rgb = frame.crop((ox + left, oy + top, ox + right, oy + bottom)).convert("RGB").tobytes()
+                    red = green = 0
+                    for r, g, b in zip(rgb[0::3], rgb[1::3], rgb[2::3]):
+                        red += r - g > 70 and r - b > 60
+                        green += g - r > 65 and g - b > 45
+                    assert min(red, green) > 100, (red, green)
+                    phases[route]["xdg_pixels"] = {"red": red, "green": green}
+            if reference:
+                earlier = json.loads(reference.read_text())["phases"]
+                for route, phase in phases.items():
+                    for kind in ("labels", "symbols", "controls"):
+                        assert phase[kind] == earlier[route][kind], (route, kind)
+                    phase["painted_overlap"] = {}
+                    for name in phase["regions"]:
+                        icon_region = name.endswith(" icon")
+                        options = dict(light_ink=theme != "daylight", coverage=0.35 if icon_region else 0.8,
+                                       local_background=gpu and not icon_region)
+                        pair = ((out / f"{route}.png", phase), (reference.with_name(f"{route}.png"), earlier[route]))
+                        a, b = [foreground_samples(path, receipt["window"], receipt["output"],
+                                                   {name: receipt["regions"][name]}, **options)[name]
+                                for path, receipt in pair]
+                        overlap = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
+                        phase["painted_overlap"][name] = overlap
+                        assert overlap >= 0.94, (route, name, overlap)
+            (out / "result.json").write_text(json.dumps({"buffers": buffers, "phases": phases}, indent=2) + "\n")
+            return
         if not measure_only:
             # The dock and topbar map independently. A change in the initial
             # position only proves that one exclusive zone has taken effect.
@@ -256,6 +401,11 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--mode", choices=MODES, default="qhd")
     parser.add_argument("--measure-only", action="store_true", help="Record the old route without fixed-size assertions")
+    parser.add_argument("--density", action="store_true", help="Move Home across mixed-DPI outputs")
+    parser.add_argument("--density-reference", type=Path, help="Compare at uniform double scale to a mixed-DPI result.json")
+    parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--theme", choices=("daylight", "graphite", "aurora", "amoled"), default="daylight")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.measure_only)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.measure_only,
+             args.density or bool(args.density_reference), args.density_reference, args.gpu, args.theme)

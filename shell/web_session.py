@@ -92,6 +92,72 @@ MEDIA_WATCH = (
     "if(op==='pause'){held=all().filter(e=>!e.paused&&!e.ended);held.forEach(e=>e.pause());return}"
     "if(op==='play'){const back=held.filter(e=>e.isConnected);held=[];(back.length?back:(m?[m]:[])).forEach(e=>e.play().catch(()=>{}));return}"
     "if(m&&op==='seek')m.currentTime=v/1000}})()")
+VIDEO_VISIBILITY = """
+(() => {
+    if (window.__mainlineReportVideo) return;
+    const videos = new Map();
+    let reported;
+    const report = () => {
+        const playing = document.visibilityState === 'visible' &&
+            [...videos].some(([video, onScreen]) => onScreen && !video.paused &&
+                !video.ended && !video.seeking && video.readyState >= 3 && video.videoWidth > 0 &&
+                video.checkVisibility({opacityProperty: true, visibilityProperty: true}));
+        if (playing !== reported) {
+            reported = playing;
+            mainlineVideoVisible(playing ? '1' : '0');
+        }
+    };
+    const intersection = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            if (videos.has(entry.target)) videos.set(entry.target, entry.intersectionRatio > 0);
+        }
+        report();
+    });
+    const remove = video => {
+        intersection.unobserve(video);
+        videos.delete(video);
+        if (!videos.size) changes.disconnect();
+    };
+    const changes = new MutationObserver(records => {
+        let changed = false;
+        for (const video of videos.keys()) {
+            if (!video.isConnected) {
+                remove(video);
+                changed = true;
+            } else if (records.some(record => record.type === 'attributes' && record.target.contains(video))) {
+                changed = true;
+            }
+        }
+        if (changed) report();
+    });
+    const watch = video => {
+        if (video.paused || video.ended) {
+            if (videos.has(video)) remove(video);
+        } else if (!videos.has(video)) {
+            if (!videos.size) changes.observe(document, {childList: true, subtree: true,
+                attributes: true, attributeFilter: ['class', 'style', 'hidden']});
+            videos.set(video, false);
+            intersection.observe(video);
+        }
+    };
+    const onMedia = ({target}) => {
+        if (!(target instanceof HTMLVideoElement)) return;
+        watch(target);
+        report();
+    };
+    for (const event of ['play', 'playing', 'pause', 'ended', 'emptied', 'waiting',
+                        'seeking', 'seeked', 'timeupdate']) {
+        document.addEventListener(event, onMedia, true);
+    }
+    document.addEventListener('visibilitychange', report);
+    window.__mainlineReportVideo = () => {
+        for (const video of document.querySelectorAll('video')) watch(video);
+        reported = undefined;
+        report();
+    };
+    window.__mainlineReportVideo();
+})()
+"""
 MEDIA_ACTIONS = (
     "(()=>{const s=navigator.mediaSession;if(!s||!s.setActionHandler)return;const h={};const f=s.setActionHandler.bind(s);"
     "s.setActionHandler=(a,fn)=>{h[a]=fn;return f(a,fn)};"
@@ -500,6 +566,8 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
     tabs = {}  # UI tab ID -> popup ancestry and current Chromium target, least recent first
     evicted = set()
     sessions = {}  # CDP stays attached to hidden pages, including their document scripts
+    visible_video_contexts = {}
+    sent_visible_video = False
     titles = {}
     visited = {}   # UI tab ID -> the last page counted for it (a reload is the same visit)
     startup_target = None
@@ -529,6 +597,13 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
 
     def send(message):
         control.send(message[:2080])
+
+    def report_visible_video(force=False):
+        nonlocal sent_visible_video
+        playing = tab_ready and bool(visible_video_contexts.get(session))
+        if force or playing != sent_visible_video:
+            send(b'B1' if playing else b'B0')
+            sent_visible_video = playing
 
     def call(method, params=None, *, tab=True, reply=None, target_session=None, scoped=False):
         nonlocal serial
@@ -620,7 +695,9 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
             call('Runtime.enable')  # for the bindings' calls
             call('Runtime.addBinding', dict(name='mainlineFullscreen', executionContextName=WORLD))
             call('Runtime.addBinding', dict(name='mainlineMedia', executionContextName=WORLD))
+            call('Runtime.addBinding', dict(name='mainlineVideoVisible', executionContextName=WORLD))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=MEDIA_WATCH, worldName=WORLD))
+            call('Page.addScriptToEvaluateOnNewDocument', dict(source=VIDEO_VISIBILITY, worldName=WORLD))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=MEDIA_ACTIONS))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=FULLSCREEN_WATCH, worldName=WORLD))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=PASTE_SCRIPT, worldName=WORLD))
@@ -635,9 +712,10 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
 
     def close_tab(tab):
         for target in reversed(tabs.pop(tab, [])):
-            sessions.pop(target, None)
+            visible_video_contexts.pop(sessions.pop(target, None), None)
             titles.pop(target, None)
             call('Target.closeTarget', dict(targetId=target), tab=False)
+        report_visible_video()
         visited.pop(tab, None)
         evicted.discard(tab)
 
@@ -687,6 +765,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                 world = result.get('executionContextId')
                 in_world(FULLSCREEN_WATCH)
                 in_world(MEDIA_WATCH + ";window.__mainlineMediaReport()")
+                in_world(VIDEO_VISIBILITY + ";window.__mainlineReportVideo()")
                 in_world(PASTE_SCRIPT)
                 while world_waiting and world is not None:
                     world_waiting.popleft()()
@@ -768,6 +847,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
         loading, shown_title = False, None
         send(b'L0')
         send(b'M')
+        report_visible_video(force=True)
         show_location(tree)
         ensure_world()
         send_title(titles.get(active_target, ''))
@@ -1180,6 +1260,25 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                         # as WebKit's related views did (browser.py); the selection that is current names it.
                         pending_window = info['targetId']
                         send(f'Q{active_request}'.encode())
+            elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineVideoVisible':
+                scope = msg.get('sessionId')
+                context = data.get('executionContextId')
+                if scope in sessions.values() and isinstance(context, int):
+                    if data.get('payload') == '1':
+                        visible_video_contexts.setdefault(scope, set()).add(context)
+                    else:
+                        visible_video_contexts.get(scope, set()).discard(context)
+                    report_visible_video()
+            elif event in ('Runtime.executionContextDestroyed', 'Runtime.executionContextsCleared',
+                           'Inspector.targetCrashed', 'Target.targetCrashed', 'Target.detachedFromTarget'):
+                scope = data.get('sessionId', msg.get('sessionId'))
+                if event == 'Target.targetCrashed':
+                    scope = sessions.get(data.get('targetId'))
+                if event == 'Runtime.executionContextDestroyed':
+                    visible_video_contexts.get(scope, set()).discard(data.get('executionContextId'))
+                else:
+                    visible_video_contexts.pop(scope, None)
+                report_visible_video()
             elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineMedia' and tab_ready and msg.get('sessionId') == session:
                 send(b'M' + str(data.get('payload') or '').encode()[:1000])
             elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineFullscreen' and tab_ready and msg.get('sessionId') == session:
@@ -1201,7 +1300,8 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                     pending_window = None
                 if target == next_tab_target:
                     next_tab_target = None
-                sessions.pop(target, None)
+                visible_video_contexts.pop(sessions.pop(target, None), None)
+                report_visible_video()
                 titles.pop(target, None)
                 for tab, targets in tuple(tabs.items()):
                     if target not in targets:

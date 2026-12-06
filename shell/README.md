@@ -194,6 +194,34 @@ after the Android activity supplied its portrait dimensions. The phone runs
 the Linux programs locally in PRoot. Android provides the display and owns
 the hardware. [Termux:X11 installation](https://github.com/termux/termux-x11#setup-instructions)
 
+## Desktop widgets and shortcuts
+
+Open **Home** from the dock for the clock and app shortcuts. It opens on the
+display where you invoked it. The dock uses icons for app controls and keeps
+the label on the search field.
+
+Right-click an app in the launcher or the dock and choose **Add to desktop**.
+Right-click the wallpaper and choose **Add widget** to place a clock, volume or
+Wi-Fi tile. Right-click a desktop tile to move or remove it. Select **Move**,
+then click its destination. Positions are saved per display.
+
+Custom widgets can provide text without running a plug-in inside the shell.
+Create `~/.config/mainline-shell/desktop-widgets.json` or use the corresponding
+`XDG_CONFIG_HOME` directory. Put each widget in an object keyed by a stable
+identifier. After saving the file, select the widget from **Add widget**.
+An external program can atomically replace the file to update the value while
+the session is running. The shell supplies the tile, glass and typography.
+
+```json
+{
+  "backup": {
+    "title": "Backup",
+    "value": "Complete",
+    "detail": "Local drive"
+  }
+}
+```
+
 ## Desktop keyboard shortcuts
 
 Open **Configure panel → Keyboard shortcuts** in the Mainline desktop session.

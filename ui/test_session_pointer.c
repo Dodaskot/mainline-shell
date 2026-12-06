@@ -2,6 +2,7 @@
  * Drive inputs through a virtual Wayland pointer on the test compositor.
  */
 #define _POSIX_C_SOURCE 200809L
+#include <inttypes.h>
 #include <linux/input-event-codes.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -46,25 +47,30 @@ int main(void) {
         struct timespec time;
         clock_gettime(CLOCK_MONOTONIC, &time);
         uint32_t ms = (uint32_t)(time.tv_sec * 1000ULL + time.tv_nsec / 1000000);
+        const char *command = line;
+        int prefix = 0;
+        if (sscanf(line, "time %" SCNu32 " %n", &ms, &prefix) == 1 && prefix > 0) {
+            command = line + prefix;
+        }
         unsigned x, y, width, height;
         int scroll;
-        if (sscanf(line, "move %u %u %u %u", &x, &y, &width, &height) == 4 &&
+        if (sscanf(command, "move %u %u %u %u", &x, &y, &width, &height) == 4 &&
             x < width && y < height) {
             zwlr_virtual_pointer_v1_motion_absolute(pointer, ms, x, y, width, height);
-        } else if (sscanf(line, "scroll %d", &scroll) == 1) {
+        } else if (sscanf(command, "scroll %d", &scroll) == 1) {
             zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
             zwlr_virtual_pointer_v1_axis(pointer, ms, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(scroll));
-        } else if (strcmp(line, "press\n") == 0 || strcmp(line, "release\n") == 0 ||
-                   strcmp(line, "right-press\n") == 0 || strcmp(line, "right-release\n") == 0 ||
-                   strcmp(line, "back-press\n") == 0 || strcmp(line, "back-release\n") == 0) {
+        } else if (strcmp(command, "press\n") == 0 || strcmp(command, "release\n") == 0 ||
+                   strcmp(command, "right-press\n") == 0 || strcmp(command, "right-release\n") == 0 ||
+                   strcmp(command, "back-press\n") == 0 || strcmp(command, "back-release\n") == 0) {
             uint32_t button = BTN_LEFT;
-            const char *action = line;
-            if (strncmp(line, "right-", 6) == 0) {
+            const char *action = command;
+            if (strncmp(command, "right-", 6) == 0) {
                 button = BTN_RIGHT;
-                action = line + 6;
-            } else if (strncmp(line, "back-", 5) == 0) {
+                action = command + 6;
+            } else if (strncmp(command, "back-", 5) == 0) {
                 button = BTN_SIDE;
-                action = line + 5;
+                action = command + 5;
             }
             uint32_t state = action[0] == 'p' ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED;
             zwlr_virtual_pointer_v1_button(pointer, ms, button, state);

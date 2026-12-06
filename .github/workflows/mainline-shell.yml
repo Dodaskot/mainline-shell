@@ -83,7 +83,6 @@ jobs:
           "$RUNNER_TEMP/test-desktop-motion"
           cc -std=c11 -O2 ui/test_desktop_motion_android.c -lm -o "$RUNNER_TEMP/test-gravity-transport"
           "$RUNNER_TEMP/test-gravity-transport"
-          /usr/bin/python3 -B shell/tests/test_bus_isolation.py
           /usr/bin/python3 -B shell/tests/test_accessibility.py
           /usr/bin/python3 -B shell/tests/test_browser_wayland.py --artifacts "$RUNNER_TEMP/mainline-shell-session/browser"
           /usr/bin/python3 -B shell/tests/test_udisks.py

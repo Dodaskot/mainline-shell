@@ -4,6 +4,11 @@
  */
 #ifndef MAINLINE_DESKTOP_CLIPBOARD_H
 #define MAINLINE_DESKTOP_CLIPBOARD_H
+enum ClipboardField {
+    CLIPBOARD_DOCUMENT, CLIPBOARD_ADDRESS, CLIPBOARD_FILE_PATH, CLIPBOARD_SETTINGS_SEARCH,
+    CLIPBOARD_APP_SEARCH, CLIPBOARD_DOCUMENT_SEARCH
+};
+
 static struct {
     pid_t pid;
     int fd;
@@ -12,6 +17,9 @@ static struct {
     size_t cursor, start, end;
     unsigned browser_token, browser_revision;
     pid_t browser_process;
+    enum ClipboardField field;
+    enum Screen screen;
+    int prompt;
     char original[TEXT_LIMIT+1];
     char received[TEXT_LIMIT+1];
     size_t received_length;
@@ -37,6 +45,7 @@ static void clipboard_reset(void) {
     clipboard.receiving = false;
     clipboard.received_length = 0;
     clipboard.browser_token = 0;
+    clipboard.field = CLIPBOARD_DOCUMENT;
     clipboard.original[0] = 0;
     clipboard.abandoned = false;
 }
@@ -61,6 +70,58 @@ static void clipboard_start(App *a, bool paste) {
     if (paste) toast(a,"Clipboard unavailable");
 }
 
+static char *clipboard_field_text(App *a,enum ClipboardField field,size_t *capacity,size_t *start,size_t *end){
+    char *text;
+    switch(field){
+    case CLIPBOARD_ADDRESS:
+        if(!desktop_browser_editing(a))return NULL;
+        text=a->web_entry;*capacity=sizeof(a->web_entry);
+        *start=MIN(desktop_browser_anchor,desktop_browser_caret);
+        *end=MAX(desktop_browser_anchor,desktop_browser_caret);
+        return text;
+    case CLIPBOARD_FILE_PATH:
+        if(!desktop_file_fixed_dialog(a)||a->screen!=FILE_PROMPT)return NULL;
+        text=a->fs_prompt;*capacity=sizeof(a->fs_prompt);
+        *start=*end=MIN(a->prompt_cursor,strlen(text));
+        return text;
+    case CLIPBOARD_SETTINGS_SEARCH:
+        if(!desktop_settings_fixed(a))return NULL;
+        text=desktop_settings.query;*capacity=sizeof(desktop_settings.query);break;
+    case CLIPBOARD_APP_SEARCH:
+        if(!desktop_apps_visible(a))return NULL;
+        text=desktop_state.query;*capacity=sizeof(desktop_state.query);break;
+    case CLIPBOARD_DOCUMENT_SEARCH:
+        if(!text_document_fixed(a)||!mobile_text.finding)return NULL;
+        text=mobile_text.query;*capacity=sizeof(mobile_text.query);
+        *start=*end=mobile_text_query_caret();
+        return text;
+    default:return NULL;
+    }
+    *start=*end=strlen(text);
+    return text;
+}
+
+static void clipboard_start_field(App *a,enum ClipboardField field,bool paste){
+    if(field==CLIPBOARD_DOCUMENT){clipboard_start(a,paste);return;}
+    size_t capacity,start,end;
+    char *text=clipboard_field_text(a,field,&capacity,&start,&end);
+    if(!text)return;
+    if(!paste){
+        if(start==end){start=0;end=strlen(text);}
+        if(end>start&&shell_wl_offer_text(a,text+start,end-start))toast(a,"Text copied");
+        return;
+    }
+    if(clipboard.fd>=0){toast(a,"Clipboard transfer in progress");return;}
+    int fd=-1;
+    if(!shell_wl_receive_text(&fd)||fd<0){toast(a,"Clipboard text unavailable");return;}
+    clipboard.fd=fd;
+    clipboard.receiving=clipboard.paste=true;
+    clipboard.deadline=milliseconds()+5000;
+    clipboard.field=field;clipboard.screen=a->screen;clipboard.prompt=a->fs_prompt_kind;
+    clipboard.start=start;clipboard.end=end;
+    copy(clipboard.original,sizeof(clipboard.original),text);
+}
+
 static void clipboard_cancel_browser(void) {
     if (clipboard.browser_token) clipboard_reset();
 }
@@ -82,10 +143,16 @@ static void clipboard_start_browser(App *a) {
     clipboard.browser_process=a->web_pid;
 }
 
-static bool clipboard_paste_target(const App *a) {
+static bool clipboard_paste_target(App *a) {
     if (clipboard.browser_token) {
         return shell_wl_browser_can_paste(a)&&clipboard.browser_process==a->web_pid&&
             clipboard.browser_revision==a->web_tab_request;
+    }
+    if(clipboard.field!=CLIPBOARD_DOCUMENT){
+        size_t capacity,start,end;
+        const char *text=clipboard_field_text(a,clipboard.field,&capacity,&start,&end);
+        return text&&a->screen==clipboard.screen&&a->fs_prompt_kind==clipboard.prompt&&
+            start==clipboard.start&&end==clipboard.end&&!strcmp(text,clipboard.original);
     }
     size_t start,end;
     mobile_text_range(a,&start,&end);
@@ -103,6 +170,26 @@ static void clipboard_insert(App *a, const char *text, size_t length) {
             memcpy(packet+prefix,text,length);
             packet[prefix+length]=0;
             web_send(a,packet);
+        }
+        return;
+    }
+    if(clipboard.field!=CLIPBOARD_DOCUMENT){
+        size_t capacity,start,end;
+        char *target=clipboard_field_text(a,clipboard.field,&capacity,&start,&end);
+        if(!target||!length)return;
+        if(!clipboard_utf8(text,length)||memchr(text,'\n',length)||memchr(text,'\r',length)||
+           length>=capacity-(strlen(target)-end+start)){
+            toast(a,"Clipboard text unavailable");return;
+        }
+        if(clipboard.field==CLIPBOARD_ADDRESS)desktop_browser_replace_address(a,text,length);
+        else{
+            memmove(target+start+length,target+end,strlen(target+end)+1);
+            memcpy(target+start,text,length);
+            if(clipboard.field==CLIPBOARD_FILE_PATH){a->prompt_cursor=start+length;a->prompt_caret_follow=true;}
+            if(clipboard.field==CLIPBOARD_SETTINGS_SEARCH)desktop_settings_changed(a);
+            if(clipboard.field==CLIPBOARD_APP_SEARCH)desktop_request_catalog(a,120);
+            if(clipboard.field==CLIPBOARD_DOCUMENT_SEARCH)mobile_text_query_set_caret(a,start+length);
+            a->dirty=true;
         }
         return;
     }
@@ -129,7 +216,8 @@ static void clipboard_read(App *a) {
         ssize_t used=read(clipboard.fd,clipboard.received+length,sizeof(clipboard.received)-length);
         if (used>0) {
             clipboard.received_length+=(size_t)used;
-            size_t limit=clipboard.browser_token?TEXT_LIMIT:TEXT_LIMIT-a->fs_length+clipboard.end-clipboard.start;
+            size_t limit=clipboard.browser_token||clipboard.field!=CLIPBOARD_DOCUMENT?
+                TEXT_LIMIT:TEXT_LIMIT-a->fs_length+clipboard.end-clipboard.start;
             if (clipboard.received_length<=limit) return;
             toast(a,clipboard.browser_token?"Clipboard text unavailable":"Clipboard text exceeds editor limit");
         } else if (used==0) {

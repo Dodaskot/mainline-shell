@@ -671,9 +671,12 @@ typedef struct {
     bool columns;
 } DesktopPhotoWide;
 
+static bool desktop_photo_viewer(const App *a){
+    return !desktop_mobile_session&&a->screen==PHOTO_VIEW&&desktop_media_fixed(a);
+}
+
 static bool desktop_photo_wide(const App *a){
-    return desktop_files_own_frame&&!desktop_mobile_session&&a->screen==PHOTO_VIEW&&!desktop_photo_expanded&&
-           desktop_media_fixed(a);
+    return desktop_files_own_frame&&!desktop_photo_expanded&&desktop_photo_viewer(a);
 }
 
 static DesktopPhotoWide desktop_photo_wide_layout(const App *a){
@@ -760,6 +763,17 @@ static Rect desktop_photo_full_info(const App *a){
     return (Rect){0,MEDIA_PANEL_Y+200,width,a->ph.info?194:120};
 }
 
+static void desktop_photo_image_status(App *a,Rect area,uint32_t loading,uint32_t error){
+    /* Status over the image follows its group even when the picture is scaled. */
+    bool deferred=fixed_defer_ink;
+    fixed_defer_ink=false;
+    if(a->ph.loading[0]&&area.h>=64)
+        desktop_settings_label(a,(Rect){area.x+8,area.y+8,area.w-16,24},DESKTOP_FONT_SECONDARY,1,loading,tr("Loading photo…"));
+    if(a->ph.error[0])
+        desktop_settings_label(a,(Rect){area.x+8,area.y+8,area.w-16,42},DESKTOP_FONT_BODY,2,error,a->ph.error);
+    fixed_defer_ink=deferred;
+}
+
 static void desktop_photo_image(App *a,Rect area,bool fit,bool cover){
     bool fullscreen=a->screen==PHOTO_VIEW&&desktop_photo_expanded;
     const uint32_t matte=fullscreen?0:0x1b1b2du;
@@ -794,10 +808,7 @@ static void desktop_photo_image(App *a,Rect area,bool fit,bool cover){
         rounded(a,inner,13,matte);
         icon(a,ICON_IMAGE,inner.x+(inner.w-22)/2,inner.y+(inner.h-22)/2,22,0xe2e7fbu);
     }
-    if(!fullscreen&&a->ph.loading[0]&&inner.h>=64)
-        desktop_settings_label(a,(Rect){inner.x+8,inner.y+8,inner.w-16,24},DESKTOP_FONT_SECONDARY,1,0xfaf8ffu,tr("Loading photo…"));
-    if(!fullscreen&&a->ph.error[0])
-        desktop_settings_label(a,(Rect){inner.x+8,inner.y+8,inner.w-16,42},DESKTOP_FONT_BODY,2,0xfaf8ffu,a->ph.error);
+    if(!fullscreen)desktop_photo_image_status(a,inner,0xfaf8ffu,0xfaf8ffu);
 }
 
 static void desktop_photo_details(App *a,Rect box,bool side){
@@ -829,7 +840,7 @@ static void desktop_photo_controls(App *a,Rect toolbar){
     bool many=a->ph.count>1;
     static const int actions[]={A_PH_BACK,A_PH_PREV,A_PH_ROTATE,A_PH_SLIDE,A_PH_ZOOM_OUT,A_PH_ZOOM_IN,
                                 A_PH_NEXT,A_PH_EXPAND,A_PH_INFO,A_PH_QUEUE};
-    const int icons[]={ICON_BACK,ICON_PREV,ICON_ROTATE,a->ph.slideshow?ICON_PAUSE:ICON_PLAY,ICON_SEARCH,ICON_SEARCH,
+    const int icons[]={ICON_BACK,ICON_PREV,ICON_ROTATE,a->ph.slideshow?ICON_PAUSE:ICON_PLAY,ICON_ZOOM_OUT,ICON_ZOOM,
                        ICON_NEXT,ICON_EXPAND,ICON_INFO,ICON_QUEUE};
     const int tones[]={3,3,2,0,5,2,3,4,3,0};
     const bool enabled[]={true,photo_can_go(a,-1),loaded,many,loaded&&a->ph.zoom>1.01f,loaded,photo_can_go(a,1),loaded||desktop_photo_expanded,loaded,item&&!a->ph.from_queue};
@@ -846,12 +857,6 @@ static void desktop_photo_controls(App *a,Rect toolbar){
             Rect control={x+c*DESKTOP_PHOTO_ACTION_STEP,y+row*DESKTOP_PHOTO_ROW,40,40};
             desktop_media_button(a,control,actions[n],icons[n],tones[n],tr(labels[n]),enabled[n],
                                  (n==3&&a->ph.slideshow)||(n==8&&a->ph.info),false);
-            if(n==4||n==5){
-                int cx=control.x+18,cy=control.y+18;
-                uint32_t color=enabled[n]?ORANGE:MUTED;
-                line(a,cx-3,cy,cx+3,cy,1,color);
-                if(n==5)line(a,cx,cy-3,cx,cy+3,1,color);
-            }
         }
     }
 }
@@ -871,10 +876,7 @@ static void render_desktop_photo_wide(App *a){
         rounded(a,band,16,PANEL2);
         icon(a,ICON_IMAGE,band.x+(band.w-22)/2,band.y+(band.h-22)/2,22,MUTED);
     }
-    if(a->ph.loading[0]&&band.h>=64)
-        desktop_settings_label(a,(Rect){band.x+8,band.y+8,band.w-16,24},DESKTOP_FONT_SECONDARY,1,TEXT,tr("Loading photo…"));
-    if(a->ph.error[0])
-        desktop_settings_label(a,(Rect){band.x+8,band.y+8,band.w-16,42},DESKTOP_FONT_BODY,2,RED,a->ph.error);
+    desktop_photo_image_status(a,band,TEXT,RED);
     if(o.columns)desktop_photo_details(a,o.band_side,true);
     if(o.band_details.w)desktop_photo_details(a,o.band_details,false);
     desktop_photo_controls(a,o.band_toolbar);
@@ -1003,7 +1005,7 @@ static void render_photo_view(App*a){
     const PhotoItem*it=photo_item(a);
     bool shown=it&&a->ph.pixels&&a->ph.shown[0]&&!a->ph.loading[0];
     if(a->ph.pixels&&a->ph.shown[0]){
-        photo_draw(a,0,0,NW,NATIVE_HEIGHT,0x000000u,a->ph.swipe_dx*canvas_half/2,a->ph.dragging||a->ph.swiping);
+        photo_draw(a,0,0,NW,NATIVE_HEIGHT,0x000000u,a->ph.swipe_dx*canvas_scale/CANVAS_SCALE_ONE,a->ph.dragging||a->ph.swiping);
         /* the picture before, while the next one comes or cannot: dimmed, so it is not taken for the one named */
         if(!shown)veil(a,(Rect){0,0,CW,CH},0,0x000000u,205);
     }

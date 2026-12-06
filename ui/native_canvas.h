@@ -13,16 +13,17 @@
 #include <string.h>
 #include "theme_assets.h"
 
-/* Layout units are drawn CANVAS_HALF canvas pixels to two units: 3 is the 1.5x panel canvas every page was
- * tuned on. A Mainline Shell session on a 2x output draws at 4 (canvas_set_density), so text, icons and the
- * edges of shapes land on the output's own pixels instead of being stretched by 4/3 afterwards. */
+/* Use Wayland's units of 1/120 to draw at fractional density without
+ * changing the logical layout. Recovery keeps its original 1.5× canvas. */
+#define CANVAS_SCALE_ONE 120
+#define CANVAS_SCALE_REFERENCE 180
 #define CANVAS_ATLAS_LP 4096   /* the desktop Files window's tall canvas, in layout units */
 #ifdef MAINLINE_SHELL
 #define CANVAS_MAX_HALF 4
 #define CANVAS_MAX_WIDTH (720*CANVAS_MAX_HALF/2)
 #define CANVAS_MAX_HEIGHT (CANVAS_ATLAS_LP*CANVAS_MAX_HALF/2)
 #define CANVAS_MAX_NATIVE_HEIGHT (1600*CANVAS_MAX_HALF/2)
-static int canvas_half=3;
+static int canvas_scale=CANVAS_SCALE_REFERENCE;
 static float canvas_unit=1.5f;  /* canvas pixels per layout unit */
 static float canvas_ratio=1.f;  /* canvas_unit/1.5: the factor for canvas-pixel sizes tuned on the 1.5x canvas */
 static int canvas_width=1080,canvas_native_height=2400;
@@ -33,7 +34,7 @@ static int canvas_width=1080,canvas_native_height=2400;
 static int canvas_height=2400;
 #define NH canvas_height
 #else
-#define canvas_half 3
+#define canvas_scale CANVAS_SCALE_REFERENCE
 #define canvas_unit 1.5f
 #define canvas_ratio 1.f
 #define NW 1080
@@ -44,18 +45,23 @@ static int canvas_height=2400;
 #define CANVAS_MAX_HALF 3
 #define NH NATIVE_HEIGHT
 #endif
-/* Layout units to canvas pixels (floor, as the 1.5x canvas always had it), and canvas pixels back to units. */
-static inline int nx(int value){return(value*canvas_half)>>1;}
-static inline int canvas_units(int pixels){return pixels*2/canvas_half;}
-static inline int canvas_units_ceil(int pixels){return (pixels*2+canvas_half-1)/canvas_half;}
-static inline int canvas_units_round(int pixels){return (pixels*2+canvas_half/2)/canvas_half;}
+/* Layout units to canvas pixels (floor), and canvas pixels back to units. */
+static inline int nx(int value){
+    int pixels=value*canvas_scale;
+    return (pixels<0?pixels-(CANVAS_SCALE_ONE-1):pixels)/CANVAS_SCALE_ONE;
+}
+static inline int canvas_units(int pixels){return pixels*CANVAS_SCALE_ONE/canvas_scale;}
+static inline int canvas_units_ceil(int pixels){return (pixels*CANVAS_SCALE_ONE+canvas_scale-1)/canvas_scale;}
+static inline int canvas_units_round(int pixels){return (pixels*CANVAS_SCALE_ONE+canvas_scale/2)/canvas_scale;}
 /* A canvas-pixel size tuned on the 1.5x canvas, at this density: the same integer at 1.5x. */
-static inline int canvas_px(int pixels){return pixels*canvas_half/3;}
+static inline int canvas_px(int pixels){return pixels*canvas_scale/CANVAS_SCALE_REFERENCE;}
 #ifdef MAINLINE_SHELL
-static void canvas_set_density(int half){
-    if(half<3)half=3;
-    if(half>CANVAS_MAX_HALF)half=CANVAS_MAX_HALF;
-    canvas_half=half;canvas_unit=(float)half*.5f;canvas_ratio=half==3?1.f:canvas_unit/1.5f;
+static void canvas_set_density(int scale){
+    if(scale<CANVAS_SCALE_ONE)scale=CANVAS_SCALE_ONE;
+    if(scale>CANVAS_MAX_HALF*CANVAS_SCALE_ONE/2)scale=CANVAS_MAX_HALF*CANVAS_SCALE_ONE/2;
+    canvas_scale=scale;
+    canvas_unit=(float)scale/CANVAS_SCALE_ONE;
+    canvas_ratio=(float)scale/CANVAS_SCALE_REFERENCE;
     canvas_width=nx(720);canvas_native_height=nx(1600);canvas_height=canvas_native_height;
 }
 #endif
@@ -394,7 +400,7 @@ static const unsigned char canvas_bayer[8][8]={{0,32,8,40,2,34,10,42},{48,16,56,
 static void canvas_backdrop(uint32_t*out,const uint8_t*source,int width,int height){
     static float top[3][CANVAS_MAX_WIDTH],bottom[3][CANVAS_MAX_WIDTH],noise[8][CANVAS_MAX_WIDTH];static bool noise_ready;
     /* Worked out once, not at every call (2026-11-14 review). */
-    if(!noise_ready){for(int y=0;y<8;y++)for(int x=0;x<NW;x++)noise[y][x]=(float)canvas_bayer[y][x&7]/64.f;noise_ready=true;}
+    if(!noise_ready){for(int y=0;y<8;y++)for(int x=0;x<CANVAS_MAX_WIDTH;x++)noise[y][x]=(float)canvas_bayer[y][x&7]/64.f;noise_ready=true;}
     int mixed=-1;
     for(int y=0;y<NH;y++){
         /* Keep the original backdrop on fixed pages. Reflect it below the
@@ -464,14 +470,15 @@ static void canvas_blur(uint32_t*restrict out,const uint32_t*restrict source){
     }
     for(int x=0;x<NW;x++){
         int position=2*x+1-BLUR_STEP,cell=position<0?-1:position/(2*BLUR_STEP);
-        weight[x]=position-cell*2*BLUR_STEP;first[x]=cell<0?0:cell;second[x]=cell+1<BLUR_W?cell+1:BLUR_W-1;
+        weight[x]=position-cell*2*BLUR_STEP;
+        first[x]=cell<0?0:cell<BLUR_W?cell:BLUR_W-1;second[x]=cell+1<BLUR_W?cell+1:BLUR_W-1;
         for(int y=0;y<8;y++)noise[y][x]=(uint32_t)canvas_bayer[y][x&7]*64u;
     }
     int mixed=-2;
     for(int y=0;y<NH;y++){
         int position=2*y+1-BLUR_STEP,cell=position<0?-1:position/(2*BLUR_STEP);uint32_t fall=(uint32_t)(position-cell*2*BLUR_STEP),rise=16u-fall;
         if(cell!=mixed){
-            mixed=cell;int top=cell<0?0:cell,bottom=cell+1<BLUR_H?cell+1:BLUR_H-1;
+            mixed=cell;int top=cell<0?0:cell<BLUR_H?cell:BLUR_H-1,bottom=cell+1<BLUR_H?cell+1:BLUR_H-1;
             for(int c=0;c<3;c++)for(int x=0;x<NW;x++){
                 uint32_t right=(uint32_t)weight[x],left=16u-right;
                 upper[c][x]=plane[c][top][first[x]]*left+plane[c][top][second[x]]*right;

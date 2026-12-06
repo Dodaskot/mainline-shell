@@ -114,10 +114,10 @@ static struct caption_palette caption_palette(void) {
 		const char *name;
 		struct caption_palette colors;
 	} themes[] = {
-		{"graphite", {0xf4f5f7, 0xff9a4b, 0x2c3037, 0x14161b, 0x646871}},
-		{"daylight", {0x1c1c2e, 0x4a41e4, 0xeee9fc, 0xcedef3, 0x9b9bb6}},
-		{"aurora", {0xeff7ff, 0x50e5df, 0x173a53, 0x22164b, 0x60859f}},
-		{"amoled", {0xf5f5f5, 0x4ae6d6, 0x161d1e, 0x040506, 0x566665}},
+		{"graphite", {0xf4f5f7, 0xff9a4b, 0x2c3037, 0x14161b, 0x646871, true}},
+		{"daylight", {0x1c1c2e, 0x4a41e4, 0xeee9fc, 0xcedef3, 0x9b9bb6, true}},
+		{"aurora", {0xeff7ff, 0x50e5df, 0x173a53, 0x22164b, 0x60859f, true}},
+		{"amoled", {0xf5f5f5, 0x4ae6d6, 0x161d1e, 0x040506, 0x566665, true}},
 	};
 	struct caption_palette palette = themes[0].colors;
 	json_object *settings = window_motion_config("settings.json"), *value;
@@ -134,6 +134,8 @@ static struct caption_palette caption_palette(void) {
 			caption_theme_file(name, &palette);
 		}
 	}
+	palette.translucent = !json_object_object_get_ex(settings, "effects", &value) ||
+			!json_object_is_type(value, json_type_int) || json_object_get_int(value) > 0;
 	json_object_put(settings);
 	return palette;
 }
@@ -404,8 +406,8 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 	uint32_t bottom = close_hot ? top : palette->shade;
 	uint32_t ink = close_hot ? (pushed ? 0xa00f25 : 0xc4192f) : palette->text;
 	cairo_pattern_t *shine = cairo_pattern_create_linear(0, y, w / 4, y + CAPTION_BUTTON_HEIGHT);
-	cairo_pattern_add_color_stop_rgba(shine, 0, CAPTION_RGB(top), close_hot ? .97 : .95);
-	cairo_pattern_add_color_stop_rgba(shine, 1, CAPTION_RGB(bottom), close_hot ? .97 : .92);
+	cairo_pattern_add_color_stop_rgba(shine, 0, CAPTION_RGB(top), close_hot ? .97 : palette->translucent ? .76 : 1);
+	cairo_pattern_add_color_stop_rgba(shine, 1, CAPTION_RGB(bottom), close_hot ? .97 : palette->translucent ? .64 : 1);
 	caption_rounded_rect(cr, x + .5, y + .5, w - 1, CAPTION_BUTTON_HEIGHT - 1, radius);
 	cairo_set_source(cr, shine);
 	cairo_fill_preserve(cr);
@@ -415,6 +417,17 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 		cairo_fill_preserve(cr);
 	}
 	cairo_new_path(cr);
+	if (palette->translucent && !close_hot) {
+		cairo_pattern_t *rim = cairo_pattern_create_linear(0, y, 0, y + CAPTION_BUTTON_HEIGHT);
+		cairo_pattern_add_color_stop_rgba(rim, 0, 1, 1, 1, .64);
+		cairo_pattern_add_color_stop_rgba(rim, .48, 1, 1, 1, .18);
+		cairo_pattern_add_color_stop_rgba(rim, 1, CAPTION_RGB(palette->accent), .32);
+		caption_rounded_rect(cr, x+.75, y+.75, w-1.5, CAPTION_BUTTON_HEIGHT-1.5, radius);
+		cairo_set_line_width(cr, 1.5);
+		cairo_set_source(cr, rim);
+		cairo_stroke(cr);
+		cairo_pattern_destroy(rim);
+	}
 	if (visual->keyboard_focus == target && w > 8) {
 		caption_rounded_rect(cr, x + 2.5, y + 2.5, w - 5, CAPTION_BUTTON_HEIGHT - 5, radius - 1);
 		cairo_set_source_rgb(cr, CAPTION_RGB(ink));
@@ -440,6 +453,15 @@ static void caption_paint_button(cairo_t *cr, const struct caption_palette *pale
 		caption_glyph(cr, target, visual->maximized);
 	}
 	cairo_restore(cr);
+	if (palette->translucent && !close_hot) {
+		cairo_pattern_t *cover = cairo_pattern_create_linear(0, y, w / 4, y + CAPTION_BUTTON_HEIGHT);
+		cairo_pattern_add_color_stop_rgba(cover, 0, CAPTION_RGB(top), .19);
+		cairo_pattern_add_color_stop_rgba(cover, 1, CAPTION_RGB(bottom), .04);
+		caption_rounded_rect(cr, x+2.5, y+2.5, w-5, CAPTION_BUTTON_HEIGHT-5, radius-1);
+		cairo_set_source(cr, cover);
+		cairo_fill(cr);
+		cairo_pattern_destroy(cover);
+	}
 }
 
 static void caption_title(cairo_t *cr, const char *title, double width, uint32_t ink, bool focused) {
@@ -486,9 +508,9 @@ static struct caption_buffer *caption_paint(struct mainline_toplevel *window,
 	cairo_t *cr = cairo_create(buffer->image);
 	cairo_scale(cr, (double)pixels / width, visual->scale);
 	cairo_pattern_t *glass = cairo_pattern_create_linear(0, 0, 0, CAPTION_HEIGHT);
-	cairo_pattern_add_color_stop_rgba(glass, 0, CAPTION_RGB(palette.glass), visual->focused ? .96 : .94);
-	cairo_pattern_add_color_stop_rgba(glass, .47, CAPTION_RGB(palette.glass), .93);
-	cairo_pattern_add_color_stop_rgba(glass, 1, CAPTION_RGB(palette.shade), .98);
+	cairo_pattern_add_color_stop_rgba(glass, 0, CAPTION_RGB(palette.glass), palette.translucent ? .80 : 1);
+	cairo_pattern_add_color_stop_rgba(glass, .47, CAPTION_RGB(palette.glass), palette.translucent ? .72 : 1);
+	cairo_pattern_add_color_stop_rgba(glass, 1, CAPTION_RGB(palette.shade), palette.translucent ? .86 : 1);
 	cairo_set_source(cr, glass);
 	cairo_paint(cr);
 	cairo_pattern_destroy(glass);

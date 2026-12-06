@@ -13,7 +13,7 @@ import select
 import subprocess
 import time
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 
 from private_bus import start_private_test
 from test_motion_wayland import process
@@ -29,7 +29,7 @@ MODES = {
 }
 
 
-def exercise(stage, output, mode, gpu, system_only):
+def exercise(stage, output, mode, gpu, system_only, presets_only):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -243,6 +243,74 @@ def exercise(stage, output, mode, gpu, system_only):
             return first if window()["rect"] == first else None
 
         original = wait_for(window, "Settings toplevel", client)
+        if presets_only:
+            click("Maximize")
+            wait_for(lambda: window()["maximized"] and visible("Restore size"), "maximized Settings", client)
+            click("Appearance")
+            click("Light and glass")
+            wait_for(lambda: checked("Maximum"), "Light and glass page", client)
+            if gpu:
+                wait_for(lambda: "glass on the GPU:" in (output / "settings.log").read_text(), "GPU helper", client)
+                move_to("Light direction +")
+                wait_for(gpu_presented, "presented GPU glass", client)
+
+            roles = {"header-button": "Back", "stepper": "Light direction +", "toggle": "Reflection on the glass"}
+            frame = window()["rect"]
+            layout = geometry(roles.values())
+            prefs = config / "settings.json"
+
+            def sample(preset, label):
+                pointer.send(f"move 0 0 {size[0]} {size[1]}")
+                previous = None
+
+                def painted():
+                    nonlocal previous
+                    assert window()["rect"] == frame and geometry(roles.values()) == layout
+                    with Image.open(capture("preset-" + label)) as image:
+                        assert image.size == size
+                        crops = {}
+                        for role, name in roles.items():
+                            x, y, w, h = layout[name]
+                            left, top = frame["x"] + x, frame["y"] + y
+                            assert 0 <= left < left + w <= size[0] and 0 <= top < top + h <= size[1]
+                            crops[role] = image.crop((left, top, left + w, top + h)).convert("RGB")
+                    unchanged = previous and all(
+                        not ImageChops.difference(crops[role], previous[role]).getbbox() for role in roles
+                    )
+                    previous = crops
+                    return crops if unchanged else None
+
+                wait_for(lambda: checked(preset) and json.loads(prefs.read_text())["effects"] ==
+                         ("Off", "Balanced", "Maximum").index(preset), preset + " saved", client)
+                crops = wait_for(painted, preset + " stable crops", client)
+                for role, image in crops.items():
+                    image.save(output / f"preset-{label}-{role}.png")
+                return crops
+
+            captures = {}
+            for preset, label in (("Balanced", "balanced"), ("Off", "off"), ("Maximum", "maximum"),
+                                  ("Balanced", "balanced-repeat")):
+                click(preset)
+                captures[label] = sample(preset, label)
+
+            def pixel_delta(first, second, role):
+                diff = ImageChops.difference(captures[first][role], captures[second][role])
+                histogram = diff.convert("L").histogram()
+                return {"mean_rgb_delta": round(sum(ImageStat.Stat(diff).mean) / 3, 3),
+                        "pixels_with_luma_delta_at_least_4": sum(histogram[4:])}
+
+            pairs = (("off", "balanced"), ("balanced", "maximum"), ("balanced", "balanced-repeat"))
+            comparisons = {role: {f"{a}/{b}": pixel_delta(a, b, role) for a, b in pairs} for role in roles}
+            receipt = {"output_px": size, "scale": scale, "window": frame, "roles": roles,
+                       "logical_bounds": layout, "comparisons": comparisons}
+            (output / "preset-crops.json").write_text(json.dumps(receipt, indent=2) + "\n")
+            metric = "pixels_with_luma_delta_at_least_4"
+            for role, measured in comparisons.items():
+                repeat = measured["balanced/balanced-repeat"][metric]
+                for a, b in pairs[:2]:
+                    assert measured[f"{a}/{b}"][metric] > repeat, (role, measured)
+            return
+
         if system_only:
             for name in ("Search settings", *GROUPS):
                 key(15)
@@ -450,7 +518,11 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--mode", choices=MODES, default="qhd")
     parser.add_argument("--gpu", action="store_true")
-    parser.add_argument("--system", action="store_true", help="Test the System information and Power pages")
+    task = parser.add_mutually_exclusive_group()
+    task.add_argument("--system", action="store_true", help="Test the System information and Power pages")
+    task.add_argument("--preset-crops", action="store_true", help="Compare fixed-scale crops after clicking the glass presets")
     args = parser.parse_args()
+    if args.preset_crops and args.mode != "qhd":
+        parser.error("--preset-crops uses QHD at 100% scale for pixel-aligned A/B captures")
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu, args.system)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.gpu, args.system, args.preset_crops)

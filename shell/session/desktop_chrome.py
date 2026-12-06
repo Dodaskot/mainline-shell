@@ -32,8 +32,10 @@ BUS_INTERFACE = Gio.DBusNodeInfo.new_for_xml("""
 <node><interface name="org.dodaskot.MainlineShell.Desktop1">
   <method name="Open"><arg name="panel" type="s" direction="in"/></method>
 </interface></node>""").interfaces[0]
-BUS_PANELS = {"editor", "bindings", "quick", "power", "launcher", "overview", "notifications", "updates", "audio"}
+BUS_PANELS = {"editor", "bindings", "quick", "power", "home", "launcher", "overview", "notifications", "updates", "audio"}
 BUILTINS = {"files", "browser", "terminal", "player", "settings", "home"}
+DESKTOP_ITEMS = 20
+DESKTOP_WIDGETS = ("clock", "volume", "network")
 ERRORS = (OSError, ValueError, KeyError, TypeError, ShellError, GLib.Error, subprocess.SubprocessError)
 MAX_PACKET = 128 * 1024
 
@@ -314,6 +316,43 @@ class Desktop:
             panel.send("profile", **fields)
             panel.last_profile = fields
 
+    def desktop_items(self, panel):
+        stored = self.profiles.data.get("desktop_items", {})
+        items = stored.get(self.keys[panel.name], []) if isinstance(stored, dict) else []
+        return [item for item in items[:DESKTOP_ITEMS] if isinstance(item, dict) and isinstance(item.get("id"), str)
+                and len(item["id"]) < 248] if isinstance(items, list) else []
+
+    def widget_definitions(self):
+        path = self.profiles.path.with_name("desktop-widgets.json")
+        try:
+            with path.open(encoding="utf-8") as source:
+                data = source.read(16385)
+            raw = json.loads(data) if len(data) <= 16384 else {}
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {key: {field: value[field][:100] for field in ("title", "value", "detail") if isinstance(value.get(field), str)}
+                for key, value in list(raw.items())[:DESKTOP_ITEMS] if isinstance(value, dict) and
+                0 < len(key) <= 48 and key not in DESKTOP_WIDGETS and
+                all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in key) and
+                isinstance(value.get("title"), str) and value["title"].strip()}
+
+    def send_desktop_items(self, panel, widgets):
+        items = []
+        for item in self.desktop_items(panel):
+            kind, _, key = item["id"].partition(":")
+            if kind == "widget":
+                if key not in widgets and key not in DESKTOP_WIDGETS:
+                    continue
+                items.append(item | widgets.get(key, {}))
+            elif kind == "app" and (key in BUILTINS or key in self.apps):
+                items.append(item)
+        packet = (items, widgets)
+        if getattr(panel, "desktop_catalog", None) != packet:
+            panel.send("desktop-items", items=items, widgets=widgets)
+            panel.desktop_catalog = packet
+
     def refresh(self):
         try:
             settings = read_settings(self.settings_file)
@@ -324,6 +363,10 @@ class Desktop:
                 self.settings = settings
                 self.profiles.data = data
                 self.reconcile()
+            widgets = self.widget_definitions()
+            for panel in self.panels.values():
+                if panel.name in self.keys:
+                    self.send_desktop_items(panel, widgets)
             if not self.locked and self.waiting_modes:
                 changes = {}
                 for name, (identity, fallback, mode) in list(self.waiting_modes.items()):
@@ -341,6 +384,9 @@ class Desktop:
         return GLib.SOURCE_CONTINUE
 
     def launch(self, panel, key):
+        if key == "home":
+            self.open(panel, "home", toggle=True)
+            return
         self.direct.focus(panel.name)
         if key in BUILTINS or key in {"settings-displays", "settings-wallpaper"}:
             args = [self.shell, "--desktop-page", key]
@@ -481,6 +527,8 @@ class Desktop:
                 self.check_system_updates()
         elif action == "system-update" and value == "install":
             self.start_system_update(panel)
+        elif action in ("desktop-add", "desktop-move", "desktop-remove"):
+            self.change_desktop_item(panel, action, value)
         elif action in ("profile", "profile-all"):
             profile = json.loads(value) if isinstance(value, str) else value
             if not isinstance(profile, dict):
@@ -521,6 +569,34 @@ class Desktop:
             self.open(panel, value)
         else:
             raise ValueError("Unknown panel action")
+
+    def change_desktop_item(self, panel, action, value):
+        item = json.loads(value)
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise ValueError("Invalid desktop item")
+        key = item["id"]
+        kind, _, name = key.partition(":")
+        items = self.desktop_items(panel)
+        existing = next((entry for entry in items if entry["id"] == key), None)
+        if action == "desktop-add":
+            valid = ((kind == "app" and (name in self.apps or name in BUILTINS)) or
+                     (kind == "widget" and (name in DESKTOP_WIDGETS or name in self.widget_definitions())))
+            if not valid or existing or len(items) >= DESKTOP_ITEMS:
+                return
+        elif not existing:
+            return
+        if existing:
+            items.remove(existing)
+        if action != "desktop-remove":
+            for coordinate in ("x", "y"):
+                if type(item.get(coordinate)) is not int or not 0 <= item[coordinate] <= 10000:
+                    raise ValueError("Invalid desktop position")
+            items.append({field: item[field] for field in ("id", "x", "y")})
+        raw = self.profiles.data.get("desktop_items")
+        desktop = raw.copy() if isinstance(raw, dict) else {}
+        desktop[self.keys[panel.name]] = items
+        self.profiles.write(desktop_items=desktop)
+        self.send_desktop_items(panel, self.widget_definitions())
 
     def close(self):
         self.live = False

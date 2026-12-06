@@ -18,6 +18,7 @@ enum {
     ST_MENU=57000, ST_COPY, ST_PASTE, ST_SELECT_ALL, ST_NEW_WINDOW, ST_ZOOM_IN, ST_ZOOM_OUT, ST_ZOOM_RESET,
     ST_KEYBOARD, ST_MENU_CLOSE,
     ST_MENU_ITEMS=8,
+    ST_GRID_PADDING=4,
     ST_FONT_DEFAULT=11, ST_FONT_MIN=7, ST_FONT_MAX=30,
     ST_SCROLLBACK_DEFAULT=10000,
     ST_PASTE_LIMIT=1<<20,
@@ -40,8 +41,9 @@ static struct {
     PangoContext *context;
     PangoFontDescription *font[4];
     GHashTable *glyphs;
-    double scale, font_px;
-    int cell_w, cell_h, ascent, pad;
+    double scale, font_px, cell_w, cell_h;
+    double logical_cell_w, logical_cell_h;
+    int ascent, pad;
     char font_name[96];
     int font_size;
     unsigned scrollback;
@@ -170,6 +172,20 @@ static void st_fonts_drop(void){
     if(st.glyphs)g_hash_table_remove_all(st.glyphs);
     st.font_px=0;
 }
+static void st_measure_font(const PangoFontDescription *font,int *width,int *height,int *baseline){
+    PangoLayout *layout=pango_layout_new(st.context);
+    pango_layout_set_font_description(layout,font);
+    pango_layout_set_text(layout,"MMMMMMMMMMMMMMMMMMMM",-1);
+    PangoRectangle logical;
+    pango_layout_get_extents(layout,NULL,&logical);
+    *width=MAX(1,(int)lround((double)logical.width/PANGO_SCALE/20.));
+    g_object_unref(layout);
+    /* A fallback glyph must not change the height of its row. */
+    PangoFontMetrics *metrics=pango_context_get_metrics(st.context,font,NULL);
+    *baseline=PANGO_PIXELS_CEIL(pango_font_metrics_get_ascent(metrics));
+    *height=MAX(1,*baseline+PANGO_PIXELS_CEIL(pango_font_metrics_get_descent(metrics)));
+    pango_font_metrics_unref(metrics);
+}
 static bool st_fonts(double scale){
     double px=st.font_size*96./72.*scale;
     if(st.font[0]&&fabs(px-st.font_px)<.01)return true;
@@ -193,20 +209,22 @@ static bool st_fonts(double scale){
         pango_font_description_set_style(desc,n&2?PANGO_STYLE_ITALIC:PANGO_STYLE_NORMAL);
         st.font[n]=desc;
     }
-    /* The cell as VTE measures it: the advance of the font's characters and its line's height. */
-    PangoLayout *layout=pango_layout_new(st.context);
-    pango_layout_set_font_description(layout,st.font[0]);
-    pango_layout_set_text(layout,"MMMMMMMMMMMMMMMMMMMM",-1);
-    PangoRectangle logical;
-    pango_layout_get_extents(layout,NULL,&logical);
-    st.cell_w=MAX(1,(int)lround((double)logical.width/PANGO_SCALE/20.));
-    g_object_unref(layout);
-    /* the line's height from the face's own ascent and descent, so a fallback glyph cannot make it taller */
-    PangoFontMetrics *metrics=pango_context_get_metrics(st.context,st.font[0],NULL);
-    int ascent=pango_font_metrics_get_ascent(metrics),descent=pango_font_metrics_get_descent(metrics);
-    pango_font_metrics_unref(metrics);
-    st.ascent=PANGO_PIXELS_CEIL(ascent);
-    st.cell_h=MAX(1,st.ascent+PANGO_PIXELS_CEIL(descent));
+    int width,height;
+    st_measure_font(st.font[0],&width,&height,&st.ascent);
+    st.cell_w=width;st.cell_h=height;
+    if(shell_terminal_mobile()){
+        /* Preserve the mobile 2× grid in logical units across scale changes.
+         * Glyphs and their baseline still use the current output density. */
+        if(scale!=2.){
+            PangoFontDescription *reference=pango_font_description_copy(st.font[0]);
+            pango_font_description_set_absolute_size(reference,st.font_size*96./72.*2.*PANGO_SCALE);
+            int baseline;
+            st_measure_font(reference,&width,&height,&baseline);
+            pango_font_description_free(reference);
+        }
+        st.logical_cell_w=width/2.;st.logical_cell_h=height/2.;
+        st.cell_w=st.logical_cell_w*scale;st.cell_h=st.logical_cell_h*scale;
+    }
     st.font_px=px;
     return true;
 }
@@ -228,7 +246,8 @@ static const StGlyph *st_glyph(uint32_t cp,uint32_t mark,unsigned style,unsigned
     int baseline=pango_layout_get_baseline(layout)/PANGO_SCALE;
     int origin_y=st.ascent-baseline;
     /* a glyph narrower than its cells (a wide character from a fallback face) stands in their middle */
-    int origin_x=logical.width<(int)width*st.cell_w?((int)width*st.cell_w-logical.width)/2:0;
+    int cell_width=(int)lround(width*st.cell_w);
+    int origin_x=logical.width<cell_width?(cell_width-logical.width)/2:0;
     if(ink.width>0&&ink.height>0){
         glyph->x=origin_x+ink.x-1;glyph->y=origin_y+ink.y-1;
         glyph->w=ink.width+2;glyph->h=ink.height+2;
@@ -345,9 +364,14 @@ static int st_page_width(void){return MIN(CW,desktop_file_output_width);}
 static int st_caption_controls(void){return st_page_width()-DESKTOP_CONTENT_MARGIN_LP-3*DESKTOP_CONTROL_LP-8;}
 static bool st_rows_cols(int *rows,int *cols){
     if(!st.cell_w||!st.cell_h||st.scale<=0)return false;
+    if(shell_terminal_mobile()){
+        *cols=CLAMP((int)((st.view.w-2*ST_GRID_PADDING)/st.logical_cell_w),2,TM_MAX_COLS);
+        *rows=CLAMP((int)((st.view.h-2*ST_GRID_PADDING)/st.logical_cell_h),1,TM_MAX_ROWS);
+        return true;
+    }
     int width=(int)floor(st.view.w*st.scale)-2*st.pad,height=(int)floor(st.view.h*st.scale)-2*st.pad;
-    *cols=CLAMP(width/st.cell_w,2,TM_MAX_COLS);
-    *rows=CLAMP(height/st.cell_h,1,TM_MAX_ROWS);
+    *cols=CLAMP((int)(width/st.cell_w),2,TM_MAX_COLS);
+    *rows=CLAMP((int)(height/st.cell_h),1,TM_MAX_ROWS);
     return true;
 }
 static void st_resize(void){
@@ -370,6 +394,13 @@ static bool st_cell_at(double x,double y,StPoint *point,bool clamp){
     if(!st.cell_w||!st.cell_h)return false;
     double px=(x-st.view.x)*st.scale-st.pad,py=(y-st.view.y)*st.scale-st.pad;
     int col=(int)floor(px/st.cell_w),row=(int)floor(py/st.cell_h);
+    if(shell_terminal_mobile()){
+        px=floor(x*st.scale)-lround(st.view.x*st.scale)-st.pad;
+        py=floor(y*st.scale)-lround(st.view.y*st.scale)-st.pad;
+        /* Invert the rounded device-pixel edges used for painting. */
+        col=(int)ceil((px+.5)/st.cell_w)-1;
+        row=(int)ceil((py+.5)/st.cell_h)-1;
+    }
     if(!clamp&&(col<0||row<0||col>=(int)st.model.cols||row>=(int)st.model.rows))return false;
     col=CLAMP(col,0,(int)st.model.cols-1);row=CLAMP(row,0,(int)st.model.rows-1);
     point->line=st_absolute(st_first_line()+(unsigned)row);point->col=(unsigned)col;
@@ -1020,8 +1051,7 @@ static void st_fill_alpha(uint32_t *pixels,int stride,Bounds clip,int x0,int y0,
     x0=MAX(x0,clip.x0);y0=MAX(y0,clip.y0);x1=MIN(x1,clip.x1);y1=MIN(y1,clip.y1);
     for(int y=y0;y<y1;y++){uint32_t *row=pixels+(size_t)y*stride;for(int x=x0;x<x1;x++)st_blend(&row[x],color,alpha);}
 }
-static bool st_special(uint32_t *pixels,int stride,Bounds clip,int x,int y,uint32_t cp,uint32_t color){
-    int w=st.cell_w,h=st.cell_h;
+static bool st_special(uint32_t *pixels,int stride,Bounds clip,int x,int y,int w,int h,uint32_t cp,uint32_t color){
     if(cp>=0x2500&&cp<0x2580){
         const uint8_t *arm=st_box[cp-0x2500];
         if(!arm[0]&&!arm[1]&&!arm[2]&&!arm[3])return false;
@@ -1065,11 +1095,12 @@ static bool st_special(uint32_t *pixels,int stride,Bounds clip,int x,int y,uint3
     if(q&8)st_fill(pixels,stride,clip,mx,my,x+w,y+h,color);
     return true;
 }
+static int st_cell_edge(unsigned index,double pitch){return (int)(index*pitch+.5);}
 static void shell_terminal_paint(App *a,uint32_t *pixels,int width,int height,double scale){
     if(!shell_terminal_fixed(a)||!st.started||scale<=0||st.view.w<=0||st.view.h<=0)return;
     if(!st_fonts(scale))return;
     st.scale=scale;
-    st.pad=(int)lround(4*scale);
+    st.pad=(int)lround(ST_GRID_PADDING*scale);
     st_resize();
     TerminalModel *t=&st.model;
     int vx0=(int)lround(st.view.x*scale),vy0=(int)lround(st.view.y*scale);
@@ -1088,7 +1119,8 @@ static void shell_terminal_paint(App *a,uint32_t *pixels,int width,int height,do
     }
     if(window&&!st.glass)st_fill_rounded(pixels,width,clip,vx0,vy0,vx1,vy1,(int)lround(12*scale),default_bg);
     int gx=vx0+st.pad,gy=vy0+st.pad;
-    Bounds grid={clip.x0,clip.y0,MIN(clip.x1,gx+(int)t->cols*st.cell_w+st.pad),MIN(clip.y1,gy+(int)t->rows*st.cell_h+st.pad)};
+    Bounds grid={clip.x0,clip.y0,MIN(clip.x1,gx+st_cell_edge(t->cols,st.cell_w)+st.pad),
+                 MIN(clip.y1,gy+st_cell_edge(t->rows,st.cell_h)+st.pad)};
     unsigned first=st_first_line();
     bool focused=shell_wl_has_keyboard_focus();
     const TmPage *page=tm_const_page(t);
@@ -1100,11 +1132,11 @@ static void shell_terminal_paint(App *a,uint32_t *pixels,int width,int height,do
             const TmLine *line=tm_line(t,first+r);
             if(!line)break;
             int64_t absolute=st_absolute(first+r);
-            int y=gy+(int)r*st.cell_h;
+            int y=gy+st_cell_edge(r,st.cell_h),bottom=gy+st_cell_edge(r+1,st.cell_h);
             for(unsigned c=0;c<t->cols;c++){
                 const TmCell *cell=tm_cell(line,c);
                 if(!cell->width)continue;
-                int x=gx+(int)c*st.cell_w,w=(int)cell->width*st.cell_w;
+                int x=gx+st_cell_edge(c,st.cell_w),right=gx+st_cell_edge(c+cell->width,st.cell_w);
                 bool inverse=(cell->flags&TM_INVERSE)!=0;
                 if(st_selected(absolute,c))inverse=!inverse;
                 bool at_cursor=cursor&&focused&&first+r==cursor_index&&c==page->col;
@@ -1115,26 +1147,28 @@ static void shell_terminal_paint(App *a,uint32_t *pixels,int width,int height,do
                 if(cell->flags&TM_DIM)fg=mix_rgb(fg,bg,128u);
                 if(pass==0){
                     /* on glass the default background stays the glass; elsewhere the pane is already that colour */
-                    if(!plain_bg)st_fill(pixels,width,grid,x,y,x+w,y+st.cell_h,bg);
+                    if(!plain_bg)st_fill(pixels,width,grid,x,y,right,bottom,bg);
                     continue;
                 }
                 if(cell->flags&TM_HIDDEN)continue;
                 unsigned style=(cell->flags&TM_BOLD?1u:0u)|(cell->flags&TM_ITALIC?2u:0u);
-                if(!cell->mark&&st_special(pixels,width,grid,x,y,cell->cp,fg)){}
+                if(!cell->mark&&st_special(pixels,width,grid,x,y,right-x,bottom-y,cell->cp,fg)){}
                 else if(cell->cp>' '||cell->mark)st_paint_glyph(pixels,width,grid,x,y,st_glyph(cell->cp,cell->mark,style,cell->width),fg);
                 int thick=MAX(1,(int)lround(scale));
-                if(cell->flags&TM_UNDERLINE){int line_y=MIN(y+st.ascent+thick+1,y+st.cell_h-thick);st_fill(pixels,width,grid,x,line_y,x+w,line_y+thick,fg);}
-                if(cell->flags&TM_STRIKE){int line_y=y+st.ascent*2/3;st_fill(pixels,width,grid,x,line_y,x+w,line_y+thick,fg);}
+                if(cell->flags&TM_UNDERLINE){int line_y=MIN(y+st.ascent+thick+1,bottom-thick);st_fill(pixels,width,grid,x,line_y,right,line_y+thick,fg);}
+                if(cell->flags&TM_STRIKE){int line_y=y+st.ascent*2/3;st_fill(pixels,width,grid,x,line_y,right,line_y+thick,fg);}
             }
         }
     }
     if(cursor&&!focused){
         /* a window without the keyboard shows its cursor as an outline */
-        int x=gx+(int)page->col*st.cell_w,y=gy+(int)(cursor_index-first)*st.cell_h,thick=MAX(1,(int)lround(scale));
-        st_fill(pixels,width,grid,x,y,x+st.cell_w,y+thick,default_fg);
-        st_fill(pixels,width,grid,x,y+st.cell_h-thick,x+st.cell_w,y+st.cell_h,default_fg);
-        st_fill(pixels,width,grid,x,y,x+thick,y+st.cell_h,default_fg);
-        st_fill(pixels,width,grid,x+st.cell_w-thick,y,x+st.cell_w,y+st.cell_h,default_fg);
+        int x=gx+st_cell_edge(page->col,st.cell_w),right=gx+st_cell_edge(page->col+1,st.cell_w);
+        int y=gy+st_cell_edge(cursor_index-first,st.cell_h),bottom=gy+st_cell_edge(cursor_index-first+1,st.cell_h);
+        int thick=MAX(1,(int)lround(scale));
+        st_fill(pixels,width,grid,x,y,right,y+thick,default_fg);
+        st_fill(pixels,width,grid,x,bottom-thick,right,bottom,default_fg);
+        st_fill(pixels,width,grid,x,y,x+thick,bottom,default_fg);
+        st_fill(pixels,width,grid,right-thick,y,right,bottom,default_fg);
     }
     /* where the view stands in the history */
     unsigned history=t->page?0:t->history_count;

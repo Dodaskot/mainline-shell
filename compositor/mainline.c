@@ -36,6 +36,7 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -110,7 +111,7 @@ struct caption_visual {
 };
 
 struct caption_palette {
-	uint32_t text, accent, glass, shade, rim;
+	uint32_t text, accent, glass, shade, rim, translucent;
 };
 
 struct mainline_contact {
@@ -205,9 +206,10 @@ struct mainline_server {
 
 	struct wlr_seat *seat;
 	struct wlr_idle_notifier_v1 *idle_notifier;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 	struct wl_event_source *idle_timer;
 	uint64_t idle_last;
-	bool idle_blanked, idle_requested;
+	bool idle_blanked, idle_requested, idle_inhibited;
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
 	struct wl_listener pointer_focus_change;
@@ -249,7 +251,7 @@ struct mainline_server {
 	int shell_status;
 	bool mobile, power_button_lock;
 	int mobile_scale;
-	bool trace_input;
+	bool trace_input, trace_rotation;
 	bool terminate_requested;
 };
 
@@ -271,11 +273,11 @@ struct mainline_output {
 	struct mainline_workspace workspaces[MAINLINE_WORKSPACE_COUNT];
 	uint32_t active_workspace;
 	struct wlr_scene_rect *lock_background;
+	struct wlr_scene_tree *rotation_cover;
 	struct wlr_scene_buffer *rotation_snapshot;
 	struct wlr_surface *rotation_source;
 	struct wl_event_source *rotation_timer;
 	int rotation_width, rotation_height;
-	unsigned rotation_waited_ms;
 	bool lock_presented;
 	uint32_t lock_commit;
 };
@@ -317,6 +319,7 @@ struct mainline_toplevel {
 	struct wl_listener commit;
 	struct wl_listener destroy;
 	struct wl_listener request_move;
+	struct wl_listener request_menu;
 	struct wl_listener request_resize;
 	struct wl_listener request_maximize;
 	struct wl_listener request_fullscreen;
@@ -379,6 +382,7 @@ static bool workspace_move_window(struct mainline_toplevel *window, uint32_t num
 static void clear_parked_window(struct mainline_toplevel *window);
 static void assign_output(struct mainline_toplevel *toplevel, struct mainline_output *output);
 static bool arrange_layers(struct mainline_output *output);
+static void arrange_all(struct mainline_server *server);
 static void update_window_layout(struct mainline_toplevel *window);
 static bool apply_window_state(struct mainline_toplevel *window, bool maximized, bool fullscreen,
 		enum window_snap snap, struct mainline_output *output);
@@ -403,6 +407,7 @@ static void arrange_lock(struct mainline_output *output);
 static void finish_lock_if_presented(struct mainline_server *server);
 static void launch_locker(struct mainline_server *server);
 static bool mainline_idle_activity(struct mainline_server *server);
+static void mainline_idle_update_inhibition(struct mainline_server *server);
 static int mainline_idle_tick(void *data);
 static void capture_output(struct mainline_server *server);
 static bool binding_key(struct mainline_keyboard *keyboard, const struct wlr_keyboard_key_event *event);
@@ -1119,6 +1124,10 @@ static void touch_frame(struct wl_listener *listener, void *data) {
 	wlr_seat_touch_notify_frame(server->seat);
 }
 
+#ifdef MAINLINE_TEST_ROTATION_TOUCH
+#include "rotation-touch-fixture.h"
+#endif
+
 static void reset_cursor_mode(struct mainline_server *server) {
 
 	if (server->cursor_mode == MAINLINE_CURSOR_RESIZE && server->grabbed_toplevel &&
@@ -1704,6 +1713,9 @@ static bool arrange_layers(struct mainline_output *output) {
 	struct wlr_box full;
 	struct mainline_server *server = output->server;
 	wlr_output_layout_get_box(server->output_layout, output->wlr_output, &full);
+	if (output->rotation_cover) {
+		wlr_scene_node_set_position(&output->rotation_cover->node, full.x, full.y);
+	}
 	struct wlr_box usable = full;
 	const struct mainline_toplevel *front = workspace_front_window(output);
 	bool fullscreen = front && front->fullscreen;
@@ -1731,9 +1743,12 @@ static bool arrange_layers(struct mainline_output *output) {
 			}
 			if (surface->surface->mapped) {
 				wlr_scene_layer_surface_v1_configure(layer->scene, &full, &usable);
-				bool hide = fullscreen && !server->mobile &&
-					(dock || surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP);
-				wlr_scene_node_set_enabled(&layer->scene->tree->node, !hide);
+				/* The dock's scene tree floats over fullscreen as well. Keep the
+				 * window at the full output size, and hide the other top panels. */
+				bool hide = fullscreen && !server->mobile && !dock &&
+					surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+				bool stale_rotation = output->rotation_source == surface->surface && !output->rotation_snapshot;
+				wlr_scene_node_set_enabled(&layer->scene->tree->node, !hide && !stale_rotation);
 			} else if (surface->initial_commit) {
 				struct wlr_box provisional = usable;
 				wlr_scene_layer_surface_v1_configure(layer->scene, &full, &provisional);
@@ -1839,13 +1854,14 @@ static bool clear_lost_layer_keyboard(struct mainline_server *server, struct wlr
 static void layer_commit(struct wl_listener *listener, void *data) {
 	(void)data;
 	struct mainline_layer *layer = wl_container_of(listener, layer, commit);
-	mobile_rotation_layer_commit(layer, false);
+	bool rotated = mobile_rotation_layer_commit(layer, false);
 	scene_glass_layer(layer);
-	if (layer->surface->initial_commit || layer->surface->current.committed) {
+	if (rotated || layer->surface->initial_commit || layer->surface->current.committed) {
 		arrange_all(layer->server);
 	}
 	if (layer->surface->surface->mapped &&
-			(layer->surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY)) {
+			((rotated && !layer->server->seat->keyboard_state.focused_surface) ||
+			(layer->surface->current.committed & WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY))) {
 		if (layer->surface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
 			focus_layer(layer);
 		} else if (layer->server->seat->keyboard_state.focused_surface == layer->surface->surface) {
@@ -1965,6 +1981,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct window_geometry_frame geometry = {.count = 0};
 	window_geometry_prepare(output->server, output, &geometry, true);
 	bool committed = scene_glass_commit(output, scene_output);
+	mainline_idle_update_inhibition(output->server);
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -1989,6 +2006,10 @@ static void output_frame(struct wl_listener *listener, void *data) {
 static void output_present(struct wl_listener *listener, void *data) {
 	struct mainline_output *output = wl_container_of(listener, output, present);
 	const struct wlr_output_event_present *event = data;
+	if (output->server->trace_rotation && event->presented) {
+		fprintf(stderr, "rotation present output=%s commit=%u at=%lld.%09ld\n",
+			output->wlr_output->name, event->commit_seq, (long long)event->when.tv_sec, event->when.tv_nsec);
+	}
 	if (output->server->locked && !output->lock_presented && event->presented && event->commit_seq == output->lock_commit) {
 		output->lock_presented = true;
 		finish_lock_if_presented(output->server);
@@ -2108,18 +2129,14 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 	wlr_output_swapchain_manager_init(&swapchains, server->backend);
 	bool ok = states && count && wlr_output_swapchain_manager_prepare(&swapchains, states, count);
 	if (apply && ok) {
-		struct mainline_output *output;
-		wl_list_for_each(output, &server->outputs, link) {
-			mobile_rotation_finish(output);
-		}
 		for (size_t i = 0; i < count && ok; ++i) {
 			struct wlr_backend_output_state *state = &states[i];
-			if (!state->base.enabled) {
-				continue;
-			}
 			struct mainline_output *output = find_output(server, state->output);
 			if (output) {
 				mobile_rotation_start(output, &state->base);
+			}
+			if (!state->base.enabled) {
+				continue;
 			}
 			struct wlr_scene_output *scene = wlr_scene_get_scene_output(server->scene, state->output);
 			struct wlr_scene_output_state_options options = {
@@ -2134,6 +2151,9 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 			wl_list_for_each(item, &config->heads, link) {
 				struct wlr_output *output = item->state.output;
 				if (item->state.enabled) {
+					if (server->mobile) {
+						mobile_rotation_cancel_touches(find_output(server, output));
+					}
 					bool fresh = wlr_output_layout_get(server->output_layout, output) == NULL;
 					struct wlr_output_layout_output *entry = wlr_output_layout_add(server->output_layout, output, item->state.x, item->state.y);
 					struct wlr_scene_output *scene = wlr_scene_get_scene_output(server->scene, output);
@@ -2168,6 +2188,9 @@ static void update_outputs(struct mainline_server *server, struct wlr_output_con
 			struct mainline_output *output;
 			wl_list_for_each(output, &server->outputs, link) {
 				mobile_rotation_finish(output);
+			}
+			if (server->mobile) {
+				queue_layout(server);
 			}
 		}
 		wlr_output_configuration_v1_send_failed(config);
@@ -2769,6 +2792,7 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->commit.link);
 	wl_list_remove(&toplevel->destroy.link);
 	wl_list_remove(&toplevel->request_move.link);
+	wl_list_remove(&toplevel->request_menu.link);
 	wl_list_remove(&toplevel->request_resize.link);
 	wl_list_remove(&toplevel->request_maximize.link);
 	wl_list_remove(&toplevel->request_fullscreen.link);
@@ -2841,6 +2865,27 @@ static void xdg_toplevel_request_move(
 	if (!toplevel->fullscreen && !toplevel->maximized && wlr_seat_validate_pointer_grab_serial(
 			toplevel->server->seat, toplevel->xdg_toplevel->base->surface, event->serial)) {
 		begin_interactive(toplevel, MAINLINE_CURSOR_MOVE, 0);
+	}
+}
+
+static void xdg_toplevel_request_menu(struct wl_listener *listener, void *data) {
+	struct mainline_toplevel *window = wl_container_of(listener, window, request_menu);
+	struct wlr_xdg_toplevel_show_window_menu_event *event = data;
+	struct wlr_seat *seat = window->server->seat;
+	struct wlr_surface *focused = seat->pointer_state.focused_surface;
+	if (!event->seat || event->seat->seat != seat || !focused ||
+			wlr_surface_get_root_surface(focused) != window->xdg_toplevel->base->surface ||
+			!wlr_seat_client_validate_event_serial(event->seat, event->serial)) {
+		return;
+	}
+	int x, y;
+	const struct wlr_surface_state *surface = &window->xdg_toplevel->base->surface->current;
+	if (event->x < 0 || event->y < 0 || event->x >= surface->width || event->y >= surface->height) {
+		return;
+	}
+	if (wlr_scene_node_coords(&window->scene_tree->node, &x, &y)) {
+		const struct wlr_box *geometry = &window->xdg_toplevel->base->geometry;
+		send_window_menu(window, x - geometry->x + event->x, y - geometry->y + event->y);
 	}
 }
 
@@ -2918,6 +2963,8 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 
 	toplevel->request_move.notify = xdg_toplevel_request_move;
 	wl_signal_add(&xdg_toplevel->events.request_move, &toplevel->request_move);
+	toplevel->request_menu.notify = xdg_toplevel_request_menu;
+	wl_signal_add(&xdg_toplevel->events.request_show_window_menu, &toplevel->request_menu);
 	toplevel->request_resize.notify = xdg_toplevel_request_resize;
 	wl_signal_add(&xdg_toplevel->events.request_resize, &toplevel->request_resize);
 	toplevel->request_maximize.notify = xdg_toplevel_request_maximize;
@@ -3122,6 +3169,7 @@ int main(int argc, char *argv[]) {
 	const char *power = getenv("MAINLINE_SHELL_MOBILE_POWER_BUTTON_LOCK");
 	server.power_button_lock = server.mobile && power && strcmp(power, "1") == 0;
 	server.trace_input = testing && getenv("MAINLINE_TRACE_INPUT") != NULL;
+	server.trace_rotation = testing && server.mobile && getenv("MAINLINE_TEST_ROTATION_TRACE") != NULL;
 	server.wl_display = wl_display_create();
 	if (!server.wl_display) {
 		return 1;
@@ -3167,7 +3215,8 @@ int main(int argc, char *argv[]) {
 	/* Scene surfaces attach feedback to the output that sampled them. */
 	wlr_presentation_create(server.wl_display, server.backend, 1);
 	server.idle_notifier = wlr_idle_notifier_v1_create(server.wl_display);
-	if (!server.idle_notifier) {
+	server.idle_inhibit = wlr_idle_inhibit_v1_create(server.wl_display);
+	if (!server.idle_notifier || !server.idle_inhibit) {
 		return 1;
 	}
 	if (testing || !server.mobile) {
@@ -3327,6 +3376,9 @@ int main(int argc, char *argv[]) {
 	unsetenv("SWAYSOCK");
 	unsetenv("I3SOCK");
 	unsetenv("DISPLAY");
+#ifdef MAINLINE_TEST_ROTATION_TOUCH
+	rotation_touch_fixture_init(&server, event_loop);
+#endif
 	start_xwayland(&server, compositor);
 	if (!server.mobile) {
 		server.overview_timer = wl_event_loop_add_timer(event_loop, overview_tick, &server);

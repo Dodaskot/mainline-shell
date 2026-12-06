@@ -132,9 +132,9 @@ static uint32_t mainline_material_tinted(unsigned red, unsigned green, unsigned 
     return out[0] << 16 | out[1] << 8 | out[2];
 }
 
-static void mainline_material_blit(App *a, int x0, int y0, const MlMaterialIcon *asset, unsigned level)
+static void mainline_material_blit(uint32_t *pixels, int stride, Bounds b, int x0, int y0,
+                                    const MlMaterialIcon *asset, unsigned level, bool optical,uint32_t cover)
 {
-    Bounds b = canvas_bounds(a);
     const int size = asset->size;
     const uint32_t tint = mainline_material_tint();
     const uint8_t *deepen = tint ? NULL : mainline_material_deepen();
@@ -155,7 +155,7 @@ static void mainline_material_blit(App *a, int x0, int y0, const MlMaterialIcon 
     for (int y = 0; y < size; y++) {
         int py = y0 + y;
         if (py < b.y0 || py >= b.y1) continue;
-        uint32_t *row = a->pixels + (size_t)py * NW;
+        uint32_t *row = pixels + (size_t)py * stride;
         const uint8_t *s = asset->rgba + (size_t)y * (size_t)size * 4u;
         for (int x = 0; x < size; x++, s += 4) {
             int px = x0 + x;
@@ -174,36 +174,71 @@ static void mainline_material_blit(App *a, int x0, int y0, const MlMaterialIcon 
                 if (!alpha) continue;
             }
             uint32_t color = red << 16 | green << 8 | blue;
-            canvas_symbol_pixel(a->pixels, px, py, alpha == 255 ? color : canvas_blend(row[px], color, alpha));
+            if(cover){
+                unsigned strength=(ui_effects==FX_MAX?42u:26u)+(unsigned)(size-y)*12u/(unsigned)size;
+                color=mix_rgb(color,cover,strength);
+            }
+            uint32_t painted = alpha == 255 ? color : canvas_blend(row[px], color, alpha);
+            if (optical) canvas_symbol_pixel(pixels, px, py, painted);
+            else row[px] = painted;
         }
     }
     optical_symbols = previous;
 }
 
 /* The glass artwork NAME in the vector glyph's box (x, y, size in canvas points). */
-static bool mainline_material_draw_named(App *a, const char *name, int x, int y, int size, uint32_t ink)
+static const MlMaterialIcon *mainline_material_icon(const char *name, int logical_size, int physical_size,
+                                                    int maximum, bool exact)
+{
+    const char *root = ml_material_root();
+    if (!root || !name || w7_on()) return NULL;
+    static MlMaterialCache cache;
+    bool compact = mainline_material_compact(logical_size);
+    int fit = ml_material_fit_max(root, compact, physical_size, maximum);
+    const MlMaterialIcon *asset = NULL;
+    for (;;) {
+        while (fit && (!exact || fit == physical_size)) {
+            asset = ml_material_icon_variant(&cache, root, name, fit, compact);
+            if (asset || exact) break;
+            /* Some sizes are shipped only for a few glyphs. Keep searching for
+               a fitting asset for this name before falling back to vectors. */
+            fit = ml_material_fit_max(root, compact, physical_size, fit - 1);
+        }
+        if (asset || compact) break;
+        compact = true;
+        fit = ml_material_fit_max(root, compact, physical_size, maximum);
+    }
+    FILE *trace = mainline_material_trace();
+    if (trace) fprintf(trace, "%s %d %d %s %s\n", name, physical_size, fit, compact ? "compact" : "clear", asset ? "hit" : "miss");
+    return asset;
+}
+
+static bool mainline_material_draw_symbol(App *a, const char *name, int x, int y, int size, uint32_t ink,bool state)
 {
     unsigned level = mainline_material_level(ink);
-    const char *root = ml_material_root();
-    if (!level || !root || !name || w7_on()) return false;
-    static MlMaterialCache cache;
+    if (!level) return false;
     const int box = nx(size);
     /* The 1.5x canvas keeps the sizes it was tuned with (up to 66 px); 72 and 80 px are for the 2x canvas. */
-    const int largest = canvas_half == 3 ? 66 : ML_MATERIAL_MAX_PX;
-    bool compact = mainline_material_compact(size);
-    int fit = ml_material_fit_max(root, compact, box, largest);
-    if (!fit && !compact) fit = ml_material_fit_max(root, compact = true, box, largest);
-    const MlMaterialIcon *asset = fit ? ml_material_icon_variant(&cache, root, name, fit, compact) : NULL;
-    FILE *trace = mainline_material_trace();
-    if (trace) fprintf(trace, "%s %d %d %s %s\n", name, box, fit, compact ? "compact" : "clear", asset ? "hit" : "miss");
+    const int largest = canvas_scale == CANVAS_SCALE_REFERENCE ? 66 : ML_MATERIAL_MAX_PX;
+    const MlMaterialIcon *asset = mainline_material_icon(name, size, box, largest, false);
     if (!asset) return false;
-    mainline_material_blit(a, nx(x) + (box - fit) / 2, nx(y) + (box - fit) / 2, asset, level);
+    Rect mark={x,y,size,size};
+    uint32_t cover=glass_max_gpu()?0:glass_icon_cover_tint(a,mark);
+    mainline_material_blit(a->pixels, NW, canvas_bounds(a), nx(x) + (box - asset->size) / 2,
+                           nx(y) + (box - asset->size) / 2, asset, level, true,cover);
+    glass_art_under(a,mark,state);
     return true;
+}
+
+static bool mainline_material_draw_named(App *a, const char *name, int x, int y, int size, uint32_t ink)
+{
+    return mainline_material_draw_symbol(a,name,x,y,size,ink,false);
 }
 
 static bool mainline_material_draw_icon(App *a, int id, int x, int y, int size, uint32_t ink)
 {
-    return mainline_material_draw_named(a, mainline_material_icon_name(id), x, y, size, ink);
+    bool state=id==ICON_CHEVRON||id==ICON_CHECK||id==ICON_CLOSE||id==ICON_BACK;
+    return mainline_material_draw_symbol(a,mainline_material_icon_name(id),x,y,size,ink,state);
 }
 
 /* MAINLINE_MATERIAL_TEXT=ceramic: a restrained ceramic edge on the Luma mask. */

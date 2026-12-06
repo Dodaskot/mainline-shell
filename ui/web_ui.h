@@ -58,7 +58,8 @@ static void web_close(App *a){
     a->web_viewport_width=a->web_viewport_height=a->web_css_width=a->web_css_height=0;
     free(a->web_frame);a->web_frame=NULL;
     if(a->web_drag)a->pointer_down=false;
-    a->web_visible=a->web_drag=a->web_frame_changed=a->web_pixels_stale=false;a->web_view_sent=false;
+    a->web_visible=a->web_drag=a->web_frame_changed=a->web_pixels_stale=false;
+    a->web_view_sent=a->web_visible_video_playing=false;
     a->web_can_back=a->web_can_forward=false;
     a->web_loading=false;a->web_download=-2;
     a->web_frame_slot=a->web_frame_source=-1;a->web_fullscreen=0;
@@ -278,7 +279,11 @@ static void web_control_message(App *a,char *msg,ssize_t n){
 #endif
     /* The session acknowledges each selection only after leaving the previous
      * target. Downloads and general engine status remain global. */
-    if(a->web_tab_ack!=a->web_tab_request&&strchr("UWHKVML",msg[0]))return;
+    if(a->web_tab_ack!=a->web_tab_request&&strchr("UWHKVMLB",msg[0]))return;
+    if(msg[0]=='B'&&n==2&&(msg[1]=='0'||msg[1]=='1')){
+        a->web_visible_video_playing=msg[1]=='1';
+        return;
+    }
     if(msg[0]=='M'){web_media_message(a,msg+1);return;}
     if(msg[0]=='H'&&n==3){
         bool back=msg[1]=='1',forward=msg[2]=='1';
@@ -640,7 +645,7 @@ static bool web_tab_select(App*a,const char *restore){
     }
     a->web_frame_slot=a->web_frame_source=-1;
     a->web_frame_generation=0;
-    a->web_visible=a->web_frame_changed=a->web_pixels_stale=a->web_loading=false;
+    a->web_visible=a->web_frame_changed=a->web_pixels_stale=a->web_loading=a->web_visible_video_playing=false;
     a->web_fullscreen=0;
     web_media_message(a,"");
     char cmd[2080];
@@ -1192,6 +1197,7 @@ static void render_web_starting(App*a){
 }
 
 #ifdef MAINLINE_SHELL
+#include "desktop_fixed_ink.h"
 #include "desktop_browser.h"
 #endif
 

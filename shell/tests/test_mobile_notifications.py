@@ -10,6 +10,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from PIL import Image
 
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
@@ -18,7 +19,7 @@ SERVICE = "org.freedesktop.Notifications"
 OBJECT = "/org/freedesktop/Notifications"
 
 
-def run(stage, result):
+def run(stage, result, fractional_detail=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, Gio, GLib
@@ -37,6 +38,8 @@ def run(stage, result):
         env.update(MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_MOBILE_SCALE="2",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system", LC_ALL="C.UTF-8", LANG="C.UTF-8",
                    GIO_USE_VFS="local", MAINLINE_TRACE_INPUT="1")
+        if fractional_detail:
+            env.update(MAINLINE_SHELL_PROFILE="1", MAINLINE_SHELL_GPU="0")
         config = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
         config.mkdir(mode=0o700)
         (config / "settings.json").write_text('{"language":0,"theme":"daylight","effects":2}')
@@ -70,10 +73,9 @@ def run(stage, result):
                 peer.connect(endpoint)
                 return json.loads(peer.recv(65536))
 
-        def notify(summary, actions=()):
+        def notify(summary, actions=(), body="An actual notification delivered over this session bus."):
             payload = GLib.Variant("(susssasa{sv}i)", ("Private mobile fixture", 0, "", summary,
-                                      "An actual notification delivered over this session bus.", list(actions),
-                                      {"resident": GLib.Variant("b", True)}, 0))
+                                      body, list(actions), {"resident": GLib.Variant("b", True)}, 0))
             return bus.call_sync(SERVICE, OBJECT, SERVICE, "Notify", payload, None,
                                  Gio.DBusCallFlags.NO_AUTO_START, 4000, None).unpack()[0]
 
@@ -157,6 +159,62 @@ def run(stage, result):
             return [x, y, width, height]
 
         transform("90")
+        if fractional_detail:
+            body = "Remember to open the report tomorrow."
+            title = "Private action message"
+            tap(page("Home"), "Panel")
+            panel = page("Panel")
+            tap(panel, "Notifications")
+            tap(panel, "Do not disturb: off")
+            wait_for(lambda: state()["dnd"], "DND before posting the test notification", session)
+            live = notify(title, ("open", "Open fixture"), body)
+            tap(panel, "History")
+            tap(page("Notifications"), title)
+            detail = page("Notification")
+            assert body in detail.get_description()
+            move(4, 4)
+
+            def measure(scale):
+                mode = (round(640 * scale), round(360 * scale))
+                subprocess.run(["wlr-randr", "--output", head["name"], "--custom-mode",
+                                f"{mode[0]}x{mode[1]}@60Hz", "--transform", "90", "--scale", str(scale)],
+                               env=env, check=True, timeout=5)
+                state = output()
+                assert state["scale"] == scale and state["transform"] == "90", state
+                assert (state["rect"]["width"], state["rect"]["height"]) == (360, 640), state
+                tag = f"detail-{round(scale * 100)}"
+                frame_path = result / f"{tag}.png"
+
+                def painted():
+                    # The body begins below the app and title; isolate it from action labels.
+                    action = area(detail, "Open fixture", 48)
+                    subprocess.run(["grim", "-o", head["name"], frame_path], env=env, check=True, timeout=4)
+                    with Image.open(frame_path) as frame:
+                        if frame.size != mode[::-1]:
+                            return None
+                        box = tuple(round(extent * scale) for extent in (14, 178, 312, action[1] - 3))
+                        crop = frame.crop(box).convert("L")
+                    crop = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
+                    body_path = result / f"{tag}-body.png"
+                    crop.save(body_path)
+                    text = subprocess.check_output(
+                        ["tesseract", body_path, "stdout", "--psm", "6"], stderr=subprocess.DEVNULL,
+                        env=dict(env, OMP_THREAD_LIMIT="1"), text=True, timeout=5).strip()
+                    if not " ".join(text.split()).startswith("Remember to open the report"):
+                        return None
+                    return {"body_lines": text.splitlines(), "action_lp": action, "png_size": mode[::-1]}
+
+                return wait_for(painted, f"painted notification at {scale}×", session)
+
+            phases = {str(scale): measure(scale) for scale in (2, 1, 1.25, 1.5)}
+            (result / "fractional-detail.json").write_text(json.dumps(phases, indent=2) + "\n")
+            assert all(phase["action_lp"] == phases["2"]["action_lp"] for phase in phases.values()), phases
+            assert all(phase["body_lines"] == phases["2"]["body_lines"] for phase in phases.values()), phases
+            assert " ".join(phases["2"]["body_lines"]) == body, phases
+            tap(detail, "Open fixture")
+            wait_for(lambda: receipt_signal(received, (live, "open")), "action after live scale changes", session)
+            return {"phases": phases, "invoked": received}
+
         banner = notify("Private live banner")
         wait_for(lambda: state()["banner"] == banner, "real overlay banner", session)
         wait_for(lambda: snap("portrait-banner", "Private live banner"), "visible text in live banner", session)
@@ -247,10 +305,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--fractional-detail", action="store_true", help="Keep a notice open across live output scales")
     args = parser.parse_args()
     result = args.results.resolve()
     result.mkdir(parents=True, exist_ok=True)
-    report = run(args.stage.resolve(), result)
+    report = run(args.stage.resolve(), result, args.fractional_detail)
     (result / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
 

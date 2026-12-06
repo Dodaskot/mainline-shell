@@ -40,6 +40,34 @@ def changed_pixels(first, second):
     return sum(ImageChops.lighter(ImageChops.lighter(red, green), blue).histogram()[1:])
 
 
+def clear_pane(sample):
+    # Files' Name column, in the gap between the fixture's short filenames
+    # and Modified. The 800×540 window and its scroll position stay fixed.
+    return sample.crop((312, 146, 470, 396))
+
+
+def presented_frame(profile, gpu=False):
+    submissions = r"shell-profile submit frame=(\d+) "
+    if gpu:
+        submissions += r".*helper_us=[1-9]\d*"
+    submitted = set(re.findall(submissions, profile))
+    for frame in reversed(re.findall(r"shell-profile presented frame=(\d+) ", profile)):
+        if frame in submitted:
+            return int(frame)
+    return None
+
+
+def light_profile(profile, window_frame):
+    if window_frame is None:
+        return None
+    line = re.search(rf"shell-profile glass frame={window_frame} .*light_stamp=(\d+) light=(\S+)", profile)
+    if not line:
+        return None
+    submit = re.search(rf"shell-profile submit frame={window_frame} .*light_only=([01])", profile)
+    return {"frame": window_frame, "stamp": int(line[1]), "uniforms": line[2].split(","),
+            "light_only": bool(int(submit[1]))}
+
+
 def exercise(stage, output, mode, gpu):
     output.mkdir()
     lib = stage / "lib/mainline-shell"
@@ -102,8 +130,38 @@ def exercise(stage, output, mode, gpu):
         info = subprocess.check_output(["wayland-info"], env=env, text=True, timeout=3)
         assert "mainline_window_light_manager_v1" not in info, "unrelated Wayland clients see private feedback"
         assert before["width"] + 250 < screen["width"] and before["height"] + 80 < screen["height"]
-        time.sleep(1)
+        if gpu:
+            # The GPU helper starts after the first CPU frame. Cold shader
+            # compilation on software GLES can extend beyond the whole drag.
+            wait_for(lambda: presented_frame(log.read_text(), gpu=True), "a presented Files frame drawn by GLES",
+                     client, timeout=30)
+        wait_for(lambda: "[recovery-ui:files-list] exit=0" in log.read_text(),
+                 "the fixture directory has loaded", client)
+        wait_for(lambda: presented_frame(log.read_text().rsplit("[recovery-ui:files-list]", 1)[-1], gpu),
+                 "the loaded directory was presented", client, timeout=30)
+        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+
+        def pointer_move(x, y):
+            pointer.send(f'move {x} {y} {screen["width"]} {screen["height"]}')
+
+        def pointer_away():
+            pointer_move(screen["width"] - 4, screen["height"] - 4)
+
+        def rest_after(offset):
+            suffix = log.read_text()[offset:]
+            rests = list(re.finditer(r"window-light rest_ms=\d+", suffix))
+            return presented_frame(suffix[rests[-1].end():], gpu) if rests else None
+
+        def settle(offset):
+            if mode == "animated":
+                wait_for(lambda: rest_after(offset), "the settled light was presented", client)
+            else:
+                # With feedback disabled, only the pointer exit can redraw.
+                time.sleep(.25)
+
+        pointer_away()
         screenshot(env, output / "before.png")
+        initial = log.read_text()
         frames, errors = [], []
         stop = threading.Event()
 
@@ -117,62 +175,83 @@ def exercise(stage, output, mode, gpu):
             except (OSError, subprocess.SubprocessError) as error:
                 errors.append(str(error))
 
-        pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
-        x, y = before["x"] + before["width"] // 3, before["y"] + 22
-
-        def move(dx, dy):
-            pointer.send(f'move {x + dx} {y + dy} {screen["width"]} {screen["height"]}')
-
-        move(0, 0)
-        thread = threading.Thread(target=record)
-        thread.start()
-        try:
+        def drag(origin, direction):
+            x, y = origin["x"] + origin["width"] // 3, origin["y"] + 22
+            pointer_move(x, y)
             time.sleep(.10)
             started = time.monotonic_ns() // 1_000_000
             pointer.send("press")
             time.sleep(.14)
             for dx in (*range(10, 111, 10), *range(100, -61, -10), *range(-50, 81, 10)):
-                move(dx, dx // 4)
+                pointer_move(x + direction * dx, y + direction * (dx // 4))
                 time.sleep(.044)
             pointer.send("release")
-            released = time.monotonic_ns() // 1_000_000
+            return started, time.monotonic_ns() // 1_000_000
+
+        thread = threading.Thread(target=record)
+        thread.start()
+        try:
+            started, released = drag(before, 1)
             after = window_rect()
             assert (after["x"] - before["x"], after["y"] - before["y"]) == (80, 20), (before, after)
-            time.sleep(.50)
+            pointer_away()
+            settle(len(initial))
             screenshot(env, output / "settled.png")
             time.sleep(.30)
         finally:
             stop.set()
             thread.join(10)
         assert not thread.is_alive() and not errors, errors
+        translated = log.read_text()
+        drag(after, -1)
+        assert window_rect() == before, "the return drag did not restore the original geometry"
+        pointer_away()
+        settle(len(translated))
+        screenshot(env, output / "returned.png")
+        returned = log.read_text()
 
     observed_before, baseline = surface_sample(output / "before.png")
     observed_after, settled = surface_sample(output / "settled.png")
-    assert (observed_before, observed_after) == (before, after), (observed_before, observed_after, before, after)
-    assert changed_pixels(baseline, settled) == 0, "the glass did not return to the same surface-local pixels"
+    observed_return, restored = surface_sample(output / "returned.png")
+    assert (observed_before, observed_after, observed_return) == (before, after, before), (
+        observed_before, observed_after, observed_return, before, after)
+    for label, pixels in (("translated", settled), ("returned", restored)):
+        assert changed_pixels(clear_pane(baseline), clear_pane(pixels)) == 0, (label, "clear pane pixels changed")
+        assert changed_pixels(baseline, pixels) == 0, (label, "surface-local pixels changed")
+    lighting = {name: light_profile(profile, presented_frame(profile, gpu=True))
+                for name, profile in (("before", initial), ("translated", translated), ("returned", returned))}
+    if gpu:
+        assert all(lighting.values()), ("missing presented GLES light profile", lighting)
+        assert "GPU helper failed" not in returned, "the GPU helper fell back to CPU rendering"
+        for label in ("translated", "returned"):
+            assert lighting[label]["uniforms"] == lighting["before"]["uniforms"], lighting
+        if mode == "animated":
+            assert lighting["before"]["stamp"] < lighting["translated"]["stamp"] < lighting["returned"]["stamp"], lighting
     rows = []
     for stamp, path in frames:
         rect, pixels = surface_sample(path)
         assert pixels.size == baseline.size, (path, rect)
         rows.append({"time_ms": stamp, "path": path.name, "rect": rect,
-                     "changed_pixels": changed_pixels(baseline, pixels)})
+                     "changed_pixels": changed_pixels(baseline, pixels),
+                     "pane_changed_pixels": changed_pixels(clear_pane(baseline), clear_pane(pixels))})
     (output / "frames.json").write_text(json.dumps(rows))
-    samples = re.findall(r"window-light sample_ms=(\d+).*settle_ms=(\d+)", log.read_text())
-    stops = re.findall(r"window-light rest_ms=(\d+)", log.read_text())
-    submissions = log.read_text().split(f"window-light rest_ms={stops[-1]}", 1)[-1] if stops else ""
+    samples = re.findall(r"window-light sample_ms=(\d+).*settle_ms=(\d+)", translated)
+    stops = re.findall(r"window-light rest_ms=(\d+)", translated)
+    submissions = translated.split(f"window-light rest_ms={stops[-1]}", 1)[-1] if stops else ""
     peak = max(rows, key=lambda row: row["changed_pixels"])
     moving = [row for row in rows if started <= row["time_ms"] < released and row["rect"] != before]
     maximum = peak["changed_pixels"]
     idle_frames = len(re.findall(r"shell-profile submit frame=", submissions))
-    light_only = len(re.findall(r"shell-profile submit.*light_only=1", log.read_text()))
+    light_only = len(re.findall(r"shell-profile submit.*light_only=1", translated))
     if mode == "animated":
-        assert len(samples) >= 10 and stops and any(row["changed_pixels"] > 1000 for row in moving)
+        assert len(samples) >= 10 and stops and any(row["pane_changed_pixels"] > 1000 for row in moving)
         settle_elapsed = int(stops[-1]) - int(samples[-1][0])
         assert int(samples[-1][1]) <= settle_elapsed <= int(samples[-1][1]) + 160, settle_elapsed
         assert idle_frames <= 2 and (not gpu or light_only), (idle_frames, light_only)
         shutil.copy2(output / peak["path"], output / "peak.png")
     else:
-        assert not samples and not stops and maximum == 0 and not light_only, (samples, stops, maximum, light_only)
+        assert "window-light sample_ms=" not in returned and "window-light rest_ms=" not in returned
+        assert maximum == 0 and not light_only, (maximum, light_only)
         settle_elapsed = None
     result = {"mode": mode, "gpu_requested": gpu, "start_rect": before, "end_rect": after, "frames": len(frames),
               "frames_with_moved_window_during_drag": len(moving),
@@ -180,6 +259,7 @@ def exercise(stage, output, mode, gpu):
               "rest_elapsed_ms": settle_elapsed, "frames_after_rest_including_final": idle_frames,
               "max_changed_surface_pixels": maximum, "peak_frame": peak["path"],
               "peak_ms_from_release": peak["time_ms"] - released, "settled_pixels_equal": True,
+              "return_rect": observed_return, "returned_pixels_equal": True, "light": lighting,
               "unrelated_registry_hides_feedback": True}
     (output / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
     return result

@@ -34,7 +34,7 @@ def selected(name: str) -> bool:
             'mobile-native/build-shell.sh', 'mobile-native/build-receipt.py',
         }
     if name in ('shell/preview/android_gravity.c', 'shell/tests/desktop-decoration-client.c',
-                'shell/tests/xwayland-geometry-client.c'):
+                'shell/tests/xdg-popup-client.c', 'shell/tests/xwayland-geometry-client.c'):
         return True
     if p.parts[:2] == ('shell', 'greeter'):
         return name.removeprefix('shell/greeter/') in {
@@ -92,6 +92,7 @@ def archive(output: Path) -> Path:
     for needed in ('Makefile', 'ui/recovery_ui.c', 'ui/wayland_backend.h',
                    'shell/desktop.py', 'terminal.py', 'operation_lock.py',
                    'shell/tests/test_desktop_decoration.py', 'shell/tests/desktop-decoration-client.c',
+                   'shell/tests/test_desktop_xdg_popup.py', 'shell/tests/xdg-popup-client.c',
                    'shell/tests/test_desktop_session_logout.py',
                    'ui/materials/icon-manifest.json', 'ui/materials/material-provenance.json',
                    'ui/materials/fonts/MainlineLuma-Regular.ttf', 'ui/materials/fonts/LICENSE.txt',

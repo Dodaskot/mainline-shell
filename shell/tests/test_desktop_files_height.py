@@ -28,7 +28,8 @@ CASE_MODES = (
 )
 TOP_GAP = 4  # the top panel floats this far below the output edge and counts it in its reserve (CHROME_TOP_GAP in ui/chrome.h)
 PANEL = 38
-TOP, BOTTOM = PANEL + TOP_GAP, 94  # the fixed dock: 84 logical pixels floating 10 above the edge
+TOP = PANEL + TOP_GAP
+DOCK_EXTENT = 84 + 10  # height and bottom gap, for pointer samples above the floating dock
 WALLPAPER = (14, 16, 19)
 ROW = re.compile(r"file-(\d{2})\.txt")
 LONG_NAME = "00-Recording notes and measurements for the annual desktop projection and archive review.txt"
@@ -40,7 +41,7 @@ def painted_rows(reference, frame):
     red, green, blue = difference.split()
     mask = ImageChops.lighter(ImageChops.lighter(red, green), blue)
     width, height = mask.size
-    ys = [y for y in range(TOP, height - BOTTOM)
+    ys = [y for y in range(TOP, height)
           if sum(mask.crop((0, y, width, y + 1)).histogram()[13:]) > width * .05]
     return (ys[0], ys[-1] + 1) if ys else (0, 0)
 
@@ -178,7 +179,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                 # Wait until the isolated shell wallpaper and top panel have both painted.
                 if (all(frame.getpixel((x, y)) == WALLPAPER
                         for x in (width // 8, width // 2, width * 7 // 8)
-                        for y in (TOP + 6, height // 2, height - BOTTOM - 28)) and
+                        for y in (TOP + 6, height // 2, height - DOCK_EXTENT - 28)) and
                         frame.crop((4, TOP_GAP, width-4, TOP)).convert("L").getextrema()[1] > 90):
                     return frame
 
@@ -254,7 +255,7 @@ def exercise(stage, artifacts, selected, gpu=False):
                     entry = window()
                     if entry and entry["maximized"]:
                         rect = entry["rect"]
-                        if rect["width"] == width and abs(rect["height"] - (height - TOP - BOTTOM)) <= 4:
+                        if rect["width"] == width and abs(rect["height"] - (height - TOP)) <= 4:
                             return rect
 
                 maximized = wait_for(committed_work_area, f"{label} committed maximized geometry", files)
@@ -286,13 +287,17 @@ def exercise(stage, artifacts, selected, gpu=False):
                 (artifacts / "observations.json").write_text(json.dumps(observations, indent=2))
                 print(label, json.dumps(record), flush=True)
 
-                assert maximized["y"] == TOP and maximized["height"] >= height - TOP - BOTTOM - 4, maximized
+                assert maximized["y"] == TOP and maximized["height"] >= height - TOP - 4, maximized
                 for floating, expanded in zip(floating_controls.values(), maximized_controls.values()):
                     assert abs(floating[1]-expanded[1]) <= 1, record
                 assert abs(median(item[2] for item in original_rows) - row_height) <= 1, record
                 content_bottom = record["list_bottom_surface_y"]
-                if not (TOP <= bounds[0] <= TOP + 44 and len(painted_list) >= len(max_rows) - 2 and
-                        record["last_painted_filename_surface_y"] >= maximized["height"] - 128 and
+                dock_top = height - DOCK_EXTENT - maximized["y"]
+                exposed_rows = [y + h for _, y, h, _ in max_rows if y + h <= dock_top]
+                exposed_paint = [end for end in painted_list if end <= dock_top]
+                record["exposed_filename_rows"] = len(exposed_paint)
+                if not (TOP <= bounds[0] <= TOP + 44 and len(exposed_paint) >= len(exposed_rows) - 2 and
+                        max(exposed_paint, default=0) >= dock_top - row_height - 4 and
                         0 <= caption_y < 60 and content_bottom >= maximized["height"] - 128 and
                         len(max_rows) >= len(original_rows) + 5 and 20 <= row_height <= 72 and
                         box("Home folder")):
@@ -307,19 +312,21 @@ def exercise(stage, artifacts, selected, gpu=False):
                     log = (artifacts / (label + "-files.log")).read_text()
                     assert "glass on the GPU:" in log and "CPU material fallback" not in log
 
-                # Select a painted row near the lower viewport and advance past it via the real seat.
+                # Pick a row just above the dock, then use the real keyboard
+                # to pass the end of the viewport.
+                exposed = max(idx for idx, y, h, _ in max_rows if y + h <= maximized["height"] - DOCK_EXTENT - 15)
                 last = max(idx for idx, y, h, _ in max_rows if y + h <= maximized["height"] - 15)
-                click(f"file-{last:02}.txt")
-                wait_for(lambda: focused_row() == last, f"{label} lower row takes pointer focus", files)
+                click(f"file-{exposed:02}.txt")
+                wait_for(lambda: focused_row() == exposed, f"{label} lower row takes pointer focus", files)
                 point = box(f"file-{last:02}.txt").y
-                for index in range(last + 1, last + 4):
+                for index in range(exposed + 1, last + 4):
                     key(108)  # Down
                     wait_for(lambda: focused_row() == index, f"{label} keyboard focuses file {index}", files)
                 assert rows()[0][0] > max_rows[0][0] and box(f"file-{last:02}.txt").y < point
                 grab(label + "-scrolled", size)
                 first = rows()[0][0]
                 x = maximized["x"] + maximized["width"] // 2
-                y = maximized["y"] + maximized["height"] - 50
+                y = maximized["y"] + maximized["height"] - DOCK_EXTENT - 24
                 pointer.send(f"move {x} {y} {width} {height}")
                 pointer.send("scroll 50")
                 wait_for(lambda: (visible := rows()) and visible[0][0] > first,

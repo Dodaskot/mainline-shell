@@ -3406,3 +3406,10 @@ An administrator tool is required for system updates.
 Packages to update (cached)
 Packages to update
 Update system
+Add to desktop
+Add widget
+Desktop item
+Desktop widgets
+Remove from desktop
+Text actions
+Wi-Fi off

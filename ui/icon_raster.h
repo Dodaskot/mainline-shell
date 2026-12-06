@@ -140,6 +140,17 @@ static const uint8_t *icon_raster(const char *path,int size){
     return icon_raster_cache[slot].failed?NULL:icon_raster_cache[slot].rgba;
 }
 
+static void icon_raster_blit(uint32_t *pixels,int pitch,Bounds clip,int x0,int y0,const uint8_t *rgba,int size)
+{
+    for(int y=MAX(y0,clip.y0);y<MIN(y0+size,clip.y1);y++)for(int x=MAX(x0,clip.x0);x<MIN(x0+size,clip.x1);x++){
+        const uint8_t *p=rgba+4*((size_t)(y-y0)*size+x-x0);
+        if(!p[3])continue;
+        uint32_t color=(uint32_t)p[0]<<16|(uint32_t)p[1]<<8|p[2];
+        uint32_t *dst=pixels+(size_t)y*pitch+x;
+        *dst=canvas_blend(*dst,color,p[3]);
+    }
+}
+
 /* The icon at PATH as a symbol of the canvas: (X, Y) and SIZE in layout units, rastered at nx(SIZE) pixels.
    Under Maximum's GPU glass it lies under the glass, as every application picture does. */
 static bool icon_raster_draw(App *a,int x,int y,int size,const char *path){
@@ -150,6 +161,7 @@ static bool icon_raster_draw(App *a,int x,int y,int size,const char *path){
     if(glass_max_gpu())optical_symbols=true;
     canvas_rgba(a->pixels,canvas_bounds(a),nx(x),nx(y),rgba,pixels,pixels);
     optical_symbols=previous_symbols;
+    glass_art_under(a,(Rect){x,y,size,size},false);
     return true;
 }
 #endif

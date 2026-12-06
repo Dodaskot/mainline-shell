@@ -179,6 +179,13 @@ static bool chrome_launcher_action(const char *cmd,const char *value){
         if(launcher.pin[0])chrome_ipc_action("pin",launcher.pin);
         launcher.pin[0]=0;return true;
     }
+    if(!strcmp(cmd,"launcher-desktop")){
+        if(launcher.pin[0]){
+            char id[256];snprintf(id,sizeof(id),"app:%s",launcher.pin);
+            desktop_item_change("desktop-add",id,desktop_items.add_x,desktop_items.add_y);
+        }
+        launcher.pin[0]=0;chrome_popup_close();return true;
+    }
     if(!strcmp(cmd,"launcher-cancel-pin")){launcher.pin[0]=0;return true;}
     if(strcmp(cmd,"launcher-entry")&&strcmp(cmd,"launcher-window"))return false;
     launcher_search();
@@ -248,6 +255,10 @@ static void chrome_launcher_render(void){
         const char *pin=overview_string("Pin to dock","Закріпити в доці");
         const char *cancel=tr("Cancel");
         chrome_control_tile(chrome_next_row(42),pin,pin,NULL,ICON_CHECK,2,"launcher-pin","",SHELL_WL_ROLE_MENU_ITEM,-1,true);
+        char id[256];snprintf(id,sizeof(id),"app:%s",launcher.pin);
+        const char *add=tr("Add to desktop");
+        chrome_control_tile(chrome_next_row(42),add,add,NULL,ICON_HOME,3,"launcher-desktop","",
+                            SHELL_WL_ROLE_MENU_ITEM,-1,!desktop_item_find(id));
         chrome_control_tile(chrome_next_row(42),cancel,cancel,NULL,ICON_BACK,-1,"launcher-cancel-pin","",SHELL_WL_ROLE_MENU_ITEM,-1,true);
         return;
     }
