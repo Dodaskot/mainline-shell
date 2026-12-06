@@ -98,7 +98,7 @@ def run(stage, result, volume_picker=False, fractional_preview=False, gpu=False)
             lib = delayed_inventory_lib(lib, work)
         env.update(MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_MOBILE_SCALE="2",
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system", LC_ALL="C.UTF-8", LANG="C.UTF-8",
-                   GIO_USE_VFS="local", MAINLINE_TRACE_INPUT="1")
+                   GIO_USE_VFS="local", MAINLINE_TRACE_INPUT="1", MAINLINE_TEST_ROTATION_TRACE="1")
         log = result / "session.log"
         if fractional_preview:
             env.update(WAYLAND_DEBUG="client", MAINLINE_SHELL_PROFILE="1",
@@ -168,10 +168,21 @@ def run(stage, result, volume_picker=False, fractional_preview=False, gpu=False)
         stack.callback(pointer.close)
 
         def rotate(transform):
+            if output()["transform"] == transform:
+                return
+            offset = log.stat().st_size
             degrees = "0" if transform == "normal" else transform
             subprocess.run([modes, "--transform", head["name"], degrees], env=env, check=True, timeout=4)
             wait_for(lambda: output()["transform"] == transform, "touch output transform", session)
-            time.sleep(.28)
+
+            def first_new_frame():
+                with log.open("rb") as stream:
+                    stream.seek(offset)
+                    trace = stream.read().decode(errors="replace")
+                updated = re.search(r"^rotation layer .* ready=1 .*", trace, re.M)
+                return updated and "rotation present " in trace[updated.end():]
+
+            wait_for(first_new_frame, "fresh mobile frame presented after rotation", session)
 
         def move(x, y):
             state = output()

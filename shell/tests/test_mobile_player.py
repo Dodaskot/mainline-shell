@@ -394,7 +394,14 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
             return {"photo_scale": phases, "zoom_survived_scale_change": True, "rotated_row_px": rotated,
                     "returned_to_files": True, "cpu_requested": cpu}
 
-        wait_for(lambda: node("Player", "Home"), "Player on the first Home frame", session, timeout=startup_timeout)
+        wait_for(lambda: node("Search applications", "Home") or node("Player", "Home"),
+                 "ready Home content", session, timeout=startup_timeout)
+        for _ in range(5):
+            if (entry := node("Player", "Home")) and entry[-1]:
+                break
+            move(180, 445)
+            pointer.send("scroll 56")
+            wait_for(lambda: node("Player", "Home"), "Player revealed below the resources", session, timeout=1.5)
         click("Player", "Home")
         portrait = controls()
         assert not target("Play")[-1], "empty Music has a working playback control"

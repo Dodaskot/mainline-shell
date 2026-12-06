@@ -479,7 +479,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             # The page's title names it once: no second "Anwendungen" caption under the search.
             await_frame('02-apps', (1080, 2408), ('Anwendungen suchen',),
                         header='Apps', forbidden=('Favoriten',))
-            tap_dock('Startseite', 'Home')
+            tap_dock('Start', 'Startseite', 'Home')
             await_frame('03-home-return', (1080, 2408), ('Favoriten', 'Dateien'))
             tap((files[0] + 34) // 2, (files[1] + 8) // 2)
             files = ('Dateien', 'Persönlicher Ordner', 'Im Ordner suchen', 'Nach Name',

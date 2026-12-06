@@ -268,6 +268,7 @@ def exercise(stage, out):
         click("Undo")
         expect_width(PRIMARY, 64)
         choose("Density", "Compact")
+        choose("Bottom dock", "Always")
         click("Apply")
         expect_width(PRIMARY, 48)
         editor_close()
