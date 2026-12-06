@@ -25,7 +25,10 @@ STARTUP_LIMIT = 8
 FRAME_LIMIT = 8
 ROTATION_SAMPLE_INTERVAL = .15
 ROTATION_DARK_LIMIT_PCT = 15
+ROTATION_TRANSFORM = {'normal': 0, '90': 1, '270': 3}
 COPY_READY = re.compile(r'zwlr_screencopy_frame_v1#\d+\.ready\((\d+), (\d+), (\d+)\)')
+OUTPUT_COMMIT = re.compile(
+    r'rotation output output=HEADLESS-1 commit=(\d+) at=(\d+)\.(\d+) transform=(\d+) cover=(\w+)')
 
 
 def screencopy_ready_ns(trace):
@@ -33,6 +36,13 @@ def screencopy_ready_ns(trace):
     assert ready, ('missing screencopy timestamp', trace)
     hi, lo, ns = map(int, ready.groups())
     return ((hi << 32) | lo) * 10**9 + ns
+
+
+def rotation_capture_commit(output_trace, copied_ns):
+    for seq, sec, ns, transform, cover in OUTPUT_COMMIT.findall(output_trace):
+        if int(sec) * 10**9 + int(ns) == copied_ns:
+            return {'commit': int(seq), 'transform': int(transform), 'cover': cover}
+    raise AssertionError(f'No HEADLESS-1 output commit matched screencopy timestamp {copied_ns}')
 
 
 def font_paths(paths):
@@ -149,10 +159,11 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
             boundary['trace_bytes'] = renderer_log.stat().st_size
         return boundary
 
-    def screencopy(path, env, timeout, observation):
-        run = subprocess.run(['grim', path], env=dict(env, WAYLAND_DEBUG='client') if trace_renderer else env,
+    def screencopy(path, env, timeout, observation, *, rotation=False):
+        trace = trace_renderer or rotation
+        run = subprocess.run(['grim', path], env=dict(env, WAYLAND_DEBUG='client') if trace else env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=timeout, check=True)
-        if trace_renderer:
+        if trace:
             observation['screencopy_ready_ns'] = screencopy_ready_ns(run.stderr)
 
     def body_crop(source):
@@ -205,6 +216,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                 env['FONTCONFIG_FILE'] = str(fontconfig)
             env.update(DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={work}/no-system-bus', GIO_USE_VFS='local',
                        MAINLINE_SHELL_LIBDIR=str(stage / libdir), MAINLINE_SHELL_MOBILE_SCALE='2',
+                       MAINLINE_TEST_ROTATION_TRACE='1',
                        MAINLINE_SHELL_PROFILE='1', MAINLINE_TRACE_INPUT='1', LC_ALL='C.UTF-8',
                        WLR_RENDERER='pixman', XDG_DATA_DIRS=str(stage / 'share') + ':/usr/local/share:/usr/share')
             if trace_renderer:
@@ -346,6 +358,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                     state['request_end'] = capture_boundary()
                 deadline = requested + FRAME_LIMIT
                 consecutive = 0
+                last_commit = None
                 delay = 0 if transform else .25
                 while child.poll() is None and time.monotonic() < deadline:
                     time.sleep(delay)
@@ -356,8 +369,8 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                         observation = {'capture_begin': capture_boundary()}
                         samples.append(observation)
                     try:
-                        if transform and trace_renderer:
-                            screencopy(pending, env, remaining, observation)
+                        if transform:
+                            screencopy(pending, env, remaining, observation, rotation=True)
                         else:
                             command('grim', pending, timeout=remaining)
                     except subprocess.TimeoutExpired:
@@ -376,6 +389,8 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                     state['capture_size'] = captured_size
                     if transform:
                         observation.update(elapsed_ms=round((captured - requested) * 1000), size=captured_size)
+                        shot = rotation_capture_commit(log.read_text(errors='replace'), observation['screencopy_ready_ns'])
+                        observation['output'] = shot
                     if captured_size != size or captured >= deadline:
                         consecutive = 0
                         continue
@@ -402,15 +417,20 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                         continue
                     observation['visible_files'] = visible
                     frame = result / f'{name}.png'
-                    if not visible:
-                        # The compositor can show the full old portrait
-                        # buffer sideways before the landscape repaint.
+                    # The upright preview can contain every expected label.
+                    # A committed frame without rotation cover is required for settlement.
+                    live = shot['cover'] == 'none' and shot['transform'] == ROTATION_TRANSFORM[transform]
+                    if not (visible and live):
                         rejected = result / f'{name}-first-unsettled.png'
                         if 'first_unsettled' not in state:
                             frame.replace(rejected)
                             state['first_unsettled'] = {'sample': len(samples), 'image': rejected.name}
                         consecutive = 0
                         continue
+                    if shot['commit'] == last_commit:
+                        continue
+                    last_commit = shot['commit']
+                    observation['accepted_as_live'] = True
                     consecutive += 1
                     if consecutive == 2:
                         state['settled_ms'] = observation['elapsed_ms']

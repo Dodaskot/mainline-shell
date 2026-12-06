@@ -179,8 +179,8 @@ def exercise(stage, out, reference, gpu, theme, ceramic):
         assert set(ink) == set(expected_ink.values()) and all(part["face"] == ("ceramic" if ceramic else "normal")
                                                               for part in ink.values()), ink
         assert set(icons) == set(symbols), icons
-        assert all(item["kind"] == ("vector" if name == "Close window" else "exact")
-                   for name, item in icons.items()), icons
+        assert all(item["kind"] == "exact" for item in icons.values()), icons
+        assert icons["Close window"]["glyph"] == "gtk-caption-close", icons["Close window"]
         assert {32 * int(phase) // 100 for phase in phases} <= connections_sizes, connections_sizes
         return {"gpu": gpu, "theme": theme, "ceramic": ceramic, "output": output, "phases": phases,
                 "controls": controls, "regions": regions, "icon_regions": icon_regions, "icons": icons,

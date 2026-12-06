@@ -28,6 +28,7 @@ from test_sway_session import VirtualPointer, wait_for
 
 PRESENTED = re.compile(r"shell-profile presented frame=(\d+) flags=(\d+) commit_us=(\d+)[^\n]*"
                        r" present_ns=(\d+) refresh_ns=(\d+)")
+MOTION_SAMPLE = re.compile(r"motion-sample frame=(\d+) azimuth=([\d.]+) elevation=([\d.]+) source=sysfs-raw")
 SUBMIT = re.compile(r"shell-profile submit frame=(\d+) draw_us=(\d+) helper_us=(\d+) copy_us=(\d+) "
                     r"compose_us=(\d+) light_only=(\d)")
 FOLDER_DRAG = re.compile(r"\[recovery-ui:scroll\] offset_px=(\d+) first_index=\d+ total=(\d+).*tap_suppressed=1")
@@ -261,6 +262,24 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regr
         # Measured resources on Home can update independently of animations.
         scenario("home-idle-resources", idle)
         scenario("tilt-live-light", tilt)
+
+        # A CPU frame can settle within its light quantization step of neutral.
+        tolerance = .05 if gpu else .25
+
+        def neutral_light_presented():
+            trace = log.read_text(errors="replace")
+            samples = list(MOTION_SAMPLE.finditer(trace))
+            if not samples:
+                return None
+            sample = samples[-1]
+            frame, azimuth, elevation = sample.groups()
+            if abs(float(azimuth) - 315) > tolerance or abs(float(elevation) - 45) > tolerance:
+                return None
+            return next((int(frame) for present in PRESENTED.finditer(trace, sample.end())
+                         if present[1] == frame), None)
+
+        # Sensor settling can continue after the last input and create another frame.
+        receipt["neutral_light_presented"] = wait_for(neutral_light_presented, "presented neutral light", shell)
 
         Atspi.init()
         stack.callback(Atspi.exit)

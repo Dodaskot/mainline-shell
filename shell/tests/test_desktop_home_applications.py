@@ -26,6 +26,7 @@ MODES = {
     "qhd-200": ("2560x1440", "normal", "2", (1280, 720)),
 }
 BUILTINS = ("Files", "Browser", "Terminal", "Player")
+BUILTIN_ARTWORK = dict(zip(BUILTINS, ("files", "browser", "terminal", "play-outline")))
 
 
 def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=False, theme="daylight",
@@ -232,6 +233,8 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
             move(bounds["x"] + 80, bounds["y"] + 80)
             for app in (False, True):
                 route = "apps" if app else "home"
+                material_path = out / "material.log"
+                route_trace_start = material_path.stat().st_size if app else 0
                 if app:
                     click("Search applications")
                     wait_for(lambda: box("Back") and box("Sample application 00"), "the actual Applications catalog", client)
@@ -255,7 +258,8 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
                 shot = out / f"{route}.png"
                 run("grim", "-l", "1", "-o", OUTPUT, shot)
                 labels, symbols, scales = {}, {}, set()
-                for line in (out / "material.log").read_text().splitlines():
+                material_trace = material_path.read_bytes()
+                for line in material_trace.decode().splitlines():
                     if line.startswith("home-foreground "):
                         _, x, y, w, h, factor, face, digest = line.split()
                         scales.add(float(factor))
@@ -267,16 +271,30 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
                         name = expected_symbols.get(tuple(map(int, (x, y, px))))
                         if name:
                             symbols[name] = [glyph, kind]
+                masked_sizes = {}
+                if gpu:
+                    assert "GPU helper failed" not in (out / "home.log").read_text()
+                    for line in material_trace[route_trace_start:].decode().splitlines():
+                        if line.endswith(" masked GG"):
+                            glyph, w, h, _, _ = line.split()
+                            assert w == h, line
+                            masked_sizes.setdefault(glyph, set()).add(int(w))
+                    for name, glyph in BUILTIN_ARTWORK.items():
+                        # The exact startup symbols can precede the active GPU helper
+                        # even when their reported output scale is already 200%.
+                        if glyph in masked_sizes:
+                            symbols[name] = [glyph, "masked"]
                 assert set(labels) == set(expected_labels.values()), labels
                 assert set(symbols) == set(expected_symbols.values()), symbols
                 assert all(face == ("ceramic" if gpu else "normal") for _, face, _ in labels.values()), labels
                 if app:
                     assert symbols["Sample application 00"] == ["app-icon", "xdg"], symbols
-                assert all(symbols[name][1] == "exact" for name in BUILTINS), symbols
+                assert all(symbols[name][1] in (("exact", "masked") if gpu else ("exact",)) for name in BUILTINS), symbols
                 assert {phase / 100 for phase in buffers} <= scales, scales
                 phases[route] = {
                     "window": window()["rect"], "output": display()["rect"], "regions": regions,
                     "labels": labels, "symbols": symbols, "controls": {name: list(box) for name, box in phase_boxes.items()},
+                    "masked_sizes": {glyph: sorted(sizes) for glyph, sizes in masked_sizes.items()},
                 }
                 if app:
                     from PIL import Image
@@ -307,8 +325,11 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
                                 for path, receipt in pair]
                         overlap = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
                         phase["painted_overlap"][name] = overlap
-                        assert overlap >= 0.94, (route, name, overlap)
             (out / "result.json").write_text(json.dumps({"buffers": buffers, "phases": phases}, indent=2) + "\n")
+            if reference:
+                for route, phase in phases.items():
+                    for name, overlap in phase["painted_overlap"].items():
+                        assert overlap >= 0.94, (route, name, overlap)
             return
         if not measure_only:
             # The dock and topbar map independently. A change in the initial

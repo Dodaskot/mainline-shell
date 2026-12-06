@@ -22,9 +22,20 @@ from test_sway_session import VirtualPointer, wait_for
 
 CENTER, LEFT, RIGHT = "HEADLESS-2", "HEADLESS-1", "HEADLESS-3"
 APPS = {output: "qa.popup-hotplug-" + label for output, label in ((CENTER, "center"), (LEFT, "left"), (RIGHT, "right"))}
+MIXED_LAYOUT = {
+    LEFT: ("2560x1440@60Hz", "90", "2", 0, 0),
+    CENTER: ("1920x1080@60Hz", "normal", "1", 720, 120),
+    RIGHT: ("1440x1100@60Hz", "normal", "1", 2640, 0),
+}
+OWNER_LAYOUT = {
+    LEFT: ("1920x1080@60Hz", "90", "1", 0, 0),
+    CENTER: ("2560x1440@60Hz", "normal", "1", 1080, 240),
+    RIGHT: ("1920x1080@60Hz", "270", "1", 3640, 0),
+}
+PANEL_HEIGHT, PANEL_GAP = 64, 4
 
 
-def run_test(stage, directory):
+def run_test(stage, directory, layout=MIXED_LAYOUT):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -36,8 +47,9 @@ def run_test(stage, directory):
     (conf / "settings.json").write_text('{"theme":"graphite","language":0,"animation":"off"}')
     identity = f'connector:{CENTER}:["", "", ""]'
     profile = conf / "desktop.json"
-    profile.write_text(json.dumps({"panels": {identity: {"height": 64, "handle": 42, "dock_mode": "gesture"}},
-                                  "displays": {identity: {"position": [720, 120]}}}))
+    center_mode, center_transform, center_scale, center_x, center_y = layout[CENTER]
+    profile.write_text(json.dumps({"panels": {identity: {"height": PANEL_HEIGHT, "handle": 42, "dock_mode": "gesture"}},
+                                  "displays": {identity: {"position": [center_x, center_y]}}}))
     lib = stage / "lib/mainline-shell"
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_SHELL_DESKTOP="1",
                WLR_HEADLESS_OUTPUTS="3", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
@@ -48,6 +60,17 @@ def run_test(stage, directory):
                    stdout=subprocess.DEVNULL, check=True, timeout=4)
     Atspi.init()
     registry = Atspi.get_desktop(0)
+
+    def panel_app(display):
+        registry.clear_cache()
+        for index in range(registry.get_child_count()):
+            app = registry.get_child_at_index(index)
+            try:
+                if app and app.get_name() == "Mainline Shell panel — " + display:
+                    return app
+            except GLib.Error:
+                continue
+        return None
 
     def find(name, role, display=None):
         def visit(node):
@@ -64,17 +87,7 @@ def run_test(stage, directory):
                 return None
         while GLib.MainContext.default().iteration(False):
             pass
-        if display is None:
-            return visit(registry)
-        registry.clear_cache()
-        for index in range(registry.get_child_count()):
-            app = registry.get_child_at_index(index)
-            try:
-                if app and app.get_name() == "Mainline Shell panel — " + display:
-                    return visit(app)
-            except GLib.Error:
-                continue
-        return None
+        return visit(registry if display is None else panel_app(display))
 
     def dock_updates():
         node = find("Updates", Atspi.Role.PUSH_BUTTON, LEFT)
@@ -104,12 +117,32 @@ def run_test(stage, directory):
         def output(name):
             return next((output for output in state()["outputs"] if output["name"] == name), {})
 
-        run("wlr-randr", "--output", LEFT, "--custom-mode", "2560x1440@60Hz", "--scale", "2", "--transform", "90", "--pos", "0,0",
-            "--output", CENTER, "--custom-mode", "1920x1080@60Hz", "--pos", "720,120",
-            "--output", RIGHT, "--custom-mode", "1440x1100@60Hz", "--pos", "2640,0")
+        monitors = []
+        for name, (mode, transform, scale, x, y) in layout.items():
+            monitors.extend(("--output", name, "--custom-mode", mode, "--transform", transform,
+                             "--scale", scale, "--pos", f"{x},{y}"))
+        run("wlr-randr", *monitors)
         chrome_log = directory / "chrome.log"
         shell = stack.enter_context(process([sys.executable, "-B", lib / "desktop_chrome.py"],
                                              dict(env, WAYLAND_DEBUG="client"), chrome_log))
+
+        def verify_native_panels():
+            panels = {}
+            for name in layout:
+                def process_id():
+                    while GLib.MainContext.default().iteration(False):
+                        pass
+                    app = panel_app(name)
+                    return app.get_process_id() if app else None
+                pid = wait_for(process_id, f"accessible native panel on {name}", shell)
+                proc = Path("/proc") / str(pid)
+                executable = proc / "exe"
+                argv = (proc / "cmdline").read_bytes().split(b"\0")[:-1]
+                assert executable.samefile(lib / "mainline-shell") and argv[-2:] == [b"--chrome", name.encode()], argv
+                panels[name] = pid
+            return panels
+
+        (directory / "native-panels.json").write_text(json.dumps(verify_native_panels(), indent=2) + "\n")
         traces = {}
         for display, app in APPS.items():
             run(control, "focus-output", display)
@@ -124,6 +157,14 @@ def run_test(stage, directory):
         stack.callback(keyboard.terminate)
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+
+        def park_pointer(display):
+            rect = output(display)["rect"]
+            active = [head["rect"] for head in state()["outputs"] if head.get("active")]
+            width = max(r["x"] + r["width"] for r in active)
+            height = max(r["y"] + r["height"] for r in active)
+            x, y = rect["x"] + rect["width"] // 2, rect["y"] + rect["height"] // 2
+            pointer.send(f"move {x} {y} {width} {height}")
 
         def key(code, mods=0):
             for token in (f"m {mods} 0", f"k {code} 1", f"k {code} 0", "m 0 0"):
@@ -161,7 +202,7 @@ def run_test(stage, directory):
                 head = output(display)
                 scale = frame.height / head["rect"]["height"]
                 # the panel and its 4-pixel gap to the edge; the right display keeps the default 42
-                top = (64 if display == CENTER else 42) + 4
+                top = (PANEL_HEIGHT if display == CENTER else 42) + PANEL_GAP
                 bottom = 42 if display == CENTER else 94
                 area = (0, round(top * scale), frame.width, frame.height - round(bottom * scale))
                 changes[display] = pixel_change(before[display].crop(area), frame.crop(area))
@@ -189,8 +230,14 @@ def run_test(stage, directory):
         central = app_window(APPS[CENTER])
         run(control, "window", str(central["id"]), "focus")
         run(control, "window", str(central["id"]), "maximize")
-        original = wait_for(lambda: view if (view := app_window(APPS[CENTER]))["maximized"]
-                            and view["rect"]["width"] == 1920 and view["rect"]["y"] == 64 + 4 and view["rect"]["height"] == 1080 - (64 + 4) else None,
+        head = output(CENTER)["rect"]
+        top = PANEL_HEIGHT + PANEL_GAP
+        # Gesture dock is transient and reserves no strip at the bottom.
+        expected = {"x": head["x"], "y": head["y"] + top,
+                    "width": head["width"], "height": head["height"] - top}
+        (directory / "maximize-expected.json").write_text(json.dumps(expected, indent=2) + "\n")
+        original = wait_for(lambda: view if (view := app_window(APPS[CENTER])).get("maximized")
+                            and view["rect"] == expected else None,
                             "maximized rectangle reflects central profile", compositor)
         original_profile = json.loads(profile.read_text())
         (directory / "profile-before.json").write_text(json.dumps(original_profile, indent=2) + "\n")
@@ -198,7 +245,7 @@ def run_test(stage, directory):
         cases = (("quick", "Quick settings", 25, 30), ("overview", "Window overview", 15, 31))
         for index, (popup, label, shortcut, plain_key) in enumerate(cases, start=1):
             run(control, "window", str(central["id"]), "focus")
-            pointer.send("move 3100 360 4080 1280")
+            park_pointer(RIGHT)
             idle = cutouts(f"{index}-idle", (LEFT, CENTER, RIGHT))
             key(shortcut, 64)
             wait_for(lambda: find(label, Atspi.Role.FRAME, CENTER), popup + " on invoking output", shell)
@@ -239,8 +286,7 @@ def run_test(stage, directory):
             finally:
                 absent = cutouts(f"{index}-after-loss", (LEFT, RIGHT))
             assert owner["output"] != CENTER and owner["output"] in absent, owner
-            point = (230, 380) if owner["output"] == RIGHT else (3100, 360)
-            pointer.send(f"move {point[0]} {point[1]} 4080 1280")
+            park_pointer(LEFT if owner["output"] == RIGHT else RIGHT)
             key(15, 64)
             wait_for(lambda: find("Window overview", Atspi.Role.FRAME, owner["output"]), "new overview on surviving keyboard output", shell)
             time.sleep(.2)
@@ -250,8 +296,9 @@ def run_test(stage, directory):
             key(1)
             wait_for(lambda: not find("Window overview", Atspi.Role.FRAME), "Escape releases surviving overview", shell)
             assert sent_to_current(32 + index)["id"] == owner["id"]
-            run("wlr-randr", "--output", CENTER, "--on", "--custom-mode", "1920x1080@60Hz", "--pos", "4800,120")
-            wait_for(lambda: output(CENTER).get("rect", {}).get("x") == 720, "position restored from bound profile", compositor)
+            run("wlr-randr", "--output", CENTER, "--on", "--custom-mode", center_mode, "--transform", center_transform,
+                "--scale", center_scale, "--pos", f"4800,{center_y}")
+            wait_for(lambda: output(CENTER).get("rect", {}) == head, "position restored from bound profile", compositor)
             restored = wait_for(lambda: win if (win := app_window(APPS[CENTER]))["output"] == CENTER
                                 and win["rect"] == original["rect"] else None,
                                 "same window and central panel work area restored", compositor, timeout=8)
@@ -263,7 +310,8 @@ def run_test(stage, directory):
             assert current_profile["displays"] == original_profile["displays"]
             assert not find(label, Atspi.Role.FRAME)
             report.append({"removed_popup": popup, "opening_frame_changes": changes, "key_received_by": owner,
-                           "new_overview_frame_changes": survivor_changes, "restored_window": restored})
+                           "new_overview_frame_changes": survivor_changes, "restored_window": restored,
+                           "native_panels": verify_native_panels()})
             (directory / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
 
         run(control, "window", str(central["id"]), "focus")
@@ -294,5 +342,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--owner-layout", action="store_true", help="use the three-output portrait/QHD/portrait layout")
     args = parser.parse_args()
-    run_test(args.stage.resolve(), args.artifacts.resolve())
+    run_test(args.stage.resolve(), args.artifacts.resolve(), OWNER_LAYOUT if args.owner_layout else MIXED_LAYOUT)
