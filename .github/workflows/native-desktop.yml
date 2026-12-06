@@ -145,7 +145,7 @@ jobs:
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_overview.py" \
             --stage "$mobile_stage" --artifacts "$out/mobile-overview"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_frame_pacing.py" \
-            --stage "$mobile_stage" --artifacts "$out/frame-pacing"
+            --stage "$mobile_stage" --artifacts "$out/frame-pacing" --timestamp-regression
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_osk_occlusion.py" \
             --stage "$mobile_stage" --desktop-control "$lib/mainline-desktop-control" --results "$out/mobile-osk"
           /usr/bin/python -B "$archive_tests/mainline-shell-$version/shell/tests/test_mobile_terminal.py" \

@@ -109,7 +109,66 @@ def usage_window(pids, action):
             "rss_kib": {name: after[name]["rss_kib"] for name in pids}, "pss_kib": pss}
 
 
-def exercise(stage, artifacts, gpu, duration, queued_fling=False):
+def check_pointer_timestamps(pointer, log, shell, artifacts, env, start_offset):
+    results = {}
+    normal = [1000, 1020, 1040, 1060, 1080, 1095]
+    wrap_press = (1 << 32) - 51
+    rollover = [(wrap_press + stamp - normal[0]) & 0xFFFFFFFF for stamp in normal]
+    backwards = [*normal[:4], 900, 905]
+    paused = [*normal[:-1], 1250]
+    for name, stamps, expect_inertia in (("normal", normal, True), ("rollover", rollover, True),
+                                         ("backwards", backwards, False), ("after-backwards", normal, True),
+                                         ("paused-release", paused, False)):
+        pointer.send("move 270 920 540 1204")
+        wait_for(lambda: re.search(r"wl_pointer#\d+\.enter\(", log.read_text(errors="replace")),
+                 "pointer focused on the Files layer", shell)
+        offset = log.stat().st_size
+        pointer.send(f"time {stamps[0]} press")
+        for i, stamp in enumerate(stamps[1:-1], 1):
+            pointer.send(f"time {stamp} move 270 {920 - 60 * i} 540 1204")
+        pointer.send(f"time {stamps[-1]} release")
+
+        def completed():
+            text = log.read_bytes()[offset:].decode(errors="replace")
+            drag = FOLDER_DRAG.search(text)
+            if not drag:
+                return None
+            if not expect_inertia:
+                # The release is fully handled before the next submitted frame.
+                return text if SUBMIT.search(text, drag.end()) else None
+            return text if FLING_STOP.search(text, drag.end()) else None
+
+        events = wait_for(completed, f"Files {name} timestamp gesture", shell)
+        press = re.search(rf"wl_pointer#\d+\.button\(\d+, {stamps[0]}, 272, 1\)", events)
+        assert press, events
+        # A positioning motion can still be queued ahead of the timed press.
+        seen = re.findall(r"wl_pointer#\d+\.(?:motion\((\d+),|button\(\d+, (\d+),)",
+                          events[press.start():])
+        assert [int(motion or button) for motion, button in seen] == stamps, seen
+        drag = FOLDER_DRAG.search(events)
+        release_offset = int(drag[1])
+        assert release_offset - start_offset == 240, (name, start_offset, release_offset)
+        begin = FLING_START.search(events)
+        if not expect_inertia:
+            assert begin is None, events
+            settled = release_offset
+            velocity = 0
+        else:
+            assert begin and int(begin[1]) == release_offset, events
+            velocity = float(begin[2])
+            settled = int(FLING_STOP.search(events)[1])
+            assert settled - release_offset > 20, (name, release_offset, settled)
+        results[name] = {"wire_timestamps_ms": stamps, "drag_px": release_offset - start_offset,
+                         "velocity_px_s": velocity, "released_px": release_offset, "settled_px": settled}
+        start_offset = settled
+        subprocess.run(["grim", "-l", "1", artifacts / f"files-time-{name}.png"], env=env, check=True, timeout=5)
+
+    assert results["rollover"]["velocity_px_s"] == results["normal"]["velocity_px_s"], results
+    assert results["after-backwards"]["velocity_px_s"] == results["normal"]["velocity_px_s"], results
+    return results
+
+
+def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regression=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -147,7 +206,7 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False):
                        env=env, check=True, timeout=5)
         log = artifacts / "renderer.log"
         shell_env = dict(env, MAINLINE_SHELL_PROFILE="1", MAINLINE_SHELL_IIO_ROOT=str(sensor_root))
-        if queued_fling:
+        if queued_fling or timestamp_regression:
             shell_env["WAYLAND_DEBUG"] = "client"
         shell = stack.enter_context(process([stage / "bin/mainline-shell", "--shell"], shell_env, log))
         wait_for(lambda: PRESENTED.search(log.read_text(errors="replace")), "first presented mobile frame", shell,
@@ -273,6 +332,9 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False):
         scenario("pointer-fling", fling)
         receipt["scenarios"]["pointer-fling"].update(surface="Files", fixture_rows=file_count,
                                                      queued_fling=queued_fling, flings=flings)
+        if timestamp_regression:
+            receipt["timestamp_regression"] = check_pointer_timestamps(
+                pointer, log, shell, artifacts, env, flings[-1]["settled_offset_px"])
         state = json.loads(subprocess.check_output([lib / "mainline-desktop-control", "state"], env=env, timeout=5))
         receipt["final_output"] = {key: state["outputs"][0].get(key) for key in ("rect", "scale", "transform")}
     scenarios = receipt["scenarios"]
@@ -293,9 +355,12 @@ if __name__ == "__main__":
     parser.add_argument("--gpu", action="store_true", help="draw glass with the staged GPU helper")
     parser.add_argument("--queued-fling", action="store_true",
                         help="deliver the end of each gesture while the private renderer is paused")
+    parser.add_argument("--timestamp-regression", action="store_true",
+                        help="exercise modulo-32-bit and backwards timestamps on the Files layer")
     parser.add_argument("--duration", type=float, default=3.0, help="seconds per continuous motion")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.duration, args.queued_fling)
+    receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.duration,
+                       args.queued_fling, args.timestamp_regression)
     (args.artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
