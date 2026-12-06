@@ -3,10 +3,11 @@
 """Verify the renderer Terminal window's frame, glass and PTY geometry on an isolated Wayland output."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,8 +15,9 @@ import tempfile
 from PIL import Image
 
 from private_bus import start_private_test
+from test_desktop_fractional_scale import committed_buffers, foreground_samples
 from test_motion_wayland import process
-from test_sway_session import wait_for
+from test_sway_session import VirtualPointer, wait_for
 
 
 PTY_FIXTURE = """#!/usr/bin/env python3
@@ -39,6 +41,9 @@ def dimensions():
 
 print(f"{chr(27)}]0;Live PTY title{chr(7)}", end="")
 print("Terminal frame probe: live PTY", flush=True)
+if os.environ.get("MAINLINE_PTY_DENSITY"):
+    print("Unicode: Київ • café", flush=True)
+    print("┌────┐ ╞════╡", flush=True)
 signal.signal(signal.SIGWINCH, resize)
 while True:
     if changed:
@@ -95,14 +100,17 @@ Gtk.main()
 """
 
 
-def exercise(stage, artifacts, mode, scale, theme):
+def exercise(stage, artifacts, mode, scale, theme, density=False, reference=None, density_gpu=False):
     lib = stage / "lib/mainline-shell"
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="term-frame-", dir=os.environ["XDG_RUNTIME_DIR"]) as private, ExitStack() as stack:
         runtime = Path(private)
         config = runtime / "config" / "mainline-shell"
         config.mkdir(parents=True)
-        (config / "settings.json").write_text(json.dumps({"theme": theme, "effects": 2, "animation": 5}))
+        settings = {"theme": theme, "effects": 2, "animation": 5}
+        if density:
+            settings.update(glass_gpu=density_gpu, glass_motion=False)
+        (config / "settings.json").write_text(json.dumps(settings))
         pty = runtime / "pty"
         pty.write_text(PTY_FIXTURE)
         pty.chmod(0o700)
@@ -113,8 +121,11 @@ def exercise(stage, artifacts, mode, scale, theme):
                    XDG_CACHE_HOME=str(runtime / "cache"), XDG_DATA_HOME=str(runtime / "data"),
                    DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system",
                    MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1", MAINLINE_PTY_PROOF=str(proof),
-                   PYTHONPATH=str(lib), WLR_HEADLESS_OUTPUTS="1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
+                   PYTHONPATH=str(lib), WLR_HEADLESS_OUTPUTS="2" if density else "1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                    PYTHONFAULTHANDLER="1", LC_ALL="C.UTF-8", LANGUAGE="en")
+        if density:
+            env.update(MAINLINE_PTY_DENSITY="1", MAINLINE_SHELL_SIZE="880x700")
+            env.update(MAINLINE_SHELL_GPU=str(lib / 'glass_gpu') if density_gpu else '0', MAINLINE_SHELL_PROFILE='1')
         env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
         server = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
                                              env, artifacts / "compositor.log"))
@@ -125,11 +136,20 @@ def exercise(stage, artifacts, mode, scale, theme):
             return subprocess.check_output(command, env=env, timeout=6)
 
         control = lib / "mainline-desktop-control"
-        run("wlr-randr", "--output", "HEADLESS-1", "--custom-mode", f"{mode}@60Hz", "--scale", str(scale))
-        stack.enter_context(process([sys.executable, "-B", "-c", BACKGROUND_FIXTURE, colour],
-                                    env, artifacts / "background.log"))
+        if density:
+            run("wlr-randr", "--output", "HEADLESS-1", "--custom-mode", "1920x2560@60Hz", "--scale", "2", "--pos", "0,0",
+                "--output", "HEADLESS-2", "--custom-mode", "2560x1440@60Hz", "--scale", "2" if reference else "1",
+                "--pos", "960,0")
+            run(control, "focus-output", "HEADLESS-1")
+        else:
+            run("wlr-randr", "--output", "HEADLESS-1", "--custom-mode", f"{mode}@60Hz", "--scale", str(scale))
+            stack.enter_context(process([sys.executable, "-B", "-c", BACKGROUND_FIXTURE, colour],
+                                        env, artifacts / "background.log"))
+        terminal_env = dict(env, SHELL=str(pty))
+        if density:
+            terminal_env['WAYLAND_DEBUG'] = 'client'
         terminal = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "terminal",
-                                                "--directory", runtime], dict(env, SHELL=str(pty)),
+                                                "--directory", runtime], terminal_env,
                                                artifacts / "terminal.log"))
 
         def window():
@@ -138,7 +158,8 @@ def exercise(stage, artifacts, mode, scale, theme):
 
         def capture(name):
             path = artifacts / f"{name}.png"
-            run("grim", "-s", "1", path)
+            options = ("-o", "HEADLESS-1") if density else ("-s", "1")
+            run("grim", *options, path)
             with Image.open(path) as frame:
                 return frame.convert("RGB")
 
@@ -155,6 +176,97 @@ def exercise(stage, artifacts, mode, scale, theme):
         wait_for(lambda: window()["title"] == "Live PTY title", "real OSC title in Wayland metadata", terminal)
         before = wait_for(lambda: synchronized_metrics(lambda state: state["grid"][0] >= 60 and state["grid"][1] >= 18),
                           "initial grid allocated and reflected in PTY", terminal)
+        if density:
+            def presented_grid():
+                trace = (artifacts / "terminal.log").read_text()
+                painted = set(re.findall(r'^shell-profile terminal frame=(\d+) ', trace, re.M))
+                if density_gpu:
+                    painted.intersection_update(re.findall(r'^shell-profile glass frame=(\d+) ', trace, re.M))
+                if not painted.intersection(re.findall(r'^shell-profile presented frame=(\d+) ', trace, re.M)):
+                    return None
+                frames = committed_buffers(trace)
+                if frames and frames[-1]["preferred_scale"] == 240 and frames[-1]["shm"] == (1760, 1400):
+                    return frames[-1]
+
+            buffer = wait_for(presented_grid, "200% Terminal buffer", terminal)
+            entry = window()
+            assert entry['output'] == 'HEADLESS-1'
+            bounds = json.loads(run(control, "state"))["outputs"]
+            output = next(o["rect"] for o in bounds if o["name"] == "HEADLESS-1")
+            rect = entry["rect"]
+            width = max(o['rect']['x']+o['rect']['width'] for o in bounds)
+            height = max(o['rect']['y']+o['rect']['height'] for o in bounds)
+            pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+
+            def move(x, y):
+                pointer.send(f'move {rect["x"]+x} {rect["y"]+y} {width} {height}')
+
+            def commits():
+                return len(committed_buffers((artifacts / "terminal.log").read_text()))
+
+            def click_and_paint(x, y, prefix=''):
+                move(x, y)
+                count = commits()
+                pointer.send(prefix+'press')
+                pointer.send(prefix+'release')
+                wait_for(lambda: commits() > count, 'Terminal submits a frame after pointer input', terminal)
+
+            capture('terminal-ink')
+            menu_x, menu_y = 64, 168
+            regions = {'Caption': [110, 22, 370, 78], 'Terminal icon': [32, 20, 88, 76],
+                       'PTY grid': [40, 112, 755, 249],
+                       'New window': [2*v for v in (menu_x+17, menu_y+130, menu_x+180, menu_y+159)]}
+
+            def painted_menu(name):
+                capture(name)
+                try:
+                    return foreground_samples(artifacts / f'{name}.png', rect, output,
+                                              {'New window': regions['New window']}, light_ink=theme != 'daylight',
+                                              coverage=.70)
+                except AssertionError:
+                    return None
+
+            click_and_paint(menu_x, menu_y, 'right-')
+            wait_for(lambda: painted_menu('terminal-menu'), 'visible New window row in the context menu', terminal)
+            # Startup reports PTY geometry before fractional scale is negotiated. Sample once the
+            # final-scale surface and the first menu have actually been painted.
+            before = synchronized_metrics(lambda state: state['grid'][0] >= 60 and state['grid'][1] >= 18)
+            assert before, 'PTY geometry after the final-scale frame'
+            evidence = {'window': rect, 'output': output, 'buffer': buffer, 'regions': regions, 'grid': before['grid'],
+                        'theme': theme, 'gpu': density_gpu}
+            click_and_paint(menu_x+100, menu_y+6+4*40+20)  # Larger text.
+            zoomed = wait_for(lambda: synchronized_metrics(lambda state: state['grid'][0] < before['grid'][0]),
+                              'context menu zoom resizes the real PTY', terminal)
+            wait_for(lambda: not painted_menu('after-zoom'), 'zoom closes the painted menu', terminal)
+            click_and_paint(menu_x, menu_y, 'right-')
+            wait_for(lambda: painted_menu('menu-after-zoom'), 'context menu visibly reopens after zoom', terminal)
+            click_and_paint(menu_x+100, menu_y+6+6*40+20)  # Normal size.
+            try:
+                wait_for(lambda: synchronized_metrics(lambda state: state['grid'] == before['grid']),
+                         'reset zoom restores the real PTY', terminal)
+            except RuntimeError as error:
+                capture('zoom-reset-timeout')
+                raise AssertionError('PTY size after reset', before, zoomed, proof.read_text()) from error
+            evidence['zoomed_grid'] = zoomed['grid']
+            if reference:
+                earlier = json.loads(reference.read_text())
+                assert (evidence['theme'], evidence['gpu']) == (earlier['theme'], earlier['gpu'])
+                assert evidence['grid'] == earlier['grid'] and zoomed['grid'] == earlier['zoomed_grid']
+                assert regions == earlier['regions']
+                assert all(rect[axis] - output[axis] == earlier['window'][axis] - earlier['output'][axis]
+                           for axis in ('x', 'y'))
+                overlap = {}
+                for label in regions:
+                    filename = 'terminal-menu.png' if label == 'New window' else 'terminal-ink.png'
+                    a, b = [foreground_samples(path, receipt['window'], receipt['output'], {label: regions[label]},
+                                               light_ink=theme != 'daylight', coverage=.70)[label]
+                            for path, receipt in ((artifacts/filename, evidence), (reference.with_name(filename), earlier))]
+                    overlap[label] = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
+                evidence['painted_overlap'] = overlap
+            (artifacts / 'result.json').write_text(json.dumps(evidence, indent=2)+'\n')
+            if reference:
+                assert min(overlap.values()) >= .94, overlap
+            return
         expected_a, expected_b = (23, 44, 83), (169, 99, 65)
         first = wait_for(lambda: frame if (frame := capture("floating-navy")).getpixel((2, 2)) == expected_a else None,
                          "composited first backdrop", terminal)
@@ -223,5 +335,9 @@ if __name__ == "__main__":
     parser.add_argument("--mode", default="2560x1440")
     parser.add_argument("--scale", default=1.0, type=float)
     parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
+    parser.add_argument("--density", action="store_true", help="Capture Terminal at 2× with a mixed-scale second output")
+    parser.add_argument("--density-reference", type=Path, help="Compare uniform 2× outputs to a mixed-scale result.json")
+    parser.add_argument("--density-gpu", action="store_true", help="Verify a presented GPU glass frame in the density test")
     args = parser.parse_args()
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.scale, args.theme)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.scale, args.theme,
+             args.density or args.density_gpu or bool(args.density_reference), args.density_reference, args.density_gpu)

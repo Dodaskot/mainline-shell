@@ -942,6 +942,7 @@ static void desktop_file_discard_clipboard(void);
 static bool desktop_action(App*a,int action);
 static bool desktop_caption_action(App*a,int action);
 static void desktop_caption(App*a);
+static bool shell_terminal_window(void);
 static bool shell_terminal_fixed(const App*a);
 static void shell_terminal_render(App*a);
 static bool shell_terminal_action(App*a,int id);
