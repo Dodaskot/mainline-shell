@@ -18,7 +18,7 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_ink=None):
+def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_ink=None, settings_scale=False):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
@@ -29,11 +29,12 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
-    if maximum_startup or maximum_live or files_ink:
+    if maximum_startup or maximum_live or files_ink or settings_scale:
         import gi
         gi.require_version("Atspi", "2.0")
         from gi.repository import Atspi, GLib
 
+    if maximum_startup or maximum_live or files_ink:
         if maximum_startup or maximum_live:
             env["A22X_GPU_PANES"] = "1"
         folder = Path(env["HOME"])
@@ -105,8 +106,9 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             left, top, right, bottom = insets
             return (area.x + left, area.y + top, area.x + area.width - right, area.y + area.height - bottom)
 
-        def open_files():
+        def accessibility():
             Atspi.init()
+            stack.callback(Atspi.exit)
 
             def child(parent, name):
                 if parent is None:
@@ -123,6 +125,10 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             def control(page, name):
                 return child(child(app, page), name)
 
+            return control
+
+        def open_files():
+            control = accessibility()
             files = wait_for(lambda: control("Home", "Files"), "Home Files button", shell)
             assert files.do_action(0)
             if maximum_live or files_ink:
@@ -130,9 +136,8 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                 assert directory.do_action(0)
 
             def files_state():
-                page = child(app, "Files")
-                sort = child(page, "Sort by")
-                marker = child(page, fixture.name)
+                sort = control("Files", "Sort by")
+                marker = control("Files", fixture.name)
                 if sort is None or marker is None:
                     return None
                 size = sort.get_extents(Atspi.CoordType.WINDOW)
@@ -224,6 +229,9 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                         "destination": logical}
             phases[name] = wait_for(lambda: expected if expected in frames()[start:] else None,
                                     f"{name} native {expected}", shell)
+            if settings_scale:
+                # Only the initial Home buffer is needed before opening Settings.
+                break
             if maximum_live or files_ink:
                 if files_state is None:
                     control, files_state = open_files()
@@ -238,6 +246,111 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
                 phases[name]["painted"] = capture(name, pixels, phases[name]["files"]["ink_lp"], scale)
             else:
                 capture(name, pixels)
+
+        if settings_scale:
+            control = accessibility()
+            assert wait_for(lambda: control("Home", "Apps"), "Home Apps button", shell).do_action(0)
+            assert wait_for(lambda: control("Applications", "Settings"), "Settings application", shell).do_action(0)
+            categories = ("Connections", "Screen", "Sound", "Appearance", "Input and navigation", "System and session")
+            pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
+            phases = {}
+
+            def widget(label):
+                node = control("Settings", label)
+                if node is None or not node.get_state_set().contains(Atspi.StateType.SHOWING):
+                    return None
+                area = node.get_extents(Atspi.CoordType.WINDOW)
+                return (area.x, area.y, area.width, area.height) if area.width > 0 and area.height > 0 else None
+
+            def settings_cards(logical):
+                rows = {name: widget(name) for name in (*categories, "Back", "Search settings")}
+                if not all(rows.values()):
+                    return None
+                if len({rows[name][0] for name in categories}) != (2 if logical[0] > logical[1] else 1):
+                    return None
+                if not all(x >= 0 and y >= 0 and x + w <= logical[0] and y + h <= logical[1]
+                           for x, y, w, h in rows.values()):
+                    return None
+                assert all(rows[name][3] == 64 for name in categories), rows
+                assert rows["Back"][2:] == (48, 48) and rows["Search settings"][3] == 48, rows
+                return rows
+
+            def tap(label, logical):
+                x, y, w, h = wait_for(lambda: widget(label), f"visible Settings control {label}", shell)
+                pointer.send(f"move {x + w // 2} {y + h // 2} {logical[0]} {logical[1]}")
+                pointer.send("press")
+                pointer.send("release")
+                pointer.send(f"move 4 4 {logical[0]} {logical[1]}")
+
+            def settings_view(label, scale, mode, transform, logical):
+                offset = len(trace.read_text())
+                start = len(frames())
+                resize(scale, mode, transform)
+                pixels = mode if transform == "normal" else mode[::-1]
+                expected = {"shm": pixels, "buffer_scale": 1, "preferred_scale": round(scale * 120),
+                            "destination": logical}
+                wait_for(lambda: expected if expected in frames()[start:] else None,
+                         f"{label} native Settings buffer", shell)
+                if gpu:
+                    expected["glass"] = glass_frame(scale, logical, offset, label)
+                return expected
+
+            settings_steps = (*steps[1:-1], ("125-portrait", 1.25, (675, 1500), "normal", (540, 1200)), steps[-1])
+            for name, scale, mode, transform, logical in settings_steps:
+                phase = settings_view(name, scale, mode, transform, logical)
+                rows = wait_for(lambda: settings_cards(logical), "Settings cards reflowed at fixed logical height", shell)
+                ink = {}
+                for category in ("Connections", "Appearance"):
+                    x, y, w, h = rows[category]
+                    ink[category] = (x + 54, y + 18, x + min(w - 43, 220), y + h - 18)
+                phase["controls_lp"] = rows
+                phase["painted"] = capture("settings-" + name, phase["shm"], ink, scale)
+                phases[name] = phase
+
+            def query():
+                entry = control("Settings", "Search settings")
+                return Atspi.Text.get_text(entry, 0, -1) if entry else None
+
+            def painted_query(label, pixels, scale, expected):
+                def read():
+                    field_box = widget("Search settings")
+                    if field_box is None:
+                        return None
+                    capture(label, pixels)
+                    x, y, _, h = field_box
+                    crop = tuple(round(extent * scale) for extent in (x + 43, y + 8, x + 96, y + h - 8))
+                    ink = artifacts / f"{label}-query.png"
+                    with Image.open(artifacts / f"{label}.png") as frame:
+                        field = frame.crop(crop).convert("L")
+                        field.resize((field.width * 3, field.height * 3), Image.Resampling.LANCZOS).save(ink)
+                    text = subprocess.check_output(
+                        ["tesseract", ink, "stdout", "--psm", "7", "-c", "tessedit_char_whitelist=bl"],
+                        stderr=subprocess.DEVNULL, env=dict(env, OMP_THREAD_LIMIT="1"), text=True, timeout=5)
+                    return text.strip() == expected
+
+                wait_for(read, f"same painted Settings query {expected}", shell)
+
+            tap("Search settings", (540, 1200))
+            tap("b", (540, 1200))
+            wait_for(lambda: query() == "b" and widget("Bluetooth"), "actual portrait Settings search", shell)
+            painted_query("settings-search-portrait-100", (540, 1200), 1, "b")
+            phase = settings_view("live search", 1.25, (675, 1500), "90", (1200, 540))
+            enter = wait_for(lambda: widget("Enter"), "keyboard stayed visible after rotating", shell)
+            search = wait_for(lambda: widget("Search settings"), "search field reflowed next to keyboard", shell)
+            assert query() == "b" and enter[3] == search[3] == 48 and enter[0] >= search[0] + search[2]
+            tap("l", (1200, 540))
+            wait_for(lambda: query() == "bl" and widget("Bluetooth"), "search input still working at 125%", shell)
+            painted_query("settings-search-landscape-125", phase["shm"], 1.25, "bl")
+            tap("Enter", (1200, 540))
+            wait_for(lambda: widget("Enter") is None and query() == "bl", "keyboard dismissed, search kept", shell)
+            tap("Clear search", (1200, 540))
+            wait_for(lambda: query() == "" and settings_cards((1200, 540)), "Settings categories restored", shell)
+            phase.update({"preserved_query": "bl", "search_with_keyboard_lp": search, "enter_lp": enter,
+                          "keyboard_closed": True, "cleared": True})
+            phases["live-search"] = phase
+            capture("settings-search-returned", phase["shm"])
+            (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            return
 
         if files_ink:
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
@@ -347,10 +460,12 @@ if __name__ == "__main__":
     grouping.add_argument("--maximum-live", action="store_true", help="keep Files open across live GPU raster changes")
     grouping.add_argument("--files-ink", choices=("normal", "ceramic"),
                           help="verify Mobile Files foreground masks and painted text across output changes")
+    grouping.add_argument("--settings-scale", action="store_true",
+                          help="keep Mobile Settings and its search keyboard open across scale changes")
     parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
     args = parser.parse_args()
     if args.theme != "daylight" and not args.maximum_live:
         parser.error("--theme requires --maximum-live")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or args.maximum_live or bool(args.maximum_startup),
-             args.maximum_startup, args.maximum_live, args.theme, args.files_ink)
+             args.maximum_startup, args.maximum_live, args.theme, args.files_ink, args.settings_scale)
