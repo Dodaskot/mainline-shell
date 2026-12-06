@@ -94,18 +94,23 @@ def dialog_caret_columns(before, after, window, output, field):
     return [column for column in range(delta.width) if sum(value >= 12 for value in ink[column::delta.width]) >= 25]
 
 
-def committed_buffers(trace):
-    toplevel = re.search(r"\.get_xdg_surface\(new id xdg_surface" + ID + r", (wl_surface" + ID + r")\)", trace)
-    if not toplevel:
-        return []
-    surface = re.escape(toplevel[1])
+def committed_buffers(trace, surface=None):
+    if surface is None:
+        toplevel = re.search(r"\.get_xdg_surface\(new id xdg_surface" + ID + r", (wl_surface" + ID + r")\)", trace)
+        if not toplevel:
+            return []
+        surface = toplevel[1]
+    surface = re.escape(surface)
     viewport_created = re.search(r"\.get_viewport\(new id (wp_viewport" + ID + r"), " + surface + r"\)", trace)
     viewport = re.escape(viewport_created[1]) if viewport_created else r"wp_viewport_that_does_not_exist"
+    fractional_created = re.search(r"\.get_fractional_scale\(new id (wp_fractional_scale_v1" + ID
+                                   + r"), " + surface + r"\)", trace)
+    fractional = re.escape(fractional_created[1]) if fractional_created else r"wp_fractional_scale_that_does_not_exist"
     create = re.compile(r"\.create_buffer\(new id (wl_buffer" + ID + r"), [0-9]+, ([0-9]+), ([0-9]+),")
     attach = re.compile(surface + r"\.attach\((wl_buffer" + ID + r"), 0, 0\)")
     buffer_scale = re.compile(surface + r"\.set_buffer_scale\(([0-9]+)\)")
     destination = re.compile(viewport + r"\.set_destination\(([0-9]+), ([0-9]+)\)")
-    preferred = re.compile(r"wp_fractional_scale_v1" + ID + r"\.preferred_scale\(([0-9]+)\)")
+    preferred = re.compile(fractional + r"\.preferred_scale\(([0-9]+)\)")
     buffers = {}
     frames = []
     pending = None

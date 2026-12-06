@@ -597,11 +597,19 @@ static uint32_t shell_wl_raster_size(const ShellWayland *w,int *width,int *heigh
     return (uint32_t)w->page.scale*SHELL_SCALE_DENOMINATOR;
 }
 
+static void shell_wl_refresh_strip_size(ShellWayland *w){
+    int width,height;
+    /* A dock configure contains the strip height, not the output's height. */
+    if(w->mobile&&w->page.configured&&w->geometry!=SHELL_GEOMETRY_PAGE&&shell_wl_output_logical(w,&width,&height)&&
+       (width!=w->page.width||height!=w->page.height)&&shell_wl_size(width,height))w->app->dirty=true;
+}
+
 static void shell_wl_preferred_scale(void *data,struct wp_fractional_scale_v1 *fractional,uint32_t scale){
     (void)fractional;
     ShellWayland *w=data;
     if(scale&&w->page.preferred_scale!=scale){
         w->page.preferred_scale=scale;
+        shell_wl_refresh_strip_size(w);
         w->app->dirty=true;
     }
 }
@@ -620,6 +628,14 @@ static void shell_wl_enable_fractional(ShellWayland *w){
     }
     wp_fractional_scale_v1_add_listener(w->page.fractional_scale,&shell_wl_scale_listener,w);
 }
+
+static void shell_wl_destroy_page_viewport(ShellWayland *w){
+    if(w->page.fractional_scale)wp_fractional_scale_v1_destroy(w->page.fractional_scale);
+    if(w->page.viewport)wp_viewport_destroy(w->page.viewport);
+    w->page.fractional_scale=NULL;
+    w->page.viewport=NULL;
+    w->page.preferred_scale=0;
+}
 static void shell_wl_output_geometry(void*data,struct wl_output*output,int32_t x,int32_t y,int32_t pw,int32_t ph,int32_t subpixel,const char*make,const char*model,int32_t transform){
     (void)output;(void)x;(void)y;(void)pw;(void)ph;(void)subpixel;(void)make;(void)model;
     ShellWlOutput *o=data;o->transform=transform;
@@ -635,11 +651,7 @@ static void shell_wl_output_done(void*data,struct wl_output*output){
     (void)data;(void)output;
     shell_wl_scale_update();
     if(shell_wl.app->screen==SYSTEM)shell_wl.app->dirty=true;
-    ShellWayland *w=&shell_wl;
-    int width,height;
-    /* As the bar's strip the surface learns only its width from a configure: the output gives the rest. */
-    if(w->mobile&&w->page.configured&&w->geometry!=SHELL_GEOMETRY_PAGE&&shell_wl_output_logical(w,&width,&height)&&
-       (width!=w->page.width||height!=w->page.height)&&shell_wl_size(width,height))w->app->dirty=true;
+    shell_wl_refresh_strip_size(&shell_wl);
 }
 static void shell_wl_output_scale(void*data,struct wl_output*output,int32_t scale){
     (void)output;ShellWlOutput*o=data;o->scale=scale<1?1:scale>8?8:scale;shell_wl_scale_update();
@@ -740,11 +752,12 @@ static bool shell_wl_output_logical(const ShellWayland *w,int *width,int *height
     for(int n=0;n<MS_WL_OUTPUTS;n++){
         const ShellWlOutput *output=&w->outputs[n];
         if(!output->handle||!w->mobile_output||output->name!=w->mobile_output||output->width<=0||output->height<=0)continue;
-        int scale=MAX(1,output->scale);
+        uint32_t scale=w->page.preferred_scale;
+        if(!scale)scale=MAX(1,output->scale)*SHELL_SCALE_DENOMINATOR;
         bool turned=output->transform==WL_OUTPUT_TRANSFORM_90||output->transform==WL_OUTPUT_TRANSFORM_270||
                     output->transform==WL_OUTPUT_TRANSFORM_FLIPPED_90||output->transform==WL_OUTPUT_TRANSFORM_FLIPPED_270;
-        *width=(turned?output->height:output->width)/scale;
-        *height=(turned?output->width:output->height)/scale;
+        *width=(int)((uint64_t)(turned?output->height:output->width)*SHELL_SCALE_DENOMINATOR/scale);
+        *height=(int)((uint64_t)(turned?output->width:output->height)*SHELL_SCALE_DENOMINATOR/scale);
         return *width>0&&*height>0;
     }
     return false;
@@ -786,7 +799,7 @@ static void shell_wl_layer_geometry(ShellWayland *w){
         /* the application keeps the keyboard: a touch on the bar must not take it */
         zwlr_layer_surface_v1_set_keyboard_interactivity(w->page.layer_surface,ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     }
-    if(want==SHELL_GEOMETRY_STRIP){
+    if(want==SHELL_GEOMETRY_STRIP&&!w->page.viewport){
         if(!w->strip_viewport)w->strip_viewport=wp_viewporter_get_viewport(w->viewporter,w->page.surface);
         wp_viewport_set_source(w->strip_viewport,0,wl_fixed_from_int(w->page.height-strip),wl_fixed_from_int(w->page.width),wl_fixed_from_int(strip));
         wp_viewport_set_destination(w->strip_viewport,w->page.width,strip);
@@ -796,6 +809,22 @@ static void shell_wl_layer_geometry(ShellWayland *w){
     }
     w->geometry=want;w->geometry_width=w->page.width;w->geometry_height=w->page.height;w->strip_height=strip;
     w->strip_offset=want==SHELL_GEOMETRY_STRIP?w->page.height-strip:0;
+}
+
+static void shell_wl_page_viewport(ShellWayland *w,const ShellWlBuffer *buffer,bool was_strip){
+    if(!w->page.viewport)return;
+    if(w->geometry==SHELL_GEOMETRY_STRIP){
+        /* This viewport uses buffer pixels (buffer scale 1), including on
+           fractional outputs. Keep the lower edge aligned with the frame. */
+        wl_fixed_t top=wl_fixed_from_double((double)buffer->height*w->strip_offset/w->page.height);
+        wp_viewport_set_source(w->page.viewport,0,top,wl_fixed_from_int(buffer->width),
+                               wl_fixed_from_int(buffer->height)-top);
+        wp_viewport_set_destination(w->page.viewport,w->page.width,w->strip_height);
+    }else{
+        if(was_strip)wp_viewport_set_source(w->page.viewport,wl_fixed_from_int(-1),wl_fixed_from_int(-1),
+                                          wl_fixed_from_int(-1),wl_fixed_from_int(-1));
+        wp_viewport_set_destination(w->page.viewport,w->page.width,w->page.height);
+    }
 }
 static bool shell_wl_size(int width,int height){
     ShellWayland*w=&shell_wl;
@@ -2181,6 +2210,7 @@ static void shell_wl_layer_closed(void*data,struct zwlr_layer_surface_v1*surface
     if(w->page.frame){wl_callback_destroy(w->page.frame);w->page.frame=NULL;}
     if(w->motion_probe){wl_callback_destroy(w->motion_probe);w->motion_probe=NULL;}
     if(w->strip_viewport){wp_viewport_destroy(w->strip_viewport);w->strip_viewport=NULL;}
+    shell_wl_destroy_page_viewport(w);
     w->geometry=SHELL_GEOMETRY_PAGE;w->geometry_width=w->geometry_height=w->strip_offset=w->touch_offset=0;
     zwlr_layer_surface_v1_destroy(surface);
     wl_surface_destroy(w->page.surface);
@@ -2218,6 +2248,7 @@ static bool shell_wl_create_layer(ShellWayland *w){
     w->page.surface=wl_compositor_create_surface(w->compositor);
     if(!w->page.surface)return false;
     wl_surface_add_listener(w->page.surface,&shell_wl_surface_listener,w);
+    if(w->mobile)shell_wl_enable_fractional(w);
     /* The phone's surface starts as a page; its first frame takes the strip's place when an application is in front. */
     w->page.layer_surface=zwlr_layer_shell_v1_get_layer_surface(w->layer_shell,w->page.surface,target,
         w->overlay||w->mobile?ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,"mainline-shell");
@@ -3073,8 +3104,9 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
     if(b->alpha&&w->mobile)shell_wl_cut_out_cards(b,w);
     w->page.frame=wl_surface_frame(w->page.surface);wl_callback_add_listener(w->page.frame,&shell_wl_frame_listener,&w->page);
     w->frame_requested=milliseconds();
+    bool was_strip=w->geometry==SHELL_GEOMETRY_STRIP;
     shell_wl_layer_geometry(w);
-    if(w->page.viewport)wp_viewport_set_destination(w->page.viewport,w->page.width,w->page.height);
+    shell_wl_page_viewport(w,b,was_strip);
     if(w->compositor_version>=3)wl_surface_set_buffer_scale(w->page.surface,w->page.viewport?1:w->page.scale);
     wl_surface_attach(w->page.surface,b->buffer,0,0);
     if(w->compositor_version>=4)wl_surface_damage_buffer(w->page.surface,0,0,b->width,b->height);
@@ -3141,9 +3173,8 @@ static void shell_wl_close(void){
     if(w->page.layer_surface)zwlr_layer_surface_v1_destroy(w->page.layer_surface);
     if(w->page.xdg_toplevel)xdg_toplevel_destroy(w->page.xdg_toplevel);
     if(w->page.xdg_surface)xdg_surface_destroy(w->page.xdg_surface);
-    if(w->page.fractional_scale)wp_fractional_scale_v1_destroy(w->page.fractional_scale);
+    shell_wl_destroy_page_viewport(w);
     if(w->strip_viewport)wp_viewport_destroy(w->strip_viewport);
-    if(w->page.viewport)wp_viewport_destroy(w->page.viewport);
     if(w->fractional_manager)wp_fractional_scale_manager_v1_destroy(w->fractional_manager);
     if(w->viewporter)wp_viewporter_destroy(w->viewporter);
     if(w->cursor_surface)wl_surface_destroy(w->cursor_surface);
