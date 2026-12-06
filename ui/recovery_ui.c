@@ -371,6 +371,7 @@ typedef struct {
     int web_fd,web_mode,web_x,web_y,web_frame_slot,web_fw,web_fh,web_fullscreen;pid_t web_pid;bool web_visible,web_drag,web_frame_changed,web_can_back,web_can_forward;
     bool web_engine_shown;  /* the engine of this start has shown a page: a tab that loads is not the browser starting */
     bool web_view_sent,web_view_visible;
+    uint64_t web_video_idle_until;
     /* 2026-11-20: frames straight from the compositor (web_frames_fd), and page frames shown
      * from the shared slot without a copy in pixels (web_pixels_stale until a full render). */
     int web_frames_fd,web_frame_source;bool web_pixels_stale;

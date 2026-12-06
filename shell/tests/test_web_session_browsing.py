@@ -86,6 +86,21 @@ class Session(unittest.TestCase):
         _, _, packets = self.exercise(deque([b'V0', b'V0', b'A0', b'V1', b'A1']))
         self.assertEqual(packets, [b'V0', b'A0', b'V1', b'A1'])
 
+    def test_video_contexts_release_independently_and_hidden_targets_cannot_inhibit(self):
+        def idle(context, active, session='tab'):
+            return {'method': 'Runtime.bindingCalled', 'sessionId': session,
+                    'params': {'name': 'mainlineVideoIdle', 'executionContextId': context, 'payload': active}}
+
+        _, packets, _ = self.exercise(deque([
+            b'I1 1 ', None,
+            idle(7, '1'), idle(8, '1'), idle(7, '0'),
+            idle(9, '1', 'background'), idle(8, '0'),
+            idle(7, '1'), b'V0', idle(7, '1'), b'V1',
+            idle(7, '1'), {'method': 'Runtime.executionContextsCleared', 'sessionId': 'tab'},
+        ]))
+        self.assertEqual([packet for packet in packets if packet.startswith(b'B')],
+                         [b'B1', b'B1', b'B0', b'B1', b'B0', b'B1', b'B0'])
+
     def test_a_viewport_is_drawn_at_its_device_pixels(self):
         # 1.5x: 800 x 600 CSS pixels in a 1200 x 900 frame, the window at a fractional scale of 180/120.
         commands, _, packets = self.exercise(deque([b'v3 800 600 1200 900', b'v4 640 480 1280 960']))

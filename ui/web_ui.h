@@ -29,6 +29,7 @@
 #define WEB_CARD_W 324
 #define WEB_CARD_H 456
 #define WEB_SNACK_MS 2500u
+#define WEB_VIDEO_IDLE_LEASE_MS 2200u
 
 static void web_scan_downloads(App*a);
 static bool start_files_job(App*a,int kind);
@@ -60,6 +61,7 @@ static void web_close(App *a){
     if(a->web_drag)a->pointer_down=false;
     a->web_visible=a->web_drag=a->web_frame_changed=a->web_pixels_stale=false;a->web_view_sent=false;
     a->web_can_back=a->web_can_forward=false;
+    a->web_video_idle_until=0;
     a->web_loading=false;a->web_download=-2;
     a->web_frame_slot=a->web_frame_source=-1;a->web_fullscreen=0;
     a->web_tab_ack=a->web_tab_request;
@@ -278,8 +280,12 @@ static void web_control_message(App *a,char *msg,ssize_t n){
 #endif
     /* The session acknowledges each selection only after leaving the previous
      * target. Downloads and general engine status remain global. */
-    if(a->web_tab_ack!=a->web_tab_request&&strchr("UWHKVML",msg[0]))return;
+    if(a->web_tab_ack!=a->web_tab_request&&strchr("UWHKVMLB",msg[0]))return;
     if(msg[0]=='M'){web_media_message(a,msg+1);return;}
+    if(msg[0]=='B'&&n==2&&(msg[1]=='0'||msg[1]=='1')){
+        a->web_video_idle_until=msg[1]=='1'?a->now+WEB_VIDEO_IDLE_LEASE_MS:0;
+        return;
+    }
     if(msg[0]=='H'&&n==3){
         bool back=msg[1]=='1',forward=msg[2]=='1';
         if(back!=a->web_can_back||forward!=a->web_can_forward)a->dirty=true;
@@ -580,6 +586,7 @@ static void web_update_visibility(App*a){
     if((!a->web_view_sent||visible!=a->web_view_visible)&&web_send(a,visible?"V1":"V0")){
         a->web_view_sent=true;a->web_view_visible=visible;
     }
+    if(!visible)a->web_video_idle_until=0;
 }
 static void web_tick(App*a){
     web_update_visibility(a);
@@ -642,6 +649,7 @@ static bool web_tab_select(App*a,const char *restore){
     a->web_frame_generation=0;
     a->web_visible=a->web_frame_changed=a->web_pixels_stale=a->web_loading=false;
     a->web_fullscreen=0;
+    a->web_video_idle_until=0;
     web_media_message(a,"");
     char cmd[2080];
     snprintf(cmd,sizeof(cmd),"I%u %u %s",a->web_tab_request,*id,restore);

@@ -96,6 +96,72 @@ MEDIA_ACTIONS = (
     "(()=>{const s=navigator.mediaSession;if(!s||!s.setActionHandler)return;const h={};const f=s.setActionHandler.bind(s);"
     "s.setActionHandler=(a,fn)=>{h[a]=fn;return f(a,fn)};"
     "document.addEventListener('mainline-media-action',e=>{const fn=h[e.detail];if(fn){e.preventDefault();try{fn({action:e.detail})}catch(x){}}},true)})()")
+# This binding follows presented video frames independently of the media card's
+# audio selection. The receiver expires the lease when presentation stalls.
+VIDEO_IDLE_WATCH = """(() => {
+    if (window.__mainlineVideoIdleWatch) return;
+    window.__mainlineVideoIdleWatch = true;
+    const pending = new Map(), frames = new Map();
+    let active = false, reportedAt = -Infinity, checkedAt = -Infinity;
+
+    function visible(video) {
+        if (document.visibilityState !== 'visible' || !video.isConnected ||
+            video.paused || video.ended || !video.videoWidth ||
+            !video.checkVisibility({opacityProperty: true, visibilityProperty: true})) return false;
+        const box = video.getBoundingClientRect();
+        return Math.min(box.right, innerWidth) > Math.max(box.left, 0) &&
+               Math.min(box.bottom, innerHeight) > Math.max(box.top, 0);
+    }
+
+    function report(now) {
+        checkedAt = now;
+        let playing = false;
+        for (const [video, presentedAt] of frames) {
+            if (now - presentedAt >= 1800 || !visible(video)) frames.delete(video);
+            else playing = true;
+        }
+        if (playing !== active || (playing && now - reportedAt >= 650)) {
+            active = playing;
+            reportedAt = now;
+            mainlineVideoIdle(playing ? '1' : '0');
+        }
+    }
+
+    function stop(video) {
+        if (!pending.has(video)) return;
+        video.cancelVideoFrameCallback(pending.get(video));
+        pending.delete(video);
+        frames.delete(video);
+        report(performance.now());
+    }
+
+    function watch(video) {
+        if (!(video instanceof HTMLVideoElement) || pending.has(video) ||
+            !video.requestVideoFrameCallback || video.paused || video.ended) return;
+        const painted = now => {
+            pending.delete(video);
+            if (!video.isConnected || video.paused || video.ended) {
+                frames.delete(video);
+                report(now);
+                return;
+            }
+            frames.set(video, now);
+            if (now - checkedAt >= (active ? 650 : 150)) report(now);
+            pending.set(video, video.requestVideoFrameCallback(painted));
+        };
+        pending.set(video, video.requestVideoFrameCallback(painted));
+    }
+
+    for (const event of ['playing', 'seeked', 'canplay'])
+        document.addEventListener(event, event => watch(event.target), true);
+    for (const event of ['pause', 'ended', 'emptied', 'waiting', 'seeking'])
+        document.addEventListener(event, event => stop(event.target), true);
+    document.addEventListener('visibilitychange', () => report(performance.now()));
+    window.addEventListener('pagehide', () => {
+        for (const video of pending.keys()) stop(video);
+    });
+    document.querySelectorAll('video').forEach(watch);
+})()"""
 # Paste from the renderer's clipboard (browser.py's mainlinePaste, in the session's world): p<ticket> binds the
 # request to the editable element focused now; P<ticket> <text> inserts the text only into that same element,
 # still focused. The text is an argument of the call, never part of a script's source.
@@ -491,6 +557,8 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
     pending = {}
     incoming = bytearray()
     visible = True
+    video_contexts = {}
+    video_reported = False
     queue = deque()
     active_tab = None
     active_request = None  # the renderer's selection that made active_tab current
@@ -529,6 +597,17 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
 
     def send(message):
         control.send(message[:2080])
+
+    def report_video(renew=False):
+        nonlocal video_reported
+        playing = visible and bool(video_contexts)
+        if playing != video_reported or (playing and renew):
+            send(b'B1' if playing else b'B0')
+            video_reported = playing
+
+    def clear_video():
+        video_contexts.clear()
+        report_video()
 
     def call(method, params=None, *, tab=True, reply=None, target_session=None, scoped=False):
         nonlocal serial
@@ -596,6 +675,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
     def activate(target, restore=None, discarded=False):
         nonlocal active_target, activation, session, tab_ready, main_frame, world, world_asked
         nonlocal location_until, next_location, pending_loader, paste_ticket
+        clear_video()
         active_target, tab_ready = target, False
         activation += 1
         paste_ticket = None
@@ -620,7 +700,9 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
             call('Runtime.enable')  # for the bindings' calls
             call('Runtime.addBinding', dict(name='mainlineFullscreen', executionContextName=WORLD))
             call('Runtime.addBinding', dict(name='mainlineMedia', executionContextName=WORLD))
+            call('Runtime.addBinding', dict(name='mainlineVideoIdle', executionContextName=WORLD))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=MEDIA_WATCH, worldName=WORLD))
+            call('Page.addScriptToEvaluateOnNewDocument', dict(source=VIDEO_IDLE_WATCH, worldName=WORLD))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=MEDIA_ACTIONS))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=FULLSCREEN_WATCH, worldName=WORLD))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=PASTE_SCRIPT, worldName=WORLD))
@@ -644,6 +726,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
     def select_tab(tab, request, restore):
         nonlocal active_tab, active_target, activation, selection, session, startup_target, tab_ready
         nonlocal active_request, next_tab_target
+        clear_video()
         leave_target()
         active_tab, selection, tab_ready, active_request = tab, request, False, request
         active_target = session = None
@@ -687,6 +770,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                 world = result.get('executionContextId')
                 in_world(FULLSCREEN_WATCH)
                 in_world(MEDIA_WATCH + ";window.__mainlineMediaReport()")
+                in_world(VIDEO_IDLE_WATCH)
                 in_world(PASTE_SCRIPT)
                 while world_waiting and world is not None:
                     world_waiting.popleft()()
@@ -1092,6 +1176,11 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
     call('Browser.getVersion', tab=False, reply=engine_version)
     while True:
         now = time.monotonic()
+        if video_contexts:
+            for context, deadline in tuple(video_contexts.items()):
+                if now >= deadline:
+                    del video_contexts[context]
+            report_video()
         if tab_ready and session and now < location_until and now >= next_location:
             # Chrome can commit the first page before its lifecycle listener is attached.
             call('Page.getFrameTree', reply=show_location)
@@ -1103,6 +1192,9 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
             next_memory = now + LIVE_CHECK_EVERY
             trim_tabs()
         timeout = 0.75 if now < location_until else None
+        if video_contexts:
+            expires = min(video_contexts.values()) - now
+            timeout = expires if timeout is None else min(timeout, expires)
         if focus_checks:
             timeout = max(0.0, min(timeout if timeout is not None else 1.0, focus_checks[0] - now))
         if len(tabs) > 1:
@@ -1119,6 +1211,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                     compositor.send(packet)
                     if not shown:
                         paste_ticket = None
+                        clear_video()
             elif packet in (b'A', b'A0', b'A1'):
                 compositor.send(packet)
             elif packet in (b'q0', b'q1'):
@@ -1182,6 +1275,21 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                         send(f'Q{active_request}'.encode())
             elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineMedia' and tab_ready and msg.get('sessionId') == session:
                 send(b'M' + str(data.get('payload') or '').encode()[:1000])
+            elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineVideoIdle' and tab_ready and msg.get('sessionId') == session:
+                context = data.get('executionContextId')
+                if visible and data.get('payload') == '1':
+                    video_contexts[context] = time.monotonic() + 2.0
+                    report_video(renew=True)
+                elif data.get('payload') == '0':
+                    video_contexts.pop(context, None)
+                    report_video()
+            elif event == 'Runtime.executionContextDestroyed' and msg.get('sessionId') == session:
+                video_contexts.pop(data.get('executionContextId'), None)
+                report_video()
+            elif event in ('Runtime.executionContextsCleared', 'Inspector.targetCrashed') and msg.get('sessionId') == session:
+                clear_video()
+            elif event == 'Target.targetCrashed' and data.get('targetId') == active_target:
+                clear_video()
             elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineFullscreen' and tab_ready and msg.get('sessionId') == session:
                 try:
                     state = json.loads(data.get('payload') or '{}')
@@ -1229,6 +1337,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                 call('Page.getFrameTree', reply=count_visit)
                 refresh_history()
             elif event == 'Page.frameNavigated' and tab_ready and msg.get('sessionId') == session and 'parentId' not in data['frame']:
+                clear_video()
                 main_frame = data['frame']['id']
                 world, world_asked = None, False  # a new document has a new world
                 report_location(data['frame'])
