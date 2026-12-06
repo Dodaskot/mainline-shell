@@ -277,7 +277,10 @@ static ShellLayout layout_media_window(const App *a,int width,int height){
         double scale=fmin((double)width/picture.w,(double)height/picture.h);
         layout_box(&layout,picture,0,0,scale,(width-(int)lround(picture.w*scale))/2,
                    (height-(int)lround(picture.h*scale))/2);
-        layout_box(&layout,toolbar,(width-toolbar.w)/2,MAX(0,height-toolbar.h-12),1.,0,0);
+        /* Keep the same clickable position through the dock's handle-to-dock
+           transition. The photo itself still has the full output rectangle. */
+        int dock_top=height-DESKTOP_DOCK_HEIGHT_LP-DESKTOP_DOCK_BOTTOM_MARGIN_LP;
+        layout_box(&layout,toolbar,(width-toolbar.w)/2,MAX(0,dock_top-toolbar.h-DESKTOP_GRID_GAP_LP),1.,0,0);
         if(info.w>0)layout_box(&layout,info,width-info.w-12,12,1.,0,0);
         return layout;
     }

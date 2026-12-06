@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 enum { CHROME_SEARCH=56400,CHROME_PREV,CHROME_NEXT,CHROME_WINDOWS,CHROME_HANDLE,
-       CHROME_DOCK_HEIGHT=84,CHROME_CUE=28 };
+       CHROME_DOCK_HEIGHT=DESKTOP_DOCK_HEIGHT_LP,CHROME_CUE=28 };
 typedef struct {int width,slot,room,count,first,x,search,windows;bool overflow;} ChromeDockLayout;
 typedef struct {
     bool down,cancel,moved,overview,preview,drag,overview_preview;

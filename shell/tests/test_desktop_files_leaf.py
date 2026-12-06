@@ -28,7 +28,7 @@ FILES = 'org.dodaskot.MainlineShell.Files'
 PHONE = ('Backspace', 'Space', 'Enter', '↑', '↓', 'Volume', 'Keyboard')
 
 
-def exercise(stage, out, gpu, density=False, reference=None, photo_density=False):
+def exercise(stage, out, gpu, density=False, reference=None, photo_density=False, gesture_dock=False):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi, GLib
@@ -41,7 +41,8 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
     if density:
         settings.update(glass_motion=False, glass_gpu=gpu)
     (config/'mainline-shell/settings.json').write_text(json.dumps(settings))
-    (config/'mainline-shell/desktop.json').write_text('{"panel_defaults":{"height":38,"dock_mode":"always"}}')
+    dock_mode = 'gesture' if gesture_dock else 'always'
+    (config/'mainline-shell/desktop.json').write_text(json.dumps({'panel_defaults': {'height': 38, 'dock_mode': dock_mode}}))
     (config/'user-dirs.dirs').write_text('XDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_PICTURES_DIR="$HOME/Pictures"\n')
     documents, pictures = home/'Documents', home/'Pictures'
     documents.mkdir(parents=True)
@@ -99,7 +100,7 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == 'ready'
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
 
-        def find(name, role=None):
+        def find(name, role=None, *, app_name=None):
             while GLib.MainContext.default().iteration(False):
                 pass
 
@@ -119,7 +120,7 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
             try:
                 for index in range(registry.get_child_count()):
                     app = registry.get_child_at_index(index)
-                    if app and app.get_process_id() == files.pid:
+                    if app and (app.get_name() == app_name if app_name else app.get_process_id() == files.pid):
                         if result := visit(app):
                             return result
             except GLib.Error:
@@ -186,8 +187,8 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
             found = [label for label in PHONE if find(label)]
             assert not found, (where, found)
 
-        def capture(tag):
-            run('grim', '-o', OUTPUT, out/f'{tag}.png')
+        def capture(tag, output_name=OUTPUT):
+            run('grim', '-o', output_name, out/f'{tag}.png')
 
         def save():
             (out/'receipt.json').write_text(json.dumps(receipt, indent=2)+'\n')
@@ -375,6 +376,51 @@ def exercise(stage, out, gpu, density=False, reference=None, photo_density=False
             wait_for(lambda: not window()['fullscreen'] and window()['rect'] == window_box, 'restored photo window', files)
             assert wait_for(lambda: picture('photo-window-restored', 16/9), 'windowed photo after fullscreen', files) == photo
 
+            def exit_with_dock(output_name, before_fullscreen, receipt_key):
+                full = next(o['rect'] for o in state()['outputs'] if o['name'] == output_name)
+                click('Full screen')
+                wait_for(lambda: window()['fullscreen'] and window()['rect'] == full,
+                         'fullscreen before pointer exit', files)
+                if gesture_dock:
+                    move(full['x'] + full['width']//2, full['y'] + full['height']-6)
+                    pointer.send('press')
+                    pointer.send('release')
+
+                def expanded_dock():
+                    search = find('Search apps (Super+Space)', Atspi.Role.PUSH_BUTTON,
+                                  app_name=f'Mainline Shell panel — {output_name}')
+                    if search:
+                        panel = search.get_parent()
+                        while panel and panel.get_role() not in (Atspi.Role.FRAME, Atspi.Role.WINDOW):
+                            panel = panel.get_parent()
+                        if panel:
+                            bounds = panel.get_extents(Atspi.CoordType.WINDOW)
+                            if bounds.width > 0 and bounds.height == 84:
+                                return bounds
+
+                dock = wait_for(expanded_dock, 'visible dock over fullscreen photo', shell)
+                exit_control = box('Exit full screen')
+                dock_top = full['height']-10-dock.height
+                result[receipt_key] = {'mode': dock_mode, 'output': output_name, 'fullscreen': full,
+                                       'dock_height': dock.height, 'dock_top': dock_top,
+                                       'exit_control': exit_control, 'restored': False}
+                capture(f'photo-fullscreen-dock-{output_name}', output_name)
+                # The negative baseline must fail on real pointer delivery.
+                click('Exit full screen')
+                wait_for(lambda: not window()['fullscreen'] and window()['rect'] == before_fullscreen,
+                         'click exits fullscreen', files)
+                assert exit_control['y'] + exit_control['height'] <= dock_top
+                result[receipt_key]['restored'] = True
+
+            exit_with_dock(OUTPUT, window_box, 'dock_pointer_exit')
+            assert wait_for(lambda: picture('photo-pointer-restored', 16/9), 'photo after pointer exit', files) == photo
+            if not reference and not gesture_dock:
+                landscape = 'HEADLESS-2'
+                run(control, 'window', str(window()['id']), 'move', landscape)
+                wait_for(lambda: window()['output'] == landscape, 'move photo to landscape output', files)
+                leaf_buffer(100)
+                exit_with_dock(landscape, window()['rect'], 'dock_pointer_exit_landscape')
+
         try:
             wait_for(lambda: window() and window()['focused'], 'Files focused', files)
             if photo_density:
@@ -534,11 +580,13 @@ if __name__ == '__main__':
     parser.add_argument('--gpu', action='store_true')
     parser.add_argument('--density', action='store_true', help='Capture the editor at 2× in a mixed-scale session')
     parser.add_argument('--photo-density', action='store_true', help='Capture the photo viewer at 2× in a mixed-scale session')
+    parser.add_argument('--gesture-dock', action='store_true', help='Raise the gesture dock before the fullscreen photo click')
     parser.add_argument('--density-reference', type=Path, help='Compare a uniform 2× session to a mixed-scale receipt')
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu,
-             args.density or args.photo_density or bool(args.density_reference), args.density_reference, args.photo_density)
+             args.density or args.photo_density or bool(args.density_reference), args.density_reference,
+             args.photo_density, args.gesture_dock)
     print('PASS desktop photo viewer output density' if args.photo_density else
           'PASS desktop Files editor output density' if args.density or args.density_reference else
           'PASS desktop Files editor, dialogs, properties and photo on fixed logical units')
