@@ -101,6 +101,38 @@ class Session(unittest.TestCase):
         self.assertEqual([packet for packet in packets if packet.startswith(b'B')],
                          [b'B1', b'B1', b'B0', b'B1', b'B0', b'B1', b'B0'])
 
+    def test_isolated_video_frames_only_inhibit_for_their_own_active_page(self):
+        def attach(parent, child, kind='iframe'):
+            return {'method': 'Target.attachedToTarget', 'sessionId': parent,
+                    'params': {'sessionId': child, 'targetInfo': {'type': kind, 'targetId': child}}}
+
+        def idle(frame, active):
+            return {'method': 'Runtime.bindingCalled', 'sessionId': frame,
+                    'params': {'name': 'mainlineVideoIdle', 'executionContextId': 7, 'payload': active}}
+
+        commands, packets, _ = self.exercise(deque([
+            b'I1 1 ', None,
+            attach('unrelated', 'outside'), idle('outside', '1'),
+            attach('tab', 'worker', 'worker'), idle('worker', '1'),
+            attach('tab', 'child'), attach('child', 'nested'),
+            idle('tab', '1'), idle('child', '1'), idle('tab', '0'),
+            idle('nested', '1'),
+            {'method': 'Runtime.executionContextsCleared', 'sessionId': 'child'},
+            {'method': 'Target.detachedFromTarget', 'sessionId': 'tab', 'params': {'sessionId': 'child'}},
+            idle('nested', '1'), idle('child', '1'),
+        ]))
+        self.assertEqual([packet for packet in packets if packet.startswith(b'B')],
+                         [b'B1', b'B1', b'B1', b'B0'])
+        auto_attached = {scope for method, params, scope in commands if method == 'Target.setAutoAttach'
+                         and params['autoAttach'] and params['flatten'] and not params['waitForDebuggerOnStart']}
+        self.assertEqual(auto_attached, {'tab', 'child', 'nested'})
+        registrations = [params for method, params, scope in commands
+                         if method == 'Runtime.addBinding' and scope == 'child']
+        self.assertEqual(registrations, [{'name': 'mainlineVideoIdle', 'executionContextName': web_session.WORLD}])
+        self.assertTrue(any(method == 'Page.addScriptToEvaluateOnNewDocument' and scope == 'nested'
+                            and params['worldName'] == web_session.WORLD and params.get('runImmediately')
+                            for method, params, scope in commands))
+
     def test_a_viewport_is_drawn_at_its_device_pixels(self):
         # 1.5x: 800 x 600 CSS pixels in a 1200 x 900 frame, the window at a fractional scale of 180/120.
         commands, _, packets = self.exercise(deque([b'v3 800 600 1200 900', b'v4 640 480 1280 960']))

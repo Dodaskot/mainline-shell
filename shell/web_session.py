@@ -101,16 +101,14 @@ MEDIA_ACTIONS = (
 VIDEO_IDLE_WATCH = """(() => {
     if (window.__mainlineVideoIdleWatch) return;
     window.__mainlineVideoIdleWatch = true;
-    const pending = new Map(), frames = new Map();
+    const pending = new Map(), frames = new Map(), intersecting = new Set();
     let active = false, reportedAt = -Infinity, checkedAt = -Infinity;
 
     function visible(video) {
         if (document.visibilityState !== 'visible' || !video.isConnected ||
             video.paused || video.ended || !video.videoWidth ||
             !video.checkVisibility({opacityProperty: true, visibilityProperty: true})) return false;
-        const box = video.getBoundingClientRect();
-        return Math.min(box.right, innerWidth) > Math.max(box.left, 0) &&
-               Math.min(box.bottom, innerHeight) > Math.max(box.top, 0);
+        return intersecting.has(video);
     }
 
     function report(now) {
@@ -127,22 +125,32 @@ VIDEO_IDLE_WATCH = """(() => {
         }
     }
 
+    // The implicit root includes clipping by the embedding frames, even across processes.
+    const intersection = new IntersectionObserver(entries => {
+        for (const {target, intersectionRect: box} of entries) {
+            if (pending.has(target) && box.width > 0 && box.height > 0) intersecting.add(target);
+            else intersecting.delete(target);
+        }
+        report(performance.now());
+    }, {threshold: [0, Number.EPSILON]});
+
     function stop(video) {
         if (!pending.has(video)) return;
         video.cancelVideoFrameCallback(pending.get(video));
         pending.delete(video);
         frames.delete(video);
+        intersecting.delete(video);
+        intersection.unobserve(video);
         report(performance.now());
     }
 
     function watch(video) {
         if (!(video instanceof HTMLVideoElement) || pending.has(video) ||
             !video.requestVideoFrameCallback || video.paused || video.ended) return;
+        intersection.observe(video);
         const painted = now => {
-            pending.delete(video);
             if (!video.isConnected || video.paused || video.ended) {
-                frames.delete(video);
-                report(now);
+                stop(video);
                 return;
             }
             frames.set(video, now);
@@ -568,6 +576,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
     tabs = {}  # UI tab ID -> popup ancestry and current Chromium target, least recent first
     evicted = set()
     sessions = {}  # CDP stays attached to hidden pages, including their document scripts
+    video_frames = {}  # frame session -> (parent session, owning page session, target)
     titles = {}
     visited = {}   # UI tab ID -> the last page counted for it (a reload is the same visit)
     startup_target = None
@@ -620,6 +629,27 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
         packet = memoryview(json.dumps(msg).encode() + b'\0')
         while packet:
             packet = packet[os.write(writer, packet):]
+
+    def attach_video_frames(scope):
+        # Auto-attach only out-of-process frames. Application tabs and workers retain
+        # their existing lifecycle, and a frame can navigate before the watcher is installed.
+        call('Target.setAutoAttach', dict(autoAttach=True, waitForDebuggerOnStart=False, flatten=True,
+                                         filter=[dict(type='iframe'), dict(exclude=True)]),
+             target_session=scope)
+
+    def clear_video_scope(scope, context=None):
+        for key in tuple(video_contexts):
+            if key[0] == scope and (context is None or key[1] == context):
+                del video_contexts[key]
+        report_video()
+
+    def detach_video_frames(scope):
+        detached = [scope]
+        for parent in detached:
+            detached.extend(frame for frame, (owner, _, _) in video_frames.items() if owner == parent)
+        for frame in detached:
+            video_frames.pop(frame, None)
+            clear_video_scope(frame)
 
     def set_loading(value):
         nonlocal loading
@@ -706,6 +736,7 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=MEDIA_ACTIONS))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=FULLSCREEN_WATCH, worldName=WORLD))
             call('Page.addScriptToEvaluateOnNewDocument', dict(source=PASTE_SCRIPT, worldName=WORLD))
+            attach_video_frames(session)
             if mobile:
                 call('Page.addScriptToEvaluateOnNewDocument', dict(source=MEDIA_CAP))
             configure()
@@ -717,7 +748,9 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
 
     def close_tab(tab):
         for target in reversed(tabs.pop(tab, [])):
-            sessions.pop(target, None)
+            scope = sessions.pop(target, None)
+            if scope:
+                detach_video_frames(scope)
             titles.pop(target, None)
             call('Target.closeTarget', dict(targetId=target), tab=False)
         visited.pop(tab, None)
@@ -1259,7 +1292,24 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                 callback(msg['result'])
             event = msg.get('method')
             data = msg.get('params', {})
-            if event == 'Target.targetCreated':
+            scope = msg.get('sessionId')
+            video_scope = session is not None and (scope == session or
+                          video_frames.get(scope, (None, None, None))[1] == session)
+            if event == 'Target.attachedToTarget':
+                info = data['targetInfo']
+                root = video_frames[scope][1] if scope in video_frames else scope
+                if info.get('type') == 'iframe' and root in sessions.values():
+                    child = data['sessionId']
+                    video_frames[child] = (scope, root, info['targetId'])
+                    call('Runtime.enable', target_session=child)
+                    call('Runtime.addBinding', dict(name='mainlineVideoIdle', executionContextName=WORLD),
+                         target_session=child)
+                    call('Page.addScriptToEvaluateOnNewDocument',
+                         dict(source=VIDEO_IDLE_WATCH, worldName=WORLD, runImmediately=True), target_session=child)
+                    attach_video_frames(child)
+            elif event == 'Target.detachedFromTarget' and data.get('sessionId') in video_frames:
+                detach_video_frames(data['sessionId'])
+            elif event == 'Target.targetCreated':
                 info = data['targetInfo']
                 opener = info.get('openerId')
                 if info.get('type') == 'page' and opener in sessions:
@@ -1273,21 +1323,49 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                         send(f'Q{active_request}'.encode())
             elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineMedia' and tab_ready and msg.get('sessionId') == session:
                 send(b'M' + str(data.get('payload') or '').encode()[:1000])
-            elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineVideoIdle' and tab_ready and msg.get('sessionId') == session:
+            elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineVideoIdle' and tab_ready and video_scope:
                 context = data.get('executionContextId')
-                if visible and data.get('payload') == '1':
-                    video_contexts[context] = time.monotonic() + 2.0
-                    report_video(renew=True)
-                elif data.get('payload') == '0':
-                    video_contexts.pop(context, None)
-                    report_video()
-            elif event == 'Runtime.executionContextDestroyed' and msg.get('sessionId') == session:
-                video_contexts.pop(data.get('executionContextId'), None)
-                report_video()
-            elif event in ('Runtime.executionContextsCleared', 'Inspector.targetCrashed') and msg.get('sessionId') == session:
-                clear_video()
-            elif event == 'Target.targetCrashed' and data.get('targetId') == active_target:
-                clear_video()
+                if isinstance(context, int):
+                    if visible and data.get('payload') == '1':
+                        video_contexts[(scope, context)] = time.monotonic() + 2.0
+                        report_video(renew=True)
+                    elif data.get('payload') == '0':
+                        clear_video_scope(scope, context)
+            elif event == 'Runtime.executionContextDestroyed' and video_scope:
+                context = data.get('executionContextId')
+                if isinstance(context, int):
+                    clear_video_scope(scope, context)
+            elif event in ('Runtime.executionContextsCleared', 'Inspector.targetCrashed') and video_scope:
+                clear_video_scope(scope)
+            elif event in ('Target.targetCrashed', 'Target.targetDestroyed'):
+                target = data.get('targetId')
+                if target == active_target:
+                    clear_video()
+                frame = next((frame for frame, (_, _, name) in video_frames.items() if name == target), None)
+                if frame:
+                    detach_video_frames(frame)
+                if event == 'Target.targetDestroyed':
+                    if target == pending_window:
+                        pending_window = None
+                    if target == next_tab_target:
+                        next_tab_target = None
+                    released = sessions.pop(target, None)
+                    if released:
+                        detach_video_frames(released)
+                    titles.pop(target, None)
+                    for tab, targets in tuple(tabs.items()):
+                        if target not in targets:
+                            continue
+                        targets.remove(target)
+                        if target == active_target:
+                            if targets:
+                                activate(targets[-1])
+                            else:
+                                # A script can close its own target.
+                                del tabs[tab]
+                                session = None
+                                select_tab(tab, selection, None)
+                        break
             elif event == 'Runtime.bindingCalled' and data.get('name') == 'mainlineFullscreen' and tab_ready and msg.get('sessionId') == session:
                 try:
                     state = json.loads(data.get('payload') or '{}')
@@ -1301,27 +1379,6 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
                     titles[target] = str(info.get('title') or '')
                     if target == active_target and tab_ready:
                         send_title(titles[target])
-            elif event == 'Target.targetDestroyed':
-                target = data['targetId']
-                if target == pending_window:
-                    pending_window = None
-                if target == next_tab_target:
-                    next_tab_target = None
-                sessions.pop(target, None)
-                titles.pop(target, None)
-                for tab, targets in tuple(tabs.items()):
-                    if target not in targets:
-                        continue
-                    targets.remove(target)
-                    if target == active_target:
-                        if targets:
-                            activate(targets[-1])
-                        else:
-                            # A script can close its own target.
-                            del tabs[tab]
-                            session = None
-                            select_tab(tab, selection, None)
-                    break
             elif (event in ('Page.frameStartedLoading', 'Page.frameStoppedLoading') and tab_ready and msg.get('sessionId') == session
                   and (main_frame is None or data.get('frameId') == main_frame)):
                 set_loading(event == 'Page.frameStartedLoading')
