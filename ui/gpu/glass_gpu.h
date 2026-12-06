@@ -184,7 +184,7 @@ typedef struct{
     GgGeometryEntry geometry_entry[GG_GEOMETRY_ENTRIES];
     struct {
         GgGLuint program, scene, fbo, vao, buffer;
-        GgGLint scene_box;
+        GgGLint scene_box, basis;
         bool attempted;
         uint64_t clock;
         struct { GgGLuint texture; uint64_t serial, used; } fields[GG_MASK_TEXTURES];
@@ -381,7 +381,11 @@ static const char*GG_VS=
     "    return mix(12.92*linear,1.055*pow(linear,vec3(1./2.4))-.055,step(vec3(.0031308),linear));\n" \
     "}\n" \
     "vec3 pageSample(vec2 at){\n" \
+    "#ifdef MASKED\n" \
+    "    return maskBackdrop(clamp(at,sceneClip.xy,sceneClip.zw));\n" \
+    "#else\n" \
     "    return PX(texture(surround,clamp(at,sceneClip.xy,sceneClip.zw)/res)).rgb;\n" \
+    "#endif\n" \
     "}\n" \
     "vec3 faceReflection(vec3 col,vec2 p,vec2 bend,float ink,vec2 profile,float crownHeight){\n" \
     "    if(matg.z==0. && mate.w==0.)return col;\n" \
@@ -824,10 +828,11 @@ static const char*GG_GLASS_FS=
     "uniform sampler2D frame,under,geometry,surround;uniform vec2 res;uniform float power,geoScale;\n"   /* the vertex shader's too: the same precision */
     "uniform vec3 env0,env1,eta,hh3,sun;uniform vec4 mat0,mat1,matb,matc,matd,mate,matg,lite;uniform vec2 nf;\n"   /* lite: the light along the screen, a lift's throw, its height; hh3: the half vector of the light and the eye; sun: the light's direction for the mirrored room; nf: the flat face's two glints (what a rim's are less); mat0: fresnel0 glint sheen caustic; mat1: rim edge_dark band shade; matb: band_at band_soft inner band_near; matc: wall */
     "#ifdef MASKED\n"
-    "uniform sampler2D maskField,maskScene;uniform vec4 maskSceneBox;\n"
+    "uniform sampler2D maskField,maskScene;uniform vec4 maskSceneBox,maskBasis;\n"
     "vec2 fieldAt(vec2 p){\n"
     "  vec2 full=vec2(textureSize(maskField,0));\n"
-    "  vec2 at=(p-box.xy)*geoScale+1.,sampleAt=clamp(at,vec2(.5),full-.5);\n"
+    "  vec2 local=(p-(box.xy+box.zw)*.5)*geoScale;\n"
+    "  vec2 at=mat2(maskBasis)*local+full*.5,sampleAt=clamp(at,vec2(.5),full-.5);\n"
     "  vec2 value=texture(maskField,sampleAt/full).rg;\n"
     "  return vec2((value.x-length(at-sampleAt))/geoScale,value.y);\n"
     "}\n"
@@ -1687,27 +1692,10 @@ static void gg_lower_pass(Gg*g,GgGLuint target,int viewport_y,int width,int heig
     if(g->out_rows)gg_glEnable(GG_GL_SCISSOR_TEST);
     gg_glActiveTexture(GG_GL_TEXTURE0+6);gg_glBindTexture(GG_GL_TEXTURE_2D,g->lower_light);gg_glActiveTexture(GG_GL_TEXTURE0);
 }
-static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,float power,GgGLuint target,int viewport_y,int width,int height_px){
-    float az=azimuth*3.14159265f/180.f,el=height*3.14159265f/180.f,lx=sinf(az)*cosf(el),ly=-cosf(az)*cosf(el),lz=sinf(el);
-    gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,target);gg_glViewport(0,viewport_y,width,height_px);gg_glDisable(GG_GL_BLEND);
-    if(g->readable){
-        gg_glActiveTexture(GG_GL_TEXTURE0);gg_glBindTexture(GG_GL_TEXTURE_2D,g->frame);
-        gg_glBindVertexArray(g->vao);gg_glBindBuffer(GG_GL_ARRAY_BUFFER,g->vbo);gg_pane_offset(0);
-        gg_glUseProgram(g->prog_copy);gg_glDrawArrays(GG_GL_TRIANGLES,0,3);
-        gg_glUseProgram(g->prog_readable);
-        gg_glUniform3f(g->readable_light,lx,ly,fminf(1.f,power));
-        gg_glEnable(GG_GL_BLEND);gg_glBlendFunc(GG_GL_ONE,GG_GL_SRC_ALPHA);
-        gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,6,g->readable_count);
-        gg_glDisable(GG_GL_BLEND);return;
-    }
-    gg_print_light(g,azimuth,height);
-    gg_glActiveTexture(GG_GL_TEXTURE0+5);gg_glBindTexture(GG_GL_TEXTURE_2D,g->room_panels);
-    gg_glActiveTexture(GG_GL_TEXTURE0+4);gg_glBindTexture(GG_GL_TEXTURE_2D,g->shared&&g->under_cur?g->under2:g->under);
-    gg_glActiveTexture(GG_GL_TEXTURE0+3);gg_glBindTexture(GG_GL_TEXTURE_2D,g->room);
-    gg_glActiveTexture(GG_GL_TEXTURE0+2);gg_glBindTexture(GG_GL_TEXTURE_2D,g->geometry);
-    gg_glActiveTexture(GG_GL_TEXTURE0+1);gg_glBindTexture(GG_GL_TEXTURE_2D,g->shared&&g->under_cur?g->under2:g->under);gg_glActiveTexture(GG_GL_TEXTURE0);gg_glBindTexture(GG_GL_TEXTURE_2D,g->frame);
-    gg_glBindVertexArray(g->vao);gg_glBindBuffer(GG_GL_ARRAY_BUFFER,g->vbo);
-    if(!g->lighting.detail){
+/* Bind the same physical look for the helper and an embedded masked pass. */
+static void gg_set_material_light(Gg *g,const GgLook *look,float azimuth,float height,float power){
+    float az=azimuth*3.14159265f/180.f,el=height*3.14159265f/180.f;
+    float lx=sinf(az)*cosf(el),ly=-cosf(az)*cosf(el),lz=sinf(el);
     float abbe=90.f-70.f*look->dispersion,nd=1.52f,dn=(nd-1.f)/abbe,Bc=dn/(1.f/(.4861f*.4861f)-1.f/(.6563f*.6563f)),Ac=nd-Bc/(.5876f*.5876f);
     /* what of the light is the same for every pixel of a frame, worked out here and not in the shaders (2026-11-30: an
        arcsine, a sine, a cosine and three square roots a rim's pixel): its direction along the screen, a lift's throw,
@@ -1789,6 +1777,31 @@ static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,flo
         }
         gg_glUniform3f(g->u[k].flatView,flatSky,faceF*reflection,indices[1]*slope[1]);
         gg_glUniform3f(g->u[k].flatSlope,slope[0],slope[1],slope[2]);}
+    }
+
+static void gg_draw_optics(Gg*g,const GgLook*look,float azimuth,float height,float power,GgGLuint target,int viewport_y,int width,int height_px){
+    gg_glBindFramebuffer(GG_GL_FRAMEBUFFER,target);gg_glViewport(0,viewport_y,width,height_px);gg_glDisable(GG_GL_BLEND);
+    if(g->readable){
+        float az=azimuth*3.14159265f/180.f,el=height*3.14159265f/180.f;
+        float lx=sinf(az)*cosf(el),ly=-cosf(az)*cosf(el);
+        gg_glActiveTexture(GG_GL_TEXTURE0);gg_glBindTexture(GG_GL_TEXTURE_2D,g->frame);
+        gg_glBindVertexArray(g->vao);gg_glBindBuffer(GG_GL_ARRAY_BUFFER,g->vbo);gg_pane_offset(0);
+        gg_glUseProgram(g->prog_copy);gg_glDrawArrays(GG_GL_TRIANGLES,0,3);
+        gg_glUseProgram(g->prog_readable);
+        gg_glUniform3f(g->readable_light,lx,ly,fminf(1.f,power));
+        gg_glEnable(GG_GL_BLEND);gg_glBlendFunc(GG_GL_ONE,GG_GL_SRC_ALPHA);
+        gg_glDrawArraysInstanced(GG_GL_TRIANGLES,0,6,g->readable_count);
+        gg_glDisable(GG_GL_BLEND);return;
+    }
+    gg_print_light(g,azimuth,height);
+    gg_glActiveTexture(GG_GL_TEXTURE0+5);gg_glBindTexture(GG_GL_TEXTURE_2D,g->room_panels);
+    gg_glActiveTexture(GG_GL_TEXTURE0+4);gg_glBindTexture(GG_GL_TEXTURE_2D,g->shared&&g->under_cur?g->under2:g->under);
+    gg_glActiveTexture(GG_GL_TEXTURE0+3);gg_glBindTexture(GG_GL_TEXTURE_2D,g->room);
+    gg_glActiveTexture(GG_GL_TEXTURE0+2);gg_glBindTexture(GG_GL_TEXTURE_2D,g->geometry);
+    gg_glActiveTexture(GG_GL_TEXTURE0+1);gg_glBindTexture(GG_GL_TEXTURE_2D,g->shared&&g->under_cur?g->under2:g->under);gg_glActiveTexture(GG_GL_TEXTURE0);gg_glBindTexture(GG_GL_TEXTURE_2D,g->frame);
+    gg_glBindVertexArray(g->vao);gg_glBindBuffer(GG_GL_ARRAY_BUFFER,g->vbo);
+    if(!g->lighting.detail){
+    gg_set_material_light(g,look,azimuth,height,power);
     if(g->buttons && !(gg_skip&4)){
         gg_glUseProgram(g->prog_shadow);gg_glUniform1f(g->transfer_on,g->transfer?1.f:0.f);
     }

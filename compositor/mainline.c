@@ -69,8 +69,10 @@
 #include <xf86drmMode.h>
 #include <xkbcommon/xkbcommon.h>
 #ifdef MAINLINE_HAS_GLASS_BACKDROP
+#include "caption-glass.h"
 #include "scene-glass-gles.h"
 #endif
+#include "../ui/icon_optical_motion.h"
 #ifdef MAINLINE_HAS_XWAYLAND
 #include <X11/Xauth.h>
 #include <glib.h>
@@ -106,7 +108,7 @@ enum caption_target {
 
 struct caption_visual {
 	int width, scale;
-	bool focused, maximized;
+	bool focused, maximized, optics;
 	enum caption_target hovered, pressed, keyboard_focus;
 };
 
@@ -149,6 +151,9 @@ struct mainline_server {
 	struct stat glass_settings;
 	uint64_t glass_check_after;
 	bool glass_have_settings, glass_active, dock_glass_active;
+	bool caption_gpu, caption_gpu_attempted, caption_gpu_reported;
+	struct caption_glass_light caption_light;
+	struct wl_event_source *caption_retry;
 #endif
 	struct wlr_scene_output_layout *scene_layout;
 	struct wlr_scene_tree *app_tree;
@@ -301,6 +306,11 @@ struct mainline_toplevel {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wl_listener decoration_mode, decoration_destroy;
 	struct wlr_scene_buffer *caption;
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+	struct wlr_scene_buffer *caption_marker;
+	struct wl_listener caption_sample, caption_marker_destroy;
+	IconOpticalMotion caption_motion[3];
+#endif
 	struct scene_glass_view glass;
 	struct caption_visual caption_visual;
 	struct caption_palette caption_colors;
@@ -431,6 +441,12 @@ static void window_geometry_reset(struct mainline_server *server);
 static struct wlr_box window_geometry_shown(const struct mainline_toplevel *window);
 static struct wlr_scene_tree *window_visibility_snapshot(struct mainline_toplevel *window);
 static void window_decoration_draw_at(struct mainline_toplevel *window, bool refresh, int width);
+static struct wlr_buffer *window_caption_snapshot(struct mainline_toplevel *window);
+static bool caption_motion_tick(struct mainline_server *server, uint64_t now);
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+static void caption_marker_update(struct mainline_toplevel *window);
+static void caption_marker_remove(struct mainline_toplevel *window);
+#endif
 static void stop_compositor(struct mainline_server *server);
 static enum caption_target caption_accessibility_focused(const struct mainline_toplevel *window);
 
@@ -440,6 +456,7 @@ static enum caption_target caption_accessibility_focused(const struct mainline_t
 #include "window-dock-motion.h"
 #include "window-light.h"
 #include "window-decoration.h"
+#include "caption-glass-scene.h"
 #include "idle-parent-wayland.h"
 #include "caption-accessibility.h"
 #include "scene-glass.h"
@@ -3260,6 +3277,7 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.output_manager->events.test, &server.output_test);
 
 	wl_list_init(&server.outputs);
+	wl_list_init(&server.toplevels);
 	server.new_output.notify = server_new_output;
 	wl_signal_add(&server.backend->events.new_output, &server.new_output);
 
@@ -3298,7 +3316,6 @@ int main(int argc, char *argv[]) {
 	server.new_layer_surface.notify = create_layer;
 	wl_signal_add(&layer_shell->events.new_surface, &server.new_layer_surface);
 
-	wl_list_init(&server.toplevels);
 	wl_list_init(&server.preview_hidden_surfaces);
 	wl_list_init(&server.transitions);
 	wl_list_init(&server.geometry_motions);
@@ -3469,6 +3486,9 @@ int main(int argc, char *argv[]) {
 	if (server.caption_tooltip_timer) {
 		wl_event_source_remove(server.caption_tooltip_timer);
 	}
+#ifdef MAINLINE_HAS_GLASS_BACKDROP
+	if (server.caption_retry) wl_event_source_remove(server.caption_retry);
+#endif
 	wl_list_remove(&server.new_layer_surface.link);
 	wl_list_remove(&server.new_lock.link);
 
