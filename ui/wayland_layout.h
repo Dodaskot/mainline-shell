@@ -809,9 +809,21 @@ static void layout_file_ink_vector(cairo_t *cr,Bounds clip,Rect box,int glyph,co
         layout_file_ink_path(cr,(const double[]){23,23,42,23,42,29,39,34,35,38},5);
         break;
     case ICON_BROWSER:
-        cairo_arc(cr,24,24,18,0,2*M_PI);
-        cairo_stroke(cr);
-        layout_file_ink_path(cr,(const double[]){24,11,29,24,24,37,19,24,24,11},5);
+        for(unsigned layer=0;layer<sizeof(browser_portal_layers)/sizeof(browser_portal_layers[0]);layer++){
+            const BrowserPortalCommand *path=browser_portal_layers[layer].path;
+            if(mainline_material_level(color)==255){
+                uint32_t pigment=browser_portal_layers[layer].pigment;
+                cairo_set_source_rgb(cr,((pigment>>16)&255u)/255.,((pigment>>8)&255u)/255.,(pigment&255u)/255.);
+            }
+            cairo_set_line_width(cr,fmax(browser_portal_layers[layer].width,1.15*48./MIN(box.w,box.h)));
+            cairo_move_to(cr,path[0].points[0],path[0].points[1]);
+            for(int i=1;i<6&&path[i].type;i++){
+                const float *p=path[i].points;
+                if(path[i].type=='L')cairo_line_to(cr,p[0],p[1]);
+                else cairo_curve_to(cr,p[0],p[1],p[2],p[3],p[4],p[5]);
+            }
+            cairo_stroke(cr);
+        }
         break;
     case ICON_PLAY_OUTLINE:
         layout_file_ink_path(cr,(const double[]){12,7,40,24,12,41,12,7},4);

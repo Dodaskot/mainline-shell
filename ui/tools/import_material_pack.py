@@ -31,6 +31,8 @@ import shutil
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "materials"
 OWN_IDENTITIES = ("shortcut-", "greeter-", "mainline-shell-logo")
+# The owner supplies these two names through the same scalable vector.
+SCALABLE_IDENTITIES = {"browser", "gtk-compass"}
 # Each size covers itself up to 10% larger boxes: 16..17, 18..19, ... 66..73, 72..79, 80..88 px.
 COMPACT = (16, 18, 20, 22, 24, 27, 30, 33, 36, 40, 44, 48, 54, 60, 66, 72, 80)
 CLEAR = ()
@@ -49,14 +51,11 @@ SETTINGS_EXACT = {
 HOME_EXACT = {
     28: ("home-grid-caption", "layers"),
     42: ("home-grid-caption", "layers"),
-    45: ("browser", "files", "os", "play-outline", "terminal"),
+    45: ("files", "os", "play-outline", "terminal"),
     56: ("home-grid-caption", "layers"),
 }
 BROWSER_EXACT = {
-    28: ("browser", "display", "download", "expand", "gtk-moon", "home", "more-horizontal", "plus", "reload"),
-    42: ("browser",),
-    56: ("browser",),
-    96: ("browser",),
+    28: ("display", "download", "expand", "gtk-moon", "home", "more-horizontal", "plus", "reload"),
 }
 
 
@@ -71,9 +70,11 @@ def main() -> None:
     manifest_path = pack / "icons/icon-manifest.json"
     manifest = json.loads(manifest_path.read_text())
     release = json.loads((pack / "RELEASE.json").read_text()) if (pack / "RELEASE.json").is_file() else {}
-    names = sorted(entry["name"] for entry in manifest["icons"] if not entry["name"].startswith(OWN_IDENTITIES))
-    if TARGET.exists():
-        shutil.rmtree(TARGET)
+    names = sorted(entry["name"] for entry in manifest["icons"]
+                   if not entry["name"].startswith(OWN_IDENTITIES) and entry["name"] not in SCALABLE_IDENTITIES)
+    for path in (TARGET / "icons/compact", TARGET / "icons/png", TARGET / "fonts"):
+        if path.exists():
+            shutil.rmtree(path)
     files = {}
 
     def copy(source: Path, relative: str) -> None:
@@ -104,6 +105,7 @@ def main() -> None:
         "pack": {"icons": manifest.get("family"), "version": manifest.get("version"),
                  "source_revision": manifest.get("source_revision"), "release": release},
         "selection": {"artwork": len(names), "excluded_identities": list(OWN_IDENTITIES),
+                      "scalable_identities": sorted(SCALABLE_IDENTITIES),
                       "compact_px": list(COMPACT), "clear_px": list(CLEAR), "fonts": list(FONTS),
                       "settings_exact_px": {str(size): list(items) for size, items in SETTINGS_EXACT.items()},
                       "home_exact_px": {str(size): list(items) for size, items in HOME_EXACT.items()},

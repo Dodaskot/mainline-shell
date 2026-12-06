@@ -57,6 +57,8 @@ install -d "$lib/materials"
 cp -R "$root/ui/materials/." "$lib/materials/"
 find "$lib/materials" -type d -exec chmod 755 {} +
 find "$lib/materials" -type f -exec chmod 644 {} +
+install -Dm644 "$root/ui/materials/icons/scalable/svg/browser.svg" \
+    "$stage/usr/share/icons/hicolor/scalable/apps/org.dodaskot.MainlineShell.Browser.svg"
 python3 "$root/shell/session/build_theme_assets.py" --terminal-only "$root/ui" "$lib"
 install -d "$stage/usr/bin" "$stage/usr/share/wayland-sessions"
 sed -e "s|/usr/lib/mainline-shell|/usr/lib/$package|g" -e "s/mainline-shell-mobile \[/$package [/g" \

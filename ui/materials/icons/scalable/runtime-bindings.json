@@ -1,0 +1,3783 @@
+{
+  "snapshot": "08df174915e9cf1407920c3bf3e0f82e85019b03",
+  "public_comparison": "74f051f46b493cd8a207e306ddba26cbc83c593c",
+  "baseline_manifest_sha256": "457a91dc0024e423ffd1ff92e7d9297d04dd5d7f9512f0943c849ec70d009214",
+  "scope": {
+    "old_manifest_records": 176,
+    "current_supplement": [
+      "greeter-up",
+      "greeter-back",
+      "greeter-erase",
+      "greeter-restart",
+      "greeter-suspend",
+      "zoom-out",
+      "app-fallback"
+    ],
+    "total_artwork_ids": 183,
+    "same_browser_artwork_required": [
+      "browser",
+      "gtk-compass"
+    ],
+    "unbounded_external_inputs": [
+      "XDG installed application identities & payloads including optional Foot variants",
+      "third-party artwork in website shortcut content and client cursor/surfaces",
+      "installer AppStream application-logo cache"
+    ],
+    "theme_override": "Original Aero theme sheets have 64 + 15 slots keyed to the same native semantic identifiers; use new material with own icon selection, preserve explicit legacy theme choice. Old Recovery mascot bitmaps remain explicit theme/legacy artwork.",
+    "native_distinct_numeric_ids_in_source_manifest_including_contextual_logout": 90,
+    "central_native_dispatch_names_including_zoom_out": 89,
+    "legacy_named_paths": 39,
+    "greeter_named_draws": 13,
+    "theme_alias_names": 55,
+    "short_alias_names": 5
+  },
+  "native_labels_to_artwork": {
+    "A_BACKUP": "backup",
+    "ICON_DIAGNOSTICS": "backup",
+    "A_RESTORE": "restore",
+    "ICON_INSTALL": "restore",
+    "A_VERIFY": "verify",
+    "A_FILES": "files",
+    "ICON_DOWNLOAD": "download",
+    "ICON_LAYERS": "layers",
+    "ICON_MONITOR": "monitor",
+    "ICON_DOCUMENT": "document",
+    "A_STORAGE": "storage",
+    "ICON_DRIVE": "storage",
+    "ICON_DRIVE_SYSTEM": "storage",
+    "ICON_DRIVE_SD": "storage",
+    "ICON_DRIVE_ERROR": "storage",
+    "A_POWER": "power",
+    "A_SYSTEM": "system",
+    "ICON_NAV": "nav",
+    "ICON_TRASH": "trash",
+    "ICON_KEYBOARD": "keyboard",
+    "ICON_ERASE": "erase",
+    "A_OS": "os",
+    "A_SYSTEMS": "linux",
+    "ICON_LINUX": "linux",
+    "ICON_INSTALL_LINUX": "linux",
+    "ICON_LINUX_SYSTEM": "linux",
+    "ICON_TERM_COLORS": "linux",
+    "A_ANDROID": "phone",
+    "ICON_PHONE": "phone",
+    "ICON_INSTALL_ANDROID": "phone",
+    "ICON_FLASH": "flash",
+    "ICON_CHEVRON": "chevron",
+    "ICON_BACK": "back",
+    "ICON_LANGUAGE": "language",
+    "ICON_VIBRATE": "vibrate",
+    "ICON_DISPLAY": "display",
+    "ICON_ANIMATION": "display",
+    "ICON_CLOCK": "clock",
+    "ICON_BROWSER": "browser",
+    "ICON_TORCH": "torch",
+    "ICON_BLUETOOTH": "bluetooth",
+    "ICON_GEAR": "gear",
+    "ICON_SUN": "sun",
+    "ICON_SPEAKER": "speaker",
+    "ICON_MUTE": "mute",
+    "ICON_PLAY": "play",
+    "ICON_PLAY_OUTLINE": "play-outline",
+    "ICON_PAUSE": "pause",
+    "ICON_PREV": "prev",
+    "ICON_NEXT": "next",
+    "ICON_MUSIC": "music",
+    "ICON_APP_PLAYER": "music",
+    "ICON_VIDEO": "video",
+    "ICON_HEADPHONES": "headphones",
+    "ICON_KEYBOARD_BT": "keyboard-bt",
+    "ICON_MOUSE": "mouse",
+    "ICON_EARBUDS": "earbuds",
+    "ICON_SPEAKER_BOX": "speaker-box",
+    "ICON_SHUFFLE": "shuffle",
+    "ICON_REPEAT": "repeat",
+    "ICON_EXPAND": "expand",
+    "ICON_CLOSE": "close",
+    "ICON_QUEUE": "queue",
+    "ICON_CHECK": "check",
+    "ICON_CPU": "cpu",
+    "ICON_RAM": "ram",
+    "ICON_THERMO": "thermo",
+    "ICON_LEAF": "leaf",
+    "ICON_IMAGE": "image",
+    "ICON_ROTATE": "rotate",
+    "ICON_ZOOM": "zoom",
+    "ICON_SHIELD": "shield",
+    "ICON_INFO": "info",
+    "ICON_ANDROID": "android",
+    "ICON_HOME": "home",
+    "ICON_WINDOWS": "windows",
+    "ICON_TERMINAL": "terminal",
+    "ICON_SEARCH": "search",
+    "ICON_OVERVIEW": "overview",
+    "ICON_PHONE_BT": "phone-bt",
+    "ICON_WIFI": "wifi",
+    "ICON_LOCK": "lock",
+    "ICON_DRIVE_LOCKED": "lock",
+    "ICON_THEME": "theme",
+    "ICON_EFFECTS": "theme",
+    "ICON_USB": "usb",
+    "ICON_DRIVE_USB": "usb",
+    "ICON_TUNE": "tune",
+    "ICON_ZOOM_OUT": "zoom-out"
+  },
+  "legacy_path_to_artwork": {
+    "bluetooth": "gtk-bluetooth",
+    "brightness": "gtk-brightness",
+    "caption-close": "gtk-caption-close",
+    "caption-maximize": "gtk-caption-maximize",
+    "caption-minimize": "gtk-caption-minimize",
+    "caption-restore": "gtk-caption-restore",
+    "caption-snap-left": "gtk-caption-snap-left",
+    "caption-snap-right": "gtk-caption-snap-right",
+    "caption-unsnap": "gtk-caption-unsnap",
+    "chevron": "gtk-chevron",
+    "chevron-up": "gtk-chevron-up",
+    "close": "gtk-close",
+    "compass": "gtk-compass",
+    "eye": "gtk-eye",
+    "folder": "gtk-folder",
+    "headphones": "gtk-headphones",
+    "home-grid": "gtk-home-grid",
+    "keyboard": "gtk-keyboard",
+    "lock": "gtk-lock",
+    "maximize": "gtk-maximize",
+    "minimize": "gtk-minimize",
+    "monitor": "gtk-monitor",
+    "moon": "gtk-moon",
+    "mouse": "gtk-mouse",
+    "next": "gtk-next",
+    "notifications": "gtk-notifications",
+    "pause": "gtk-pause",
+    "play": "gtk-play",
+    "previous": "gtk-previous",
+    "refresh": "gtk-refresh",
+    "restore": "gtk-restore",
+    "search": "gtk-search",
+    "sliders": "gtk-sliders",
+    "speaker": "gtk-speaker",
+    "speaker-off": "gtk-speaker-off",
+    "stack": "gtk-stack",
+    "terminal": "gtk-terminal",
+    "wifi": "gtk-wifi",
+    "workspaces": "gtk-workspaces"
+  },
+  "qml_lookups": {
+    "account": "greeter-account",
+    "lock": "greeter-lock",
+    "eye": "greeter-eye",
+    "eyeHidden": "greeter-eye-hidden",
+    "keyboard": "greeter-keyboard",
+    "session": "greeter-session",
+    "power": "greeter-power",
+    "chevron": "greeter-chevron",
+    "up": "greeter-up",
+    "back": "greeter-back",
+    "erase": "greeter-erase",
+    "restart": "greeter-restart",
+    "suspend": "greeter-suspend"
+  },
+  "short_aliases": {
+    "caption-minimize": "gtk-caption-minimize",
+    "caption-maximize": "gtk-caption-maximize",
+    "caption-restore": "gtk-caption-restore",
+    "caption-close": "gtk-caption-close",
+    "moon": "gtk-moon"
+  },
+  "theme_aliases": {
+    "application-x-executable-symbolic": "overview",
+    "audio-volume-high-symbolic": "speaker",
+    "audio-volume-muted-symbolic": "mute",
+    "audio-x-generic-symbolic": "music",
+    "avatar-default-symbolic": "greeter-account",
+    "battery-level-0-charging-symbolic": "battery-0-charging",
+    "battery-level-0-symbolic": "battery-0",
+    "battery-level-10-charging-symbolic": "battery-10-charging",
+    "battery-level-10-symbolic": "battery-10",
+    "battery-level-100-charged-symbolic": "battery-100-charging",
+    "battery-level-100-charging-symbolic": "battery-100-charging",
+    "battery-level-100-symbolic": "battery-100",
+    "battery-level-20-charging-symbolic": "battery-20-charging",
+    "battery-level-20-symbolic": "battery-20",
+    "battery-level-30-charging-symbolic": "battery-30-charging",
+    "battery-level-30-symbolic": "battery-30",
+    "battery-level-40-charging-symbolic": "battery-40-charging",
+    "battery-level-40-symbolic": "battery-40",
+    "battery-level-50-charging-symbolic": "battery-50-charging",
+    "battery-level-50-symbolic": "battery-50",
+    "battery-level-60-charging-symbolic": "battery-60-charging",
+    "battery-level-60-symbolic": "battery-60",
+    "battery-level-70-charging-symbolic": "battery-70-charging",
+    "battery-level-70-symbolic": "battery-70",
+    "battery-level-80-charging-symbolic": "battery-80-charging",
+    "battery-level-80-symbolic": "battery-80",
+    "battery-level-90-charging-symbolic": "battery-90-charging",
+    "battery-level-90-symbolic": "battery-90",
+    "bluetooth-active-symbolic": "bluetooth-on",
+    "bluetooth-disabled-symbolic": "bluetooth-off",
+    "bluetooth-disconnected-symbolic": "bluetooth-on",
+    "changes-prevent-symbolic": "lock",
+    "go-down-symbolic": "arrow-down",
+    "go-home-symbolic": "home",
+    "go-next-symbolic": "arrow-right",
+    "go-previous-symbolic": "arrow-left",
+    "go-up-symbolic": "arrow-up",
+    "input-keyboard-symbolic": "gtk-keyboard",
+    "network-wireless-connected-symbolic": "wifi-signal-0",
+    "network-wireless-offline-symbolic": "wifi-offline",
+    "network-wireless-signal-excellent-symbolic": "wifi-signal-3",
+    "network-wireless-signal-good-symbolic": "wifi-signal-2",
+    "network-wireless-signal-none-symbolic": "wifi-none",
+    "network-wireless-signal-ok-symbolic": "wifi-signal-1",
+    "network-wireless-signal-weak-symbolic": "wifi-signal-0",
+    "preferences-desktop-keyboard-shortcuts-symbolic": "gtk-keyboard",
+    "preferences-system-symbolic": "tune",
+    "preferences-system-windows-symbolic": "windows",
+    "smartphone-symbolic": "phone",
+    "system-lock-screen-symbolic": "lock",
+    "video-display-symbolic": "monitor",
+    "view-grid-symbolic": "overview",
+    "view-reveal-symbolic": "gtk-eye",
+    "window-close-symbolic": "gtk-close",
+    "window-restore-symbolic": "windows"
+  },
+  "app_id_routes": {
+    "org.dodaskot.MainlineShell": {
+      "role": "home",
+      "label": "Home",
+      "native": "ICON_OVERVIEW",
+      "asset": "overview"
+    },
+    "org.dodaskot.MainlineShell.Apps": {
+      "role": "apps",
+      "label": "Apps",
+      "native": "ICON_LAYERS",
+      "asset": "layers"
+    },
+    "org.dodaskot.MainlineShell.Files": {
+      "role": "files",
+      "label": "Files",
+      "native": "A_FILES",
+      "asset": "files"
+    },
+    "org.dodaskot.MainlineShell.Browser": {
+      "role": "browser",
+      "label": "Browser",
+      "native": "ICON_BROWSER",
+      "asset": "browser"
+    },
+    "org.dodaskot.MainlineShell.Terminal": {
+      "role": "terminal",
+      "label": "Terminal",
+      "native": "ICON_TERMINAL",
+      "asset": "terminal"
+    },
+    "org.dodaskot.MainlineShell.Player": {
+      "role": "player",
+      "label": "Player",
+      "native": "ICON_PLAY_OUTLINE",
+      "asset": "play-outline"
+    },
+    "org.dodaskot.MainlineShell.Settings": {
+      "role": "settings",
+      "label": "Settings",
+      "native": "ICON_TUNE",
+      "asset": "tune"
+    }
+  },
+  "additional_routes": {
+    "Updates.desktop.release72": "rotate",
+    "Generic.missing-app.mobile-dock": "app-fallback",
+    "GPU.settings": "cpu",
+    "desktop.WindowOverview.action": "windows",
+    "mobile.WindowOverview.default-app": "windows",
+    "D_LOGOUT.contextual": "logout",
+    "ICON_THEME.Appearance.preference": "appearance-cube"
+  },
+  "role_entry_points": {
+    "browser": [
+      "ui/recovery_ui.c:4855",
+      "ui/wayland_layout.h:811",
+      "ui/chrome.h:46",
+      "ui/desktop_ui.h:837",
+      "ui/mobile_overview.h:232",
+      "ui/desktop_browser.h:405",
+      "ui/mobile_browser.h:345",
+      "ui/packages_ui.h:97",
+      "ui/aero_ui.h:107",
+      "shell/session/desktop_widgets.py:32",
+      "shell/session/desktop_widgets.py:115",
+      "ui/materials/icon-manifest.json"
+    ],
+    "native-material-dispatch": [
+      "ui/mainline_material_icons.h:6",
+      "ui/mainline_material_native.h:190",
+      "ui/mainline_material_native.h:238",
+      "ui/wayland_layout.h:1164"
+    ],
+    "chrome-window-marks": [
+      "compositor/window-decoration.h:332",
+      "compositor/window-decoration.h:349",
+      "ui/desktop_ui.h:1044",
+      "shell/session/desktop_widgets.py"
+    ],
+    "status-live": [
+      "ui/chrome_top.h:29",
+      "ui/mobile_home.h:209",
+      "ui/mobile_home.h:226",
+      "shell/greeter/StatusRow.qml:59"
+    ],
+    "external-app-and-fallback": [
+      "ui/icon_theme.h",
+      "ui/icon_raster.h",
+      "ui/desktop_ui.h:43",
+      "ui/mobile_dock.h:247",
+      "ui/mobile_dock.h:271",
+      "ui/mobile_overview.h:226",
+      "shell/launcher_icons.py"
+    ],
+    "recovery-theme-overrides": [
+      "ui/aero_ui.h:104",
+      "ui/aero_ui.h:116",
+      "ui/aero_ui.h:395",
+      "ui/shell_ui.h",
+      "ui/tux_data.h"
+    ],
+    "live-glass": [
+      "ui/gpu/glass_gpu.h",
+      "ui/gpu/glass_gpu_geom.h",
+      "ui/gpu/glass_print_light.h",
+      "ui/gpu/glass_gpu_proto.h",
+      "ui/mainline_material_native.h"
+    ]
+  },
+  "native_reference_lines_by_artwork": {
+    "usb": {
+      "ui/adb_ui.h": [
+        44
+      ],
+      "ui/aero_ui.h": [
+        112,
+        118,
+        266,
+        804
+      ],
+      "ui/android_ui.h": [
+        695
+      ],
+      "ui/desktop_file_leaf.h": [
+        620,
+        664,
+        785,
+        787,
+        788,
+        1122
+      ],
+      "ui/mobile_files.h": [
+        66
+      ],
+      "ui/mobile_text.h": [
+        313,
+        421
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        190,
+        4822,
+        4914,
+        5441,
+        5489,
+        5982,
+        6010,
+        6011,
+        6950,
+        8110
+      ],
+      "ui/shell_ui.h": [
+        583,
+        1153,
+        1184
+      ],
+      "ui/wayland_layout.h": [
+        749
+      ]
+    },
+    "info": {
+      "ui/aero_media_ui.h": [
+        34
+      ],
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/chrome_popup_widgets.h": [
+        71
+      ],
+      "ui/chrome_top.h": [
+        9
+      ],
+      "ui/desktop_display.h": [
+        237
+      ],
+      "ui/desktop_file_leaf.h": [
+        710,
+        871,
+        1161
+      ],
+      "ui/desktop_settings.h": [
+        100
+      ],
+      "ui/desktop_system.h": [
+        140,
+        157
+      ],
+      "ui/mobile_notifications.h": [
+        74,
+        91
+      ],
+      "ui/mobile_photo.h": [
+        82,
+        101,
+        155
+      ],
+      "ui/mobile_system.h": [
+        145
+      ],
+      "ui/notice_banner.h": [
+        23
+      ],
+      "ui/photo_ui.h": [
+        844
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4902
+      ],
+      "ui/shell_ui.h": [
+        994
+      ],
+      "ui/wayland_layout.h": [
+        848
+      ]
+    },
+    "shuffle": {
+      "ui/aero_media_ui.h": [
+        51
+      ],
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/mobile_media.h": [
+        48
+      ],
+      "ui/player_ui.h": [
+        67,
+        225
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4880
+      ],
+      "ui/wayland_layout.h": [
+        836
+      ]
+    },
+    "prev": {
+      "ui/aero_media_ui.h": [
+        52
+      ],
+      "ui/aero_ui.h": [
+        109
+      ],
+      "ui/mobile_media.h": [
+        48
+      ],
+      "ui/mobile_panel.h": [
+        487
+      ],
+      "ui/mobile_photo.h": [
+        171
+      ],
+      "ui/photo_ui.h": [
+        843,
+        988,
+        1031,
+        1307
+      ],
+      "ui/player_ui.h": [
+        68,
+        225,
+        598
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4871
+      ],
+      "ui/shade_ui.h": [
+        229
+      ],
+      "ui/wayland_layout.h": [
+        828
+      ]
+    },
+    "next": {
+      "ui/aero_media_ui.h": [
+        53
+      ],
+      "ui/aero_ui.h": [
+        109
+      ],
+      "ui/desktop_ui.h": [
+        608
+      ],
+      "ui/mobile_home.h": [
+        344
+      ],
+      "ui/mobile_media.h": [
+        48
+      ],
+      "ui/mobile_panel.h": [
+        487
+      ],
+      "ui/mobile_photo.h": [
+        171
+      ],
+      "ui/photo_ui.h": [
+        844,
+        991,
+        1031,
+        1310
+      ],
+      "ui/player_ui.h": [
+        74,
+        225,
+        600
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4872
+      ],
+      "ui/shade_ui.h": [
+        231
+      ],
+      "ui/wayland_layout.h": [
+        832
+      ]
+    },
+    "repeat": {
+      "ui/aero_media_ui.h": [
+        54
+      ],
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/mobile_media.h": [
+        48
+      ],
+      "ui/player_ui.h": [
+        75,
+        225
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4881
+      ],
+      "ui/wayland_layout.h": [
+        842
+      ]
+    },
+    "pause": {
+      "ui/aero_media_ui.h": [
+        56
+      ],
+      "ui/aero_ui.h": [
+        108
+      ],
+      "ui/desktop_ui.h": [
+        607
+      ],
+      "ui/mobile_home.h": [
+        343
+      ],
+      "ui/mobile_media.h": [
+        48
+      ],
+      "ui/mobile_panel.h": [
+        487
+      ],
+      "ui/mobile_photo.h": [
+        171
+      ],
+      "ui/photo_ui.h": [
+        843,
+        989,
+        1031,
+        1309
+      ],
+      "ui/player_ui.h": [
+        71,
+        73,
+        225,
+        599
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4870
+      ],
+      "ui/shade_ui.h": [
+        230
+      ],
+      "ui/wayland_layout.h": [
+        824
+      ]
+    },
+    "play": {
+      "ui/aero_media_ui.h": [
+        56
+      ],
+      "ui/aero_ui.h": [
+        108
+      ],
+      "ui/chrome_quick.h": [
+        46,
+        215
+      ],
+      "ui/desktop_file_leaf.h": [
+        651
+      ],
+      "ui/desktop_ui.h": [
+        32,
+        850,
+        1172
+      ],
+      "ui/mobile_home.h": [
+        321,
+        477
+      ],
+      "ui/mobile_media.h": [
+        48
+      ],
+      "ui/mobile_photo.h": [
+        171
+      ],
+      "ui/photo_ui.h": [
+        843,
+        989,
+        1031,
+        1309
+      ],
+      "ui/player_ui.h": [
+        71,
+        73,
+        225,
+        599
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4866
+      ],
+      "ui/shade_ui.h": [
+        230
+      ],
+      "ui/shell_ui.h": [
+        477
+      ],
+      "ui/wayland_layout.h": [
+        819
+      ]
+    },
+    "mute": {
+      "ui/aero_media_ui.h": [
+        73
+      ],
+      "ui/aero_ui.h": [
+        108,
+        601,
+        699,
+        716
+      ],
+      "ui/chrome_popup_widgets.h": [
+        71
+      ],
+      "ui/chrome_quick.h": [
+        180
+      ],
+      "ui/desktop_panel.h": [
+        96
+      ],
+      "ui/desktop_settings.h": [
+        81
+      ],
+      "ui/mobile_notifications.h": [
+        37
+      ],
+      "ui/mobile_panel.h": [
+        391,
+        500
+      ],
+      "ui/player_ui.h": [
+        203,
+        479
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4863
+      ],
+      "ui/shade_ui.h": [
+        296,
+        320
+      ],
+      "ui/wayland_layout.h": [
+        946,
+        948
+      ]
+    },
+    "speaker": {
+      "ui/aero_media_ui.h": [
+        73,
+        179
+      ],
+      "ui/aero_ui.h": [
+        108,
+        601,
+        699,
+        716
+      ],
+      "ui/chrome_desktop_items.h": [
+        23
+      ],
+      "ui/chrome_popups.h": [
+        16
+      ],
+      "ui/chrome_quick.h": [
+        37,
+        162,
+        180
+      ],
+      "ui/chrome_top.h": [
+        9
+      ],
+      "ui/desktop_panel.h": [
+        96
+      ],
+      "ui/desktop_settings.h": [
+        52,
+        80,
+        83,
+        343
+      ],
+      "ui/mobile_media.h": [
+        159
+      ],
+      "ui/mobile_panel.h": [
+        500
+      ],
+      "ui/mobile_settings.h": [
+        145
+      ],
+      "ui/player_ui.h": [
+        203,
+        384,
+        479,
+        486,
+        530
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4862
+      ],
+      "ui/shade_ui.h": [
+        296,
+        320,
+        328
+      ],
+      "ui/wayland_layout.h": [
+        945
+      ]
+    },
+    "files": {
+      "ui/aero_media_ui.h": [
+        88
+      ],
+      "ui/aero_ui.h": [
+        105,
+        887,
+        1098
+      ],
+      "ui/android_data_backup_ui.h": [
+        37,
+        246
+      ],
+      "ui/android_ui.h": [
+        518
+      ],
+      "ui/chrome.h": [
+        45
+      ],
+      "ui/chrome_menus.h": [
+        65
+      ],
+      "ui/desktop_file_dialog.h": [
+        382,
+        423
+      ],
+      "ui/desktop_file_leaf.h": [
+        266,
+        630,
+        654,
+        784,
+        840
+      ],
+      "ui/desktop_files.h": [
+        964,
+        1364
+      ],
+      "ui/desktop_system.h": [
+        183,
+        222
+      ],
+      "ui/desktop_theme.h": [
+        32,
+        37,
+        272
+      ],
+      "ui/desktop_ui.h": [
+        29,
+        717,
+        837,
+        885,
+        1170,
+        1267,
+        1442
+      ],
+      "ui/installer_ui.h": [
+        133
+      ],
+      "ui/mobile_browser_leaves.h": [
+        45,
+        93
+      ],
+      "ui/mobile_files.h": [
+        173,
+        205,
+        235,
+        302
+      ],
+      "ui/mobile_home.h": [
+        422
+      ],
+      "ui/mobile_media.h": [
+        175
+      ],
+      "ui/mobile_overview.h": [
+        231
+      ],
+      "ui/mobile_photo.h": [
+        101
+      ],
+      "ui/mobile_system.h": [
+        111
+      ],
+      "ui/mobile_text_dialog.h": [
+        184,
+        201
+      ],
+      "ui/mobile_theme.h": [
+        83,
+        355
+      ],
+      "ui/packages_ui.h": [
+        95
+      ],
+      "ui/photo_ui.h": [
+        1313
+      ],
+      "ui/player_ui.h": [
+        265,
+        498,
+        702
+      ],
+      "ui/recovery_ui.c": [
+        168,
+        4830,
+        5459,
+        5474,
+        5486,
+        6802,
+        10943,
+        11644
+      ],
+      "ui/shell_ui.h": [
+        63,
+        152
+      ],
+      "ui/theme_editor.h": [
+        167
+      ],
+      "ui/wayland_layout.h": [
+        738
+      ]
+    },
+    "music": {
+      "ui/aero_media_ui.h": [
+        141,
+        169
+      ],
+      "ui/aero_ui.h": [
+        109,
+        117,
+        255,
+        460,
+        1100
+      ],
+      "ui/desktop_ui.h": [
+        600
+      ],
+      "ui/mobile_browser_leaves.h": [
+        63
+      ],
+      "ui/mobile_files.h": [
+        239
+      ],
+      "ui/mobile_home.h": [
+        335
+      ],
+      "ui/mobile_media.h": [
+        138,
+        191,
+        219
+      ],
+      "ui/mobile_panel.h": [
+        476
+      ],
+      "ui/player_ui.h": [
+        288,
+        308,
+        367,
+        454,
+        506
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        187,
+        4820,
+        4873,
+        6808
+      ],
+      "ui/shade_ui.h": [
+        225
+      ],
+      "ui/shell_ui.h": [
+        583,
+        1153
+      ],
+      "ui/wayland_layout.h": [
+        893
+      ]
+    },
+    "video": {
+      "ui/aero_media_ui.h": [
+        154,
+        155,
+        169
+      ],
+      "ui/aero_ui.h": [
+        109
+      ],
+      "ui/mobile_browser_leaves.h": [
+        63
+      ],
+      "ui/mobile_files.h": [
+        239
+      ],
+      "ui/mobile_media.h": [
+        88,
+        128,
+        191,
+        219
+      ],
+      "ui/mobile_panel.h": [
+        476
+      ],
+      "ui/player_ui.h": [
+        288,
+        306,
+        308,
+        356,
+        459,
+        460,
+        506,
+        591
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4874,
+        6808
+      ],
+      "ui/shade_ui.h": [
+        225
+      ],
+      "ui/wayland_layout.h": [
+        896
+      ]
+    },
+    "expand": {
+      "ui/aero_media_ui.h": [
+        157,
+        206
+      ],
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/chrome_menus.h": [
+        42
+      ],
+      "ui/chrome_overview.h": [
+        141
+      ],
+      "ui/desktop_browser.h": [
+        486
+      ],
+      "ui/desktop_display.h": [
+        230
+      ],
+      "ui/desktop_glass_settings.h": [
+        88
+      ],
+      "ui/mobile_display.h": [
+        106
+      ],
+      "ui/mobile_glass_settings.h": [
+        95
+      ],
+      "ui/mobile_media.h": [
+        108,
+        133
+      ],
+      "ui/mobile_photo.h": [
+        101
+      ],
+      "ui/mobile_pip.h": [
+        108
+      ],
+      "ui/photo_ui.h": [
+        844,
+        993,
+        1294
+      ],
+      "ui/player_ui.h": [
+        358,
+        461,
+        592
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4882,
+        6504
+      ],
+      "ui/wayland_layout.h": [
+        773
+      ],
+      "ui/web_ui.h": [
+        1498
+      ]
+    },
+    "headphones": {
+      "ui/aero_media_ui.h": [
+        179
+      ],
+      "ui/aero_ui.h": [
+        109
+      ],
+      "ui/bluetooth_ui.h": [
+        11
+      ],
+      "ui/player_ui.h": [
+        486,
+        537
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4875
+      ],
+      "ui/shade_ui.h": [
+        328
+      ]
+    },
+    "image": {
+      "ui/aero_media_ui.h": [
+        209,
+        218
+      ],
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/chrome_menus.h": [
+        67
+      ],
+      "ui/desktop_file_leaf.h": [
+        648
+      ],
+      "ui/desktop_files.h": [
+        188,
+        869
+      ],
+      "ui/desktop_settings.h": [
+        86,
+        87,
+        88,
+        733,
+        760
+      ],
+      "ui/desktop_theme.h": [
+        102
+      ],
+      "ui/mobile_browser_leaves.h": [
+        62
+      ],
+      "ui/mobile_files.h": [
+        237
+      ],
+      "ui/mobile_media.h": [
+        100,
+        191,
+        219
+      ],
+      "ui/mobile_photo.h": [
+        101,
+        123,
+        187
+      ],
+      "ui/photo_ui.h": [
+        633,
+        809,
+        834,
+        868,
+        877,
+        968,
+        1013,
+        1296,
+        1319
+      ],
+      "ui/player_ui.h": [
+        288,
+        308
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4896,
+        6526,
+        6807
+      ],
+      "ui/wayland_layout.h": [
+        890
+      ]
+    },
+    "nav": {
+      "ui/aero_ui.h": [
+        105
+      ],
+      "ui/chrome_menus.h": [
+        18
+      ],
+      "ui/desktop_settings.h": [
+        54,
+        93,
+        94,
+        95,
+        344
+      ],
+      "ui/mobile_settings.h": [
+        145
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4839,
+        5490,
+        6194
+      ],
+      "ui/wayland_layout.h": [
+        958
+      ]
+    },
+    "restore": {
+      "ui/aero_ui.h": [
+        105,
+        117,
+        269
+      ],
+      "ui/flash_ui.h": [
+        178
+      ],
+      "ui/recovery_ui.c": [
+        167,
+        186,
+        4819,
+        4828,
+        5460,
+        5474,
+        5486,
+        6089,
+        6119,
+        11920,
+        11926,
+        16080,
+        16517,
+        17107
+      ],
+      "ui/shell_ui.h": [
+        1115,
+        1132
+      ],
+      "ui/updates_ui.h": [
+        59,
+        69
+      ]
+    },
+    "system": {
+      "ui/aero_ui.h": [
+        105,
+        1101
+      ],
+      "ui/desktop_controls.h": [
+        293
+      ],
+      "ui/desktop_settings.h": [
+        100
+      ],
+      "ui/desktop_system.h": [
+        208
+      ],
+      "ui/mobile_system.h": [
+        145
+      ],
+      "ui/mobile_text_dialog.h": [
+        302
+      ],
+      "ui/recovery_ui.c": [
+        167,
+        4838,
+        5413,
+        5414,
+        5487,
+        5877,
+        5891,
+        5894,
+        11935
+      ],
+      "ui/shell_ui.h": [
+        976,
+        978,
+        994,
+        997,
+        1001
+      ]
+    },
+    "backup": {
+      "ui/aero_ui.h": [
+        105,
+        116,
+        268,
+        270
+      ],
+      "ui/recovery_ui.c": [
+        167,
+        186,
+        4816,
+        4827,
+        5442,
+        5459,
+        5474,
+        5486,
+        5585,
+        10435,
+        11916,
+        14751,
+        14774,
+        14785,
+        14790,
+        14814,
+        14820,
+        14828,
+        16080,
+        16109,
+        16517,
+        16998,
+        17010,
+        17011,
+        17014,
+        17034,
+        17107,
+        17354
+      ],
+      "ui/shade_ui.h": [
+        244
+      ],
+      "ui/shell_ui.h": [
+        1131,
+        1184
+      ],
+      "ui/theme_editor.h": [
+        166
+      ]
+    },
+    "storage": {
+      "ui/aero_ui.h": [
+        105,
+        118,
+        267,
+        805,
+        807,
+        808,
+        809,
+        842,
+        982
+      ],
+      "ui/card_ui.h": [
+        121
+      ],
+      "ui/copies_ui.h": [
+        154,
+        180,
+        190
+      ],
+      "ui/desktop_file_leaf.h": [
+        760,
+        804,
+        819
+      ],
+      "ui/desktop_files.h": [
+        474
+      ],
+      "ui/desktop_system.h": [
+        167,
+        173,
+        180,
+        204,
+        222
+      ],
+      "ui/flash_ui.h": [
+        178,
+        206
+      ],
+      "ui/mobile_files.h": [
+        68,
+        70,
+        71,
+        149
+      ],
+      "ui/mobile_link_info.h": [
+        39
+      ],
+      "ui/mobile_system.h": [
+        111
+      ],
+      "ui/recovery_ui.c": [
+        167,
+        190,
+        4821,
+        4836,
+        5221,
+        5437,
+        5486,
+        5565,
+        5575,
+        5982,
+        6010,
+        6011,
+        6231,
+        6663,
+        8777,
+        11929,
+        11931,
+        17392
+      ],
+      "ui/shell_ui.h": [
+        1184,
+        1185
+      ],
+      "ui/wayland_layout.h": [
+        741,
+        742,
+        743,
+        744
+      ],
+      "ui/wipe_ui.h": [
+        117
+      ]
+    },
+    "power": {
+      "ui/aero_ui.h": [
+        105,
+        265,
+        1102
+      ],
+      "ui/chrome_popups.h": [
+        17,
+        73
+      ],
+      "ui/chrome_quick.h": [
+        227
+      ],
+      "ui/chrome_top.h": [
+        11
+      ],
+      "ui/desktop_controls.h": [
+        226,
+        238,
+        254,
+        298
+      ],
+      "ui/desktop_settings.h": [
+        101
+      ],
+      "ui/mobile_system.h": [
+        144,
+        181,
+        205
+      ],
+      "ui/recovery_ui.c": [
+        167,
+        4837,
+        5438,
+        5487,
+        6089,
+        6119,
+        8157,
+        11935,
+        16509,
+        16512,
+        17107
+      ],
+      "ui/shell_ui.h": [
+        581,
+        583,
+        1153,
+        1154,
+        1184,
+        1185
+      ]
+    },
+    "verify": {
+      "ui/aero_ui.h": [
+        105
+      ],
+      "ui/recovery_ui.c": [
+        167,
+        4829,
+        5460,
+        5474,
+        5486,
+        5877,
+        11920,
+        11924,
+        11928,
+        17107
+      ],
+      "ui/shell_ui.h": [
+        1153,
+        1154
+      ]
+    },
+    "phone": {
+      "ui/aero_ui.h": [
+        106,
+        116,
+        922
+      ],
+      "ui/android_plan_ui.h": [
+        194
+      ],
+      "ui/android_ui.h": [
+        514,
+        516,
+        838
+      ],
+      "ui/copies_ui.h": [
+        160,
+        208
+      ],
+      "ui/desktop_glass_settings.h": [
+        120
+      ],
+      "ui/flash_ui.h": [
+        178
+      ],
+      "ui/identity_ui.h": [
+        140
+      ],
+      "ui/installer_ui.h": [
+        134,
+        238
+      ],
+      "ui/mobile_glass_settings.h": [
+        171
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        186,
+        200,
+        225,
+        4815,
+        4846,
+        4847,
+        5413,
+        5487,
+        5501,
+        5506,
+        5519,
+        5529,
+        5721,
+        5826,
+        6046,
+        6539,
+        6607,
+        16080,
+        16517,
+        17107
+      ],
+      "ui/shell_ui.h": [
+        278,
+        499,
+        997,
+        1119,
+        1213,
+        1215
+      ],
+      "ui/wipe_ui.h": [
+        115
+      ]
+    },
+    "erase": {
+      "ui/aero_ui.h": [
+        106
+      ],
+      "ui/mobile_home.h": [
+        610
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4842,
+        5489,
+        7612,
+        7778
+      ],
+      "ui/session_lock.h": [
+        229
+      ],
+      "ui/wipe_ui.h": [
+        114
+      ]
+    },
+    "trash": {
+      "ui/aero_ui.h": [
+        106
+      ],
+      "ui/android_ui.h": [
+        781
+      ],
+      "ui/chrome_menus.h": [
+        19
+      ],
+      "ui/copies_ui.h": [
+        102
+      ],
+      "ui/desktop_file_leaf.h": [
+        663,
+        982
+      ],
+      "ui/desktop_radios.h": [
+        409
+      ],
+      "ui/desktop_theme.h": [
+        80,
+        103
+      ],
+      "ui/flash_ui.h": [
+        314
+      ],
+      "ui/images_ui.h": [
+        95
+      ],
+      "ui/mobile_browser_leaves.h": [
+        192
+      ],
+      "ui/mobile_theme.h": [
+        112
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4840,
+        5489,
+        5504,
+        6305
+      ],
+      "ui/shell_ui.h": [
+        1222
+      ],
+      "ui/wipe_ui.h": [
+        113,
+        116
+      ]
+    },
+    "keyboard": {
+      "ui/aero_ui.h": [
+        106
+      ],
+      "ui/chrome_bindings.h": [
+        138,
+        148,
+        154,
+        157,
+        170,
+        185
+      ],
+      "ui/chrome_launcher.h": [
+        108
+      ],
+      "ui/chrome_menus.h": [
+        48,
+        94
+      ],
+      "ui/chrome_popups.h": [
+        21
+      ],
+      "ui/desktop_settings.h": [
+        96
+      ],
+      "ui/mobile_browser.h": [
+        412
+      ],
+      "ui/mobile_panel.h": [
+        393
+      ],
+      "ui/mobile_text.h": [
+        376,
+        388
+      ],
+      "ui/mobile_text_dialog.h": [
+        189
+      ],
+      "ui/mobile_wifi_prompt.h": [
+        119
+      ],
+      "ui/packages_ui.h": [
+        93
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4841,
+        5489,
+        7777
+      ],
+      "ui/session_lock.h": [
+        230
+      ],
+      "ui/shell_terminal.h": [
+        934
+      ]
+    },
+    "linux": {
+      "ui/aero_ui.h": [
+        106,
+        116,
+        117,
+        253,
+        254,
+        459,
+        701,
+        1099
+      ],
+      "ui/android_plan_ui.h": [
+        145
+      ],
+      "ui/desktop_settings.h": [
+        92,
+        851
+      ],
+      "ui/desktop_system.h": [
+        150
+      ],
+      "ui/images_ui.h": [
+        85
+      ],
+      "ui/installer_ui.h": [
+        238,
+        398
+      ],
+      "ui/linuxdata_ui.h": [
+        147
+      ],
+      "ui/packages_ui.h": [
+        99
+      ],
+      "ui/recovery_ui.c": [
+        176,
+        178,
+        186,
+        4814,
+        4844,
+        4845,
+        5440,
+        5487,
+        5500,
+        5531,
+        6089,
+        6119,
+        6186,
+        16080,
+        16085,
+        16517,
+        17107
+      ],
+      "ui/shade_ui.h": [
+        299
+      ],
+      "ui/shell_ui.h": [
+        279,
+        520,
+        526,
+        583,
+        1118,
+        1153,
+        1184,
+        1212
+      ],
+      "ui/systems_ui.h": [
+        654
+      ]
+    },
+    "os": {
+      "ui/aero_ui.h": [
+        106,
+        1098
+      ],
+      "ui/desktop_ui.h": [
+        570,
+        1003
+      ],
+      "ui/flash_ui.h": [
+        177
+      ],
+      "ui/mobile_home.h": [
+        672
+      ],
+      "ui/recovery_ui.c": [
+        178,
+        4843,
+        5156,
+        5453,
+        5454,
+        5458,
+        5470,
+        5471,
+        5486,
+        5700,
+        5780,
+        5808,
+        6089,
+        6119,
+        8143,
+        8157,
+        11975
+      ],
+      "ui/shell_ui.h": [
+        63,
+        528,
+        1135
+      ],
+      "ui/systems_ui.h": [
+        175,
+        229
+      ],
+      "ui/updates_ui.h": [
+        70,
+        81
+      ],
+      "ui/wayland_layout.h": [
+        863
+      ]
+    },
+    "display": {
+      "ui/aero_ui.h": [
+        107,
+        117,
+        262,
+        263
+      ],
+      "ui/charger_ui.h": [
+        25
+      ],
+      "ui/chrome_overview.h": [
+        167
+      ],
+      "ui/desktop_browser.h": [
+        476
+      ],
+      "ui/desktop_settings.h": [
+        51,
+        77,
+        90,
+        343,
+        851
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        186,
+        4818,
+        4853,
+        5488,
+        6187,
+        6200,
+        8112
+      ],
+      "ui/screenshot_ui.h": [
+        107
+      ],
+      "ui/wayland_layout.h": [
+        936
+      ]
+    },
+    "flash": {
+      "ui/aero_ui.h": [
+        107
+      ],
+      "ui/android_ui.h": [
+        519,
+        521,
+        522
+      ],
+      "ui/desktop_file_leaf.h": [
+        642
+      ],
+      "ui/flash_ui.h": [
+        183,
+        206
+      ],
+      "ui/identity_ui.h": [
+        140
+      ],
+      "ui/mobile_home.h": [
+        223
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4848,
+        5487,
+        5502,
+        6212,
+        6469
+      ],
+      "ui/shell_ui.h": [
+        1214
+      ]
+    },
+    "chevron": {
+      "ui/aero_ui.h": [
+        107
+      ],
+      "ui/android_plan_ui.h": [
+        196
+      ],
+      "ui/bluetooth_ui.h": [
+        38
+      ],
+      "ui/chrome_dock.h": [
+        127
+      ],
+      "ui/chrome_overview.h": [
+        159,
+        285
+      ],
+      "ui/copies_ui.h": [
+        174,
+        186
+      ],
+      "ui/desktop_browser.h": [
+        360,
+        415
+      ],
+      "ui/desktop_controls.h": [
+        219
+      ],
+      "ui/desktop_display.h": [
+        126,
+        154,
+        213
+      ],
+      "ui/desktop_file_dialog.h": [
+        207
+      ],
+      "ui/desktop_file_leaf.h": [
+        264,
+        381,
+        618,
+        829,
+        1123
+      ],
+      "ui/desktop_files.h": [
+        785,
+        786
+      ],
+      "ui/desktop_panel.h": [
+        19
+      ],
+      "ui/desktop_settings.h": [
+        337,
+        345,
+        415,
+        568,
+        624
+      ],
+      "ui/desktop_theme.h": [
+        46,
+        280,
+        307
+      ],
+      "ui/desktop_ui.h": [
+        593,
+        824
+      ],
+      "ui/flash_ui.h": [
+        192,
+        211,
+        301
+      ],
+      "ui/installer_ui.h": [
+        105,
+        249,
+        262
+      ],
+      "ui/linuxdata_ui.h": [
+        177
+      ],
+      "ui/mainline_material_native.h": [
+        240
+      ],
+      "ui/mobile_browser_leaves.h": [
+        171
+      ],
+      "ui/mobile_files.h": [
+        140,
+        185,
+        190,
+        228,
+        240
+      ],
+      "ui/mobile_home.h": [
+        406
+      ],
+      "ui/mobile_media.h": [
+        162
+      ],
+      "ui/mobile_settings.h": [
+        174
+      ],
+      "ui/mobile_system.h": [
+        129
+      ],
+      "ui/mobile_text.h": [
+        385
+      ],
+      "ui/mobile_text_dialog.h": [
+        271
+      ],
+      "ui/mobile_theme.h": [
+        309
+      ],
+      "ui/player_ui.h": [
+        494
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4804,
+        4849,
+        5231,
+        5413,
+        5458,
+        5487,
+        5520,
+        5530,
+        5532,
+        6137
+      ],
+      "ui/shade_ui.h": [
+        251,
+        329
+      ],
+      "ui/shell_ui.h": [
+        231,
+        242,
+        478,
+        692,
+        1000,
+        1015,
+        1031,
+        1038
+      ],
+      "ui/source_ui.h": [
+        50
+      ],
+      "ui/systems_ui.h": [
+        151
+      ],
+      "ui/wayland_layout.h": [
+        973
+      ]
+    },
+    "clock": {
+      "ui/aero_ui.h": [
+        107
+      ],
+      "ui/chrome_desktop_items.h": [
+        23
+      ],
+      "ui/chrome_editor.h": [
+        115
+      ],
+      "ui/chrome_quick.h": [
+        225
+      ],
+      "ui/chrome_top.h": [
+        7
+      ],
+      "ui/desktop_controls.h": [
+        251
+      ],
+      "ui/desktop_file_dialog.h": [
+        393
+      ],
+      "ui/mobile_system.h": [
+        141
+      ],
+      "ui/packages_ui.h": [
+        98
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4854,
+        5488,
+        6215,
+        7898,
+        8079
+      ],
+      "ui/shade_ui.h": [
+        288
+      ]
+    },
+    "browser": {
+      "ui/aero_ui.h": [
+        107,
+        256,
+        460,
+        700,
+        1099
+      ],
+      "ui/android_ui.h": [
+        517
+      ],
+      "ui/chrome.h": [
+        46
+      ],
+      "ui/desktop_browser.h": [
+        405,
+        452
+      ],
+      "ui/desktop_theme.h": [
+        272
+      ],
+      "ui/desktop_ui.h": [
+        30,
+        837,
+        1159,
+        1171
+      ],
+      "ui/installer_ui.h": [
+        132
+      ],
+      "ui/mobile_browser.h": [
+        345,
+        388,
+        415,
+        468
+      ],
+      "ui/mobile_browser_leaves.h": [
+        191
+      ],
+      "ui/mobile_overview.h": [
+        232
+      ],
+      "ui/packages_ui.h": [
+        97,
+        151
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4855,
+        5445,
+        5490
+      ],
+      "ui/shade_ui.h": [
+        297
+      ],
+      "ui/shell_ui.h": [
+        1153,
+        1184
+      ],
+      "ui/updates_ui.h": [
+        83
+      ],
+      "ui/wayland_layout.h": [
+        811
+      ],
+      "ui/web_ui.h": [
+        1173,
+        1188,
+        1485,
+        1505
+      ]
+    },
+    "language": {
+      "ui/aero_ui.h": [
+        107,
+        260
+      ],
+      "ui/desktop_settings.h": [
+        99,
+        851
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4851,
+        5488,
+        6184
+      ]
+    },
+    "vibrate": {
+      "ui/aero_ui.h": [
+        107
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4852,
+        5488,
+        6197
+      ]
+    },
+    "back": {
+      "ui/aero_ui.h": [
+        107,
+        309,
+        310,
+        455,
+        500,
+        501
+      ],
+      "ui/chrome_dock.h": [
+        110
+      ],
+      "ui/chrome_launcher.h": [
+        262
+      ],
+      "ui/chrome_overview.h": [
+        159,
+        284
+      ],
+      "ui/chrome_popups.h": [
+        77
+      ],
+      "ui/chrome_quick.h": [
+        119
+      ],
+      "ui/desktop_browser.h": [
+        358,
+        396
+      ],
+      "ui/desktop_controls.h": [
+        252
+      ],
+      "ui/desktop_display.h": [
+        125,
+        151,
+        211
+      ],
+      "ui/desktop_file_leaf.h": [
+        366,
+        690
+      ],
+      "ui/desktop_files.h": [
+        937,
+        938
+      ],
+      "ui/desktop_settings.h": [
+        344,
+        521
+      ],
+      "ui/desktop_theme.h": [
+        304
+      ],
+      "ui/desktop_ui.h": [
+        967
+      ],
+      "ui/mainline_material_native.h": [
+        240
+      ],
+      "ui/mobile_browser.h": [
+        215,
+        281,
+        492
+      ],
+      "ui/mobile_browser_leaves.h": [
+        33
+      ],
+      "ui/mobile_display.h": [
+        74
+      ],
+      "ui/mobile_files.h": [
+        108,
+        199
+      ],
+      "ui/mobile_link_info.h": [
+        39
+      ],
+      "ui/mobile_media.h": [
+        215,
+        314
+      ],
+      "ui/mobile_notifications.h": [
+        206
+      ],
+      "ui/mobile_photo.h": [
+        154
+      ],
+      "ui/mobile_settings.h": [
+        90
+      ],
+      "ui/mobile_system.h": [
+        29,
+        41
+      ],
+      "ui/mobile_text.h": [
+        295,
+        369
+      ],
+      "ui/mobile_text_dialog.h": [
+        270
+      ],
+      "ui/mobile_theme.h": [
+        54,
+        306,
+        415
+      ],
+      "ui/photo_ui.h": [
+        843,
+        1022,
+        1023
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4804,
+        4850,
+        5195,
+        5196,
+        5197,
+        5488,
+        8213,
+        8226
+      ],
+      "ui/shell_terminal.h": [
+        929
+      ],
+      "ui/wayland_layout.h": [
+        881
+      ],
+      "ui/web_ui.h": [
+        1003,
+        1494
+      ]
+    },
+    "sun": {
+      "ui/aero_ui.h": [
+        108,
+        715
+      ],
+      "ui/desktop_glass_settings.h": [
+        88
+      ],
+      "ui/desktop_panel.h": [
+        94
+      ],
+      "ui/desktop_settings.h": [
+        78,
+        89,
+        343,
+        562,
+        651,
+        807
+      ],
+      "ui/mobile_glass_settings.h": [
+        95
+      ],
+      "ui/mobile_panel.h": [
+        526
+      ],
+      "ui/mobile_settings.h": [
+        145
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4861,
+        6504
+      ],
+      "ui/shade_ui.h": [
+        301
+      ],
+      "ui/wayland_layout.h": [
+        937
+      ]
+    },
+    "gear": {
+      "ui/aero_ui.h": [
+        108,
+        742
+      ],
+      "ui/chrome_menus.h": [
+        95
+      ],
+      "ui/chrome_popups.h": [
+        74
+      ],
+      "ui/desktop_panel.h": [
+        168
+      ],
+      "ui/desktop_ui.h": [
+        708
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4859
+      ],
+      "ui/shade_ui.h": [
+        276
+      ]
+    },
+    "bluetooth": {
+      "ui/aero_ui.h": [
+        108,
+        258,
+        687
+      ],
+      "ui/bluetooth_ui.h": [
+        12,
+        47,
+        112
+      ],
+      "ui/chrome_popups.h": [
+        16
+      ],
+      "ui/chrome_quick.h": [
+        15,
+        61,
+        153
+      ],
+      "ui/chrome_top.h": [
+        8
+      ],
+      "ui/desktop_panel.h": [
+        75
+      ],
+      "ui/desktop_radios.h": [
+        326,
+        337,
+        350
+      ],
+      "ui/desktop_settings.h": [
+        74
+      ],
+      "ui/mobile_bluetooth_pairing.h": [
+        46
+      ],
+      "ui/mobile_display.h": [
+        70
+      ],
+      "ui/mobile_home.h": [
+        247,
+        248
+      ],
+      "ui/mobile_panel.h": [
+        518
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4858,
+        5139,
+        5142
+      ],
+      "ui/shade_ui.h": [
+        284
+      ],
+      "ui/shell_ui.h": [
+        1153,
+        1184
+      ]
+    },
+    "torch": {
+      "ui/aero_ui.h": [
+        108,
+        698,
+        716
+      ],
+      "ui/desktop_glass_settings.h": [
+        88
+      ],
+      "ui/mobile_glass_settings.h": [
+        95
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4857,
+        5357,
+        5416,
+        5417,
+        5490,
+        6102,
+        6103,
+        6203,
+        6504
+      ],
+      "ui/shade_ui.h": [
+        291,
+        316
+      ],
+      "ui/shell_ui.h": [
+        995
+      ]
+    },
+    "mouse": {
+      "ui/aero_ui.h": [
+        109
+      ],
+      "ui/bluetooth_ui.h": [
+        9
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4877
+      ]
+    },
+    "keyboard-bt": {
+      "ui/aero_ui.h": [
+        109
+      ],
+      "ui/bluetooth_ui.h": [
+        8,
+        112
+      ],
+      "ui/desktop_radios.h": [
+        350
+      ],
+      "ui/mobile_bluetooth_pairing.h": [
+        46
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4876
+      ]
+    },
+    "earbuds": {
+      "ui/aero_ui.h": [
+        109
+      ],
+      "ui/bluetooth_ui.h": [
+        11
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4878
+      ]
+    },
+    "close": {
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/chrome_menus.h": [
+        43,
+        86,
+        87
+      ],
+      "ui/chrome_overview.h": [
+        141,
+        246
+      ],
+      "ui/chrome_popups.h": [
+        80
+      ],
+      "ui/chrome_quick.h": [
+        94,
+        218
+      ],
+      "ui/desktop_browser.h": [
+        292,
+        408
+      ],
+      "ui/desktop_controls.h": [
+        245,
+        256
+      ],
+      "ui/desktop_file_leaf.h": [
+        382
+      ],
+      "ui/desktop_panel.h": [
+        169
+      ],
+      "ui/desktop_settings.h": [
+        344,
+        540
+      ],
+      "ui/desktop_ui.h": [
+        649,
+        974
+      ],
+      "ui/mainline_material_native.h": [
+        240
+      ],
+      "ui/mobile_browser.h": [
+        258,
+        292,
+        382,
+        417
+      ],
+      "ui/mobile_browser_leaves.h": [
+        89
+      ],
+      "ui/mobile_dock.h": [
+        473
+      ],
+      "ui/mobile_files.h": [
+        325
+      ],
+      "ui/mobile_home.h": [
+        644
+      ],
+      "ui/mobile_media.h": [
+        198
+      ],
+      "ui/mobile_overview.h": [
+        265
+      ],
+      "ui/mobile_panel.h": [
+        294
+      ],
+      "ui/mobile_photo.h": [
+        84
+      ],
+      "ui/mobile_pip.h": [
+        110
+      ],
+      "ui/mobile_settings.h": [
+        138
+      ],
+      "ui/mobile_text.h": [
+        391
+      ],
+      "ui/notice_banner.h": [
+        25
+      ],
+      "ui/photo_ui.h": [
+        1322,
+        1323
+      ],
+      "ui/player_ui.h": [
+        293,
+        418,
+        509,
+        510,
+        578,
+        593
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4804,
+        4883
+      ],
+      "ui/session_lock.h": [
+        19
+      ],
+      "ui/shell_ui.h": [
+        215,
+        264
+      ],
+      "ui/wayland_layout.h": [
+        915
+      ],
+      "ui/web_ui.h": [
+        1499
+      ]
+    },
+    "speaker-box": {
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/bluetooth_ui.h": [
+        11
+      ],
+      "ui/desktop_settings.h": [
+        82
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4879
+      ]
+    },
+    "queue": {
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/desktop_file_leaf.h": [
+        649,
+        652
+      ],
+      "ui/mobile_photo.h": [
+        171
+      ],
+      "ui/photo_ui.h": [
+        844,
+        1048
+      ],
+      "ui/player_ui.h": [
+        317
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4884
+      ],
+      "ui/wayland_layout.h": [
+        854
+      ]
+    },
+    "check": {
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/chrome_bindings.h": [
+        168
+      ],
+      "ui/chrome_launcher.h": [
+        257
+      ],
+      "ui/chrome_menus.h": [
+        124
+      ],
+      "ui/desktop_controls.h": [
+        247
+      ],
+      "ui/desktop_file_leaf.h": [
+        1161
+      ],
+      "ui/desktop_files.h": [
+        1082
+      ],
+      "ui/desktop_settings.h": [
+        337,
+        345,
+        415,
+        836
+      ],
+      "ui/desktop_theme.h": [
+        71
+      ],
+      "ui/desktop_ui.h": [
+        743,
+        924
+      ],
+      "ui/mainline_material_native.h": [
+        240
+      ],
+      "ui/mobile_browser.h": [
+        438
+      ],
+      "ui/mobile_display.h": [
+        116
+      ],
+      "ui/mobile_files.h": [
+        254
+      ],
+      "ui/mobile_home.h": [
+        480,
+        628
+      ],
+      "ui/mobile_settings.h": [
+        118,
+        174
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4804,
+        4885,
+        6368
+      ],
+      "ui/shell_ui.h": [
+        215,
+        264
+      ],
+      "ui/wayland_layout.h": [
+        919
+      ]
+    },
+    "cpu": {
+      "ui/aero_ui.h": [
+        110
+      ],
+      "ui/desktop_glass_settings.h": [
+        118
+      ],
+      "ui/desktop_system.h": [
+        150,
+        151,
+        152
+      ],
+      "ui/mobile_glass_settings.h": [
+        172
+      ],
+      "ui/mobile_system.h": [
+        83,
+        84
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4887,
+        6548
+      ],
+      "ui/shell_ui.h": [
+        788
+      ]
+    },
+    "thermo": {
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4892
+      ],
+      "ui/shell_ui.h": [
+        801
+      ]
+    },
+    "zoom": {
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/desktop_display.h": [
+        227
+      ],
+      "ui/desktop_settings.h": [
+        947
+      ],
+      "ui/mobile_photo.h": [
+        171
+      ],
+      "ui/photo_ui.h": [
+        843,
+        1031
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4898,
+        4900
+      ],
+      "ui/wayland_layout.h": [
+        907,
+        913
+      ]
+    },
+    "shield": {
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/desktop_file_leaf.h": [
+        627,
+        661
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4901
+      ],
+      "ui/shell_ui.h": [
+        1123
+      ]
+    },
+    "ram": {
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/desktop_system.h": [
+        151,
+        152
+      ],
+      "ui/mobile_system.h": [
+        84,
+        85
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4890
+      ],
+      "ui/shell_ui.h": [
+        793
+      ]
+    },
+    "rotate": {
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/chrome_editor.h": [
+        105,
+        107,
+        141
+      ],
+      "ui/chrome_launcher.h": [
+        271
+      ],
+      "ui/chrome_menus.h": [
+        123
+      ],
+      "ui/chrome_popups.h": [
+        20
+      ],
+      "ui/chrome_quick.h": [
+        48,
+        226
+      ],
+      "ui/desktop_controls.h": [
+        253
+      ],
+      "ui/desktop_file_leaf.h": [
+        842
+      ],
+      "ui/desktop_glass_settings.h": [
+        134
+      ],
+      "ui/desktop_settings.h": [
+        79,
+        760
+      ],
+      "ui/desktop_system.h": [
+        165,
+        185
+      ],
+      "ui/desktop_ui.h": [
+        975
+      ],
+      "ui/mobile_browser.h": [
+        466
+      ],
+      "ui/mobile_files.h": [
+        110
+      ],
+      "ui/mobile_glass_settings.h": [
+        210
+      ],
+      "ui/mobile_panel.h": [
+        392
+      ],
+      "ui/mobile_photo.h": [
+        171
+      ],
+      "ui/mobile_system.h": [
+        109,
+        143,
+        181
+      ],
+      "ui/photo_ui.h": [
+        843,
+        1031
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4897
+      ],
+      "ui/wayland_layout.h": [
+        876
+      ]
+    },
+    "leaf": {
+      "ui/aero_ui.h": [
+        111
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4894
+      ],
+      "ui/shell_ui.h": [
+        804
+      ]
+    },
+    "tune": {
+      "ui/aero_ui.h": [
+        112,
+        296,
+        764,
+        1098
+      ],
+      "ui/android_tools_ui.h": [
+        222
+      ],
+      "ui/android_ui.h": [
+        515
+      ],
+      "ui/chrome.h": [
+        49
+      ],
+      "ui/chrome_bindings.h": [
+        189
+      ],
+      "ui/chrome_editor.h": [
+        114,
+        118
+      ],
+      "ui/chrome_launcher.h": [
+        106
+      ],
+      "ui/chrome_menus.h": [
+        47,
+        93
+      ],
+      "ui/chrome_popups.h": [
+        15,
+        20,
+        23
+      ],
+      "ui/chrome_top.h": [
+        10
+      ],
+      "ui/desktop_browser.h": [
+        483
+      ],
+      "ui/desktop_file_dialog.h": [
+        391,
+        395
+      ],
+      "ui/desktop_glass_settings.h": [
+        88
+      ],
+      "ui/desktop_settings.h": [
+        55,
+        91,
+        103,
+        344
+      ],
+      "ui/desktop_theme.h": [
+        102,
+        272
+      ],
+      "ui/desktop_ui.h": [
+        838,
+        1147,
+        1173
+      ],
+      "ui/flash_ui.h": [
+        177
+      ],
+      "ui/mobile_browser.h": [
+        414
+      ],
+      "ui/mobile_display.h": [
+        76,
+        121
+      ],
+      "ui/mobile_files.h": [
+        171
+      ],
+      "ui/mobile_glass_settings.h": [
+        95
+      ],
+      "ui/mobile_home.h": [
+        530
+      ],
+      "ui/mobile_notifications.h": [
+        210
+      ],
+      "ui/mobile_panel.h": [
+        293
+      ],
+      "ui/mobile_pip.h": [
+        115
+      ],
+      "ui/mobile_settings.h": [
+        93,
+        145
+      ],
+      "ui/mobile_system.h": [
+        205
+      ],
+      "ui/mobile_theme.h": [
+        83
+      ],
+      "ui/packages_ui.h": [
+        96
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4915,
+        5439,
+        5488,
+        6504,
+        7897,
+        7899
+      ],
+      "ui/shell_ui.h": [
+        53,
+        63,
+        241
+      ],
+      "ui/sound_ui.h": [
+        241
+      ],
+      "ui/wayland_layout.h": [
+        963
+      ]
+    },
+    "phone-bt": {
+      "ui/aero_ui.h": [
+        112
+      ],
+      "ui/bluetooth_ui.h": [
+        10
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4910
+      ]
+    },
+    "theme": {
+      "ui/aero_ui.h": [
+        112,
+        117,
+        261,
+        264
+      ],
+      "ui/desktop_file_leaf.h": [
+        624
+      ],
+      "ui/desktop_settings.h": [
+        53,
+        84,
+        343,
+        349,
+        927
+      ],
+      "ui/desktop_theme.h": [
+        293
+      ],
+      "ui/mobile_settings.h": [
+        145
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        186,
+        4817,
+        4913,
+        5444,
+        5489,
+        6185,
+        6189,
+        6495
+      ],
+      "ui/wayland_layout.h": [
+        931,
+        1183
+      ]
+    },
+    "overview": {
+      "ui/aero_ui.h": [
+        112,
+        259,
+        433,
+        1098,
+        1115
+      ],
+      "ui/chrome.h": [
+        43
+      ],
+      "ui/chrome_desktop_items.h": [
+        48
+      ],
+      "ui/chrome_dock.h": [
+        69
+      ],
+      "ui/chrome_menus.h": [
+        63
+      ],
+      "ui/chrome_overview.h": [
+        173
+      ],
+      "ui/chrome_popups.h": [
+        22
+      ],
+      "ui/chrome_top.h": [
+        7
+      ],
+      "ui/desktop_controls.h": [
+        255
+      ],
+      "ui/desktop_theme.h": [
+        294,
+        361
+      ],
+      "ui/mobile_browser.h": [
+        217,
+        416
+      ],
+      "ui/mobile_home.h": [
+        531
+      ],
+      "ui/mobile_system.h": [
+        41
+      ],
+      "ui/mobile_text.h": [
+        297
+      ],
+      "ui/mobile_theme.h": [
+        83,
+        375,
+        388
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4909
+      ],
+      "ui/shell_ui.h": [
+        53,
+        63,
+        1148
+      ]
+    },
+    "wifi": {
+      "ui/aero_ui.h": [
+        112,
+        257,
+        608,
+        683,
+        1099
+      ],
+      "ui/chrome_desktop_items.h": [
+        24
+      ],
+      "ui/chrome_popups.h": [
+        15
+      ],
+      "ui/chrome_quick.h": [
+        15,
+        61,
+        110
+      ],
+      "ui/chrome_top.h": [
+        8
+      ],
+      "ui/desktop_panel.h": [
+        70
+      ],
+      "ui/desktop_radios.h": [
+        233,
+        243
+      ],
+      "ui/desktop_settings.h": [
+        50,
+        73,
+        343,
+        927
+      ],
+      "ui/installer_ui.h": [
+        215
+      ],
+      "ui/mobile_display.h": [
+        69
+      ],
+      "ui/mobile_panel.h": [
+        516
+      ],
+      "ui/mobile_settings.h": [
+        145
+      ],
+      "ui/mobile_wifi_prompt.h": [
+        110
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4911,
+        5443,
+        5490,
+        5794,
+        16830
+      ],
+      "ui/shade_ui.h": [
+        282
+      ],
+      "ui/shell_ui.h": [
+        1153,
+        1184
+      ],
+      "ui/wayland_layout.h": [
+        922
+      ],
+      "ui/wifi_ui.h": [
+        28,
+        29
+      ]
+    },
+    "android": {
+      "ui/aero_ui.h": [
+        112
+      ],
+      "ui/desktop_file_leaf.h": [
+        629,
+        631,
+        635
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        4903
+      ],
+      "ui/shell_ui.h": [
+        514
+      ]
+    },
+    "lock": {
+      "ui/aero_ui.h": [
+        112,
+        118,
+        271,
+        806
+      ],
+      "ui/android_ui.h": [
+        520
+      ],
+      "ui/automount_ui.h": [
+        115
+      ],
+      "ui/chrome_quick.h": [
+        116,
+        225
+      ],
+      "ui/desktop_controls.h": [
+        250
+      ],
+      "ui/desktop_file_leaf.h": [
+        660
+      ],
+      "ui/desktop_radios.h": [
+        301
+      ],
+      "ui/desktop_settings.h": [
+        102,
+        947
+      ],
+      "ui/flash_ui.h": [
+        177
+      ],
+      "ui/linuxdata_ui.h": [
+        177
+      ],
+      "ui/mobile_files.h": [
+        69
+      ],
+      "ui/mobile_system.h": [
+        140
+      ],
+      "ui/recovery_ui.c": [
+        184,
+        190,
+        4823,
+        4912,
+        5489,
+        6222,
+        6230,
+        6601,
+        7751,
+        8079
+      ],
+      "ui/session_lock.h": [
+        262
+      ],
+      "ui/wayland_layout.h": [
+        756
+      ],
+      "ui/wifi_ui.h": [
+        83
+      ]
+    },
+    "layers": {
+      "ui/chrome.h": [
+        44
+      ],
+      "ui/chrome_desktop_items.h": [
+        119
+      ],
+      "ui/chrome_editor.h": [
+        110
+      ],
+      "ui/chrome_menus.h": [
+        66,
+        73,
+        88
+      ],
+      "ui/chrome_popups.h": [
+        18,
+        23
+      ],
+      "ui/chrome_top.h": [
+        108
+      ],
+      "ui/desktop_file_leaf.h": [
+        636,
+        639,
+        640,
+        656,
+        1181
+      ],
+      "ui/desktop_glass_settings.h": [
+        50,
+        117
+      ],
+      "ui/desktop_settings.h": [
+        85
+      ],
+      "ui/desktop_system.h": [
+        152
+      ],
+      "ui/desktop_theme.h": [
+        89,
+        101,
+        272,
+        285
+      ],
+      "ui/desktop_ui.h": [
+        1155
+      ],
+      "ui/mobile_browser_leaves.h": [
+        64
+      ],
+      "ui/mobile_display.h": [
+        61,
+        107
+      ],
+      "ui/mobile_dock.h": [
+        531
+      ],
+      "ui/mobile_glass_settings.h": [
+        170
+      ],
+      "ui/mobile_photo.h": [
+        101
+      ],
+      "ui/mobile_system.h": [
+        83,
+        146
+      ],
+      "ui/mobile_theme.h": [
+        144
+      ],
+      "ui/recovery_ui.c": [
+        191,
+        4832
+      ],
+      "ui/wayland_layout.h": [
+        862
+      ]
+    },
+    "terminal": {
+      "ui/chrome.h": [
+        47
+      ],
+      "ui/chrome_menus.h": [
+        64
+      ],
+      "ui/desktop_file_leaf.h": [
+        645
+      ],
+      "ui/desktop_files.h": [
+        950,
+        951
+      ],
+      "ui/desktop_settings.h": [
+        98
+      ],
+      "ui/desktop_theme.h": [
+        43,
+        272
+      ],
+      "ui/desktop_ui.h": [
+        31,
+        721,
+        839,
+        890,
+        1163
+      ],
+      "ui/mobile_files.h": [
+        236
+      ],
+      "ui/mobile_home.h": [
+        423,
+        429
+      ],
+      "ui/mobile_overview.h": [
+        230
+      ],
+      "ui/mobile_system.h": [
+        82
+      ],
+      "ui/mobile_theme.h": [
+        355
+      ],
+      "ui/recovery_ui.c": [
+        187,
+        4907
+      ],
+      "ui/shell_terminal.h": [
+        936
+      ],
+      "ui/wayland_layout.h": [
+        884
+      ]
+    },
+    "play-outline": {
+      "ui/chrome.h": [
+        48
+      ],
+      "ui/desktop_ui.h": [
+        838,
+        850
+      ],
+      "ui/mobile_home.h": [
+        321
+      ],
+      "ui/recovery_ui.c": [
+        191,
+        4869
+      ],
+      "ui/wayland_layout.h": [
+        816
+      ]
+    },
+    "windows": {
+      "ui/chrome_dock.h": [
+        71,
+        130
+      ],
+      "ui/chrome_launcher.h": [
+        84,
+        117
+      ],
+      "ui/chrome_menus.h": [
+        39,
+        49,
+        57,
+        66,
+        74,
+        82,
+        84
+      ],
+      "ui/chrome_overview.h": [
+        153,
+        159,
+        241
+      ],
+      "ui/chrome_popups.h": [
+        19,
+        24
+      ],
+      "ui/desktop_ui.h": [
+        640,
+        728,
+        841
+      ],
+      "ui/mobile_home.h": [
+        429
+      ],
+      "ui/mobile_overview.h": [
+        229
+      ],
+      "ui/mobile_theme.h": [
+        415
+      ],
+      "ui/recovery_ui.c": [
+        187,
+        4906
+      ],
+      "ui/shell_ui.h": [
+        53
+      ],
+      "ui/wayland_layout.h": [
+        872
+      ]
+    },
+    "search": {
+      "ui/chrome_dock.h": [
+        109
+      ],
+      "ui/chrome_launcher.h": [
+        270
+      ],
+      "ui/chrome_popups.h": [
+        51
+      ],
+      "ui/desktop_browser.h": [
+        285
+      ],
+      "ui/desktop_file_dialog.h": [
+        382
+      ],
+      "ui/desktop_file_leaf.h": [
+        368,
+        377,
+        617
+      ],
+      "ui/desktop_files.h": [
+        984,
+        985
+      ],
+      "ui/desktop_settings.h": [
+        344,
+        533,
+        807,
+        1280
+      ],
+      "ui/desktop_ui.h": [
+        537,
+        750,
+        932,
+        969
+      ],
+      "ui/mobile_browser.h": [
+        253
+      ],
+      "ui/mobile_files.h": [
+        223
+      ],
+      "ui/mobile_home.h": [
+        283
+      ],
+      "ui/mobile_settings.h": [
+        132
+      ],
+      "ui/mobile_text.h": [
+        308,
+        329
+      ],
+      "ui/recovery_ui.c": [
+        187,
+        4908
+      ],
+      "ui/wayland_layout.h": [
+        902
+      ]
+    },
+    "monitor": {
+      "ui/chrome_editor.h": [
+        100,
+        102,
+        138
+      ],
+      "ui/chrome_menus.h": [
+        68
+      ],
+      "ui/chrome_quick.h": [
+        29
+      ],
+      "ui/desktop_display.h": [
+        171,
+        182,
+        197,
+        219,
+        222
+      ],
+      "ui/desktop_file_leaf.h": [
+        819
+      ],
+      "ui/desktop_settings.h": [
+        76
+      ],
+      "ui/desktop_system.h": [
+        150,
+        151,
+        153
+      ],
+      "ui/mobile_browser.h": [
+        410
+      ],
+      "ui/mobile_display.h": [
+        101,
+        111,
+        117
+      ],
+      "ui/mobile_system.h": [
+        82,
+        85
+      ],
+      "ui/recovery_ui.c": [
+        191,
+        4833
+      ]
+    },
+    "home": {
+      "ui/chrome_launcher.h": [
+        260
+      ],
+      "ui/chrome_menus.h": [
+        90
+      ],
+      "ui/chrome_popups.h": [
+        18,
+        21,
+        22
+      ],
+      "ui/desktop_browser.h": [
+        355
+      ],
+      "ui/desktop_file_leaf.h": [
+        819
+      ],
+      "ui/desktop_files.h": [
+        185
+      ],
+      "ui/desktop_system.h": [
+        177
+      ],
+      "ui/desktop_ui.h": [
+        1151,
+        1173
+      ],
+      "ui/mobile_browser.h": [
+        216,
+        282
+      ],
+      "ui/mobile_dock.h": [
+        507
+      ],
+      "ui/mobile_system.h": [
+        41
+      ],
+      "ui/mobile_text.h": [
+        296
+      ],
+      "ui/mobile_theme.h": [
+        415
+      ],
+      "ui/recovery_ui.c": [
+        187,
+        4905
+      ],
+      "ui/shell_ui.h": [
+        53
+      ],
+      "ui/wayland_layout.h": [
+        764
+      ]
+    },
+    "download": {
+      "ui/desktop_browser.h": [
+        330
+      ],
+      "ui/desktop_file_leaf.h": [
+        371,
+        373,
+        638,
+        643,
+        653
+      ],
+      "ui/desktop_files.h": [
+        186
+      ],
+      "ui/desktop_settings.h": [
+        898
+      ],
+      "ui/desktop_theme.h": [
+        101
+      ],
+      "ui/mobile_browser.h": [
+        413
+      ],
+      "ui/mobile_browser_leaves.h": [
+        98,
+        195
+      ],
+      "ui/mobile_text.h": [
+        418
+      ],
+      "ui/mobile_theme.h": [
+        61
+      ],
+      "ui/recovery_ui.c": [
+        191,
+        4831
+      ],
+      "ui/wayland_layout.h": [
+        768
+      ]
+    },
+    "document": {
+      "ui/desktop_file_dialog.h": [
+        113,
+        382
+      ],
+      "ui/desktop_file_leaf.h": [
+        249,
+        365,
+        374,
+        625,
+        646,
+        654,
+        655,
+        982,
+        1095,
+        1144
+      ],
+      "ui/desktop_files.h": [
+        187
+      ],
+      "ui/mobile_browser.h": [
+        409
+      ],
+      "ui/mobile_browser_leaves.h": [
+        65,
+        92
+      ],
+      "ui/mobile_files.h": [
+        240
+      ],
+      "ui/mobile_text.h": [
+        309,
+        310,
+        311,
+        312,
+        422
+      ],
+      "ui/mobile_text_dialog.h": [
+        184,
+        265
+      ],
+      "ui/recovery_ui.c": [
+        191,
+        4834
+      ],
+      "ui/wayland_layout.h": [
+        887
+      ]
+    },
+    "zoom-out": {
+      "ui/photo_ui.h": [
+        843
+      ],
+      "ui/recovery_ui.c": [
+        191,
+        4898
+      ],
+      "ui/wayland_layout.h": [
+        908,
+        1208
+      ]
+    }
+  },
+  "reference_note": "File line numbers reference immutable snapshot above; some shared enum declarations/tables appear as matches. QA and public have divergent feature histories. Source rows embedded by the original art manifest describe its own original revision."
+}

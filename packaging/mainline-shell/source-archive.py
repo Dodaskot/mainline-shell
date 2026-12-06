@@ -65,10 +65,13 @@ def selected(name: str) -> bool:
         return p.suffix in ('.c', '.h')
     # The Mainline Soft Glass icons and Mainline Luma faces the stage installs, with their licences.
     if p.parts[:2] == ('ui', 'materials'):
+        if p.parts[2:4] == ('icons', 'scalable'):
+            return p.suffix in ('.svg', '.json', '.md', '.py') or p.name == 'LICENSE'
         return p.suffix in ('.png', '.ttf', '.json', '.txt') or p.name == 'LICENSE.icons'
     # Preserve the font/icon provenance generators, without importing their host assets.
     return name in ('ui/tools/generate_app_icons.py', 'ui/tools/generate_native_fonts.py', 'ui/tools/generate_glass_fonts.py', 'ui/tools/generate_i18n.py',
-                    'ui/tools/make_material_icon_map.py', 'ui/tools/import_material_pack.py')
+                    'ui/tools/make_material_icon_map.py', 'ui/tools/import_material_pack.py',
+                    'ui/tools/make_browser_portal.py')
 
 def git(*args: str) -> bytes:
     return subprocess.check_output(['git', *args], cwd=ROOT)

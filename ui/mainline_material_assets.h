@@ -32,9 +32,10 @@ enum {
 typedef struct {
     char *key;
     uint32_t hash;
-    uint8_t *rgba; /* Straight-alpha RGBA, compatible with canvas_rgba(). */
+    const uint8_t *rgba; /* Straight-alpha RGBA, compatible with canvas_rgba(). */
     int size;
     uint64_t touched;
+    bool canonical;
 } MlMaterialIcon;
 
 typedef struct {
@@ -148,7 +149,7 @@ static inline const MlMaterialIcon *ml_material_icon_variant(MlMaterialCache *ca
     }
     MlMaterialIcon *target = &cache->icons[slot];
     if (target->rgba) cache->bytes -= (size_t)target->size * target->size * 4;
-    free(target->key); free(target->rgba);
+    free(target->key); free((void *)target->rgba);
     *target = (MlMaterialIcon){ .key = strdup(path), .hash = hash, .size = physical_px, .touched = ++cache->clock };
     if (!target->key) return NULL;
     FILE *file = fopen(path, "rb");
@@ -187,7 +188,7 @@ static inline const MlMaterialIcon *ml_material_icon_variant(MlMaterialCache *ca
         if (oldest < 0) { cairo_surface_destroy(surface); return NULL; }
         MlMaterialIcon *old = &cache->icons[oldest];
         cache->bytes -= (size_t)old->size * old->size * 4;
-        free(old->key); free(old->rgba); *old = (MlMaterialIcon){0};
+        free(old->key); free((void *)old->rgba); *old = (MlMaterialIcon){0};
     }
     uint8_t *rgba = malloc(bytes);
     if (!rgba) { cairo_surface_destroy(surface); return NULL; }

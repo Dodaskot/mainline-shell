@@ -2,7 +2,8 @@
  * Mainline Soft Glass icons and Mainline Luma text in the native renderer.
  * Included after App, the native canvas and the text_fonts helpers.
  *
- * Icons: the glass PNG of the glyph's physical size replaces the vector glyph
+ * Icons: canonical outlines are rastered at the final physical size. For
+ * older material packs, the glass PNG of the glyph's physical size replaces the vector glyph
  * (or the largest shipped size that still fills 90% of the box, centred, never
  * scaled); without one the vector stays. The optical variant follows the theme
  * and the logical size, never the output DPI. The compact glass is used on
@@ -37,6 +38,9 @@
 
 #include "mainline_material_assets.h"
 #include "mainline_material_icons.h"
+
+/* The same exact-size raster cache as applications' XDG vector art. */
+static const uint8_t *icon_raster(const char *path,int size);
 
 static const char *mainline_material_font(void)
 {
@@ -136,8 +140,8 @@ static void mainline_material_blit(uint32_t *pixels, int stride, Bounds b, int x
                                     const MlMaterialIcon *asset, unsigned level, bool optical,uint32_t cover)
 {
     const int size = asset->size;
-    const uint32_t tint = mainline_material_tint();
-    const uint8_t *deepen = tint ? NULL : mainline_material_deepen();
+    const uint32_t tint = asset->canonical ? 0 : mainline_material_tint();
+    const uint8_t *deepen = asset->canonical || tint ? NULL : mainline_material_deepen();
     unsigned mean = 0;
     if (tint) {
         /* The artwork's mean light over its solid pixels: the level its body is shaded at. */
@@ -192,6 +196,22 @@ static const MlMaterialIcon *mainline_material_icon(const char *name, int logica
 {
     const char *root = ml_material_root();
     if (!root || !name || w7_on()) return NULL;
+    if (ml_material_name(name) && physical_size > 0 && physical_size <= ML_MATERIAL_MAX_PX) {
+        const char *canonical = !strcmp(name, "gtk-compass") ? "browser" : name;
+        char path[PATH_MAX];
+        int length = snprintf(path, sizeof(path), "%s/icons/scalable/svg/%s.svg", root, canonical);
+        const uint8_t *rgba = length > 0 && (size_t)length < sizeof(path) ?
+            icon_raster(path, physical_size) : NULL;
+        if (rgba) {
+            static MlMaterialIcon view;
+            view = (MlMaterialIcon){.rgba = rgba, .size = physical_size, .canonical = true};
+            FILE *trace = mainline_material_trace();
+            if (trace) fprintf(trace, "%s %d %d canonical hit\n", canonical, physical_size, physical_size);
+            return &view;
+        }
+        /* Older installed or user-supplied material packs may contain the compass. */
+        if (!strcmp(canonical, "browser")) return NULL;
+    }
     static MlMaterialCache cache;
     bool compact = mainline_material_compact(logical_size);
     int fit = ml_material_fit_max(root, compact, physical_size, maximum);

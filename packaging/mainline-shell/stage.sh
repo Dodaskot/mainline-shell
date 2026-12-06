@@ -77,6 +77,7 @@ else
     fi
 fi
 install -Dm644 "$root/shell/session/mainline-shell.svg" "$share/icons/hicolor/scalable/apps/mainline-shell.svg"
+install -Dm644 "$root/ui/materials/icons/scalable/svg/browser.svg" "$share/icons/hicolor/scalable/apps/org.dodaskot.MainlineShell.Browser.svg"
 greeter="$share/sddm/themes/mainline-shell"
 for file in Main.qml Tones.qml Surface.qml LoginButton.qml Backdrop.qml PinPad.qml SignInIcon.qml LockCover.qml StatusRow.qml TouchKeyboard.qml metadata.desktop theme.conf; do
     install -Dm644 "$root/shell/greeter/$file" "$greeter/$file"

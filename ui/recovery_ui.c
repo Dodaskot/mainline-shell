@@ -4780,6 +4780,35 @@ static void human_bytes(uint64_t bytes,char*out,size_t n){
     if(i==0)snprintf(out,n,"%"PRIu64" B",bytes);else snprintf(out,n,"%.1f %s",v,units[i]);
 }
 /* Every icon sits on one 48-unit grid and its stroke scales with it. */
+#include "browser_portal_geometry.h"
+
+static void browser_portal_canvas(App *a,int x,int y,int size,uint32_t ink,bool pigments){
+    Bounds bounds=canvas_bounds(a);
+    float scale=(float)size*canvas_unit/48.f,ox=(float)x*canvas_unit,oy=(float)y*canvas_unit;
+    for(unsigned layer=0;layer<sizeof(browser_portal_layers)/sizeof(browser_portal_layers[0]);layer++){
+        const BrowserPortalCommand *path=browser_portal_layers[layer].path;
+        uint32_t color=pigments?browser_portal_layers[layer].pigment:ink;
+        float width=fmaxf(browser_portal_layers[layer].width*scale,1.15f);
+        float px=path[0].points[0],py=path[0].points[1];
+        for(int i=1;i<6&&path[i].type;i++){
+            const float *p=path[i].points;
+            if(path[i].type=='L'){
+                canvas_capsule(a->pixels,bounds,ox+px*scale,oy+py*scale,ox+p[0]*scale,oy+p[1]*scale,width,color);
+                px=p[0];py=p[1];
+                continue;
+            }
+            float start_x=px,start_y=py;
+            for(int step=1;step<=8;step++){
+                float t=step/8.f,u=1.f-t;
+                float qx=u*u*u*start_x+3*u*u*t*p[0]+3*u*t*t*p[2]+t*t*t*p[4];
+                float qy=u*u*u*start_y+3*u*u*t*p[1]+3*u*t*t*p[3]+t*t*t*p[5];
+                canvas_capsule(a->pixels,bounds,ox+px*scale,oy+py*scale,ox+qx*scale,oy+qy*scale,width,color);
+                px=qx;py=qy;
+            }
+        }
+    }
+}
+
 static float icon_stroke(int size){return(float)size*.117f*canvas_ratio;}
 static void icon_path(App*a,int x,int y,int size,uint32_t c,const int*p,int points){
     Bounds b=canvas_bounds(a);float scale=(float)size*canvas_unit/48.f,ox=(float)x*canvas_unit,oy=(float)y*canvas_unit,stroke=icon_stroke(size);
@@ -4799,7 +4828,7 @@ static bool w7_icon(App*a,int id,int x,int y,int size,bool enabled);
 static bool w7_icon_box(App*a,int id,Rect box,bool enabled);
 static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     /* a theme's own picture of it (aero_ui.h, Windows 7's look): in its place */
-    if(w7_icon(a,id,x,y,size,c!=MUTED))return;
+    if(id!=ICON_BROWSER&&w7_icon(a,id,x,y,size,c!=MUTED))return;
 #ifdef MAINLINE_SHELL
     bool state=id==ICON_CHEVRON||id==ICON_CHECK||id==ICON_CLOSE||id==ICON_BACK;
     /* Mainline Soft Glass artwork of the exact size, else the vector below (mainline_material_native.h) */
@@ -4852,7 +4881,13 @@ static void icon(App*a,int id,int x,int y,int size,uint32_t c){
     case ICON_VIBRATE:ICON_PATH(16,8,32,8,32,40,16,40,16,8);ICON_PATH(9,16,5,20,9,24,5,28,9,32);ICON_PATH(39,16,43,20,39,24,43,28,39,32);break;
     case ICON_DISPLAY:icon_ring(a,x,y,size,c,24,24,9);ICON_PATH(24,5,24,9);ICON_PATH(24,39,24,43);ICON_PATH(5,24,9,24);ICON_PATH(39,24,43,24);ICON_PATH(10,10,13,13);ICON_PATH(35,35,38,38);ICON_PATH(38,10,35,13);ICON_PATH(13,35,10,38);break;
     case ICON_CLOCK:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,13,24,24,32,29);break;
-    case ICON_BROWSER:icon_ring(a,x,y,size,c,24,24,18);ICON_PATH(24,11,29,24,24,37,19,24,24,11);break;
+    case ICON_BROWSER:
+#ifdef MAINLINE_SHELL
+        browser_portal_canvas(a,x,y,size,c,mainline_material_level(c)==255);
+#else
+        browser_portal_canvas(a,x,y,size,c,false);
+#endif
+        break;
     /* A hand torch, head up: the head, the barrel and its switch. */
     case ICON_TORCH:ICON_PATH(13,7,35,7,31,19,17,19,13,7);ICON_PATH(17,19,17,42,31,42,31,19);ICON_PATH(24,26,24,32);break;
     case ICON_BLUETOOTH:ICON_PATH(14,15,34,33,24,42,24,6,34,15,14,33);break;

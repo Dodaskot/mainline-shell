@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "canonical": "browser",
+  "viewBox": [
+    0,
+    0,
+    48,
+    48
+  ],
+  "order": "back-to-front",
+  "light": {
+    "x": -0.46,
+    "y": -0.68,
+    "z": 0.57
+  },
+  "layers": [
+    {
+      "id": "far-arch",
+      "kind": "stroke",
+      "d": "M 22.2,34.1 L 22.2,22.1 C 22.2,16.6 26.4,13.1 32.2,13.1 C 37.5,13.1 41.0,16.9 41.0,22.6 L 41.0,34.1",
+      "width": 3.65,
+      "linecap": "round",
+      "linejoin": "round",
+      "pigment": "#4CCBB5",
+      "opticalRole": "far turquoise transmissive glass"
+    },
+    {
+      "id": "threshold",
+      "kind": "stroke",
+      "d": "M 40.88,33.33 L 41.05,34.28",
+      "width": 3.48,
+      "linecap": "round",
+      "linejoin": "round",
+      "pigment": "#EEAA3A",
+      "opticalRole": "amber tip in the far leg; retain warm highlight in compact sizes"
+    },
+    {
+      "id": "near-arch",
+      "kind": "stroke",
+      "d": "M 7.3,40.5 L 7.3,18.05 C 7.3,10.55 12.3,5.0 18.55,5.0 C 24.8,5.0 29.4,10.0 29.4,17.65 L 29.4,39.35",
+      "width": 5.5,
+      "linecap": "round",
+      "linejoin": "round",
+      "pigment": "#007B83",
+      "opticalRole": "near petrol transmissive glass"
+    }
+  ],
+  "compact": {
+    "max_logical_px": 24,
+    "keepBothOpenings": true,
+    "farArchMinStrokeInPhysicalPx": 1.15,
+    "highlightHint": "combine far tip with the far leg when the amber component covers less than one physical pixel"
+  }
+}

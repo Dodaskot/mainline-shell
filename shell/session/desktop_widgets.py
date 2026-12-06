@@ -29,7 +29,6 @@ PATHS = {
     "folder": (((3, 19), (3, 5), (10, 5), (12, 8), (21, 8), (21, 19), (3, 19)),),
     "terminal": (((3, 5), (21, 5), (21, 19), (3, 19), (3, 5)),
                  ((6, 9), (9, 12), (6, 15)), ((12, 15), (17, 15))),
-    "compass": (((15.5, 8.5), (13.5, 13.5), (8.5, 15.5), (10.5, 10.5), (15.5, 8.5)),),
     "play": (((7, 3), (21, 12), (7, 21), (7, 3)),),
     "pause": (((9, 5), (9, 19)), ((15, 5), (15, 19))),
     "previous": (((6, 5), (6, 19)), ((8, 12), (18, 5), (18, 19), (8, 12))),
@@ -112,7 +111,7 @@ PATHS = {
     "upload": (((12, 15), (12, 3)), ((7, 8), (12, 3), (17, 8)), ((4, 15), (4, 20), (20, 20), (20, 15))),
     "warning": (((12, 7.5), (12, 13)), ((12, 16.2), (12, 16.6))),
 }
-CIRCLES = {"compass": ((12, 12, 8.5),), "search": ((10.5, 10.5, 6.5),), "brightness": ((12, 12, 4),),
+CIRCLES = {"search": ((10.5, 10.5, 6.5),), "brightness": ((12, 12, 4),),
            "wifi": ((12, 20, .5),), "eye": ((12, 12, 2.8),), "sliders": ((9, 8, 2), (15, 16, 2)),
            "wallpaper": ((16, 9, 1.6),), "clock": ((12, 12, 8.5),), "warning": ((12, 12, 9),)}
 DAYLIGHT_TILE_TINTS = {
@@ -607,7 +606,7 @@ def label(text="", **properties):
 
 
 def icon(name, size=20):
-    if name not in PATHS and name not in CIRCLES:
+    if name not in ("browser", "compass", "gtk-compass") and name not in PATHS and name not in CIRCLES:
         glass = desktop_material.themed_icon(name, size, mark)
         if glass is not None:
             return glass
