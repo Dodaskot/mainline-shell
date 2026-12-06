@@ -333,6 +333,10 @@ static void mobile_files_menu(App *a){
 }
 
 static void render_mobile_files(App *a){
+    bool menu=desktop_files.menu!=FILE_MENU_NONE;
+    bool defer=fixed_defer_ink;
+    /* A sheet dims the page behind it. Leave that ink in the canvas so the scrim covers it. */
+    fixed_defer_ink=defer&&!menu;
     char clock[24],date[128];
     clock_text(a,clock,sizeof(clock),date,sizeof(date));
     mobile_home_status(a,clock);
@@ -355,7 +359,8 @@ static void render_mobile_files(App *a){
     scroll_indicator(a,(Rect){view.x+view.w+4,view.y+4,3,MAX(0,view.h-8)},
                      a->browser_scroll,browser_extent(a),ORANGE);
     mobile_files_footer_draw(a);
-    if(desktop_files.menu!=FILE_MENU_NONE)mobile_files_menu(a);
+    fixed_defer_ink=defer;
+    if(menu)mobile_files_menu(a);
     else desktop_file_restore_focus(a);
     mobile_home_nav(a);
 }

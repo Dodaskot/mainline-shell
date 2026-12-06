@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 
 import ocr_text
 from private_bus import start_private_test
+from test_desktop_fractional_scale import foreground_samples
 from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
@@ -71,7 +72,35 @@ def normalized_label(value):
                             if not unicodedata.combining(char)).split())
 
 
-def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=False):
+def compare_mobile_ink(output, reference):
+    # Regions in the portrait fixture's native 1080×2408 pixels, excluding glass edges.
+    regions = {
+        "files.png": {"title": (141, 108, 390, 162), "breadcrumb": (105, 230, 465, 273),
+                      "search": (115, 352, 410, 391), "order": (753, 352, 946, 391),
+                      "filename": (123, 461, 266, 500)},
+        "sort.png": {"first sort option": (390, 1774, 690, 1823)},
+    }
+    before, after = [json.loads((directory / "result.json").read_text()) for directory in (reference, output)]
+    assert (before["canvas"], after["canvas"]) == ("1.5", "2")
+    for key in ("language", "profile", "gpu", "responsive"):
+        assert before[key] == after[key], key
+    origin = {"x": 0, "y": 0}
+    overlap = {}
+    for filename, roles in regions.items():
+        masks = []
+        for directory in (reference, output):
+            path = directory / filename
+            with Image.open(path) as shot:
+                assert shot.size == (1080, 2408), (path, shot.size)
+            masks.append(foreground_samples(path, origin, origin, roles, coverage=.65, local_background=True))
+        for name in roles:
+            a, b = [mask[name] for mask in masks]
+            overlap[name] = sum(x & y for x, y in zip(a, b)) / sum(x | y for x, y in zip(a, b))
+    (output / "foreground-overlap.json").write_text(json.dumps(overlap, indent=2) + "\n")
+    assert min(overlap.values()) >= .94, overlap
+
+
+def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=False, canvas=None):
     locale = LOCALES[language]
     by_name, newest, oldest, largest = locale.sort_options
     import gi
@@ -99,6 +128,8 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
 
     mobile = profile == "mobile"
     env["MAINLINE_SHELL_SESSION_PROFILE"] = profile
+    if canvas:
+        env["MAINLINE_SHELL_CANVAS_DENSITY"] = canvas
     with ExitStack() as stack:
         compositor = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
                                                   env, output / "compositor.log"))
@@ -572,6 +603,10 @@ def exercise(stage, output, profile, gpu=False, language="de", path_dialog_only=
                   "thirty_days_matches": list(NAMES[1:]),
                   "literal_filenames": list(NAMES), "responsive": responsive, "path_dialog": path_dialog(),
                   "menu_labels": [locale.folder_actions, locale.volumes, locale.copy, locale.move]}
+        if canvas:
+            density_log = "canvas density 2.0x (MAINLINE_SHELL_CANVAS_DENSITY)"
+            assert (density_log in (output / "files.log").read_text()) == (canvas == "2")
+            result["canvas"] = canvas
         if not mobile:
             result["table_header"] = {"crop": header_crop, "normalized_ocr": header_text}
         (output / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
@@ -587,6 +622,15 @@ if __name__ == "__main__":
     parser.add_argument("--language", choices=LOCALES, default="de")
     parser.add_argument("--gpu", action="store_true", help="run the same GUI assertions with the GPU helper")
     parser.add_argument("--path-dialog-only", action="store_true", help="run only the localized folder path dialog")
+    parser.add_argument("--mobile-canvas", choices=("1.5", "2"), help="set the internal mobile render canvas scale")
+    parser.add_argument("--mobile-density-reference", type=Path, help="compare portrait ink with a 1.5× canvas run")
     args = parser.parse_args()
+    if args.mobile_canvas and args.profile != "mobile":
+        parser.error("--mobile-canvas requires --profile mobile")
+    if args.mobile_density_reference and (args.mobile_canvas != "2" or args.path_dialog_only):
+        parser.error("--mobile-density-reference requires a full --mobile-canvas 2 run")
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language, args.path_dialog_only)
+    exercise(args.stage.resolve(), args.artifacts.resolve(), args.profile, args.gpu, args.language, args.path_dialog_only,
+             args.mobile_canvas)
+    if args.mobile_density_reference:
+        compare_mobile_ink(args.artifacts, args.mobile_density_reference)

@@ -108,9 +108,7 @@ static int mobile_label_step(int font){
 }
 
 static void mobile_home_label(App *a,Rect r,int font,int lines,uint32_t color,const char *label,bool center){
-    int step=mobile_label_step(font);
-    DesktopText *layout=desktop_layout(label,font,r.w,lines,nx(step),center);
-    desktop_paint_layout(a,nx(r.x),nx(r.y+(r.h-layout->lines*step)/2),color,layout);
+    desktop_fixed_label(a,r,font,lines,mobile_label_step(font),center,color,label);
 }
 
 /* A page's title in its caption bar: the pages' title face, as Home, Apps, Files and the Player have it, when it
