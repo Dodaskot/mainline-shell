@@ -416,6 +416,11 @@ static bool mobile_overview_reveal_pointer(App *a,bool down,int x,int y){
             return true;
         }
         a->pointer_down=false;
+        /* The overview consumed the bottom gesture and its release. */
+        if(a->gesture==GESTURE_BOTTOM){
+            a->gesture=GESTURE_NONE;
+            a->gesture_ready=a->gesture_terminal=false;
+        }
         /* the finger's momentum decides: a quick flick up finishes, a quick drop down sinks back */
         float speed=a->now-mobile_reveal.last_t<=80?mobile_reveal.velocity:0.f;
         bool open=speed<-.5f||(speed<.5f&&mobile_reveal.progress>.33f);

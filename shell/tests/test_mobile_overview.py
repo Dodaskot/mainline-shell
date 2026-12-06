@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Check the mobile Windows carousel: hitboxes, reflow, gestures and keys against native Wayland windows."""
 import argparse
+import errno
 from contextlib import ExitStack, closing
 from io import BytesIO
 import json
@@ -112,7 +113,7 @@ def build_preview_painter(path):
     return binary
 
 
-def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, animated):
+def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, animated, touch_compositor=None):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -150,8 +151,34 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, anim
         return json.loads(run(lib / "mainline-desktop-control", "state"))
 
     with ExitStack() as stack:
-        server = stack.enter_context(process([lib / "mainline-compositor", "--headless-test"],
+        touch = None
+        if touch_compositor:
+            fifo = runtime / "overview-touch"
+            os.mkfifo(fifo)
+            env["MAINLINE_TEST_ROTATION_TOUCH_FIFO"] = str(fifo)
+        server = stack.enter_context(process([touch_compositor or lib / "mainline-compositor", "--headless-test"],
                                              env, artifacts / "compositor.log"))
+        if touch_compositor:
+            def connect_touch():
+                try:
+                    return os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError as error:
+                    if error.errno != errno.ENXIO:
+                        raise
+                    return None
+
+            descriptor = wait_for(connect_touch, "native test touchscreen", server)
+            touch = stack.enter_context(os.fdopen(descriptor, "w", buffering=1))
+
+        def touch_path(*points, hold=0):
+            for index, (x, y) in enumerate(points):
+                action = "motion" if index else "down"
+                print(f"{action} {x / 360:.8f} {y / 800:.8f}", file=touch)
+                time.sleep(.025)
+                if not index and hold:
+                    time.sleep(hold)
+            print("up", file=touch)
+
         env["WAYLAND_DISPLAY"] = wait_for(lambda: next((p.name for p in runtime.glob("wayland-*")
                                                        if p.is_socket()), None), "private Wayland display", server)
         def resize(mode, transform, size):
@@ -471,16 +498,23 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, anim
                 wait_for(lambda: any(w["title"] == title and w["focused"] for w in state()["windows"]),
                          f"{title} focused", clients[-1])
 
-            frame = overview()
+            if touch:
+                # The last 12 lp also arm the system bottom gesture.
+                touch_path((180, 794), (180, 721), (180, 688), (180, 627), (180, 565),
+                           (180, 514), (180, 430), (180, 378), hold=.3)
+                frame = page(windows_label)
+            else:
+                frame = overview()
             wait_for(lambda: frame.get_description() == count_label.format(2), "two live preview cards", shell)
             window_button(frame, f"{focus_label}: {titles[-1]}")
 
-            def preview_frame(name, color, *, absent=()):
+            def preview_frame(name, color, *, absent=(), expected=None):
                 def check():
                     with Image.open(BytesIO(run("grim", "-"))) as shot:
                         image = shot.convert("RGB")
                     bounds = color_bounds(image, color)
-                    if bounds and all(not color_bounds(image, stale) for stale in absent):
+                    if (bounds and (expected is None or bounds == expected)
+                            and all(not color_bounds(image, stale) for stale in absent)):
                         image.save(artifacts / f"{name}.png")
                         return bounds
                 return wait_for(check, name, server, timeout=8)
@@ -497,6 +531,10 @@ def exercise(stage, artifacts, gpu, ukrainian, preview_content, drm_device, anim
             preview_frame("overview-protected", neighbor_color, absent=(center_color, repaint_color))
             clients[-1].send_signal(signal.SIGUSR2)
             assert preview_frame("overview-after-opt-in", repaint_color) == preview["center"]
+            if touch:
+                touch_path((180, 440), (204, 440), (228, 440), (254, 440), (282, 440), (314, 440))
+                preview["first_touch_after_bottom_reveal"] = preview_frame(
+                    "overview-first-touch-after-bottom-reveal", neighbor_color, expected=preview["center"])
             with process([lib / "mainline-shell", "--wayland", "--lock"], dict(env, WAYLAND_DEBUG="client"),
                          artifacts / "locker.log") as locker:
                 wait_for(lambda: ".locked()" in (artifacts / "locker.log").read_text(),
@@ -528,9 +566,12 @@ if __name__ == "__main__":
     parser.add_argument("--preview-content", action="store_true", help="measure native client pixels and preview privacy")
     parser.add_argument("--drm-device", type=Path, help="use GLES on this render node")
     parser.add_argument("--animated", action="store_true", help="use native gesture settling with inherited velocity")
+    parser.add_argument("--touch-compositor", type=Path, help="use the mobile-rotation-touch test compositor")
     args = parser.parse_args()
+    if args.touch_compositor and not args.preview_content:
+        parser.error("--touch-compositor requires --preview-content")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     receipt = exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu, args.ukrainian, args.preview_content,
-                       args.drm_device, args.animated)
+                       args.drm_device, args.animated, args.touch_compositor)
     (args.artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
