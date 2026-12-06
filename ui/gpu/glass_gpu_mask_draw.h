@@ -18,6 +18,7 @@ static inline bool gg_mask_setup(Gg *g)
     gg_glUniform1i(gg_glGetUniformLocation(program, "maskScene"), 1);
     g->mask.scene_box = gg_glGetUniformLocation(program, "maskSceneBox");
     g->mask.basis = gg_glGetUniformLocation(program, "maskBasis");
+    g->mask.stroke_contrast = gg_glGetUniformLocation(program, "maskStrokeContrast");
     gg_glUniform4f(g->mask.basis, 1, 0, 0, 1);
     gg_glActiveTexture(GG_GL_TEXTURE0 + 1);
     g->mask.scene = gg_texture(GG_MASK_SCENE_SIZE, GG_MASK_SCENE_SIZE, NULL, GG_GL_LINEAR);
@@ -75,7 +76,7 @@ static bool gg_mask_bind(Gg *g, const GgMask *mask)
 
 /* A native-pixel layer. Its caller supplies height and lift from the
    current input state and invokes gg_draw first to put the scene behind it. */
-static inline bool gg_mask_draw(Gg *g, const GgMask *mask, GgPane pane)
+static inline bool gg_mask_draw(Gg *g, const GgMask *mask, GgPane pane, bool stroke_contrast)
 {
     if (!g->mask.program || !mask->serial || !mask->pixels ||
         mask->size < 1 || mask->size > GG_MASK_MAX) return false;
@@ -109,6 +110,7 @@ static inline bool gg_mask_draw(Gg *g, const GgMask *mask, GgPane pane)
     gg_glBufferData(GG_GL_ARRAY_BUFFER, sizeof(pane), &pane, GG_GL_DYNAMIC_DRAW);
     gg_glUseProgram(g->mask.program);
     gg_glUniform4f(g->mask.scene_box, x0, y0, x1 - x0, y1 - y0);
+    gg_glUniform1i(g->mask.stroke_contrast, stroke_contrast);
     gg_glDrawArraysInstanced(GG_GL_TRIANGLES, 0, 6, 1);
     return gg_glGetError() == 0;
 }

@@ -48,7 +48,7 @@ glass-native-optics-test: .wayland-shell/test-glass-native-optics mainline-shell
 glass-icon-mask-test: .wayland-shell/test-glass-icon-masks
 	MAINLINE_MATERIAL_ASSETS="$(CURDIR)/materials" ./.wayland-shell/test-glass-icon-masks "$(GLASS_TEST_ARTIFACTS)"
 
-.wayland-shell/test-glass-icon-masks: test_glass_icon_masks.c app_lens_shape.h icon_glass_geometry.h mainline_material_assets.h json_min.c $(wildcard gpu/*.h)
+.wayland-shell/test-glass-icon-masks: test_glass_icon_masks.c app_lens_shape.h icon_glass_geometry.h icon_glass_draw.h mainline_material_assets.h json_min.c $(wildcard gpu/*.h)
 	mkdir -p .wayland-shell
 	$(CC) $(CFLAGS) -Wno-unused-function $(MS_WL_CFLAGS) test_glass_icon_masks.c json_min.c $(LDFLAGS) -o $@ $(MS_WL_LIBS) -lm
 

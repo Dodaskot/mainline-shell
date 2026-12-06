@@ -168,7 +168,7 @@ bool caption_glass_draw(int width, int height, const GgIcon *icons, size_t count
 				const MlIconLayer *layer = &geometry[i]->layers[j];
 				GgPane pane = ml_icon_geometry_pane(&icons[i], layer);
 				pane.kind *= opacity;
-				complete = gg_mask_draw(&optics, &layer->mask, pane);
+				complete = gg_mask_draw(&optics, &layer->mask, pane, false);
 			}
 		}
 		complete = complete && glGetError() == GL_NO_ERROR;

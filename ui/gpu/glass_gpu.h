@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "glass_mask.h"
+#include "glass_stroke_contrast.h"
 
 typedef void*GgEGLDisplay;typedef void*GgEGLConfig;typedef void*GgEGLContext;typedef void*GgEGLSurface;typedef void*GgEGLImage;typedef int32_t GgEGLint;
 typedef unsigned int GgGLuint;typedef int GgGLint;typedef int GgGLsizei;typedef unsigned int GgGLenum;typedef float GgGLfloat;
@@ -184,7 +185,7 @@ typedef struct{
     GgGeometryEntry geometry_entry[GG_GEOMETRY_ENTRIES];
     struct {
         GgGLuint program, scene, fbo, vao, buffer;
-        GgGLint scene_box, basis;
+        GgGLint scene_box, basis, stroke_contrast;
         bool attempted;
         uint64_t clock;
         struct { GgGLuint texture; uint64_t serial, used; } fields[GG_MASK_TEXTURES];
@@ -829,6 +830,12 @@ static const char*GG_GLASS_FS=
     "uniform vec3 env0,env1,eta,hh3,sun;uniform vec4 mat0,mat1,matb,matc,matd,mate,matg,lite;uniform vec2 nf;\n"   /* lite: the light along the screen, a lift's throw, its height; hh3: the half vector of the light and the eye; sun: the light's direction for the mirrored room; nf: the flat face's two glints (what a rim's are less); mat0: fresnel0 glint sheen caustic; mat1: rim edge_dark band shade; matb: band_at band_soft inner band_near; matc: wall */
     "#ifdef MASKED\n"
     "uniform sampler2D maskField,maskScene;uniform vec4 maskSceneBox,maskBasis;\n"
+    "uniform bool maskStrokeContrast;\n"
+    GG_STROKE_CONTRAST_GLSL
+    "vec4 maskOutput(vec3 backing,vec3 glass,float coverage){\n"
+    "  if(maskStrokeContrast&&coverage>.4)glass=strokeContrast(backing,glass,coverage);\n"
+    "  return vec4(glass,1.);\n"
+    "}\n"
     "vec2 fieldAt(vec2 p){\n"
     "  vec2 full=vec2(textureSize(maskField,0));\n"
     "  vec2 local=(p-(box.xy+box.zw)*.5)*geoScale;\n"
@@ -934,7 +941,7 @@ static const char*GG_GLASS_FS=
        implicit derivative of this same surface; the outer rounded rectangle is unchanged. */
     "#ifdef MASKED\n"
     "  G=g;D=d;\n"
-    "  if(D>=B){vec3 top=maskBackdrop(p+viewShift*T);o=vec4(mix(receiver,top*flat_a+flat_b+wide,coverage),1.);return;}\n"
+    "  if(D>=B){vec3 top=maskBackdrop(p+viewShift*T);o=maskOutput(un,mix(receiver,top*flat_a+flat_b+wide,coverage),field.y);return;}\n"
     "#else\n"
     "  vec2 c=(box.xy+box.zw)*.5,qb=abs(p-c)-((box.zw-box.xy)*.5-prm.x);G=g;float r=prm.x,H=min(box.z-box.x,box.w-box.y)*.5;\n"
     "  float shrink=clamp(max(min(.5,r/(1.15*B)),1.-(H-r)/B),0.,1.),k=1.-shrink;D=r-max(qb.x,qb.y);\n"
@@ -1277,7 +1284,7 @@ static const char*GG_GLASS_FS=
     "#endif\n"
     "  col=clamp(col,0.,1.);\n"
     "#ifdef MASKED\n"
-    "  o=vec4(mix(receiver,col,coverage),1.);\n"
+    "  o=maskOutput(un,mix(receiver,col,coverage),field.y);\n"
     "#else\n"
     "  o=vec4(fr.rgb+fr.a*(col-un),1.);\n"
     "#endif\n"

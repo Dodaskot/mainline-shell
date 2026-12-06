@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef MAINLINE_MOBILE_HOME_H
 #define MAINLINE_MOBILE_HOME_H
+#include "gpu/glass_stroke_contrast.h"
 
 enum {
     MOBILE_HOME_GESTURE = 20,
@@ -399,17 +400,32 @@ static bool mobile_home_clock_digits(App *a,Rect area,const char *clock)
         ml_glass_icon_recording->count=recorded;
     }
     Bounds clip=canvas_bounds(a);
+    float angle=glass_live.azimuth*.01745329252f;
+    float light_x=sinf(angle),light_y=-cosf(angle);
+    float light=fminf(1.f,glass_live.power_exact);
     cursor=0;
     for(int i=0;i<5;i++){
         const MlIconLayer *layer=&geometry[i]->layers[0];
         const GgMask *mask=&layer->mask;
         int x0=nx(left+cursor*size/ML_CLOCK_MARK_HEIGHT),y0=nx(top),pitch=mask->size+2*GG_MASK_GUTTER;
+        float bevel=fmaxf(1.f,mask->size*.045f);
         for(int y=MAX(y0,clip.y0);y<MIN(y0+mask->size,clip.y1);y++){
             uint32_t *target=a->pixels+(size_t)y*NW;
-            const _Float16 *shape=mask->pixels+2*((size_t)(y-y0+1)*pitch+1);
+            const _Float16 *shape=mask->pixels+2*((size_t)(y-y0+GG_MASK_GUTTER)*pitch+GG_MASK_GUTTER);
             for(int x=MAX(x0,clip.x0);x<MIN(x0+mask->size,clip.x1);x++){
-                unsigned coverage=(unsigned)(214.f*(float)shape[2*(x-x0)+1]+.5f);
-                if(coverage)target[x]=canvas_blend(target[x],layer->pigment,coverage);
+                const _Float16 *field=shape+2*(x-x0);
+                float coverage=field[1];
+                if(coverage<=0.f)continue;
+                uint32_t backing=target[x];
+                uint32_t glass=canvas_blend(backing,layer->pigment,(unsigned)(184.f*coverage+.5f));
+                float shoulder=1.f-CLAMP((float)field[0]/bevel,0.f,1.f);
+                float dx=(float)field[-2]-(float)field[2];
+                float dy=(float)field[-2*pitch]-(float)field[2*pitch];
+                float facing=(dx*light_x+dy*light_y)/fmaxf(hypotf(dx,dy),.1f);
+                float return_light=(facing<0.f||glass_mirror_wanted)?facing:0.f;
+                float rim=shoulder*coverage*light*return_light;
+                glass=canvas_blend(glass,rim>0.f?0xc0cef1u:0u,(unsigned)(fabsf(rim)*34.f+.5f));
+                target[x]=gg_stroke_contrast(backing,glass,coverage);
             }
         }
         cursor+=i==2?ML_CLOCK_COLON_ADVANCE:ML_CLOCK_DIGIT_ADVANCE;
