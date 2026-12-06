@@ -103,7 +103,7 @@ typedef struct ShellWayland {
        surface size and strip height it was committed for; strip_offset maps the strip's rows to the frame's. */
     struct wp_viewport *strip_viewport;
     int geometry,geometry_width,geometry_height,strip_height,strip_offset,touch_offset;
-    bool media_fullscreen;
+    bool client_fullscreen;
     struct wl_callback *motion_probe;
     DesktopWindowLight window_light;
     uint64_t last_visible,frame_requested,probe_requested;
@@ -956,7 +956,7 @@ static bool shell_wl_press_position(double x,double y,int*px,int*py){
            *py>=170&&*py<NAV_BOTTOM;
 }
 static Rect shell_wl_browser_viewport(const App *a){
-    if(mobile_browser_fullscreen(a))
+    if(mobile_browser_fullscreen(a)||desktop_browser_fullscreen(a))
         return (Rect){0,0,desktop_file_output_width,desktop_file_output_height};
     return mobile_browser_fixed(a)?mobile_browser_page_viewport(a):desktop_browser_page_viewport();
 }
@@ -980,6 +980,7 @@ static void shell_wl_browser_pixels(const App *a,Rect view,int *width,int *heigh
 
 static bool shell_wl_browser_input_ready(const App *a,Rect box){
     if(mobile_browser_fullscreen(a))return mobile_browser_frame_ready(a,mobile_browser_page_viewport(a));
+    if(desktop_browser_fullscreen(a))return desktop_browser_input_ready(a,desktop_browser_content_viewport(a));
     return mobile_browser_fixed(a)?!a->web_menu&&mobile_browser_frame_ready(a,box):desktop_browser_input_ready(a,box);
 }
 
@@ -990,7 +991,8 @@ static void shell_wl_browser_coordinates(const App *a,Rect box,double x,double y
 }
 
 static bool shell_wl_browser_point(App *a,Rect box,double x,double y,char action){
-    if(!mobile_browser_fixed(a)&&!mobile_browser_fullscreen(a))return desktop_browser_point(a,box,x,y,action);
+    if(!mobile_browser_fixed(a)&&!mobile_browser_fullscreen(a)&&!desktop_browser_fullscreen(a))
+        return desktop_browser_point(a,box,x,y,action);
     if(!shell_wl_browser_input_ready(a,box))return false;
     int px,py;
     shell_wl_browser_coordinates(a,box,x,y,&px,&py);
@@ -1009,6 +1011,8 @@ static bool shell_wl_browser_hit(const ShellWayland *w,Rect box,double x,double 
         return x>=0&&x<box.w&&y>=0&&y<box.h&&!shell_wl_browser_nav_contact(w,x,y)&&
                shell_wl_browser_input_ready(w->app,box);
     }
+    if(desktop_browser_fullscreen(w->app))
+        return x>=0&&x<box.w&&y>=0&&y<box.h&&shell_wl_browser_input_ready(w->app,box);
     bool mobile=mobile_browser_fixed(w->app);
     if(!(mobile?mobile_browser_live_frame(w->app):desktop_browser_live_frame(w->app))||
        x<box.x||x>=box.x+box.w||y<box.y||y>=box.y+box.h)return false;
@@ -1546,7 +1550,7 @@ static void shell_wl_key_text(uint32_t raw_key,bool pressed){
         if(pressed)tap_action(a,A_BT_PAIR_NO);
         return;
     }
-    if(mobile_browser_fullscreen(a)&&key==KEY_ESC){
+    if((mobile_browser_fullscreen(a)||desktop_browser_fullscreen(a))&&key==KEY_ESC){
         if(pressed)tap_action(a,A_BACK);
         return;
     }
@@ -1966,6 +1970,10 @@ static bool shell_wl_browser_shortcut(ShellWayland*w,uint32_t raw_key){
         return true;
     }
     if(mobile_browser_fullscreen(a))return false;
+    if(!a->hw_mods&&sym==XKB_KEY_F11&&desktop_browser_native()&&web_page_shown(a)){
+        desktop_browser_toggle_fullscreen(a);
+        return true;
+    }
     int id=0;
     if((desktop_browser_native()||mobile_browser_fixed(a))&&(a->hw_mods==HW_CTRL||a->hw_mods==(HW_CTRL|HW_SHIFT))&&
        (sym==XKB_KEY_Tab||sym==XKB_KEY_ISO_Left_Tab)){
@@ -2183,6 +2191,7 @@ static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,i
     }
     if(!shell_wl_size(width,height))w->closed=true;
     if(desktop_window_page&&getenv("MAINLINE_SHELL_DIRECT")){
+        bool was_fullscreen=w->square_frame;
         uint32_t *state;
         desktop_caption_maximized=false;
         w->square_frame=false;
@@ -2191,6 +2200,10 @@ static void shell_wl_toplevel_configure(void*data,struct xdg_toplevel*toplevel,i
             if(*state==XDG_TOPLEVEL_STATE_MAXIMIZED)desktop_caption_maximized=true;
             if(*state==XDG_TOPLEVEL_STATE_FULLSCREEN)w->square_frame=true;
             if(desktop_resize_state_blocks(*state))w->resize_blocked=true;
+        }
+        if(was_fullscreen&&!w->square_frame&&w->client_fullscreen&&desktop_browser_fullscreen(w->app)){
+            desktop_browser_toggle_fullscreen(w->app);
+            w->client_fullscreen=false;
         }
         shell_wl_update_cursor(w,false);
     }
@@ -2922,15 +2935,17 @@ static void shell_wl_browser_footer(const App *a,ShellWlBuffer *buffer,const She
 
 static void shell_wl_browser_fullscreen_frame(const App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid,
                                                const uint32_t *chrome,size_t chrome_stride){
-    Rect viewport=mobile_browser_page_viewport(a);
-    const uint32_t *page=mobile_browser_frame_ready(a,viewport)?web_current_frame(a):NULL;
+    bool mobile=mobile_browser_fullscreen(a);
+    bool ready=mobile?mobile_browser_frame_ready(a,mobile_browser_page_viewport(a)):desktop_browser_live_frame(a);
+    const uint32_t *page=ready?web_current_frame(a):NULL;
     int width=buffer->width,height=buffer->height;
     if(page){
         Rect target={0,0,width,height};
         web_copy_picture(buffer->pixels,width,height,page,a->web_fw,a->web_fh,target,true);
     }else{
-        memset(buffer->pixels,0,(size_t)width*height*sizeof(*buffer->pixels));
+        for(size_t i=0,n=(size_t)width*height;i<n;i++)buffer->pixels[i]=0xff000000u;
     }
+    if(!mobile)return;
     Rect local=mobile_browser_fullscreen_exit();
     Rect box=layout_raster_box(grid,local);
     int radius=MIN(layout_raster_coordinate(14,grid->surface_width,width),MIN(box.w,box.h)/2);
@@ -3079,7 +3094,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         }
     }
     if(start_ns)copy_ns=profile_now(CLOCK_MONOTONIC);
-    bool fullscreen_web=mobile_browser_fullscreen(a);
+    bool fullscreen_web=mobile_browser_fullscreen(a)||desktop_browser_fullscreen(a);
     bool files_frame=desktop_files_own_frame&&desktop_file_workspace(a);
     bool file_dialog=w->page.layout.file_dialog;
     bool context_menu=desktop_file_fixed_menu(a)&&desktop_files.menu!=FILE_MENU_SORT;
@@ -3118,7 +3133,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         Rect box=layout_raster_box(&grid,(Rect){w->vx,w->vy,w->vw,w->vh});
         if(!compose_native_stride(pixels,stride,b->pixels,b->width,b->height,box.x,box.y,box.w,box.h))return false;
     }
-    if(desktop_own_glass_frame){
+    if(desktop_own_glass_frame&&!fullscreen_web){
         bool glass_body=files_frame;
         glass_body=glass_body||!strcmp(desktop_window_page,"settings")||desktop_home_fixed(a)||desktop_apps_fixed(a);
         glass_body=glass_body||desktop_media_fixed(a);
@@ -3549,12 +3564,12 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(web_frame_wanted(a)||web_animating(a))a->dirty=true;
         clipboard_tick(a);notices_tick(a);controls_tick(a);desktop_tick(a);poll_job(a);desktop_player_tick(a);photo_pump(a);desktop_file_preview_tick(a);terminal_pump(a);tick_inertia(a,a->now);
         if(w->page.xdg_toplevel){
-            bool full=desktop_media_fixed(a)&&((a->screen==PLAYER&&a->mu.full)||
-                (a->screen==PHOTO_VIEW&&desktop_photo_expanded));
-            if(full!=w->media_fullscreen){
+            bool full=desktop_browser_fullscreen(a)||(desktop_media_fixed(a)&&
+                ((a->screen==PLAYER&&a->mu.full)||(a->screen==PHOTO_VIEW&&desktop_photo_expanded)));
+            if(full!=w->client_fullscreen){
                 if(full)xdg_toplevel_set_fullscreen(w->page.xdg_toplevel,NULL);
                 else xdg_toplevel_unset_fullscreen(w->page.xdg_toplevel);
-                w->media_fullscreen=full;
+                w->client_fullscreen=full;
             }
         }
         if(a->mu.full&&a->mu.controls&&a->now>=a->mu.controls_until)a->dirty=true;

@@ -95,7 +95,8 @@ class LocalPage(BaseHTTPRequestHandler):
         pass
 
 
-def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=None, theme="daylight"):
+def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=None, theme="daylight",
+             fullscreen=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -114,6 +115,8 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
                MAINLINE_SHELL_PROFILE="1",
                WLR_HEADLESS_OUTPUTS="2" if density else "1", GDK_BACKEND="wayland", GTK_USE_PORTAL="0",
                MAINLINE_SHELL_BROWSER_HOST_RULES="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+    if fullscreen:
+        env["MAINLINE_TEST_IDLE_SECONDS"] = "8"
     subprocess.run(["gdbus", "call", "--session", "--dest", "org.a11y.Bus",
                     "--object-path", "/org/a11y/bus", "--method", "org.freedesktop.DBus.Properties.Set",
                     "org.a11y.Status", "IsEnabled", "<true>"], env=env, capture_output=True, check=True, timeout=4)
@@ -121,7 +124,13 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
     root = Atspi.get_desktop(0)
     result = {}
     with ExitStack() as stack:
-        http = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), LocalPage))
+        if fullscreen:
+            from test_mobile_browser import Site, video_fixture
+            http = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Site))
+            http.views = []
+            http.video = video_fixture(runtime / "fullscreen.mp4")
+        else:
+            http = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), LocalPage))
         http.requests = []
         stack.callback(lambda: (artifacts / "http-requests.json").write_text(json.dumps(http.requests, indent=2) + "\n"))
         worker = threading.Thread(target=http.serve_forever, daemon=True)
@@ -154,6 +163,8 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
         pointer = stack.enter_context(closing(VirtualPointer(runtime, env)))
         app_env = dict(env, MAINLINE_SHELL_SIZE="680x620" if density else "540x520")
+        if fullscreen:
+            app_env["WAYLAND_DEBUG"] = "client"
         if density:
             app_env.update(WAYLAND_DEBUG="client", MAINLINE_MATERIAL_TRACE=str(artifacts / "material.log"),
                            MAINLINE_MATERIAL_TEXT="ceramic" if helper else "normal")
@@ -455,6 +466,83 @@ def exercise(stage, artifacts, check_4k, helper=False, density=False, reference=
         address_height = top.height
         result["chrome"] = {"address_height_lp": address_height, "toolbar_correct": True,
                             "first_gpu_presentation": gpu_frame}
+        if fullscreen:
+            trace = artifacts / "browser.log"
+            original = wait_for(window, "floating Browser", app)
+            content = page_box(original["rect"])
+            full_width, full_height = view_size
+            assert window()["rect"] == original["rect"]
+
+            def metrics(width, height, dom):
+                last = http.views[-1] if http.views else {}
+                return last if (last.get("width"), last.get("height"), last.get("fullscreen")) == (
+                    [str(width)], [str(height)], [str(dom).lower()]) else None
+
+            def full_view(dom, label):
+                def committed():
+                    state = window()
+                    if not state or not state["fullscreen"]:
+                        return None
+                    if state["rect"] != {"x": 0, "y": 0, "width": full_width, "height": full_height}:
+                        return None
+                    return metrics(full_width, full_height, dom)
+                state = wait_for(committed, label, app)
+                capture(label)
+                return state
+
+            def exit_fullscreen(label):
+                replay(("k 1 1", "k 1 0"))
+                def restored():
+                    state = window()
+                    return state and not state["fullscreen"] and state["id"] == original["id"] and \
+                        state["rect"] == original["rect"] and metrics(content["width"], content["height"], False)
+                return wait_for(restored, label, app)
+
+            wait_for(lambda: metrics(content["width"], content["height"], False) and
+                     http.views[-1]["ready"] == ["4"], "real Chromium video document buffered", app)
+            replay(("k 87 1", "k 87 0"))
+            f11 = full_view(False, "fullscreen-f11")
+            exit_fullscreen("Escape restored the F11 window")
+            click_control("Menu")
+            click_control("Full screen")
+            menu = full_view(False, "fullscreen-menu")
+            exit_fullscreen("Escape restored the menu window")
+
+            click(content["x"] + 75, content["y"] + 72)
+            wait_for(lambda: http.views and http.views[-1]["paused"] == ["false"], "video playing", app)
+            click(content["x"] + 75, content["y"] + 120)
+            dom = full_view(True, "fullscreen-dom")
+            wait_for(lambda: "create_inhibitor(" in trace.read_text(), "desktop video inhibitor", app)
+
+            def unlocked():
+                command = subprocess.run([control, "focus-output", OUTPUT], env=env, timeout=3,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return command.returncode == 0
+
+            start = time.monotonic()
+            while time.monotonic() - start < 16.25:
+                assert unlocked(), "the desktop locked while fullscreen video played"
+                time.sleep(.25)
+            played = time.monotonic() - start
+            last = metrics(full_width, full_height, True)
+            assert last and last["paused"] == ["false"] and float(last["time"][0]) >= 16, last
+            frame = capture("fullscreen-playing")
+            red, green, blue = frame.getpixel((full_width // 2, full_height // 2))
+            assert blue > 225 and red < 30 and green < 30, (red, green, blue)
+            restored = exit_fullscreen("Escape restored the DOM fullscreen window")
+            http.pause_video = True
+            wait_for(lambda: http.views[-1]["paused"] == ["true"] and http.views[-1]["ended"] == ["false"],
+                     "Chromium paused before the clip ended", app)
+            wait_for(lambda: re.search(r"zwp_idle_inhibitor_v1[#@]\d+\.destroy\(", trace.read_text()),
+                     "desktop inhibitor released", app)
+            released = time.monotonic()
+            wait_for(lambda: not unlocked(), "locked after the desktop Chromium pause", app, timeout=11)
+            result.update(f11=f11, menu=menu, dom=dom, restored=restored, last_playing=last,
+                          played_without_input_s=played, lock_after_release_s=time.monotonic()-released)
+            capture("fullscreen-video-locked")
+            (artifacts / "fullscreen-receipt.json").write_text(json.dumps(result, indent=2) + "\n")
+            print("PASS native desktop Chromium DOM fullscreen, F11, menu, Escape and video idle")
+            return
         page_ready("compact", 540, 520, time.monotonic())
         identifier = str(window()["id"])
         began = time.monotonic()
@@ -538,10 +626,11 @@ if __name__ == "__main__":
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--4k", dest="check_4k", action="store_true")
     parser.add_argument("--gpu", action="store_true", help="Use and verify the Shell glass GPU helper")
+    parser.add_argument("--fullscreen-video", action="store_true", help="Check all fullscreen routes with decoded video")
     parser.add_argument("--density", action="store_true", help="Move the Browser across mixed-DPI outputs")
     parser.add_argument("--density-reference", type=Path, help="Compare uniform double scale to a mixed-DPI result.json")
     parser.add_argument("--theme", choices=("daylight", "graphite", "aurora", "amoled"), default="daylight")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.check_4k, args.gpu,
-             args.density or bool(args.density_reference), args.density_reference, args.theme)
+             args.density or bool(args.density_reference), args.density_reference, args.theme, args.fullscreen_video)

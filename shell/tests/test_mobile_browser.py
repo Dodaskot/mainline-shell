@@ -211,7 +211,7 @@ class Site(BaseHTTPRequestHandler):
 
 def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, clipboard=False, direct_profile=False,
                 output_density=False, idle_video=None, desktop_control=None):
-    with tempfile.TemporaryDirectory(prefix='ml-browser.', dir='/tmp') as tmp, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix='mlb.') as tmp, ExitStack() as stack:
         work = Path(tmp)
         server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), Site))
         server.requests, server.views = [], []
@@ -225,7 +225,7 @@ def run_browser(stage, result, cpu, allow_sandbox_fallback=False, video=False, c
         for key in ('WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'SWAYSOCK', 'DBUS_SESSION_BUS_ADDRESS'):
             env.pop(key, None)
         for key in ('HOME', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME'):
-            directory = work / key.lower()
+            directory = work / ('run' if key == 'XDG_RUNTIME_DIR' else key.lower())
             directory.mkdir(mode=0o700)
             env[key] = str(directory)
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / 'lib/mainline-shell'), MAINLINE_SHELL_MOBILE_SCALE='2',

@@ -45,13 +45,13 @@ def make_media(home, work):
 
 def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscreen_scale=False, cpu=False,
              photo_scale=False, idle_video=None):
-    with tempfile.TemporaryDirectory(prefix="ml-mob-player.", dir="/tmp") as name, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="mlp.") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
         for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            directory = work / key.lower()
+            directory = work / ("run" if key == "XDG_RUNTIME_DIR" else key.lower())
             directory.mkdir(mode=0o700)
             env[key] = str(directory)
         home = Path(env["HOME"])

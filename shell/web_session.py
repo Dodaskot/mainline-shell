@@ -947,14 +947,12 @@ def serve(control, compositor, reader, writer, *, mobile=False, history=None, do
         call('Page.getNavigationHistory', reply=updated)
 
     def set_fullscreen(value):
-        """A page's own full screen. The phone shows it over the whole output (VN, then a viewport of
-        that size; V0 back); the PC keeps it in the window's page."""
+        """Tell the shell when to change the native viewport for DOM fullscreen."""
         nonlocal fullscreen
         if value == fullscreen:
             return
         fullscreen = value
-        if mobile:
-            send(b'VN' if value else b'V0')
+        send(b'VN' if value else b'V0')
 
     def set_dark(value):
         nonlocal dark
