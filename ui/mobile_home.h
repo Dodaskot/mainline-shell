@@ -312,6 +312,7 @@ static void mobile_app_card(App *a,Rect r,int id,int glyph,const char *title,con
     Rect lens=row?(Rect){r.x+9,r.y+5,38,38}:
                   (Rect){r.x+(r.w-MOBILE_APP_LENS_LP)/2,r.y+4,MOBILE_APP_LENS_LP,MOBILE_APP_LENS_LP};
     if(row)mobile_home_neutral_tile(a,r,id,14);
+    ml_optical_hit=r;
     mainline_app_lens(a,lens,mainline_app_lens_shape);
     int size=row?MOBILE_ICON_LP:MOBILE_APP_GLYPH_LP;
     int icon_x=row?r.x+16:lens.x+(lens.w-size)/2;
@@ -320,6 +321,7 @@ static void mobile_app_card(App *a,Rect r,int id,int glyph,const char *title,con
         if(!desktop_fixed_queue_image(a,glyph,icon_x,icon_y,size,ORANGE,entry->icon_path))
             desktop_app_icon(a,icon_x,icon_y,size,entry);
     }else mobile_fixed_icon(a,glyph,icon_x,icon_y,size,ORANGE);
+    ml_optical_hit=(Rect){0};
     Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+2,lens.y+lens.h+2,r.w-4,r.y+r.h-lens.y-lens.h-2};
     mobile_home_label(a,label,row?MOBILE_FONT_BODY:MOBILE_FONT_SECONDARY,2,TEXT,title,!row);
     desktop_app_lens_button(a,r,lens,id,title);

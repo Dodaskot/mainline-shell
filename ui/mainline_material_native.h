@@ -39,6 +39,7 @@
 #include "mainline_material_assets.h"
 #include "mainline_material_icons.h"
 #include "icon_glass_geometry.h"
+#include "icon_optical_motion.h"
 
 /* The same exact-size raster cache as applications' XDG vector art. */
 static const uint8_t *icon_raster(const char *path,int size);
@@ -46,6 +47,81 @@ static FILE *mainline_material_trace(void);
 
 static GgIcons *ml_glass_icon_recording;
 static int mainline_app_lens_shape=APP_LENS_CONTINUOUS;
+
+typedef struct {
+    const void *surface;
+    Rect mark;
+    char name[GG_ICON_NAME];
+    IconOpticalMotion motion;
+} MlOpticalTrack;
+
+static MlOpticalTrack ml_optical_tracks[32];
+static const void *ml_optical_surface;
+static Rect ml_optical_key;
+static Rect ml_optical_hit;
+static bool ml_optical_active;
+
+static void mainline_optical_begin(const void *surface,Rect key)
+{
+    ml_optical_surface=surface;
+    ml_optical_key=key;
+    ml_optical_hit=(Rect){0};
+    ml_optical_active=false;
+}
+
+static bool mainline_optical_end(void)
+{
+    ml_optical_surface=NULL;
+    ml_optical_key=ml_optical_hit=(Rect){0};
+    return ml_optical_active;
+}
+
+static void mainline_optical_forget(const void *surface)
+{
+    for(unsigned n=0;n<G_N_ELEMENTS(ml_optical_tracks);n++)
+        if(ml_optical_tracks[n].surface==surface)ml_optical_tracks[n]=(MlOpticalTrack){0};
+}
+
+static MlOpticalTrack *mainline_optical_track(App *a,const char *name,Rect mark,bool hovered,bool pressed)
+{
+    if(!ml_optical_surface)return NULL;
+    MlOpticalTrack *oldest=&ml_optical_tracks[0],*match=NULL;
+    for(unsigned n=0;n<G_N_ELEMENTS(ml_optical_tracks);n++){
+        MlOpticalTrack *track=&ml_optical_tracks[n];
+        if(track->surface==ml_optical_surface&&
+           !memcmp(&track->mark,&mark,sizeof(mark))&&!strcmp(track->name,name)){
+            match=track;
+            break;
+        }
+        if(track->motion.updated<oldest->motion.updated)oldest=track;
+    }
+    if(!match){
+        if(!hovered&&!pressed)return NULL;
+        match=oldest;
+        *match=(MlOpticalTrack){.surface=ml_optical_surface,.mark=mark};
+        snprintf(match->name,sizeof(match->name),"%s",name);
+    }
+    bool active=icon_optical_motion(&match->motion,hovered,pressed,a->now,a->animation!=ANIM_OFF);
+    ml_optical_active|=active;
+    if(!active&&!hovered&&!pressed)match->surface=NULL;
+    return match;
+}
+
+static void mainline_optical_trace(const GgIcon *icon,uint64_t time,float hover,float contact)
+{
+    static bool initialized;
+    static FILE *trace;
+    if(!initialized){
+        const char *path=getenv("MAINLINE_ICON_MOTION_TRACE");
+        if(path&&*path)trace=fopen(path,"a");
+        initialized=true;
+    }
+    if(trace){
+        fprintf(trace,"%s %" PRIu64 " %.5f %.5f %d %d %u\n",
+                icon->name,time,hover,contact,icon->x,icon->y,icon->size);
+        fflush(trace);
+    }
+}
 
 static bool mainline_record_glass_icon(App *a, const char *name, Rect mark, unsigned level)
 {
@@ -58,22 +134,29 @@ static bool mainline_record_glass_icon(App *a, const char *name, Rect mark, unsi
                    (inside(a->pressed_rect, cx, cy) || (a->preview && !a->pressed_rect.w &&
                    a->button_count && a->buttons[a->button_count-1].action==a->pressed_action &&
                    inside(a->buttons[a->button_count-1].r,cx,cy)));
-    bool hovered = desktop_pointer_over(a, mark);
-    float contact=pressed?1.f:0.f;
-    if(pressed&&a->animation!=ANIM_OFF&&a->now>=a->pressed_at){
-        float progress=fminf(1.f,(float)(a->now-a->pressed_at)/90.f);
-        contact=progress*progress*(3.f-2.f*progress);
+    if(pressed&&a->mouse_shown&&!inside(a->pressed_rect,a->mouse_x,a->mouse_y))pressed=false;
+    pressed|=ml_optical_key.w&&inside(ml_optical_key,cx,cy);
+    bool hovered=desktop_pointer_over(a,ml_optical_hit.w?ml_optical_hit:mark);
+    MlOpticalTrack *track=mainline_optical_track(a,name,mark,hovered,pressed);
+    float hover=track?CLAMP(track->motion.hover.value,0.f,1.f):(float)hovered;
+    float contact=track?CLAMP(track->motion.contact.value,0.f,1.f):(float)pressed;
+    int size=nx(mark.w),shrink=0,shift=0;
+    if(a->animation!=ANIM_OFF&&contact>0.f){
+        shrink=(int)lroundf(.02f*size*contact);
+        shift=(int)lroundf(1.5f*canvas_unit*contact);
+        if(shrink&&!ml_icon_geometry(name,size-shrink))shrink=0;
     }
     Bounds clip=canvas_bounds(a);
     GgIcon *icon = &icons->items[icons->count++];
     *icon = (GgIcon){
-        .x = nx(mark.x), .y = nx(mark.y), .size = nx(mark.w),
+        .x = nx(mark.x)+shrink/2, .y = nx(mark.y)+shrink/2+shift, .size = size-shrink,
         .clip = {clip.x0,clip.y0,clip.x1,clip.y1},
-        .depth = (hovered?1.18f:1.f)*(1.f-.33f*contact),
-        .lift = (hovered?1.23f:1.f)*(1.f-.48f*contact),
+        .depth = (1.f+.18f*hover)*(1.f-.33f*contact),
+        .lift = (1.f+.23f*hover)*(1.f-.48f*contact),
         .level = level,
     };
     snprintf(icon->name, sizeof(icon->name), "%s", name);
+    if(track)mainline_optical_trace(icon,a->now,hover,contact);
     FILE *trace=mainline_material_trace();
     if(trace)fprintf(trace,"%s %u %u masked GG\n",name,icon->size,icon->size);
     return true;

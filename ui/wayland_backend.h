@@ -1498,6 +1498,10 @@ static uint32_t shell_wl_edit_shortcut(uint32_t key,uint32_t raw_key){
 static void shell_wl_key_press(App *a, uint32_t key) {
     desktop_focus_visible = true;
     key_event(a, key, 1);
+    if((key==KEY_ENTER||key==KEY_KPENTER)&&a->pointer_down&&a->pressed_action){
+        shell_wl.page.optical_key=a->pressed_rect;
+        shell_wl.page.optical_key_until=a->now+90u;
+    }
     if (key == KEY_UP || key == KEY_DOWN) desktop_apps_remember_focus(a, a->focus);
 }
 
@@ -2544,7 +2548,9 @@ static void shell_wl_render(App *a,bool live){
         !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
     gg_page_icons.count=0;
     ml_glass_icon_recording=fixed_defer_ink&&gg.masked_icons?&gg_page_icons:NULL;
+    mainline_optical_begin(&shell_wl.page,a->now<shell_wl.page.optical_key_until?shell_wl.page.optical_key:(Rect){0});
     render(a);
+    shell_wl.page.optics_animating=mainline_optical_end();
     ml_glass_icon_recording=NULL;
     fixed_defer_ink=false;
     desktop_file_defer_ink=false;
@@ -3580,7 +3586,8 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(desktop_home_fixed(a)||(mobile_home_fixed(a)&&desktop_state.view==0))
             native_home_resources_tick(a);
         animation_demo_tick(a);
-        if(a->pointer_down||a->kinetic.active||recents_animating(a)||mobile_overview_animating(a)||mobile_dock_animating(a))a->dirty=true;
+        if(a->pointer_down||a->kinetic.active||recents_animating(a)||mobile_overview_animating(a)||mobile_dock_animating(a)||
+           w->page.optics_animating)a->dirty=true;
         if(a->qs.visible&&!a->pointer_down&&!a->qs.dragging&&a->qs.target>0){
             int height=desktop_panel_height(a);
             if(a->qs.target!=height)qs_settle(a,(float)height);
@@ -3640,6 +3647,7 @@ static int wayland_run(App*a,bool layer,unsigned smoke_frames,const char*gpu_hel
         if(smoke_frames&&w->page.callbacks>=smoke_frames)break;
         int timeout=a->pointer_down||a->kinetic.active||a->tr.active||a->tr.armed||w->repeat_at||w->window_light.active||
             recents_animating(a)||mobile_overview_animating(a)||mobile_dock_animating(a)||animation_demo_active(a)||desktop_settings_motion_busy()||
+            w->page.optics_animating||
             shell_wl_surfaces_busy()?16:(a->job.pid||terminal_session_open(a)?40:100);
         if(!shell_wl_wait(timeout)){fprintf(stderr,"mainline-shell: Wayland connection ended: %s\n",strerror(errno));rc=1;break;}
     }

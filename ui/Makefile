@@ -8,7 +8,7 @@ CROSS_COMPILE ?= aarch64-linux-gnu-
 ARM64_TUNE ?= -O3 -mcpu=cortex-a76 -fno-semantic-interposition
 UI_HEADERS = mainline_material_assets.h mainline_material_native.h mainline_material_icons.h shell_ui.h gpu/glass_gpu_proto.h glass_dma_ui.h motion_sample.h glass_trace.h web_ui.h sound_ui.h motion_ui.h aero_ui.h aero_media_ui.h $(wildcard font_w7.h) photo_ui.h stb_image.h android_tools_types.h android_tools_ui.h android_session_ui.h automount_ui.h android_format_ui.h android_data_backup_ui.h androidlog_ui.h updates_ui.h json_min.h font_data.h font_extra.h glass_font_data.h clock_font.h native_canvas.h i18n_data.h flash_ui.h theme.h theme_file_format.h theme_files.h theme_editor.h theme_assets.h kinetic_scroll.h terminal_model.h terminal_ui.h terminal_font.h systems_ui.h install_types.h install_ui.h wifi_ui.h installer_ui.h images_ui.h adb_ui.h packages_ui.h identity_ui.h android_plan_ui.h wipe_ui.h android_ui.h card_ui.h copies_ui.h source_ui.h screenshot_ui.h charger_ui.h shells_ui.h locale_ui.h zones_data.h app_icons_data.h tux_data.h linuxdata_ui.h \
 	qs_types.h shade_ui.h media_ui.h media_client.h player_ui.h bluetooth_ui.h file_install_ui.h recents_ui.h
-UI_HEADERS += app_lens_shape.h keyboard_rows.h battery_probe.h glass_scanout_ui.h glass_scanout_client.h gpu/glass_scanout_proto.h browser_portal_geometry.h
+UI_HEADERS += app_lens_shape.h icon_optical_motion.h keyboard_rows.h battery_probe.h glass_scanout_ui.h glass_scanout_client.h gpu/glass_scanout_proto.h browser_portal_geometry.h
 
 all: a22x-recovery-ui
 

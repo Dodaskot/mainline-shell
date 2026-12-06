@@ -961,11 +961,13 @@ static void desktop_apps_card(App *a,Rect card,int id,int glyph,
                               const char *name,const DesktopApp *entry){
     const int size=36,x=card.x+(card.w-size)/2,y=card.y+24;
     Rect lens={card.x+(card.w-56)/2,card.y+14,56,56};
+    ml_optical_hit=card;
     mainline_app_lens(a,lens,mainline_app_lens_shape);
     if(entry&&entry->has_icon){
         if(!desktop_fixed_queue_image(a,glyph,x,y,size,ORANGE,entry->icon_path))desktop_app_icon(a,x,y,size,entry);
     }
     else desktop_home_card_icon(a,glyph,x,y,size,ORANGE);
+    ml_optical_hit=(Rect){0};
     desktop_fixed_label(a,(Rect){card.x+12,card.y+67,card.w-24,48},DESKTOP_FONT_TITLE,2,20,true,TEXT,name);
     desktop_app_lens_button(a,card,lens,id,name);
     button_glyph(a,id,glyph);

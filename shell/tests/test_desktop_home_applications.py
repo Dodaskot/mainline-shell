@@ -28,7 +28,8 @@ MODES = {
 BUILTINS = ("Files", "Browser", "Terminal", "Player")
 
 
-def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=False, theme="daylight"):
+def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=False, theme="daylight",
+             icon_motion=False):
     import gi
     gi.require_version("Atspi", "2.0")
     from gi.repository import Atspi, GLib
@@ -44,7 +45,7 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
     env.pop("MAINLINE_SHELL_SESSION_PROFILE", None)
     config = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"
     config.mkdir(parents=True, mode=0o700)
-    settings = {"theme": theme, "language": 0, "effects": 2, "animation": 5}
+    settings = {"theme": theme, "language": 0, "effects": 2, "animation": 0 if icon_motion else 5}
     if density:
         settings["glass_motion"] = False
     (config / "settings.json").write_text(json.dumps(settings))
@@ -114,9 +115,11 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
                                                         stdout=subprocess.PIPE, text=True, bufsize=1))
         stack.callback(keyboard.terminate)
         assert select.select([keyboard.stdout], [], [], 4)[0] and keyboard.stdout.readline().strip() == "ready"
+        motion_log = out / "icon-motion.log"
         client = stack.enter_context(process([stage / "bin/mainline-shell", "--desktop-page", "home"],
                                              dict(env, MAINLINE_SHELL_PROFILE="1", WAYLAND_DEBUG="client",
                                                   MAINLINE_MATERIAL_TRACE=str(out / "material.log"),
+                                                  MAINLINE_ICON_MOTION_TRACE=str(motion_log) if icon_motion else "",
                                                   MAINLINE_MATERIAL_TEXT="ceramic" if gpu else "normal",
                                                   XDG_DATA_DIRS=str(app_data)),
                                              out / "home.log"))
@@ -326,11 +329,71 @@ def exercise(stage, out, mode, measure_only, density=False, reference=None, gpu=
                 return None
 
             original = wait_for(floating_home, "native floating Home with both panels mapped", client)
-        click("Search applications")
+        if icon_motion:
+            search = wait_for(lambda: controls().get("Search applications"), "Home search control", client)
+            assert search.do_action(0)
+            wait_for(lambda: box("Back") and box("Browser"), "Applications finished opening", client)
+        else:
+            click("Search applications")
         wait_for(lambda: (card := box("Files")) and card[1] < original["rect"]["height"] // 2,
                  "Applications inside Home", client)
-        if not measure_only:
+        if not measure_only and not icon_motion:
             wait_for(lambda: box("Sample application 00"), "first indexed application", client)
+        if icon_motion:
+            from PIL import Image, ImageChops
+
+            bounds = window()["rect"]
+            x, y, width, _ = geometry(("Browser",))["Browser"]
+            center = bounds["x"] + x + width // 2, bounds["y"] + y + 42
+            crop = f"{center[0]-37},{center[1]-37} 74x74"
+            samples = {}
+
+            def sample(name):
+                path = out / f"icon-{name}.png"
+                run("grim", "-g", crop, path)
+                with Image.open(path) as frame:
+                    samples[name] = frame.convert("RGB")
+
+            def poses():
+                if not motion_log.exists():
+                    return []
+                return [(int(t), float(hover), float(press), int(px), int(py), int(edge))
+                        for label, t, hover, press, px, py, edge in
+                        (line.split() for line in motion_log.read_text().splitlines() if line.startswith("browser "))
+                        if label == "browser"]
+
+            away = bounds["x"] + 4, bounds["y"] + 60
+            move(*away)
+            time.sleep(.28)
+            sample("rest")
+            move(*center)
+            sample("hover-entry")
+            wait_for(lambda: any(hover > .98 and not contact for _, hover, contact, *_ in poses()),
+                     "hover reaches the optical endpoint", client)
+            sample("hover")
+            pointer.send("press")
+            sample("press-entry")
+            wait_for(lambda: any(contact > .98 for _, _, contact, *_ in poses()),
+                     "press reaches the optical endpoint", client)
+            sample("pressed")
+            previous = len(poses())
+            move(*away)
+            pointer.send("release")
+            sample("release-entry")
+            wait_for(lambda: any(not hover and not contact for _, hover, contact, *_ in poses()[previous:]),
+                     "canceled press returns to optical rest", client)
+            sample("released")
+            observations = poses()
+            assert sum(0 < hover < .98 for _, hover, _, *_ in observations) >= 3, observations
+            assert sum(0 < press < .98 for _, _, press, *_ in observations[:previous]) >= 2, observations
+            assert sum(0 < press < .98 for _, _, press, *_ in observations[previous:]) >= 2, observations
+            for name in ("hover", "pressed"):
+                assert ImageChops.difference(samples[name], samples["rest"]).getbbox(), name
+            assert not ImageChops.difference(samples["released"],samples["rest"]).getbbox()
+            assert box("Browser") and box("Search applications")
+            (out / "icon-motion.json").write_text(json.dumps({"poses": observations, "output": display(),
+                                                               "crop": crop, "canceled": True}, indent=2) + "\n")
+            return
         capture("floating")
         manage("maximize")
         wait_for(lambda: window()["maximized"] and (measure_only or window()["rect"] == workarea()) and
@@ -410,8 +473,11 @@ if __name__ == "__main__":
     parser.add_argument("--density", action="store_true", help="Move Home across mixed-DPI outputs")
     parser.add_argument("--density-reference", type=Path, help="Compare at uniform double scale to a mixed-DPI result.json")
     parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--icon-motion", action="store_true", help="Capture live Browser glyph hover, press and cancellation")
     parser.add_argument("--theme", choices=("daylight", "graphite", "aurora", "amoled"), default="daylight")
     args = parser.parse_args()
+    if args.icon_motion and (not args.gpu or args.mode != "qhd" or args.measure_only or args.density or args.density_reference):
+        parser.error("--icon-motion requires the native QHD Maximum test")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.mode, args.measure_only,
-             args.density or bool(args.density_reference), args.density_reference, args.gpu, args.theme)
+             args.density or bool(args.density_reference), args.density_reference, args.gpu, args.theme, args.icon_motion)
