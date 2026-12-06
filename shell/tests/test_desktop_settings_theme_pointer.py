@@ -306,11 +306,17 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
                 small = body.resize((max(1, body.width // 4), max(1, body.height // 4)), Image.Resampling.BOX)
                 pixels = list(small.get_flattened_data())
                 accent = rgb(PALETTES[theme]["accent"])
-                accent_pixels = sum(1 for pixel in body.get_flattened_data() if distance(pixel, accent) < 36)
+                # Match the artwork after Maximum glass mixes the neutral lower
+                # client into the window. Some unmasked foreground stays solid.
+                coverage = 190 / 255
+                glass_accent = tuple(round(channel * coverage + backdrop * 255 * (1 - coverage))
+                                     for channel, backdrop in zip(accent, FIXTURE_RGB))
+                accent_pixels = sum(1 for pixel in body.get_flattened_data()
+                                    if min(distance(pixel, accent), distance(pixel, glass_accent)) < 36)
                 mean = tuple(round(statistics.fmean(pixel[c] for pixel in pixels), 1) for c in range(3))
                 return {"median_rgb": median_color(pixels), "mean_rgb": mean,
                         "mean_luma": round(luma(mean), 1),
-                        "accent_rgb": accent, "accent_pixels": accent_pixels}
+                        "accent_rgb": accent, "glass_accent_rgb": glass_accent, "accent_pixels": accent_pixels}
 
         def theme_matches(measure, theme):
             median = measure["median_rgb"]
@@ -322,7 +328,8 @@ def run_session(stage, output, mode, size, lib, runtime, prefs, env, physical, t
                         measure["accent_pixels"] > 150)
             if theme == "aurora":
                 return luma(median) < 90 and median[2] - median[0] >= 12 and measure["accent_pixels"] > 150
-            return max(median) <= 14 and measure["accent_pixels"] > 150
+            # Maximum glass gives pure black up to 33 levels of the mid-grey fixture.
+            return max(median) <= 38 and max(median) - min(median) <= 6 and measure["accent_pixels"] > 150
 
         def text_contrast(path, words, labels):
             image, _ = window_pixels(path)

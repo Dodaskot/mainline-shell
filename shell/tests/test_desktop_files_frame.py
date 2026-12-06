@@ -238,12 +238,12 @@ def exercise(stage, output, theme, mode, gpu, rapid_caption):
     (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     assert buffers and all(fmt == "0" for _, _, fmt in buffers), report["surface_buffers"]
     assert not gpu or report["gpu_active"], files_log
-    if theme == "daylight":
-        # A visible, bounded share of the lower scene should reach the floating Daylight body.
-        assert 12 <= report["file_row"]["mean_rgb_delta"] <= 34, report["file_row"]
-        assert report["file_row"]["max_rgb_delta"] <= 34, report["file_row"]
-    else:
-        assert report["file_row"]["max_rgb_delta"] <= 1, report["file_row"]
+    # The fixture selects Maximum. The row pane retains coverage 208/255
+    # over the two source colors, so the measured delta should be ~40.5.
+    row = report["file_row"]
+    target = max(abs(a - b) for a, b in zip(*COLORS)) * (255 - 208) / 255
+    assert abs(row["mean_rgb_delta"] - target) <= 2, row
+    assert row["max_rgb_delta"] <= target + 2, row
     for state in ("windowed", "maximized", "restored"):
         assert all(max(errors) <= 1 for errors in results[state]["wallpaper_error"]), (state, results[state])
         assert min(results[state]["antialias_pixels"]) >= 3, (state, results[state])
