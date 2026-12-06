@@ -1057,15 +1057,38 @@ static void desktop_show(App*a,int view){
 #include "mobile_bluetooth_pairing.h"
 #include "mobile_link_info.h"
 #include "mobile_pip.h"
+static const char *desktop_caption_artwork(int glyph)
+{
+    switch(glyph){
+    case FILE_INK_CAPTION_MIN: return "gtk-caption-minimize";
+    case FILE_INK_CAPTION_MAX: return "gtk-caption-maximize";
+    case FILE_INK_CAPTION_RESTORE: return "gtk-caption-restore";
+    case FILE_INK_CAPTION_CLOSE: return "gtk-caption-close";
+    default: return NULL;
+    }
+}
+
+static int desktop_caption_glyph(int action)
+{
+    if(action==D_CAPTION_CLOSE)return FILE_INK_CAPTION_CLOSE;
+    if(action==D_CAPTION_MIN)return FILE_INK_CAPTION_MIN;
+    return desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+}
+
+static bool desktop_caption_record(App *a,Rect key,Rect mark,int glyph)
+{
+    Rect saved=ml_optical_hit;
+    ml_optical_hit=key;
+    bool drawn=mainline_record_glass_icon(a,desktop_caption_artwork(glyph),mark,255);
+    ml_optical_hit=saved;
+    return drawn;
+}
+
 static void desktop_caption_icon(App *a, Rect button, int action, int size, uint32_t c)
 {
     int x=button.x+(button.w-size)/2,y=button.y+(button.h-size)/2;
-    /* the glass caption artwork, Restore while maximized; a hot Close keeps its vector on the red glow */
-    /* Close's artwork is red; at rest the cross is the caption's dark ink like its neighbours (the renders 00/01/05),
-       so Close always takes its vector: dark on the light key, red on the red glow. */
-    if(action!=D_CAPTION_CLOSE&&
-       mainline_material_draw_named(a,action==D_CAPTION_MIN?"gtk-caption-minimize":
-                                    desktop_caption_maximized?"gtk-caption-restore":"gtk-caption-maximize",x,y,size,c))return;
+    const char *name=desktop_caption_artwork(desktop_caption_glyph(action));
+    if(mainline_material_draw_named(a,name,x,y,size,c))return;
     uint32_t transmitted=glass_icon_cover_tint(a,(Rect){x,y,size,size});
     if(transmitted&&!glass_max_gpu())c=mix_rgb(c,transmitted,ui_effects==FX_MAX?42u:26u);
     switch (action) {
@@ -1144,9 +1167,10 @@ static void desktop_fixed_caption(App *a,const char *title,int glyph,int control
             if(desktop_pc_glass())desktop_solid_pane(key,12);
         }
         else if(!desktop_caption_key(a,key,12))desktop_settings_tile(a,key,id,12,-1);
-        const int symbol=id==D_CAPTION_CLOSE?FILE_INK_CAPTION_CLOSE:id==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
-            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
-        if(!fixed||!desktop_fixed_queue_symbol(a,symbol,key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,ink))
+        const int symbol=desktop_caption_glyph(id);
+        Rect mark={key.x+(key.w-22)/2,key.y+(key.h-22)/2,22,22};
+        if(!desktop_caption_record(a,key,mark,symbol)&&
+           (!fixed||!desktop_fixed_queue_symbol(a,symbol,mark.x,mark.y,mark.w,ink)))
             desktop_caption_icon(a,key,id,22,ink);
         if(home)desktop_home_control(a,key,id,tr(labels[n]),-1);
         else if(settings)
@@ -1219,10 +1243,10 @@ static void desktop_caption(App *a)
         }
         if (ui_effects != FX_OFF && !desktop_pc_glass())
             veil(a, (Rect){key.x+13,key.y+4,key.w-26,3}, 2, 0xffffffu, fx_light() ? 128u : 77u);
-        const int glyph=close?FILE_INK_CAPTION_CLOSE:action==D_CAPTION_MIN?FILE_INK_CAPTION_MIN:
-            desktop_caption_maximized?FILE_INK_CAPTION_RESTORE:FILE_INK_CAPTION_MAX;
+        const int glyph=desktop_caption_glyph(action);
         const Rect symbol={key.x+(key.w-34)/2,key.y+(key.h-34)/2,34,34};
-        if(!desktop_file_queue_ink(a,symbol,glyph,ink))desktop_caption_icon(a,key,action,34,ink);
+        if(!desktop_caption_record(a,key,symbol,glyph)&&!desktop_file_queue_ink(a,symbol,glyph,ink))
+            desktop_caption_icon(a,key,action,34,ink);
         register_labeled_button(a, key, action, true, 0, tr(labels[n]));
         if (hover && !a->mouse_down) hint = labels[n];
     }

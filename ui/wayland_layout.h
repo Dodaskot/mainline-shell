@@ -1186,6 +1186,8 @@ static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,cons
         if(!layout_fixed_raster(layout,grid,symbol->box,symbol->clip,&box,&clip))continue;
         int glyph=symbol->glyph;
         const char *name=mainline_material_icon_name(glyph);
+        const char *caption=desktop_caption_artwork(glyph);
+        if(caption)name=caption;
         switch(glyph){
         case FIXED_BROWSER_MENU: name="more-horizontal"; break;
         case FIXED_BROWSER_RELOAD: name="reload"; break;
@@ -1193,9 +1195,6 @@ static void layout_fixed_symbols(const ShellLayout *layout,uint32_t *pixels,cons
         case FIXED_BROWSER_DARK: name="gtk-moon"; break;
         case FIXED_HOME_CAPTION: name="home-grid-caption"; break;
         case ICON_THEME: name="appearance-cube"; break;
-        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
-        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
-        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
         }
         int size=MIN(box.w,box.h);
         box=(Rect){box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};
@@ -1274,8 +1273,10 @@ static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const Sh
         }
         const int glyph=part->glyph;
         const bool flat=glyph==FILE_INK_SORT_CHEVRON||glyph==FILE_INK_MORE||glyph==FILE_INK_NEW_FOLDER||
-                        glyph==FILE_INK_ROW_MORE||glyph==FILE_INK_CAPTION_CLOSE;
+                        glyph==FILE_INK_ROW_MORE;
         const char *name=part->glyph==FILE_INK_TYPE?part->artwork:mainline_material_icon_name(glyph);
+        const char *caption=desktop_caption_artwork(glyph);
+        if(caption)name=caption;
         switch(glyph){
         case FILE_INK_LIST: name="list-view"; break;
         case FILE_INK_GRID: name="grid-view"; break;
@@ -1283,10 +1284,6 @@ static void layout_files_ink(const ShellLayout *layout,uint32_t *pixels,const Sh
         case FILE_INK_MORE: name="folder-actions"; break;
         case FILE_INK_ROW_MORE: name="row-actions"; break;
         case FILE_INK_NEW_FOLDER: name="new-folder-icon"; break;
-        case FILE_INK_CAPTION_MIN: name="gtk-caption-minimize"; break;
-        case FILE_INK_CAPTION_MAX: name="gtk-caption-maximize"; break;
-        case FILE_INK_CAPTION_RESTORE: name="gtk-caption-restore"; break;
-        case FILE_INK_CAPTION_CLOSE: name="caption-close"; break;
         }
         const int size=MIN(box.w,box.h);
         const Rect icon_box={box.x+(box.w-size)/2,box.y+(box.h-size)/2,size,size};

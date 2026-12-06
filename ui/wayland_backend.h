@@ -2574,7 +2574,9 @@ static void shell_wl_render(App *a,bool live){
          mobile_settings_leaf_fixed(a)||mobile_browser_fixed(a))&&
         !w7_on()&&!a->toast_until&&!a->qs.visible&&!a->web_menu&&
         !sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a)&&!a->bt.pairing_kind;
-    ml_glass_icon_recording=(fixed_defer_ink||mobile_icons)&&gg.masked_icons?&gg_page_icons:NULL;
+    bool files_icons=live&&desktop_file_workspace(a)&&!desktop_file_fixed_dialog(a)&&!desktop_file_fixed_menu(a)&&
+        !w7_on()&&!sound_overlay_active(a)&&!pip_shown(a)&&!web_float_visible(a);
+    ml_glass_icon_recording=(fixed_defer_ink||mobile_icons||files_icons)&&gg.masked_icons?&gg_page_icons:NULL;
     mainline_optical_begin(&shell_wl.page,a->now<shell_wl.page.optical_key_until?shell_wl.page.optical_key:(Rect){0});
     render(a);
     shell_wl.page.optics_animating=mainline_optical_end();
