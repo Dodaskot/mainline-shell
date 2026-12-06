@@ -43,7 +43,8 @@ def make_media(home, work):
     return alsa
 
 
-def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscreen_scale=False, cpu=False):
+def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscreen_scale=False, cpu=False,
+             photo_scale=False):
     with tempfile.TemporaryDirectory(prefix="ml-mob-player.", dir="/tmp") as name, ExitStack() as stack:
         work = Path(name)
         env = os.environ.copy()
@@ -60,13 +61,13 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
         env.update(MAINLINE_SHELL_LIBDIR=str(stage / "lib/mainline-shell"), MAINLINE_SHELL_MOBILE_SCALE="2",
                    LANG="C.UTF-8", LC_ALL="C.UTF-8", GIO_USE_VFS="local", ALSA_CONFIG_PATH=str(make_media(home, work)),
                    PULSE_SERVER=f"unix:{work}/absent-pulse", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={work}/absent-system")
-        if fullscreen_scale:
+        if fullscreen_scale or photo_scale:
             env.update(MAINLINE_SHELL_PROFILE="1", WAYLAND_DEBUG="client")
         if cpu:
             env["MAINLINE_SHELL_GPU"] = "0"
         session = stack.enter_context(process([stage / "bin/mainline-shell-mobile", "--headless-test"], env,
                                               result / "session.log"))
-        if fullscreen_scale:
+        if fullscreen_scale or photo_scale:
             env.pop("WAYLAND_DEBUG")
         runtime = Path(env["XDG_RUNTIME_DIR"])
         display = wait_for(lambda: next((path for path in runtime.glob("ml-mobile.*/wayland-*") if path.is_socket()), None),
@@ -155,6 +156,20 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
             (result / (label + ".json")).write_text(json.dumps(output(), indent=2))
             return path
 
+        trace = result / "session.log"
+
+        def density_presentation(offset, scale):
+            with trace.open("rb") as log:
+                log.seek(offset)
+                events = log.read().decode(errors="replace")
+            frames = re.findall(r"^shell-profile presented frame=(\d+) ", events, re.M)
+            if not frames:
+                return None
+            frame = int(frames[-1])
+            glass = re.search(rf"^shell-profile glass frame={frame} .* canvas_scale={round(120 * scale)} ",
+                              events, re.M)
+            return (frame, bool(glass)) if cpu or glass else None
+
         def word(label, name, band=None):
             path = screen(label)
             tsv = subprocess.check_output(["tesseract", path, "stdout", "--psm", "11", "tsv"], text=True,
@@ -216,6 +231,85 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
             os.kill(renderer, signal.SIGUSR2)
             click("Files", "Home")
             folder(name)
+
+        if photo_scale:
+            home_folder("Pictures")
+            click("Frame.png")
+            wait_for(lambda: (entry := node("Photo info")) and entry[-1], "completed photo decode", session)
+            pose("0", (640, 360))
+            names = ("Back", "Photo info", "Rotate photo", "Zoom photo")
+            phases = []
+
+            def change_scale(percentage):
+                scale = percentage / 100
+                size = (round(800 * scale), round(360 * scale))
+                offset = trace.stat().st_size
+                run("wlr-randr", "--output", output()["name"], "--scale", str(scale),
+                    "--custom-mode", f"{size[0]}x{size[1]}@60Hz")
+                wait_for(lambda: (output()["rect"]["width"], output()["rect"]["height"]) == (800, 360),
+                         "fixed logical photo viewport", session)
+
+                frame, _ = wait_for(lambda: density_presentation(offset, scale),
+                                    f"presented photo at {percentage}%", session)
+                return scale, size, frame
+
+            def painted_photo(label, scale, size, expected):
+                with Image.open(screen(label)) as captured:
+                    if captured.size != size:
+                        return None
+                    picture = captured.convert("RGB")
+                    row = picture.crop((0, picture.height // 2, picture.width, picture.height // 2 + 1))
+                    red, green, blue = row.split()
+                    mask = ImageChops.multiply(*(ImageChops.subtract(green, other).point(
+                        lambda value: 255 if value > 65 else 0) for other in (red, blue)))
+                    box = mask.getbbox()
+                    if not box or any(abs(actual - logical * scale) > 2 * scale
+                                      for actual, logical in zip((box[0], box[2]), expected)):
+                        return None
+                    black = [row.getpixel((round(x * scale), 0)) for x in (24, 776)]
+                    if expected[0] and black != [(0, 0, 0)] * 2:
+                        return None
+                    return [box[0], box[2]]
+
+            for percentage in (200, 125, 150, 100, 200):
+                scale, size, frame = change_scale(percentage)
+                layout = {name: target(name)[:4] for name in names}
+                if phases:
+                    assert layout == phases[0]["controls_lp"], (percentage, layout, phases[0]["controls_lp"])
+                assert all(w == 48 and h == 48 for _, _, w, h in layout.values()), layout
+                label = f"photo-density-{len(phases)}-{percentage}"
+                bounds = wait_for(lambda: painted_photo(label, scale, size, (130, 670)),
+                                  "decoded image fitted to the same viewport", session)
+                phases.append({"percentage": percentage, "size_px": size, "photo_row_px": bounds,
+                               "controls_lp": layout, "frame": frame})
+                (result / "photo-density-receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+
+            scale, size, _ = change_scale(125)
+            click("Zoom photo")
+            target("Fit photo")
+            assert wait_for(lambda: painted_photo("photo-zoom-125", scale, size, (0, 800)),
+                            "zoomed image fills the fractional viewport", session)
+            scale, size, _ = change_scale(150)
+            target("Fit photo")
+            wait_for(lambda: painted_photo("photo-zoom-150", scale, size, (0, 800)),
+                     "zoom kept after changing DPI", session)
+            click("Fit photo")
+            wait_for(lambda: painted_photo("photo-fit-again", scale, size, (130, 670)),
+                     "fit restored after zooming", session)
+            click("Rotate photo")
+            rotated = wait_for(lambda: painted_photo("photo-rotated-150", scale, size, (280, 520)),
+                               "rotated photo retained at fractional DPI", session)
+            click("Photo info")
+            target("Close info")
+            assert target("Set as background")[-1]
+            wait_for(lambda: word("photo-info-150", "2880") and word("photo-info-150", "1920"),
+                     "original dimensions after rotating the photo", session)
+            click("Close info")
+            click("Back")
+            target("Frame.png", "Files")
+            screen("photo-returned-files")
+            return {"photo_scale": phases, "zoom_survived_scale_change": True, "rotated_row_px": rotated,
+                    "returned_to_files": True, "cpu_requested": cpu}
 
         wait_for(lambda: node("Player", "Home"), "Player on the first Home frame", session, timeout=startup_timeout)
         click("Player", "Home")
@@ -336,7 +430,6 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
         if fullscreen_scale:
             phases = []
             initial_controls = None
-            trace = result / "session.log"
             names = ("Exit full screen", "Play", "Playback position")
 
             def fullscreen_controls():
@@ -362,17 +455,10 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
                     layout = fullscreen_controls()
                     if not layout:
                         return None
-                    with trace.open("rb") as log:
-                        log.seek(offset)
-                        events = log.read().decode(errors="replace")
-                    presented = re.findall(r"^shell-profile presented frame=(\d+) ", events, re.M)
-                    if not presented:
+                    frame = density_presentation(offset, scale)
+                    if not frame:
                         return None
-                    frame_id = int(presented[-1])
-                    gpu = re.search(rf"^shell-profile glass frame={frame_id} .* canvas_scale={round(120 * scale)} ",
-                                    events, re.M)
-                    if not cpu and not gpu:
-                        return None
+                    frame_id, gpu = frame
                     label = f"density-{len(phases)}-{percentage}"
                     region = fit(label, "blue", False)
                     with Image.open(result / f"{label}.png") as picture:
@@ -392,7 +478,7 @@ def exercise(stage, control, result, pip_only=False, startup_timeout=12, fullscr
                             if max(control[:2]) < 70:
                                 return None
                     return {"percentage": percentage, "size_px": size, "video_bounds_px": region,
-                            "samples_rgb": marks, "controls_lp": layout, "frame": frame_id, "gpu": bool(gpu)}
+                            "samples_rgb": marks, "controls_lp": layout, "frame": frame_id, "gpu": gpu}
 
                 phase = wait_for(painted_frame, f"presented paused movie at {percentage}%", session, timeout=15)
                 layout = phase["controls_lp"]
@@ -515,15 +601,18 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pip-only", action="store_true", help="Exercise playback and picture-in-picture placement")
     mode.add_argument("--fullscreen-scale", action="store_true", help="Change DPI with a paused fullscreen video")
+    mode.add_argument("--photo-scale", action="store_true", help="Change DPI while viewing, zooming and rotating a photo")
     parser.add_argument("--cpu", action="store_true", help="Disable the GPU glass helper")
     parser.add_argument("--startup-timeout", type=float, default=12, help="Seconds to allow for the first UI frame")
     args = parser.parse_args()
     args.results.mkdir(parents=True, exist_ok=True)
     report = exercise(args.stage.resolve(), args.desktop_control.resolve(), args.results.resolve(), args.pip_only,
-                      args.startup_timeout, args.fullscreen_scale, args.cpu)
+                      args.startup_timeout, args.fullscreen_scale, args.cpu, args.photo_scale)
     (args.results / "receipt.json").write_text(json.dumps(report, indent=2) + "\n")
     if args.fullscreen_scale:
         print("PASS native mobile Player fullscreen DPI, letterbox and paused restore")
+    elif args.photo_scale:
+        print("PASS native mobile Photo viewer DPI, fit, zoom and rotation")
     elif args.pip_only:
         print("PASS native mobile PiP")
     else:
