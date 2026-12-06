@@ -3045,6 +3045,60 @@ static void shell_wl_browser_frame(const App *a,ShellWlBuffer *buffer,const Shel
     }
 }
 
+static void shell_wl_browser_tab_motion(App *a,ShellWlBuffer *buffer,const ShellRasterGrid *grid){
+    if(!a->web_tab_motion.from)return;
+    if(a->animation==ANIM_OFF||a->web_grid||a->web_menu||a->web_fullscreen||!web_page_shown(a)||
+       (!mobile_browser_fixed(a)&&!desktop_browser_fixed(a))){
+        web_tab_motion_clear(a);
+        return;
+    }
+    bool ready=mobile_browser_fixed(a)?mobile_browser_live_frame(a):desktop_browser_live_frame(a);
+    uint64_t now=a->now;
+    if(!a->web_tab_motion.started&&ready)a->web_tab_motion.started=now;
+    uint64_t elapsed=a->web_tab_motion.started?now-a->web_tab_motion.started:0;
+    if(elapsed>=WEB_TAB_MOTION_MS||(!a->web_tab_motion.started&&now-a->web_tab_motion.armed>WEB_TAB_MOTION_WAIT_MS)){
+        web_tab_motion_clear(a);
+        return;
+    }
+    Rect box=layout_raster_box(grid,shell_wl_browser_viewport(a));
+    if(box.w<1||box.w>8192||box.h<1||box.x<0||box.y<0||
+       box.x>buffer->width-box.w||box.y>buffer->height-box.h||(size_t)box.w*box.h>WEB_TAB_MOTION_PIXELS){
+        web_tab_motion_clear(a);
+        return;
+    }
+    if(a->web_tab_motion.shown_width!=box.w||a->web_tab_motion.shown_height!=box.h){
+        free(a->web_tab_motion.shown);
+        a->web_tab_motion.shown=malloc((size_t)box.w*box.h*sizeof(uint32_t));
+        a->web_tab_motion.shown_width=box.w;a->web_tab_motion.shown_height=box.h;
+    }
+    float t=(float)elapsed/WEB_TAB_MOTION_MS,u=1.f-t,ease=t*t*(3.f-2.f*t);
+    float delta=-20.f*a->web_tab_motion.direction,velocity=a->web_tab_motion.initial_velocity;
+    float offset=delta*ease+velocity*WEB_TAB_MOTION_MS*t*u*u;
+    a->web_tab_motion.velocity=delta*6.f*t*u/WEB_TAB_MOTION_MS+velocity*u*(1.f-3.f*t);
+    int shift=(int)lroundf(offset*grid->width/grid->surface_width);
+    int old_w=a->web_tab_motion.width,old_h=a->web_tab_motion.height;
+    int start=MAX(0,shift),end=MIN(box.w,box.w+shift),xmap[8192];
+    for(int x=start;x<end;x++)xmap[x]=(x-shift)*old_w/box.w;
+    unsigned opacity=(unsigned)lroundf(255.f*(1.f-ease));
+    int radius=mobile_browser_fixed(a)?0:MIN(layout_raster_coordinate(aero_corner(DESKTOP_BROWSER_PAGE_RADIUS),
+        grid->surface_width,grid->width),MIN(box.w,box.h)/2);
+    for(int y=0;y<box.h;y++){
+        uint32_t *dst=buffer->pixels+(size_t)(box.y+y)*buffer->width+box.x;
+        const uint32_t *old=a->web_tab_motion.from+(size_t)(y*old_h/box.h)*old_w;
+        int edge=MIN(y,box.h-1-y);
+        for(int x=start;x<end;x++){
+            float coverage=1.f;
+            int side=MIN(x,box.w-1-x);
+            if(side<radius&&edge<radius)
+                coverage=CLAMP(radius-hypotf(radius-side-.5f,radius-edge-.5f)+.5f,0.f,1.f);
+            unsigned alpha=(unsigned)lroundf(coverage*opacity);
+            unsigned final_alpha=alpha+((dst[x]>>24)*(255u-alpha)+127u)/255u;
+            dst[x]=canvas_blend(dst[x],old[xmap[x]],alpha)|(final_alpha<<24);
+        }
+        if(a->web_tab_motion.shown)memcpy(a->web_tab_motion.shown+(size_t)y*box.w,dst,(size_t)box.w*sizeof(*dst));
+    }
+}
+
 /* The dock's layout uses the centered shell canvas. Wayland input and the
    compositor's backdrop marker use the corresponding surface coordinates. */
 static Rect shell_wl_mobile_overlay_box(const ShellWayland *w,Rect box){
@@ -3264,6 +3318,7 @@ static bool shell_wl_present(App*a,bool light_only,bool transition){
         cairo_surface_destroy(surface);
     }
     if(!fullscreen_web)shell_wl_browser_frame(a,b,&grid);
+    shell_wl_browser_tab_motion(a,b,&grid);
     if(start_ns){
         uint64_t composed=profile_now(CLOCK_MONOTONIC);
         fprintf(stderr,"shell-profile submit frame=%u draw_us=%" PRIu64 " helper_us=%" PRIu64 " copy_us=%" PRIu64 " compose_us=%" PRIu64 " light_only=%d\n",

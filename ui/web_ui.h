@@ -54,7 +54,20 @@ static size_t web_slot_pixels(const App *a){
     return a->web_slot_pixels?a->web_slot_pixels:WEB_SLOT_PIXELS;
 }
 
+#ifdef MAINLINE_SHELL
+enum { WEB_TAB_MOTION_MS=180, WEB_TAB_MOTION_WAIT_MS=800, WEB_TAB_MOTION_PIXELS=4*1024*1024 };
+
+static void web_tab_motion_clear(App *a){
+    free(a->web_tab_motion.from);
+    free(a->web_tab_motion.shown);
+    memset(&a->web_tab_motion,0,sizeof(a->web_tab_motion));
+}
+#endif
+
 static void web_close(App *a){
+#ifdef MAINLINE_SHELL
+    web_tab_motion_clear(a);
+#endif
     if(a->web_fd>=0){close(a->web_fd);a->web_fd=-1;}
     if(a->web_frames_fd>=0){close(a->web_frames_fd);a->web_frames_fd=-1;}
     if(a->web_map){munmap(a->web_map,web_slot_pixels(a)*sizeof(uint32_t)*WEB_SLOTS);a->web_map=NULL;}
@@ -530,6 +543,9 @@ static float web_ease(uint64_t start,uint64_t now,unsigned int ms){
 /* The browser is starting: its engine runs but no page has been shown yet (the ring turns). */
 static bool web_starting(const App*a){return a->screen==WEB_BROWSER&&a->web_fd>=0&&!a->web_visible&&!a->web_mode&&!a->web_grid&&!a->web_page&&!web_ntp(a);}
 static bool web_animating(const App*a){
+#ifdef MAINLINE_SHELL
+    if(a->screen==WEB_BROWSER&&a->web_tab_motion.from)return true;
+#endif
     return web_starting(a)||(a->screen==WEB_BROWSER&&((a->web_mode&&web_ease(a->web_kb_at,a->now,WEB_KB_MS)<1.f)||
                                     (a->web_menu&&(a->web_menu_out_at||web_ease(a->web_menu_at,a->now,WEB_MENU_MS)<1.f))||
                                     (a->web_grid&&web_ease(a->web_grid_at,a->now,WEB_GRID_MS)<1.f)));
@@ -662,7 +678,40 @@ static bool web_tab_select(App*a,const char *restore){
     return false;
 }
 
+#ifdef MAINLINE_SHELL
+static void web_tab_motion_arm(App *a,int index){
+    if(index==a->web_tab||a->animation==ANIM_OFF||a->web_fullscreen||a->screen!=WEB_BROWSER||
+       !desktop_mode||(!desktop_mobile_session&&!desktop_window_page)||web_blank(a->web_tabs[index].url)){
+        web_tab_motion_clear(a);
+        return;
+    }
+    uint32_t *pixels=a->web_tab_motion.shown;
+    int width=a->web_tab_motion.shown_width,height=a->web_tab_motion.shown_height;
+    float velocity=a->web_tab_motion.velocity;
+    a->web_tab_motion.shown=NULL;
+    web_tab_motion_clear(a);
+    if(!pixels&&a->web_visible&&a->web_fw>0&&a->web_fh>0){
+        const uint32_t *frame=web_current_frame(a);
+        size_t count=(size_t)a->web_fw*a->web_fh;
+        if(frame&&count<=WEB_TAB_MOTION_PIXELS){
+            pixels=malloc(count*sizeof(*pixels));
+            if(pixels)memcpy(pixels,frame,count*sizeof(*pixels));
+            width=a->web_fw;height=a->web_fh;
+        }
+    }
+    if(!pixels)return;
+    a->web_tab_motion.from=pixels;
+    a->web_tab_motion.width=width;a->web_tab_motion.height=height;
+    a->web_tab_motion.direction=index>a->web_tab?1:-1;
+    a->web_tab_motion.armed=a->now?a->now:1;
+    a->web_tab_motion.initial_velocity=velocity;
+}
+#endif
+
 static void web_tab_show(App*a,int index){
+#ifdef MAINLINE_SHELL
+    web_tab_motion_arm(a,index);
+#endif
     if(a->web_drag){web_send(a,"X");a->web_drag=a->pointer_down=false;}
     a->web_tab=index;a->web_grid=a->web_menu=false;a->web_mode=0;a->page_scroll=0;
     const char*url=a->web_tabs[index].url;

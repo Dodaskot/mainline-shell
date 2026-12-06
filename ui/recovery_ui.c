@@ -394,6 +394,14 @@ typedef struct {
     /* Tabs as Chrome on Android shows them (web_ui.h): address, title and a small picture each. */
     struct {char url[2049],title[300];uint32_t*thumb;unsigned int id;} web_tabs[WEB_TABS];
     int web_tab_count,web_tab;unsigned int web_tab_id,web_tab_request,web_tab_ack;
+#ifdef MAINLINE_SHELL
+    struct {
+        uint32_t *from,*shown;
+        int width,height,shown_width,shown_height,direction;
+        uint64_t armed,started;
+        float initial_velocity,velocity;
+    } web_tab_motion;
+#endif
     bool web_grid,web_menu,web_downloads_from_settings;char web_title[300];uint64_t web_snack_until;
     /* Desktop site, the Downloads and Settings pages of the browser, and where downloads go (settings.py web_downloads). */
     /* Recent screens (recents_ui.h). */
