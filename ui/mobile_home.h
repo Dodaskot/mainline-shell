@@ -314,8 +314,11 @@ static void mobile_home_card(App *a,Rect r,int id,int glyph,int tone,const char 
     }
     bool row=r.h==MOBILE_CONTROL_LP;
     int icon_y=r.y+(row?(r.h-MOBILE_ICON_LP)/2:15);
-    if(entry&&entry->has_icon)desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);
-    else mobile_fixed_icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
+    if(entry&&entry->has_icon){
+        bool refracted=gg_mode&&ui_effects==FX_MAX&&!gg_matte_page();
+        if(refracted||!desktop_fixed_queue_image(a,glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE,entry->icon_path))
+            desktop_app_icon(a,r.x+16,icon_y,MOBILE_ICON_LP,entry);
+    }else mobile_fixed_icon(a,glyph==ICON_PLAY?ICON_PLAY_OUTLINE:glyph,r.x+16,icon_y,MOBILE_ICON_LP,ORANGE);
     Rect label=row?(Rect){r.x+52,r.y,r.w-68,r.h}:(Rect){r.x+16,r.y+43,r.w-32,detail?24:40};
     mobile_home_label(a,label,MOBILE_FONT_BODY,detail?1:2,TEXT,title,false);
     if(detail)mobile_home_label(a,(Rect){r.x+16,r.y+65,r.w-32,r.h-68},MOBILE_FONT_SECONDARY,2,MUTED,detail,false);

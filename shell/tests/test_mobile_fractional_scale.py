@@ -47,6 +47,21 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
     material = artifacts / "material.log"
     if files_ink or panel_ink or home_ink:
         env.update(MAINLINE_MATERIAL_TRACE=str(material), MAINLINE_MATERIAL_TEXT=files_ink or panel_ink or home_ink)
+    if home_ink:
+        system_data = runtime / "empty-system-data"
+        system_data.mkdir()
+        env["XDG_DATA_DIRS"] = str(system_data)
+        applications = Path(env["XDG_DATA_HOME"]) / "applications"
+        applications.mkdir(parents=True)
+        icon = runtime / "bands.svg"
+        bands = ("#e80036", "#008a47")
+        rectangles = "".join(f'<path fill="{bands[i % 2]}" d="M{x} 16h2v52h-2z"/>'
+                             for i, x in enumerate(range(8, 76, 2)))
+        icon.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 84">{rectangles}</svg>')
+        launched = runtime / "bands-launched"
+        (applications / "org.mainline.Bands.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Bands fixture\n"
+            f"Icon={icon}\nExec=/usr/bin/touch {launched}\n")
     trace = artifacts / "shell.log"
     phases = {}
     with ExitStack() as stack:
@@ -473,7 +488,25 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme, files_
             assert wait_for(lambda: home("Applications", "b"), "Apps on-screen keyboard", shell).do_action(0)
             wait_for(lambda: home("Applications", "Browser") and not home("Applications", "Terminal"),
                      "filtered app results", shell)
+            card = wait_for(lambda: home("Applications", "Bands fixture"), "external XDG search result", shell)
             phases["apps-350"] = verify_mobile_search(home, "Applications", "apps-350", 3.5, (1260, 2800), material_offset)
+            area = card.get_extents(Atspi.CoordType.WINDOW)
+            icon_y = (area.height - 24) // 2 if area.height == 48 else 15
+            x, y = (math.floor(value * 3.5 + .5) for value in (area.x + 16, area.y + icon_y))
+            crop = (x, y, x + 84, y + 84)
+            with Image.open(artifacts / "apps-350.png") as screen:
+                sample = screen.crop(crop).convert("RGB")
+            sample.save(artifacts / "apps-xdg-350.png")
+            red, green = [(int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)) for value in bands]
+            sharp = sum(sample.getpixel((col, row)) == (red, green)[((col - 8) // 2) % 2]
+                        for row in range(20, 64) for col in range(8, 76))
+            total = 44 * 68
+            (artifacts / "xdg-350.json").write_text(json.dumps({"crop": crop, "exact_pixels": sharp,
+                                                              "sampled_pixels": total}, indent=2) + "\n")
+            assert sharp >= total * .95, (sharp, total)
+            assert f"mobile-apps-symbol {x} {y} 84 app-icon xdg\n" in material.read_text()
+            assert card.do_action(0)
+            wait_for(launched.exists, "Gio launched the selected .desktop entry", shell)
             assert wait_for(lambda: home("Applications", "Home"), "Apps Home key", shell).do_action(0)
             wait_for(lambda: home("Home", "Edit favorites"), "Home restored from Apps", shell)
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
