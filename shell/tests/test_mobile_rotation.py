@@ -48,6 +48,10 @@ def image_error(frame, expected):
 
 
 def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None):
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi, GLib
+
     out.mkdir(parents=True, exist_ok=True)
     log = out/'session.log'
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
@@ -154,6 +158,37 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
             pointer.send('press')
             pointer.send('release')
 
+        def find_control(name, *, dock=False):
+            try:
+                while GLib.MainContext.default().iteration(False):
+                    pass
+                for app_index in range(desktop.get_child_count()):
+                    app = desktop.get_child_at_index(app_index)
+                    if not app or app.get_process_id() != pid:
+                        continue
+                    for frame_index in range(app.get_child_count()):
+                        frame = app.get_child_at_index(frame_index)
+                        frame.clear_cache()
+                        for item_index in range(frame.get_child_count()):
+                            item = frame.get_child_at_index(item_index)
+                            if item.get_name() != name:
+                                continue
+                            box = item.get_extents(Atspi.CoordType.WINDOW)
+                            state = item.get_state_set()
+                            if (box.width > 0 and box.height > 0
+                                    and 0 <= box.x < box.x + box.width <= PORTRAIT[0]
+                                    and (PORTRAIT[1] // 2 if dock else 0) <= box.y < box.y + box.height <= PORTRAIT[1]
+                                    and state.contains(Atspi.StateType.SHOWING)
+                                    and state.contains(Atspi.StateType.ENABLED)):
+                                return box.x + box.width // 2, box.y + box.height // 2
+            except (AttributeError, GLib.Error):
+                return None
+            return None
+
+        def tap_control(pointer, name, *, dock=False, wait_for_enter=False):
+            point = wait_for(lambda: find_control(name, dock=dock), f'visible {name} control', session)
+            tap(pointer, *point, PORTRAIT, wait_for_enter=wait_for_enter)
+
         def verify_frozen_frames(first, last):
             captures = receipt['captures']
             lo,hi = captures[first]['commit'],captures[last]['commit']
@@ -239,7 +274,8 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                 save()
 
             trace_start = renderer_trace.stat().st_size
-            touch('down 0.1222 0.9551\nup\n')
+            x, y = wait_for(lambda: find_control('Home', dock=True), 'visible Home dock control', session)
+            touch(f'down {x / PORTRAIT[0]:.10f} {y / PORTRAIT[1]:.10f}\nup\n')
             visible('home-after-touch-rotation',PORTRAIT,('Favorites','Files'))
             assert events(trace_start) == ['down','up'], events(trace_start)
             receipt['touch_input_restored'] = True
@@ -291,14 +327,21 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                                           'output_frames': frames, 'locked_output_change_denied': True,
                                           'resumed_commit_under_lock': True}
 
+        desktop = None
         try:
             w,h = raster_size(PORTRAIT)
             command('wlr-randr','--output','HEADLESS-1','--custom-mode',f'{w}x{h}@60Hz','--scale',str(scale))
             pid_path = display.parent/'mainline-shell/shell.pid'
             pid = int(wait_for(lambda: pid_path.read_text() if pid_path.exists() else None,'renderer pid',session))
+            process_env = dict(field.split(b'=', 1) for field in
+                               Path(f'/proc/{pid}/environ').read_bytes().split(b'\0') if b'=' in field)
+            os.environ['DBUS_SESSION_BUS_ADDRESS'] = os.fsdecode(process_env[b'DBUS_SESSION_BUS_ADDRESS'])
+            os.environ.pop('AT_SPI_BUS_ADDRESS', None)
+            Atspi.init()
+            desktop = Atspi.get_desktop(0)
             visible('home',PORTRAIT,('Favorites','Files'))
             with closing(VirtualPointer(runtime,env)) as pointer:
-                tap(pointer,95,450,PORTRAIT, wait_for_enter=True)
+                tap_control(pointer,'Files',wait_for_enter=True)
                 files = ('Files','Home folder','Search in folder')
                 old = visible('portrait',PORTRAIT,files)
                 with delay_renderer(pid, session):
@@ -339,14 +382,16 @@ def exercise(stage, out, scale, lock_during_preview=False, touch_compositor=None
                 if touch_compositor:
                     verify_touch_transitions(visible('files-before-active-touch',PORTRAIT,files), pid, files)
                 else:
-                    tap(pointer,66,1150,PORTRAIT)
+                    tap_control(pointer,'Home',dock=True)
                     visible('home-after-rotation',PORTRAIT,('Favorites','Files'))
                 if lock_during_preview:
-                    tap(pointer,95,450,PORTRAIT)
+                    tap_control(pointer,'Files')
                     verify_lock_transition(visible('files-before-lock',PORTRAIT,files), pid)
             receipt['pass'] = True
         finally:
             save()
+            if desktop is not None:
+                Atspi.exit()
 
 
 if __name__ == '__main__':
