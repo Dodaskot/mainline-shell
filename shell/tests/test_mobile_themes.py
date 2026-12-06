@@ -78,7 +78,7 @@ def run(stage, result, volume_picker=False, fractional_preview=False, gpu=False)
                      "DBUS_SESSION_BUS_ADDRESS", "NO_AT_BRIDGE", "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER"):
             env.pop(name, None)
         for name in ("HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
-            path = work / name.lower()
+            path = work / ("run" if name == "XDG_RUNTIME_DIR" else name.lower())
             path.mkdir(mode=0o700)
             env[name] = str(path)
         config = Path(env["XDG_CONFIG_HOME"]) / "mainline-shell"

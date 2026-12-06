@@ -190,7 +190,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
         return not (missing or unexpected)
 
     try:
-        with tempfile.TemporaryDirectory(prefix='ml-cold.', dir='/tmp') as tmp, ExitStack() as stack:
+        with tempfile.TemporaryDirectory(prefix='ml-cold.') as tmp, ExitStack() as stack:
             work = Path(tmp)
             env = dict(os.environ)
             for key in ('WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'SWAYSOCK', 'DBUS_SESSION_BUS_ADDRESS',
@@ -198,7 +198,7 @@ def run(stage, result, arm_replay, fontconfig, trace_renderer=False):
                 env.pop(key, None)
             for key in ('HOME', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
                         'XDG_DATA_HOME', 'XDG_STATE_HOME'):
-                directory = work / key.lower()
+                directory = work / ("run" if key == "XDG_RUNTIME_DIR" else key.lower())
                 directory.mkdir(mode=0o700)
                 env[key] = str(directory)
             if fontconfig:

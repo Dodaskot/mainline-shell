@@ -20,7 +20,6 @@ import time
 
 from private_bus import start_private_test
 
-start_private_test()
 from test_motion_wayland import process  # noqa: E402
 from test_sway_session import VirtualPointer, wait_for  # noqa: E402
 
@@ -231,4 +230,5 @@ def main():
 
 
 if __name__ == "__main__":
+    start_private_test()
     main()
