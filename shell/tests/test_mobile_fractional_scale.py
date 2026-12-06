@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 
 from private_bus import start_private_test
 from test_desktop_fractional_scale import ID, committed_buffers
@@ -18,18 +18,22 @@ from test_motion_wayland import process
 from test_sway_session import VirtualPointer, wait_for
 
 
-def exercise(stage, artifacts, gpu, maximum_startup, maximum_live):
+def exercise(stage, artifacts, gpu, maximum_startup, maximum_live, theme):
     lib = stage / "lib/mainline-shell"
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     settings = Path(os.environ["XDG_CONFIG_HOME"]) / "mainline-shell/settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"theme": "daylight", "language": 0, "glass_motion": False,
+    settings.write_text(json.dumps({"theme": theme, "language": 0, "glass_motion": False,
                                     "effects": 2 if maximum_startup or maximum_live else 1}))
     env = dict(os.environ, MAINLINE_SHELL_LIBDIR=str(lib), MAINLINE_SHELL_DIRECT="1",
                MAINLINE_SHELL_SESSION_PROFILE="mobile", MAINLINE_SHELL_GPU=str(lib / "glass_gpu") if gpu else "0",
                MAINLINE_SHELL_PROFILE="1", WLR_HEADLESS_OUTPUTS="1",
                DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={runtime}/absent-system")
     if maximum_startup or maximum_live:
+        import gi
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi, GLib
+
         env["A22X_GPU_PANES"] = "1"
         folder = Path(env["HOME"])
         if maximum_live:
@@ -62,7 +66,7 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live):
             page = surface(log)
             return committed_buffers(log, page) if page else []
 
-        def capture(name, wanted):
+        def capture(name, wanted, ink=None, scale=1):
             path = artifacts / f"{name}.png"
 
             def painted():
@@ -70,20 +74,34 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live):
                 with Image.open(path) as image:
                     if image.size != wanted:
                         return None
-                    # Check all four areas of the presented frame so a black page
-                    # or a truncated rotation buffer can't serve as evidence.
+                    samples = {}
+                    for label, box in (ink or {}).items():
+                        bounds = tuple(round(value * scale) for value in box)
+                        patch = image.crop(bounds).convert("L")
+                        background = ImageStat.Stat(patch).median[0]
+                        contrast = sum(count for level, count in enumerate(patch.histogram())
+                                       if (background - level if theme == "daylight" else level - background) >= 32)
+                        if contrast < max(8, patch.width * patch.height // 150):
+                            return None
+                        samples[label] = {"bounds": bounds, "contrast_pixels": contrast}
+                    # Check the extent of the original light-background fixture.
+                    # Dark themes can have a black background, so they depend on
+                    # the visible ink at the expected controls instead.
                     w, h = image.size
-                    return image.size if all(ImageStat.Stat(image.crop(
+                    if theme == "daylight" and not all(ImageStat.Stat(image.crop(
                         (x, y, x + w // 4, y + h // 4)).convert("L")).mean[0] > 45
-                        for x in (0, 3 * w // 4) for y in (0, 3 * h // 4)) else None
+                        for x in (0, 3 * w // 4) for y in (0, 3 * h // 4)):
+                        return None
+                    return {"size": image.size, "ink": samples}
 
-            wait_for(painted, f"painted {name}", shell)
+            return wait_for(painted, f"painted {name}", shell)
+
+        def bounds(node, insets):
+            area = node.get_extents(Atspi.CoordType.WINDOW)
+            left, top, right, bottom = insets
+            return (area.x + left, area.y + top, area.x + area.width - right, area.y + area.height - bottom)
 
         def open_files():
-            import gi
-            gi.require_version("Atspi", "2.0")
-            from gi.repository import Atspi, GLib
-
             Atspi.init()
 
             def child(parent, name):
@@ -110,11 +128,19 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live):
             def files_state():
                 page = child(app, "Files")
                 sort = child(page, "Sort by")
-                if sort is None or child(page, fixture.name) is None:
+                marker = child(page, fixture.name)
+                if sort is None or marker is None:
                     return None
                 size = sort.get_extents(Atspi.CoordType.WINDOW)
                 assert size.height == 48, size
-                return {"row": fixture.name, "sort_height_lp": size.height}
+                state = {"row": fixture.name, "sort_height_lp": size.height}
+                if maximum_live:
+                    row = marker.get_extents(Atspi.CoordType.WINDOW)
+                    state["ink_lp"] = {
+                        "row": (row.x + 52, row.y + 8, min(row.x + 230, row.x + row.width), row.y + 37),
+                        "sort": bounds(sort, (12, 12, 26, 12)),
+                    }
+                return state
 
             wait_for(files_state, "painted file row and toolbar", shell)
             return control, files_state
@@ -174,24 +200,38 @@ def exercise(stage, artifacts, gpu, maximum_startup, maximum_live):
                     control, files_state = open_files()
                 phases[name]["files"] = wait_for(files_state, "same Files folder after output change", shell)
                 phases[name]["maximum"] = maximum_frame(scale, logical, offset, name)
-            capture(name, pixels)
+                phases[name]["painted"] = capture(name, pixels, phases[name]["files"]["ink_lp"], scale)
+            else:
+                capture(name, pixels)
 
         if maximum_live:
             panel = wait_for(lambda: control("Files", "Panel"), "Files status bar Panel", shell)
             assert panel.do_action(0)
-            wait_for(lambda: control("Panel", "Close"), "Panel over Files", shell)
-            capture("panel-100", (540, 1200))
+            close = wait_for(lambda: control("Panel", "Close"), "Panel over Files", shell)
+            capture("panel-100", (540, 1200), {"close": bounds(close, (8, 8, 8, 8))})
             offset = len(trace.read_text())
             resize(1.25, (675, 1500), "normal")
             panel_frame = maximum_frame(1.25, (540, 1200), offset, "rescaled Panel")
             close = wait_for(lambda: control("Panel", "Close"), "Panel still open at 125%", shell)
-            capture("panel-125", (675, 1500))
+            capture("panel-125", (675, 1500), {"close": bounds(close, (8, 8, 8, 8))}, 1.25)
+            offset = len(trace.read_text())
             assert close.do_action(0)
             phases["panel"] = {"maximum": panel_frame, "files_after_close": wait_for(
                 files_state, "same Files folder after closing the rescaled Panel", shell)}
-            capture("files-after-panel", (675, 1500))
+            maximum_frame(1.25, (540, 1200), offset, "Files after Panel")
+            returned = capture("files-after-panel", (675, 1500), phases["panel"]["files_after_close"]["ink_lp"], 1.25)
+            regions = {}
+            with Image.open(artifacts / f"{cold_name}.png") as first, Image.open(artifacts / "files-after-panel.png") as last:
+                for label, sample in returned["ink"].items():
+                    bounds_px = sample["bounds"]
+                    assert bounds_px == phases[cold_name]["painted"]["ink"][label]["bounds"]
+                    diff = ImageChops.difference(first.crop(bounds_px).convert("RGB"), last.crop(bounds_px).convert("RGB"))
+                    regions[label] = diff.getbbox()
+            phases["125-roundtrip-difference-bounds"] = regions
+            phases["theme"] = theme
             phases["shell_pid"] = shell.pid
             (artifacts / "receipt.json").write_text(json.dumps(phases, indent=2) + "\n")
+            assert not any(regions.values()), ("Files ink changed after the 125% round trip", regions)
             return
 
         if maximum_startup:
@@ -266,7 +306,10 @@ if __name__ == "__main__":
     grouping.add_argument("--maximum-startup", type=float, choices=(1., 1.25, 1.5, 2.),
                         help="also require native Maximum helper input at a fresh output scale")
     grouping.add_argument("--maximum-live", action="store_true", help="keep Files open across live GPU raster changes")
+    parser.add_argument("--theme", choices=("daylight", "aurora", "graphite", "amoled"), default="daylight")
     args = parser.parse_args()
+    if args.theme != "daylight" and not args.maximum_live:
+        parser.error("--theme requires --maximum-live")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     exercise(args.stage.resolve(), args.artifacts.resolve(), args.gpu or args.maximum_live or bool(args.maximum_startup),
-             args.maximum_startup, args.maximum_live)
+             args.maximum_startup, args.maximum_live, args.theme)
