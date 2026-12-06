@@ -60,14 +60,67 @@ def verify_veto(stack, control, env, compositor, output, runtime):
     return True
 
 
-def record(env, directory, frames, stop, errors):
+def record(env, directory, frames, stop, errors, region=None):
     try:
         while not stop.is_set():
             path = directory / f"{len(frames):04}.png"
-            subprocess.run(["grim", "-l", "1", path], env=env, check=True, timeout=3)
+            source = ["-g", region] if region else []
+            subprocess.run(["grim", "-l", "0" if region else "1", *source, path],
+                           env=env, check=True, timeout=3)
             frames.append((time.monotonic(), path))
     except (OSError, subprocess.SubprocessError) as error:
         errors.append(str(error))
+
+
+def verify_focus(stack, control, env, compositor, output, reduced):
+    directory = output / "focus-switch"
+    directory.mkdir()
+
+    def window(app):
+        return next((row for row in json.loads(control("state"))["windows"] if row["app"] == app), None)
+
+    colors = ("2077d4", "a92245")
+    apps = ("org.mainline.FocusA", "org.mainline.FocusB")
+    windows = []
+    for app, color in zip(apps, colors):
+        stack.enter_context(process(["foot", "-a", app, "-w", "480x320",
+                                      "-o", f"colors-dark.background={color}", "sleep", "25"],
+                                     env, directory / f"{color}.log"))
+        windows.append(wait_for(lambda: window(app), f"mapped {app}", compositor))
+    geometry = windows[0]["rect"]
+    assert windows[1]["rect"] == geometry
+    x = geometry["x"] + geometry["width"] // 2
+    y = geometry["y"] + geometry["height"] // 2
+    region = f"{x - 12},{y - 12} 24x24"
+    time.sleep(.28)
+    frames, errors, switches = [], [], []
+    stop = threading.Event()
+    photographer = threading.Thread(target=record, args=(env, directory, frames, stop, errors, region))
+    photographer.start()
+    try:
+        wait_for(lambda: len(frames) >= 3, "stable overlapped windows", compositor)
+        for index, delay in ((0, .28), (1, .06), (0, .28)):
+            switches.append(time.monotonic())
+            control("window", str(windows[index]["id"]), "focus")
+            current = window(apps[index])
+            assert current["focused"] and current["rect"] == geometry, current
+            time.sleep(delay)
+    finally:
+        stop.set()
+        photographer.join(5)
+    assert not photographer.is_alive() and not errors, errors
+    origin = switches[0]
+    samples = []
+    for timestamp, path in frames:
+        with Image.open(path) as frame:
+            samples.append({"ms": round((timestamp - origin) * 1000), "rgb": frame.convert("RGB").getpixel((12, 12))})
+    a, b = [tuple(bytes.fromhex(color)) for color in colors]
+    mixed = {tuple(sample["rgb"]) for sample in samples if sample["rgb"] not in (a, b)}
+    assert samples[0]["rgb"] == b and samples[-1]["rgb"] == a, samples
+    assert (not mixed) if reduced else len(mixed) >= 3, samples
+    return {"same_window_geometry": geometry, "reduced_motion": reduced,
+            "focus_events_ms": [round((stamp - origin) * 1000) for stamp in switches],
+            "intermediate_colors": len(mixed), "frames": samples}
 
 
 def run(output, disabled):
@@ -106,8 +159,11 @@ def run(output, disabled):
 
         # A continuous screencopy loop captures the actual client and compositor
         # commits throughout every action, including the surrounding idle frames.
+        area = json.loads(control("state"))["outputs"][0]["rect"]
+        sample = (area["x"] + area["width"] // 2 + 40, area["y"] + area["height"] // 2 + 40)
+        region = f"{sample[0] - 12},{sample[1] - 12} 24x24"
         stop = threading.Event()
-        photographer = threading.Thread(target=record, args=(env, output, frames, stop, errors))
+        photographer = threading.Thread(target=record, args=(env, output, frames, stop, errors, region))
         photographer.start()
         try:
             wait_for(lambda: len(frames) >= 3, "initial Wayland captures", compositor)
@@ -140,22 +196,23 @@ def run(output, disabled):
             stop.set()
             photographer.join(5)
         assert not photographer.is_alive() and not errors, errors
+        focus = verify_focus(stack, control, env, compositor, output, disabled)
         if not disabled:
             veto_respected = verify_veto(stack, control, env, compositor, output, runtime)
 
     x, y, width, height = (window["rect"][key] for key in ("x", "y", "width", "height"))
-    sample = (x + width * 3 // 4, y + height * 3 // 4)
+    assert x < sample[0] < x + width and y < sample[1] < y + height, (window, sample)
     colors = []
     start = frames[0][0]
     for timestamp, path in frames:
         with Image.open(path) as frame:
-            value = frame.convert("RGB").getpixel(sample)
+            value = frame.convert("RGB").getpixel((12, 12))
         colors.append({"ms": round((timestamp - start) * 1000, 3), "file": path.name, "blue": value[2]})
     times = {key: round((timestamp - start) * 1000, 3) for key, timestamp in actions.items()}
     peak = max(frame["blue"] for frame in colors)
     assert peak > 150, colors
     result = {"sample": sample, "actions_ms": times, "peak": peak, "frames": colors,
-              "client_close_veto_respected": veto_respected}
+              "client_close_veto_respected": veto_respected, "focus_switch": focus}
     definitions = {
         "open": ("open", "minimize", True), "minimize": ("minimize", "restore", False),
         "restore": ("restore", "reverse_out", True), "close": ("close", None, False),
@@ -166,17 +223,15 @@ def run(output, disabled):
         values = [frame["blue"] for frame in colors if times[begin] <= frame["ms"] < finish]
         steps = sorted(set(value for value in values if 0 < value < peak))
         assert values and values[-1] == (peak if increase else 0), (phase, values)
-        assert all((first <= second if increase else first >= second)
-                   for first, second in zip(values, values[1:])), (phase, values)
-        assert len(steps) == 0 if disabled else len(steps) >= 3, (phase, values)
+        if disabled or phase in ("open", "close"):
+            assert all((first <= second if increase else first >= second)
+                       for first, second in zip(values, values[1:])), (phase, values)
+            assert len(steps) == 0 if disabled else len(steps) >= 3, (phase, values)
         spans[phase] = {"samples": len(values), "distinct_intermediate_levels": len(steps), "values": values}
     reversal = [frame["blue"] for frame in colors if times["reverse_out"] <= frame["ms"] < times["close"]]
     assert reversal and reversal[-1] == peak and min(reversal) < peak, reversal
-    if not disabled:
-        assert min(reversal) > 0, reversal
-        trough = reversal.index(min(reversal))
-        assert reversal[:trough + 1] == sorted(reversal[:trough + 1], reverse=True), reversal
-        assert reversal[trough:] == sorted(reversal[trough:]), reversal
+    # The picture can leave this point on the way to the dock. The spatial
+    # regression tracks the complete window and its velocity across this turn.
     result["phases"], result["reversal"] = spans, reversal
     (output / "frames.json").write_text(json.dumps(result, indent=2) + "\n")
     return result

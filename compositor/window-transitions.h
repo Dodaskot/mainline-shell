@@ -303,6 +303,22 @@ static void window_animate_map(struct mainline_toplevel *window) {
     window_transition_start(server, &window->transition, window->scene_tree, false, false, duration, opacity, 1.f);
 }
 
+static void window_animate_focus(struct mainline_toplevel *window, const struct mainline_toplevel *previous) {
+    struct mainline_server *server = window->server;
+    if (!previous || previous == window || previous->minimized || previous->fullscreen ||
+            previous->output != window->output || previous->workspace != window->workspace ||
+            window->transition || wl_list_length(&server->transitions) >= WINDOW_MOTION_MAX_JOBS) {
+        return;
+    }
+    struct wlr_box from = window_geometry_shown(previous), to = window_geometry_shown(window), overlap;
+    if (!wlr_box_intersection(&overlap, &from, &to)) return;
+    unsigned duration = window_motion_duration(window);
+    if (duration) {
+        window_transition_start(server, &window->transition, window->scene_tree,
+            false, false, duration, .72f, 1.f);
+    }
+}
+
 static void request_window_close(struct mainline_toplevel *window) {
     if (window->closing) {
         return;

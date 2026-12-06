@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS ?= -O2 -g
 CPPFLAGS += -D_POSIX_C_SOURCE=200809L -DWLR_USE_UNSTABLE -I.protocols
 WAYLAND_SCANNER ?= wayland-scanner
-COMPOSITOR_PKGS = wlroots-0.20 wayland-server wayland-client xkbcommon json-c libdrm libinput pangocairo fontconfig libpng
+COMPOSITOR_PKGS = wlroots-0.20 wayland-server wayland-client xkbcommon json-c libdrm libinput pangocairo fontconfig libpng librsvg-2.0
 WAYLAND_PROTOCOLS ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 IDLE_INHIBIT_XML = $(WAYLAND_PROTOCOLS)/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml
 COMPOSITOR_ACCESSIBILITY ?= $(shell $(PKG_CONFIG) --exists atk atk-bridge-2.0 && printf 1)

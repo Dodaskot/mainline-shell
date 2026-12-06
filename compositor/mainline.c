@@ -319,7 +319,7 @@ struct mainline_toplevel {
 	int committed_width, committed_height;
 	bool restore_pending;
 	struct parked_window *parked;
-	bool maximized, fullscreen, minimized;
+	bool maximized, fullscreen, minimized, focused_before;
 	enum window_snap snap;
 	struct wlr_foreign_toplevel_handle_v1 *foreign;
 	struct wl_listener foreign_activate, foreign_minimize, foreign_maximize, foreign_fullscreen, foreign_close;
@@ -428,6 +428,7 @@ static void binding_configure(struct mainline_server *server, int fd, bool apply
 static bool client_is_shell_program(const struct wl_client *client, const char *program);
 static void window_geometry_tick(struct mainline_server *server, uint64_t now);
 static void window_geometry_reset(struct mainline_server *server);
+static struct wlr_box window_geometry_shown(const struct mainline_toplevel *window);
 static struct wlr_scene_tree *window_visibility_snapshot(struct mainline_toplevel *window);
 static void window_decoration_draw_at(struct mainline_toplevel *window, bool refresh, int width);
 static void stop_compositor(struct mainline_server *server);
@@ -500,7 +501,8 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 		return;
 	}
 	workspace_reveal(toplevel);
-	if (toplevel->minimized) {
+	bool restoring = toplevel->minimized;
+	if (restoring) {
 		set_window_minimized(toplevel, false);
 	}
 	struct wlr_seat *seat = server->seat;
@@ -510,16 +512,19 @@ static void focus_toplevel(struct mainline_toplevel *toplevel) {
 
 		return;
 	}
-	if (server->focused && server->focused != toplevel) {
-		window_set_activated(server->focused, false);
-		if (server->focused->foreign) {
-			wlr_foreign_toplevel_handle_v1_set_activated(server->focused->foreign, false);
+	struct mainline_toplevel *previous = server->focused;
+	if (previous && previous != toplevel) {
+		window_set_activated(previous, false);
+		if (previous->foreign) {
+			wlr_foreign_toplevel_handle_v1_set_activated(previous->foreign, false);
 		}
 	}
 	server->focused = toplevel;
 	server->active_output = toplevel->output;
 
 	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
+	if (toplevel->focused_before && !restoring) window_animate_focus(toplevel, previous);
+	toplevel->focused_before = true;
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);
 
