@@ -110,10 +110,14 @@ def run_test(stage, out):
             click(value)
             wait_for(lambda: selected(name) == value, f"{name} selects {value}", chrome)
 
-        def inspect(name):
+        def inspect(name, expected):
             click("Display")
             button(PRIMARY)
-            choices = [output for output in (PRIMARY, PORTRAIT) if visible(output)]
+            def intended_outputs():
+                choices = [output for output in (PRIMARY, PORTRAIT) if visible(output)]
+                return choices if choices == expected else None
+
+            choices = wait_for(intended_outputs, "updated display menu", chrome)
             run("grim", "-o", PRIMARY, out / (name + ".png"))
             # Choosing the already-selected display returns to the editor without changing the draft.
             click(PRIMARY)
@@ -126,13 +130,13 @@ def run_test(stage, out):
         rotation = "Display rotation"
         time.sleep(.5)
         key(51, 64)  # Super+Comma opens Configure panel in the native session.
-        first = inspect("01-one-output")
+        first = inspect("01-one-output", [PRIMARY])
         assert first == [PRIMARY] and selected(rotation) == "Normal"
         choose(rotation, "180°")
         run("wlr-randr", "--output", PORTRAIT, "--on", "--custom-mode", "1600x900@60Hz", "--scale", "1.25",
             "--transform", "90", "--pos", "1280,0")
         wait_for(lambda: active(PORTRAIT), "new portrait output active", compositor)
-        during = inspect("02-editor-after-hotplug")
+        during = inspect("02-editor-after-hotplug", [PRIMARY, PORTRAIT])
         assert set(during) == {PRIMARY, PORTRAIT}
         local_draft = (selected("Display"), selected(rotation))
         assert local_draft == (PRIMARY, "180°"), local_draft
@@ -155,7 +159,7 @@ def run_test(stage, out):
         wait_for(lambda: selected("Display") == PRIMARY, "disconnected output removed from the editor", chrome)
         fallback = (selected("Display"), selected(rotation))
         assert fallback == (PRIMARY, "180°"), fallback
-        assert inspect("03-editor-after-disconnect") == [PRIMARY]
+        assert inspect("03-editor-after-disconnect", [PRIMARY]) == [PRIMARY]
         report = {"initial": first, "after_hotplug": during, "unchanged_local_draft": local_draft,
                   "unchanged_selected_remote_draft": remote_draft, "externally_updated": externally_updated,
                   "fallback_after_disconnect": fallback}

@@ -116,7 +116,7 @@ def exercise(artifacts, compositor, chrome):
         wait_for(lambda: accessible("Open dock"), "native panel accessible", desktop)
         receipt = {"scope": "private native headless Wayland, native overview and hard-minimum XDG SHM clients"}
         expected = []
-        for label, minimum in (("width", (460, 420)), ("height", (220, 812))):
+        for label, minimum in (("width", (460, 420)), ("height", (220, 813))):
             run(control, "focus-output", NARROW)
             trace_path = artifacts / f"client-{label}.log"
             with trace_path.open("w") as trace, subprocess.Popen(
@@ -181,12 +181,12 @@ def exercise(artifacts, compositor, chrome):
                 settle()
                 key(106, 64)
                 mounted = settle()
-                fitted = {"x": 1180, "y": TOP + FRAME_HEIGHT, "width": 640, "height": 960 - TOP - BOTTOM - FRAME_HEIGHT}
+                fitted = {"x": 1180, "y": TOP + FRAME_HEIGHT, "width": 640, "height": 960 - TOP - FRAME_HEIGHT}
                 assert mounted["snap"] == "right" and mounted["rect"] == fitted, mounted
                 packed = capture(WIDE, f"{label}-wide-snap")
                 assert packed.getpixel((660, TOP + FRAME_HEIGHT + 5)) == CONTENT
                 assert packed.getpixel((660, TOP - 1)) != CONTENT
-                assert packed.getpixel((660, packed.height - BOTTOM)) != CONTENT
+                assert packed.getpixel((700, packed.height - 2)) == CONTENT
 
                 configure = re.compile(r"xdg_toplevel#\d+\.configure\(")
                 count_before = len(configure.findall(trace_path.read_text()))

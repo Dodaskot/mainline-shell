@@ -159,7 +159,7 @@ def exercise(artifacts, stage):
         notify("After clearing history")
         wait("After clearing history")
 
-        activate("Close")
+        key(1)  # Escape dismisses the transient Notifications sheet.
         wait_for(lambda: not item("After clearing history"), "notification popup closed", desktop)
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
             peer.settimeout(4)
@@ -179,7 +179,7 @@ def exercise(artifacts, stage):
         daemon.wait(timeout=4)
         wait("Notifications are unavailable")
         capture("08-service-stopped")
-        activate("Close")
+        key(1)  # Escape dismisses the transient Notifications sheet.
     print("PASS live delivery, action identity and focus, paging, dismiss, clear, reopen, and service disconnect")
 
 

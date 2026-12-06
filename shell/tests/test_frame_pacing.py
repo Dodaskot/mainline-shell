@@ -258,7 +258,8 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regr
             x_axis.write_text("0\n")
             z_axis.write_text(f"{GRAVITY_RAW}\n")
 
-        scenario("idle", idle)
+        # Measured resources on Home can update independently of animations.
+        scenario("home-idle-resources", idle)
         scenario("tilt-live-light", tilt)
 
         Atspi.init()
@@ -283,6 +284,17 @@ def exercise(stage, artifacts, gpu, duration, queued_fling=False, timestamp_regr
         files = wait_for(lambda: control("Home", "Files"), "Home Files control", shell)
         assert files.do_action(0)
         wait_for(lambda: control("Files", "Pacing fixture 00.txt"), "overflowing Files list", shell)
+        last_size, last_activity = log.stat().st_size, time.monotonic()
+
+        def files_at_rest():
+            nonlocal last_size, last_activity
+            size = log.stat().st_size
+            if size != last_size:
+                last_size, last_activity = size, time.monotonic()
+            return time.monotonic() - last_activity >= .4
+
+        wait_for(files_at_rest, "static Files paint has settled", shell)
+        scenario("idle", idle)
         subprocess.run(["grim", "-l", "1", artifacts / "files-before-fling.png"], env=env, check=True, timeout=5)
 
         if touch_compositor:

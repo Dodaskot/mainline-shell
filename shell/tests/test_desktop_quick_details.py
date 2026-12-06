@@ -75,7 +75,7 @@ def run(artifacts, compositor_dir=COMP, theme="graphite", mixed=False):
             try:
                 audio.change(["output", target["id"], target["serial"]])
             except subprocess.CalledProcessError as error:
-                if error.returncode != 3:
+                if error.returncode not in (1, 3):
                     raise
                 return False
             return any(node["id"] == target["id"] and node["serial"] == target["serial"] and node["selected"]

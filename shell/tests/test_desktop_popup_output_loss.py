@@ -190,7 +190,7 @@ def run_test(stage, directory):
         run(control, "window", str(central["id"]), "focus")
         run(control, "window", str(central["id"]), "maximize")
         original = wait_for(lambda: view if (view := app_window(APPS[CENTER]))["maximized"]
-                            and view["rect"]["width"] == 1920 and view["rect"]["height"] == 1080 - (64 + 4) - 42 else None,
+                            and view["rect"]["width"] == 1920 and view["rect"]["y"] == 64 + 4 and view["rect"]["height"] == 1080 - (64 + 4) else None,
                             "maximized rectangle reflects central profile", compositor)
         original_profile = json.loads(profile.read_text())
         (directory / "profile-before.json").write_text(json.dumps(original_profile, indent=2) + "\n")

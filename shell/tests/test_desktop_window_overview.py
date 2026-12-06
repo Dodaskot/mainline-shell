@@ -195,7 +195,7 @@ def exercise(artifacts, stage):
             split = area["width"] // 2
             return dict(x=area["x"] + (split if side == "right" else 0), y=area["y"] + top + caption,
                         width=area["width"] - split if side == "right" else split,
-                        height=area["height"] - top - bottom - caption)
+                        height=area["height"] - top - caption)
 
         def tiled(app, output, side):
             expected = snap_rect(outputs[output]["rect"], side)
