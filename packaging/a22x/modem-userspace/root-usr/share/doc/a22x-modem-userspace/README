@@ -1,0 +1,6 @@
+A22x (SM-A226B, MT6833) modem userspace: ModemManager-compatible service with per-SIM Voice/Messaging/USSD,
+automatic SIM2 bring-up, data-SIM selection for GNOME Settings, BTCVSD HFP bridge, SMS storage, oFono adapter.
+Requires the matching kernel modem kit (a22x-modem.service + modules for the running kernel) from the A22x BOOT.
+NOT included (device-local, never published): kernel modules, runtime.params, bt_addr, SIM identifiers,
+stock media captures (media-stock.json, needed for VoLTE; extract on the device).
+Paths: /usr/lib/a22x (A22X_RUNTIME).

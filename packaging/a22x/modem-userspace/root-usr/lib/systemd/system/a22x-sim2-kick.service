@@ -1,0 +1,7 @@
+[Unit]
+Description=A22x: one bounded recovery of a stalled SIM2 start per boot
+After=a22x-modemd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/lib/a22x/lib/a22x-modem/a22x-sim2-kick.sh

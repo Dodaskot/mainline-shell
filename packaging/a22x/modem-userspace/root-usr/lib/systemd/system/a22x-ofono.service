@@ -1,0 +1,23 @@
+[Unit]
+Description=A22x oFono-compatible adapter (org.ofono) over a22x-modemd
+Documentation=file:///usr/lib/a22x/lib/a22x-modem/a22x-ofono.py
+After=dbus.service a22x-modemd.service
+Wants=a22x-modemd.service
+Conflicts=ofono.service
+
+[Service]
+Type=dbus
+BusName=org.ofono
+ExecStart=/usr/bin/python3 -u /usr/lib/a22x/lib/a22x-modem/a22x-ofono.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+# Maintainer: Dodaskot
+pkgname=a22x-modem-userspace
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='A22x (SM-A226B) dual-SIM modem userspace: per-SIM ModemManager-compatible API, SIM2 start, HFP over BTCVSD, oFono adapter'
+arch=('aarch64')
+url='https://github.com/Dodaskot/mainline-shell'
+license=('GPL-2.0-or-later')
+depends=('python>=3.11' 'python-gobject' 'networkmanager' 'systemd' 'alsa-lib' 'sbc' 'libsamplerate' 'pipewire')
+conflicts=('modemmanager')
+source=('tree.tar.xz')
+sha256sums=('SKIP')
+options=('!debug')
+
+package() {
+  cp -a "$srcdir/usr" "$pkgdir/"
+}
