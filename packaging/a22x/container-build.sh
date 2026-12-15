@@ -52,13 +52,12 @@ Architecture: arm64
 Maintainer: Dodaskot
 Installed-Size: $(du -sk "$stage/usr" | cut -f1)
 Depends: python3 (>= 3.11), python3-gi, gir1.2-glib-2.0, network-manager, systemd, libasound2${t64} | libasound2, libsbc1, libsamplerate0, libpipewire-0.3-0${t64} | libpipewire-0.3-0
-Conflicts: modemmanager
 Section: comm
 Priority: optional
 Description: A22x (SM-A226B) dual-SIM modem userspace
  Per-SIM ModemManager-compatible API, automatic SIM2 start, HFP over BTCVSD, oFono adapter.
 CTL
-    printf '#!/bin/sh\nset -e\n[ "$1" = configure ] && [ -d /run/systemd/system ] && systemctl daemon-reload || true\n' > "$stage/DEBIAN/postinst"
+    printf '#!/bin/sh\nset -e\nif [ "$1" = configure ]; then systemd-sysusers a22x-modem.conf || true; [ -d /run/systemd/system ] && systemctl daemon-reload || true; fi\n' > "$stage/DEBIAN/postinst"
     chmod 755 "$stage/DEBIAN" "$stage/DEBIAN/postinst"
     pkg="/out/$target/a22x-modem-userspace_${ver}-1~${ID}${VERSION_ID:-}_arm64.deb"
     dpkg-deb --root-owner-group -Zxz --build "$stage" "$pkg"
@@ -85,6 +84,12 @@ root=/usr/lib/a22x
 for f in $(find "$root" -name '*.py'); do python3 -m py_compile "$f"; done
 python3 -c "import gi; gi.require_version('Gio','2.0'); from gi.repository import Gio, GLib; print('gi ok')"
 ! ldd "$root/libexec/a22x-hfp/a22x-hfp-bridge" | grep -q 'not found'
+getent group a22x-phone || systemd-sysusers a22x-modem.conf
+getent group a22x-phone
+test -f /usr/share/dbus-1/system.d/a22x-modemd.conf
+if command -v xmllint >/dev/null; then xmllint --noout /usr/share/dbus-1/system.d/a22x-modemd.conf; fi
+python3 -I -c "import xml.dom.minidom,sys; xml.dom.minidom.parse('/usr/share/dbus-1/system.d/a22x-modemd.conf'); print('policy xml ok')"
+test -f /usr/lib/systemd/system/ModemManager.service.d/50-a22x-modemd.conf
 for u in a22x-modemd.service a22x-sms-store.service a22x-sim2-kick.service a22x-sim2-kick.timer a22x-ofono.service; do
     test -f "/usr/lib/systemd/system/$u"; done
 command -v systemd-analyze >/dev/null && systemd-analyze verify --man=no /usr/lib/systemd/system/a22x-sim2-kick.timer 2>&1 | grep -v -E 'ExecStart|not found|Unit is bound' || true

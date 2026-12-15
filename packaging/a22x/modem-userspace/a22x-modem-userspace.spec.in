@@ -7,7 +7,6 @@ URL:            https://github.com/Dodaskot/mainline-shell
 Source0:        tree.tar.xz
 ExclusiveArch:  aarch64
 Requires:       python3 >= 3.11, python3-gobject, NetworkManager, systemd, alsa-lib, sbc, libsamplerate, pipewire-libs
-Conflicts:      ModemManager
 %global debug_package %{nil}
 
 %description
@@ -21,10 +20,14 @@ Bluetooth HFP over MediaTek BTCVSD, SMS storage and an oFono adapter. Needs the 
 cp -a usr %{buildroot}/
 
 %post
+systemd-sysusers a22x-modem.conf >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
 
 %files
 /usr/lib/a22x
 /usr/lib/systemd/system/a22x-*
 /usr/share/dbus-1/system.d/a22x-ofono.conf
+/usr/share/dbus-1/system.d/a22x-modemd.conf
+/usr/lib/sysusers.d/a22x-modem.conf
+/usr/lib/systemd/system/ModemManager.service.d/50-a22x-modemd.conf
 /usr/share/doc/a22x-modem-userspace
