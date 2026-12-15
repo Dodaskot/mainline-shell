@@ -14,12 +14,12 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 
 
-def compile_client(build, out):
+def compile_client(build, out, *, source='chatty-private.c'):
     entry = next(command for command in json.loads((build/'compile_commands.json').read_text())
                  if command['file'].endswith('/tests/mm-account.c'))
     cmd = shlex.split(entry['command'])
     obj = out / 'private.o'
-    cmd[cmd.index(entry['file'])] = str(HERE / 'chatty-private.c')
+    cmd[cmd.index(entry['file'])] = str(HERE / source)
     cmd[cmd.index('-o') + 1] = str(obj)
     for flag in ('-MT', '-MF'):
         if flag in cmd:

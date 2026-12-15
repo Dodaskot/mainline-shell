@@ -145,6 +145,36 @@ read withdrawal, explicit SMS selection, and SQLite integrity. A successful
 run qualifies only this synthetic client path. Graphical interaction, audio,
 radio delivery and on-device power remain separate tests.
 
+### Standalone executable checks
+
+On Linux, build the full Calls and Chatty executables, provider plugins and
+schemas. The optional XMPP check also requires Chatty's `tests/mm-account`
+target and a libpurple-enabled build. Install test dependencies in the
+disposable build environment, including Xvfb, xauth, libseccomp headers, a C
+compiler and Python D-Bus. Use the native replay test binary with SmsCounts.
+
+```sh
+python3 -B packaging/a22x/ui/tests/test_frontends_private.py "$NATIVE_CHECKOUT" \
+    --calls "$CALLS_BUILD" --chatty "$CHATTY_BUILD" \
+    --xmpp-plugins "$(pkg-config --variable=plugindir purple)"
+```
+
+The harness starts a temporary X server and separate private buses, replaces
+HOME and XDG directories, clears inherited desktop connections and restricts
+the test process tree to UNIX sockets. It refuses to run as root. The full
+executables run in service mode with their normal defaults. Two calls must
+expose their respective origin labels and disappear after synthetic hangup.
+Identical SMS on different lines must create separate history entries without
+calling Create or Send. The optional XMPP probe links Chatty's library, loads
+the specified plugin and wraps a disconnected synthetic account both ways.
+It does not sign in, access a keyring or test an existing user account.
+
+Use `--mm-only` for a second Calls run with just MM in a new keyfile.
+For legacy Chatty, omit Calls and add `--xmpp-only` to skip dual-SIM history.
+Use `--program` to pin a specific test binary. These checks cover automatic
+discovery in the test session. They omit desktop notifications, interactive
+widgets, audio and network delivery.
+
 Before trying the new packages, save the previous packages, Chatty database
 including its WAL and settings. Stop Chatty before taking or restoring this
 snapshot. Rolling back the executable leaves the additive history extension
