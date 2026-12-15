@@ -4,6 +4,7 @@
 #include "chatty-mm-account.c"
 #undef G_LOG_DOMAIN
 #include "chatty-notification.c"
+#include "private-settings.h"
 
 #define REPLAY "org.a22x.Replay1"
 #define CONTROL "/org/a22x/Replay"
@@ -401,6 +402,42 @@ check_owner (ChattyMmAccount *self)
   g_print ("PASS service loss/reacquisition with reused object paths rejects old confirmation\n");
 }
 
+/* Three digits: available routes, preferred line, new preference ('-' to read only).
+ * The MM service and addresses have already been checked by main(). */
+static void
+check_preference (ChattyMmAccount *self, const char *scenario)
+{
+  guint count, expected;
+  g_autoptr(GPtrArray) choices = NULL;
+  ChattyMmRoute *chosen = NULL;
+
+  g_assert_true (strlen (scenario) == 3 && strchr ("12", scenario[0]) &&
+                 strchr ("012", scenario[1]) && strchr ("012-", scenario[2]));
+  count = scenario[0] - '0';
+  expected = scenario[1] - '0';
+  /* With two lines always present a choice. With one here, the saved
+   * subscription is missing and a fresh choice is mandatory. */
+  choices = wait_routes (self, count);
+  for (guint i = 0; i < count; i++) {
+    ChattyMmRoute *route = g_ptr_array_index (choices, i);
+    const char *model = mm_modem_get_model (route->device->modem);
+    guint line = g_str_equal (model, "Line 1") ? 1 : 2;
+
+    g_assert_true (line == 1 || g_str_equal (model, "Line 2"));
+    g_assert_cmpstr (route->owner, ==, owner);
+    g_assert_true (chatty_mm_route_preferred (route) == (expected == line));
+    if (scenario[2] == '0' + line)
+      chosen = route;
+  }
+  if (scenario[2] == '-')
+    return;
+  g_assert_true (chosen != NULL || scenario[2] == '0');
+  if (chosen)
+    g_assert_cmpuint (strlen (chosen->line_id), ==, 64);
+  chatty_mm_account_prefer_sms (self, chosen);
+  g_settings_sync ();
+}
+
 int
 main (int argc, char **argv)
 {
@@ -412,7 +449,7 @@ main (int argc, char **argv)
   g_autoptr(ChattyHistory) history = NULL;
   ChattyChat *chat;
 
-  if (argc != 2 || !address || !g_str_has_prefix (address, "unix:path=/tmp/a22x-v5-bus-") ||
+  if ((argc != 2 && argc != 3) || !private_settings () || !address || !g_str_has_prefix (address, "unix:path=/tmp/a22x-v5-bus-") ||
       !g_str_has_suffix (address, "/bus") || strpbrk (address, ",;") ||
       g_strcmp0 (address, g_getenv ("DBUS_SESSION_BUS_ADDRESS")))
     return 2;
@@ -431,12 +468,16 @@ main (int argc, char **argv)
   chatty_history_open (history, argv[1], "private.db");
   chatty_mm_account_set_history_db (account, history);
   mm_appeared_cb (bus, MM_DBUS_SERVICE, owner, account);
-  check_single (account);
-  check_invalidation (account);
-  chat = check_incoming (account);
-  check_outgoing (account, chat);
-  check_removal (account);
-  check_owner (account);
+  if (argc == 3) {
+    check_preference (account, argv[2]);
+  } else {
+    check_single (account);
+    check_invalidation (account);
+    chat = check_incoming (account);
+    check_outgoing (account, chat);
+    check_removal (account);
+    check_owner (account);
+  }
   chatty_history_close (history);
   g_clear_handle_id (&account->mm_watch_id, g_bus_unwatch_name);
   mm_vanished_cb (bus, MM_DBUS_SERVICE, account);

@@ -115,6 +115,11 @@ def main():
         "native", type=Path, help="native source tree providing tests/private_fixture.py"
     )
     parser.add_argument("--program", type=Path, help="specific built replay binary")
+    parser.add_argument(
+        "--chatty-build",
+        type=Path,
+        help="also test shared persistent preferences with a synthetic-subscriptions replay",
+    )
     args = parser.parse_args()
     build = args.calls_build.resolve()
     phosh_build = args.phosh_build.resolve()
@@ -138,7 +143,7 @@ def main():
         raise RuntimeError("Run without -O so test assertions remain active")
 
     @contextlib.contextmanager
-    def client(f, home, app="calls"):
+    def client(f, home, app="calls", backend="memory"):
         target = build if app == "calls" else phosh_build
         assert (
             f.environment["DBUS_SYSTEM_BUS_ADDRESS"]
@@ -158,7 +163,7 @@ def main():
             PULSE_SERVER="unix:" + home + "/no-pulse",
             PIPEWIRE_REMOTE="no-pipewire",
             CALLS_PLUGIN_DIR=str(build / "plugins"),
-            GSETTINGS_BACKEND="memory",
+            GSETTINGS_BACKEND=backend,
             GTK_A11Y="none",
             NO_AT_BRIDGE="1",
             G_DEBUG="fatal-criticals",
@@ -418,6 +423,10 @@ def main():
         }
         run_calls()
         run_wwan()
+        if args.chatty_build:
+            from line_preferences import check_preferences
+
+            check_preferences(client, fixture, program, args.chatty_build.resolve(), Path(output))
 
 
 if __name__ == "__main__":

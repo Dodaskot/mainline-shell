@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cross-client restart checks using one temporary, file-backed GSettings profile."""
+
+import configparser
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from test_chatty_private import compile_client
+
+
+def check_preferences(client, fixture, program, chatty_build, output):
+    chatty = compile_client(chatty_build, output)
+    with fixture(program=program, start=False) as f, tempfile.TemporaryDirectory() as home:
+        root = Path(home)
+        (root / ".private-subscriptions").touch(mode=0o600)
+        profile = root / "config/glib-2.0/settings/keyfile"
+
+        def settings():
+            settings = configparser.ConfigParser(interpolation=None)
+            settings.read_string(profile.read_text())
+            digests = tuple(
+                settings.get(section, key, fallback="").strip("'")
+                for section, key in (
+                    ("org/gnome/Calls", "preferred-voice-line"),
+                    ("sm/puri/Chatty", "preferred-sms-line"),
+                )
+            )
+            for digest in digests:
+                assert not digest or re.fullmatch("[0-9a-f]{64}", digest)
+            for path in (profile, root / "private.db"):
+                if path.exists():
+                    content = path.read_bytes()
+                    assert (
+                        b"fixture-subscription-" not in content and b"fixture-line-" not in content
+                    )
+            return digests
+
+        def start(slots, known=True):
+            f.shutdown()
+            flag = "--synthetic-subscriptions"
+            if flag in f.command:
+                f.command.remove(flag)
+            if known:
+                f.command.append(flag)
+            f.start()
+            for slot in slots:
+                f.line(slot, 8 if slot == 1 else 14, "home" if slot == 1 else "roaming")
+
+        def quiet():
+            assert tuple(f.test("Stats")) == (0, 0)
+            assert tuple(f.test("SmsCounts")) == (0, 0, 0)
+
+        def sms(check):
+            assert (
+                f.environment["DBUS_SESSION_BUS_ADDRESS"]
+                == f.environment["DBUS_SYSTEM_BUS_ADDRESS"]
+                == f.address
+            )
+            env = dict(
+                f.environment,
+                HOME=home,
+                XDG_RUNTIME_DIR=home,
+                GSETTINGS_SCHEMA_DIR=str(chatty_build / "data"),
+                XDG_CONFIG_HOME=home + "/config",
+                XDG_CACHE_HOME=home + "/cache",
+                XDG_DATA_HOME=home + "/data",
+                GSETTINGS_BACKEND="keyfile",
+                GTK_A11Y="none",
+                GIO_USE_VFS="local",
+                G_DEBUG="fatal-criticals",
+            )
+            subprocess.run([chatty, home, check], env=env, check=True, timeout=15)
+            quiet()
+
+        def calls(expected, new=None, only=None, saved=1):
+            with client(f, home, backend="keyfile") as app:
+                app.state(1 if only else 2, only or 3, expected, int(bool(expected)), saved, 0)
+                if new is not None:
+                    if new:
+                        assert app.ask(str(new)) == "select 1"
+                    assert app.ask("p" if new else "x") == "preference"
+                    app.state(2, 3, new, int(bool(new)), int(bool(new)), 0)
+                if only:
+                    assert app.ask("d") == "dial"
+                    for _ in range(10):
+                        assert app.snapshot()[5] == 0
+            quiet()
+
+        start((1, 2))
+        calls(0, 2, saved=0)
+        sms("201")
+        voice2, sms1 = settings()
+        assert voice2 and sms1 and voice2 != sms1
+        print("PASS independent persistent defaults for voice 2 and SMS 1", flush=True)
+
+        start((2, 1))
+        sms("21-")
+        calls(2)
+        assert settings() == (voice2, sms1)
+        print("PASS swapped discovery order, restarted MM owner and both applications", flush=True)
+
+        start((1,))
+        calls(0, only=1)
+        start((2,))
+        sms("10-")
+        assert settings() == (voice2, sms1)
+        print("PASS missing saved SIM does not select the only remaining line", flush=True)
+
+        start((1, 2), known=False)
+        calls(0)
+        sms("20-")
+        assert settings() == (voice2, sms1)
+        print("PASS same paths without subscriber IDs cannot reclaim saved preferences", flush=True)
+
+        start((1, 2))
+        calls(2, 1)
+        assert settings()[1] == sms1
+        sms("212")
+        voice1, sms2 = settings()
+        assert len({voice1, voice2, sms1, sms2}) == 4 and voice1 and sms2
+        start((2, 1))
+        calls(1)
+        sms("22-")
+        assert settings() == (voice1, sms2)
+        print("PASS independent defaults reversed and restored with no raw identifiers", flush=True)
+
+        calls(1, 0)
+        assert settings() == ("", sms2)
+        sms("220")
+        calls(0, saved=0)
+        sms("20-")
+        assert settings() == ("", "")
+        print("PASS clearing and reopening both preferences, no calls or messages sent", flush=True)

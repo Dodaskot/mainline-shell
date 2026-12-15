@@ -138,6 +138,18 @@ created by a different client, PIN, hotplug, service replacement and
 roaming. CallAudio is intentionally absent. Audio routing, hardware sensor
 behavior, on-device interaction and radio calls need separate verification.
 
+To exercise persistent voice and SMS preferences together, also build
+Chatty's `tests/mm-account` and schemas. Append
+`--chatty-build "$CHATTY_BUILD" --program "$PRIVATE_REPLAY"` to the same
+command. The replay binary must support `--synthetic-subscriptions` and
+`SmsCounts`. The two clients share a file-backed GSettings profile in a
+marked temporary home. The test restarts the applications and service,
+reverses discovery order, removes the saved subscriptions, clears identifiers
+on reused paths and checks independent selection and clearing of both
+preferences. The saved identifiers must be opaque. The preference scenarios
+admit no calls, message drafts or sends. Earlier scenarios still cover
+in-memory settings and anonymous subscriptions.
+
 Before an on-device trial, stop Calls and snapshot its settings and complete
 records directory, including any WAL. The version 3 schema adds nullable
 line columns. The version 2 client can read the original fields. A full

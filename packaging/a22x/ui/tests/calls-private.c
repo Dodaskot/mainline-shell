@@ -5,6 +5,7 @@
 #include "calls-plugin-manager.h"
 #include "calls-manager.h"
 #include "calls-ui-call-data.h"
+#include "private-settings.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -120,8 +121,8 @@ command (GIOChannel   *channel,
       }
     }
     printf ("@select %d\n", found);
-  } else if (text[0] == 'p') {
-    adw_switch_row_set_active (preference, TRUE);
+  } else if (text[0] == 'p' || text[0] == 'x') {
+    adw_switch_row_set_active (preference, text[0] == 'p');
     puts ("@preference");
   } else if (text[0] == 'r') {
     g_clear_pointer (&remembered, g_free);
@@ -179,7 +180,7 @@ main (int argc, char **argv)
   char *args[] = { "calls-private", "--gapplication-service", NULL };
   int result;
 
-  if (!private_replay () || g_strcmp0 (g_getenv ("GSETTINGS_BACKEND"), "memory") != 0)
+  if (!private_replay () || !private_settings ())
     return 77;
 
   settings = g_settings_new ("org.gnome.Calls");
@@ -187,6 +188,7 @@ main (int argc, char **argv)
   application = calls_application_new ();
   g_timeout_add (20, ready, NULL);
   result = g_application_run (G_APPLICATION (application), 2, args);
+  g_settings_sync ();
   g_object_unref (application);
   g_free (remembered);
   return result;
