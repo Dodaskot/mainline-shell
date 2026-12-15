@@ -23,6 +23,12 @@ esac
 [[ "$mode" == build || "$mode" == install ]] || exit 2
 
 prepare_arch() {
+    # libalpm applies its Landlock rules before setting no_new_privs.
+    # Require the stricter process attribute from container startup.
+    if ! grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status; then
+        echo "Start the Arch UI container with no-new-privileges=true" >&2
+        exit 2
+    fi
     pacman-key --init
     pacman-key --populate archlinuxarm
     pacman -Syu --noconfirm --needed "$@"

@@ -168,7 +168,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/a22x-ui"
-          docker run --rm -e A22X_BUILD_CONTAINER=1 \
+          confinement=()
+          if [[ $TARGET == archlinuxarm ]]; then
+            confinement=(--security-opt=no-new-privileges=true)
+          fi
+          docker run --rm "${confinement[@]}" -e A22X_BUILD_CONTAINER=1 \
             -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui:/out" \
             "$IMAGE" bash /src/packaging/a22x/ui/rpm-pacman/container.sh "$TARGET" build
       - name: Install and verify in a fresh target
@@ -178,7 +182,11 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: |
           set -euo pipefail
-          docker run --rm -e A22X_BUILD_CONTAINER=1 \
+          confinement=()
+          if [[ $TARGET == archlinuxarm ]]; then
+            confinement=(--security-opt=no-new-privileges=true)
+          fi
+          docker run --rm "${confinement[@]}" -e A22X_BUILD_CONTAINER=1 \
             -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui:/artifacts:ro" \
             "$IMAGE" bash /src/packaging/a22x/ui/rpm-pacman/container.sh "$TARGET" install
       - uses: actions/upload-artifact@v4

@@ -49,6 +49,12 @@ both line preference schemas.
   packaging files and SHA-256 checks for each local source. Preserve Arch's
   build functions, tests and split packages. Resolve the virtual keyboard
   and QR library dependencies to stevia and qrcodegen-cmake.
+* Start both Arch UI containers with Docker's
+  [no-new-privileges](https://docs.docker.com/reference/cli/docker/container/run/#security-configuration)
+  option. [libalpm](https://gitlab.archlinux.org/pacman/pacman/-/blob/54d9411/lib/libalpm/sandbox.c#L58-64)
+  installs the filesystem restrictions before setting that process attribute.
+  The script checks it before starting pacman so its normal sandbox user
+  and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
   series before refreshing the source pins. Fedora uses a local `.a22x1`
