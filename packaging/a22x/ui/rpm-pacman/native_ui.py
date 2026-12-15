@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: MIT
+"""Materialize native UI recipes from pinned Fedora and Arch sources."""
+
+import argparse
+import importlib.util
+import json
+import re
+import subprocess
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ITEMS = json.loads((HERE / "sources.json").read_text())
+SPEC = importlib.util.spec_from_file_location("backport", HERE.parent / "backport-build.py")
+bp = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(bp)
+
+FEDORA_KEY = "4f50a6114cd5c6976a7f1179655a4b02f577861e"
+REVISION = 1
+
+
+def replace_once(text, pattern, replacement):
+    if len(re.findall(pattern, text, re.M)) != 1:
+        raise ValueError(f"Unexpected packaging layout: {pattern}")
+    return re.sub(pattern, replacement, text, flags=re.M)
+
+
+def fedora_sources(item):
+    pin = item["fedora"]
+    name = pin["name"]
+    version, release = pin["version"].rsplit("-", 1)
+    filename = f"{name}-{pin['version']}.src.rpm"
+    return [
+        f"https://dl.fedoraproject.org/pub/fedora/linux/{pin['suite']}/45/Everything/source/tree/Packages/{name[0]}/{filename}",
+        f"https://kojipkgs.fedoraproject.org/packages/{name}/{version}/{release}/data/signed/{FEDORA_KEY[-8:]}/src/{filename}",
+    ]
+
+
+def arch_sources(item):
+    name = item["source"]
+    pin = item["arch"]
+    base = (
+        f"https://gitlab.archlinux.org/archlinux/packaging/packages/{name}/-/raw/{pin['version']}"
+    )
+    yield "PKGBUILD", f"{base}/PKGBUILD", pin["pkgbuild_sha256"]
+    yield Path(pin["source"]).name, pin["source"], pin["sha256"]
+    if name == "phosh":
+        yield "phosh.pam", f"{base}/phosh.pam", pin["pam_sha256"]
+
+
+def fetch(urls, dest, digest):
+    if not dest.exists():
+        bp.checked_download(urls, dest, digest)
+    if dest.is_symlink() or bp.sha(dest) != digest:
+        raise ValueError(f"Unexpected input: {dest.name}")
+
+
+def materialize_patches(item, target, fedora):
+    result = []
+    for i, patch in enumerate(bp.patch_files(item), 1):
+        output = target / f"a22x-{i:02}.patch"
+        content = patch.read_bytes()
+        if fedora and item["source"] == "chatty" and patch.name.startswith("0005-"):
+            # Fedora's 0002-fix-history-test.patch already joins the worker
+            # in Chatty itself. Never join it a second time in test_history_new.
+            split = re.split(rb"(?m)(?=^@@ -)", content)
+            overlapping = [h for h in split if b"@@ test_history_new (void)\n" in h]
+            if (
+                len(overlapping) != 4
+                or sum(h.count(b"g_thread_join (worker)") for h in overlapping) != 2
+            ):
+                raise ValueError("Check Chatty's worker lifecycle against the new Fedora source")
+            content = b"".join(h for h in split if h not in overlapping)
+        output.write_bytes(content)
+        result.append(output)
+    if not result:
+        raise ValueError("Missing UI patches")
+    return result
+
+
+def fedora_recipe(text, item, patches):
+    name = item["fedora"]["name"]
+    version, release = item["fedora"]["version"].rsplit("-", 1)
+    if not re.search(rf"^Name:\s+{re.escape(name)}$", text, re.M):
+        raise ValueError("Unexpected Fedora package")
+    if not re.search(rf"^Version:\s+{re.escape(version)}$", text, re.M):
+        raise ValueError("Unexpected Fedora version")
+    if name == "chatty" and not re.search(r"^Patch2:\s+0002-fix-history-test.patch$", text, re.M):
+        raise ValueError("Expected Fedora's thread lifecycle fix")
+    if not re.fullmatch(r"[0-9]+[.]fc45", release):
+        raise ValueError("Expected Fedora 45")
+    rel = release.split(".")[0]
+    text = replace_once(text, r"^Release:[^\n]+$", f"Release: {rel}%{{?dist}}.a22x{REVISION}")
+    declarations = ["BuildRequires: patch"]
+    commands = []
+    for idx, patch in enumerate(patches, 400):
+        declarations.append(f"Source{idx}: {patch.name}")
+        commands.append(f'patch --forward --batch --fuzz=0 -p1 -i "%{{SOURCE{idx}}}"')
+    where = text.index("\n%description\n")
+    text = text[:where] + "\n" + "\n".join(declarations) + "\n" + text[where:]
+    # %autosetup applies distribution patches before moving the bundled
+    # subprojects in place. Calls needs the libcall-ui subtree before %conf.
+    before = re.search(r"^%(?:conf|build)$", text, re.M).start()
+    if before <= text.index("\n%prep\n"):
+        raise ValueError("Missing Fedora prep stage")
+    return text[:before] + "\n".join(commands) + "\n\n" + text[before:]
+
+
+def arch_recipe(text, item, patches):
+    name = item["source"]
+    pin = item["arch"]
+    version, release = pin["version"].rsplit("-", 1)
+    if not re.search(rf"^pkg(?:base|name)={re.escape(name)}$", text, re.M):
+        raise ValueError("Unexpected Arch package")
+    if not re.search(rf"^pkgver={re.escape(version)}$", text, re.M):
+        raise ValueError("Unexpected Arch version")
+    text = replace_once(text, r"^arch=\(x86_64\)$", "arch=(aarch64)")
+    text = replace_once(text, rf"^pkgrel={release}$", f"pkgrel={release}.{REVISION}")
+    paths = [(file, sha) for file, _, sha in arch_sources(item) if file != "PKGBUILD"]
+    paths.extend((p.name, bp.sha(p)) for p in patches)
+    # Use release archives with their pinned subprojects, never mutable Git
+    # checkouts. Preserve Arch's dependencies, build options and split packages.
+    output = "source=(\n" + "".join(f"  '{p}'\n" for p, _ in paths) + ")\n"
+    output += "sha256sums=(\n" + "".join(f"  '{sha}'\n" for _, sha in paths) + ")\n\n"
+    output += "prepare() {\n"
+    srcdir = {"chatty": "Chatty", "gnome-calls": "calls"}.get(name, name)
+    output += f"  mv '{pin['directory']}' '{srcdir}'\n  cd '{srcdir}'\n"
+    for patch in patches:
+        output += f'  patch --forward --batch --fuzz=0 -p1 -i "$srcdir/{patch.name}"\n'
+    output += "}\n\n"
+    return text[: text.index("\nsource=(") + 1] + output + text[text.index("build() {") :]
+
+
+def prepare_arch(item, work):
+    for name, url, sha in arch_sources(item):
+        fetch([url], work / name, sha)
+    pkgbuild = work / "PKGBUILD"
+    patches = materialize_patches(item, work, False)
+    pkgbuild.write_text(arch_recipe(pkgbuild.read_text(), item, patches))
+    subprocess.run(["bash", "-n", pkgbuild], check=True)
+    # Only the verified recipe's native build/runtime dependencies are needed.
+    # Split packages may depend on their own siblings in package_*().
+    cmd = (
+        'source ./PKGBUILD; printf "%s\\n" "${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}"'
+    )
+    deps = subprocess.check_output(["bash", "-ec", cmd], cwd=work, text=True).splitlines()
+    for package in deps:
+        if package and not re.fullmatch(r"[a-z0-9][a-z0-9.+-]*", package):
+            raise ValueError(f"Check Arch dependency {package!r}")
+    # Resolve virtual packages explicitly also provided by competing packages.
+    providers = {"phosh-osk-provider": "stevia", "qrcodegen": "qrcodegen-cmake"}
+    return {providers.get(package, package) for package in deps if package}
+
+
+def prepare_fedora(item, work, database=None):
+    urls = fedora_sources(item)
+    srpm = work / Path(urls[0]).name
+    fetch(urls, srpm, item["fedora"]["sha256"])
+    args = ["--dbpath", database] if database else []
+    proof = subprocess.check_output(["rpmkeys", *args, "-Kv", srpm], text=True)
+    if not any(FEDORA_KEY in line.lower() and line.endswith(": OK") for line in proof.splitlines()):
+        raise ValueError("Missing Fedora 45 source signature")
+    print(proof, flush=True)
+    source = work / "SOURCES"
+    specs = work / "SPECS"
+    source.mkdir()
+    specs.mkdir()
+    payload = subprocess.check_output(["rpm2cpio", srpm])
+    subprocess.run(
+        ["cpio", "-idm", "--no-absolute-filenames"], cwd=source, input=payload, check=True
+    )
+    spec = source / (item["fedora"]["name"] + ".spec")
+    patches = materialize_patches(item, source, True)
+    (specs / spec.name).write_text(fedora_recipe(spec.read_text(), item, patches))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=("fedora-45", "archlinuxarm"))
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    dependencies = set()
+    for item in ITEMS:
+        work = args.directory / item["source"]
+        work.mkdir()
+        if args.target == "fedora-45":
+            prepare_fedora(item, work)
+        else:
+            dependencies.update(prepare_arch(item, work))
+    if dependencies:
+        (args.directory / "dependencies").write_text("\n".join(sorted(dependencies)) + "\n")
+
+
+if __name__ == "__main__":
+    main()

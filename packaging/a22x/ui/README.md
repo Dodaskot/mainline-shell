@@ -21,6 +21,46 @@ does not by itself qualify an installed Mobian system.
    revision for changes to a shipped build. These checks do not pin every
    container layer or distribution update, or establish bit-for-bit identity.
 
+## Fedora 45 and Arch Linux ARM
+
+The independent `ui-native` matrix builds local RPM and pacman packages
+on arm64. Run `python3 -B packaging/a22x/ui/rpm-pacman/test_native_ui.py -v`
+for the offline recipe checks. The job starts the builder and the installation
+test in separate disposable containers. It publishes only after comparing the
+installed packages to the built files and checking ELF dependencies, the MM
+plugin, D-Bus service files, desktop entries, Phosh portal configuration and
+both line preference schemas.
+
+| Package | Fedora 45 source | Arch recipe |
+| --- | --- | --- |
+| Calls | 51.1-1.fc45 | 51.1-2 |
+| Chatty | 0.8.9-14.fc45 | 0.8.9-10 |
+| Phosh | 0.57.0-1.fc45 | 0.59.0-1 |
+| GNOME Settings | 51.2.1-2.fc45 | 51.2.1-1 |
+
+* `rpm-pacman/sources.json` pins the inputs. Fedora requires both the
+  source RPM digest and the Fedora 45 signing key fingerprint. Apply UI
+  patches after the native prep section, including the distribution's
+  Chatty worker shutdown fix. Skip only the four overlapping test hunks.
+  The Fedora Calls package keeps its MM plugin and the distributor's choice
+  to exclude the oFono plugin. This job tests package composition. An
+  independent oFono client must verify the separate API.
+* Arch recipes use fixed release archives with vendored subprojects, pinned
+  packaging files and SHA-256 checks for each local source. Preserve Arch's
+  build functions, tests and split packages. Resolve the virtual keyboard
+  and QR library dependencies to stevia and qrcodegen-cmake.
+* Increment `REVISION` and the matching install suffix checks when shipped
+  code changes. Recheck release metadata, the MM plugin and the full patch
+  series before refreshing the source pins. Fedora uses a local `.a22x1`
+  release and Arch appends `.1` to pkgrel. Output packages are local,
+  unsigned test artifacts. Keep the matching install list and hashes with
+  the files.
+* Phosh Mobile Settings comes from each distribution. The test selects GTK
+  and wlroots portals on Fedora and the Phosh portal on Arch. A clean
+  install does not cover an existing mobile desktop, upgrades of populated
+  profiles, Manjaro ARM, telephony hardware or the audio path. The modem
+  packages build separately.
+
 ## Compatibility decisions
 
 * Ubuntu ships both GTK 3 and GTK 4 Evince packages. Phosh's ticket-box needs
