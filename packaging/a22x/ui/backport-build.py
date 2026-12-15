@@ -3,7 +3,7 @@
 Each source comes from the official Debian/Ubuntu archive (checksums verified by dpkg-source
 against the .dsc fetched over HTTPS), gets the A22x dual-SIM patches when it has a patch
 series here, a version suffix, and is built against the packages built before it."""
-import json, os, re, subprocess, sys, urllib.request
+import json, os, re, shutil, subprocess, sys, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -14,7 +14,7 @@ work.mkdir(parents=True, exist_ok=True); repo.mkdir(parents=True, exist_ok=True)
 MIRRORS = {'debian': ['https://deb.debian.org/debian/pool/main/'],
            'ubuntu': ['http://ports.ubuntu.com/ubuntu-ports/pool/' + c + '/' for c in ('main', 'universe')]
                      + ['https://archive.ubuntu.com/ubuntu/pool/' + c + '/' for c in ('main', 'universe')]}
-env = dict(os.environ, DEBIAN_FRONTEND='noninteractive', DEB_BUILD_OPTIONS='nocheck noddebs parallel=%d' % os.cpu_count())
+env = dict(os.environ, DEBEMAIL='Dodaskot@users.noreply.github.com', DEBFULLNAME='Dodaskot', DEBIAN_FRONTEND='noninteractive', DEB_BUILD_OPTIONS='nocheck noddebs parallel=%d' % os.cpu_count())
 
 def run(*cmd, cwd=None):
     print('+', ' '.join(map(str, cmd)), flush=True)
@@ -62,6 +62,6 @@ for item in chain['chain']:
         'A22x backport for %s%s.' % (target, ' with dual-SIM patches' if pdir.is_dir() else ''), cwd=tree)
     run('apt-get', 'build-dep', '-y', '--no-install-recommends', './', cwd=tree)
     run('dpkg-buildpackage', '-b', '-us', '-uc', '-j%d' % os.cpu_count(), cwd=tree)
-    for f in d.glob('*.deb'): f.rename(repo / f.name)
+    for f in d.glob('*.deb'): shutil.move(str(f), str(repo / f.name))
     publish_repo()
 print('CHAIN OK', target, len(chain['chain']))
