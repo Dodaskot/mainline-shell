@@ -2,7 +2,9 @@
 """Cross-client restart checks using one temporary, file-backed GSettings profile."""
 
 import configparser
+import contextlib
 import re
+import select
 import subprocess
 import tempfile
 import time
@@ -53,13 +55,13 @@ def check_preferences(client, fixture, program, chatty_build, output):
             assert tuple(f.test("Stats")) == (0, 0)
             assert tuple(f.test("SmsCounts")) == (0, 0, 0)
 
-        def sms(check, database=home):
+        def sms_environment():
             assert (
                 f.environment["DBUS_SESSION_BUS_ADDRESS"]
                 == f.environment["DBUS_SYSTEM_BUS_ADDRESS"]
                 == f.address
             )
-            env = dict(
+            return dict(
                 f.environment,
                 HOME=home,
                 XDG_RUNTIME_DIR=home,
@@ -72,7 +74,9 @@ def check_preferences(client, fixture, program, chatty_build, output):
                 GIO_USE_VFS="local",
                 G_DEBUG="fatal-criticals",
             )
-            subprocess.run([chatty, database, check], env=env, check=True, timeout=15)
+
+        def sms(check, database=home):
+            subprocess.run([chatty, database, check], env=sms_environment(), check=True, timeout=15)
             if not check.startswith("error-"):
                 quiet()
 
@@ -177,7 +181,116 @@ def check_preferences(client, fixture, program, chatty_build, output):
                 flush=True,
             )
 
-        from private_fixture import MODEM, MROOT, MSG, OM
+        @contextlib.contextmanager
+        def busy_sms(slot):
+            """Keep the original Chatty queue alive while the voice call ends."""
+            with (
+                tempfile.TemporaryDirectory(dir=root) as db,
+                subprocess.Popen(
+                    [chatty, db, f"error-busy-{slot}"],
+                    env=sms_environment(),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    bufsize=0,
+                ) as child,
+            ):
+                try:
+                    deadline = time.monotonic() + 10
+                    while True:
+                        timeout = max(0, deadline - time.monotonic())
+                        assert select.select([child.stdout], [], [], timeout)[0], "no SMS refusal"
+                        line = child.stdout.readline()
+                        assert line, "Chatty stopped before receiving the refusal"
+                        if line == b"@busy\n":
+                            break
+                    yield
+                    assert child.poll() is None
+                    child.communicate(b"q", timeout=5)
+                    assert child.returncode == 0
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(3)
+
+        from private_fixture import CALL, MODEM, MROOT, MSG, OM, VOICE
+
+        # A shared radio may refuse another call or SMS. A client must not
+        # choose the busy line instead, retry on hangup, or impair the call
+        # that already owns the radio. Check with each line as its owner.
+        for active in (1, 2):
+            start((2, 1), known=False)
+            selected = 3 - active
+            generations = {1: 8, 2: 14}
+            modems = {
+                obj[MODEM]["Model"]: path
+                for path, obj in f.mm(MROOT, OM, "GetManagedObjects").items()
+                if MODEM in obj
+            }
+            first, second = modems[f"Line {active}"], modems[f"Line {selected}"]
+            for service in ("sms", "voice"):
+                f.test("SetDefault", "sy", service, active)
+            with client(f, home, backend="keyfile") as app:
+                app.state(2, 3, 0)
+                assert app.ask(str(selected)) == "select 1"
+                app.state(2, 3, selected)
+                path = f.test(
+                    "IncomingCall", "ytts", active, generations[active], 41, "+15555550199"
+                )
+                app.state(2, 3, selected, 0, 0, 1, 5, active)
+                f.expect(active, generations[active], "answer")
+                assert app.ask("a") == "accept"
+                app.state(2, 3, selected, 0, 0, 1, 1, active)
+                f.take()
+                assert app.ask("e") == "observing"
+                assert app.ask("d") == "dial"
+                deadline = time.monotonic() + 5
+                while app.ask("n") != "errors 1":
+                    assert time.monotonic() < deadline, "missing refusal on the selected line"
+                    time.sleep(0.02)
+
+                with busy_sms(selected):
+                    assert f.get(path, CALL, "State") == 4
+                    assert list(f.mm(first, VOICE, "ListCalls")) == [path]
+                    assert not f.mm(second, VOICE, "ListCalls")
+                    assert not f.mm(first, MSG, "List")
+                    assert tuple(f.test("Stats")) == (1, 0)
+                    assert tuple(f.test("VoiceCounts")) == (1, 0, 0)
+                    assert tuple(f.test("SmsCounts")) == (1, 1, 0)
+                    f.expect(active, generations[active], "hangup")
+                    assert app.ask("h") == "hang"
+                    app.state(2, 3, selected, 0, 0, 0)
+                    for _ in range(12):
+                        assert app.snapshot()[5] == 0
+                        time.sleep(0.02)
+                assert tuple(f.test("Stats")) == (2, 0)
+                assert tuple(f.test("VoiceCounts"))[:2] == (1, 0)
+                assert tuple(f.test("SmsCounts")) == (1, 1, 0)
+                assert app.ask("n") == "errors 1"
+                events = f.take()
+                assert [
+                    p for p, iface, name, _, _ in events if iface == MSG and name == "Added"
+                ] == [second]
+                assert not any(
+                    iface == VOICE and name == "CallAdded" for _, iface, name, _, _ in events
+                )
+                f.expect(selected, generations[selected], "dial")
+                assert app.ask("d") == "dial"
+                app.state(2, 3, selected, 0, 0, 1, 3, selected)
+                assert not f.mm(first, VOICE, "ListCalls")
+                assert len(f.mm(second, VOICE, "ListCalls")) == 1
+                f.expect(selected, generations[selected], "hangup")
+                assert app.ask("h") == "hang"
+                app.state(2, 3, selected, 0, 0, 0)
+                assert tuple(f.test("Stats")) == (4, 0)
+                assert tuple(f.test("VoiceCounts"))[:2] == (2, 1)
+                print(
+                    "PASS shared radio with call on",
+                    active,
+                    "refuses dial and SMS on",
+                    selected,
+                    "without fallback or retries, next explicit dial works",
+                    flush=True,
+                )
 
         for result in ("reject", "unknown", "unsupported"):
             for slot in (1, 2):

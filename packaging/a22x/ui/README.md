@@ -206,8 +206,10 @@ Registration and roaming are visible even when the signal reading is stale.
 For a headless client check, build Calls 51.1 and Phosh 0.59 with tests
 enabled, compile their GLib schemas, and build the opt-in native replay
 service. Use a disposable environment with the development dependencies
-of both clients, Ninja, Xvfb, Python D-Bus and GI modules. Pass the directories
-containing the Meson build outputs and the native source tree.
+of both clients, Ninja, Xvfb, Python D-Bus and GI modules. The private
+replay program must support `VoiceCounts` and mark a locally rejected
+outgoing draft as terminated. Pass the directories containing the Meson
+build outputs and the native source tree.
 
 ```sh
 xvfb-run -a -s "-screen 0 1280x720x24 -extension GLX" \
@@ -247,8 +249,8 @@ physical device.
 
 To exercise persistent voice and SMS preferences together, also build
 Chatty's `tests/mm-account` and schemas. Append
-`--chatty-build "$CHATTY_BUILD" --program "$PRIVATE_REPLAY"` to the same
-command. The replay binary must support `--synthetic-subscriptions` and
+`--chatty-build "$CHATTY_BUILD" --program "$PRIVATE_REPLAY"` to
+`test_calls_phosh_private.py`. The replay binary must support `--synthetic-subscriptions` and
 `SmsCounts`. The two clients share a file-backed GSettings profile in a
 marked temporary home. The test restarts the applications and service,
 reverses discovery order, removes the saved subscriptions, clears identifiers
@@ -257,13 +259,16 @@ preferences. The saved identifiers must be opaque. The preference scenarios
 admit no calls, message drafts or sends. Earlier scenarios still cover
 in-memory settings and anonymous subscriptions. With empty operator and SIM
 identifiers the session defaults are lost on restart as required. Separate
-error cases request one synthetic operation per line, with the opposite
-line preferred by the service. They check a single Calls error per draft,
-a single Chatty failure notification, no fallback and the exact message
-method counts. An unknown result keeps its original receipt until the
-fixture resolves it. An unsupported Start can leave its original draft in
-ModemManager. The test records the remaining object state without forcing
-a deletion or redial.
+error cases start with one synthetic request per line while the service
+prefers the other line. The tests check exact method counts, one error per
+failed operation and no fallback. After a definitive rejection a new
+explicit dial can use the other line. An unknown result retains the
+original receipt and blocks even an explicit second dial until resolution.
+
+The shared radio test keeps both clients running. While one line owns an
+active call, the other line receives a dial refusal and the MM InProgress
+error on SMS. Neither client retries when the call ends. Both directions
+must allow a subsequent explicit dial.
 
 Before an on-device trial, stop Calls and snapshot its settings and complete
 records directory, including any WAL. The version 3 schema adds nullable

@@ -268,8 +268,8 @@ def main():
                     f.test("SetDefault", "sy", "voice", 3 - slot)
                     f.expect(slot, generation[slot], "dial")
                     assert c.ask("d") == "dial"
-                    (call,) = until(lambda: service_calls(slot))
-                    until(lambda: f.get(call, CALL, "State") == 1)
+                    (call,) = until(lambda slot=slot: service_calls(slot))
+                    until(lambda call=call: f.get(call, CALL, "State") == 1)
                     c.state(2, 3, slot, 1, 0, 1, 3, slot)
                     f.test("Progress", "os", call, "alerting")
                     f.test("Progress", "os", call, "active")
@@ -279,7 +279,7 @@ def main():
                     assert not service_calls(3 - slot)
                     f.expect(slot, generation[slot], "hangup")
                     assert c.ask("h") == "hang"
-                    until(lambda: not service_calls(slot))
+                    until(lambda slot=slot: not service_calls(slot))
                     c.state(2, 3, slot, 1, 0, 0)
                     print(
                         "PASS explicit outbound, no stored anonymous preference, active, hangup on line",
@@ -293,13 +293,13 @@ def main():
                     c.state(2, 3, slot, 1, 0, 1, 5, other)
                     f.expect(other, generation[other], "answer")
                     assert c.ask("a") == "accept"
-                    until(lambda: f.get(incoming, CALL, "State") == 4)
+                    until(lambda incoming=incoming: f.get(incoming, CALL, "State") == 4)
                     c.state(2, 3, slot, 1, 0, 1, 1, other)
                     check_active(incoming)
                     hints(other)
                     f.expect(other, generation[other], "hangup")
                     assert c.ask("h") == "hang"
-                    until(lambda: not service_calls(other))
+                    until(lambda other=other: not service_calls(other))
                     c.state(2, 3, slot, 1, 0, 0)
                     print("PASS inbound, active, hangup on non-preferred line", other, flush=True)
 
@@ -446,7 +446,7 @@ def main():
                         assert c.ask("d") == "dial"
                         events = []
 
-                        def added():
+                        def added(events=events):
                             events.extend(
                                 p
                                 for p, iface, name, _, _ in f.take()
@@ -470,11 +470,37 @@ def main():
                         assert not f.mm(modems[3 - slot], VOICE, "ListCalls")
                         leftovers = f.mm(modems[slot], VOICE, "ListCalls")
                         states = [int(f.get(p, CALL, "State")) for p in leftovers]
-                        assert all(st in (0, 7) for st in states), states
+                        assert states == ([0] if pending else [7]), states
+                        assert tuple(f.test("VoiceCounts")) == (1, 1, 0)
+                        # A definite failure frees the radio. An uncertain
+                        # submission must remain reserved until reconciled,
+                        # even across a new explicit request on another line.
+                        second = 3 - slot
+                        generation = 8 if second == 1 else 14
+                        assert c.ask(str(second)) == "select 1"
+                        c.state(2, 3, second)
+                        assert c.ask("e") == "observing"
+                        if not pending:
+                            f.expect(second, generation, "dial")
+                        assert c.ask("d") == "dial"
                         if pending:
+                            until(lambda: c.ask("n") == "errors 2", timeout=5)
+                            assert tuple(f.test("Stats")) == (admitted, pending)
+                            assert tuple(f.test("VoiceCounts")) == (2, 1, 0)
+                            assert not f.mm(modems[second], VOICE, "ListCalls")
+                            assert f.get(leftovers[0], CALL, "State") == 0
                             f.test("Resolve", "ts", pending, "reject")
+                        else:
+                            c.state(2, 3, second, 0, 0, 1, 3, second)
+                            assert tuple(f.test("Stats")) == (admitted + 1, 0)
+                            assert tuple(f.test("VoiceCounts")) == (2, 2, 0)
+                            assert c.ask("n") == "errors 1"
+                            f.expect(second, generation, "hangup")
+                            assert c.ask("h") == "hang"
+                            c.state(2, 3, second, 0, 0, 0)
                         print(
-                            "PASS one Calls error and one draft, no redial or fallback",
+                            "PASS single dispatch attempt, no fallback, explicit second dial",
+                            "blocked after" if pending else "allowed after",
                             slot,
                             result,
                             "retained states",

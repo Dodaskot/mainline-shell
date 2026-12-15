@@ -6,6 +6,7 @@
 #include "chatty-notification.c"
 #include "private-settings.h"
 #include "secondary-lock.h"
+#include <stdio.h>
 
 #define REPLAY "org.a22x.Replay1"
 #define CONTROL "/org/a22x/Replay"
@@ -16,6 +17,7 @@ static GDBusConnection *bus;
 static char *owner;
 static guint notifications;
 static gboolean expect_send_error;
+static gboolean expect_busy;
 static guint closed;
 static char *titles[2];
 
@@ -417,6 +419,8 @@ failed (GObject *object, GAsyncResult *result, gpointer data)
 
   g_assert_false (chatty_chat_send_message_finish (CHATTY_CHAT (object), result, &error));
   g_assert_nonnull (error);
+  if (expect_busy)
+    g_assert_error (error, MM_CORE_ERROR, MM_CORE_ERROR_IN_PROGRESS);
   *done = TRUE;
 }
 
@@ -430,14 +434,34 @@ check_send_error (ChattyMmAccount *self, const char *request)
   gboolean done = FALSE;
   gint64 deadline = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
 
-  g_assert_true (g_str_equal (request, "error-1") || g_str_equal (request, "error-2"));
-  line = find_line (choices, g_str_equal (request, "error-1") ? "Line 1" : "Line 2");
+  expect_busy = g_str_has_prefix (request, "error-busy-");
+  if (expect_busy)
+    request += strlen ("error-busy-");
+  else {
+    g_assert_true (g_str_has_prefix (request, "error-"));
+    request += strlen ("error-");
+  }
+  g_assert_true (g_str_equal (request, "1") || g_str_equal (request, "2"));
+  line = find_line (choices, g_str_equal (request, "1") ? "Line 1" : "Line 2");
   g_assert_true (g_uuid_string_is_valid (line->line_id));
   g_assert_nonnull (chat);
   g_assert_true (chatty_mm_route_bind (self, msg, line));
   chatty_chat_send_message_async (chat, msg, failed, &done);
   while (!done || notifications == 0)
     wait_once (deadline);
+  if (expect_busy) {
+    GPollFD input = { 0, G_IO_IN, 0 };
+
+    /* Dispatch callbacks during and after hangup, until the parent has
+     * checked the queue and tells this client to finish. */
+    g_print ("@busy\n");
+    fflush (stdout);
+    deadline = g_get_monotonic_time () + 15 * G_USEC_PER_SEC;
+    while (g_poll (&input, 1, 0) == 0)
+      wait_once (deadline);
+    g_assert_true (input.revents & G_IO_IN);
+    g_assert_cmpint (getchar (), ==, 'q');
+  }
   g_assert_cmpuint (notifications, ==, 1);
   g_free (titles[0]);
   g_assert_cmpint (chatty_message_get_status (msg), ==, CHATTY_STATUS_SENDING_FAILED);
