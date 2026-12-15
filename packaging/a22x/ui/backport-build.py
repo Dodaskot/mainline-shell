@@ -67,8 +67,13 @@ def source_files(dsc, item):
 def extract(item, dest):
     src = item['source']
     prefix = src[:4] if src.startswith('lib') else src[0]
-    urls = [f"{base}/pool/{item.get('component', 'main')}/{prefix}/{src}/"
-            for base in MIRRORS[item['archive']]]
+    bases = MIRRORS[item['archive']]
+    if 'snapshot' in item:
+        stamp = item['snapshot']
+        if item['archive'] != 'debian' or not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp):
+            raise ValueError(f'invalid Debian snapshot for {src}')
+        bases = (f'https://snapshot.debian.org/archive/debian/{stamp}',)
+    urls = [f"{base}/pool/{item.get('component', 'main')}/{prefix}/{src}/" for base in bases]
     dsc = dest / (src + '_' + item['version'].split(':')[-1] + '.dsc')
     checked_download([url + dsc.name for url in urls], dsc, item['dsc_sha256'])
     for name, digest, size in source_files(dsc, item):
@@ -106,8 +111,19 @@ def patch_source(tree, patches):
         shutil.copyfile(path, dest / path.name)
         lines.append('a22x/' + path.name)
     series.write_text('\n'.join(lines) + '\n')
-    run('sh', '-ec', 'export QUILT_PATCHES=debian/patches; '
-        'quilt push -a --fuzz=0; quilt pop -a', cwd=tree)
+    # dpkg-source already applied the target's patches. Only push and pop our
+    # suffix. Some distribution patches overlap and do not unapply cleanly.
+    applied = tree / '.pc/applied-patches'
+    def stack():
+        return applied.read_text().splitlines() if applied.is_file() else []
+    previous = stack()
+    count = str(len(patches))
+    run('env', 'QUILT_PATCHES=debian/patches', 'quilt', 'push', '--fuzz=0', count, cwd=tree)
+    if stack() != previous + ['a22x/' + path.name for path in patches]:
+        raise ValueError('quilt applied an unexpected patch')
+    run('env', 'QUILT_PATCHES=debian/patches', 'quilt', 'pop', count, cwd=tree)
+    if stack() != previous:
+        raise ValueError('quilt did not restore the distribution patch stack')
 
 
 def adapt_packaging(tree, item, renames):

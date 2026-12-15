@@ -283,6 +283,66 @@ def exercise(build, native, program):
             print("PASS service replacement retires pending work and refreshes proxy ownership")
         network.bus.close()
 
+    def exercise_startup(f, known):
+        """Both NM profiles request autoconnect before MM registration."""
+        network = Network(f)
+        f.line(1, 8, "searching")
+        f.line(2, 14, "searching")
+        objects = f.mm(MROOT, OM, "GetManagedObjects")
+        devices = {}
+        for slot in (1, 2):
+            modem = next(
+                path
+                for path, iface in objects.items()
+                if MODEM in iface and iface[MODEM]["Model"] == f"Line {slot}"
+            )
+            sim = "fixture-subscription-" + ("A" if slot == 1 else "B")
+            profile = network.add(slot, sim=sim if known else None)
+            profile.settings["connection"]["autoconnect"] = True
+            devices[slot] = network.device(modem, profile)
+            devices[slot].state = 20  # NM_DEVICE_STATE_UNAVAILABLE
+        devices[2].available = False
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            for states in (
+                (20, 20),
+                (30, 20),
+                (30, 30),
+                (40, 30),
+                (120, 30),
+                (30, 30),
+                (30, 40),
+                (30, 100),
+            ):
+                for slot, state in enumerate(states, 1):
+                    if devices[slot].state != state:
+                        if state == 30:
+                            f.line(slot, 8 if slot == 1 else 14, "home")
+                        devices[slot].change_state(state)
+                if states == (40, 30):
+                    devices[2].change_available(True)
+                row = ui.snap()
+                count = sum(d.state > 20 and d.available and known for d in devices.values())
+                assert row.startswith(f"state 2 {count} device-settings "), row
+                assert not network.writes and not network.activations and not network.disconnections
+        methods = set(network.requests)
+        assert {"GetManagedObjects", "GetSettings"} <= methods, methods
+        assert methods <= {
+            "GetManagedObjects",
+            "GetSettings",
+            "GetPermissions",
+            "GetAll",
+            "Get",
+            "Introspect",
+        }, methods
+        assert tuple(f.test("Stats")) == (0, 0)
+        print(
+            "PASS early autoconnect profiles, registration and failed first activation, read-only panel",
+            "identified" if known else "anonymous",
+            sorted(methods),
+            flush=True,
+        )
+        network.bus.close()
+
     def exercise_data(f):
         network = Network(f)
         f.line(1, 8, "home")
@@ -374,6 +434,12 @@ def exercise(build, native, program):
             print("PASS new Settings process restores preference from saved NM profiles")
         network.bus.close()
 
+    for known in (False, True):
+        with fixture(program=program, start=False) as f:
+            if known:
+                f.command.append("--synthetic-subscriptions")
+            f.start()
+            exercise_startup(f, known)
     with fixture(program=program) as f:
         exercise_roaming(f)
     with fixture(program=program, start=False) as f:

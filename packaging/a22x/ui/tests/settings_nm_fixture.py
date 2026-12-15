@@ -101,6 +101,8 @@ class Device(dbus.service.Object):
         self.parent = parent
         self.number = number
         self.udi = udi
+        self.state = 30
+        self.available = True
         self.profile = profile
         self.path = NROOT + "/Devices/" + str(number)
         super().__init__(parent.name, self.path)
@@ -111,11 +113,11 @@ class Device(dbus.service.Object):
                 "Udi": S(self.udi),
                 "DeviceType": U(8),
                 "Interface": S("fake" + str(self.number)),
-                "State": U(30),
-                "StateReason": dbus.Struct((U(30), U(0)), signature="uu"),
+                "State": U(self.state),
+                "StateReason": dbus.Struct((U(self.state), U(0)), signature="uu"),
                 "Managed": B(True),
                 "Real": B(True),
-                "AvailableConnections": paths(self.profile.path),
+                "AvailableConnections": paths(self.profile.path) if self.available else paths(),
                 "ActiveConnection": P("/"),
                 "Driver": "fixture",
                 "Capabilities": U(1),
@@ -128,6 +130,23 @@ class Device(dbus.service.Object):
                 "Apn": "",
             },
         }
+
+    @dbus.service.signal(PROPS, signature="sa{sv}as")
+    def PropertiesChanged(self, interface, updated, invalidated):
+        pass
+
+    def change_available(self, value):
+        self.available = value
+        iface = NM + ".Device"
+        self.PropertiesChanged(
+            iface, {"AvailableConnections": self.props()[iface]["AvailableConnections"]}, []
+        )
+
+    def change_state(self, value):
+        self.state = value
+        iface = NM + ".Device"
+        values = self.props()[iface]
+        self.PropertiesChanged(iface, {k: values[k] for k in ("State", "StateReason")}, [])
 
     @dbus.service.method(NM + ".Device", in_signature="", out_signature="")
     def Disconnect(self):
@@ -194,6 +213,8 @@ class Network(dbus.service.Object):
             raise RuntimeError("private bus only")
         self.bus = dbus.bus.BusConnection(f.address, mainloop=DBusGMainLoop())
         self.name = dbus.service.BusName(NM, bus=self.bus, do_not_queue=True)
+        self.requests = []
+        self.bus.add_message_filter(self.observe)
         self.writes = []
         self.activations = []
         self.disconnections = []
@@ -202,6 +223,11 @@ class Network(dbus.service.Object):
         super().__init__(self.name, "/org/freedesktop")
         self.manager = Manager(self)
         self.settings = Settings(self)
+
+    def observe(self, _bus, message):
+        if message.get_type() == dbus.lowlevel.MESSAGE_TYPE_METHOD_CALL:
+            self.requests.append(message.get_member())
+        return dbus.lowlevel.HANDLER_RESULT_NOT_YET_HANDLED
 
     @dbus.service.method(OM, in_signature="", out_signature="a{oa{sa{sv}}}")
     def GetManagedObjects(self):

@@ -185,8 +185,15 @@ a snapshot to avoid losing calls or messages received after the backup.
 ## GNOME Settings WWAN panel
 
 The optional UI recipes append the distribution's own Control Center and
-data package. Debian uses 48.4, Ubuntu uses 50.3. Apply the corresponding
-versioned series after the distribution patches. The unversioned
+data package. Both chains use version 50.3 with their own distribution
+patches. The GTK 4.22.4 package declares a conflict with Control Center
+versions older than 1:50~. The Debian chain therefore pins three Debian
+source snapshots for Blueprint Compiler 0.20.4, GSettings Desktop Schemas
+50.1 and Control Center 50.3. The 48.4 patches remain available for the
+older GTK stack separately. Do not mix the new stack with GNOME Shell
+versions below 49 or an incompatible GNOME portal. For a populated
+Mobian system first simulate the transaction against that system's
+current packages and reject removals. The unversioned
 `gnome-control-center` directory targets upstream 51.2.1. All three share
 the profile update code and require libnm 1.44 or later for version IDs.
 These patches have no fixed modem number, device identifier or required
@@ -230,6 +237,10 @@ runs the D-Bus services in isolation and uses in-memory NM profiles.
 No actual PIN is submitted. The scenarios cover reversed discovery,
 single and multiple lines, PIN and reappearance, delayed or rejected
 writes, ambiguous bindings, service replacement, tied priorities and
-a second Settings process. This tests UI ownership and saved profiles.
+a second Settings process. Startup tests model two autoconnect profiles,
+late device readiness, late availability of the second profile and a
+failed first connection. Only read operations may reach NetworkManager
+during this sequence. The mock reports states and does not implement
+NetworkManager's internal autoconnect algorithm. This tests UI ownership and saved profiles.
 It does not establish operational data bearers, route changes on the
 target, a complete desktop session or cellular service.

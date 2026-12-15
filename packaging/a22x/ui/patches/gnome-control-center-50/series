@@ -1,2 +1,3 @@
 0001-wwan-edit-roaming-and-data-priority-on-bound-profiles.patch
 0002-wwan-bind-pages-and-choices-to-current-subscriptions.patch
+0003-wwan-load-available-profiles-after-modem-startup.patch

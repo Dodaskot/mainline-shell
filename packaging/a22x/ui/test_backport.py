@@ -49,6 +49,13 @@ class Recipes(unittest.TestCase):
                                    'libxkbcommon0', 'libxkbcommon-x11-0', 'libxkbregistry0')})
                 self.assertLess(names.index('libsoup3'), names.index('phosh-osk-stevia'))
                 self.assertIn('libsoup-3.0-0', chain['install'])
+                # GTK 4.22.4 explicitly breaks Control Center versions below 1:50~.
+                for name in ('blueprint-compiler', 'gsettings-desktop-schemas'):
+                    self.assertLess(names.index(name), names.index('gnome-control-center'))
+                self.assertIn('gsettings-desktop-schemas', chain['install'])
+                for item in chain['chain'][-3:]:
+                    self.assertEqual(item['archive'], 'debian')
+                    self.assertRegex(item['snapshot'], r'^[0-9]{8}T[0-9]{6}Z$')
                 self.assertNotIn('glycin', names)
                 self.assertNotIn('gdk-pixbuf', names)
                 self.assertLess(names.index('gtk4'), names.index('libadwaita-1'))
@@ -65,8 +72,8 @@ class Recipes(unittest.TestCase):
     def test_native_wwan_panels(self):
         source = 'gnome-control-center'
         upstream = list(bp.patch_files({'source': source}))
-        self.assertEqual(len(upstream), 2)
-        for distro, version in (('debian-13', '48'), ('ubuntu-26.04', '50')):
+        self.assertEqual(len(upstream), 3)
+        for distro, version in (('debian-13', '50'), ('ubuntu-26.04', '50')):
             chain = json.loads((HERE / 'chains' / (distro + '.json')).read_text())
             panels = [item for item in chain['chain'] if item['source'] == source]
             self.assertEqual(len(panels), 1)
@@ -76,7 +83,7 @@ class Recipes(unittest.TestCase):
             self.assertIn(source, chain['install'])
             self.assertIn(source + '-data', chain['install'])
             patches = list(bp.patch_files(panel))
-            self.assertEqual(len(patches), 2)
+            self.assertEqual(len(patches), 3)
             self.assertEqual(patches[0].read_bytes(), upstream[0].read_bytes())
             self.assertNotEqual(patches[1].read_bytes(), upstream[1].read_bytes())
             for path in patches:
@@ -85,6 +92,53 @@ class Recipes(unittest.TestCase):
                     if line.startswith('+'):
                         for fixed in ('/Modem/0', '/Modem/1', '/SIM/1', 'a22x-slot2', 'a22x-ipc1'):
                             self.assertNotIn(fixed, line)
+
+    def test_local_patch_roundtrip(self):
+        stack = self.root / '.pc/applied-patches'
+        stack.parent.mkdir()
+        original = 'debian/keyboard.patch\nubuntu/panel.patch\n'
+        stack.write_text(original)
+        patches = [self.root / name for name in ('one.patch', 'two.patch')]
+        for p in patches:
+            p.write_text('test')
+
+        def quilt(*args, cwd):
+            self.assertEqual(cwd, self.root)
+            self.assertEqual(args[:3], ('env', 'QUILT_PATCHES=debian/patches', 'quilt'))
+            if args[3] == 'push':
+                self.assertEqual(args[4:], ('--fuzz=0', '2'))
+                stack.write_text(original + 'a22x/one.patch\na22x/two.patch\n')
+            else:
+                self.assertEqual(args[3:], ('pop', '2'))
+                stack.write_text(original)
+
+        with patch.object(bp, 'run', side_effect=quilt):
+            bp.patch_source(self.root, patches)
+        self.assertEqual(stack.read_text(), original)
+
+    def test_distribution_patch_is_never_popped(self):
+        p = self.root / 'one.patch'
+        p.write_text('test')
+        with patch.object(bp, 'run') as command, self.assertRaises(ValueError):
+            bp.patch_source(self.root, [p])
+        self.assertEqual(command.call_count, 1)
+
+    def test_snapshot_origin_and_digests(self):
+        item = {'source': 'blueprint-compiler', 'version': '1-1', 'archive': 'debian',
+                'snapshot': '20260401T203133Z', 'dsc_sha256': 'c' * 64}
+        dsc = self.root / 'blueprint-compiler_1-1.dsc'
+        dsc.write_text('Source: blueprint-compiler\nVersion: 1-1\nChecksums-Sha256:\n '
+                       + 'd' * 64 + ' 30 foo.tar.xz\n')
+        base = 'https://snapshot.debian.org/archive/debian/20260401T203133Z/pool/main/b/blueprint-compiler/'
+        with patch.object(bp, 'checked_download') as download, patch.object(bp, 'run'):
+            bp.extract(item, self.root)
+            self.assertEqual(download.call_count, 2)
+            download.assert_any_call([base + dsc.name], dsc, 'c' * 64)
+            download.assert_any_call([base + 'foo.tar.xz'], self.root / 'foo.tar.xz', 'd' * 64, 30)
+            for change in ({'archive': 'ubuntu'}, {'snapshot': '../latest'}):
+                with self.assertRaises(ValueError):
+                    bp.extract(dict(item, **change), self.root)
+            self.assertEqual(download.call_count, 2)
 
     def test_development_dependency_mapping(self):
         p = self.debian / 'control'
