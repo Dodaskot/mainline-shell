@@ -138,6 +138,23 @@ def adapt_packaging(tree, item, renames):
         if text.count(literal) != 1:
             raise ValueError(f'changed dependency: {literal}')
         text = text.replace(literal, f'{name} (>= {new})')
+    if item.get('trixie_purple'):
+        # Trixie's 0.8.7 enables XMPP. Keep the same backend in the backport.
+        if (item.get('source'), item.get('version')) != ('chatty', '0.8.9-2'):
+            raise ValueError('unexpected Chatty source for libpurple')
+        rules = tree / 'debian/rules'
+        recipe = rules.read_text()
+        marker = ' libphonenumber-dev,\n'
+        opt = 'MESON_OPTS = -Dpurple=disabled\n'
+        libs = '\tdh_shlibdeps -l/usr/lib/purple-2\n'
+        if (text.count(marker) != 1 or 'libpurple-dev' in text or
+                recipe.count(opt) != 1 or recipe.count(libs) != 1):
+            raise ValueError('unexpected Chatty libpurple packaging')
+        text = text.replace(marker, marker + ' libpurple-dev (>= 2.14.9),\n')
+        text = text.replace('SMS, MMS and Matrix.', 'SMS, MMS, XMPP and Matrix.')
+        recipe = recipe.replace(opt, 'MESON_OPTS = -Dpurple=enabled\n')
+        recipe = recipe.replace(libs, '\tdh_shlibdeps -l$(shell pkg-config --variable=plugindir purple)\n')
+        rules.write_text(recipe.replace('SMS/MMS and Matrix messaging', 'SMS/MMS, XMPP and Matrix messaging'))
     if item.get('cargo_locks'):
         # Both packages ship their upstream Cargo.lock. Sid's rules delete these
         # and build against sid-only librust-* .debs. Keep the upstream graph.

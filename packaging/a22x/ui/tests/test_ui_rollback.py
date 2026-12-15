@@ -38,11 +38,13 @@ def build_payload(calls, chatty, stage, current):
         ],
         check=True,
     )
-    entry = next(
-        row
-        for row in json.loads((chatty / "compile_commands.json").read_text())
-        if row["file"].endswith("/tests/history.c")
-    )
+    entries = json.loads((chatty / "compile_commands.json").read_text())
+    target = "history"
+    if not current and not any(row["file"].endswith("/tests/history.c") for row in entries):
+        # Debian 13 Chatty 0.8.7 disables its history test target. Its MM test
+        # uses the same include paths, static libchatty and chatty_deps.
+        target = "mm-account"
+    entry = next(row for row in entries if row["file"].endswith(f"/tests/{target}.c"))
     cmd = shlex.split(entry["command"])
     obj = stage / "rollback.o"
     cmd[cmd.index(entry["file"])] = str(HERE / "rollback-chatty.c")
@@ -52,7 +54,7 @@ def build_payload(calls, chatty, stage, current):
             cmd[cmd.index(flag) + 1] = str(obj if flag == "-MT" else obj.with_suffix(".d"))
     subprocess.run([*cmd, *flags], cwd=chatty, check=True)
     lines = subprocess.check_output(
-        ["ninja", "-t", "commands", "tests/history"], cwd=chatty, text=True
+        ["ninja", "-t", "commands", f"tests/{target}"], cwd=chatty, text=True
     ).splitlines()
     link = shlex.split(lines[-1])
     link[link.index(entry["output"])] = str(obj)

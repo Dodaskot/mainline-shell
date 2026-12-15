@@ -90,6 +90,11 @@ both line preference schemas.
   xkbcommon 1.8 or newer. Both libxkbcommon-x11-0 and
   libxkbregistry0 must match libxkbcommon0 exactly.
   The other dependencies retain the target suite's normal priorities.
+* Debian 13 revision 6 keeps the libpurple XMPP backend from trixie's
+  Chatty 0.8.7. Its 0.8.9 build requires libpurple and uses the multiarch
+  plugin directory for libjabber. Clean installation checks the shared
+  libraries and the XMPP plugin without starting an account. Earlier
+  Debian backports disable libpurple. Other targets keep their own defaults.
 * GTK 4.22.4 requires GStreamer 1.24 upstream. For the Debian backport only,
   use the available 1.26 development package in place of Ubuntu's 1.28 build
   dependency. A changed input requirement stops the build.
@@ -226,10 +231,12 @@ checks do not issue PIN commands or test physical SIMs.
 
 ## Synthetic rollback check
 
-Prepare a previous and current source tree for each app. For the previous
-version use Calls 51.1 through patch 0008 and Chatty 0.8.9 through 0004.
-For the current version apply the generic series. Build the Meson target
-`tests/history` in both Chatty trees. Use a disposable environment with
+Prepare a previous and current source tree for each app. Previous versions
+tested include trixie's Calls 48.2-1 and Chatty 0.8.7-2, as well as Calls
+51.1 through patch 0008 and Chatty 0.8.9 through 0004. For the current
+version apply the generic series. Build Meson's `tests/history` in both
+Chatty trees. The older Debian 0.8.7 tree disables this test, so build
+`tests/mm-account` there to link the same library. Use a disposable environment with
 the build dependencies of both applications, including GOM, Python,
 Ninja, gsettings and glib-compile-schemas.
 

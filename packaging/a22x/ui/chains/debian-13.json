@@ -34,6 +34,7 @@
     {
       "source": "chatty",
       "version": "0.8.9-2",
+      "trixie_purple": true,
       "archive": "ubuntu",
       "dsc_sha256": "42c6d8853c85a410ee5d141aa422e940eed9fea3e877513ac84e0cbafc055d34",
       "component": "universe"
@@ -202,5 +203,5 @@
     "gnome-control-center-data",
     "gsettings-desktop-schemas"
   ],
-  "revision": 5
+  "revision": 6
 }

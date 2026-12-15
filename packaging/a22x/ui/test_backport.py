@@ -26,6 +26,9 @@ class Recipes(unittest.TestCase):
             names = [entry['source'] for entry in chain['chain']]
             self.assertEqual(len(names), len(set(names)))
             self.assertEqual(path.stem, chain['target'])
+            self.assertEqual([entry['source'] for entry in chain['chain']
+                              if entry.get('trixie_purple')],
+                             ['chatty'] if path.stem == 'debian-13' else [])
             self.assertLess(names.index('phosh-file-selector'), names.index('xdg-desktop-portal-phosh'))
             self.assertLess(names.index('xdg-desktop-portal-phosh'), names.index('phosh-mobile-settings'))
             self.assertLess(names.index('phosh-osk-stevia'), names.index('phosh-mobile-settings'))
@@ -147,6 +150,38 @@ class Recipes(unittest.TestCase):
         bp.adapt_packaging(self.root, {}, {'libhandy-dev': 'libhandy-1-dev'})
         self.assertIn('libhandy-dev-extra', p.read_text())
         self.assertEqual(p.read_text().count('libhandy-1-dev'), 3)
+
+    def test_trixie_preserves_chatty_xmpp(self):
+        item = {'source': 'chatty', 'version': '0.8.9-2', 'trixie_purple': True}
+        control = self.debian / 'control'
+        rules = self.debian / 'rules'
+        control.write_text('Source: chatty\nBuild-Depends:\n libphonenumber-dev,\n\n'
+                           'Package: chatty\nDepends: ${shlibs:Depends}\n')
+        rules.write_text('MESON_OPTS = -Dpurple=disabled\n'
+                         'override_dh_shlibdeps:\n\tdh_shlibdeps -l/usr/lib/purple-2\n')
+        bp.adapt_packaging(self.root, item, {})
+        self.assertIn(' libpurple-dev (>= 2.14.9),', control.read_text())
+        self.assertIn('Depends: ${shlibs:Depends}', control.read_text())
+        self.assertIn('-Dpurple=enabled', rules.read_text())
+        self.assertIn('pkg-config --variable=plugindir purple', rules.read_text())
+
+    def test_chatty_xmpp_rejects_packaging_drift(self):
+        item = {'source': 'chatty', 'version': '0.8.9-2', 'trixie_purple': True}
+        control = self.debian / 'control'
+        rules = self.debian / 'rules'
+        text = 'Build-Depends:\n libphonenumber-dev,\n'
+        options = 'MESON_OPTS = -Dpurple=disabled\n'
+        deps = '\tdh_shlibdeps -l/usr/lib/purple-2\n'
+        for candidate, source, recipe in (
+                (dict(item, source='other'), text, options + deps),
+                (dict(item, version='0.8.10'), text, options + deps),
+                (item, text + text, options + deps), (item, text, deps),
+                (item, text, options), (item, text + ' libpurple-dev,\n', options + deps)):
+            control.write_text(source)
+            rules.write_text(recipe)
+            with self.assertRaises(ValueError):
+                bp.adapt_packaging(self.root, candidate, {})
+            self.assertEqual((control.read_text(), rules.read_text()), (source, recipe))
 
     def test_changed_gtk_requirement_stops_build(self):
         (self.debian / 'control').write_text('Build-Depends: libgst (>= 1.30)')

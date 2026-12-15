@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 # Run in a second, unmodified arm64 target, with no build dependencies.
 set -eu
-[ "${A22X_BUILD_CONTAINER:-0}" = 1 ] && [ -f /.dockerenv ] && [ "$(id -u)" -eq 0 ] || { echo "CI container only" >&2; exit 2; }
+if [ "${A22X_BUILD_CONTAINER:-0}" != 1 ] || [ ! -f /.dockerenv ] || [ "$(id -u)" -ne 0 ]; then
+    echo "CI container only" >&2
+    exit 2
+fi
 [ "$(dpkg --print-architecture)" = arm64 ]
 target=${1:?usage: install-test.sh TARGET}
 case "$target" in
@@ -51,7 +54,8 @@ for pkg in phosh gnome-calls chatty phosh-mobile-settings xdg-desktop-portal-pho
     count=0
     while IFS= read -r path; do
         case "$path" in /usr/bin/*|/usr/libexec/*) ;; *) continue ;; esac
-        [ -f "$path" ] && [ -x "$path" ] || continue
+        [ -f "$path" ] || continue
+        [ -x "$path" ] || continue
         [ "$(od -An -tx1 -N4 "$path" | tr -d ' ')" = 7f454c46 ] || continue
         ldd "$path" > /tmp/libs
         if grep 'not found' /tmp/libs; then exit 1; fi
@@ -59,6 +63,15 @@ for pkg in phosh gnome-calls chatty phosh-mobile-settings xdg-desktop-portal-pho
     done < /tmp/paths
     [ "$count" -gt 0 ] || { echo "No executable checked for $pkg" >&2; exit 1; }
 done
+if [ "$target" = debian-13 ]; then
+    # Keep XMPP available after a trixie Chatty upgrade. Do not start a client
+    # or access an account during the install check.
+    dpkg-query -W -f='${db:Status-Status}\n' libpurple0t64 | grep -qx installed
+    ldd /usr/bin/chatty > /tmp/chatty-libs
+    grep -F 'libpurple.so.0 =>' /tmp/chatty-libs
+    grep -F 'libjabber.so.0 =>' /tmp/chatty-libs
+    [ -s /usr/lib/aarch64-linux-gnu/purple-2/libxmpp.so ]
+fi
 # libglib2.0-0t64 ships the trigger under the multiarch directory. A
 # runtime-only image can lack the /usr/bin link from development packages.
 compiler=/usr/lib/aarch64-linux-gnu/glib-2.0/glib-compile-schemas
