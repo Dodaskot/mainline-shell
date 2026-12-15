@@ -33,6 +33,9 @@ check() {{
 
 def fedora_source(item):
     version, release = item["fedora"]["version"].rsplit("-", 1)
+    check = "%meson_test"
+    if item["source"] == "phosh":
+        check = "desktop-file-validate shell.desktop\n%{shrink:LC_ALL=C.UTF-8 xvfb-run %meson_test}"
     return f"""Name: {item["fedora"]["name"]}
 Version: {version}
 Release: {release.split(".")[0]}%{{?dist}}
@@ -47,7 +50,7 @@ mv generated subprojects/
 %build
 %meson_build
 %check
-%meson_test
+{check}
 """
 
 
@@ -83,8 +86,25 @@ class NativeRecipes(unittest.TestCase):
             self.assertLess(spec.index("mv generated"), spec.index("patch --forward"))
             self.assertLess(spec.rindex("--fuzz=0"), spec.index("%conf"))
             self.assertEqual(spec.count("--fuzz=0"), len(patches))
-            self.assertIn("%check\n%meson_test", spec)
+            if item["source"] == "phosh":
+                self.assertIn(
+                    "%check\ndesktop-file-validate shell.desktop\n"
+                    "%{shrink:LC_ALL=C.UTF-8 xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' "
+                    "%meson_test} --num-processes 1\n",
+                    spec,
+                )
+                self.assertEqual(spec.count("%meson_test"), 1)
+            else:
+                self.assertIn("%check\n%meson_test", spec)
+                self.assertNotIn("-noreset", spec)
             self.assertIn("Source400: a22x-01.patch", spec)
+
+    def test_fedora_phosh_rejects_changed_or_duplicate_check(self):
+        item = ITEMS["phosh"]
+        source = fedora_source(item)
+        for text in (source.replace("xvfb-run", "other-run"), source + source.splitlines()[-1] + "\n"):
+            with self.assertRaisesRegex(ValueError, "Unexpected packaging layout"):
+                ui.fedora_recipe(text, item, [])
 
     def test_fedora_chatty_never_joins_worker_twice(self):
         item = ITEMS["chatty"]

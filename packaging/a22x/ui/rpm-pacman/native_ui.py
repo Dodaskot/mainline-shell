@@ -16,6 +16,9 @@ SPEC.loader.exec_module(bp)
 
 FEDORA_KEY = "4f50a6114cd5c6976a7f1179655a4b02f577861e"
 REVISION = 2
+# A GTK client can connect while Xvfb resets as the preceding test closes
+# its display. Keep the same server alive for the complete Phosh suite.
+PHOSH_XVFB = "xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'"
 
 
 def replace_once(text, pattern, replacement):
@@ -90,6 +93,14 @@ def fedora_recipe(text, item, patches):
         raise ValueError("Expected Fedora 45")
     rel = release.split(".")[0]
     text = replace_once(text, r"^Release:[^\n]+$", f"Release: {rel}%{{?dist}}.a22x{REVISION}")
+    if name == "phosh":
+        # Fedora's macro adds the build parallelism (-jN). Append the
+        # test-only override after macro expansion, leaving builds parallel.
+        text = replace_once(
+            text,
+            r"^%\{shrink:LC_ALL=C\.UTF-8 xvfb-run %meson_test\}$",
+            "%{shrink:LC_ALL=C.UTF-8 " + PHOSH_XVFB + " %meson_test} --num-processes 1",
+        )
     declarations = ["BuildRequires: patch"]
     commands = []
     for idx, patch in enumerate(patches, 400):
@@ -116,13 +127,10 @@ def arch_recipe(text, item, patches):
     text = replace_once(text, r"^arch=\(x86_64\)$", "arch=(aarch64)")
     text = replace_once(text, rf"^pkgrel={release}$", f"pkgrel={release}.{REVISION}")
     if name == "phosh":
-        # A GTK test can connect while Xvfb resets after the previous test
-        # closes its display. Keep the server for the whole, unfiltered suite.
         text = replace_once(
             text,
             r"^  xvfb-run meson test -C build --print-errorlogs$",
-            "  xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' "
-            "meson test -C build --print-errorlogs --num-processes 1",
+            f"  {PHOSH_XVFB} meson test -C build --print-errorlogs --num-processes 1",
         )
     paths = [(file, sha) for file, _, sha in arch_sources(item) if file != "PKGBUILD"]
     paths.extend((p.name, bp.sha(p)) for p in patches)
