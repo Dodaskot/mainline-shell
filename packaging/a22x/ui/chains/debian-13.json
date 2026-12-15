@@ -8,6 +8,11 @@
   "note": "Phosh 0.59 + GNOME Calls 51.1 + Chatty 0.8.9 with the dual-SIM patches on Debian 13 (Mobian 13): GLib stays 2.84; GTK 4.22 and libadwaita 1.9 come from the Ubuntu 26.04 packaging. Computed chain (variant phosh+calls+chatty/pin+tweak+vendor).",
   "chain": [
     {
+      "source": "gnome-pkg-tools",
+      "version": "0.22.13",
+      "archive": "debian"
+    },
+    {
       "source": "gmobile",
       "version": "0.7.5-1",
       "archive": "debian"

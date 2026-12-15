@@ -19,6 +19,11 @@
       "archive": "debian"
     },
     {
+      "source": "wayland",
+      "version": "1.26.0-1",
+      "archive": "debian"
+    },
+    {
       "source": "wayland-protocols",
       "version": "1.50-1",
       "archive": "debian"
