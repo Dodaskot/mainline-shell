@@ -5,6 +5,7 @@ import configparser
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from test_chatty_private import compile_client
@@ -88,6 +89,29 @@ def check_preferences(client, fixture, program, chatty_build, output):
                     for _ in range(10):
                         assert app.snapshot()[5] == 0
             quiet()
+
+        # Synthetic cache overrides exercise the UI only. Both real replay
+        # lines stay registered, including when a primary lock is injected.
+        start((1, 2), known=False)
+        for locks, mask in (("11", 3), ("35", 3), ("53", 3), ("23", 2), ("54", 1), ("24", 0)):
+            f.environment["A22X_UI_SYNTHETIC_LOCKS"] = locks
+            expected = sorted(f"5:0:{i}" if mask & (1 << i) else "1:0:0" for i in range(2))
+            with client(f, home) as voice, client(f, home, "phosh") as phosh:
+                voice.state(2, mask)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    rows = phosh.ask("s").split()[2:]
+                    visible = sorted(":".join(row.split(":")[:3]) for row in rows)
+                    if visible == expected:
+                        primary = int(rows[0].startswith("5:"))
+                        if phosh.ask("u") == f"unlocked {primary}":
+                            break
+                    time.sleep(0.02)
+                else:
+                    raise AssertionError((locks, expected, rows))
+            sms({0: "00-", 1: "anon-101", 2: "anon-102", 3: "20-"}[mask])
+            print("PASS local SIM lock states", locks, "available voice/SMS mask", mask, flush=True)
+        del f.environment["A22X_UI_SYNTHETIC_LOCKS"]
 
         start((1, 2))
         calls(0, 2, saved=0)

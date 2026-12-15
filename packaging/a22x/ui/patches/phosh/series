@@ -4,3 +4,4 @@
 0005-call-show-the-origin-label-from-Calls.patch
 0006-wwan-separate-registration-roaming-and-signal-quality.patch
 0007-tests-provide-the-notification-call-manager-stub.patch
+0008-phosh-distinguish-secondary-SIM-locks.patch

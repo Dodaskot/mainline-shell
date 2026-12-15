@@ -1,0 +1,60 @@
+Subject: [PATCH] Phosh: Report secondary SIM locks separately from an inaccessible modem
+
+Match ModemManager's handling of PIN2 and PUK2 on an otherwise
+operational SIM. Preserve the existing registration and primary lock
+checks. All requests still go through the modem provider.
+
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -158,20 +158,29 @@
+ }
+
+
++/* PIN2 and PUK2 restrict individual SIM functions while the modem can
++ * still be registered. A primary lock or a locked modem takes precedence. */
++static gboolean
++mm_lock_allows_service (MMModemLock lock)
++{
++  return lock == MM_MODEM_LOCK_NONE || lock == MM_MODEM_LOCK_SIM_PIN2 ||
++         lock == MM_MODEM_LOCK_SIM_PUK2;
++}
++
++
+ static void
+ phosh_wwan_mm_update_lock_status (PhoshWWanMM *self)
+ {
+-  guint unlock_required;
++  MMModemLock unlock_required;
+   int state;
+
+   g_return_if_fail (self);
+   g_return_if_fail (self->modem);
+-  /* Whether any kind of PIN is required */
+   unlock_required = mm_modem_get_unlock_required (self->modem);
+   /* Whether the sim card is currently locked */
+   state = mm_modem_get_state (self->modem);
+   self->unlocked = state != MM_MODEM_STATE_LOCKED && state != MM_MODEM_STATE_FAILED &&
+-                   (unlock_required == MM_MODEM_LOCK_NONE ||
++                   (mm_lock_allows_service (unlock_required) ||
+                     (unlock_required == MM_MODEM_LOCK_UNKNOWN && state >= MM_MODEM_STATE_ENABLED));
+   g_debug ("SIM is %slocked: (%d %d)", self->unlocked ? "un" : "", state, unlock_required);
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_UNLOCKED]);
+@@ -1040,6 +1049,7 @@
+   MMModem *modem;
+   MMModem3gpp *modem_3gpp;
+   MMModemState state;
++  MMModemLock lock;
+   MMModem3gppRegistrationState reg;
+   const char *sim;
+   gboolean recent = FALSE;
+@@ -1075,8 +1085,9 @@
+     *operator_name = mm_modem_3gpp_get_operator_name (modem_3gpp);
+
+   state = mm_modem_get_state (modem);
++  lock = mm_modem_get_unlock_required (modem);
+   if (state == MM_MODEM_STATE_LOCKED ||
+-      mm_modem_get_unlock_required (modem) > MM_MODEM_LOCK_NONE)
++      (lock != MM_MODEM_LOCK_UNKNOWN && !mm_lock_allows_service (lock)))
+     return PHOSH_WWAN_MM_EXTRA_STATE_LOCKED;
+   if (!modem_3gpp)
+     return PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN;

@@ -5,3 +5,4 @@
 0005-history-remember-the-origin-of-each-SMS.patch
 0006-notifications-disambiguate-identical-senders-on-different-SIMs.patch
 0007-mm-revalidate-discovered-lines-and-prefer-SMS-independently.patch
+0008-chatty-distinguish-secondary-SIM-locks.patch

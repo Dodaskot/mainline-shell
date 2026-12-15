@@ -10,3 +10,4 @@
 0014-ui-require-a-current-line-and-separate-voice-default.patch
 0015-history-save-line-labels-and-protect-callbacks.patch
 0016-i18n-fix-empty-desktop-keyword.patch
+0017-gnome-calls-distinguish-secondary-SIM-locks.patch

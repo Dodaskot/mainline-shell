@@ -203,6 +203,21 @@ records directory, including any WAL. The version 3 schema adds nullable
 line columns. The version 2 client can read the original fields. A full
 rollback restores the old packages, complete directory and settings together.
 
+### Secondary SIM locks
+
+[ModemManager 1.24.2](https://github.com/linux-mobile-broadband/ModemManager/blob/1.24.2/src/mm-iface-modem.c#L3475-L3483)
+allows an operational SIM to report PIN2 or PUK2. Calls, Chatty and Phosh
+preserve the registration state for these locks. A primary PIN or PUK
+still makes that origin unavailable. The backend decides whether to
+permit each call or SMS, including fixed-dialling restrictions.
+
+The private test programs use `secondary-lock.h` to replace only the
+local synthetic proxies' cached `UnlockRequired` values before discovery.
+The independent replay process stays registered on both lines. The tests
+exercise secondary and primary locks together, check both Phosh states
+and confirm that no calls, SMS or data profile changes occur. These
+checks do not issue PIN commands or test physical SIMs.
+
 ## Synthetic rollback check
 
 Prepare a previous and current source tree for each app. For the previous

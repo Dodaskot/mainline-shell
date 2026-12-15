@@ -5,6 +5,7 @@
 #undef G_LOG_DOMAIN
 #include "chatty-notification.c"
 #include "private-settings.h"
+#include "secondary-lock.h"
 
 #define REPLAY "org.a22x.Replay1"
 #define CONTROL "/org/a22x/Replay"
@@ -456,10 +457,27 @@ check_preference (ChattyMmAccount *self, const char *scenario)
   gboolean anonymous = g_str_has_prefix (scenario, "anon-");
   if (anonymous)
     scenario += 5;
-  g_assert_true (strlen (scenario) == 3 && strchr ("12", scenario[0]) &&
+  g_assert_true (strlen (scenario) == 3 && strchr ("012", scenario[0]) &&
                  strchr ("012", scenario[1]) && strchr ("012-", scenario[2]));
   count = scenario[0] - '0';
   expected = scenario[1] - '0';
+  if (*test_locks) {
+    GListModel *devices = G_LIST_MODEL (self->device_list);
+    gint64 deadline = g_get_monotonic_time () + 4 * G_USEC_PER_SEC;
+
+    /* An empty list before discovery must never satisfy a locked case. */
+    for (;;) {
+      guint ready = 0;
+      for (guint i = 0; i < g_list_model_get_n_items (devices); i++) {
+        g_autoptr(ChattyMmDevice) device = g_list_model_get_item (devices, i);
+
+        ready += device->sim != NULL;
+      }
+      if (ready == 2)
+        break;
+      wait_once (deadline);
+    }
+  }
   /* With two lines always present a choice. With one here, the saved
    * subscription is missing and a fresh choice is mandatory. */
   choices = wait_routes (self, count);
@@ -521,6 +539,7 @@ main (int argc, char **argv)
   g_assert_cmpstr (owner, ==, mm_owner);
   control ("Stats", NULL);
 
+  test_lock_init ();
   expect_send_error = argc == 3 && g_str_has_prefix (argv[2], "error-");
   app = start_notices ();
   account = chatty_mm_account_new ();
@@ -544,6 +563,7 @@ main (int argc, char **argv)
   g_clear_handle_id (&account->mm_watch_id, g_bus_unwatch_name);
   mm_vanished_cb (bus, MM_DBUS_SERVICE, account);
   g_clear_object (&bus);
+  test_lock_done ();
   g_free (owner);
   return 0;
 }

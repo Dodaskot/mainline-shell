@@ -3,6 +3,8 @@
 #include "call.h"
 #include "call-notification.h"
 #include "wwan/phosh-wwan-mm.h"
+#include "wwan/phosh-wwan-iface.h"
+#include "secondary-lock.h"
 #include <gtk/gtk.h>
 #include <handy.h>
 #include <stdio.h>
@@ -24,7 +26,9 @@ command (GIOChannel   *channel,
     return G_SOURCE_REMOVE;
   }
 
-  if (text[0] == 's') {
+  if (text[0] == 'u') {
+    printf ("@unlocked %d\n", phosh_wwan_is_unlocked (PHOSH_WWAN (wwan)));
+  } else if (text[0] == 's') {
     guint n = phosh_wwan_mm_get_n_extra_modems (wwan);
     printf ("@wwan %u", n);
     for (guint i = 0; i <= n; i++) {
@@ -76,6 +80,7 @@ main (int argc, char **argv)
       g_strcmp0 (g_getenv ("GSETTINGS_BACKEND"), "memory") != 0)
     return 77;
 
+  test_lock_init ();
   gtk_init (&argc, &argv);
   hdy_init ();
   loop = g_main_loop_new (NULL, FALSE);
@@ -87,5 +92,6 @@ main (int argc, char **argv)
   g_main_loop_run (loop);
   g_clear_object (&wwan);
   g_main_loop_unref (loop);
+  test_lock_done ();
   return 0;
 }

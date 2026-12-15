@@ -1,0 +1,42 @@
+Subject: [PATCH] Chatty: Keep messaging available on registered secondary SIM locks
+
+Match ModemManager's handling of PIN2 and PUK2 on an otherwise
+operational SIM. Preserve the existing registration and primary lock
+checks. All requests still go through the modem provider.
+
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -269,6 +269,15 @@
+   }
+ }
+
++/* Secondary locks concern specific SIM operations. ModemManager still
++ * decides whether the network accepts each individual send. */
++static gboolean
++mm_lock_allows_service (MMModemLock lock)
++{
++  return lock == MM_MODEM_LOCK_NONE || lock == MM_MODEM_LOCK_SIM_PIN2 ||
++         lock == MM_MODEM_LOCK_SIM_PUK2;
++}
++
+ static void
+ mm_device_changed (GDBusProxy          *proxy,
+                    GVariant            *changed,
+@@ -296,7 +305,7 @@
+     g_autoptr(GVariant) lock = g_variant_lookup_value (changed, "UnlockRequired", NULL);
+
+     if ((state && mm_modem_get_state (device->modem) < MM_MODEM_STATE_ENABLED) ||
+-        (lock && mm_modem_get_unlock_required (device->modem) != MM_MODEM_LOCK_NONE) ||
++        (lock && !mm_lock_allows_service (mm_modem_get_unlock_required (device->modem))) ||
+         (invalidated && (g_strv_contains (invalidated, "State") ||
+                          g_strv_contains (invalidated, "UnlockRequired"))))
+       mm_device_new_generation (device);
+@@ -373,7 +382,7 @@
+   if (!device->sim ||
+       !mm_same_owner (G_DBUS_PROXY (device->sim), device->owner) ||
+       mm_modem_get_state (device->modem) < MM_MODEM_STATE_ENABLED ||
+-      (lock != MM_MODEM_LOCK_NONE && lock != MM_MODEM_LOCK_UNKNOWN))
++      (lock != MM_MODEM_LOCK_UNKNOWN && !mm_lock_allows_service (lock)))
+     return FALSE;
+   if (device->sim) {
+     g_autoptr(GVariant) active = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (device->sim), "Active");

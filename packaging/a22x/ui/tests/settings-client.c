@@ -8,6 +8,7 @@
 #include "shell/cc-window.h"
 #endif
 #include "cc-list-row.h"
+#include "secondary-lock.h"
 
 #ifndef OLDER_SHELL
 GType
@@ -120,6 +121,7 @@ main (void)
     replay = owner (bus, "org.a22x.Replay1");
     if (!mm || !replay || !g_variant_equal (mm, replay))
         return 77;
+    test_lock_init ();
     adw_init ();
     g_type_ensure (CC_TYPE_LIST_ROW);
     cc_object_storage_initialize ();
@@ -139,5 +141,6 @@ main (void)
     g_clear_object (&panel);
     cc_object_storage_destroy ();
     g_main_loop_unref (loop);
+    test_lock_done ();
     return 0;
 }

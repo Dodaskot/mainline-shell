@@ -1,0 +1,18 @@
+Subject: [PATCH] Calls: Allow registered origins with secondary SIM locks
+
+Match ModemManager's handling of PIN2 and PUK2 on an otherwise
+operational SIM. Preserve the existing registration and primary lock
+checks. All requests still go through the modem provider.
+
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -376,7 +376,8 @@
+     return FALSE;
+   modem = mm_object_get_modem (self->mm_obj);
+   if (mm_modem_get_state (modem) < MM_MODEM_STATE_REGISTERED ||
+-      (self->lock != MM_MODEM_LOCK_NONE && self->lock != MM_MODEM_LOCK_UNKNOWN))
++      (self->lock != MM_MODEM_LOCK_NONE && self->lock != MM_MODEM_LOCK_UNKNOWN &&
++       self->lock != MM_MODEM_LOCK_SIM_PIN2 && self->lock != MM_MODEM_LOCK_SIM_PUK2))
+     return FALSE;
+
+   /* A 3GPP origin needs its current, active SIM. A CDMA-only modem may

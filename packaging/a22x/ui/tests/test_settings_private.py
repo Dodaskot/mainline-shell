@@ -371,6 +371,14 @@ def exercise(build, native, program):
             row = ui.snap()
             assert row.startswith(f"state 2 {n} device-settings {int(n > 1)}:{chosen}|"), row
 
+        for locks, count, line in (("35", 2, 1), ("53", 2, 1), ("23", 1, 2), ("54", 1, 1)):
+            f.environment["A22X_UI_SYNTHETIC_LOCKS"] = locks
+            with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+                view(ui, count, f"Line {line}")
+                assert not network.writes and not network.activations and not network.disconnections
+            print("PASS local SIM lock states", locks, "available data profiles", count)
+        del f.environment["A22X_UI_SYNTHETIC_LOCKS"]
+
         with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
             view(ui, 2, "Line 1")
             f.line(1, 9, "pin")

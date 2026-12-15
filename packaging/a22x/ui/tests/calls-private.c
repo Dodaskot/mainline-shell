@@ -6,6 +6,7 @@
 #include "calls-manager.h"
 #include "calls-ui-call-data.h"
 #include "private-settings.h"
+#include "secondary-lock.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -199,6 +200,7 @@ main (int argc, char **argv)
   if (!private_replay () || !private_settings ())
     return 77;
 
+  test_lock_init ();
   settings = g_settings_new ("org.gnome.Calls");
   g_settings_set_strv (settings, "autoload-plugins", plugins);
   application = calls_application_new ();
@@ -207,5 +209,6 @@ main (int argc, char **argv)
   g_settings_sync ();
   g_object_unref (application);
   g_free (remembered);
+  test_lock_done ();
   return result;
 }
