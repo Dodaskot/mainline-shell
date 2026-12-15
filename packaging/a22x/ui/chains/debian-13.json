@@ -73,6 +73,11 @@
       "archive": "debian"
     },
     {
+      "source": "wayland-protocols",
+      "version": "1.50-1",
+      "archive": "debian"
+    },
+    {
       "source": "phoc",
       "version": "0.59.0-1",
       "archive": "debian"
