@@ -42,7 +42,7 @@ def profile(env, home):
     )
 
 
-def isolated_worker(home):
+def isolated_worker(home, entry_point=Path(__file__).resolve()):
     # Keep only build dependencies and paths. Never inherit desktop bus addresses,
     # user settings, Wayland/X11 connections, network proxies or account profiles.
     allowed = (
@@ -87,7 +87,7 @@ def isolated_worker(home):
             "-screen 0 1280x720x24 -extension GLX -nolisten tcp",
             sys.executable,
             "-B",
-            Path(__file__).resolve(),
+            entry_point,
             "--worker",
             *sys.argv[1:],
         ],

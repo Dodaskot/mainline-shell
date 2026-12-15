@@ -59,8 +59,8 @@ both line preference schemas.
   and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
-  series before refreshing the source pins. Fedora uses a local `.a22x1`
-  release and Arch appends `.1` to pkgrel. Output packages are local,
+  series before refreshing the source pins. Fedora uses a local `.a22x2`
+  release and Arch appends `.2` to pkgrel. Output packages are local,
   unsigned test artifacts. Keep the matching install list and hashes with
   the files.
 * Phosh Mobile Settings comes from each distribution. The test selects GTK
@@ -220,6 +220,28 @@ D-Bus objects and SQLite. It tests incoming and outgoing calls, a draft
 created by a different client, PIN, hotplug, service replacement and
 roaming. CallAudio is intentionally absent. Audio routing, hardware sensor
 behavior, on-device interaction and radio calls need separate verification.
+
+With the optional A22x adapter, Calls binds speaker, mute and Bluetooth
+controls to the unique owner of the current MM call. Removing that call or
+replacing its owner disables the old controls, including when a new call
+reuses the same path. Ordinary calls continue to use libcallaudio. This
+change starts in Debian revision 7, Ubuntu revision 6 and native revision 2.
+
+For the separate audio control check, use a Calls build with `series.a22x`
+applied and the isolated frontend test dependencies above, plus Python GI.
+Run as an unprivileged user with the repository's CallAudio relay available.
+
+```sh
+python3 -B packaging/a22x/ui/tests/test_audio_private.py \
+    "$CALLS_BUILD" "$NATIVE_CHECKOUT"
+```
+
+The test drives a real GTK call display with a synthetic call and private
+D-Bus controllers. It checks partial capabilities, in-flight operations,
+call removal, path reuse, owner replacement and fallback through the
+standard relay. The process tree can open only UNIX sockets. The test
+checks commands and widget state. It cannot verify sound or routing on a
+physical device.
 
 To exercise persistent voice and SMS preferences together, also build
 Chatty's `tests/mm-account` and schemas. Append

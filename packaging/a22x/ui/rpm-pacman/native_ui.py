@@ -15,7 +15,7 @@ bp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bp)
 
 FEDORA_KEY = "4f50a6114cd5c6976a7f1179655a4b02f577861e"
-REVISION = 1
+REVISION = 2
 
 
 def replace_once(text, pattern, replacement):

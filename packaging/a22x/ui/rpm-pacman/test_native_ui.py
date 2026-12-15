@@ -77,7 +77,7 @@ class NativeRecipes(unittest.TestCase):
         for item in ui.ITEMS:
             patches = ui.materialize_patches(item, self.work, True)
             spec = ui.fedora_recipe(fedora_source(item), item, patches)
-            self.assertIn("%{?dist}.a22x1", spec)
+            self.assertIn("%{?dist}.a22x2", spec)
             self.assertLess(spec.index("mv generated"), spec.index("patch --forward"))
             self.assertLess(spec.rindex("--fuzz=0"), spec.index("%conf"))
             self.assertEqual(spec.count("--fuzz=0"), len(patches))
@@ -116,7 +116,7 @@ class NativeRecipes(unittest.TestCase):
             subprocess.run(["bash", "-n"], input=result, text=True, check=True)
             self.assertTrue(result.endswith(source[source.index("build() {") :]))
             self.assertIn("arch=(aarch64)", result)
-            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".1\n", result)
+            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".2\n", result)
             self.assertNotIn("git+", result)
             self.assertNotIn("SKIP", result)
             self.assertNotIn("git-checkout", result)
