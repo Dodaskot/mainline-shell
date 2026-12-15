@@ -48,9 +48,11 @@ class Recipes(unittest.TestCase):
                 self.assertLess(names.index('gtk4'), names.index('libadwaita-1'))
                 self.assertLess(names.index('libadwaita-1'), names.index('phosh-file-selector'))
                 self.assertEqual(chain['bd_rename']['libevince-gtk3-dev'], 'libevince-dev')
+                self.assertEqual(chain['bd_rename']['gir1.2-gcr-3-dev'], 'gir1.2-gcr-3')
             else:
                 self.assertNotIn('patches', phoc)
                 self.assertNotIn('libevince-gtk3-dev', chain['bd_rename'])
+                self.assertNotIn('gir1.2-gcr-3-dev', chain['bd_rename'])
 
     def test_development_dependency_mapping(self):
         p = self.debian / 'control'

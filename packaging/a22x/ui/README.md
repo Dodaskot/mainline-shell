@@ -25,6 +25,10 @@ does not by itself qualify an installed Mobian system.
 
 * Ubuntu ships both GTK 3 and GTK 4 Evince packages. Phosh's ticket-box needs
   GTK 3, called `libevince-gtk3-dev` there and `libevince-dev` on Debian 13.
+* Debian 13 provides the Gcr 3 GIR in Phosh's existing `libgcr-3-dev`
+  dependency. Pair it with `gir1.2-gcr-3` for the typelib. Ubuntu provides
+  the GIR development package name virtually. Debian 13 needs the fdinfo fallback
+  in phoc's wlls example when building against the Linux 6.12 headers.
 * Phosh 0.59 breaks older portal packages. Phosh Mobile Settings requires its
   portal and the new GTK/libadwaita versions. Keep that stack in the optional
   UI chain. The core modem package does not depend on these backports.

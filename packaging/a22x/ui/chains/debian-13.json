@@ -142,7 +142,8 @@
   ],
   "bd_rename": {
     "libhandy-dev": "libhandy-1-dev",
-    "libevince-gtk3-dev": "libevince-dev"
+    "libevince-gtk3-dev": "libevince-dev",
+    "gir1.2-gcr-3-dev": "gir1.2-gcr-3"
   },
   "install": [
     "chatty",
