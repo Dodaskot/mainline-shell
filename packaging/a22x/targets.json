@@ -11,11 +11,6 @@
       "image": "debian:trixie"
     },
     {
-      "target": "ubuntu-24.04-arm64",
-      "runner": "ubuntu-24.04-arm",
-      "image": "ubuntu:24.04"
-    },
-    {
       "target": "ubuntu-26.04-arm64",
       "runner": "ubuntu-24.04-arm",
       "image": "ubuntu:26.04"
