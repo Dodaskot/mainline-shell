@@ -16,6 +16,8 @@ jobs:
       matrix: ${{ steps.read.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: read
         run: echo "matrix=$(jq -c . packaging/a22x/targets.json)" >> "$GITHUB_OUTPUT"
 
@@ -29,6 +31,8 @@ jobs:
       matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Verify and import the Arch Linux ARM root filesystem
         if: matrix.rootfs == 'archlinuxarm'
@@ -89,6 +93,8 @@ jobs:
             image: debian:trixie
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Test the backport recipes offline
         run: python3 -B packaging/a22x/ui/test_backport.py -v
       - name: Restore packages built by earlier runs
@@ -146,6 +152,8 @@ jobs:
             image: a22x-build:latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Test RPM and pacman recipe generation offline
         run: python3 -B packaging/a22x/ui/rpm-pacman/test_native_ui.py -v
       - name: Verify and import the Arch Linux ARM root filesystem
