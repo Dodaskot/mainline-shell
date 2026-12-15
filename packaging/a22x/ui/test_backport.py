@@ -40,13 +40,16 @@ class Recipes(unittest.TestCase):
                     self.assertTrue(files)
                 self.assertEqual(len(files), len(set(files)))
                 self.assertTrue(all(f.is_file() for f in files))
+            phoc = chain['chain'][names.index('phoc')]
             if path.stem == 'debian-13':
+                self.assertEqual(phoc['patches'], 'phoc-trixie')
                 self.assertNotIn('glycin', names)
                 self.assertNotIn('gdk-pixbuf', names)
                 self.assertLess(names.index('gtk4'), names.index('libadwaita-1'))
                 self.assertLess(names.index('libadwaita-1'), names.index('phosh-file-selector'))
                 self.assertEqual(chain['bd_rename']['libevince-gtk3-dev'], 'libevince-dev')
             else:
+                self.assertNotIn('patches', phoc)
                 self.assertNotIn('libevince-gtk3-dev', chain['bd_rename'])
 
     def test_development_dependency_mapping(self):

@@ -78,7 +78,8 @@
       "source": "phoc",
       "version": "0.59.0-1",
       "archive": "debian",
-      "dsc_sha256": "0d6ad2dd6922963ce46301aa5388df5b6ad1744b2fbc904cbaab808af7ab099f"
+      "dsc_sha256": "0d6ad2dd6922963ce46301aa5388df5b6ad1744b2fbc904cbaab808af7ab099f",
+      "patches": "phoc-trixie"
     },
     {
       "source": "phosh",
