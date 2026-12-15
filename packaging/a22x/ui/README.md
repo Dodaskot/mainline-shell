@@ -48,7 +48,9 @@ both line preference schemas.
 * Arch recipes use fixed release archives with vendored subprojects, pinned
   packaging files and SHA-256 checks for each local source. Preserve Arch's
   build functions, tests and split packages. Resolve the virtual keyboard
-  and QR library dependencies to stevia and qrcodegen-cmake.
+  and QR library dependencies to stevia and qrcodegen-cmake. Generate
+  `en_US.UTF-8` from glibc's locale sources inside the disposable Arch build
+  container. Chatty's message-row test requests this locale in gtk_test_init.
 * Start both Arch UI containers with Docker's
   [no-new-privileges](https://docs.docker.com/reference/cli/docker/container/run/#security-configuration)
   option. [libalpm](https://gitlab.archlinux.org/pacman/pacman/-/blob/54d9411/lib/libalpm/sandbox.c#L58-64)

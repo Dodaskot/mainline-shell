@@ -41,6 +41,10 @@ build() {
         rpmkeys --import /usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary
     else
         prepare_arch base-devel python ca-certificates xorg-xauth
+        # gtk_test_init() explicitly selects en_US.UTF-8. The minimal Arch
+        # image has locale sources in glibc but no generated US locale.
+        localedef -i en_US -f UTF-8 en_US.UTF-8
+        [[ $(LC_ALL=en_US.UTF-8 locale charmap) == UTF-8 ]]
     fi
     useradd --create-home builder
     install -d -o builder -g builder /build /home/builder/run
