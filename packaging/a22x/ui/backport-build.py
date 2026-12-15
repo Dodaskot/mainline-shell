@@ -29,6 +29,9 @@ def publish_repo():
     Path('/etc/apt/sources.list.d/a22x-chain.list').write_text('deb [trusted=yes] file:%s ./\n' % repo)
     Path('/etc/apt/preferences.d/a22x-chain').write_text('Package: *\nPin: origin ""\nPin-Priority: 1001\n')
     run('apt-get', 'update', '-qq')
+    # build-dep keeps an installed version that already satisfies a dependency,
+    # so the chain's newer builds (pinned at 1001) replace the installed ones here.
+    run('apt-get', '-y', '--no-install-recommends', 'upgrade')
 
 extra = chain.get('extra_sources', [])
 if extra:

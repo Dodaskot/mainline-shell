@@ -28,13 +28,13 @@
       "archive": "debian"
     },
     {
-      "source": "gdk-pixbuf",
-      "version": "2.44.8+dfsg-1",
+      "source": "glycin",
+      "version": "2.2.6+ds-3",
       "archive": "debian"
     },
     {
-      "source": "glycin",
-      "version": "2.2.6+ds-3",
+      "source": "gdk-pixbuf",
+      "version": "2.44.8+dfsg-1",
       "archive": "debian"
     },
     {
