@@ -120,6 +120,7 @@ def main():
     phosh_build = args.phosh_build.resolve()
     sys.path.insert(0, str(args.native.resolve() / "tests"))
     sys.dont_write_bytecode = True
+    import dbus
     from private_fixture import (
         CALL,
         MM,
@@ -204,6 +205,18 @@ def main():
             modems = lines(f)
             generation = {1: 8, 2: 14}
 
+            def check_active(path):
+                for name in ("State", "StateReason", "Direction"):
+                    value = f.get(path, CALL, name)
+                    assert isinstance(value, dbus.Int32), (name, type(value))
+                signals = [
+                    (signature, args)
+                    for obj, iface, name, signature, args in f.take()
+                    if obj == path and iface == CALL and name == "StateChanged"
+                ]
+                assert signals and all(sig == "iiu" for sig, _ in signals), signals
+                assert signals[-1][1][1] == 4, signals
+
             def hints(slot):
                 service = "org.gnome.Calls"
                 iface = service + ".Call"
@@ -256,6 +269,7 @@ def main():
                     f.test("Progress", "os", call, "alerting")
                     f.test("Progress", "os", call, "active")
                     c.state(2, 3, slot, 1, 0, 1, 1, slot)
+                    check_active(call)
                     hints(slot)
                     assert not service_calls(3 - slot)
                     f.expect(slot, generation[slot], "hangup")
@@ -276,6 +290,7 @@ def main():
                     assert c.ask("a") == "accept"
                     until(lambda: f.get(incoming, CALL, "State") == 4)
                     c.state(2, 3, slot, 1, 0, 1, 1, other)
+                    check_active(incoming)
                     hints(other)
                     f.expect(other, generation[other], "hangup")
                     assert c.ask("h") == "hang"

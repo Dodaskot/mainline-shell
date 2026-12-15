@@ -142,3 +142,30 @@ Before an on-device trial, stop Calls and snapshot its settings and complete
 records directory, including any WAL. The version 3 schema adds nullable
 line columns. The version 2 client can read the original fields. A full
 rollback restores the old packages, complete directory and settings together.
+
+## Synthetic rollback check
+
+Prepare a previous and current source tree for each app. For the previous
+version use Calls 51.1 through patch 0008 and Chatty 0.8.9 through 0004.
+For the current version apply the generic series. Build the Meson target
+`tests/history` in both Chatty trees. Use a disposable environment with
+the build dependencies of both applications, including GOM, Python,
+Ninja, gsettings and glib-compile-schemas.
+
+```sh
+python3 -B packaging/a22x/ui/tests/test_ui_rollback.py \
+    "$PREVIOUS_CALLS_SOURCE" "$CURRENT_CALLS_SOURCE" \
+    "$PREVIOUS_CHATTY_BUILD" "$CURRENT_CHATTY_BUILD"
+```
+
+This stages two sets of history readers, writers and schemas under a
+temporary prefix. Both versions use the applications' own history code.
+The check saves both databases including committed WAL data, shared
+memory and keyfile settings, opens the upgraded history with both
+versions, rejects a corrupt snapshot, and verifies a byte-identical
+restoration before opening it with the older clients. It keeps the
+post-upgrade state separate throughout recovery. No system package
+manager, real user database, desktop service or phone is involved.
+The arm64 container install and the on-device rollback remain separate
+checks. For a live rollback, save new records separately before restoring
+a snapshot to avoid losing calls or messages received after the backup.
