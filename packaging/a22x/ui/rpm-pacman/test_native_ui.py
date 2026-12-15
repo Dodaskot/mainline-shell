@@ -25,7 +25,9 @@ source=('git+https://example.invalid')
 sha256sums=(SKIP)
 prepare() {{ echo git-checkout; }}
 build() {{ arch-meson . build; }}
-check() {{ meson test -C build; }}
+check() {{
+  xvfb-run meson test -C build --print-errorlogs
+}}
 """
 
 
@@ -114,7 +116,14 @@ class NativeRecipes(unittest.TestCase):
             source = arch_source(item)
             result = ui.arch_recipe(source, item, patches)
             subprocess.run(["bash", "-n"], input=result, text=True, check=True)
-            self.assertTrue(result.endswith(source[source.index("build() {") :]))
+            expected = source[source.index("build() {") :]
+            if item["source"] == "phosh":
+                expected = expected.replace(
+                    "xvfb-run meson test -C build --print-errorlogs",
+                    "xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' "
+                    "meson test -C build --print-errorlogs --num-processes 1",
+                )
+            self.assertTrue(result.endswith(expected))
             self.assertIn("arch=(aarch64)", result)
             self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".2\n", result)
             self.assertNotIn("git+", result)
@@ -124,6 +133,12 @@ class NativeRecipes(unittest.TestCase):
             self.assertEqual(result.count("'phosh.pam'"), int(item["source"] == "phosh"))
             for entry in patches:
                 self.assertIn(ui.bp.sha(entry), result)
+
+    def test_arch_phosh_rejects_changed_check(self):
+        item = ITEMS["phosh"]
+        source = arch_source(item)
+        with self.assertRaisesRegex(ValueError, "Unexpected packaging layout"):
+            ui.arch_recipe(source.replace("xvfb-run", "other-run"), item, [])
 
     def test_arch_providers(self):
         item = ITEMS["phosh"]

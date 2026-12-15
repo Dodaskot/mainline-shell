@@ -51,6 +51,8 @@ both line preference schemas.
   and QR library dependencies to stevia and qrcodegen-cmake. Generate
   `en_US.UTF-8` from glibc's locale sources inside the disposable Arch build
   container. Chatty's message-row test requests this locale in gtk_test_init.
+  Run all Phosh tests sequentially on one automatically selected Xvfb
+  display. Keep that display open between GTK clients with `-noreset`.
 * Start both Arch UI containers with Docker's
   [no-new-privileges](https://docs.docker.com/reference/cli/docker/container/run/#security-configuration)
   option. [libalpm](https://gitlab.archlinux.org/pacman/pacman/-/blob/54d9411/lib/libalpm/sandbox.c#L58-64)

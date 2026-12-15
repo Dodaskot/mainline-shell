@@ -115,6 +115,15 @@ def arch_recipe(text, item, patches):
         raise ValueError("Unexpected Arch version")
     text = replace_once(text, r"^arch=\(x86_64\)$", "arch=(aarch64)")
     text = replace_once(text, rf"^pkgrel={release}$", f"pkgrel={release}.{REVISION}")
+    if name == "phosh":
+        # A GTK test can connect while Xvfb resets after the previous test
+        # closes its display. Keep the server for the whole, unfiltered suite.
+        text = replace_once(
+            text,
+            r"^  xvfb-run meson test -C build --print-errorlogs$",
+            "  xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' "
+            "meson test -C build --print-errorlogs --num-processes 1",
+        )
     paths = [(file, sha) for file, _, sha in arch_sources(item) if file != "PKGBUILD"]
     paths.extend((p.name, bp.sha(p)) for p in patches)
     # Use release archives with their pinned subprojects, never mutable Git
