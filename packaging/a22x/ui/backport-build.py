@@ -3,7 +3,7 @@
 Each source comes from the official Debian/Ubuntu archive (checksums verified by dpkg-source
 against the .dsc fetched over HTTPS), gets the A22x dual-SIM patches when it has a patch
 series here, a version suffix, and is built against the packages built before it."""
-import json, os, re, shutil, subprocess, sys, urllib.request
+import hashlib, json, os, re, shutil, subprocess, sys, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -35,8 +35,17 @@ if extra:
     Path('/etc/apt/sources.list.d/a22x-extra.list').write_text('\n'.join(extra) + '\n')
 publish_repo()
 rel = ['-t', chain['build_dep_release']] if chain.get('build_dep_release') else []
+done = repo / 'built'; done.mkdir(exist_ok=True)
+recipe = hashlib.sha256((HERE / 'backport-build.py').read_bytes()).hexdigest()
 for item in chain['chain']:
     src, ver = item['source'], item['version']
+    pdir = HERE / 'patches' / src
+    h = hashlib.sha256((recipe + json.dumps(item, sort_keys=True)).encode())
+    if pdir.is_dir():
+        for f in sorted(pdir.iterdir()): h.update(f.name.encode() + f.read_bytes())
+    stamp = done / ('%s_%s.%s' % (src, ver.replace(':', '_'), h.hexdigest()[:16]))
+    if stamp.exists():
+        print('cached:', src, ver, flush=True); continue
     uver = ver.split(':', 1)[-1]
     prefix = src[:4] if src.startswith('lib') else src[0]
     d = work / src; d.mkdir(exist_ok=True)
@@ -52,7 +61,6 @@ for item in chain['chain']:
         fetch(url + line.split()[2], d / line.split()[2])
     run('dpkg-source', '-x', '--no-check', dsc.name, 'src', cwd=d)   # checksums are still verified
     tree = d / 'src'
-    pdir = HERE / 'patches' / src
     if pdir.is_dir():
         (tree / 'debian/patches/a22x').mkdir(parents=True, exist_ok=True)
         series = tree / 'debian/patches/series'
@@ -67,5 +75,6 @@ for item in chain['chain']:
     run('apt-get', 'build-dep', '-y', '--no-install-recommends', *rel, './', cwd=tree)
     run('dpkg-buildpackage', '-b', '-us', '-uc', '-j%d' % os.cpu_count(), cwd=tree)
     for f in d.glob('*.deb'): shutil.move(str(f), str(repo / f.name))
+    stamp.write_text('ok\n')
     publish_repo()
 print('CHAIN OK', target, len(chain['chain']))

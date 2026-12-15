@@ -89,6 +89,12 @@ jobs:
             image: debian:trixie
     steps:
       - uses: actions/checkout@v4
+      - name: Restore packages built by earlier runs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/a22x-ui/${{ matrix.target }}/repo
+          key: a22x-ui-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: a22x-ui-${{ matrix.target }}-
       - name: Build the backport chain with the dual-SIM patches
         shell: bash
         env:
@@ -100,6 +106,12 @@ jobs:
           docker run --rm -e A22X_BUILD_CONTAINER=1 \
             -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui:/out" \
             "$IMAGE" sh /src/packaging/a22x/ui/container-build.sh "$TARGET"
+      - name: Save the packages built so far
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/a22x-ui/${{ matrix.target }}/repo
+          key: a22x-ui-${{ matrix.target }}-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
