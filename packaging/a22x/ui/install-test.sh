@@ -19,7 +19,17 @@ printf 'Package: *\nPin: origin ""\nPin-Priority: 1001\n' > /etc/apt/preferences
 apt-get update -qq
 set --
 while IFS= read -r pkg; do
-    case "$pkg" in ""|*[!a-z0-9+.-]*) exit 2 ;; esac
+    # Only the Debian build's Wayland/XKB ABI requirements come from
+    # backports. Keep the rest of the system on the target's default suite.
+    case "$target/$pkg" in
+        debian-13/libwayland-client0/trixie-backports|\
+        debian-13/libwayland-egl1/trixie-backports|\
+        debian-13/libwayland-server0/trixie-backports|\
+        debian-13/libxkbcommon0/trixie-backports|\
+        debian-13/libxkbcommon-x11-0/trixie-backports) ;;
+        *) case "$pkg" in [a-z0-9]*) ;; *) exit 2 ;; esac
+           case "$pkg" in *[!a-z0-9+.-]*) exit 2 ;; esac ;;
+    esac
     set -- "$@" "$pkg"
 done < /artifacts/install.list
 [ "$#" -gt 0 ]
@@ -27,9 +37,10 @@ apt-get -y --no-install-recommends --no-remove install "$@"
 apt-get check
 [ -z "$(dpkg --audit)" ]
 for pkg do
-    entry=$(dpkg-query --show -f='${db:Status-Status} ${Version}' "$pkg")
-    case "$entry" in
-        "installed "*+a22x*~"$(echo "$target" | tr -d -)") echo "$pkg $entry" ;;
+    entry=$(dpkg-query --show -f='${db:Status-Status} ${Version}' "${pkg%/*}")
+    case "$pkg:$entry" in
+        */trixie-backports:"installed "*~bpo13+*) echo "$pkg $entry" ;;
+        *:"installed "*+a22x*~"$(echo "$target" | tr -d -)") echo "$pkg $entry" ;;
         *) echo "Unexpected package: $pkg $entry" >&2; exit 1 ;;
     esac
 done

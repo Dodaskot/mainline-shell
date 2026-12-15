@@ -37,6 +37,12 @@ does not by itself qualify an installed Mobian system.
   pinned Ubuntu 26.04 update from source, including its distribution patches,
   before Stevia. The install check requires that backported runtime package.
   Ubuntu uses its distribution package.
+* On Debian 13 enable the official trixie-backports main suite before
+  using the artifact's `install.list`. Pass its entries unchanged to APT,
+  including the five explicit `/trixie-backports` selectors for Wayland
+  and XKB. GTK and phoc require Wayland 1.24 or newer. Phoc also requires
+  xkbcommon 1.8 or newer. The X11 library must match libxkbcommon0 exactly.
+  The other dependencies retain the target suite's normal priorities.
 * GTK 4.22.4 requires GStreamer 1.24 upstream. For the Debian backport only,
   use the available 1.26 development package in place of Ubuntu's 1.28 build
   dependency. A changed input requirement stops the build.

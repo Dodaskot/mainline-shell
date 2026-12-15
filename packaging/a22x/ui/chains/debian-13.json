@@ -153,6 +153,11 @@
     "gir1.2-gcr-3-dev": "gir1.2-gcr-3"
   },
   "install": [
+    "libwayland-client0/trixie-backports",
+    "libwayland-egl1/trixie-backports",
+    "libwayland-server0/trixie-backports",
+    "libxkbcommon0/trixie-backports",
+    "libxkbcommon-x11-0/trixie-backports",
     "chatty",
     "gnome-calls",
     "phoc",

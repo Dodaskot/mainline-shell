@@ -43,6 +43,10 @@ class Recipes(unittest.TestCase):
             phoc = chain['chain'][names.index('phoc')]
             if path.stem == 'debian-13':
                 self.assertEqual(phoc['patches'], 'phoc-trixie')
+                self.assertEqual({p for p in chain['install'] if '/' in p},
+                                 {p + '/trixie-backports' for p in
+                                  ('libwayland-client0', 'libwayland-egl1', 'libwayland-server0',
+                                   'libxkbcommon0', 'libxkbcommon-x11-0')})
                 self.assertLess(names.index('libsoup3'), names.index('phosh-osk-stevia'))
                 self.assertIn('libsoup-3.0-0', chain['install'])
                 self.assertNotIn('glycin', names)
@@ -52,6 +56,7 @@ class Recipes(unittest.TestCase):
                 self.assertEqual(chain['bd_rename']['libevince-gtk3-dev'], 'libevince-dev')
                 self.assertEqual(chain['bd_rename']['gir1.2-gcr-3-dev'], 'gir1.2-gcr-3')
             else:
+                self.assertFalse(any('/' in p for p in chain['install']))
                 self.assertNotIn('libsoup3', names)
                 self.assertNotIn('patches', phoc)
                 self.assertNotIn('libevince-gtk3-dev', chain['bd_rename'])
