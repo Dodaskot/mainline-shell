@@ -61,3 +61,40 @@ The UI workflow never installs on a physical device. A separate integration
 window must preserve the previous package versions, settings and histories,
 test the actual shell and clients with a single modem owner, and restore the
 saved package set and state on regression.
+
+## Chatty SMS ownership
+
+The last three Chatty patches retain the original line in v4 history, display
+it in the thread and notifications, and let the user prefer a particular SMS
+line. A local keyed tag identifies history rows when a SIM identifier is
+available. No raw SIM or modem identifier is written to that extension.
+Without a subscriber identifier, the selection and display tag last only for
+the current generation. A different SIM, changed owner, changed topology,
+locked modem or unavailable preferred SIM cannot authorize an automatic
+fallback. MMS retains its single-modem restriction.
+
+Run the upstream Chatty tests from a disposable checkout of 0.8.9 with the
+Chatty series applied, including the history tests disabled by the Debian
+packaging. Use a private test home, a memory settings backend and a private
+bus. The additional test requires the built Meson target `tests/mm-account`,
+compiled GLib schemas, Python D-Bus and GI modules, and a native checkout
+with the opt-in `a22x-replay-bus` release test binary.
+
+```sh
+python3 -B packaging/a22x/ui/tests/test_chatty_private.py \
+    "$CHATTY_BUILD" "$NATIVE_CHECKOUT"
+```
+
+The test links the actual Chatty MM, message queue, history and notification
+code. It starts an isolated temporary bus, verifies the replay owner, and
+exercises single and multiple origins, PIN, roaming, reuse of object paths,
+service replacement, two identical incoming texts, separate notifications,
+read withdrawal, explicit SMS selection, and SQLite integrity. A successful
+run qualifies only this synthetic client path. Graphical interaction, audio,
+radio delivery and on-device power remain separate tests.
+
+Before trying the new packages, save the previous packages, Chatty database
+including its WAL and settings. Stop Chatty before taking or restoring this
+snapshot. Rolling back the executable leaves the additive history extension
+readable by the newer client. Restore the complete snapshot for a full
+rollback.
