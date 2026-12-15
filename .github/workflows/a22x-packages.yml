@@ -85,6 +85,8 @@ jobs:
         include:
           - target: ubuntu-26.04
             image: ubuntu:26.04
+          - target: debian-13
+            image: debian:trixie
     steps:
       - uses: actions/checkout@v4
       - name: Build the backport chain with the dual-SIM patches

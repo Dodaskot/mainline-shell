@@ -30,7 +30,11 @@ def publish_repo():
     Path('/etc/apt/preferences.d/a22x-chain').write_text('Package: *\nPin: origin ""\nPin-Priority: 1001\n')
     run('apt-get', 'update', '-qq')
 
+extra = chain.get('extra_sources', [])
+if extra:
+    Path('/etc/apt/sources.list.d/a22x-extra.list').write_text('\n'.join(extra) + '\n')
 publish_repo()
+rel = ['-t', chain['build_dep_release']] if chain.get('build_dep_release') else []
 for item in chain['chain']:
     src, ver = item['source'], item['version']
     uver = ver.split(':', 1)[-1]
@@ -60,7 +64,7 @@ for item in chain['chain']:
     suffix = '+a22x1~' + target.replace('-', '')
     run('dch', '--newversion', ver + suffix, '--distribution', 'UNRELEASED', '--force-distribution',
         'A22x backport for %s%s.' % (target, ' with dual-SIM patches' if pdir.is_dir() else ''), cwd=tree)
-    run('apt-get', 'build-dep', '-y', '--no-install-recommends', './', cwd=tree)
+    run('apt-get', 'build-dep', '-y', '--no-install-recommends', *rel, './', cwd=tree)
     run('dpkg-buildpackage', '-b', '-us', '-uc', '-j%d' % os.cpu_count(), cwd=tree)
     for f in d.glob('*.deb'): shutil.move(str(f), str(repo / f.name))
     publish_repo()

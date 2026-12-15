@@ -1,0 +1,106 @@
+{
+  "target": "debian-13",
+  "image": "debian:trixie",
+  "extra_sources": [
+    "deb http://deb.debian.org/debian trixie-backports main"
+  ],
+  "build_dep_release": "trixie-backports",
+  "note": "Phosh 0.59 + GNOME Calls 51.1 + Chatty 0.8.9 with the dual-SIM patches on Debian 13 (Mobian 13): GLib stays 2.84; GTK 4.22 and libadwaita 1.9 come from the Ubuntu 26.04 packaging. Computed chain (variant phosh+calls+chatty/pin+tweak+vendor).",
+  "chain": [
+    {
+      "source": "gmobile",
+      "version": "0.7.5-1",
+      "archive": "debian"
+    },
+    {
+      "source": "cellbroadcastd",
+      "version": "0.0.3-2",
+      "archive": "debian"
+    },
+    {
+      "source": "dconf",
+      "version": "51.0-2",
+      "archive": "debian"
+    },
+    {
+      "source": "gdk-pixbuf",
+      "version": "2.44.8+dfsg-1",
+      "archive": "debian"
+    },
+    {
+      "source": "glycin",
+      "version": "2.2.6+ds-3",
+      "archive": "debian"
+    },
+    {
+      "source": "gtk4",
+      "version": "4.22.4+ds-0ubuntu0.2",
+      "archive": "ubuntu"
+    },
+    {
+      "source": "libadwaita-1",
+      "version": "1.9.1-0ubuntu0.2",
+      "archive": "ubuntu"
+    },
+    {
+      "source": "chatty",
+      "version": "0.8.9-2",
+      "archive": "ubuntu"
+    },
+    {
+      "source": "gnome-calls",
+      "version": "51.1-1",
+      "archive": "debian"
+    },
+    {
+      "source": "libnotify",
+      "version": "0.8.9-1",
+      "archive": "debian"
+    },
+    {
+      "source": "gnome-settings-daemon",
+      "version": "51.0-2",
+      "archive": "debian"
+    },
+    {
+      "source": "libdrm",
+      "version": "2.4.134-3",
+      "archive": "debian"
+    },
+    {
+      "source": "pixman",
+      "version": "0.46.4-1",
+      "archive": "debian"
+    },
+    {
+      "source": "phoc",
+      "version": "0.59.0-1",
+      "archive": "debian"
+    },
+    {
+      "source": "phosh",
+      "version": "0.59.0-1",
+      "archive": "debian"
+    },
+    {
+      "source": "phosh-file-selector",
+      "version": "0.2.1-1",
+      "archive": "debian"
+    },
+    {
+      "source": "phosh-osk-stevia",
+      "version": "0.59.0-1",
+      "archive": "debian"
+    },
+    {
+      "source": "phosh-mobile-settings",
+      "version": "0.59.0-1",
+      "archive": "debian"
+    },
+    {
+      "source": "xdg-desktop-portal-phosh",
+      "version": "0.59.0-1",
+      "archive": "debian"
+    }
+  ]
+}
