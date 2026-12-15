@@ -379,6 +379,109 @@ def main():
                     flush=True,
                 )
 
+    def run_provider_errors():
+        with fixture(program=program) as f, tempfile.TemporaryDirectory() as home:
+            f.line(1, 8, "searching")
+            f.line(2, 14, "home")
+            objects = f.mm(MROOT, OM, "GetManagedObjects")
+            for path in lines(f).values():
+                modem = objects[path]
+                sim = modem[MODEM]["Sim"]
+                assert all(
+                    not f.get(sim, MM + ".Sim", k)
+                    for k in ("SimIdentifier", "OperatorName", "OperatorIdentifier")
+                )
+                assert all(
+                    not modem[MODEM + ".Modem3gpp"][k] for k in ("OperatorName", "OperatorCode")
+                )
+            with client(f, home) as c:
+                c.state(2, 2, 0)
+                assert c.ask("1") == "select 1"
+                c.state(2, 2, 1)
+                assert c.ask("d") == "dial"
+                f.line(1, 8, "home")
+                c.state(2, 3)
+                for _ in range(10):
+                    assert c.snapshot()[5] == 0
+                    select.select([], [], [], 0.02)
+                assert tuple(f.test("Stats")) == (0, 0)
+                assert not any(
+                    iface == VOICE and name == "CallAdded" for _, iface, name, _, _ in f.take()
+                )
+                print(
+                    "PASS blank carrier names, searching origin never redirects or queues a dial",
+                    flush=True,
+                )
+                f.line(1, 9, "offline")
+                f.line(2, 15, "offline")
+                c.state(0, 0, 0)
+                assert c.ask("d") == "dial"
+                f.line(2, 16, "home")
+                f.line(1, 10, "home")
+                c.state(2, 3, 0)
+                assert not any(
+                    iface == VOICE and name == "CallAdded" for _, iface, name, _, _ in f.take()
+                )
+                assert tuple(f.test("Stats")) == (0, 0)
+                print(
+                    "PASS no current modem or operator, returning service does not redial",
+                    flush=True,
+                )
+
+        for result in ("reject", "unknown", "unsupported"):
+            for slot in (1, 2):
+                with fixture(program=program) as f, tempfile.TemporaryDirectory() as home:
+                    f.line(1, 8, "home")
+                    f.line(2, 14, "roaming")
+                    modems = lines(f)
+                    with client(f, home) as c:
+                        c.state(2, 3, 0)
+                        assert c.ask(str(slot)) == "select 1"
+                        c.state(2, 3, slot)
+                        f.test("SetDefault", "sy", "voice", 3 - slot)
+                        if result != "unsupported":
+                            f.expect(slot, 8 if slot == 1 else 14, "dial", result)
+                        f.take()
+                        assert c.ask("e") == "observing"
+                        assert c.ask("d") == "dial"
+                        events = []
+
+                        def added():
+                            events.extend(
+                                p
+                                for p, iface, name, _, _ in f.take()
+                                if iface == VOICE and name == "CallAdded"
+                            )
+                            return events
+
+                        until(added)
+                        until(lambda: c.ask("n") == "errors 1", timeout=5)
+                        if result != "unsupported":
+                            until(lambda: f.test("Stats")[0] == 1)
+                        for _ in range(16):
+                            assert c.snapshot()[5] == 0
+                            select.select([], [], [], 0.02)
+                        added()
+                        assert events == [modems[slot]], events
+                        assert c.ask("n") == "errors 1"
+                        admitted, pending = f.test("Stats")
+                        assert admitted == int(result != "unsupported")
+                        assert bool(pending) == (result == "unknown")
+                        assert not f.mm(modems[3 - slot], VOICE, "ListCalls")
+                        leftovers = f.mm(modems[slot], VOICE, "ListCalls")
+                        states = [int(f.get(p, CALL, "State")) for p in leftovers]
+                        assert all(st in (0, 7) for st in states), states
+                        if pending:
+                            f.test("Resolve", "ts", pending, "reject")
+                        print(
+                            "PASS one Calls error and one draft, no redial or fallback",
+                            slot,
+                            result,
+                            "retained states",
+                            states,
+                            flush=True,
+                        )
+
     def run_wwan():
         with fixture(program=program) as f, tempfile.TemporaryDirectory() as home:
             f.line(1, 8, "home")
@@ -423,6 +526,7 @@ def main():
         }
         run_calls()
         run_wwan()
+        run_provider_errors()
         if args.chatty_build:
             from line_preferences import check_preferences
 

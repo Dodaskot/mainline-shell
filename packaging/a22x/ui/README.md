@@ -148,7 +148,15 @@ reverses discovery order, removes the saved subscriptions, clears identifiers
 on reused paths and checks independent selection and clearing of both
 preferences. The saved identifiers must be opaque. The preference scenarios
 admit no calls, message drafts or sends. Earlier scenarios still cover
-in-memory settings and anonymous subscriptions.
+in-memory settings and anonymous subscriptions. With empty operator and SIM
+identifiers the session defaults are lost on restart as required. Separate
+error cases request one synthetic operation per line, with the opposite
+line preferred by the service. They check a single Calls error per draft,
+a single Chatty failure notification, no fallback and the exact message
+method counts. An unknown result keeps its original receipt until the
+fixture resolves it. An unsupported Start can leave its original draft in
+ModemManager. The test records the remaining object state without forcing
+a deletion or redial.
 
 Before an on-device trial, stop Calls and snapshot its settings and complete
 records directory, including any WAL. The version 3 schema adds nullable

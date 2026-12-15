@@ -14,6 +14,17 @@ static CallsNewCallBox *box;
 static AdwComboRow *selector;
 static AdwSwitchRow *preference;
 static char *remembered;
+static guint errors;
+
+static void
+observe_error (CallsOrigin *origin,
+               const char *message,
+               GtkMessageType type,
+               gpointer user_data)
+{
+  if (type == GTK_MESSAGE_ERROR && message && *message)
+    errors++;
+}
 
 static GVariant *
 owner (GDBusConnection *bus,
@@ -121,6 +132,11 @@ command (GIOChannel   *channel,
       }
     }
     printf ("@select %d\n", found);
+  } else if (text[0] == 'e' && chosen) {
+    g_signal_connect (chosen, "message", G_CALLBACK (observe_error), NULL);
+    puts ("@observing");
+  } else if (text[0] == 'n') {
+    printf ("@errors %u\n", errors);
   } else if (text[0] == 'p' || text[0] == 'x') {
     adw_switch_row_set_active (preference, text[0] == 'p');
     puts ("@preference");

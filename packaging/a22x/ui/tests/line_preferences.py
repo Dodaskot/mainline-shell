@@ -52,7 +52,7 @@ def check_preferences(client, fixture, program, chatty_build, output):
             assert tuple(f.test("Stats")) == (0, 0)
             assert tuple(f.test("SmsCounts")) == (0, 0, 0)
 
-        def sms(check):
+        def sms(check, database=home):
             assert (
                 f.environment["DBUS_SESSION_BUS_ADDRESS"]
                 == f.environment["DBUS_SYSTEM_BUS_ADDRESS"]
@@ -71,17 +71,18 @@ def check_preferences(client, fixture, program, chatty_build, output):
                 GIO_USE_VFS="local",
                 G_DEBUG="fatal-criticals",
             )
-            subprocess.run([chatty, home, check], env=env, check=True, timeout=15)
-            quiet()
+            subprocess.run([chatty, database, check], env=env, check=True, timeout=15)
+            if not check.startswith("error-"):
+                quiet()
 
-        def calls(expected, new=None, only=None, saved=1):
+        def calls(expected, new=None, only=None, saved=1, anonymous=False):
             with client(f, home, backend="keyfile") as app:
                 app.state(1 if only else 2, only or 3, expected, int(bool(expected)), saved, 0)
                 if new is not None:
                     if new:
                         assert app.ask(str(new)) == "select 1"
                     assert app.ask("p" if new else "x") == "preference"
-                    app.state(2, 3, new, int(bool(new)), int(bool(new)), 0)
+                    app.state(2, 3, new, int(bool(new)), int(bool(new) and not anonymous), 0)
                 if only:
                     assert app.ask("d") == "dial"
                     for _ in range(10):
@@ -133,3 +134,54 @@ def check_preferences(client, fixture, program, chatty_build, output):
         sms("20-")
         assert settings() == ("", "")
         print("PASS clearing and reopening both preferences, no calls or messages sent", flush=True)
+
+        for slot in (1, 2):
+            start((1, 2), known=False)
+            calls(0, slot, saved=0, anonymous=True)
+            sms("anon-20" + str(3 - slot))
+            assert settings() == ("", "")
+            start((2, 1), known=False)
+            calls(0, saved=0)
+            sms("20-")
+            assert settings() == ("", "")
+            print(
+                "PASS blank subscriber and operator IDs, session-only voice",
+                slot,
+                "SMS",
+                3 - slot,
+                "neither restored on restart",
+                flush=True,
+            )
+
+        from private_fixture import MODEM, MROOT, MSG, OM
+
+        for result in ("reject", "unknown", "unsupported"):
+            for slot in (1, 2):
+                start((2, 1), known=False)
+                modems = {
+                    obj[MODEM]["Model"]: path
+                    for path, obj in f.mm(MROOT, OM, "GetManagedObjects").items()
+                    if MODEM in obj
+                }
+                f.test("SetDefault", "sy", "sms", 3 - slot)
+                if result != "unsupported":
+                    f.expect(slot, 8 if slot == 1 else 14, "send", result)
+                f.take()
+                with tempfile.TemporaryDirectory(dir=root) as db:
+                    sms("error-" + str(slot), db)
+                added = [p for p, iface, name, _, _ in f.take() if iface == MSG and name == "Added"]
+                assert added == [modems[f"Line {slot}"]], added
+                admitted, pending = f.test("Stats")
+                assert admitted == int(result != "unsupported")
+                assert bool(pending) == (result == "unknown")
+                if pending:
+                    f.test("Resolve", "ts", pending, "reject")
+                assert tuple(f.test("SmsCounts")) == (1, 1, 0)
+                assert not f.mm(modems[f"Line {3 - slot}"], MSG, "List")
+                print(
+                    "PASS one Chatty failure notice, original anonymous line",
+                    slot,
+                    result,
+                    "Create=1 Send=1 Delete=0",
+                    flush=True,
+                )

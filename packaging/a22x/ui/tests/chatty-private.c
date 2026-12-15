@@ -14,6 +14,7 @@
 static GDBusConnection *bus;
 static char *owner;
 static guint notifications;
+static gboolean expect_send_error;
 static guint closed;
 static char *titles[2];
 
@@ -36,9 +37,14 @@ observe_notice (GDBusConnection *connection, const char *sender, const char *pat
     g_assert_cmpuint (replaces, ==, 0);
     g_variant_get_child (input, 3, "s", &titles[notifications]);
     g_variant_get_child (input, 4, "&s", &body);
-    g_assert_cmpstr (body, ==, "same");
-    g_assert_true (g_variant_lookup (hints, "category", "&s", &category));
-    g_assert_cmpstr (category, ==, "x-phosh.sms.received");
+    if (expect_send_error) {
+      g_assert_true (*titles[notifications] != '\0');
+      g_assert_cmpstr (body, ==, "");
+    } else {
+      g_assert_cmpstr (body, ==, "same");
+      g_assert_true (g_variant_lookup (hints, "category", "&s", &category));
+      g_assert_cmpstr (category, ==, "x-phosh.sms.received");
+    }
     notifications++;
     g_dbus_method_invocation_return_value (request, g_variant_new ("(u)", notifications));
   } else if (g_str_equal (method, "CloseNotification")) {
@@ -402,6 +408,42 @@ check_owner (ChattyMmAccount *self)
   g_print ("PASS service loss/reacquisition with reused object paths rejects old confirmation\n");
 }
 
+static void
+failed (GObject *object, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  gboolean *done = data;
+
+  g_assert_false (chatty_chat_send_message_finish (CHATTY_CHAT (object), result, &error));
+  g_assert_nonnull (error);
+  *done = TRUE;
+}
+
+static void
+check_send_error (ChattyMmAccount *self, const char *request)
+{
+  g_autoptr(GPtrArray) choices = wait_routes (self, 2);
+  g_autoptr(ChattyMessage) msg = outgoing ();
+  ChattyChat *chat = chatty_mm_account_start_chat (self, RECIPIENT);
+  ChattyMmRoute *line;
+  gboolean done = FALSE;
+  gint64 deadline = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
+
+  g_assert_true (g_str_equal (request, "error-1") || g_str_equal (request, "error-2"));
+  line = find_line (choices, g_str_equal (request, "error-1") ? "Line 1" : "Line 2");
+  g_assert_true (g_uuid_string_is_valid (line->line_id));
+  g_assert_nonnull (chat);
+  g_assert_true (chatty_mm_route_bind (self, msg, line));
+  chatty_chat_send_message_async (chat, msg, failed, &done);
+  while (!done || notifications == 0)
+    wait_once (deadline);
+  g_assert_cmpuint (notifications, ==, 1);
+  g_free (titles[0]);
+  g_assert_cmpint (chatty_message_get_status (msg), ==, CHATTY_STATUS_SENDING_FAILED);
+  g_assert_cmpstr (chatty_message_get_sms_line_id (msg), ==, line->line_id);
+  g_assert_false (chatty_mm_route_bind (self, msg, line));
+}
+
 /* Three digits: available routes, preferred line, new preference ('-' to read only).
  * The MM service and addresses have already been checked by main(). */
 static void
@@ -411,6 +453,9 @@ check_preference (ChattyMmAccount *self, const char *scenario)
   g_autoptr(GPtrArray) choices = NULL;
   ChattyMmRoute *chosen = NULL;
 
+  gboolean anonymous = g_str_has_prefix (scenario, "anon-");
+  if (anonymous)
+    scenario += 5;
   g_assert_true (strlen (scenario) == 3 && strchr ("12", scenario[0]) &&
                  strchr ("012", scenario[1]) && strchr ("012-", scenario[2]));
   count = scenario[0] - '0';
@@ -432,9 +477,23 @@ check_preference (ChattyMmAccount *self, const char *scenario)
   if (scenario[2] == '-')
     return;
   g_assert_true (chosen != NULL || scenario[2] == '0');
-  if (chosen)
+  if (chosen && !anonymous)
     g_assert_cmpuint (strlen (chosen->line_id), ==, 64);
   chatty_mm_account_prefer_sms (self, chosen);
+  if (anonymous) {
+    g_autoptr(GPtrArray) current = wait_routes (self, count);
+    g_autofree char *stored = chatty_settings_dup_preferred_sms_line (chatty_settings_get_default ());
+    g_assert_cmpstr (stored, ==, "");
+    g_assert_nonnull (chosen);
+    g_assert_true (g_uuid_string_is_valid (chosen->line_id));
+    for (guint i = 0; i < count; i++) {
+      ChattyMmRoute *route = g_ptr_array_index (current, i);
+      const char *model = mm_modem_get_model (route->device->modem);
+
+      g_assert_true (g_str_has_prefix (route->label, model));
+      g_assert_true (chatty_mm_route_preferred (route) == (chosen->device == route->device));
+    }
+  }
   g_settings_sync ();
 }
 
@@ -462,13 +521,16 @@ main (int argc, char **argv)
   g_assert_cmpstr (owner, ==, mm_owner);
   control ("Stats", NULL);
 
+  expect_send_error = argc == 3 && g_str_has_prefix (argv[2], "error-");
   app = start_notices ();
   account = chatty_mm_account_new ();
   history = chatty_history_new ();
   chatty_history_open (history, argv[1], "private.db");
   chatty_mm_account_set_history_db (account, history);
   mm_appeared_cb (bus, MM_DBUS_SERVICE, owner, account);
-  if (argc == 3) {
+  if (expect_send_error) {
+    check_send_error (account, argv[2]);
+  } else if (argc == 3) {
     check_preference (account, argv[2]);
   } else {
     check_single (account);
