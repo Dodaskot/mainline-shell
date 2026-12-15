@@ -53,5 +53,10 @@
       "version": "0.59.0-1",
       "archive": "debian"
     }
-  ]
+  ],
+  "bd_rename": {
+    "libevince-gtk3-dev": "libevince-dev",
+    "libhandy-dev": "libhandy-1-dev",
+    "gir1.2-gcr-3-dev": "libgcr-3-dev"
+  }
 }

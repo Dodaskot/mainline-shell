@@ -72,6 +72,14 @@ for item in chain['chain']:
             (tree / 'debian/patches/a22x' / n).write_bytes((pdir / n).read_bytes()); lines.append('a22x/' + n)
         series.write_text('\n'.join(lines) + '\n')
         run('sh', '-c', 'QUILT_PATCHES=debian/patches quilt push -a --fuzz=0 && QUILT_PATCHES=debian/patches quilt pop -a', cwd=tree)
+    # Build dependencies that sid renamed but the target still ships under the old name.
+    ren = chain.get('bd_rename', {})
+    if ren:
+        ctl = tree / 'debian/control'; c = ctl.read_text()
+        for a, b in ren.items():
+            c2 = re.sub(r'(?<![\w.+-])%s(?![\w.+-])' % re.escape(a), b, c)
+            if c2 != c: print('  build-dep %s -> %s' % (a, b)); c = c2
+        ctl.write_text(c)
     suffix = '+a22x1~' + target.replace('-', '')
     run('dch', '--newversion', ver + suffix, '--distribution', 'UNRELEASED', '--force-distribution',
         'A22x backport for %s%s.' % (target, ' with dual-SIM patches' if pdir.is_dir() else ''), cwd=tree)
