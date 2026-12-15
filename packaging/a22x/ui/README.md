@@ -32,6 +32,11 @@ does not by itself qualify an installed Mobian system.
 * Phosh 0.59 breaks older portal packages. Phosh Mobile Settings requires its
   portal and the new GTK/libadwaita versions. Keep that stack in the optional
   UI chain. The core modem package does not depend on these backports.
+* Stevia 0.59 requests libsoup 3.6.6 in Meson even though its package
+  metadata does not specify the minimum. The Debian UI chain builds the
+  pinned Ubuntu 26.04 update from source, including its distribution patches,
+  before Stevia. The install check requires that backported runtime package.
+  Ubuntu uses its distribution package.
 * GTK 4.22.4 requires GStreamer 1.24 upstream. For the Debian backport only,
   use the available 1.26 development package in place of Ubuntu's 1.28 build
   dependency. A changed input requirement stops the build.

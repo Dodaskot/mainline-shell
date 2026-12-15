@@ -88,6 +88,13 @@
       "dsc_sha256": "07c2e232cc8708de48b56d91e9e7daf515bf0d07b6d2e3deafd5df9cb8ba755c"
     },
     {
+      "source": "libsoup3",
+      "version": "3.6.6-1ubuntu0.3",
+      "archive": "ubuntu",
+      "component": "main",
+      "dsc_sha256": "00dccd45294b3211b4c92fddcf90cbe3509efb0678ea43efb2e57f1745dabb9a"
+    },
+    {
       "source": "phosh-osk-stevia",
       "version": "0.59.0-1",
       "archive": "debian",
@@ -152,6 +159,7 @@
     "phosh",
     "phosh-plugins",
     "phosh-osk-stevia",
+    "libsoup-3.0-0",
     "phosh-mobile-settings",
     "xdg-desktop-portal-phosh",
     "pfs-common",
