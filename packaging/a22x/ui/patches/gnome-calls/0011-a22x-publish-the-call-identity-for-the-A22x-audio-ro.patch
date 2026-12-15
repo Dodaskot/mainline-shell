@@ -1,40 +1,23 @@
-From 156e1625b00a3888465fea565a4211293c0e4503 Mon Sep 17 00:00:00 2001
-From: Dodaskot <Dodaskot@users.noreply.github.com>
-Date: Tue, 15 Dec 2026 08:54:14 +0100
-Subject: [PATCH 11/12] a22x: publish the call identity for the A22x audio
- route
-
-Description: A22x-only. For modems driven by the "a22x" ModemManager
- plugin attach the call's D-Bus identity (unique owner name, Voice object
- path, Call object path) to the CallsCall as "calls-a22x-audio". The
- call display uses it to address the optional org.a22x.CallAudio
- interface of that exact owner. No caller ID is forwarded. Other modems
- get no identity, so nothing changes for them.
- .
- From the a22x stack (bluetooth/0007-mm-a22x-audio), rebased on 51.1.
-Author: Dodaskot <Dodaskot@users.noreply.github.com>
-Forwarded: no
+Description: Forward the unique MM bus owner and object paths to the optional
+ A22x call audio adapter. Based on 156e162.
+Forwarded: not-needed
 Last-Update: 2026-12-15
----
- plugins/provider/mm/calls-mm-origin.c | 19 ++++++++++++++++++-
- 1 file changed, 18 insertions(+), 1 deletion(-)
 
-diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
-index a6cc12d..26d720c 100644
 --- a/plugins/provider/mm/calls-mm-origin.c
 +++ b/plugins/provider/mm/calls-mm-origin.c
-@@ -60,6 +60,7 @@ struct _CallsMMOrigin {
-   GHashTable      *calls;
+@@ -67,6 +67,7 @@
    GHashTable      *pending_calls;
+   GHashTable      *drafts;
    gboolean         managed_waiting;
 +  gboolean         a22x_audio;
    char            *country_code;
    const char      *network_country_code;
    GStrv            emergency_numbers;
-@@ -551,6 +552,21 @@ add_call (CallsMMOrigin *self,
- 
+@@ -657,6 +658,21 @@
+   char *path;
+
    call = calls_mm_call_new (mm_call);
- 
++
 +  /* The audio route belongs to a single live call, also in single-call
 +   * mode. Forward only its owner and object paths, never the caller ID. */
 +  if (self->a22x_audio) {
@@ -49,12 +32,11 @@ index a6cc12d..26d720c 100644
 +                              g_variant_ref_sink (identity), (GDestroyNotify) g_variant_unref);
 +    }
 +  }
-+
+
    if (self->managed_waiting) {
      GSimpleAction *action = g_simple_action_new ("set-held", G_VARIANT_TYPE_BOOLEAN);
- 
-@@ -1148,7 +1164,8 @@ constructed (GObject *object)
- 
+@@ -1244,7 +1260,8 @@
+
    managed = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice),
                                                "A22xCallManagement");
 -  self->managed_waiting = g_strcmp0 (mm_modem_get_plugin (modem), "a22x") == 0 &&
@@ -62,4 +44,4 @@ index a6cc12d..26d720c 100644
 +  self->managed_waiting = self->a22x_audio &&
                            managed && g_variant_is_of_type (managed, G_VARIANT_TYPE_BOOLEAN) &&
                            g_variant_get_boolean (managed);
-   if (self->managed_waiting)
+   /* Discovery must not modify the network call waiting setting. */

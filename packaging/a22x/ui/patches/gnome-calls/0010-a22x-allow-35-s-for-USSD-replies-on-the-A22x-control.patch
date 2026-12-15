@@ -1,40 +1,22 @@
-From b7e44dab197774468131ba00e165bbfc3b68e0d9 Mon Sep 17 00:00:00 2001
-From: Dodaskot <Dodaskot@users.noreply.github.com>
-Date: Tue, 15 Dec 2026 08:54:04 +0100
-Subject: [PATCH 10/12] a22x: allow 35 s for USSD replies on the A22x
- controller
-
-Description: A22x-only. The A22x controller may take up to 30 s before
- returning its own refusal, longer than the default 25 s GDBus timeout.
- Raise the USSD proxy timeout to at least 35 s for modems driven by the
- "a22x" ModemManager plugin; longer timeouts and other plugins are left
- untouched.
- .
- Split out of the 48.2-1 a22x patch 0005-mm-ussd.
-Author: Dodaskot <Dodaskot@users.noreply.github.com>
-Forwarded: no
+Description: Allow longer USSD replies only with the A22x modem plugin. Based on b7e44da.
+Forwarded: not-needed
 Last-Update: 2026-12-15
----
- plugins/provider/mm/calls-mm-origin.c | 12 ++++++++++++
- 1 file changed, 12 insertions(+)
 
-diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
-index beb754f..a6cc12d 100644
 --- a/plugins/provider/mm/calls-mm-origin.c
 +++ b/plugins/provider/mm/calls-mm-origin.c
-@@ -994,6 +994,8 @@ ussd_properties_changed_cb (CallsMMOrigin *self,
+@@ -1102,12 +1102,24 @@
  static void
  call_mm_ussd_changed_cb (CallsMMOrigin *self)
  {
 +  g_autoptr (MMModem) modem = NULL;
 +
    g_assert (CALLS_IS_MM_ORIGIN (self));
- 
+
    g_clear_signal_handler (&self->ussd_handle_id, self->ussd);
-@@ -1001,6 +1003,16 @@ call_mm_ussd_changed_cb (CallsMMOrigin *self)
+
    g_clear_object (&self->ussd);
    self->ussd = mm_object_get_modem_3gpp_ussd (self->mm_obj);
- 
++
 +  /* The A22x controller allows up to 30 s before returning its own
 +   * refusal. Leave longer timeouts and other modem plugins untouched. */
 +  modem = mm_object_get_modem (self->mm_obj);
@@ -44,7 +26,6 @@ index beb754f..a6cc12d 100644
 +    if (g_dbus_proxy_get_default_timeout (proxy) < 35000)
 +      g_dbus_proxy_set_default_timeout (proxy, 35000);
 +  }
-+
+
    /* XXX: We hook to dbus properties changed because the regular signal emission is inconsistent  */
    if (self->ussd)
-     self->ussd_handle_id = g_signal_connect_object (self->ussd, "g-properties-changed",

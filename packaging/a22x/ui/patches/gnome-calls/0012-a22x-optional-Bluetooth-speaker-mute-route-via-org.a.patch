@@ -1,65 +1,29 @@
-From 6e90c033453a5cf77a7ef06a4f8c04ac6de50ebb Mon Sep 17 00:00:00 2001
-From: Dodaskot <Dodaskot@users.noreply.github.com>
-Date: Tue, 15 Dec 2026 08:54:46 +0100
-Subject: [PATCH 12/12] a22x: optional Bluetooth/speaker/mute route via
- org.a22x.CallAudio
-
-Description: A22x-only and optional. For calls carrying the
- "calls-a22x-audio" identity, the otherwise inactive "Add call" button
- becomes a Bluetooth audio route toggle backed by the org.a22x.CallAudio
- interface (properties BluetoothRequested/Active/Blocked, Speaker, Mute;
- method SetBluetooth) on the ModemManager owner that issued the call.
- Speaker and mute toggles follow the controller state, and
- SelectMode(DEFAULT) is not sent while another call still owns the audio.
- .
- The service is not required: proxies are created with
- DO_NOT_AUTO_START, and if org.a22x.CallAudio is absent (no cached
- properties) the button keeps the upstream "Add call" look and stays
- insensitive, while mute/speaker keep using libcallaudio. Calls from
- other modems carry no identity and are unaffected.
- .
- From the a22x stack (bluetooth/0008-calls-a22x-audio). Port to 51.1:
- three hunks were re-done by hand because libcall-ui 0.2.1 wraps the
- libcallaudio calls in G_GNUC_BEGIN/END_IGNORE_DEPRECATIONS and only
- selects the CALL audio mode for cellular calls; the logic is unchanged.
-Author: Dodaskot <Dodaskot@users.noreply.github.com>
-Forwarded: no
+Description: Enable the optional per-call A22x speaker, Bluetooth and microphone
+ controls only for an available audio service. Based on 6e90c03.
+Forwarded: not-needed
 Last-Update: 2026-12-15
----
- src/calls-ui-call-data.c                      |   6 +
- subprojects/libcall-ui/src/cui-a22x-audio.inc | 347 ++++++++++++++++++
- subprojects/libcall-ui/src/cui-call-display.c |  51 ++-
- .../libcall-ui/src/cui-call-display.ui        |   8 +-
- 4 files changed, 397 insertions(+), 15 deletions(-)
- create mode 100644 subprojects/libcall-ui/src/cui-a22x-audio.inc
 
-diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
-index 2090554..1241ae1 100644
 --- a/src/calls-ui-call-data.c
 +++ b/src/calls-ui-call-data.c
-@@ -429,6 +429,7 @@ calls_ui_call_data_constructed (GObject *object)
+@@ -430,12 +430,18 @@
  {
    CallsUiCallData *self = CALLS_UI_CALL_DATA (object);
    GAction *hold;
 +  GVariant *audio;
- 
+
    G_OBJECT_CLASS (calls_ui_call_data_parent_class)->constructed (object);
- 
-@@ -436,6 +437,11 @@ calls_ui_call_data_constructed (GObject *object)
+
+   hold = g_object_get_data (G_OBJECT (self->call), "calls-set-held");
    if (hold)
      g_object_set_data_full (object, "calls-set-held", g_object_ref (hold), g_object_unref);
- 
++
 +  audio = g_object_get_data (G_OBJECT (self->call), "calls-a22x-audio");
 +  if (audio)
 +    g_object_set_data_full (object, "calls-a22x-audio",
 +                            g_variant_ref (audio), (GDestroyNotify) g_variant_unref);
-+
+
    if (!calls_call_get_inbound (self->call) || self->state != CUI_CALL_STATE_INCOMING) {
      set_ui_active (self, TRUE);
-     return;
-diff --git a/subprojects/libcall-ui/src/cui-a22x-audio.inc b/subprojects/libcall-ui/src/cui-a22x-audio.inc
-new file mode 100644
-index 0000000..43df815
 --- /dev/null
 +++ b/subprojects/libcall-ui/src/cui-a22x-audio.inc
 @@ -0,0 +1,347 @@
@@ -410,11 +374,9 @@ index 0000000..43df815
 +  update_audio_route (self);
 +  g_clear_pointer (&self->audio_identity, g_variant_unref);
 +}
-diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
-index 85963ce..4336b48 100644
 --- a/subprojects/libcall-ui/src/cui-call-display.c
 +++ b/subprojects/libcall-ui/src/cui-call-display.c
-@@ -60,6 +60,19 @@ struct _CuiCallDisplay {
+@@ -60,6 +60,19 @@
    GtkBox                 *general_controls;
    GtkToggleButton        *speaker;
    GtkToggleButton        *mute;
@@ -434,10 +396,10 @@ index 85963ce..4336b48 100644
    GtkToggleButton        *hold;
    GAction                *hold_action;
    gboolean                updating_hold;
-@@ -206,15 +219,24 @@ hold_toggled_cb (GtkToggleButton *togglebutton,
+@@ -206,15 +219,24 @@
  }
- 
- 
+
+
 +#include "cui-a22x-audio.inc"
 +
 +
@@ -446,7 +408,7 @@ index 85963ce..4336b48 100644
                   CuiCallDisplay  *self)
  {
    gboolean want_mute;
- 
+
 +  if (self->audio_syncing)
 +    return;
 +
@@ -459,11 +421,11 @@ index 85963ce..4336b48 100644
 +    call_audio_mute_mic_async (want_mute, on_libcallaudio_async_finished, NULL);
  G_GNUC_END_IGNORE_DEPRECATIONS
  }
- 
-@@ -225,20 +247,19 @@ speaker_toggled_cb (GtkToggleButton *togglebutton,
+
+@@ -225,17 +247,16 @@
  {
    gboolean want_speaker;
- 
+
 +  if (self->audio_syncing)
 +    return;
 +
@@ -475,53 +437,50 @@ index 85963ce..4336b48 100644
 +  else
 +    call_audio_enable_speaker_async (want_speaker, on_libcallaudio_async_finished, NULL);
  G_GNUC_END_IGNORE_DEPRECATIONS
- }
- 
- 
+-}
+-
+-
 -static void
 -add_call_clicked_cb (GtkButton      *button,
 -                     CuiCallDisplay *self)
 -{
--}
--
--
- static void
- hide_dial_pad_clicked_cb (CuiCallDisplay *self)
- {
-@@ -275,6 +296,7 @@ on_call_state_changed (CuiCallDisplay *self,
+ }
+
+
+@@ -275,6 +296,7 @@
    state = cui_call_get_state (call);
    g_clear_handle_id (&self->restore_controls_id, g_source_remove);
    update_hold (self);
 +  update_audio_route (self);
- 
+
    g_debug ("Call %p changed state to %s",
             call,
-@@ -324,7 +346,7 @@ G_GNUC_END_IGNORE_DEPRECATIONS
+@@ -324,7 +346,7 @@
      break;
- 
+
    case CUI_CALL_STATE_DISCONNECTED:
 -    if (self->needs_cam_reset)
 +    if (self->needs_cam_reset && !other_a22x_call (self))
  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
        call_audio_select_mode_async (CALL_AUDIO_MODE_DEFAULT,
                                      on_libcallaudio_async_finished,
-@@ -458,6 +480,7 @@ on_call_unrefed (CuiCallDisplay *self,
- 
+@@ -458,6 +480,7 @@
+
    g_debug ("Dropping call %p", call);
- 
+
 +  clear_audio_route (self);
    clear_hold_action (self);
    self->call = NULL;
    update_hold (self);
-@@ -557,6 +580,7 @@ cui_call_display_dispose (GObject *object)
- 
+@@ -557,6 +580,7 @@
+
    GtkWidget *overlay = GTK_WIDGET (self->overlay);
- 
+
 +  clear_audio_route (self);
    clear_hold_action (self);
    g_clear_pointer (&overlay, gtk_widget_unparent);
- 
-@@ -612,8 +636,11 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+
+@@ -612,8 +636,11 @@
    gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, primary_contact_info);
    gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, secondary_contact_info);
    gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, speaker);
@@ -534,24 +493,22 @@ index 85963ce..4336b48 100644
    gtk_widget_class_bind_template_callback (widget_class, block_delete_cb);
    gtk_widget_class_bind_template_callback (widget_class, hide_dial_pad_clicked_cb);
    gtk_widget_class_bind_template_callback (widget_class, hold_toggled_cb);
-@@ -698,6 +725,7 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+@@ -698,6 +725,7 @@
    if (self->call == call)
      return;
- 
+
 +  clear_audio_route (self);
    clear_hold_action (self);
    if (self->call != NULL) {
      g_object_weak_unref (G_OBJECT (self->call), (GWeakNotify) on_call_unrefed, self);
-@@ -719,6 +747,7 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+@@ -719,6 +747,7 @@
      return;
    }
- 
+
 +  watch_audio_route (self, call);
    self->hold_action = g_object_get_data (G_OBJECT (call), "calls-set-held");
    if (self->hold_action) {
      g_object_ref (self->hold_action);
-diff --git a/subprojects/libcall-ui/src/cui-call-display.ui b/subprojects/libcall-ui/src/cui-call-display.ui
-index 3951ab9..379827f 100644
 --- a/subprojects/libcall-ui/src/cui-call-display.ui
 +++ b/subprojects/libcall-ui/src/cui-call-display.ui
 @@ -129,15 +129,15 @@
@@ -566,9 +523,10 @@ index 3951ab9..379827f 100644
                          <property name="halign">center</property>
                          <property name="valign">start</property>
 -                        <signal name="clicked" handler="add_call_clicked_cb" swapped="no"/>
-+                        <signal name="toggled" handler="audio_route_toggled_cb" swapped="no"/>
-                         <child>
+-                        <child>
 -                          <object class="GtkImage">
++                        <signal name="toggled" handler="audio_route_toggled_cb" swapped="no"/>
++                        <child>
 +                          <object class="GtkImage" id="audio_route_icon">
                              <property name="vexpand">True</property>
                              <property name="pixel-size">32</property>

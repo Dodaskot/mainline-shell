@@ -6,7 +6,7 @@
 0006-ui-dial-and-send-USSD-through-the-selected-line-fix-.patch
 0007-ui-keep-the-call-selector-status-in-sync-with-the-ca.patch
 0008-mm-distinguishable-line-labels-and-unique-ids-for-se.patch
-0009-a22x-let-the-A22x-controller-manage-call-waiting-and.patch
-0010-a22x-allow-35-s-for-USSD-replies-on-the-A22x-control.patch
-0011-a22x-publish-the-call-identity-for-the-A22x-audio-ro.patch
-0012-a22x-optional-Bluetooth-speaker-mute-route-via-org.a.patch
+0013-mm-own-outgoing-calls-and-rotate-subscription-tokens.patch
+0014-ui-require-a-current-line-and-separate-voice-default.patch
+0015-history-save-line-labels-and-protect-callbacks.patch
+0016-i18n-fix-empty-desktop-keyword.patch

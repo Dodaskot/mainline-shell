@@ -1,44 +1,21 @@
-From dc9b8d3c7a8eab61dddbf66a7c0b2c6d24411243 Mon Sep 17 00:00:00 2001
-From: Dodaskot <Dodaskot@users.noreply.github.com>
-Date: Tue, 15 Dec 2026 08:54:04 +0100
-Subject: [PATCH 09/12] a22x: let the A22x controller manage call waiting and
- hold
-
-Description: A22x-only. When the modem uses the "a22x" ModemManager
- plugin and its Voice interface exposes A22xCallManagement=true, the
- controller admits only confirmed call pairs and owns the state
- transitions. In that mode skip the generic call-waiting query and the
- secondary-call hang-up, and attach the generic per-call "calls-set-held"
- action (see the hold-button patch) mapped to Call.A22xSetHeld and enabled
- by Call.A22xCanHold. All other modems keep upstream behaviour; without
- the vendor properties nothing changes.
- .
- Port to 51.1: the upstream 51.1 dial() guard against a second call is
- bypassed in managed mode, preserving the installed 48.2 behaviour where
- the controller accepts or rejects CreateCall itself (a refusal is
- reported through dial_cb instead of being dropped silently).
-Author: Dodaskot <Dodaskot@users.noreply.github.com>
-Forwarded: no
+Description: A22x-specific per-call hold action and managed secondary dialing.
+ Require the advertised A22xCallManagement capability. Based on dc9b8d3.
+Forwarded: not-needed
 Last-Update: 2026-12-15
----
- plugins/provider/mm/calls-mm-origin.c | 67 ++++++++++++++++++++++++---
- 1 file changed, 61 insertions(+), 6 deletions(-)
 
-diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
-index 2af4c6b..beb754f 100644
 --- a/plugins/provider/mm/calls-mm-origin.c
 +++ b/plugins/provider/mm/calls-mm-origin.c
-@@ -59,6 +59,7 @@ struct _CallsMMOrigin {
-   guint            label_index;
+@@ -66,6 +66,7 @@
    GHashTable      *calls;
    GHashTable      *pending_calls;
+   GHashTable      *drafts;
 +  gboolean         managed_waiting;
    char            *country_code;
    const char      *network_country_code;
    GStrv            emergency_numbers;
-@@ -381,8 +382,10 @@ dial (CallsOrigin *origin,
-   g_assert (self->voice != NULL);
- 
+@@ -487,8 +488,10 @@
+     return;
+
    /* FIXME: remove once add_call doesn't hang up secondary calls.
 -   * Disconnected calls waiting for CallDeleted do not count. */
 -  if (calls_mm_origin_has_live_call (self, NULL)) {
@@ -49,10 +26,10 @@ index 2af4c6b..beb754f 100644
      g_debug ("Not dialing on `%s': another call is in progress", self->name);
      return;
    }
-@@ -512,6 +515,33 @@ call_state_changed_cb (CallsCall     *call,
+@@ -619,6 +622,33 @@
  }
- 
- 
+
+
 +/* Request a hold on a specific call, never a generic swap which could
 + * unintentionally accept a waiting call while the UI was being redrawn. */
 +static void
@@ -83,10 +60,11 @@ index 2af4c6b..beb754f 100644
  static void
  add_call (CallsMMOrigin *self,
            MMCall        *mm_call)
-@@ -521,6 +551,17 @@ add_call (CallsMMOrigin *self,
- 
+@@ -627,6 +657,17 @@
+   char *path;
+
    call = calls_mm_call_new (mm_call);
- 
++
 +  if (self->managed_waiting) {
 +    GSimpleAction *action = g_simple_action_new ("set-held", G_VARIANT_TYPE_BOOLEAN);
 +
@@ -97,50 +75,28 @@ index 2af4c6b..beb754f 100644
 +                             G_CALLBACK (update_hold_action), action, 0);
 +    g_object_set_data_full (G_OBJECT (call), "calls-set-held", action, g_object_unref);
 +  }
-+
+
    g_signal_connect (call, "notify::state",
                      G_CALLBACK (call_state_changed_cb),
-                     self);
-@@ -539,6 +580,11 @@ add_call (CallsMMOrigin *self,
-     return;
-   }
- 
-+  /* The A22x controller admits only confirmed pairs and owns the state
-+   * transitions. The two proxies can arrive in either order. */
-+  if (self->managed_waiting)
-+    return;
-+
-   /* Secondary calls are unsupported. A disconnected call can remain here
-    * while its asynchronous DeleteCall is waiting for CallDeleted. */
-   if (calls_mm_origin_has_live_call (self, call))
-@@ -1056,6 +1102,7 @@ static void
- constructed (GObject *object)
+@@ -1148,6 +1189,7 @@
  {
+   const char * const *paths;
    g_autoptr (MMModem) modem = NULL;
 +  g_autoptr (GVariant) managed = NULL;
    CallsMMOrigin *self = CALLS_MM_ORIGIN (object);
- 
+
    G_OBJECT_CLASS (calls_mm_origin_parent_class)->constructed (object);
-@@ -1087,10 +1134,18 @@ constructed (GObject *object)
+@@ -1187,8 +1229,13 @@
+
    self->voice = mm_object_get_modem_voice (self->mm_obj);
    g_assert (self->voice != NULL);
- 
--  mm_modem_voice_call_waiting_query (self->voice,
--                                     NULL,
--                                     call_waiting_query_cb,
--                                     g_object_ref (self));
+
 +  managed = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice),
 +                                              "A22xCallManagement");
 +  self->managed_waiting = g_strcmp0 (mm_modem_get_plugin (modem), "a22x") == 0 &&
 +                          managed && g_variant_is_of_type (managed, G_VARIANT_TYPE_BOOLEAN) &&
 +                          g_variant_get_boolean (managed);
-+  if (self->managed_waiting)
-+    g_debug ("A22x controller handles call waiting");
-+  else
-+    mm_modem_voice_call_waiting_query (self->voice,
-+                                       NULL,
-+                                       call_waiting_query_cb,
-+                                       g_object_ref (self));
- 
+   /* Discovery must not modify the network call waiting setting. */
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (self->voice));
+
    g_signal_connect (self->voice, "call-added",
-                     G_CALLBACK (call_added_cb), self);

@@ -128,6 +128,22 @@ class Recipes(unittest.TestCase):
         self.assertNotEqual(bp.cache_key(a, {'version': 2}, []),
                             bp.cache_key(b, {'version': 2}, []))
 
+    def test_generic_and_optional_series(self):
+        for name in ('gnome-calls', 'phosh'):
+            generic = list(bp.patch_files({'source': name}))
+            adapted = list(bp.patch_files({'source': name, 'adapters': ['a22x']}))
+            self.assertEqual(adapted[:len(generic)], generic)
+            self.assertGreater(len(adapted), len(generic))
+            self.assertTrue(all('a22x-' in p.name for p in adapted[len(generic):]))
+            for path in generic:
+                lines = [line for line in path.read_text().splitlines() if line.startswith('+')]
+                self.assertNotRegex('\n'.join(lines), r'org\.a22x|Modem/\d+|SIM/\d+|"a22x"')
+        for bad in (['other'], ['a22x', 'a22x'], ['../not-a-series']):
+            with self.assertRaises(ValueError):
+                list(bp.patch_files({'source': 'phosh', 'adapters': bad}))
+        with self.assertRaises(ValueError):
+            list(bp.patch_files({'source': 'chatty', 'adapters': ['a22x']}))
+
     def test_no_host_build(self):
         with patch.dict(bp.os.environ, {}, clear=True), self.assertRaises(SystemExit):
             bp.main('debian-13', Path('/out/debian-13'))

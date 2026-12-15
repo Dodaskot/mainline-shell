@@ -42,7 +42,10 @@
       "source": "gnome-calls",
       "version": "51.1-1",
       "archive": "debian",
-      "dsc_sha256": "b1136ea5fbf86f95834b5760c5c9c3dff57791cdbd29bea45828dd96d97f6d14"
+      "dsc_sha256": "b1136ea5fbf86f95834b5760c5c9c3dff57791cdbd29bea45828dd96d97f6d14",
+      "adapters": [
+        "a22x"
+      ]
     },
     {
       "source": "libnotify",
@@ -85,7 +88,10 @@
       "source": "phosh",
       "version": "0.59.0-1",
       "archive": "debian",
-      "dsc_sha256": "07c2e232cc8708de48b56d91e9e7daf515bf0d07b6d2e3deafd5df9cb8ba755c"
+      "dsc_sha256": "07c2e232cc8708de48b56d91e9e7daf515bf0d07b6d2e3deafd5df9cb8ba755c",
+      "adapters": [
+        "a22x"
+      ]
     },
     {
       "source": "libsoup3",

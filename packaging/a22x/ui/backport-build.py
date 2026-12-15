@@ -79,10 +79,19 @@ def extract(item, dest):
 
 def patch_files(item):
     directory = HERE / 'patches' / item.get('patches', item['source'])
-    if directory.is_dir():
-        for name in (directory / 'series').read_text().split():
-            if Path(name).name != name or not name.endswith('.patch'):
-                raise ValueError(f'invalid patch: {name}')
+    adapters = item.get('adapters', [])
+    if adapters and (adapters != ['a22x'] or item['source'] not in ('gnome-calls', 'phosh')):
+        raise ValueError(f'unknown adapters for {item["source"]}: {adapters}')
+    if not directory.is_dir():
+        if adapters:
+            raise ValueError(f'missing patches: {directory}')
+        return
+    seen = set()
+    for series in ['series'] + [f'series.{name}' for name in adapters]:
+        for name in (directory / series).read_text().split():
+            if name in seen or Path(name).name != name or not name.endswith('.patch'):
+                raise ValueError(f'invalid or duplicate patch: {name}')
+            seen.add(name)
             yield directory / name
 
 

@@ -99,3 +99,46 @@ including its WAL and settings. Stop Chatty before taking or restoring this
 snapshot. Rolling back the executable leaves the additive history extension
 readable by the newer client. Restore the complete snapshot for a full
 rollback.
+
+## Calls, Phosh and optional hardware adapters
+
+Apply the files in each directory's `series` in order for generic MM support.
+Both distribution recipes explicitly opt into the additional `series.a22x`
+for Calls and Phosh. Omit the `adapters` entry for a generic build. The
+additional series covers managed call waiting, USSD timing, optional call
+audio routing and proximity. It is independent of origin discovery, voice
+and SMS selection and history, and registration indicators.
+
+Calls binds a new dial or USSD request to an available origin. It only starts
+calls returned by its own CreateCall request. Its voice preference uses a
+local salt and an identified subscription, separately from SMS and data.
+An unidentified subscription can be preferred for the current session.
+History stores a session token and the original display label. A stale
+callback cannot silently select another SIM. Phosh reads the optional label
+in the Calls D-Bus hints and can still show calls from older services.
+Registration and roaming are visible even when the signal reading is stale.
+
+For a headless client check, build Calls 51.1 and Phosh 0.59 with tests
+enabled, compile their GLib schemas, and build the opt-in native replay
+service. Use a disposable environment with the development dependencies
+of both clients, Ninja, Xvfb, Python D-Bus and GI modules. Pass the directories
+containing the Meson build outputs and the native source tree.
+
+```sh
+xvfb-run -a -s "-screen 0 1280x720x24 -extension GLX" \
+    python3 -B packaging/a22x/ui/tests/test_calls_phosh_private.py \
+    "$CALLS_BUILD" "$PHOSH_BUILD" "$NATIVE_CHECKOUT"
+```
+
+The test reuses the link commands for `tests/application` and
+`tests/test-notification-frame`. It compiles temporary clients, isolates
+both buses and user data, and checks each line through real GTK widgets,
+D-Bus objects and SQLite. It tests incoming and outgoing calls, a draft
+created by a different client, PIN, hotplug, service replacement and
+roaming. CallAudio is intentionally absent. Audio routing, hardware sensor
+behavior, on-device interaction and radio calls need separate verification.
+
+Before an on-device trial, stop Calls and snapshot its settings and complete
+records directory, including any WAL. The version 3 schema adds nullable
+line columns. The version 2 client can read the original fields. A full
+rollback restores the old packages, complete directory and settings together.
