@@ -47,5 +47,9 @@ for pkg in phosh gnome-calls chatty phosh-mobile-settings xdg-desktop-portal-pho
     done < /tmp/paths
     [ "$count" -gt 0 ] || { echo "No executable checked for $pkg" >&2; exit 1; }
 done
-glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas
+# libglib2.0-0t64 ships the trigger under the multiarch directory. A
+# runtime-only image can lack the /usr/bin link from development packages.
+compiler=/usr/lib/aarch64-linux-gnu/glib-2.0/glib-compile-schemas
+[ -x "$compiler" ] || { echo "Missing GLib runtime tool: $compiler" >&2; exit 1; }
+"$compiler" --strict --dry-run /usr/share/glib-2.0/schemas
 echo "UI CLEAN INSTALL OK $target"
