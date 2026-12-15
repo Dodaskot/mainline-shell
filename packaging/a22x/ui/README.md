@@ -169,3 +169,55 @@ manager, real user database, desktop service or phone is involved.
 The arm64 container install and the on-device rollback remain separate
 checks. For a live rollback, save new records separately before restoring
 a snapshot to avoid losing calls or messages received after the backup.
+
+## GNOME Settings WWAN panel
+
+The optional UI recipes append the distribution's own Control Center and
+data package. Debian uses 48.4, Ubuntu uses 50.3. Apply the corresponding
+versioned series after the distribution patches. The unversioned
+`gnome-control-center` directory targets upstream 51.2.1. All three share
+the profile update code and require libnm 1.44 or later for version IDs.
+These patches have no fixed modem number, device identifier or required
+vendor extension.
+
+A unique modem model supplies the displayed line label. Ambiguous names
+use session-local line numbers. An MM object path or its discovery order
+does not identify a physical slot. PIN prompts and data selection use
+the same display labels as the device pages. An explicit data preference
+changes the saved IPv4 and IPv6 route and DNS priorities of eligible,
+SIM-bound NetworkManager profiles. Equal priorities require a choice.
+The panel promotes the requested profile before demoting others. Writes
+are separate, version-checked operations. A partial failure can leave
+equal priorities. Inspect the displayed result before selecting again.
+The panel does not call ActivateConnection or Disconnect for this change.
+NetworkManager retains its normal autoconnect policy. Existing bearers
+can keep their previous routing until a new connection.
+
+For a modem without a NetworkManager device, roaming is editable only on
+a unique visible, saved, inactive GSM profile with matching bindings.
+A device-only binding belongs to the modem. It does not identify a SIM
+after replacement. Save the original NetworkManager profiles and their
+activation state before a live test. A package downgrade alone cannot
+undo deliberate changes to profile preferences.
+
+Build the panel in a disposable environment with GTK4, libadwaita, libnm,
+libnma-gtk4, libmm-glib, GCR 4, polkit-gobject-1, GI and Python D-Bus,
+a C compiler, pkg-config, GLib resource tools and Xvfb. Versions 50
+and 51 also use blueprint-compiler. Use the private native replay test
+binary with support for `--synthetic-subscriptions`.
+
+```sh
+xvfb-run -a -s "-screen 0 1280x720x24 -extension GLX" \
+    python3 -B packaging/a22x/ui/tests/test_settings_private.py \
+    "$PATCHED_SETTINGS_SOURCE" "$NATIVE_CHECKOUT"
+```
+
+The check links the actual WWAN panel, device pages and NetworkManager
+client. It substitutes the enclosing navigation window where needed,
+runs the D-Bus services in isolation and uses in-memory NM profiles.
+No actual PIN is submitted. The scenarios cover reversed discovery,
+single and multiple lines, PIN and reappearance, delayed or rejected
+writes, ambiguous bindings, service replacement, tied priorities and
+a second Settings process. This tests UI ownership and saved profiles.
+It does not establish operational data bearers, route changes on the
+target, a complete desktop session or cellular service.

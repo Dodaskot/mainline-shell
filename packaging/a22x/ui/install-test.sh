@@ -46,7 +46,7 @@ for pkg do
     esac
 done
 # No graphical session or system bus is required for these checks.
-for pkg in phosh gnome-calls chatty phosh-mobile-settings xdg-desktop-portal-phosh; do
+for pkg in phosh gnome-calls chatty phosh-mobile-settings xdg-desktop-portal-phosh gnome-control-center; do
     dpkg-query -L "$pkg" > /tmp/paths
     count=0
     while IFS= read -r path; do

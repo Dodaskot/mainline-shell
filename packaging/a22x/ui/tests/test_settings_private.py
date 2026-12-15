@@ -1,0 +1,404 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build a real Settings WWAN panel and exercise it against private MM and NM services."""
+
+import argparse
+import contextlib
+import os
+import re
+import select
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+root = Path(__file__).resolve().parent
+
+
+def compile_panel(src, out):
+    version = re.search(r"version\s*:\s*'([0-9.]+)'", (src / "meson.build").read_text())[1]
+    variant = version.split(".")[0]
+    if variant not in ("48", "50", "51"):
+        raise ValueError(f"Unsupported panel {version}")
+    bp = shlex.split(os.environ.get("BLUEPRINT_COMPILER", "blueprint-compiler"))
+    ww = src / "panels/wwan"
+    common = src / "panels/common"
+    ui = out / "ui"
+    ui.mkdir(exist_ok=True, parents=True)
+
+    def run(*a):
+        return subprocess.run(a, check=True)
+
+    (out / "config.h").write_text(f'''#define GETTEXT_PACKAGE "gnome-control-center-2.0"
+    #define PACKAGE_VERSION "{version}"
+    #define VERSION "{version}"
+    #define HAVE_NETWORK_MANAGER 1
+    #define BUILD_NETWORK 1
+    #define BUILD_WWAN 1
+    #define HAVE_WWAN 1
+    ''')
+    if (src / "shell/cc-panel.blp").exists():
+        run(*bp, "batch-compile", ui, src / "shell", src / "shell/cc-panel.blp")
+    for path, name in ((ww, "wwan"), (common, "common")):
+        blps = sorted(path.glob("*.blp")) if path == ww else list(path.glob("cc-list-row.blp"))
+        if blps:
+            run(*bp, "batch-compile", ui, path, *blps)
+        xml = path / (name + ".gresource.xml")
+        if name == "common":
+            xml = out / "common.gresource.xml"
+            xml.write_text(
+                '<gresources><gresource prefix="/org/gnome/control-center/common"><file>cc-list-row.ui</file></gresource><gresource prefix="/org/gnome/Settings/gtk"><file>cc-panel.ui</file></gresource></gresources>'
+            )
+        for ext, mode in (("c", "source"), ("h", "header")):
+            target = out / ("cc-" + name + "-resources." + ext)
+            run(
+                "glib-compile-resources",
+                "--sourcedir=" + str(ui),
+                "--sourcedir=" + str(path),
+                "--sourcedir=" + str(src / "shell"),
+                "--generate-" + mode,
+                "--c-name",
+                "cc_" + name,
+                "--target=" + str(target),
+                xml,
+            )
+    pc = "gtk4 libadwaita-1 libnm libnma-gtk4 mm-glib gcr-4 polkit-gobject-1 gio-unix-2.0".split()
+
+    def pkg(prop):
+        return shlex.split(subprocess.check_output(["pkg-config", prop, *pc], text=True))
+
+    flags = '-std=gnu11 -O1 -g -fPIC -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Wno-strict-aliasing -Wno-missing-field-initializers -Wcast-align -Wmissing-declarations -Wmissing-prototypes -Wnested-externs -Wno-deprecated-declarations -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion -Werror=return-type -Werror=format-security -DHAVE_CONFIG_H -DG_LOG_DOMAIN="cc-wwan-panel" -DPANEL_ID="wwan" -DGNOMELOCALEDIR="/usr/share/locale"'.split()
+    flags.extend("-I" + str(p) for p in (out, src, src / "shell", common, ww))
+    flags.extend(pkg("--cflags"))
+    if variant != "51":
+        flags.append("-DOLDER_SHELL")
+    objects = []
+    sources = [
+        *sorted(ww.glob("*.c")),
+        *sorted(out.glob("*resources.c")),
+        common / "cc-list-row.c",
+        src / "shell/cc-object-storage.c",
+        src / "shell/cc-panel.c",
+        src / "shell/cc-log.c",
+    ]
+    if variant != "51":
+        sources.append(src / "shell/cc-shell.c")
+    sources.remove(ww / "cc-wwan-panel.c")
+    sources.append(root / "settings-client.c")
+
+    for c in sources:
+        o = out / (c.stem + ".o")
+        cmd = [
+            flag
+            for flag in flags
+            if c.name != "cc-object-storage.c" or not flag.startswith("-DG_LOG_DOMAIN=")
+        ]
+        run("cc", *cmd, "-c", c, "-o", o)
+        objects.append(o)
+    run("cc", "-Wl,--gc-sections", *objects, *pkg("--libs"), "-o", out / "settings-client")
+
+
+def exercise(build, native, program):
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(native / "tests"))
+    from gi.repository import GLib
+    from private_fixture import MM, MODEM, MROOT, OM, PROGRAM, TEST, fixture
+
+    from settings_nm_fixture import Network
+
+    program = program or PROGRAM
+
+    def tick():
+        loop = GLib.MainContext.default()
+        while loop.pending():
+            loop.iteration(False)
+
+    class Client:
+        def __init__(self, process):
+            self.process = process
+
+        def ask(self, line=None):
+            p = self.process
+            if line:
+                p.stdin.write(line.encode() + b"\n")
+                p.stdin.flush()
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline:
+                tick()
+                if not select.select([p.stdout], [], [], 0.003)[0]:
+                    continue
+                reply = p.stdout.readline()
+                if not reply:
+                    raise RuntimeError(("stopped", p.poll()))
+                if reply.startswith(b"@"):
+                    return reply.decode().strip()[1:]
+            raise TimeoutError("no client reply")
+
+        def snap(self):
+            for i in range(16):
+                row = self.ask("s")
+                select.select([], [], [], 0.012)
+            print(row, flush=True)
+            return row
+
+    @contextlib.contextmanager
+    def client(f, home):
+        assert (
+            f.environment["DBUS_SYSTEM_BUS_ADDRESS"]
+            == f.environment["DBUS_SESSION_BUS_ADDRESS"]
+            == f.address
+        )
+        assert f.bus.get_name_owner(MM) == f.bus.get_name_owner(TEST)
+        env = dict(
+            f.environment,
+            HOME=home,
+            XDG_CONFIG_HOME=home + "/config",
+            XDG_CACHE_HOME=home + "/cache",
+            XDG_DATA_HOME=home + "/data",
+            XDG_RUNTIME_DIR=home,
+            PULSE_SERVER="unix:" + home + "/no-pulse",
+            PIPEWIRE_REMOTE="no-pipewire",
+            GSETTINGS_BACKEND="memory",
+            GTK_A11Y="none",
+            GSK_RENDERER="cairo",
+            GDK_BACKEND="x11",
+            G_DEBUG="fatal-criticals",
+            GIO_USE_VFS="local",
+            NO_AT_BRIDGE="1",
+        )
+        env.pop("WAYLAND_DISPLAY", None)
+        with subprocess.Popen(
+            [build / "settings-client"],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+        ) as p:
+            c = Client(p)
+            try:
+                assert c.ask() == "ready"
+                yield c
+                p.stdin.write(b"q\n")
+                p.stdin.flush()
+                assert p.wait(4) == 0
+            finally:
+                if p.poll() is None:
+                    p.terminate()
+                    try:
+                        p.wait(2)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+
+    def wait(condition):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            tick()
+            if condition():
+                return
+            select.select([], [], [], 0.003)
+        raise TimeoutError("profile did not respond")
+
+    def exercise_roaming(f):
+        network = Network(f)
+        first = network.add(1)
+        second = network.add(2)
+        network.add(0, unique=False)
+        network.add(1, sim="different-subscription")
+        f.line(1, 8, "home")
+        f.line(2, 14, "roaming")
+
+        def assert_row(ui, expected):
+            row = ui.snap()
+            assert sorted(row.split("|")[1:]) == sorted(expected), row
+            assert ("device-settings" in row) == bool(expected), row
+            assert row.startswith("state " + str(len(expected)) + " 0 "), row
+            assert " 0:-" in row
+
+        a = "Line 1:1:1:Line 1:1:0:settings-view"
+        b = "Line 2:1:1:Line 2:1:0:settings-view"
+        enabled = "Line 2:1:1:Line 2:1:1:settings-view"
+        locked = "Line 1:1:2:Line 1:0:0:sim-lock-view"
+        blocked = "Line 1:1:1:Line 1:0:0:settings-view"
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            assert_row(ui, [a, b])
+            assert ui.ask("d2") == "unavailable" and not network.writes
+            print("PASS reverse discovery, no implicit data profile")
+            assert ui.ask("2") == "toggled"
+            assert_row(ui, [a, enabled])
+            assert len(network.writes) == 1
+            number, settings, flags, args = network.writes[0]
+            assert number == 2 and int(flags) == 65 and int(args["version-id"]) == 1
+            assert not settings["gsm"]["home-only"]
+            assert first.original == first.settings
+            expected = second.original
+            expected["gsm"]["home-only"] = False
+            assert settings == expected
+            print("PASS roaming changes one bound profile and only gsm.home-only")
+            f.line(1, 9, "pin")
+            assert_row(ui, [locked, enabled])
+            assert ui.ask("1") == "unavailable"
+            f.line(2, 15, "absent")
+            assert_row(ui, [locked])
+            f.line(1, 10, "searching")
+            assert_row(ui, [a])
+            f.line(2, 16, "home")
+            assert_row(ui, [a, enabled])
+            assert len(network.writes) == 1
+            print("PASS PIN and hotplug never write or leave a stale loading page")
+            duplicate = network.add(1)
+            assert_row(ui, [blocked, enabled])
+            assert ui.ask("1") == "unavailable"
+            network.remove(duplicate)
+            assert_row(ui, [a, enabled])
+            print("PASS ambiguous profiles disabled, unbound and mismatched profiles ignored")
+            first.failure = True
+            assert ui.ask("1") == "toggled"
+            assert_row(ui, [a, enabled])
+            assert len(network.writes) == 2 and first.settings["gsm"]["home-only"]
+            first.failure = False
+            print("PASS failed Update2 resets visible state without retry")
+            first.delay = True
+            assert ui.ask("1") == "toggled"
+            wait(lambda: first.pending)
+            f.line(1, 11, "absent")
+            assert_row(ui, [enabled])
+            f.line(1, 12, "home")
+            first.release()
+            assert_row(ui, [a, enabled])
+            assert len(network.writes) == 2
+            print("PASS stale GetSettings after reuse of MM paths cannot write")
+            second.delay = True
+            assert ui.ask("2") == "toggled"
+            wait(lambda: second.pending)
+            f.shutdown()
+            assert_row(ui, [])
+            f.start()
+            f.line(2, 14, "roaming")
+            second.release()
+            assert_row(ui, [enabled])
+            assert (
+                len(network.writes) == 2 and not network.activations and not network.disconnections
+            )
+            print("PASS service replacement retires pending work and refreshes proxy ownership")
+        network.bus.close()
+
+    def exercise_data(f):
+        network = Network(f)
+        f.line(1, 8, "home")
+        f.line(2, 14, "roaming")
+        objects = f.mm(MROOT, OM, "GetManagedObjects")
+        profiles = {}
+        for slot in (1, 2):
+            modem = next(
+                path
+                for path, iface in objects.items()
+                if MODEM in iface and iface[MODEM]["Model"] == f"Line {slot}"
+            )
+            profile = network.add(slot, sim="fixture-subscription-" + ("A" if slot == 1 else "B"))
+            profiles[slot] = profile
+            profile.settings["connection"]["autoconnect"] = True
+            for ip in ("ipv4", "ipv6"):
+                profile.settings[ip]["route-metric"] = type(profile.settings[ip]["route-metric"])(
+                    1040 if slot == 1 else 1050
+                )
+            network.device(modem, profile)
+        import copy
+
+        originals = {n: copy.deepcopy(p.settings) for n, p in profiles.items()}
+
+        def view(ui, n, chosen):
+            row = ui.snap()
+            assert row.startswith(f"state 2 {n} device-settings {int(n > 1)}:{chosen}|"), row
+
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            view(ui, 2, "Line 1")
+            f.line(1, 9, "pin")
+            view(ui, 1, "Line 2")
+            assert ui.ask("d2") == "unavailable"
+            f.line(1, 10, "home")
+            view(ui, 2, "Line 1")
+            assert not network.writes and not network.activations and not network.disconnections
+            print("PASS silent rebuild with two identified subscriptions, PIN and reappearance")
+            profiles[2].failure = True
+            assert ui.ask("d2") == "selected"
+            view(ui, 2, "Line 1")
+            assert len(network.writes) == 1 and network.writes[-1][0] == 2
+            assert profiles[1].settings == originals[1] and profiles[2].settings == originals[2]
+            print("PASS rejected promotion never demotes the current data preference")
+            profiles[2].failure = False
+            profiles[2].delay = True
+            assert ui.ask("d2") == "selected"
+            wait(lambda: profiles[2].pending)
+            f.line(2, 15, "pin")
+            view(ui, 1, "Line 1")
+            f.line(2, 16, "roaming")
+            profiles[2].release()
+            view(ui, 2, "Line 1")
+            assert len(network.writes) == 1
+            print("PASS SIM replacement while reading data profiles makes no stale Update2")
+            assert ui.ask("d2") == "selected"
+            view(ui, 2, "Line 2")
+            assert [x[0] for x in network.writes] == [2, 2, 1]
+            for n, settings, flags, args in network.writes[1:]:
+                assert int(flags) == 65 and int(args["version-id"]) == 1
+                old = copy.deepcopy(originals[n])
+                for ip in ("ipv4", "ipv6"):
+                    old[ip]["route-metric"] = 1040 if n == 2 else 1050
+                    old[ip]["dns-priority"] = 115 if n == 2 else 120
+                assert old == settings, (n, old, settings)
+            assert not network.activations and not network.disconnections
+            print(
+                "PASS explicit data preference changes only IPv4/IPv6 metrics and DNS, no activation"
+            )
+            profiles[2].failure = True
+            assert ui.ask("d1") == "selected"
+            view(ui, 2, "-")
+            assert [x[0] for x in network.writes] == [2, 2, 1, 1, 2]
+            assert list(profiles[i].settings["ipv4"]["route-metric"] for i in (1, 2)) == [
+                1040,
+                1040,
+            ]
+            print("PASS partial save leaves tied priority unselected and does not retry")
+            profiles[2].failure = False
+            assert ui.ask("d1") == "selected"
+            view(ui, 2, "Line 1")
+            assert [x[0] for x in network.writes] == [2, 2, 1, 1, 2, 1, 2]
+            assert not network.activations and not network.disconnections
+            print("PASS explicit reselection resolves tie, no implicit handover")
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            view(ui, 2, "Line 1")
+            assert (
+                len(network.writes) == 7 and not network.activations and not network.disconnections
+            )
+            print("PASS new Settings process restores preference from saved NM profiles")
+        network.bus.close()
+
+    with fixture(program=program) as f:
+        exercise_roaming(f)
+    with fixture(program=program, start=False) as f:
+        f.command.append("--synthetic-subscriptions")
+        f.start()
+        exercise_data(f)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="patched GNOME Control Center source tree")
+    parser.add_argument(
+        "native", type=Path, help="native source tree providing tests/private_fixture.py"
+    )
+    parser.add_argument(
+        "--program", type=Path, help="opt-in replay binary with synthetic subscriptions"
+    )
+    args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("Run without -O so test assertions remain active")
+    with tempfile.TemporaryDirectory() as output:
+        build = Path(output)
+        compile_panel(args.source.resolve(), build)
+        exercise(build, args.native.resolve(), args.program.resolve() if args.program else None)
+
+
+if __name__ == "__main__":
+    main()

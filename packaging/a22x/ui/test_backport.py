@@ -62,6 +62,30 @@ class Recipes(unittest.TestCase):
                 self.assertNotIn('libevince-gtk3-dev', chain['bd_rename'])
                 self.assertNotIn('gir1.2-gcr-3-dev', chain['bd_rename'])
 
+    def test_native_wwan_panels(self):
+        source = 'gnome-control-center'
+        upstream = list(bp.patch_files({'source': source}))
+        self.assertEqual(len(upstream), 2)
+        for distro, version in (('debian-13', '48'), ('ubuntu-26.04', '50')):
+            chain = json.loads((HERE / 'chains' / (distro + '.json')).read_text())
+            panels = [item for item in chain['chain'] if item['source'] == source]
+            self.assertEqual(len(panels), 1)
+            panel = panels[0]
+            self.assertTrue(panel['version'].startswith('1:' + version + '.'))
+            self.assertEqual(panel['patches'], source + '-' + version)
+            self.assertIn(source, chain['install'])
+            self.assertIn(source + '-data', chain['install'])
+            patches = list(bp.patch_files(panel))
+            self.assertEqual(len(patches), 2)
+            self.assertEqual(patches[0].read_bytes(), upstream[0].read_bytes())
+            self.assertNotEqual(patches[1].read_bytes(), upstream[1].read_bytes())
+            for path in patches:
+                self.assertTrue(path.resolve().is_relative_to(HERE / 'patches'))
+                for line in path.read_text().splitlines():
+                    if line.startswith('+'):
+                        for fixed in ('/Modem/0', '/Modem/1', '/SIM/1', 'a22x-slot2', 'a22x-ipc1'):
+                            self.assertNotIn(fixed, line)
+
     def test_development_dependency_mapping(self):
         p = self.debian / 'control'
         p.write_text('Source: foo\nBuild-Depends: libhandy-dev, libhandy-dev-extra\n\n'
