@@ -1,0 +1,15 @@
+{
+  "target": "ubuntu-26.04",
+  "image": "ubuntu:26.04",
+  "note": "Phosh 0.59 + GNOME Calls 51.1 + Chatty 0.8.9 with the dual-SIM patches; the system GLib/GTK stay untouched. Computed chain (variant phosh+calls+chatty/tweak+vendor).",
+  "chain": [
+    {"source": "debhelper", "version": "14.5ubuntu1", "archive": "ubuntu"},
+    {"source": "chatty", "version": "0.8.9-2", "archive": "ubuntu"},
+    {"source": "gnome-calls", "version": "51.1-1", "archive": "debian"},
+    {"source": "phoc", "version": "0.59.0-1", "archive": "debian"},
+    {"source": "phosh", "version": "0.59.0-1", "archive": "debian"},
+    {"source": "phosh-osk-stevia", "version": "0.59.0-1", "archive": "debian"},
+    {"source": "phosh-mobile-settings", "version": "0.59.0-1", "archive": "debian"},
+    {"source": "xdg-desktop-portal-phosh", "version": "0.59.0-1", "archive": "debian"}
+  ]
+}

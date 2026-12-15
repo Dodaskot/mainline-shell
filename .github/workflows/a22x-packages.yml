@@ -74,3 +74,33 @@ jobs:
           name: a22x-${{ matrix.target }}
           path: ${{ runner.temp }}/a22x-out/
           if-no-files-found: error
+
+  ui-chain:
+    name: UI ${{ matrix.target }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ubuntu-26.04
+            image: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the backport chain with the dual-SIM patches
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/a22x-ui"
+          docker run --rm -e A22X_BUILD_CONTAINER=1 \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui:/out" \
+            "$IMAGE" sh /src/packaging/a22x/ui/container-build.sh "$TARGET"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a22x-ui-${{ matrix.target }}
+          path: ${{ runner.temp }}/a22x-ui/
+          if-no-files-found: warn
