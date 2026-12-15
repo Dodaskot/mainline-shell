@@ -157,6 +157,7 @@
     "libwayland-egl1/trixie-backports",
     "libwayland-server0/trixie-backports",
     "libxkbcommon0/trixie-backports",
+    "libxkbregistry0/trixie-backports",
     "libxkbcommon-x11-0/trixie-backports",
     "chatty",
     "gnome-calls",

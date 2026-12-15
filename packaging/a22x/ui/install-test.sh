@@ -25,6 +25,7 @@ while IFS= read -r pkg; do
         debian-13/libwayland-client0/trixie-backports|\
         debian-13/libwayland-egl1/trixie-backports|\
         debian-13/libwayland-server0/trixie-backports|\
+        debian-13/libxkbregistry0/trixie-backports|\
         debian-13/libxkbcommon0/trixie-backports|\
         debian-13/libxkbcommon-x11-0/trixie-backports) ;;
         *) case "$pkg" in [a-z0-9]*) ;; *) exit 2 ;; esac

@@ -46,7 +46,7 @@ class Recipes(unittest.TestCase):
                 self.assertEqual({p for p in chain['install'] if '/' in p},
                                  {p + '/trixie-backports' for p in
                                   ('libwayland-client0', 'libwayland-egl1', 'libwayland-server0',
-                                   'libxkbcommon0', 'libxkbcommon-x11-0')})
+                                   'libxkbcommon0', 'libxkbcommon-x11-0', 'libxkbregistry0')})
                 self.assertLess(names.index('libsoup3'), names.index('phosh-osk-stevia'))
                 self.assertIn('libsoup-3.0-0', chain['install'])
                 self.assertNotIn('glycin', names)
