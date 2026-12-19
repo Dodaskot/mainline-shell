@@ -10,3 +10,4 @@
 0010-message-bar-show-the-SIM-next-to-the-send-button.patch
 0011-po-Ukrainian-translations-for-the-dual-SIM-strings.patch
 0012-sim-contacts-show-the-contacts-stored-on-the-SIM-cards.patch
+0013-sim-contacts-read-the-per-slot-phone-book-objects.patch

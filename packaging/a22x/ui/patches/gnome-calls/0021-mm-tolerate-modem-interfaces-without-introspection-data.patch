@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 23:06:28 +0100
+Subject: [PATCH] mm: tolerate modem interfaces without introspection data
+
+Description: Do not crash on modem interfaces without introspection data. The MM
+ provider logged and compared g_dbus_interface_get_info (iface)->name for
+ every interface of a modem object. libmm-glib has no info for interfaces
+ it does not know, such as a vendor extension, so Calls crashed at start
+ with a NULL dereference. Use the proxy's interface name when the info is
+ missing and skip interfaces without a name. Suitable for upstream.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ plugins/provider/mm/calls-mm-provider.c | 35 +++++++++++++++++--------
+ 1 file changed, 24 insertions(+), 11 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-provider.c b/plugins/provider/mm/calls-mm-provider.c
+index 0dca6af..34ad583 100644
+--- a/plugins/provider/mm/calls-mm-provider.c
++++ b/plugins/provider/mm/calls-mm-provider.c
+@@ -226,22 +226,36 @@ add_origin (CallsMMProvider *self,
+ }
+ 
+ 
++/* libmm-glib has no introspection data for interfaces it does not know,
++ * for example a vendor extension on a modem object. Never dereference a
++ * missing GDBusInterfaceInfo. */
++static const char *
++interface_name (GDBusInterface *interface)
++{
++  GDBusInterfaceInfo *info = g_dbus_interface_get_info (interface);
++
++  if (info && info->name)
++    return info->name;
++  if (G_IS_DBUS_PROXY (interface))
++    return g_dbus_proxy_get_interface_name (G_DBUS_PROXY (interface));
++  return NULL;
++}
++
++
+ static void
+ interface_added_cb (CallsMMProvider *self,
+                     GDBusObject     *object,
+                     GDBusInterface  *interface)
+ {
+-  GDBusInterfaceInfo *info;
+-
+-  info = g_dbus_interface_get_info (interface);
++  const char *name = interface_name (interface);
+ 
+   g_debug ("ModemManager interface `%s' found on object `%s'",
+-           info->name,
++           name ?: "(unknown)",
+            g_dbus_object_get_object_path (object));
+ 
+-  if (g_strcmp0 (info->name,
++  if (g_strcmp0 (name,
+                  "org.freedesktop.ModemManager1.Modem.Voice") == 0 ||
+-      g_strcmp0 (info->name, "org.freedesktop.ModemManager1.Modem") == 0) {
++      g_strcmp0 (name, "org.freedesktop.ModemManager1.Modem") == 0) {
+     if (!mm_provider_contains (self, MM_OBJECT (object)))
+       add_origin (self, object);
+   }
+@@ -332,17 +346,16 @@ interface_removed_cb (CallsMMProvider *self,
+                       GDBusInterface  *interface)
+ {
+   const gchar *path;
+-  GDBusInterfaceInfo *info;
++  const char *name = interface_name (interface);
+ 
+   path = g_dbus_object_get_object_path (object);
+-  info = g_dbus_interface_get_info (interface);
+ 
+   g_debug ("ModemManager interface `%s' removed on object `%s'",
+-           info->name, path);
++           name ?: "(unknown)", path);
+ 
+-  if (g_strcmp0 (info->name,
++  if (g_strcmp0 (name,
+                  "org.freedesktop.ModemManager1.Modem.Voice") == 0 ||
+-      g_strcmp0 (info->name, "org.freedesktop.ModemManager1.Modem") == 0) {
++      g_strcmp0 (name, "org.freedesktop.ModemManager1.Modem") == 0) {
+     remove_modem_object (self, path, object);
+   }
+ }

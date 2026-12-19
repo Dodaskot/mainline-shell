@@ -13,3 +13,4 @@
 0017-gnome-calls-distinguish-secondary-SIM-locks.patch
 0019-mm-number-SIM-lines-like-a-dual-SIM-phone.patch
 0020-ui-ask-which-SIM-to-call-with-and-add-SIM-for-calls-menu.patch
+0021-mm-tolerate-modem-interfaces-without-introspection-data.patch

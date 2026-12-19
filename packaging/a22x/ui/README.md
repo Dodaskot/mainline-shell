@@ -61,8 +61,8 @@ both line preference schemas.
   and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
-  series before refreshing the source pins. Fedora uses a local `.a22x3`
-  release and Arch appends `.3` to pkgrel. Output packages are local,
+  series before refreshing the source pins. Fedora uses a local `.a22x4`
+  release and Arch appends `.4` to pkgrel. Output packages are local,
   unsigned test artifacts. Keep the matching install list and hashes with
   the files.
 * Phosh Mobile Settings comes from each distribution. The test selects GTK
@@ -292,7 +292,7 @@ checks do not issue PIN commands or test physical SIMs.
 
 ## Dual-SIM labels and choices
 
-Revisions: Debian 8, Ubuntu 7, Fedora `.a22x3`, Arch `.3`. All four UI
+Revisions: Debian 9, Ubuntu 8, Fedora `.a22x4`, Arch `.4`. All four UI
 projects name a line "SIM n · Operator" and use the short "SIM n" where
 space is tight (call history, message bubbles, conversation list, the
 SIM button of Chats). The number is the primary slot when the modem
@@ -308,6 +308,11 @@ changes; an operator that the SIM reports minutes after startup updates
 the labels live. No label contains a subscriber number or identifier.
 None of this needs the A22x service; it reads only ModemManager
 properties.
+
+Calls ignores modem interfaces that libmm-glib has no introspection data
+for, such as the A22x extensions. Calls 51.1 dereferenced the missing
+data and crashed at start (fixed in patch 0021, Debian 9, Ubuntu 8,
+native revision 4).
 
 Calls asks for the line like a dual-SIM phone. A dial from the dial
 pad, history, contacts or a `tel:` link without a usable line choice
@@ -337,9 +342,13 @@ upstream Ukrainian "2G, 3G, 4G? 5G" typo is fixed.
 ### SIM card contacts
 
 Chatty installs `chatty-sim-contacts` in its libexec directory and the
-autostart entry `sm.puri.Chatty-sim-contacts.desktop`. With the optional
-service interface `org.a22x.Modem.SimPhonebook` (`List () -> a(ss)`,
-`Revision`) on a modem object, it keeps one Evolution Data Server
+autostart entry `sm.puri.Chatty-sim-contacts.desktop`. The optional
+modem service publishes `/org/a22x/SimPhonebook/<slot>` on its bus name
+with `org.a22x.SimPhonebook1` (`List () -> a(ss)`, properties `Slot`,
+`Modem`, `Revision`) while the SIM's modem exists. These objects are not
+in the object manager; the helper probes the paths, follows their
+`PropertiesChanged` and checks again when modems change. It keeps one
+Evolution Data Server
 address book per SIM named like the line, for example "SIM 1 · Operator".
 Calls and Chats show these contacts through EDS. The book is rewritten
 from the SIM when the entries change; edits made to it locally are lost
