@@ -353,6 +353,7 @@ def exercise(build, native, program):
         f.line(2, 14, "roaming")
         objects = f.mm(MROOT, OM, "GetManagedObjects")
         profiles = {}
+        devices = {}
         for slot in (1, 2):
             modem = next(
                 path
@@ -366,7 +367,7 @@ def exercise(build, native, program):
                 profile.settings[ip]["route-metric"] = type(profile.settings[ip]["route-metric"])(
                     1040 if slot == 1 else 1050
                 )
-            network.device(modem, profile)
+            devices[slot] = network.device(modem, profile)
         import copy
 
         originals = {n: copy.deepcopy(p.settings) for n, p in profiles.items()}
@@ -444,6 +445,37 @@ def exercise(build, native, program):
                 len(network.writes) == 7 and not network.activations and not network.disconnections
             )
             print("PASS new Settings process restores preference from saved NM profiles")
+        # A second profile bound to SIM 2, like a provider wizard profile that
+        # never connected, carries a stale high preference. The used profile
+        # must be chosen and the wizard one demoted, autoconnect untouched.
+        wizard = network.add(2, sim="fixture-subscription-B")
+        for ip in ("ipv4", "ipv6"):
+            wizard.settings[ip]["route-metric"] = type(wizard.settings[ip]["route-metric"])(1040)
+        from settings_nm_fixture import T
+
+        # Both connect automatically and the wizard profile comes first. Only
+        # the timestamp of the profile that carried data can pick it.
+        wizard.settings["connection"]["autoconnect"] = True
+        profiles[2].settings["connection"]["timestamp"] = T(1797000000)
+        profiles[2].version += 1
+        devices[2].profile = wizard
+        devices[2].extra.append(profiles[2])
+        devices[2].change_available(True)
+        writes = len(network.writes)
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            view(ui, 2, "Line 1")
+            assert ui.ask("d2") == "selected"
+            view(ui, 2, "Line 2")
+            written = {x[0]: x[1] for x in network.writes[writes:]}
+            assert set(written) == {profiles[2].number, profiles[1].number, wizard.number}, written
+            for ip in ("ipv4", "ipv6"):
+                assert profiles[2].settings[ip]["route-metric"] == 1040
+                assert profiles[1].settings[ip]["route-metric"] == 1050
+                assert wizard.settings[ip]["route-metric"] == 1050
+            assert wizard.settings["connection"]["autoconnect"]
+            assert profiles[2].settings["connection"]["autoconnect"]
+            assert not network.activations and not network.disconnections
+            print("PASS used profile of a SIM chosen over a wizard profile, every other demoted")
         network.bus.close()
 
     for known in (False, True):

@@ -1,0 +1,264 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 18:24:37 +0100
+Subject: [PATCH] wwan: choose the used data profile of each SIM
+
+Description: Choose the data profile of a SIM like the modem service expects. Several
+ saved profiles can be bound to one SIM, for example the profile that
+ carries data and an unused provider wizard profile. The panel now uses
+ the profile active on the modem, else the most recently used one
+ (connection.timestamp), else one that connects automatically, else the
+ first, instead of refusing or taking the first in NetworkManager order.
+ Turning data on or off changes autoconnect on that profile only. A data
+ line choice writes the high route and DNS preference (1040/115) on that
+ profile and the low one (1050/120) on every other profile bound to
+ either SIM that does not have it yet, so no other profile wins.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ panels/wwan/cc-wwan-data-preference.inc | 44 ++++++++++--
+ panels/wwan/cc-wwan-data.c              | 96 ++++++++++++++++++++++---
+ panels/wwan/cc-wwan-data.h              |  2 +
+ 3 files changed, 127 insertions(+), 15 deletions(-)
+
+diff --git a/panels/wwan/cc-wwan-data-preference.inc b/panels/wwan/cc-wwan-data-preference.inc
+index 715d42a..d0802a4 100644
+--- a/panels/wwan/cc-wwan-data-preference.inc
++++ b/panels/wwan/cc-wwan-data-preference.inc
+@@ -8,6 +8,7 @@ typedef struct {
+     guint64 version;
+     GVariant *settings;
+     gboolean preferred;
++    gboolean primary;
+     gboolean needed;
+ } DataEntry;
+ 
+@@ -54,21 +55,32 @@ data_change_finish (DataChange *change, gboolean confirmed)
+ static gboolean
+ data_change_current (DataChange *change, CcWwanPanel *self)
+ {
++    guint primaries = 0;
++
+     if (!self || !self->devices || !self->nm_client ||
+-        g_strcmp0 (change->owner, nm_client_get_dbus_name_owner (self->nm_client)) ||
+-        g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) != change->entries->len)
++        g_strcmp0 (change->owner, nm_client_get_dbus_name_owner (self->nm_client)))
+         return FALSE;
+     for (guint i = 0; i < change->entries->len; i++) {
+         DataEntry *entry = g_ptr_array_index (change->entries, i);
+         CcWwanData *data = current_data (self, entry->device);
+ 
+-        if (!data || cc_wwan_data_get_priority_profile (data) != entry->profile)
++        if (!data)
+             return FALSE;
++        if (entry->primary) {
++            primaries++;
++            if (cc_wwan_data_get_priority_profile (data) != entry->profile)
++                return FALSE;
++        } else {
++            g_autoptr(GPtrArray) bound = cc_wwan_data_dup_bound_profiles (data);
++
++            if (!g_ptr_array_find (bound, entry->profile, NULL))
++                return FALSE;
++        }
+         if ((!change->writing || i >= change->index) &&
+             nm_remote_connection_get_version_id (entry->profile) != entry->version)
+             return FALSE;
+     }
+-    return TRUE;
++    return primaries == g_list_model_get_n_items (G_LIST_MODEL (self->data_devices));
+ }
+ 
+ static void data_change_step (DataChange *change);
+@@ -190,14 +202,34 @@ cc_wwan_data_item_activate_cb (CcWwanPanel *self, CcWwanDevice *device)
+         entry->profile = g_object_ref (profile);
+         entry->version = nm_remote_connection_get_version_id (profile);
+         entry->preferred = other == device;
+-        entry->needed = entry->preferred ||
+-            cc_wwan_data_get_priority (data) == CC_WWAN_APN_PRIORITY_HIGH;
++        entry->primary = TRUE;
++        entry->needed = entry->preferred || !cc_wwan_data_profile_is_low (profile);
+         /* Read all profiles, then promote the requested line first. A
+          * refused promotion must leave the previous preference intact. */
+         if (entry->preferred)
+             g_ptr_array_insert (change->entries, 0, entry);
+         else
+             g_ptr_array_add (change->entries, entry);
++        /* Only the chosen profile of the data line gets the high preference.
++         * Every other profile bound to either SIM keeps or gets the low one, so
++         * none of them wins. Autoconnect stays untouched. */
++        {
++            g_autoptr(GPtrArray) bound = cc_wwan_data_dup_bound_profiles (data);
++
++            for (guint j = 0; j < bound->len; j++) {
++                NMRemoteConnection *other_profile = bound->pdata[j];
++                DataEntry *extra;
++
++                if (other_profile == profile || cc_wwan_data_profile_is_low (other_profile))
++                    continue;
++                extra = g_new0 (DataEntry, 1);
++                extra->device = g_object_ref (other);
++                extra->profile = g_object_ref (other_profile);
++                extra->version = nm_remote_connection_get_version_id (other_profile);
++                extra->needed = TRUE;
++                g_ptr_array_add (change->entries, extra);
++            }
++        }
+     }
+     self->changing_data = TRUE;
+     gtk_widget_set_sensitive (GTK_WIDGET (self->data_list_row), FALSE);
+diff --git a/panels/wwan/cc-wwan-data.c b/panels/wwan/cc-wwan-data.c
+index 7f02a55..5789bfd 100644
+--- a/panels/wwan/cc-wwan-data.c
++++ b/panels/wwan/cc-wwan-data.c
+@@ -335,13 +335,88 @@ matches_profile (NMSettingGsm *gsm, const char *sim_id, const char *device_id)
+   return !binding || !*binding || g_strcmp0 (binding, device_id) == 0;
+ }
+ 
++/* Whether IPv4 and IPv6 already have the low route and DNS preference. */
++gboolean
++cc_wwan_data_profile_is_low (NMRemoteConnection *profile)
++{
++    NMSettingIPConfig *settings[] = {
++        nm_connection_get_setting_ip4_config (NM_CONNECTION (profile)),
++        nm_connection_get_setting_ip6_config (NM_CONNECTION (profile)),
++    };
++
++    for (guint i = 0; i < G_N_ELEMENTS (settings); i++) {
++        if (settings[i] && (nm_setting_ip_config_get_route_metric (settings[i]) != CC_WWAN_ROUTE_PRIORITY_LOW ||
++                            nm_setting_ip_config_get_dns_priority (settings[i]) != CC_WWAN_DNS_PRIORITY_LOW))
++            return FALSE;
++    }
++    return TRUE;
++}
++
++/* Saved profiles bound to this SIM on this modem, in NetworkManager order. */
++GPtrArray *
++cc_wwan_data_dup_bound_profiles (CcWwanData *self)
++{
++  GPtrArray *profiles = g_ptr_array_new_with_free_func (g_object_unref);
++  const GPtrArray *available;
++  const char *device_id;
++
++  g_return_val_if_fail (CC_IS_WWAN_DATA (self), profiles);
++  if (!self->nm_device || !self->sim_id || !*self->sim_id)
++    return profiles;
++  device_id = mm_modem_get_device_identifier (self->modem);
++  available = nm_device_get_available_connections (self->nm_device);
++  for (guint i = 0; available && i < available->len; i++) {
++    NMRemoteConnection *profile = available->pdata[i];
++
++    if (!NM_IS_REMOTE_CONNECTION (profile) || !nm_remote_connection_get_visible (profile) ||
++      nm_remote_connection_get_unsaved (profile) || !nm_remote_connection_get_version_id (profile) ||
++      !matches_profile (nm_connection_get_setting_gsm (NM_CONNECTION (profile)), self->sim_id, device_id))
++      continue;
++    g_ptr_array_add (profiles, g_object_ref (profile));
++  }
++  return profiles;
++}
++
++/* The profile that carries this SIM's data: the one active on the modem,
++* else the most recently used one, else one that connects automatically,
++* else the first. Several profiles may be bound to one SIM, for example a
++* working one and an unused provider wizard profile. */
++static NMRemoteConnection *
++choose_profile (CcWwanData *self, GPtrArray *profiles)
++{
++  NMActiveConnection *active = self->nm_device ? nm_device_get_active_connection (self->nm_device) : NULL;
++  NMRemoteConnection *current = active ? nm_active_connection_get_connection (active) : NULL;
++  NMRemoteConnection *best = NULL;
++  guint64 best_time = 0;
++
++  if (current && g_ptr_array_find (profiles, current, NULL))
++    return current;
++  for (guint i = 0; i < profiles->len; i++) {
++    NMSettingConnection *setting = nm_connection_get_setting_connection (profiles->pdata[i]);
++    guint64 used = setting ? nm_setting_connection_get_timestamp (setting) : 0;
++
++    if (used > best_time) {
++      best_time = used;
++      best = profiles->pdata[i];
++    }
++  }
++  if (best)
++    return best;
++  for (guint i = 0; i < profiles->len; i++) {
++    NMSettingConnection *setting = nm_connection_get_setting_connection (profiles->pdata[i]);
++
++    if (setting && nm_setting_connection_get_autoconnect (setting))
++      return profiles->pdata[i];
++  }
++  return profiles->len ? profiles->pdata[0] : NULL;
++}
++
+ NMRemoteConnection *
+ cc_wwan_data_get_priority_profile (CcWwanData *self)
+ {
+   NMRemoteConnection *profile;
+   const GPtrArray *available;
+   const char *device_id;
+-  guint count = 0;
+ 
+   if (!self->default_apn || !self->default_apn->remote_connection || !self->sim || !self->nm_device
+       || nm_device_get_state (self->nm_device) <= NM_DEVICE_STATE_UNAVAILABLE
+@@ -357,13 +432,12 @@ cc_wwan_data_get_priority_profile (CcWwanData *self)
+   available = nm_device_get_available_connections (self->nm_device);
+   if (!g_ptr_array_find ((GPtrArray *)available, profile, NULL))
+     return NULL;
+-  for (guint i = 0; i < available->len; i++)
+-    {
+-      NMConnection *candidate = NM_CONNECTION (available->pdata[i]);
+-      if (matches_profile (nm_connection_get_setting_gsm (candidate), self->sim_id, device_id))
+-        count++;
+-    }
+-  return count == 1 ? profile : NULL;
++  {
++    g_autoptr(GPtrArray) bound = cc_wwan_data_dup_bound_profiles (self);
++
++    /* The chosen profile of this SIM, even when others are bound to it. */
++    return g_ptr_array_find (bound, profile, NULL) ? profile : NULL;
++  }
+ }
+ 
+ GVariant *
+@@ -426,6 +500,8 @@ wwan_priority_changed (CcWwanData *self)
+ static void
+ wwan_data_update_apn_list (CcWwanData *self)
+ {
++  g_autoptr(GPtrArray) bound = NULL;
++  NMRemoteConnection *chosen = NULL;
+   const GPtrArray *nm_connections;
+   guint i;
+ 
+@@ -439,6 +515,8 @@ wwan_data_update_apn_list (CcWwanData *self)
+   if (self->nm_device)
+     {
+       nm_connections = nm_device_get_available_connections (self->nm_device);
++      bound = cc_wwan_data_dup_bound_profiles (self);
++      chosen = choose_profile (self, bound);
+ 
+       for (i = 0; i < nm_connections->len; i++)
+         {
+@@ -461,7 +539,7 @@ wwan_data_update_apn_list (CcWwanData *self)
+             }
+ 
+           /* Load the default APN */
+-          if (!self->default_apn && self->sim_id)
++          if (!self->default_apn && self->sim_id && (!chosen || apn->remote_connection == chosen))
+             {
+               NMSettingConnection *connection_setting;
+               NMSettingIPConfig *ip_setting;
+diff --git a/panels/wwan/cc-wwan-data.h b/panels/wwan/cc-wwan-data.h
+index 3cea7eb..1d0ec8e 100644
+--- a/panels/wwan/cc-wwan-data.h
++++ b/panels/wwan/cc-wwan-data.h
+@@ -91,6 +91,8 @@ void           cc_wwan_data_set_priority     (CcWwanData    *self,
+                                               int            priority);
+ 
+ NMRemoteConnection *cc_wwan_data_get_priority_profile (CcWwanData *self);
++GPtrArray *cc_wwan_data_dup_bound_profiles (CcWwanData *self);
++gboolean cc_wwan_data_profile_is_low (NMRemoteConnection *profile);
+ GVariant *cc_wwan_data_build_priority (NMRemoteConnection *profile, GVariant *settings, gboolean preferred);
+ 
+ G_END_DECLS

@@ -104,6 +104,8 @@ class Device(dbus.service.Object):
         self.state = 30
         self.available = True
         self.profile = profile
+        # Further profiles bound to the same SIM, such as a provider wizard one
+        self.extra = []
         self.path = NROOT + "/Devices/" + str(number)
         super().__init__(parent.name, self.path)
 
@@ -117,7 +119,11 @@ class Device(dbus.service.Object):
                 "StateReason": dbus.Struct((U(self.state), U(0)), signature="uu"),
                 "Managed": B(True),
                 "Real": B(True),
-                "AvailableConnections": paths(self.profile.path) if self.available else paths(),
+                "AvailableConnections": (
+                    paths(self.profile.path, *[p.path for p in self.extra])
+                    if self.available
+                    else paths()
+                ),
                 "ActiveConnection": P("/"),
                 "Driver": "fixture",
                 "Capabilities": U(1),

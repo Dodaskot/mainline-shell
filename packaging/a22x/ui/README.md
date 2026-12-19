@@ -428,9 +428,13 @@ Lines read "SIM n · Operator" (see "Dual-SIM labels and choices" below).
 Without a reported slot, a unique model or operator remains the label and
 ambiguous names use session-local line numbers. An MM object path or its
 discovery order alone does not identify a physical slot. PIN prompts and data selection use
-the same display labels as the device pages. An explicit data preference
-changes the saved IPv4 and IPv6 route and DNS priorities of eligible,
-SIM-bound NetworkManager profiles. Equal priorities require a choice.
+the same display labels as the device pages. Each SIM uses one of its
+bound profiles: the one active on the modem, else the most recently used
+(`connection.timestamp`), else one with autoconnect, else the first.
+Data on/off changes autoconnect on that profile only. An explicit data
+preference sets 1040/115 on that profile of the chosen line and 1050/120
+on every other profile bound to either SIM, so a stale provider wizard
+profile never wins. Equal priorities require a choice.
 The panel promotes the requested profile before demoting others. Writes
 are separate, version-checked operations. A partial failure can leave
 equal priorities. Inspect the displayed result before selecting again.
