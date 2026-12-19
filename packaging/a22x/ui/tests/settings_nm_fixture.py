@@ -85,7 +85,8 @@ class Profile(dbus.service.Object):
     @dbus.service.method(CON, in_signature="a{sa{sv}}ua{sv}", out_signature="a{sv}")
     def Update2(self, settings, flags, args):
         self.parent.writes.append((self.number, settings, flags, args))
-        if self.failure or int(args.get("version-id", 0)) != self.version:
+        # A version-checked write must match. libnm's plain commit sends none.
+        if self.failure or ("version-id" in args and int(args["version-id"]) != self.version):
             raise dbus.exceptions.DBusException(
                 "Synthetic version mismatch", name=CON + ".VersionMismatch"
             )
@@ -106,6 +107,7 @@ class Device(dbus.service.Object):
         self.profile = profile
         # Further profiles bound to the same SIM, such as a provider wizard one
         self.extra = []
+        self.active = None
         self.path = NROOT + "/Devices/" + str(number)
         super().__init__(parent.name, self.path)
 
@@ -124,7 +126,7 @@ class Device(dbus.service.Object):
                     if self.available
                     else paths()
                 ),
-                "ActiveConnection": P("/"),
+                "ActiveConnection": P(self.active.path if self.active else "/"),
                 "Driver": "fixture",
                 "Capabilities": U(1),
             },
@@ -157,6 +159,55 @@ class Device(dbus.service.Object):
     @dbus.service.method(NM + ".Device", in_signature="", out_signature="")
     def Disconnect(self):
         self.parent.disconnections.append(self.number)
+        if self.active:
+            # Like NetworkManager: the user disconnected the device.
+            self.active = None
+            self.state = 30
+            iface = NM + ".Device"
+            values = self.props()[iface]
+            self.PropertiesChanged(
+                iface,
+                {
+                    "ActiveConnection": values["ActiveConnection"],
+                    "State": values["State"],
+                    "StateReason": dbus.Struct((U(30), U(39)), signature="uu"),
+                },
+                [],
+            )
+
+
+class Active(dbus.service.Object):
+    """An activated profile on one device. It never carries traffic."""
+
+    def __init__(self, parent, number, profile, device):
+        self.profile = profile
+        self.device = device
+        self.path = NROOT + "/ActiveConnection/" + str(number)
+        super().__init__(parent.name, self.path)
+
+    def props(self):
+        connection = self.profile.settings["connection"]
+        return {
+            NM + ".Connection.Active": {
+                "Connection": P(self.profile.path),
+                "SpecificObject": P("/"),
+                "Id": S(connection["id"]),
+                "Uuid": S(connection["uuid"]),
+                "Type": S("gsm"),
+                "Devices": paths(self.device.path),
+                "State": U(2),
+                "StateFlags": U(0),
+                "Default": B(False),
+                "Ip4Config": P("/"),
+                "Dhcp4Config": P("/"),
+                "Default6": B(False),
+                "Ip6Config": P("/"),
+                "Dhcp6Config": P("/"),
+                "Vpn": B(False),
+                "Master": P("/"),
+                "Controller": P("/"),
+            }
+        }
 
 
 class Manager(dbus.service.Object):
@@ -174,7 +225,7 @@ class Manager(dbus.service.Object):
                 "WwanHardwareEnabled": B(True),
                 "Devices": paths(*(d.path for d in self.parent.devices)),
                 "AllDevices": paths(*(d.path for d in self.parent.devices)),
-                "ActiveConnections": paths(),
+                "ActiveConnections": paths(*(a.path for a in self.parent.actives)),
                 "PrimaryConnection": P("/"),
                 "PrimaryConnectionType": "",
                 "ActivatingConnection": P("/"),
@@ -226,6 +277,7 @@ class Network(dbus.service.Object):
         self.disconnections = []
         self.devices = []
         self.profiles = []
+        self.actives = []
         super().__init__(self.name, "/org/freedesktop")
         self.manager = Manager(self)
         self.settings = Settings(self)
@@ -242,6 +294,7 @@ class Network(dbus.service.Object):
             NROOT + "/Settings": self.settings.props(),
             **{p.path: p.props() for p in self.profiles},
             **{d.path: d.props() for d in self.devices},
+            **{a.path: a.props() for a in self.actives},
         }
 
     @dbus.service.signal(OM, signature="oa{sa{sv}}")
@@ -256,6 +309,13 @@ class Network(dbus.service.Object):
         device = Device(self, len(self.devices) + 1, udi, profile)
         self.devices.append(device)
         return device
+
+    def activate(self, device, profile):
+        """Mark @profile active on @device before a client starts."""
+        active = Active(self, len(self.actives) + 1, profile, device)
+        self.actives.append(active)
+        device.active = active
+        return active
 
     def add(self, slot, **kwargs):
         p = Profile(self, slot, len(self.profiles) + 1, **kwargs)

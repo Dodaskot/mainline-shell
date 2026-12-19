@@ -478,6 +478,89 @@ def exercise(build, native, program):
             print("PASS used profile of a SIM chosen over a wizard profile, every other demoted")
         network.bus.close()
 
+    def exercise_phone_profiles(f):
+        """The profile set of the phone: the working SIM 2 profile has no
+        gsm.sim-id and is active; a bound wizard profile never connected."""
+        network = Network(f)
+        f.line(1, 8, "home")
+        f.line(2, 14, "home")
+        objects = f.mm(MROOT, OM, "GetManagedObjects")
+        modems = {
+            slot: next(
+                path
+                for path, iface in objects.items()
+                if MODEM in iface and iface[MODEM]["Model"] == f"Line {slot}"
+            )
+            for slot in (1, 2)
+        }
+        from settings_nm_fixture import T
+
+        def profile(name, slot, sim, autoconnect, metric, used=0):
+            p = network.add(slot, sim=sim, unique=False)
+            p.settings["connection"]["id"] = name
+            p.settings["connection"]["autoconnect"] = autoconnect
+            if used:
+                p.settings["connection"]["timestamp"] = T(used)
+            for ip in ("ipv4", "ipv6"):
+                p.settings[ip]["route-metric"] = type(p.settings[ip]["route-metric"])(metric)
+            p.original = copy.deepcopy(p.settings)
+            return p
+
+        import copy
+
+        congstar = profile("Congstar Internet", 2, "fixture-subscription-B", False, 1040)
+        hyper = profile("HyperActive", 1, "fixture-subscription-A", True, 1050, 1797000000)
+        working = profile("Mobile internet SIM2", 2, None, True, 1040, 1797000500)
+        other = profile("Mobile internet", 1, None, True, 1050, 1796000000)
+        wizard = profile("Provider wizard", 1, None, False, 1050)
+        unbound = [working, other, wizard]
+        first = network.device(modems[1], hyper)
+        first.extra.extend(unbound)
+        # The wizard profile bound to SIM 2 is listed first on its modem.
+        second = network.device(modems[2], congstar)
+        second.extra.extend(unbound)
+        network.activate(second, working)
+
+        def view(ui, n, chosen):
+            row = ui.snap()
+            assert row.startswith(f"state 2 {n} device-settings {int(n > 1)}:{chosen}|"), row
+
+        def untouched(*profiles):
+            for p in profiles:
+                assert p.settings == p.original, (p.settings["connection"]["id"], p.settings)
+
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            view(ui, 2, "Line 2")
+            assert not network.writes
+            assert ui.ask("d1") == "selected"
+            view(ui, 2, "Line 1")
+            assert ui.ask("d2") == "selected"
+            view(ui, 2, "Line 2")
+            changed = {n for n, *_ in network.writes}
+            assert changed <= {working.number, hyper.number, congstar.number}, changed
+            for ip in ("ipv4", "ipv6"):
+                assert working.settings[ip]["route-metric"] == 1040
+                assert hyper.settings[ip]["route-metric"] == 1050
+                assert congstar.settings[ip]["route-metric"] == 1050
+            for p in (working, hyper, congstar):
+                assert p.settings["connection"]["autoconnect"] == p.original["connection"]["autoconnect"]
+            untouched(other, wizard)
+            assert not network.activations and not network.disconnections
+            print("PASS data line choice uses the active unbound SIM 2 profile, wizard demoted")
+            writes = len(network.writes)
+            assert ui.ask("D2") == "data"
+            wait(lambda: network.disconnections)
+            assert network.disconnections == [second.number]
+            assert ui.ask("D2") == "data"
+            wait(lambda: len(network.writes) >= writes + 2)
+            assert {n for n, *_ in network.writes[writes:]} == {working.number}
+            assert all(c[0] == working.path for c in network.activations), network.activations
+            assert congstar.settings["connection"]["autoconnect"] == congstar.original["connection"]["autoconnect"]
+            assert hyper.settings["connection"]["autoconnect"] == hyper.original["connection"]["autoconnect"]
+            untouched(other, wizard)
+            print("PASS SIM 2 data switch acts only on its working profile and only on SIM 2")
+        network.bus.close()
+
     for known in (False, True):
         with fixture(program=program, start=False) as f:
             if known:
@@ -490,6 +573,10 @@ def exercise(build, native, program):
         f.command.append("--synthetic-subscriptions")
         f.start()
         exercise_data(f)
+    with fixture(program=program, start=False) as f:
+        f.command.append("--synthetic-subscriptions")
+        f.start()
+        exercise_phone_profiles(f)
 
 
 def main():

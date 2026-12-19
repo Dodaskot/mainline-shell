@@ -8,3 +8,4 @@
 0008-po-uk-translate-dual-SIM-WWAN-strings.patch
 0009-wwan-move-mobile-data-to-a-line-whose-data-was-off.patch
 0010-wwan-choose-the-used-data-profile-of-each-SIM.patch
+0011-wwan-take-the-SIM-data-profile-from-its-modem.patch

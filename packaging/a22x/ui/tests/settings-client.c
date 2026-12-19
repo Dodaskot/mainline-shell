@@ -73,6 +73,22 @@ command (GIOChannel *channel, GIOCondition condition, gpointer unused)
             }
         }
         puts (done ? "@toggled" : "@unavailable");
+    } else if (line[0] == 'D' && (line[1] == '1' || line[1] == '2')) {
+        /* The mobile data switch of a SIM page */
+        gboolean done = FALSE;
+        g_autofree char *model = g_strdup_printf ("Line %c", line[1]);
+        for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (panel->devices_stack)); child;
+             child = gtk_widget_get_next_sibling (child)) {
+            CcWwanDevice *device = cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child));
+            GObject *widget = gtk_widget_get_template_child (child, CC_TYPE_WWAN_DEVICE_PAGE, "data_enable_row");
+            if (g_strcmp0 (cc_wwan_device_get_model (device), model) == 0
+                && gtk_widget_is_sensitive (GTK_WIDGET (widget))) {
+                adw_switch_row_set_active (ADW_SWITCH_ROW (widget), !adw_switch_row_get_active (ADW_SWITCH_ROW (widget)));
+                done = TRUE;
+                break;
+            }
+        }
+        puts (done ? "@data" : "@unavailable");
     } else if (line[0] == 's') {
         printf ("@state %u %u %s", g_list_model_get_n_items (G_LIST_MODEL (panel->devices)),
                 g_list_model_get_n_items (G_LIST_MODEL (panel->data_devices)),

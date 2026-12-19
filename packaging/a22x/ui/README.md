@@ -61,8 +61,8 @@ both line preference schemas.
   and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
-  series before refreshing the source pins. Fedora uses a local `.a22x4`
-  release and Arch appends `.4` to pkgrel. Output packages are local,
+  series before refreshing the source pins. Fedora uses a local `.a22x5`
+  release and Arch appends `.5` to pkgrel. Output packages are local,
   unsigned test artifacts. Keep the matching install list and hashes with
   the files.
 * Phosh Mobile Settings comes from each distribution. The test selects GTK
@@ -292,7 +292,7 @@ checks do not issue PIN commands or test physical SIMs.
 
 ## Dual-SIM labels and choices
 
-Revisions: Debian 9, Ubuntu 8, Fedora `.a22x4`, Arch `.4`. All four UI
+Revisions: Debian 10, Ubuntu 9, Fedora `.a22x5`, Arch `.5`. All four UI
 projects name a line "SIM n · Operator" and use the short "SIM n" where
 space is tight (call history, message bubbles, conversation list, the
 SIM button of Chats). The number is the primary slot when the modem
@@ -437,10 +437,14 @@ Lines read "SIM n · Operator" (see "Dual-SIM labels and choices" below).
 Without a reported slot, a unique model or operator remains the label and
 ambiguous names use session-local line numbers. An MM object path or its
 discovery order alone does not identify a physical slot. PIN prompts and data selection use
-the same display labels as the device pages. Each SIM uses one of its
-bound profiles: the one active on the modem, else the most recently used
-(`connection.timestamp`), else one with autoconnect, else the first.
-Data on/off changes autoconnect on that profile only. An explicit data
+the same display labels as the device pages. Each SIM uses one profile:
+the one active on the SIM's NetworkManager device, also without
+`gsm.sim-id`; else the most recently used (`connection.timestamp`)
+candidate not active on the other modem; else a SIM-bound one with
+autoconnect; else the first SIM-bound one. Candidates are profiles bound
+to the SIM or to no SIM. Data on/off changes autoconnect on that profile
+only, acts only on that SIM's modem and never reactivates a profile that
+is already up. An explicit data
 preference sets 1040/115 on that profile of the chosen line and 1050/120
 on every other profile bound to either SIM, so a stale provider wizard
 profile never wins. Equal priorities require a choice.
