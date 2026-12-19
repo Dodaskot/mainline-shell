@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:27:12 +0100
+Subject: [PATCH] mm: number SIM lines like a dual-SIM phone
+
+Description: Name lines like a dual-SIM phone: "SIM n · Operator". The SIM number is
+ the primary slot when the modem reports several slots, else a trailing
+ "SIM n" in the model of services that publish one modem object per SIM.
+ With several lines, lines without a number get the lowest free number
+ in ModemManager object order, so two lines always read "SIM 1" and
+ "SIM 2". The operator is the service provider name from the SIM, else
+ the registered network. A single line keeps its previous label. The
+ model is never shown when a better label exists. Labels follow model,
+ slot and operator changes.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ plugins/provider/mm/calls-mm-origin.c   | 98 ++++++++++++++++++++++---
+ plugins/provider/mm/calls-mm-origin.h   |  3 +
+ plugins/provider/mm/calls-mm-provider.c | 26 ++++++-
+ 3 files changed, 113 insertions(+), 14 deletions(-)
+
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 06e13ae..99be401 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -63,6 +63,7 @@ struct _CallsMMOrigin {
+   char            *name;
+   char            *base_name;
+   guint            label_index;
++  guint            assigned_slot;
+   GHashTable      *calls;
+   GHashTable      *pending_calls;
+   GHashTable      *drafts;
+@@ -951,8 +952,66 @@ modem_get_name (MMModem *modem)
+ }
+ 
+ 
++static void update_name (CallsMMOrigin *self);
++
++
++/* "SIM 2" at the end of a model names the slot on services that publish
++ * one modem object per SIM without SimSlots. Returns 0 otherwise. */
++static guint
++model_slot_number (const char *model)
++{
++  g_autofree char *text = g_strdup (model);
++  gsize len;
++  guint digit;
++
++  if (!text)
++    return 0;
++  g_strchomp (text);
++  len = strlen (text);
++  if (len < 4 || !g_ascii_isdigit (text[len - 1]) || text[len - 1] == '0')
++    return 0;
++  digit = text[len - 1] - '0';
++  text[--len] = '\0';
++  while (len > 0 && text[len - 1] == ' ')
++    text[--len] = '\0';
++  if (len < 3 || !g_str_has_suffix (text, "SIM"))
++    return 0;
++  if (len > 3 && g_ascii_isalnum (text[len - 4]))
++    return 0;
++  return digit;
++}
++
++
++/* The physical SIM slot reported by the service, or 0 when unknown. */
++static guint
++modem_slot_number (MMModem *modem)
++{
++#if MM_CHECK_VERSION (1, 16, 0)
++  const char * const *slots = mm_modem_get_sim_slot_paths (modem);
++  guint primary = mm_modem_get_primary_sim_slot (modem);
++
++  /* Only modems with several SIM slots report them; slots are 1-based. */
++  if (slots && g_strv_length ((char **) slots) > 1 && primary > 0)
++    return primary;
++#endif
++  return model_slot_number (mm_modem_get_model (modem));
++}
++
++
++guint
++calls_mm_origin_get_slot_number (CallsMMOrigin *self)
++{
++  g_autoptr (MMModem) modem = NULL;
++
++  g_return_val_if_fail (CALLS_IS_MM_ORIGIN (self), 0);
++  modem = mm_object_get_modem (self->mm_obj);
++  return modem ? modem_slot_number (modem) : 0;
++}
++
++
+ /* The label is also used in notifications and history. Never include a
+- * subscriber number, equipment identifier or device path in it. */
++ * subscriber number, equipment identifier or device path in it.
++ * Like Android: "SIM 1 · Operator", the operator read from the SIM. */
+ static char *
+ compose_base_name (CallsMMOrigin *self,
+                    MMModem       *modem)
+@@ -960,23 +1019,18 @@ compose_base_name (CallsMMOrigin *self,
+   g_autoptr (MMModem3gpp) modem_3gpp = mm_object_get_modem_3gpp (self->mm_obj);
+   g_autoptr (GString) label = g_string_new (NULL);
+   const char *operator_name = NULL;
++  guint slot = modem_slot_number (modem);
+ 
+   if (self->sim && !STR_IS_NULL_OR_EMPTY (mm_sim_get_operator_name (self->sim)))
+     operator_name = mm_sim_get_operator_name (self->sim);
+   else if (modem_3gpp && !STR_IS_NULL_OR_EMPTY (mm_modem_3gpp_get_operator_name (modem_3gpp)))
+     operator_name = mm_modem_3gpp_get_operator_name (modem_3gpp);
+ 
+-#if MM_CHECK_VERSION (1, 16, 0)
+-  {
+-    /* Only modems with several SIM slots report them; slots are 1-based. */
+-    const char * const *slots = mm_modem_get_sim_slot_paths (modem);
+-    guint primary = mm_modem_get_primary_sim_slot (modem);
+-
+-    if (slots && g_strv_length ((char **) slots) > 1 && primary > 0)
+-      /* Translators: a SIM card slot number */
+-      g_string_append_printf (label, _("SIM %u"), primary);
+-  }
+-#endif
++  if (!slot)
++    slot = self->assigned_slot;
++  if (slot)
++    /* Translators: a SIM card slot number */
++    g_string_append_printf (label, _("SIM %u"), slot);
+ 
+   if (operator_name) {
+     if (label->len > 0)
+@@ -991,6 +1045,19 @@ compose_base_name (CallsMMOrigin *self,
+ }
+ 
+ 
++void
++calls_mm_origin_set_assigned_slot (CallsMMOrigin *self,
++                                   guint          slot)
++{
++  g_return_if_fail (CALLS_IS_MM_ORIGIN (self));
++
++  if (self->assigned_slot == slot)
++    return;
++  self->assigned_slot = slot;
++  update_name (self);
++}
++
++
+ static void
+ update_name (CallsMMOrigin *self)
+ {
+@@ -1099,6 +1166,9 @@ get_sim_ready_cb (MMModem      *modem,
+     return;
+   g_signal_connect_object (self->sim, "g-properties-changed",
+                            G_CALLBACK (sim_changed), self, G_CONNECT_SWAPPED);
++  /* The SIM reads its provider name some time after startup. */
++  g_signal_connect_object (self->sim, "notify::operator-name",
++                           G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
+   /* Refresh the preference when an initially anonymous line gains a SIM. */
+   g_object_notify (G_OBJECT (self), "name");
+ 
+@@ -1157,6 +1227,10 @@ constructed (GObject *object)
+   update_name (self);
+   g_signal_connect_object (modem, "notify::primary-sim-slot",
+                            G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (modem, "notify::sim-slots",
++                           G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (modem, "notify::model",
++                           G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
+   {
+     g_autoptr (MMModem3gpp) modem_3gpp = mm_object_get_modem_3gpp (self->mm_obj);
+ 
+diff --git a/plugins/provider/mm/calls-mm-origin.h b/plugins/provider/mm/calls-mm-origin.h
+index af9e211..a377255 100644
+--- a/plugins/provider/mm/calls-mm-origin.h
++++ b/plugins/provider/mm/calls-mm-origin.h
+@@ -41,6 +41,9 @@ const char    *calls_mm_origin_get_base_name   (CallsMMOrigin *self);
+ const char    *calls_mm_origin_get_object_path (CallsMMOrigin *self);
+ void           calls_mm_origin_set_label_index (CallsMMOrigin *self,
+                                                 guint          index);
++guint          calls_mm_origin_get_slot_number (CallsMMOrigin *self);
++void           calls_mm_origin_set_assigned_slot (CallsMMOrigin *self,
++                                                  guint          slot);
+ 
+ void           calls_mm_origin_retire          (CallsMMOrigin *self);
+ MMObject      *calls_mm_origin_get_modem       (CallsMMOrigin *self);
+diff --git a/plugins/provider/mm/calls-mm-provider.c b/plugins/provider/mm/calls-mm-provider.c
+index 25fd0d9..0dca6af 100644
+--- a/plugins/provider/mm/calls-mm-provider.c
++++ b/plugins/provider/mm/calls-mm-provider.c
+@@ -131,19 +131,41 @@ compare_origin_paths (gconstpointer a,
+ }
+ 
+ 
+-/* Origins whose labels are identical (e.g. two SIMs of the same operator
+- * without own numbers) get " (1)", " (2)" in ModemManager object order. */
++/* Lines of a service that reports no slot get the lowest free SIM
++ * number in ModemManager object order, so two lines always read
++ * "SIM 1" and "SIM 2". A single line keeps its plain label.
++ * Origins whose labels are still identical get " (1)", " (2)". */
+ static void
+ relabel_origins (CallsMMProvider *self)
+ {
+   GListModel *model = G_LIST_MODEL (self->origins);
+   guint n_items = g_list_model_get_n_items (model);
+   g_autoptr (GPtrArray) origins = g_ptr_array_new_with_free_func (g_object_unref);
++  guint64 used = 0;
+ 
+   for (guint i = 0; i < n_items; i++)
+     g_ptr_array_add (origins, g_list_model_get_item (model, i));
+   g_ptr_array_sort (origins, compare_origin_paths);
+ 
++  for (guint i = 0; i < origins->len; i++) {
++    guint slot = calls_mm_origin_get_slot_number (origins->pdata[i]);
++
++    if (slot > 0 && slot < 64)
++      used |= G_GUINT64_CONSTANT (1) << slot;
++  }
++  for (guint i = 0; i < origins->len; i++) {
++    guint assigned = 0;
++
++    if (origins->len > 1 && !calls_mm_origin_get_slot_number (origins->pdata[i])) {
++      for (assigned = 1; assigned < 64 && (used & (G_GUINT64_CONSTANT (1) << assigned)); assigned++);
++      if (assigned < 64)
++        used |= G_GUINT64_CONSTANT (1) << assigned;
++      else
++        assigned = 0;
++    }
++    calls_mm_origin_set_assigned_slot (origins->pdata[i], assigned);
++  }
++
+   for (guint i = 0; i < origins->len; i++) {
+     const char *base = calls_mm_origin_get_base_name (origins->pdata[i]);
+     guint same = 0, index = 0;

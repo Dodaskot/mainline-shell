@@ -1,0 +1,704 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:27:12 +0100
+Subject: [PATCH] ui: ask which SIM to call with and choose the SIM for calls
+ in the menu
+
+Description: Ask for the SIM like a dual-SIM phone. Dialling from the dial pad,
+ history, contacts or a tel: link without a usable line choice opens a
+ "Call With" dialog listing the available lines ("SIM 1 · Operator"),
+ with "Remember this choice". The window menu gets "SIM for Calls" with
+ "Ask every time" and one entry per line; it sets the same voice line
+ preference as the dial pad switch. The dial pad selector's empty choice
+ reads "Ask every time". A call back from the history uses the line of
+ the call if it is still present; otherwise it always asks and never
+ falls back to the default line. A line that vanished while the dialog
+ was open is never substituted. The history shows the short "SIM n" of
+ the saved label, with the full label as tooltip. Adds Ukrainian
+ translations for the dual-SIM strings of this series.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ po/POTFILES.in              |   3 +
+ po/uk.po                    |  97 ++++++++++++-
+ src/calls-application.c     |  19 +++
+ src/calls-call-record-row.c |  11 +-
+ src/calls-main-window.c     |  20 +++
+ src/calls-main-window.h     |   2 +
+ src/calls-manager.c         |  23 ++-
+ src/calls-new-call-box.c    | 274 ++++++++++++++++++++++++++++++++++--
+ src/calls-new-call-box.h    |   4 +
+ 9 files changed, 431 insertions(+), 22 deletions(-)
+
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index e8e9d1f..0a05f2b 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -30,3 +30,6 @@ plugins/provider/sip/sip.plugin.in.in
+ plugins/provider/sip/calls-sip-account-widget.c
+ plugins/provider/sip/calls-sip-call.c
+ plugins/provider/sip/sip-account-widget.ui
++src/calls-manager.c
++src/calls-new-call-box.c
++plugins/provider/mm/calls-mm-origin.c
+diff --git a/po/uk.po b/po/uk.po
+index a52aac4..e0e42c8 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -612,9 +612,6 @@ msgstr "З'єднуватись автоматично"
+ #~ msgid "Speaker"
+ #~ msgstr "Гучномовець"
+ 
+-#~ msgid "Add call"
+-#~ msgstr "Додати дзвінок"
+-
+ #~ msgid "Hold"
+ #~ msgstr "Утримувати"
+ 
+@@ -653,3 +650,97 @@ msgstr "З'єднуватись автоматично"
+ 
+ #~ msgid "Call the party"
+ #~ msgstr "Подзвонити співрозмовнику"
++
++#. A22x dual-SIM patches
++msgid "Calling line"
++msgstr "Лінія для дзвінка"
++
++msgid "Use for calls by default"
++msgstr "Типова для дзвінків"
++
++msgid "Ask every time"
++msgstr "Питати щоразу"
++
++msgid "SIM for _Calls"
++msgstr "SIM для _дзвінків"
++
++msgid "Call With"
++msgstr "Дзвонити з"
++
++msgid "_Remember this choice"
++msgstr "_Запам'ятати вибір"
++
++msgid "No line is available to call."
++msgstr "Немає доступної лінії для дзвінка."
++
++msgid "Choose an available line to call."
++msgstr "Виберіть доступну лінію для дзвінка."
++
++msgid "The selected line is unavailable. Choose a line again."
++msgstr "Вибрана лінія недоступна. Виберіть лінію ще раз."
++
++msgid "Choose a line"
++msgstr "Виберіть лінію"
++
++msgid "For this session only"
++msgstr "Лише для цього сеансу"
++
++msgid "Line"
++msgstr "Лінія"
++
++msgid "Mobile line"
++msgstr "Мобільна лінія"
++
++#. Translators: a SIM card slot number
++#, c-format
++msgid "SIM %u"
++msgstr "SIM %u"
++
++#, c-format
++msgid "Missed call · %s"
++msgstr "Пропущений дзвінок · %s"
++
++msgid "Add call"
++msgstr "Додати дзвінок"
++
++msgid "Blocked"
++msgstr "Заблоковано"
++
++msgid "Bluetooth"
++msgstr "Bluetooth"
++
++msgid "Bluetooth audio release was not confirmed"
++msgstr "Вимкнення звуку Bluetooth не підтверджено"
++
++msgid "Bluetooth audio request failed"
++msgstr "Не вдалося ввімкнути звук Bluetooth"
++
++msgid "Bluetooth requires one active call"
++msgstr "Для Bluetooth потрібен один активний дзвінок"
++
++msgid "Cancel Bluetooth audio"
++msgstr "Скасувати звук Bluetooth"
++
++msgid "Connected"
++msgstr "З'єднано"
++
++msgid "Connecting"
++msgstr "З'єднання"
++
++msgid "Disconnect Bluetooth audio"
++msgstr "Вимкнути звук Bluetooth"
++
++msgid "Failed"
++msgstr "Помилка"
++
++msgid "Stopping"
++msgstr "Зупинення"
++
++msgid "Use Bluetooth audio"
++msgstr "Звук через Bluetooth"
++
++msgid "USSD request failed"
++msgstr "Не вдалося виконати запит USSD"
++
++msgid "Waiting for the audio controller"
++msgstr "Очікування керування звуком"
+diff --git a/src/calls-application.c b/src/calls-application.c
+index 87d4171..ba8e428 100644
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -393,6 +393,24 @@ dial_action (GSimpleAction *action,
+ }
+ 
+ 
++/* A call back whose line is gone: never fall back silently, always ask. */
++static void
++dial_choose_action (GSimpleAction *action,
++                    GVariant      *parameter,
++                    gpointer       user_data)
++{
++  CallsApplication *self = CALLS_APPLICATION (user_data);
++  const char *number = g_variant_get_string (parameter, NULL);
++  g_autofree char *dial_string = NULL;
++
++  if (!check_dial_number (number) || !(dial_string = extract_dial_string (number)))
++    return;
++
++  start_proper (self);
++  calls_main_window_dial_choose (self->main_window, dial_string);
++}
++
++
+ static void
+ copy_number (GSimpleAction *action,
+              GVariant      *parameter,
+@@ -434,6 +452,7 @@ static const GActionEntry actions[] =
+   { "set-plugin-names", set_plugin_names_action, "as" },
+   { "set-default-plugins", set_default_plugins_action, NULL },
+   { "dial", dial_action, "s" },
++  { "dial-choose", dial_choose_action, "s" },
+   { "copy-number", copy_number, "s" },
+   /* TODO About dialog { "about", show_about, NULL}, */
+   { "accounts", show_accounts, NULL },
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index 6c4c6d7..c93d79f 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -32,6 +32,7 @@
+ 
+ #include <adwaita.h>
+ #include <glib/gi18n.h>
++#include <string.h>
+ #include <glib-object.h>
+ #include <glib.h>
+ 
+@@ -465,7 +466,15 @@ constructed (GObject *object)
+     gtk_actionable_set_action_target (GTK_ACTIONABLE (self->button),
+                                       "(ss)", target, line_id ?: "");
+ 
+-  gtk_label_set_text (self->line_label, line_label ?: "");
++  /* "SIM 1 · Operator" reads "SIM 1" in the list, like a dual-SIM call
++   * log. The tooltip keeps the complete label saved with the call. */
++  {
++    const char *separator = line_label ? strstr (line_label, " · ") : NULL;
++    g_autofree char *short_label = separator ? g_strndup (line_label, separator - line_label) : NULL;
++
++    gtk_label_set_text (self->line_label, short_label ?: line_label ?: "");
++    gtk_widget_set_tooltip_text (GTK_WIDGET (self->line_label), line_label);
++  }
+   gtk_widget_set_visible (GTK_WIDGET (self->line_label), !STR_IS_NULL_OR_EMPTY (line_label));
+ 
+   setup_time (self, inbound, answered, end);
+diff --git a/src/calls-main-window.c b/src/calls-main-window.c
+index 6782c98..fde611c 100644
+--- a/src/calls-main-window.c
++++ b/src/calls-main-window.c
+@@ -62,6 +62,7 @@ struct _CallsMainWindow {
+ 
+   CallsAccountOverview   *account_overview;
+   CallsNewCallBox        *new_call;
++  GMenu                  *app_menu;
+ 
+   AdwDialog              *ussd_dialog;
+   GtkStack               *ussd_stack;
+@@ -438,6 +439,10 @@ constructed (GObject *object)
+                              "dial-pad", _("Dial Pad"));
+   page = adw_view_stack_get_page (self->main_stack, widget);
+   adw_view_stack_page_set_icon_name (page, "input-dialpad-symbolic");
++  gtk_widget_insert_action_group (GTK_WIDGET (self), "line",
++                                  calls_new_call_box_get_line_actions (self->new_call));
++  g_menu_prepend_section (self->app_menu, NULL,
++                          calls_new_call_box_get_line_menu (self->new_call));
+ 
+   // Add actions
+   simple_action_group = g_simple_action_group_new ();
+@@ -502,6 +507,8 @@ calls_main_window_class_init (CallsMainWindowClass *klass)
+ 
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/Calls/ui/main-window.ui");
+   gtk_widget_class_bind_template_child (widget_class, CallsMainWindow, toast_overlay);
++  gtk_widget_class_bind_template_child_full (widget_class, "app-menu", FALSE,
++                                             G_STRUCT_OFFSET (CallsMainWindow, app_menu));
+   gtk_widget_class_bind_template_child (widget_class, CallsMainWindow, main_stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsMainWindow, permanent_error_banner);
+ 
+@@ -567,6 +574,19 @@ calls_main_window_dial (CallsMainWindow *self,
+   }
+ }
+ 
++
++void
++calls_main_window_dial_choose (CallsMainWindow *self,
++                               const char      *target)
++{
++  g_return_if_fail (CALLS_IS_MAIN_WINDOW (self));
++
++  if (calls_number_is_ussd (target))
++    calls_main_window_dial (self, target);
++  else
++    calls_new_call_box_choose_and_dial (self->new_call, target);
++}
++
+ void
+ calls_main_window_show_accounts_overview (CallsMainWindow *self)
+ {
+diff --git a/src/calls-main-window.h b/src/calls-main-window.h
+index 4e47c85..264e094 100644
+--- a/src/calls-main-window.h
++++ b/src/calls-main-window.h
+@@ -37,6 +37,8 @@ CallsMainWindow *calls_main_window_new                      (GtkApplication *app
+                                                              GListModel     *record_store);
+ void             calls_main_window_dial                     (CallsMainWindow *self,
+                                                              const gchar     *target);
++void             calls_main_window_dial_choose (CallsMainWindow *self,
++                                               const char      *target);
+ void             calls_main_window_show_accounts_overview   (CallsMainWindow *self);
+ 
+ G_END_DECLS
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index f54c61a..74347b7 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -183,6 +183,22 @@ on_dial_protocol_activated (GSimpleAction *action,
+     return;
+   }
+ 
++  application = g_application_get_default ();
++  if (!application) {
++    g_warning ("Could not get default application, cannot activate action '%s'",
++               g_action_get_name (G_ACTION (action)));
++    return;
++  }
++
++  /* A call back from a line that is gone asks for the line like a
++   * dual-SIM phone does. It never uses the default line silently. */
++  if (origin_id && *origin_id &&
++      g_action_group_has_action (G_ACTION_GROUP (application), "dial-choose")) {
++    g_action_group_activate_action (G_ACTION_GROUP (application),
++                                    "dial-choose",
++                                    g_variant_new_string (target));
++    return;
++  }
+   if (origin_id && *origin_id) {
+     calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (self),
+                                       _("The selected line is unavailable. Choose a line again."),
+@@ -191,13 +207,6 @@ on_dial_protocol_activated (GSimpleAction *action,
+   }
+ 
+   /* Only an action without an explicit origin may consult the dialer. */
+-  application = g_application_get_default ();
+-  if (!application) {
+-    g_warning ("Could not get default application, cannot activate action '%s'",
+-               g_action_get_name (G_ACTION (action)));
+-    return;
+-  }
+-
+   g_action_group_activate_action (G_ACTION_GROUP (application),
+                                   "dial",
+                                   g_variant_new_string (target));
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index a77ea81..e31b391 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -65,6 +65,12 @@ struct _CallsNewCallBox {
+   gboolean      explicit_choice;
+   gboolean      needs_choice;
+ 
++  /* "SIM for calls" in the window menu, like Android's calling account */
++  GMenu              *line_menu;
++  GSimpleActionGroup *line_actions;
++  GSimpleAction      *voice_line_action;
++  AdwDialog          *chooser;
++
+   gboolean      numeric_input_only;
+ };
+ 
+@@ -176,32 +182,106 @@ notify_selected_index_cb (CallsNewCallBox *self)
+ }
+ 
+ 
++/* Remember @origin for future calls, or ask every time for %NULL. An
++ * unidentified SIM can only be remembered for the current session. */
+ static void
+-voice_default_changed_cb (CallsNewCallBox *self)
++set_voice_default (CallsNewCallBox *self,
++                   CallsOrigin     *origin)
+ {
+   g_autofree char *salt = NULL;
+   g_autofree char *key = NULL;
+ 
+-  if (self->rebuilding || !self->selected)
+-    return;
+-
+-  if (adw_switch_row_get_active (self->voice_default)) {
++  if (origin) {
+     salt = g_settings_get_string (self->preferences, "voice-line-salt");
+     if (!*salt) {
+       g_free (salt);
+       salt = g_uuid_string_random ();
+       g_settings_set_string (self->preferences, "voice-line-salt", salt);
+     }
+-    key = calls_origin_dup_voice_key (self->selected, salt);
+-    g_set_object (&self->session_default, self->selected);
++    key = calls_origin_dup_voice_key (origin, salt);
++    g_set_object (&self->session_default, origin);
+   } else {
+     g_clear_object (&self->session_default);
+   }
+   g_settings_set_string (self->preferences, "preferred-voice-line", key ?: "");
++}
++
++
++static void
++voice_default_changed_cb (CallsNewCallBox *self)
++{
++  if (self->rebuilding || !self->selected)
++    return;
++
++  set_voice_default (self, adw_switch_row_get_active (self->voice_default) ? self->selected : NULL);
+   origin_count_changed_cb (self);
+ }
+ 
+ 
++static void
++voice_line_activated_cb (CallsNewCallBox *self,
++                         GVariant        *parameter)
++{
++  const char *id = g_variant_get_string (parameter, NULL);
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  CallsOrigin *origin = NULL;
++
++  for (guint i = 0; *id && !origin && i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) item = g_list_model_get_item (origins, i);
++    g_autofree char *item_id = calls_origin_get_id (item);
++
++    if (g_strcmp0 (item_id, id) == 0)
++      origin = item;
++  }
++  /* A stale menu entry must not select another line. */
++  if (*id && !origin)
++    return;
++
++  set_voice_default (self, origin);
++  g_set_object (&self->selected, origin);
++  self->explicit_choice = FALSE;
++  self->needs_choice = FALSE;
++  origin_count_changed_cb (self);
++}
++
++
++static void
++rebuild_line_menu (CallsNewCallBox *self,
++                   guint            count,
++                   guint            preferred,
++                   guint            matches)
++{
++  g_autoptr (GMenu) lines = g_menu_new ();
++  g_autoptr (GMenu) choices = g_menu_new ();
++  g_autofree char *state = NULL;
++
++  g_menu_remove_all (self->line_menu);
++  if (count < 2 || !self->choices) {
++    g_simple_action_set_state (self->voice_line_action, g_variant_new_string (""));
++    return;
++  }
++
++  g_menu_append (choices, _("Ask every time"), "line.voice-line::");
++  for (guint i = 0; i < self->choices->len; i++) {
++    CallsOrigin *origin = self->choices->pdata[i];
++    g_autofree char *id = calls_origin_get_id (origin);
++    g_autofree char *name = calls_origin_get_name (origin);
++    g_autoptr (GMenuItem) item = NULL;
++
++    if (STR_IS_NULL_OR_EMPTY (id))
++      continue;
++    item = g_menu_item_new (name ?: _("Line"), NULL);
++    g_menu_item_set_action_and_target_value (item, "line.voice-line", g_variant_new_string (id));
++    g_menu_append_item (choices, item);
++    if (matches == 1 && preferred == i + 1)
++      state = g_steal_pointer (&id);
++  }
++  g_menu_append_section (lines, NULL, G_MENU_MODEL (choices));
++  g_menu_append_submenu (self->line_menu, _("SIM for _Calls"), G_MENU_MODEL (lines));
++  g_simple_action_set_state (self->voice_line_action, g_variant_new_string (state ?: ""));
++}
++
++
+ static void
+ ussd_send_cb (GObject      *object,
+               GAsyncResult *result,
+@@ -288,7 +368,7 @@ origin_count_changed_cb (CallsNewCallBox *self)
+   key = g_settings_get_string (self->preferences, "preferred-voice-line");
+   use_default = calls_settings_get_use_default_origins (calls_manager_get_settings (manager));
+ 
+-  gtk_string_list_append (names, _("Choose a line"));
++  gtk_string_list_append (names, _("Ask every time"));
+   for (guint i = 0; i < count; i++) {
+     CallsOrigin *origin = g_list_model_get_item (origins, i);
+     g_autofree char *name = calls_origin_get_name (origin);
+@@ -330,6 +410,7 @@ origin_count_changed_cb (CallsNewCallBox *self)
+   gtk_widget_set_visible (GTK_WIDGET (self->origin_list_box),
+                           count > 1 || (count && (!index || self->explicit_choice || *key)));
+   gtk_widget_set_sensitive (GTK_WIDGET (self->dialpad), count > 0);
++  rebuild_line_menu (self, count, use_default ? preferred : 0, use_default ? matches : 0);
+   self->rebuilding = FALSE;
+ }
+ 
+@@ -369,6 +450,13 @@ calls_new_call_box_init (CallsNewCallBox *self)
+ 
+   origins = calls_manager_get_origins (calls_manager_get_default ());
+   self->preferences = g_settings_new ("org.gnome.Calls");
++  self->line_menu = g_menu_new ();
++  self->line_actions = g_simple_action_group_new ();
++  self->voice_line_action = g_simple_action_new_stateful ("voice-line", G_VARIANT_TYPE_STRING,
++                                                          g_variant_new_string (""));
++  g_signal_connect_object (self->voice_line_action, "activate",
++                           G_CALLBACK (voice_line_activated_cb), self, G_CONNECT_SWAPPED);
++  g_action_map_add_action (G_ACTION_MAP (self->line_actions), G_ACTION (self->voice_line_action));
+ 
+   g_signal_connect_object (origins,
+                            "items-changed",
+@@ -392,8 +480,14 @@ calls_new_call_box_dispose (GObject *object)
+   GtkWidget *child = self->child;
+ 
+   self->rebuilding = TRUE;
++  if (self->chooser)
++    adw_dialog_force_close (self->chooser);
++  g_clear_weak_pointer (&self->chooser);
+   clear_choices (self);
+   g_clear_object (&self->preferences);
++  g_clear_object (&self->line_menu);
++  g_clear_object (&self->voice_line_action);
++  g_clear_object (&self->line_actions);
+   g_clear_object (&self->selected);
+   g_clear_object (&self->session_default);
+ 
+@@ -446,6 +540,131 @@ calls_new_call_box_new (void)
+ 
+ 
+ 
++typedef struct {
++  char      *target;
++  GPtrArray *origins;
++  GtkWidget *remember;
++} ChooserData;
++
++
++static void
++chooser_data_free (gpointer user_data)
++{
++  ChooserData *data = user_data;
++
++  g_free (data->target);
++  g_ptr_array_unref (data->origins);
++  g_free (data);
++}
++
++
++static gboolean
++origin_can_dial (CallsOrigin *origin,
++                 const char  *target)
++{
++  GListModel *model = calls_manager_get_suitable_origins (calls_manager_get_default (), target);
++
++  if (!origin || !model || !calls_find_in_model (model, origin, NULL) ||
++      !calls_origin_is_available (origin))
++    return FALSE;
++  return !CALLS_IS_ACCOUNT (origin) ||
++         calls_account_get_state (CALLS_ACCOUNT (origin)) == CALLS_ACCOUNT_STATE_ONLINE;
++}
++
++
++static void
++chooser_response_cb (CallsNewCallBox *self,
++                     const char      *response,
++                     AdwAlertDialog  *dialog)
++{
++  ChooserData *data = g_object_get_data (G_OBJECT (dialog), "calls-chooser");
++  CallsOrigin *origin = NULL;
++  guint64 index;
++
++  if (!data || !g_str_has_prefix (response, "line-") ||
++      !g_ascii_string_to_unsigned (response + 5, 10, 0, G_MAXUINT, &index, NULL) ||
++      index >= data->origins->len)
++    return;
++
++  origin = data->origins->pdata[index];
++  /* The line may have gone while the dialog was open. Never substitute. */
++  if (!origin_can_dial (origin, data->target)) {
++    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                      _("The selected line is unavailable. Choose a line again."),
++                                      GTK_MESSAGE_WARNING);
++    return;
++  }
++
++  if (gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember))) {
++    set_voice_default (self, origin);
++    g_set_object (&self->selected, origin);
++    self->explicit_choice = FALSE;
++    self->needs_choice = FALSE;
++    origin_count_changed_cb (self);
++  }
++
++  calls_origin_dial (origin, data->target);
++}
++
++
++/* Ask which line to use, like the SIM chooser of a dual-SIM phone. */
++static void
++choose_line (CallsNewCallBox *self,
++             const char      *target)
++{
++  GListModel *origins = calls_manager_get_origins (calls_manager_get_default ());
++  ChooserData *data;
++  AdwDialog *dialog;
++  GtkRoot *root;
++
++  if (self->chooser)
++    adw_dialog_force_close (self->chooser);
++
++  data = g_new0 (ChooserData, 1);
++  data->target = g_strdup (target);
++  data->origins = g_ptr_array_new_with_free_func (g_object_unref);
++  for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++
++    if (origin_can_dial (origin, target))
++      g_ptr_array_add (data->origins, g_steal_pointer (&origin));
++  }
++
++  if (data->origins->len == 0) {
++    chooser_data_free (data);
++    /* Never retain a dial request across discovery, PIN, or service loss. */
++    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                      _("No line is available to call."), GTK_MESSAGE_WARNING);
++    return;
++  }
++
++  dialog = adw_alert_dialog_new (_("Call With"), target);
++  adw_alert_dialog_set_prefer_wide_layout (ADW_ALERT_DIALOG (dialog), FALSE);
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "cancel", _("_Cancel"));
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  for (guint i = 0; i < data->origins->len; i++) {
++    g_autofree char *name = calls_origin_get_name (data->origins->pdata[i]);
++    g_autofree char *id = g_strdup_printf ("line-%u", i);
++    g_auto (GStrv) parts = g_strsplit (name ?: _("Line"), "_", -1);
++    g_autofree char *label = g_strjoinv ("__", parts);
++
++    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), id, label);
++  }
++  data->remember = gtk_check_button_new_with_mnemonic (_("_Remember this choice"));
++  gtk_widget_set_halign (data->remember, GTK_ALIGN_CENTER);
++  adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), data->remember);
++  g_object_set_data_full (G_OBJECT (dialog), "calls-chooser", data, chooser_data_free);
++  g_signal_connect_object (dialog, "response", G_CALLBACK (chooser_response_cb), self,
++                           G_CONNECT_SWAPPED);
++
++  g_set_weak_pointer (&self->chooser, dialog);
++  root = gtk_widget_get_root (GTK_WIDGET (self));
++  if (GTK_IS_WINDOW (root) && !gtk_widget_get_visible (GTK_WIDGET (root)))
++    gtk_window_present (GTK_WINDOW (root));
++  adw_dialog_present (dialog, GTK_WIDGET (self));
++}
++
++
+ void
+ calls_new_call_box_dial (CallsNewCallBox *self,
+                          const gchar     *target)
+@@ -457,15 +676,48 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+ 
+   origin = get_origin (self, target);
+   if (!origin) {
+-    /* Never retain a dial request across discovery, PIN, or service loss. */
+-    calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
+-                                      _("Choose an available line to call."), GTK_MESSAGE_WARNING);
++    choose_line (self, target);
+     return;
+   }
+ 
+   calls_origin_dial (origin, target);
+ }
+ 
++
++/**
++ * calls_new_call_box_choose_and_dial:
++ *
++ * Always ask for the line, for example when a call back from the
++ * history refers to a line that is no longer present.
++ */
++void
++calls_new_call_box_choose_and_dial (CallsNewCallBox *self,
++                                    const char      *target)
++{
++  g_return_if_fail (CALLS_IS_NEW_CALL_BOX (self));
++  g_return_if_fail (target != NULL);
++
++  choose_line (self, target);
++}
++
++
++GMenuModel *
++calls_new_call_box_get_line_menu (CallsNewCallBox *self)
++{
++  g_return_val_if_fail (CALLS_IS_NEW_CALL_BOX (self), NULL);
++
++  return G_MENU_MODEL (self->line_menu);
++}
++
++
++GActionGroup *
++calls_new_call_box_get_line_actions (CallsNewCallBox *self)
++{
++  g_return_val_if_fail (CALLS_IS_NEW_CALL_BOX (self), NULL);
++
++  return G_ACTION_GROUP (self->line_actions);
++}
++
+ void
+ calls_new_call_box_send_ussd_async (CallsNewCallBox    *self,
+                                     const char         *target,
+diff --git a/src/calls-new-call-box.h b/src/calls-new-call-box.h
+index 3ef7f8e..6dfd687 100644
+--- a/src/calls-new-call-box.h
++++ b/src/calls-new-call-box.h
+@@ -37,6 +37,10 @@ G_DECLARE_FINAL_TYPE (CallsNewCallBox, calls_new_call_box, CALLS, NEW_CALL_BOX,
+ CallsNewCallBox *calls_new_call_box_new  (void);
+ void             calls_new_call_box_dial (CallsNewCallBox *self,
+                                           const gchar     *target);
++void             calls_new_call_box_choose_and_dial (CallsNewCallBox *self,
++                                                     const char      *target);
++GMenuModel      *calls_new_call_box_get_line_menu    (CallsNewCallBox *self);
++GActionGroup    *calls_new_call_box_get_line_actions (CallsNewCallBox *self);
+ void             calls_new_call_box_send_ussd_async  (CallsNewCallBox    *self,
+                                                       const char         *target,
+                                                       GCancellable       *cancellable,

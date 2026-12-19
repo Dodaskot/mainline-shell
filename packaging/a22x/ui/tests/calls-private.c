@@ -71,17 +71,98 @@ find_widget (GtkWidget *root)
 }
 
 static int
+compare_paths (gconstpointer a,
+               gconstpointer b)
+{
+  g_autofree char *key_a = g_utf8_collate_key_for_filename (*(const char **) a, -1);
+  g_autofree char *key_b = g_utf8_collate_key_for_filename (*(const char **) b, -1);
+  return strcmp (key_a, key_b);
+}
+
+/* The fixture reports no SIM slot, so two lines read "SIM n" numbered in
+ * natural object path order. Map that number back to the fixture model. */
+static int
+fixture_line_of_sim (guint64 number)
+{
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
+  g_autoptr (GVariant) reply = NULL;
+  g_autoptr (GVariant) objects = NULL;
+  g_autoptr (GPtrArray) paths = g_ptr_array_new_with_free_func (g_free);
+  g_autoptr (GHashTable) models = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, g_free);
+  GVariantIter iter;
+  const char *path;
+  GVariant *interfaces;
+
+  if (!bus)
+    return 3;
+  reply = g_dbus_connection_call_sync (bus, "org.freedesktop.ModemManager1",
+                                       "/org/freedesktop/ModemManager1",
+                                       "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                                       NULL, G_VARIANT_TYPE ("(a{oa{sa{sv}}})"),
+                                       G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL, NULL);
+  if (!reply)
+    return 3;
+  objects = g_variant_get_child_value (reply, 0);
+  g_variant_iter_init (&iter, objects);
+  while (g_variant_iter_next (&iter, "{&o@a{sa{sv}}}", &path, &interfaces)) {
+    g_autoptr (GVariant) modem = g_variant_lookup_value (interfaces, "org.freedesktop.ModemManager1.Modem",
+                                                         G_VARIANT_TYPE ("a{sv}"));
+    const char *model = NULL;
+
+    if (modem && g_variant_lookup (modem, "Model", "&s", &model)) {
+      g_ptr_array_add (paths, g_strdup (path));
+      g_hash_table_insert (models, paths->pdata[paths->len - 1], g_strdup (model));
+    }
+    g_variant_unref (interfaces);
+  }
+  g_ptr_array_sort (paths, compare_paths);
+  if (number < 1 || number > paths->len)
+    return 3;
+  path = paths->pdata[number - 1];
+  if (g_strcmp0 (g_hash_table_lookup (models, path), "Line 1") == 0)
+    return 1;
+  if (g_strcmp0 (g_hash_table_lookup (models, path), "Line 2") == 0)
+    return 2;
+  return 3;
+}
+
+static int line_of_label (const char *name);
+
+static int
 line (CallsOrigin *origin)
 {
   g_autofree char *name = NULL;
   if (!origin)
     return 0;
   name = calls_origin_get_name (origin);
-  /* Expected labels in this fixture only. Production code never parses them. */
+  /* Expected labels in this fixture only. Production code never parses them.
+   * A single line keeps the model "Line n". */
+  return line_of_label (name);
+}
+
+/* The SIM chooser presented by a dial without a usable line choice. */
+static AdwAlertDialog *
+chooser (void)
+{
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (box));
+  AdwDialog *dialog = ADW_IS_APPLICATION_WINDOW (root) ?
+    adw_application_window_get_visible_dialog (ADW_APPLICATION_WINDOW (root)) : NULL;
+
+  return ADW_IS_ALERT_DIALOG (dialog) ? ADW_ALERT_DIALOG (dialog) : NULL;
+}
+
+static int
+line_of_label (const char *name)
+{
+  guint64 number;
+
   if (g_strcmp0 (name, "Line 1") == 0)
     return 1;
   if (g_strcmp0 (name, "Line 2") == 0)
     return 2;
+  if (name && g_str_has_prefix (name, "SIM ") &&
+      g_ascii_string_to_unsigned (name + 4, 10, 1, 2, &number, NULL))
+    return fixture_line_of_sim (number);
   return 3;
 }
 
@@ -141,6 +222,34 @@ command (GIOChannel   *channel,
   } else if (text[0] == 'p' || text[0] == 'x') {
     adw_switch_row_set_active (preference, text[0] == 'p');
     puts ("@preference");
+  } else if (text[0] == 'k') {
+    /* Lines offered by the chooser, as a bit set of fixture lines */
+    AdwAlertDialog *dialog = chooser ();
+    guint offered = 0;
+
+    for (guint i = 0; dialog && i < 4; i++) {
+      g_autofree char *id = g_strdup_printf ("line-%u", i);
+
+      if (adw_alert_dialog_has_response (dialog, id))
+        offered |= 1U << (line_of_label (adw_alert_dialog_get_response_label (dialog, id)) - 1);
+    }
+    printf ("@chooser %d %u\n", dialog != NULL, offered);
+  } else if (text[0] == 'm' && (text[1] == '0' || text[1] == '1' || text[1] == '2')) {
+    /* The window menu: m0 asks every time, mn uses fixture line n */
+    GtkWidget *window = GTK_WIDGET (gtk_widget_get_root (GTK_WIDGET (box)));
+    g_autofree char *id = NULL;
+    gboolean done = text[1] == '0';
+
+    for (guint i = 0; !done && i < count; i++) {
+      g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
+      if (line (origin) == text[1] - '0') {
+        id = calls_origin_get_id (origin);
+        done = TRUE;
+      }
+    }
+    if (done)
+      done = gtk_widget_activate_action (window, "line.voice-line", "s", id ?: "");
+    printf ("@menu %d\n", done);
   } else if (text[0] == 'r') {
     g_clear_pointer (&remembered, g_free);
     if (chosen)
@@ -151,6 +260,26 @@ command (GIOChannel   *channel,
   } else if (text[0] == 'd') {
     calls_new_call_box_dial (box, "+15555550199");
     puts ("@dial");
+  } else if (text[0] == 'K' && (text[1] == '0' || text[1] == '1' || text[1] == '2')) {
+    /* Answer the chooser: K0 cancels, Kn picks fixture line n */
+    AdwAlertDialog *dialog = chooser ();
+    gboolean done = FALSE;
+
+    if (dialog && text[1] == '0') {
+      adw_dialog_close (ADW_DIALOG (dialog));
+      done = TRUE;
+    }
+    for (guint i = 0; dialog && !done && i < 4; i++) {
+      g_autofree char *id = g_strdup_printf ("line-%u", i);
+
+      if (adw_alert_dialog_has_response (dialog, id) &&
+          line_of_label (adw_alert_dialog_get_response_label (dialog, id)) == text[1] - '0') {
+        g_signal_emit_by_name (dialog, "response", id);
+        adw_dialog_force_close (ADW_DIALOG (dialog));
+        done = TRUE;
+      }
+    }
+    printf ("@choose %d\n", done);
   } else if (text[0] == 'a' && call) {
     cui_call_accept (call);
     puts ("@accept");
