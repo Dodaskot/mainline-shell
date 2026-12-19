@@ -15,7 +15,7 @@ bp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bp)
 
 FEDORA_KEY = "4f50a6114cd5c6976a7f1179655a4b02f577861e"
-REVISION = 2
+REVISION = 3
 # A GTK client can connect while Xvfb resets as the preceding test closes
 # its display. Keep the same server alive for the complete Phosh suite.
 PHOSH_XVFB = "xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'"
@@ -100,6 +100,15 @@ def fedora_recipe(text, item, patches):
             text,
             r"^%\{shrink:LC_ALL=C\.UTF-8 xvfb-run %meson_test\}$",
             "%{shrink:LC_ALL=C.UTF-8 " + PHOSH_XVFB + " %meson_test} --num-processes 1",
+        )
+    if name == "chatty":
+        # The SIM contacts helper and its session autostart entry.
+        text = replace_once(
+            text,
+            r"^%\{_sysconfdir\}/xdg/autostart/sm\.puri\.Chatty-daemon\.desktop$",
+            "%{_sysconfdir}/xdg/autostart/sm.puri.Chatty-daemon.desktop\n"
+            "%{_sysconfdir}/xdg/autostart/sm.puri.Chatty-sim-contacts.desktop\n"
+            "%{_libexecdir}/chatty-sim-contacts",
         )
     declarations = ["BuildRequires: patch"]
     commands = []

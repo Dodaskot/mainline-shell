@@ -61,8 +61,8 @@ both line preference schemas.
   and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
-  series before refreshing the source pins. Fedora uses a local `.a22x2`
-  release and Arch appends `.2` to pkgrel. Output packages are local,
+  series before refreshing the source pins. Fedora uses a local `.a22x3`
+  release and Arch appends `.3` to pkgrel. Output packages are local,
   unsigned test artifacts. Keep the matching install list and hashes with
   the files.
 * Phosh Mobile Settings comes from each distribution. The test selects GTK
@@ -290,6 +290,94 @@ exercise secondary and primary locks together, check both Phosh states
 and confirm that no calls, SMS or data profile changes occur. These
 checks do not issue PIN commands or test physical SIMs.
 
+## Dual-SIM labels and choices
+
+Revisions: Debian 8, Ubuntu 7, Fedora `.a22x3`, Arch `.3`. All four UI
+projects name a line "SIM n · Operator" and use the short "SIM n" where
+space is tight (call history, message bubbles, conversation list, the
+SIM button of Chats). The number is the primary slot when the modem
+reports two or more SIM slots. A service that publishes one modem object
+per SIM without slots may end the model with "SIM n" (the older A22x
+service: "MT6833 · SIM 2"); that digit is used. Calls, Chats and the SIM
+contacts helper give the remaining line of two the lowest free number in
+natural object path order. Settings numbers a line only when the other
+line has a known number. The operator is the SIM's service provider name,
+else the registered network, else none. The model is not shown when a
+SIM number or operator is known. Labels follow slot, model and operator
+changes; an operator that the SIM reports minutes after startup updates
+the labels live. No label contains a subscriber number or identifier.
+None of this needs the A22x service; it reads only ModemManager
+properties.
+
+Calls asks for the line like a dual-SIM phone. A dial from the dial
+pad, history, contacts or a `tel:` link without a usable line choice
+opens "Call With" with one button per available line and "Remember this
+choice". The window menu has "SIM for Calls" with "Ask every time" and
+one entry per line. It writes the existing voice line preference. A call
+back from the history uses the line of that call while it is present
+(same Calls session). Otherwise it asks and never uses the default line
+in its place. A line that disappears while the dialog is open is never
+replaced by another.
+
+Chats shows a SIM button left of the send button in every SMS
+conversation, including a new one, when two lines are available. It
+preselects the line the conversation arrived on, else the preferred SMS
+line. The choice lasts for the conversation in the current session.
+
+Settings uses adaptive `AdwDialog` windows for SIM lock, network mode
+and network selection. Turning on mobile data on a line that is not the
+data line asks "Use SIM n · Operator for mobile data?". The confirmation
+changes the data line exactly like the data line selector (NM route and
+DNS priorities) and then enables the line's profile. The A22x service
+moves data by this preference and refuses a bare activation of the other
+line. ModemManager core errors are shown as readable, translated text.
+Ukrainian translations cover the new strings of all four series. The
+upstream Ukrainian "2G, 3G, 4G? 5G" typo is fixed.
+
+### SIM card contacts
+
+Chatty installs `chatty-sim-contacts` in its libexec directory and the
+autostart entry `sm.puri.Chatty-sim-contacts.desktop`. With the optional
+service interface `org.a22x.Modem.SimPhonebook` (`List () -> a(ss)`,
+`Revision`) on a modem object, it keeps one Evolution Data Server
+address book per SIM named like the line, for example "SIM 1 · Operator".
+Calls and Chats show these contacts through EDS. The book is rewritten
+from the SIM when the entries change; edits made to it locally are lost
+at the next change. Only a SHA-256 digest of the entries is stored in
+`$XDG_STATE_HOME/chatty/sim-contacts.ini`. Without the interface, or
+when the service denies `List` to the user, the helper stays idle and
+creates nothing. To undo, stop the helper and delete
+`~/.config/evolution/sources/a22x-sim-contacts-slot*.source`.
+
+### Порівняння з Android
+
+Зроблено зараз:
+
+* Мітки ліній «SIM 1 · Оператор» / «SIM 2 · Оператор» з SIM у Settings,
+  Calls, Chatty, сповіщеннях і вхідному дзвінку Phosh (мітку дає Calls).
+* Вибір SIM при дзвінку («Дзвонити з», «Запам'ятати вибір») і
+  «SIM для дзвінків: Питати щоразу / SIM 1 / SIM 2» у меню Calls.
+* Позначка «SIM n» в історії дзвінків; передзвін з тієї самої SIM, а
+  якщо її немає — питання (без тихої підміни).
+* Перемикач SIM біля кнопки надсилання в Chatty, відповідь із SIM,
+  на яку прийшла розмова; «SIM n» у списку розмов і біля повідомлень.
+* Типова SIM для SMS (наявна з 0007) і для даних (Settings), запит
+  «Використовувати SIM n для мобільних даних?».
+* Контакти з SIM-карток як окремі адресні книги (через службу модема).
+
+Ще не зроблено:
+
+* Власні імена й кольори SIM (SIM-менеджер Android), увімкнення і
+  вимкнення окремої SIM, автоматичне перемикання даних під час дзвінка.
+* Типова SIM для конкретного контакту і «Подзвонити з іншої SIM» у
+  картці контакту; збереження SIM розмови Chatty між сеансами.
+* Передзвін з тієї самої SIM після перезапуску Calls: історія зберігає
+  мітку, але не постійний ідентифікатор лінії.
+* Цифри 1/2 біля індикаторів сигналу в рядку стану Phosh (зараз
+  оператор лише в підказці) і окремі VoLTE/VoWiFi на кожну SIM.
+* Вибір SIM для MMS при двох лініях; запис контактів на SIM.
+* Підказка в Settings, що 5G працює лише на SIM для даних.
+
 ## Synthetic rollback check
 
 Prepare a previous and current source tree for each app. Previous versions
@@ -336,9 +424,10 @@ the profile update code and require libnm 1.44 or later for version IDs.
 These patches have no fixed modem number, device identifier or required
 vendor extension.
 
-A unique modem model supplies the displayed line label. Ambiguous names
-use session-local line numbers. An MM object path or its discovery order
-does not identify a physical slot. PIN prompts and data selection use
+Lines read "SIM n · Operator" (see "Dual-SIM labels and choices" below).
+Without a reported slot, a unique model or operator remains the label and
+ambiguous names use session-local line numbers. An MM object path or its
+discovery order alone does not identify a physical slot. PIN prompts and data selection use
 the same display labels as the device pages. An explicit data preference
 changes the saved IPv4 and IPv6 route and DNS priorities of eligible,
 SIM-bound NetworkManager profiles. Equal priorities require a choice.

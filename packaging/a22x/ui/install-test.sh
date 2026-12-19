@@ -72,6 +72,12 @@ if [ "$target" = debian-13 ]; then
     grep -F 'libjabber.so.0 =>' /tmp/chatty-libs
     [ -s /usr/lib/aarch64-linux-gnu/purple-2/libxmpp.so ]
 fi
+# Chatty ships the SIM contacts helper and starts it with the session.
+helper=$(dpkg-query -L chatty | grep -E '/chatty-sim-contacts$')
+[ -x "$helper" ]
+ldd "$helper" > /tmp/helper-libs
+if grep 'not found' /tmp/helper-libs; then exit 1; fi
+grep -Fx "Exec=$helper" /etc/xdg/autostart/sm.puri.Chatty-sim-contacts.desktop
 # libglib2.0-0t64 ships the trigger under the multiarch directory. A
 # runtime-only image can lack the /usr/bin link from development packages.
 compiler=/usr/lib/aarch64-linux-gnu/glib-2.0/glib-compile-schemas
