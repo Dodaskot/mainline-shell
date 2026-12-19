@@ -1,3 +1,9 @@
 0001-wwan-edit-roaming-and-data-priority-on-bound-profiles.patch
 0002-wwan-bind-pages-and-choices-to-current-subscriptions.patch
 0003-wwan-load-available-profiles-after-modem-startup.patch
+0004-wwan-label-lines-by-SIM-number-and-operator.patch
+0005-wwan-use-adaptive-dialogs.patch
+0006-wwan-ask-before-moving-mobile-data.patch
+0007-wwan-explain-modem-errors.patch
+0008-po-uk-translate-dual-SIM-WWAN-strings.patch
+0009-wwan-move-mobile-data-to-a-line-whose-data-was-off.patch

@@ -1,0 +1,229 @@
+Description: Ask before moving mobile data to another line
+ Turning on Mobile Data on a page whose line does not carry mobile data
+ used to start a connection on that line directly. Some dual SIM
+ modems refuse this, and the user could not tell why. As on other
+ phones, ask "Use SIM 2 · Operator for mobile data?" first. On
+ confirmation, change the profile priorities exactly like the data line
+ row and continue enabling data on that line. On cancellation, turn the
+ switch off again without any change. A single data line, an ongoing
+ change or a line without a bound profile keep the previous behavior.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+
+diff --git a/panels/wwan/cc-wwan-device-page.c b/panels/wwan/cc-wwan-device-page.c
+index de1d03f..eb10820 100644
+--- a/panels/wwan/cc-wwan-device-page.c
++++ b/panels/wwan/cc-wwan-device-page.c
+@@ -95,6 +95,8 @@ struct _CcWwanDevicePage
+    */
+   gboolean is_self_change;
+   gboolean is_retry;
++  /* Waiting for the user to move mobile data to this line */
++  gboolean asking_data_line;
+ };
+ 
+ G_DEFINE_TYPE (CcWwanDevicePage, cc_wwan_device_page, GTK_TYPE_BOX)
+@@ -107,6 +109,13 @@ enum {
+ 
+ static GParamSpec *properties[N_PROPS];
+ 
++enum {
++  REQUEST_DATA_LINE,
++  N_SIGNALS
++};
++
++static guint signals[N_SIGNALS];
++
+ #include "cc-wwan-slot-roaming.inc"
+ 
+ static void
+@@ -358,6 +367,9 @@ wwan_device_unlock_clicked_cb (CcWwanDevicePage *self)
+     }
+ }
+ 
++static void wwan_data_settings_apply (CcWwanDevicePage *self,
++                                      AdwSwitchRow     *data_row);
++
+ static void
+ wwan_data_settings_changed_cb (CcWwanDevicePage *self,
+                                GParamSpec       *pspec,
+@@ -376,6 +388,28 @@ wwan_data_settings_changed_cb (CcWwanDevicePage *self,
+       return;
+     }
+ 
++  /* Like other phones, turning on data for a line that does not carry
++   * mobile data asks first. The panel owns the data line choice. */
++  if (data_row == self->data_enable_row && adw_switch_row_get_active (data_row) && !self->asking_data_line)
++    {
++      gboolean handled = FALSE;
++
++      g_signal_emit (self, signals[REQUEST_DATA_LINE], 0, &handled);
++      if (handled)
++        {
++          self->asking_data_line = TRUE;
++          gtk_widget_set_sensitive (GTK_WIDGET (self->data_enable_row), FALSE);
++          return;
++        }
++    }
++
++  wwan_data_settings_apply (self, data_row);
++}
++
++static void
++wwan_data_settings_apply (CcWwanDevicePage *self,
++                          AdwSwitchRow     *data_row)
++{
+   if (cc_wwan_data_get_default_apn (self->wwan_data) == NULL)
+     {
+       wwan_data_show_apn_dialog (self);
+@@ -387,6 +421,35 @@ wwan_data_settings_changed_cb (CcWwanDevicePage *self,
+     }
+ }
+ 
++/**
++ * cc_wwan_device_page_finish_data_line:
++ * @accepted: whether this line now carries mobile data
++ *
++ * Complete a #CcWwanDevicePage::request-data-line request. A declined
++ * request turns the switch off again without changing anything.
++ */
++void
++cc_wwan_device_page_finish_data_line (CcWwanDevicePage *self,
++                                      gboolean          accepted)
++{
++  g_return_if_fail (CC_IS_WWAN_DEVICE_PAGE (self));
++
++  if (!self->asking_data_line)
++    return;
++  self->asking_data_line = FALSE;
++  gtk_widget_set_sensitive (GTK_WIDGET (self->data_enable_row), TRUE);
++  if (accepted && self->wwan_data && cc_wwan_device_subscription_ready (self->device)
++      && adw_switch_row_get_active (self->data_enable_row))
++    {
++      wwan_data_settings_apply (self, self->data_enable_row);
++      return;
++    }
++  g_signal_handlers_block_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
++  adw_switch_row_set_active (self->data_enable_row,
++                             self->wwan_data && cc_wwan_data_get_enabled (self->wwan_data));
++  g_signal_handlers_unblock_by_func (self->data_enable_row, wwan_data_settings_changed_cb, self);
++}
++
+ static void
+ wwan_network_settings_activated_cb (CcWwanDevicePage *self,
+                                     CcListRow        *row)
+@@ -591,6 +654,19 @@ cc_wwan_device_page_class_init (CcWwanDevicePageClass *klass)
+ 
+   g_object_class_install_properties (object_class, N_PROPS, properties);
+ 
++  /**
++   * CcWwanDevicePage::request-data-line:
++   *
++   * Emitted when the user turns on mobile data for this line. A handler
++   * that returns %TRUE asks the user and later calls
++   * cc_wwan_device_page_finish_data_line().
++   */
++  signals[REQUEST_DATA_LINE] = g_signal_new ("request-data-line",
++                                             G_TYPE_FROM_CLASS (klass),
++                                             G_SIGNAL_RUN_LAST,
++                                             0, g_signal_accumulator_true_handled, NULL, NULL,
++                                             G_TYPE_BOOLEAN, 0);
++
+   gtk_widget_class_set_template_from_resource (widget_class,
+                                                "/org/gnome/control-center/wwan/cc-wwan-device-page.ui");
+ 
+diff --git a/panels/wwan/cc-wwan-device-page.h b/panels/wwan/cc-wwan-device-page.h
+index 35fcd3b..365c282 100644
+--- a/panels/wwan/cc-wwan-device-page.h
++++ b/panels/wwan/cc-wwan-device-page.h
+@@ -37,5 +37,6 @@ CcWwanDevicePage *cc_wwan_device_page_new           (CcWwanDevice     *device,
+                                                      GtkWidget        *toast_overlay);
+ CcWwanDevice     *cc_wwan_device_page_get_device    (CcWwanDevicePage *self);
+ void cc_wwan_device_page_set_line_label (CcWwanDevicePage *self, const char *label);
++void cc_wwan_device_page_finish_data_line (CcWwanDevicePage *self, gboolean accepted);
+ 
+ G_END_DECLS
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 3bfed13..fbad941 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -565,6 +565,69 @@ refresh_devices (CcWwanPanel *self)
+   cc_wwan_panel_update_view (self);
+ }
+ 
++static void
++data_line_response_cb (AdwAlertDialog *dialog,
++                       const char     *response,
++                       CcWwanPanel    *self)
++{
++  CcWwanDevicePage *page = g_object_get_data (G_OBJECT (dialog), "page");
++  CcWwanDevice *device = g_object_get_data (G_OBJECT (dialog), "device");
++  gboolean accepted = g_strcmp0 (response, "switch") == 0 && cc_wwan_device_page_get_device (page) == device
++                      && wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), device) >= 0;
++
++  /* Promote the profiles of this line exactly like the data line row. */
++  if (accepted)
++    cc_wwan_data_item_activate_cb (self, device);
++  cc_wwan_device_page_finish_data_line (page, accepted);
++}
++
++/* Mobile data follows one line, as on other phones. Turning data on for
++ * another line asks before changing the preferred data line. */
++static gboolean
++wwan_panel_data_line_requested_cb (CcWwanPanel      *self,
++                                   CcWwanDevicePage *page)
++{
++  CcWwanDevice *device = cc_wwan_device_page_get_device (page);
++  g_autofree char *label = NULL;
++  g_autofree char *heading = NULL;
++  g_autofree char *body = NULL;
++  AdwDialog *dialog;
++
++  if (self->updating_data || self->changing_data || device == self->data_device
++      || g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) < 2
++      || wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), device) < 0)
++    return FALSE;
++
++  label = line_label (self, device);
++  /* Translators: %s is a line, such as "SIM 2 · Operator" */
++  heading = g_strdup_printf (_("Use %s for mobile data?"), label);
++  if (self->data_device)
++    {
++      g_autofree char *current = line_label (self, self->data_device);
++
++      /* Translators: both are lines, such as "SIM 1 · Operator" */
++      body = g_strdup_printf (_("Mobile data will switch from %s to %s."), current, label);
++    }
++  else
++    {
++      /* Translators: %s is a line, such as "SIM 2 · Operator" */
++      body = g_strdup_printf (_("Mobile data will use %s."), label);
++    }
++  dialog = adw_alert_dialog_new (heading, body);
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++                                  "cancel", _("_Cancel"),
++                                  "switch", _("_Switch"),
++                                  NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "switch", ADW_RESPONSE_SUGGESTED);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "switch");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++  g_object_set_data_full (G_OBJECT (dialog), "page", g_object_ref (page), g_object_unref);
++  g_object_set_data_full (G_OBJECT (dialog), "device", g_object_ref (device), g_object_unref);
++  g_signal_connect_object (dialog, "response", G_CALLBACK (data_line_response_cb), self, 0);
++  adw_dialog_present (dialog, GTK_WIDGET (page));
++  return TRUE;
++}
++
+ /* Operator names arrive after registration. Rebuild only for a new label. */
+ static void
+ relabel_devices (CcWwanPanel *self)
+@@ -604,6 +667,8 @@ wwan_panel_device_added_cb (CcWwanPanel *self, GDBusObject *object)
+   page = cc_wwan_device_page_new (device, GTK_WIDGET (self->toast_overlay));
+   name = g_strdup_printf ("line-%u", self->next_line);
+   gtk_stack_add_named (self->devices_stack, GTK_WIDGET (page), name);
++  g_signal_connect_object (page, "request-data-line", G_CALLBACK (wwan_panel_data_line_requested_cb),
++                           self, G_CONNECT_SWAPPED);
+   g_signal_connect_object (device, "notify::has-data", G_CALLBACK (cc_wwan_panel_update_data_connections),
+                            self, G_CONNECT_SWAPPED);
+   g_signal_connect_object (device, "notify::operator-name", G_CALLBACK (relabel_devices),

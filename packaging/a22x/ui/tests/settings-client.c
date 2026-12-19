@@ -93,6 +93,13 @@ command (GIOChannel *channel, GIOCondition condition, gpointer unused)
                     gtk_stack_get_visible_child_name (GTK_STACK (main)));
         }
         puts ("");
+    } else if (line[0] == 'L') {
+        /* Older services name the second subscription in the model. */
+        gboolean ok = line_slot_from_model ("MT6833 · SIM 2") == 2 && line_slot_from_model ("SIM1") == 1
+                      && line_slot_from_model ("Line 2") == 0 && line_slot_from_model ("MT6833") == 0
+                      && line_slot_from_model ("Modem SIM 12") == 0 && line_slot_from_model ("ESIM 2") == 0
+                      && line_slot_from_model (NULL) == 0;
+        puts (ok ? "@labels" : "@bad-labels");
     } else {
         puts ("@unsupported");
     }

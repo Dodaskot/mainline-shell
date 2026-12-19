@@ -1,0 +1,98 @@
+Description: Ukrainian translations for the dual SIM WWAN strings
+ Translate the strings added by the A22x WWAN patches and fix the
+ upstream typo "2G, 3G, 4G? 5G (бажаний)" in the network mode list.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+
+diff --git a/po/uk.po b/po/uk.po
+index c311fd6..9074f39 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -8954,7 +8954,85 @@ msgstr "Лише 5G"
+ 
+ #: panels/wwan/cc-wwan-device.c:1038
+ msgid "2G, 3G, 4G, 5G (Preferred)"
+-msgstr "2G, 3G, 4G? 5G (бажаний)"
++msgstr "2G, 3G, 4G, 5G (бажаний)"
++
++#. A22x dual SIM additions to the WWAN panel.
++msgid "Choose a line"
++msgstr "Виберіть лінію"
++
++msgid "Preferred line for future mobile data connections"
++msgstr "SIM, що використовуватиметься для мобільних даних"
++
++msgid "Could not confirm the mobile data preference"
++msgstr "Не вдалося підтвердити вибір SIM для мобільних даних"
++
++#, c-format
++msgid "Line %u"
++msgstr "Лінія %u"
++
++#, c-format
++msgid "SIM %u"
++msgstr "SIM %u"
++
++#, c-format
++msgid "Please provide PIN code for %s"
++msgstr "Будь ласка, вкажіть PIN-код для %s"
++
++#, c-format
++msgid "Please provide PUK code for %s"
++msgstr "Будь ласка, вкажіть PUK-код для %s"
++
++#, c-format
++msgid "Use %s for mobile data?"
++msgstr "Використовувати %s для мобільних даних?"
++
++#, c-format
++msgid "Mobile data will switch from %s to %s."
++msgstr "Мобільні дані буде перемкнено з %s на %s."
++
++#, c-format
++msgid "Mobile data will use %s."
++msgstr "Для мобільних даних використовуватиметься %s."
++
++msgid "_Switch"
++msgstr "_Перемкнути"
++
++#, c-format
++msgid "Could not change the network mode: %s"
++msgstr "Не вдалося змінити режим мережі: %s"
++
++msgid "The modem could not complete the operation"
++msgstr "Модем не зміг виконати операцію"
++
++msgid "The operation was interrupted"
++msgstr "Операцію перервано"
++
++msgid "Not supported by this modem or SIM"
++msgstr "Не підтримується цим модемом або SIM-карткою"
++
++msgid "Not allowed to change this setting"
++msgstr "Немає дозволу змінювати цей параметр"
++
++msgid "The modem did not accept this value"
++msgstr "Модем не прийняв це значення"
++
++msgid "Another operation is in progress. Try again shortly."
++msgstr "Виконується інша операція. Спробуйте трохи пізніше."
++
++msgid "Not possible in the current state of this line. Try again shortly."
++msgstr "Неможливо в поточному стані цієї лінії. Спробуйте трохи пізніше."
++
++msgid "Not possible while connected"
++msgstr "Неможливо під час з'єднання"
++
++msgid "Too many requests. Try again later."
++msgstr "Забагато запитів. Спробуйте пізніше."
++
++msgid "Temporarily unavailable. Try again later."
++msgstr "Тимчасово недоступно. Спробуйте пізніше."
++
++msgid "Not possible in the current state of this SIM"
++msgstr "Неможливо в поточному стані цієї SIM-картки"
+ 
+ #: panels/wwan/cc-wwan-device.c:1040
+ msgid "2G, 3G, 4G (Preferred), 5G"

@@ -221,6 +221,10 @@ def exercise(build, native, program):
         locked = "Line 1:1:2:Line 1:0:0:sim-lock-view"
         blocked = "Line 1:1:1:Line 1:0:0:settings-view"
         with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            assert ui.ask("L") == "labels"
+            print("PASS SIM numbers from older service models")
+            # Without SIM slots, operator names or a "SIM n" model, the
+            # replay lines keep their unique model names.
             assert_row(ui, [a, b])
             assert ui.ask("d2") == "unavailable" and not network.writes
             print("PASS reverse discovery, no implicit data profile")

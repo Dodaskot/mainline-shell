@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:46:11 +0100
+Subject: [PATCH] wwan: move mobile data to a line whose data was off
+
+Description: Ask before moving mobile data also when the other line's data is off.
+ Turning on "Mobile data" on a line that is not the data line asks
+ "Use SIM n for mobile data?" even while this line's profile is not yet
+ enabled. After the confirmation the profile is enabled and, once it is
+ a data choice, promoted exactly like the data line selector (route and
+ DNS priorities). The modem service moves data by this preference and
+ refuses a bare activation of the line that is not the data line.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ panels/wwan/cc-wwan-panel.c | 35 ++++++++++++++++++++++++++++-------
+ 1 file changed, 28 insertions(+), 7 deletions(-)
+
+diff --git a/panels/wwan/cc-wwan-panel.c b/panels/wwan/cc-wwan-panel.c
+index 20b208e..c83bc6c 100644
+--- a/panels/wwan/cc-wwan-panel.c
++++ b/panels/wwan/cc-wwan-panel.c
+@@ -63,6 +63,8 @@ struct _CcWwanPanel
+ 
+   /* The default device that will be used for data */
+   CcWwanDevice *data_device;
++  /* A line the user chose for data before its profile was enabled */
++  CcWwanDevice *pending_data_device;
+   gboolean updating_data;
+   gboolean changing_data;
+   guint next_line;
+@@ -546,6 +548,15 @@ cc_wwan_panel_update_data_connections (CcWwanPanel *self)
+   gtk_widget_set_visible (GTK_WIDGET (self->data_sim_select_listbox),
+                           g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) > 1);
+   self->updating_data = FALSE;
++
++  if (self->pending_data_device && !self->changing_data &&
++      wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), self->pending_data_device) >= 0)
++    {
++      CcWwanDevice *pending = self->pending_data_device;
++
++      g_clear_weak_pointer (&self->pending_data_device);
++      cc_wwan_data_item_activate_cb (self, pending);
++    }
+ }
+ 
+ static void
+@@ -572,12 +583,17 @@ data_line_response_cb (AdwAlertDialog *dialog,
+ {
+   CcWwanDevicePage *page = g_object_get_data (G_OBJECT (dialog), "page");
+   CcWwanDevice *device = g_object_get_data (G_OBJECT (dialog), "device");
+-  gboolean accepted = g_strcmp0 (response, "switch") == 0 && cc_wwan_device_page_get_device (page) == device
+-                      && wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), device) >= 0;
+-
+-  /* Promote the profiles of this line exactly like the data line row. */
+-  if (accepted)
++  gboolean accepted = g_strcmp0 (response, "switch") == 0 && cc_wwan_device_page_get_device (page) == device;
++  gboolean listed = wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), device) >= 0;
++
++  /* Promote the profiles of this line exactly like the data line row.
++   * A line whose data was off joins the choice once its profile is
++   * enabled; promote it then. The service moves data by this preference
++   * and refuses a bare activation of the other line. */
++  if (accepted && listed)
+     cc_wwan_data_item_activate_cb (self, device);
++  else if (accepted)
++    g_set_weak_pointer (&self->pending_data_device, device);
+   cc_wwan_device_page_finish_data_line (page, accepted);
+ }
+ 
+@@ -593,9 +609,13 @@ wwan_panel_data_line_requested_cb (CcWwanPanel      *self,
+   g_autofree char *body = NULL;
+   AdwDialog *dialog;
+ 
++  /* Ask also when this line's data is off: it is then not yet a choice,
++   * but turning it on must still move the data preference. */
+   if (self->updating_data || self->changing_data || device == self->data_device
+-      || g_list_model_get_n_items (G_LIST_MODEL (self->data_devices)) < 2
+-      || wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), device) < 0)
++      || !cc_wwan_device_get_data (device)
++      || !cc_wwan_data_get_priority_profile (cc_wwan_device_get_data (device))
++      || g_list_model_get_n_items (G_LIST_MODEL (self->data_devices))
++         + (wwan_model_get_item_index (G_LIST_MODEL (self->data_devices), device) >= 0 ? 0 : 1) < 2)
+     return FALSE;
+ 
+   label = line_label (self, device);
+@@ -838,6 +858,7 @@ cc_wwan_panel_dispose (GObject *object)
+ 
+   g_clear_object (&self->devices);
+   g_clear_object (&self->data_devices);
++  g_clear_weak_pointer (&self->pending_data_device);
+   g_clear_object (&self->data_devices_name_list);
+   g_clear_object (&self->mm_manager);
+   g_clear_object (&self->nm_client);
