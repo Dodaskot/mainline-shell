@@ -1,0 +1,695 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dodaskot <Dodaskot@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:30:32 +0100
+Subject: [PATCH] Show the contacts stored on the SIM cards
+
+Description: Show the contacts stored on each SIM card in Chats and Calls, like a
+ dual-SIM phone. A small session helper reads the optional modem service
+ interface org.a22x.Modem.SimPhonebook (List () -> a(ss), Revision) and
+ keeps one Evolution Data Server address book per SIM, named
+ "SIM n · Operator". The SIM number and operator follow the line label
+ rule of Calls, Chatty and Settings. The book is rewritten from the SIM
+ when the revision or entries change; local edits to it are not kept.
+ Only a digest of the entries is stored, never names or numbers. Without
+ the interface the helper stays idle and changes nothing. It starts with
+ the session from the XDG autostart directory.
+Author: Dodaskot <Dodaskot@users.noreply.github.com>
+Forwarded: no
+Last-Update: 2026-12-19
+---
+ data/meson.build                            |  11 +
+ data/sm.puri.Chatty-sim-contacts.desktop.in |   8 +
+ src/chatty-sim-contacts.c                   | 603 ++++++++++++++++++++
+ src/meson.build                             |  12 +
+ 4 files changed, 634 insertions(+)
+ create mode 100644 data/sm.puri.Chatty-sim-contacts.desktop.in
+ create mode 100644 src/chatty-sim-contacts.c
+
+diff --git a/data/meson.build b/data/meson.build
+index f697d0b..0f5a047 100644
+--- a/data/meson.build
++++ b/data/meson.build
+@@ -27,6 +27,17 @@ desktop_file = i18n.merge_file(
+   install_dir: join_paths(get_option('sysconfdir'), 'xdg/autostart')
+ )
+ 
++sim_contacts_data = configuration_data()
++sim_contacts_data.set('HELPER', join_paths(get_option('prefix'), get_option('libexecdir'),
++                                           'chatty-sim-contacts'))
++configure_file(
++  input: 'sm.puri.Chatty-sim-contacts.desktop.in',
++  output: '@0@-sim-contacts.desktop'.format(app_id),
++  configuration: sim_contacts_data,
++  install: true,
++  install_dir: join_paths(get_option('sysconfdir'), 'xdg/autostart')
++)
++
+ desktop_utils = find_program('desktop-file-validate', required: false)
+ if desktop_utils.found()
+   test('Validate desktop file', desktop_utils,
+diff --git a/data/sm.puri.Chatty-sim-contacts.desktop.in b/data/sm.puri.Chatty-sim-contacts.desktop.in
+new file mode 100644
+index 0000000..20e4276
+--- /dev/null
++++ b/data/sm.puri.Chatty-sim-contacts.desktop.in
+@@ -0,0 +1,8 @@
++[Desktop Entry]
++Name=SIM card contacts
++Comment=Show the contacts stored on the SIM cards in Chats and Calls
++Exec=@HELPER@
++Terminal=false
++Type=Application
++NoDisplay=true
++X-GNOME-AutoRestart=false
+diff --git a/src/chatty-sim-contacts.c b/src/chatty-sim-contacts.c
+new file mode 100644
+index 0000000..96a7247
+--- /dev/null
++++ b/src/chatty-sim-contacts.c
+@@ -0,0 +1,603 @@
++/* chatty-sim-contacts.c
++ *
++ * Copyright 2026 Dodaskot
++ *
++ * Show the contacts stored on each SIM card in Chatty and Calls, like a
++ * dual-SIM phone does. A modem service may offer the optional interface
++ * org.a22x.Modem.SimPhonebook with List () -> a(ss) (name, number) and a
++ * Revision property. Each SIM gets its own Evolution Data Server address
++ * book "SIM 1 · Operator". It is rewritten from the SIM whenever the
++ * revision changes; local edits to it are not kept. Without the interface
++ * the helper stays idle and changes nothing.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#define G_LOG_DOMAIN "chatty-sim-contacts"
++
++#include <libebook/libebook.h>
++#include <libedataserver/libedataserver.h>
++#include <locale.h>
++#include <string.h>
++
++#define MM_NAME       "org.freedesktop.ModemManager1"
++#define MM_PATH       "/org/freedesktop/ModemManager1"
++#define MM_MODEM      "org.freedesktop.ModemManager1.Modem"
++#define MM_MODEM_3GPP "org.freedesktop.ModemManager1.Modem.Modem3gpp"
++#define MM_SIM        "org.freedesktop.ModemManager1.Sim"
++#define PHONEBOOK     "org.a22x.Modem.SimPhonebook"
++#define SOURCE_PREFIX "a22x-sim-contacts-slot"
++#define RETRY_SECONDS 30
++
++typedef struct {
++  GDBusObjectManager *manager;
++  ESourceRegistry    *registry;
++  GHashTable         *pending; /* object path -> TRUE */
++  GHashTable         *denied;  /* object paths whose List () is not allowed */
++  guint               sim_watch;
++  guint               sync_id;
++  guint               retry_id;
++  GKeyFile           *state;
++  char               *state_path;
++} Helper;
++
++static Helper helper;
++
++
++/* "SIM 2" at the end of a model names the slot on services that publish
++ * one modem object per SIM without SimSlots. */
++static guint
++model_slot_number (const char *model)
++{
++  g_autofree char *text = g_strdup (model);
++  gsize len;
++  guint digit;
++
++  if (!text)
++    return 0;
++  g_strchomp (text);
++  len = strlen (text);
++  if (len < 4 || !g_ascii_isdigit (text[len - 1]) || text[len - 1] == '0')
++    return 0;
++  digit = text[len - 1] - '0';
++  text[--len] = '\0';
++  while (len > 0 && text[len - 1] == ' ')
++    text[--len] = '\0';
++  if (len < 3 || !g_str_has_suffix (text, "SIM"))
++    return 0;
++  if (len > 3 && g_ascii_isalnum (text[len - 4]))
++    return 0;
++  return digit;
++}
++
++
++static GVariant *
++cached (GDBusObject *object,
++        const char  *interface,
++        const char  *property)
++{
++  g_autoptr (GDBusInterface) iface = g_dbus_object_get_interface (object, interface);
++
++  if (!iface)
++    return NULL;
++  return g_dbus_proxy_get_cached_property (G_DBUS_PROXY (iface), property);
++}
++
++
++static guint
++modem_slot (GDBusObject *object)
++{
++  g_autoptr (GVariant) slots = cached (object, MM_MODEM, "SimSlots");
++  g_autoptr (GVariant) primary = cached (object, MM_MODEM, "PrimarySimSlot");
++  g_autoptr (GVariant) model = cached (object, MM_MODEM, "Model");
++
++  if (slots && g_variant_is_of_type (slots, G_VARIANT_TYPE ("ao")) &&
++      g_variant_n_children (slots) > 1 && primary &&
++      g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) && g_variant_get_uint32 (primary) > 0)
++    return g_variant_get_uint32 (primary);
++  if (model && g_variant_is_of_type (model, G_VARIANT_TYPE_STRING))
++    return model_slot_number (g_variant_get_string (model, NULL));
++  return 0;
++}
++
++
++static int
++compare_paths (gconstpointer a,
++               gconstpointer b)
++{
++  const char *path_a = g_dbus_object_get_object_path (*(GDBusObject **) a);
++  const char *path_b = g_dbus_object_get_object_path (*(GDBusObject **) b);
++  g_autofree char *key_a = g_utf8_collate_key_for_filename (path_a, -1);
++  g_autofree char *key_b = g_utf8_collate_key_for_filename (path_b, -1);
++
++  return strcmp (key_a, key_b);
++}
++
++
++/* The same rule as the line labels of Calls, Chatty and Settings: the
++ * reported slot, else the lowest free number in object order. */
++static guint
++slot_of (GDBusObject *wanted)
++{
++  g_autolist (GDBusObject) objects = g_dbus_object_manager_get_objects (helper.manager);
++  g_autoptr (GPtrArray) modems = g_ptr_array_new ();
++  guint64 used = 0;
++
++  for (GList *l = objects; l; l = l->next) {
++    g_autoptr (GDBusInterface) modem = g_dbus_object_get_interface (l->data, MM_MODEM);
++
++    if (modem)
++      g_ptr_array_add (modems, l->data);
++  }
++  g_ptr_array_sort (modems, compare_paths);
++
++  for (guint i = 0; i < modems->len; i++) {
++    guint slot = modem_slot (modems->pdata[i]);
++
++    if (slot > 0 && slot < 64)
++      used |= G_GUINT64_CONSTANT (1) << slot;
++  }
++  for (guint i = 0; i < modems->len; i++) {
++    guint slot = modem_slot (modems->pdata[i]);
++
++    if (!slot) {
++      for (slot = 1; slot < 64 && (used & (G_GUINT64_CONSTANT (1) << slot)); slot++);
++      if (slot >= 64)
++        return 0;
++      used |= G_GUINT64_CONSTANT (1) << slot;
++    }
++    if (modems->pdata[i] == wanted)
++      return slot;
++  }
++  return 0;
++}
++
++
++static char *
++operator_of (GDBusObject *object)
++{
++  g_autoptr (GVariant) sim = cached (object, MM_MODEM, "Sim");
++  g_autoptr (GVariant) network = cached (object, MM_MODEM_3GPP, "OperatorName");
++  GDBusConnection *bus = g_dbus_object_manager_client_get_connection (G_DBUS_OBJECT_MANAGER_CLIENT (helper.manager));
++
++  if (sim && g_variant_is_of_type (sim, G_VARIANT_TYPE_OBJECT_PATH) &&
++      g_strcmp0 (g_variant_get_string (sim, NULL), "/") != 0) {
++    g_autoptr (GVariant) reply = NULL;
++    g_autoptr (GVariant) value = NULL;
++
++    reply = g_dbus_connection_call_sync (bus, MM_NAME, g_variant_get_string (sim, NULL),
++                                         "org.freedesktop.DBus.Properties", "Get",
++                                         g_variant_new ("(ss)", MM_SIM, "OperatorName"),
++                                         G_VARIANT_TYPE ("(v)"),
++                                         G_DBUS_CALL_FLAGS_NO_AUTO_START, 5000, NULL, NULL);
++    if (reply)
++      g_variant_get (reply, "(v)", &value);
++    if (value && g_variant_is_of_type (value, G_VARIANT_TYPE_STRING)) {
++      g_autofree char *name = g_strstrip (g_variant_dup_string (value, NULL));
++
++      if (*name)
++        return g_steal_pointer (&name);
++    }
++  }
++  if (network && g_variant_is_of_type (network, G_VARIANT_TYPE_STRING) &&
++      *g_variant_get_string (network, NULL))
++    return g_variant_dup_string (network, NULL);
++  return NULL;
++}
++
++
++static void
++save_state (void)
++{
++  g_autoptr (GError) error = NULL;
++  g_autofree char *dir = g_path_get_dirname (helper.state_path);
++
++  g_mkdir_with_parents (dir, 0700);
++  if (!g_key_file_save_to_file (helper.state, helper.state_path, &error))
++    g_warning ("Could not save the SIM contacts state: %s", error->message);
++}
++
++
++static ESource *
++ensure_source (guint       slot,
++               const char *label,
++               gboolean   *created,
++               GError    **error)
++{
++  g_autofree char *uid = g_strdup_printf (SOURCE_PREFIX "%u", slot);
++  g_autoptr (ESource) source = e_source_registry_ref_source (helper.registry, uid);
++  ESourceBackend *backend;
++
++  if (source) {
++    if (g_strcmp0 (e_source_get_display_name (source), label) != 0) {
++      e_source_set_display_name (source, label);
++      if (e_source_get_writable (source) && !e_source_write_sync (source, NULL, error))
++        return NULL;
++    }
++    return g_steal_pointer (&source);
++  }
++
++  *created = TRUE;
++  source = e_source_new_with_uid (uid, NULL, error);
++  if (!source)
++    return NULL;
++  e_source_set_parent (source, "local-stub");
++  e_source_set_display_name (source, label);
++  backend = e_source_get_extension (source, E_SOURCE_EXTENSION_ADDRESS_BOOK);
++  e_source_backend_set_backend_name (backend, "local");
++  if (!e_source_registry_commit_source_sync (helper.registry, source, NULL, error))
++    return NULL;
++  g_clear_object (&source);
++  /* Use the instance the registry tracks. */
++  source = e_source_registry_ref_source (helper.registry, uid);
++  if (!source)
++    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "address book not registered");
++  return g_steal_pointer (&source);
++}
++
++
++static gboolean
++write_book (ESource   *source,
++            guint      slot,
++            GVariant  *entries,
++            GError   **error)
++{
++  g_autoptr (EBookClient) client = NULL;
++  g_autoptr (EBookQuery) query = e_book_query_any_field_contains ("");
++  g_autofree char *sexp = e_book_query_to_string (query);
++  g_autoslist (GObject) contacts = NULL;
++  GSList *uids = NULL;
++  GVariantIter iter;
++  const char *name, *number;
++  guint index = 0;
++  gboolean ok;
++
++  client = E_BOOK_CLIENT (e_book_client_connect_sync (source, 30, NULL, error));
++  if (!client)
++    return FALSE;
++
++  if (!e_book_client_get_contacts_uids_sync (client, sexp, &uids, NULL, error))
++    return FALSE;
++  if (uids) {
++    ok = e_book_client_remove_contacts_sync (client, uids, E_BOOK_OPERATION_FLAG_NONE, NULL, error);
++    g_slist_free_full (uids, g_free);
++    if (!ok)
++      return FALSE;
++  }
++
++  g_variant_iter_init (&iter, entries);
++  while (g_variant_iter_next (&iter, "(&s&s)", &name, &number)) {
++    g_autofree char *uid = NULL;
++    EContact *contact;
++
++    if (!*number)
++      continue;
++    contact = e_contact_new ();
++    uid = g_strdup_printf ("sim%u-%u", slot, index++);
++    e_contact_set (contact, E_CONTACT_UID, uid);
++    e_contact_set (contact, E_CONTACT_FULL_NAME, *name ? name : number);
++    e_contact_set (contact, E_CONTACT_PHONE_MOBILE, number);
++    contacts = g_slist_prepend (contacts, contact);
++  }
++  if (!contacts)
++    return TRUE;
++  contacts = g_slist_reverse (contacts);
++  return e_book_client_add_contacts_sync (client, contacts, E_BOOK_OPERATION_FLAG_NONE,
++                                          NULL, NULL, error);
++}
++
++
++static void schedule_sync (const char *path, guint seconds);
++
++
++static void
++sync_object (GDBusObject *object)
++{
++  g_autoptr (GDBusInterface) book = g_dbus_object_get_interface (object, PHONEBOOK);
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GVariant) entries = NULL;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (ESource) source = NULL;
++  g_autofree char *operator_name = NULL;
++  g_autofree char *label = NULL;
++  g_autofree char *group = NULL;
++  g_autofree char *digest = NULL;
++  g_autofree char *saved = NULL;
++  gboolean created = FALSE;
++  guint slot;
++
++  if (!book || g_hash_table_contains (helper.denied, g_dbus_object_get_object_path (object)))
++    return;
++  slot = slot_of (object);
++  if (!slot)
++    return;
++
++  reply = g_dbus_proxy_call_sync (G_DBUS_PROXY (book), "List", NULL,
++                                  G_DBUS_CALL_FLAGS_NO_AUTO_START, 30000, NULL, &error);
++  if (!reply || !g_variant_is_of_type (reply, G_VARIANT_TYPE ("(a(ss))"))) {
++    g_autofree char *remote = error ? g_dbus_error_get_remote_error (error) : NULL;
++
++    /* The service may reserve the phone book for some users. Stay quiet
++     * and do not retry until the service restarts. */
++    if (g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED) ||
++        (remote && (g_str_has_suffix (remote, ".AccessDenied") ||
++                    g_str_has_suffix (remote, ".Unauthorized") ||
++                    g_str_has_suffix (remote, ".NotAuthorized")))) {
++      g_debug ("SIM %u phone book is not available to this user", slot);
++      g_hash_table_add (helper.denied, g_strdup (g_dbus_object_get_object_path (object)));
++      return;
++    }
++    g_debug ("SIM %u phone book not readable yet: %s", slot, error ? error->message : "type");
++    schedule_sync (g_dbus_object_get_object_path (object), RETRY_SECONDS);
++    return;
++  }
++  entries = g_variant_get_child_value (reply, 0);
++
++  operator_name = operator_of (object);
++  /* The line label rule of Calls, Chatty and Settings. */
++  label = operator_name ? g_strdup_printf ("SIM %u · %s", slot, operator_name)
++                        : g_strdup_printf ("SIM %u", slot);
++
++  /* Only a digest of the entries is kept, never names or numbers. */
++  {
++    g_autofree char *printed = g_variant_print (entries, FALSE);
++
++    digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, printed, -1);
++  }
++  group = g_strdup_printf ("slot%u", slot);
++  saved = g_key_file_get_string (helper.state, group, "digest", NULL);
++
++  source = ensure_source (slot, label, &created, &error);
++  if (!source) {
++    g_warning ("Could not create the address book for SIM %u: %s", slot, error->message);
++    schedule_sync (g_dbus_object_get_object_path (object), RETRY_SECONDS);
++    return;
++  }
++  if (!created && g_strcmp0 (saved, digest) == 0)
++    return;
++
++  if (!write_book (source, slot, entries, &error)) {
++    g_warning ("Could not update the contacts of SIM %u: %s", slot, error->message);
++    schedule_sync (g_dbus_object_get_object_path (object), RETRY_SECONDS);
++    return;
++  }
++  g_key_file_set_string (helper.state, group, "digest", digest);
++  save_state ();
++  g_message ("Updated %" G_GSIZE_FORMAT " contacts from SIM %u", g_variant_n_children (entries), slot);
++}
++
++
++/* Operator names arrive minutes after the phone book. Rename existing
++ * books only, without reading the SIM again. */
++static void
++relabel_all (void)
++{
++  g_autolist (GDBusObject) objects = NULL;
++
++  if (!helper.manager || !helper.registry)
++    return;
++  objects = g_dbus_object_manager_get_objects (helper.manager);
++  for (GList *l = objects; l; l = l->next) {
++    g_autoptr (GDBusInterface) book = g_dbus_object_get_interface (l->data, PHONEBOOK);
++    g_autoptr (ESource) source = NULL;
++    g_autofree char *uid = NULL;
++    g_autofree char *operator_name = NULL;
++    g_autofree char *label = NULL;
++    guint slot;
++
++    if (!book || !(slot = slot_of (l->data)))
++      continue;
++    uid = g_strdup_printf (SOURCE_PREFIX "%u", slot);
++    source = e_source_registry_ref_source (helper.registry, uid);
++    if (!source)
++      continue;
++    operator_name = operator_of (l->data);
++    label = operator_name ? g_strdup_printf ("SIM %u · %s", slot, operator_name)
++                          : g_strdup_printf ("SIM %u", slot);
++    if (g_strcmp0 (e_source_get_display_name (source), label) != 0 && e_source_get_writable (source)) {
++      e_source_set_display_name (source, label);
++      e_source_write (source, NULL, NULL, NULL);
++    }
++  }
++}
++
++
++static gboolean
++run_sync (gpointer unused)
++{
++  g_autoptr (GList) paths = NULL;
++
++  helper.sync_id = 0;
++  if (!helper.manager || !helper.registry)
++    return G_SOURCE_REMOVE;
++
++  paths = g_hash_table_get_keys (helper.pending);
++  g_hash_table_steal_all (helper.pending);
++  for (GList *l = paths; l; l = l->next) {
++    g_autoptr (GDBusObject) object = g_dbus_object_manager_get_object (helper.manager, l->data);
++
++    if (object)
++      sync_object (object);
++    g_free (l->data);
++  }
++  return G_SOURCE_REMOVE;
++}
++
++
++static gboolean
++retry_cb (gpointer path)
++{
++  helper.retry_id = 0;
++  schedule_sync (path, 0);
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++schedule_sync (const char *path,
++               guint       seconds)
++{
++  if (seconds) {
++    if (!helper.retry_id)
++      helper.retry_id = g_timeout_add_seconds_full (G_PRIORITY_DEFAULT, seconds, retry_cb,
++                                                    g_strdup (path), g_free);
++    return;
++  }
++  g_hash_table_add (helper.pending, g_strdup (path));
++  /* Collect bursts of property changes into one update. */
++  if (!helper.sync_id)
++    helper.sync_id = g_timeout_add_seconds (2, run_sync, NULL);
++}
++
++
++static void
++schedule_all (void)
++{
++  g_autolist (GDBusObject) objects = NULL;
++
++  if (!helper.manager)
++    return;
++  objects = g_dbus_object_manager_get_objects (helper.manager);
++  for (GList *l = objects; l; l = l->next) {
++    g_autoptr (GDBusInterface) book = g_dbus_object_get_interface (l->data, PHONEBOOK);
++
++    if (book)
++      schedule_sync (g_dbus_object_get_object_path (l->data), 0);
++  }
++}
++
++
++static void
++properties_changed_cb (GDBusObjectManagerClient *manager,
++                       GDBusObjectProxy         *object,
++                       GDBusProxy               *proxy,
++                       GVariant                 *changed,
++                       const char * const       *invalidated,
++                       gpointer                  unused)
++{
++  const char *name = g_dbus_proxy_get_interface_name (proxy);
++  const char *slots[] = { "SimSlots", "PrimarySimSlot", "Model", "Sim", NULL };
++
++  if (g_strcmp0 (name, PHONEBOOK) == 0) {
++    schedule_sync (g_dbus_object_get_object_path (G_DBUS_OBJECT (object)), 0);
++  } else if (g_strcmp0 (name, MM_MODEM) == 0) {
++    /* Signal quality changes often. Only a new slot or SIM matters. */
++    for (guint i = 0; slots[i]; i++) {
++      g_autoptr (GVariant) value = g_variant_lookup_value (changed, slots[i], NULL);
++
++      if (value) {
++        schedule_all ();
++        return;
++      }
++    }
++  } else if (g_strcmp0 (name, MM_MODEM_3GPP) == 0) {
++    g_autoptr (GVariant) value = g_variant_lookup_value (changed, "OperatorName", NULL);
++
++    if (value)
++      relabel_all ();
++  }
++}
++
++
++static void
++sim_properties_changed_cb (GDBusConnection *bus,
++                           const char      *sender,
++                           const char      *path,
++                           const char      *interface,
++                           const char      *signal,
++                           GVariant        *parameters,
++                           gpointer         unused)
++{
++  g_autoptr (GVariant) changed = NULL;
++  g_autoptr (GVariant) value = NULL;
++
++  if (!g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(sa{sv}as)")))
++    return;
++  changed = g_variant_get_child_value (parameters, 1);
++  value = g_variant_lookup_value (changed, "OperatorName", NULL);
++  if (value)
++    relabel_all ();
++}
++
++
++static void
++manager_ready_cb (GObject      *object,
++                  GAsyncResult *result,
++                  gpointer      unused)
++{
++  g_autoptr (GError) error = NULL;
++
++  helper.manager = g_dbus_object_manager_client_new_for_bus_finish (result, &error);
++  if (!helper.manager) {
++    g_debug ("No modem objects: %s", error->message);
++    return;
++  }
++  g_signal_connect (helper.manager, "interface-proxy-properties-changed",
++                    G_CALLBACK (properties_changed_cb), NULL);
++  g_signal_connect_swapped (helper.manager, "object-added", G_CALLBACK (schedule_all), NULL);
++  g_signal_connect_swapped (helper.manager, "object-removed", G_CALLBACK (schedule_all), NULL);
++  g_signal_connect_swapped (helper.manager, "interface-added", G_CALLBACK (schedule_all), NULL);
++  schedule_all ();
++}
++
++
++static void
++modem_service_appeared_cb (GDBusConnection *bus,
++                           const char      *name,
++                           const char      *owner,
++                           gpointer         unused)
++{
++  g_clear_object (&helper.manager);
++  g_hash_table_remove_all (helper.denied);
++  if (!helper.sim_watch)
++    helper.sim_watch = g_dbus_connection_signal_subscribe (bus, owner, "org.freedesktop.DBus.Properties",
++                                                           "PropertiesChanged", NULL, MM_SIM,
++                                                           G_DBUS_SIGNAL_FLAGS_NONE,
++                                                           sim_properties_changed_cb, NULL, NULL);
++  g_dbus_object_manager_client_new (bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
++                                    MM_NAME, MM_PATH, NULL, NULL, NULL, NULL,
++                                    manager_ready_cb, NULL);
++}
++
++
++static void
++modem_service_vanished_cb (GDBusConnection *bus,
++                           const char      *name,
++                           gpointer         unused)
++{
++  g_clear_object (&helper.manager);
++  g_hash_table_remove_all (helper.pending);
++  if (helper.sim_watch)
++    g_dbus_connection_signal_unsubscribe (bus, helper.sim_watch);
++  helper.sim_watch = 0;
++}
++
++
++int
++main (int    argc,
++      char **argv)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GMainLoop) loop = NULL;
++
++  setlocale (LC_ALL, "");
++
++  helper.pending = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  helper.denied = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  helper.state = g_key_file_new ();
++  helper.state_path = g_build_filename (g_get_user_state_dir (), "chatty", "sim-contacts.ini", NULL);
++  g_key_file_load_from_file (helper.state, helper.state_path, G_KEY_FILE_NONE, NULL);
++
++  helper.registry = e_source_registry_new_sync (NULL, &error);
++  if (!helper.registry) {
++    g_warning ("No address book service: %s", error->message);
++    return 0;
++  }
++
++  g_bus_watch_name (G_BUS_TYPE_SYSTEM, MM_NAME, G_BUS_NAME_WATCHER_FLAGS_NONE,
++                    modem_service_appeared_cb, modem_service_vanished_cb, NULL, NULL);
++
++  loop = g_main_loop_new (NULL, FALSE);
++  g_main_loop_run (loop);
++  return 0;
++}
+diff --git a/src/meson.build b/src/meson.build
+index 4e954e0..1f3aae1 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -179,6 +179,18 @@ executable('chatty', chatty_sources,
+   dependencies: libchatty_dep,
+ )
+ 
++# Copies SIM card contacts from an optional modem service interface
++# into Evolution Data Server address books.
++executable('chatty-sim-contacts', 'chatty-sim-contacts.c',
++  install: true,
++  install_dir: get_option('libexecdir'),
++  dependencies: [
++    dependency('gio-2.0', version: '>= 2.78'),
++    dependency('libebook-1.2'),
++    dependency('libedataserver-1.2'),
++  ],
++)
++
+ 
+ if get_option('gtk_doc')
+ 

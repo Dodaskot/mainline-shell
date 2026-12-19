@@ -6,3 +6,7 @@
 0006-notifications-disambiguate-identical-senders-on-different-SIMs.patch
 0007-mm-revalidate-discovered-lines-and-prefer-SMS-independently.patch
 0008-chatty-distinguish-secondary-SIM-locks.patch
+0009-mm-label-SMS-lines-as-SIM-n-Operator.patch
+0010-message-bar-show-the-SIM-next-to-the-send-button.patch
+0011-po-Ukrainian-translations-for-the-dual-SIM-strings.patch
+0012-sim-contacts-show-the-contacts-stored-on-the-SIM-cards.patch

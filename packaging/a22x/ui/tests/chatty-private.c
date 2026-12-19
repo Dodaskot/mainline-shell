@@ -532,7 +532,13 @@ check_preference (ChattyMmAccount *self, const char *scenario)
       ChattyMmRoute *route = g_ptr_array_index (current, i);
       const char *model = mm_modem_get_model (route->device->modem);
 
-      g_assert_true (g_str_has_prefix (route->label, model));
+      /* Several lines show "SIM n", never the modem model. A single
+       * available line keeps the model unless a second modem is present. */
+      if (count > 1)
+        g_assert_true (g_str_has_prefix (route->label, "SIM ") && !strstr (route->label, model));
+      else
+        g_assert_true ((g_str_has_prefix (route->label, "SIM ") && !strstr (route->label, model)) ||
+                       g_strcmp0 (route->label, model) == 0);
       g_assert_true (chatty_mm_route_preferred (route) == (chosen->device == route->device));
     }
   }
