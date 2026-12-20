@@ -1,0 +1,72 @@
+Description: Read the updated caller ID from the ModemManager proxy
+ A notify signal supplies a property description. Read the new value
+ from the proxy, just as when the call first appears.
+Forwarded: no
+Last-Update: 2026-12-20
+
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -53,10 +53,11 @@
+ static GParamSpec *props[PROP_LAST_PROP];
+
+ static void
+-notify_id_cb (CallsMMCall *self,
+-              const char  *id)
+-{
+-  calls_call_set_id (CALLS_CALL (self), id);
++on_number_changed (MMCall      *proxy,
++                   GParamSpec  *pspec,
++                   CallsMMCall *self)
++{
++  calls_call_set_id (CALLS_CALL (self), mm_call_get_number (proxy));
+ }
+
+
+@@ -299,13 +300,13 @@
+   const char *path;
+   gboolean outgoing;
+
+-  g_signal_connect_swapped (gdbus_call, "notify::number",
+-                            G_CALLBACK (notify_id_cb), self);
++  g_signal_connect_object (gdbus_call, "notify::number",
++                           G_CALLBACK (on_number_changed), self, 0);
+   g_signal_connect_swapped (gdbus_call, "state-changed",
+                             G_CALLBACK (state_changed_cb), self);
+
+   number = mm_call_get_number (self->mm_call);
+-  notify_id_cb (self, number);
++  calls_call_set_id (CALLS_CALL (self), number);
+
+   state = mm_call_get_state (self->mm_call);
+   state_changed_cb (self,
+--- a/tests/test-mm-call.c
++++ b/tests/test-mm-call.c
+@@ -93,6 +93,20 @@
+ }
+
+
++static void
++test_number (gconstpointer data)
++{
++  g_autoptr (MMCall) proxy = new_proxy (G_DBUS_CONNECTION (data));
++  g_autoptr (CallsMMCall) call = calls_mm_call_new (proxy);
++
++  g_assert_cmpstr (calls_call_get_id (CALLS_CALL (call)), ==, "initial");
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (proxy), "Number",
++                                    g_variant_new_string ("updated"));
++  g_object_notify (G_OBJECT (proxy), "number");
++  g_assert_true (g_strcmp0 (calls_call_get_id (CALLS_CALL (call)), "updated") == 0);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -110,6 +124,7 @@
+                                                 NULL, NULL, &error);
+   g_assert_no_error (error);
+   g_test_add_data_func ("/Calls/MM/dtmf", bus, test_dtmf);
++  g_test_add_data_func ("/Calls/MM/number", bus, test_number);
+   result = g_test_run ();
+   g_dbus_connection_close_sync (bus, NULL, &error);
+   g_assert_no_error (error);
