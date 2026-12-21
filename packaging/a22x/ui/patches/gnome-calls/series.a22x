@@ -63,3 +63,5 @@
 0082-a22x-switcher-direct.patch
 0083-a22x-switcher-unit.patch
 0084-a22x-calls-transfer.patch
+0085-a22x-mm-retire-confirmed-failed-drafts.patch
+0086-a22x-mm-test-failed-draft-ownership.patch
