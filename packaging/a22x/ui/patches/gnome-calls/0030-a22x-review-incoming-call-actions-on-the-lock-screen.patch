@@ -1,0 +1,384 @@
+Description: Offer checked incoming actions to a lock-screen client
+ Expose a short-lived decision bound to the live Calls roster. Reject
+ changed modes, stale offers and competing requests. Use only a targeted
+ MM call operation, keeping the ordinary Accept semantics unchanged.
+ Tie exported call observers to the lifetime of the D-Bus manager.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/calls-dbus-manager.c b/src/calls-dbus-manager.c
+index a109df9fc18c942d12d742a76ef2fc8539833ef9..0f1bbf33362e1f6c33e8c9e324750c790901cdf8 100644
+--- a/src/calls-dbus-manager.c
++++ b/src/calls-dbus-manager.c
+@@ -95,6 +95,23 @@ on_handle_call_accept (CallsDBusCallsCall    *skeleton,
+ }
+
+
++static gboolean
++on_handle_call_respond (CallsDBusCallsCall    *skeleton,
++                        GDBusMethodInvocation *invocation,
++                        const char            *mode,
++                        const char            *revision,
++                        gboolean               answer,
++                        CallsUiCallData       *call)
++{
++  if (calls_ui_call_data_respond (call, mode, revision, answer))
++    calls_dbus_calls_call_complete_respond_to_incoming (skeleton, invocation);
++  else
++    g_dbus_method_invocation_return_error_literal (invocation, G_IO_ERROR, G_IO_ERROR_BUSY,
++                                                   "Review the current incoming call");
++  return TRUE;
++}
++
++
+ static gboolean
+ on_handle_call_hangup (CallsDBusCallsCall    *skeleton,
+                        GDBusMethodInvocation *invocation,
+@@ -218,12 +235,16 @@ on_handle_call_silence (CallsDBusCallsCall    *skeleton,
+ static GVariant *
+ build_hints (CallsUiCallData *call)
+ {
++  g_autoptr (GVariant) review = NULL;
+   GVariantDict dict;
+
+   g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (call), NULL);
+
++  review = calls_ui_call_data_dup_review (call);
+   g_variant_dict_init (&dict, NULL);
+
++  if (review)
++    g_variant_dict_insert_value (&dict, "a22x-review", review);
+   g_variant_dict_insert (&dict, "ui-active", "b",
+                          calls_ui_call_data_get_ui_active (call));
+   if (calls_ui_call_data_get_origin_id (call) &&
+@@ -254,6 +275,13 @@ on_notify_update_hints (CallsUiCallData    *call,
+ }
+
+
++static void
++on_review_changed (CallsUiCallData *call, CallsDBusCallsCall *iface)
++{
++  on_notify_update_hints (call, NULL, iface);
++}
++
++
+ static void
+ call_added_cb (CallsDBusManager *self, CuiCall *call)
+ {
+@@ -270,6 +298,7 @@ call_added_cb (CallsDBusManager *self, CuiCall *call)
+   /* Keep in sync with call object */
+   g_object_set_data_full (G_OBJECT (object), "call", g_object_ref (call), g_object_unref);
+   g_object_connect (iface,
++                    "object-signal::handle-respond-to-incoming", G_CALLBACK (on_handle_call_respond), call,
+                     "object-signal::handle-accept", G_CALLBACK (on_handle_call_accept), call,
+                     "object-signal::handle-hangup", G_CALLBACK (on_handle_call_hangup), call,
+                     "object-signal::handle-send_dtmf", G_CALLBACK (on_handle_call_send_dtmf), call,
+@@ -289,17 +318,17 @@ call_added_cb (CallsDBusManager *self, CuiCall *call)
+                                avatar_loadable_icon_transform_to_image_path,
+                                NULL, NULL, NULL);
+
+-  g_signal_connect (call,
+-                    "notify::ui-active",
+-                    G_CALLBACK (on_notify_update_hints),
+-                    iface);
++  g_signal_connect_object (call, "notify::ui-active", G_CALLBACK (on_notify_update_hints),
++                           iface, 0);
++  g_signal_connect_object (call, "review-changed", G_CALLBACK (on_review_changed),
++                           iface, 0);
+   on_notify_update_hints (CALLS_UI_CALL_DATA (call), NULL, iface);
+
+   /* Export with properties bound to reduce DBus traffic: */
+   g_debug ("Exporting %p at %s", call, path);
+   g_dbus_object_manager_server_export (self->object_manager, G_DBUS_OBJECT_SKELETON (object));
+
+-  g_list_store_append (self->objs, g_steal_pointer (&object));
++  g_list_store_append (self->objs, object);
+ }
+
+
+@@ -333,15 +362,11 @@ calls_dbus_manager_constructed (GObject *object)
+
+   self->objs = g_list_store_new (CALLS_DBUS_TYPE_OBJECT_SKELETON);
+
+-  g_signal_connect_swapped (calls_manager_get_default (),
+-                            "ui-call-added",
+-                            G_CALLBACK (call_added_cb),
+-                            self);
++  g_signal_connect_object (calls_manager_get_default (), "ui-call-added",
++                           G_CALLBACK (call_added_cb), self, G_CONNECT_SWAPPED);
+
+-  g_signal_connect_swapped (calls_manager_get_default (),
+-                            "ui-call-removed",
+-                            G_CALLBACK (call_removed_cb),
+-                            self);
++  g_signal_connect_object (calls_manager_get_default (), "ui-call-removed",
++                           G_CALLBACK (call_removed_cb), self, G_CONNECT_SWAPPED);
+   calls = calls_manager_get_calls (calls_manager_get_default ());
+   for (c = calls; c != NULL; c = c->next) {
+     call_added_cb (self, c->data);
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 29b4ba4ba779af09baaa5a0fef66a9f4ab147e09..5eb52d77c6729cc8f20ad9ba3d3a8967e18dff13 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -25,6 +25,7 @@
+ #include "calls-ui-call-data.h"
+ #include "calls-contacts-provider.h"
+ #include "calls-manager.h"
++#include "calls-message-source.h"
+
+ #include <glib/gi18n.h>
+ #include <cui-call.h>
+@@ -50,6 +51,7 @@ enum {
+ };
+
+ enum {
++  REVIEW_CHANGED,
+   STATE_CHANGED,
+   N_SIGNALS,
+ };
+@@ -75,6 +77,8 @@ struct _CallsUiCallData {
+   gboolean        silenced;
+
+   gboolean        ui_active; /* whether a UI should be shown (or the ringer should ring) */
++  char           *review_id;
++  guint           review_timeout;
+   guint           set_active_id;
+ };
+
+@@ -308,6 +312,112 @@ call_context (CallsUiCallData *self,
+ }
+
+
++/* The same path may go from ringing to waiting and back. Invalidate the
++ * previous screen decision on every change in the live roster, including
++ * replacement of a peer that has the same state and line label. */
++static void
++renew_review (CallsUiCallData *self)
++{
++  g_clear_pointer (&self->review_id, g_free);
++  if (!self->review_timeout && self->state == CUI_CALL_STATE_INCOMING)
++    self->review_id = g_uuid_string_random ();
++  g_signal_emit (self, signals[REVIEW_CHANGED], 0);
++}
++
++
++static gboolean
++review_timeout_cb (gpointer data)
++{
++  CallsUiCallData *self = data;
++
++  self->review_timeout = 0;
++  renew_review (self); /* A failed request may be retried explicitly. */
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++on_review_error (CallsUiCallData *self,
++                 const char      *message,
++                 GtkMessageType   type,
++                 CallsCall       *source)
++{
++  if (type == GTK_MESSAGE_ERROR && self->review_timeout) {
++    g_clear_handle_id (&self->review_timeout, g_source_remove);
++    review_timeout_cb (self);
++  }
++}
++
++
++static void
++dispatch_response (CallsUiCallData *self, gboolean answer)
++{
++  if (self->state == CUI_CALL_STATE_INCOMING && self->review_timeout)
++    return;
++
++  if (self->state == CUI_CALL_STATE_INCOMING &&
++      g_object_get_data (G_OBJECT (self), "calls-a22x-context")) {
++    /* The same user can act in Calls or in the shell. Consume the
++     * decision before dispatch regardless of which surface was used. */
++    self->review_timeout = g_timeout_add_seconds (5, review_timeout_cb, self);
++    renew_review (self);
++  }
++  if (answer)
++    calls_call_answer (self->call);
++  else
++    calls_call_hang_up (self->call);
++}
++
++
++GVariant *
++calls_ui_call_data_dup_review (CallsUiCallData *self)
++{
++  g_autoptr (GVariant) leg = leg_state (self);
++  const char *mode = "checking";
++  const char *id = "";
++
++  if (!leg)
++    return NULL;
++
++  if (self->review_timeout)
++    mode = "pending";
++  else if (self->review_id && self->ui_active && calls_ui_call_data_get_inbound (self) &&
++           self->state == CUI_CALL_STATE_INCOMING &&
++           (g_str_equal (g_variant_get_string (leg, NULL), "ring") ||
++            g_str_equal (g_variant_get_string (leg, NULL), "wait") ||
++            g_str_equal (g_variant_get_string (leg, NULL), "pending"))) {
++    g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
++    gboolean route, keep;
++
++    mode = call_context (self, calls, &route, &keep, NULL);
++    if (!g_str_equal (mode, "gone"))
++      id = self->review_id;
++  }
++  return g_variant_ref_sink (g_variant_new ("(ss)", mode, id));
++}
++
++
++gboolean
++calls_ui_call_data_respond (CallsUiCallData *self,
++                            const char      *mode,
++                            const char      *revision,
++                            gboolean         answer)
++{
++  g_autoptr (GVariant) current = calls_ui_call_data_dup_review (self);
++  const char *shown, *id;
++
++  if (!current || !mode || !revision)
++    return FALSE;
++  g_variant_get (current, "(&s&s)", &shown, &id);
++  if (!*id || !g_str_equal (revision, id) || !g_str_equal (mode, shown) ||
++      (answer && !g_str_equal (shown, "ring") && !g_str_equal (shown, "wait")))
++    return FALSE;
++
++  dispatch_response (self, answer);
++  return TRUE;
++}
++
++
+ void
+ calls_ui_call_data_refresh_context (CallsUiCallData *self, GList *calls)
+ {
+@@ -318,6 +428,8 @@ calls_ui_call_data_refresh_context (CallsUiCallData *self, GList *calls)
+
+   if (!context)
+     return;
++  if (self->state == CUI_CALL_STATE_INCOMING || self->review_id)
++    renew_review (self);
+   mode = call_context (self, calls, &route, &keep_audio, &quiet_path);
+   if (self->state == CUI_CALL_STATE_INCOMING) {
+     if (g_str_equal (mode, "wait"))
+@@ -341,6 +453,8 @@ calls_ui_call_data_can_answer (CallsUiCallData *self)
+   g_autoptr (GList) calls = NULL;
+   gboolean route, keep_audio;
+
++  if (self->review_timeout)
++    return FALSE;
+   if (!g_object_get_data (G_OBJECT (self), "calls-a22x-context"))
+     return TRUE;
+   calls = calls_manager_get_calls (calls_manager_get_default ());
+@@ -353,6 +467,8 @@ calls_ui_call_data_can_release (CallsUiCallData *self)
+ {
+   g_autoptr (GVariant) leg = leg_state (self);
+
++  if (self->review_timeout && self->state == CUI_CALL_STATE_INCOMING)
++    return FALSE;
+   return !leg || (self->state != CUI_CALL_STATE_DISCONNECTED &&
+                   !g_str_equal (g_variant_get_string (leg, NULL), "gone") &&
+                   !g_str_equal (g_variant_get_string (leg, NULL), "checking"));
+@@ -366,7 +482,7 @@ answer_waiting (GSimpleAction *context, GVariant *unused, CallsUiCallData *self)
+   gboolean route, keep_audio;
+
+   if (g_str_equal (call_context (self, calls, &route, &keep_audio, NULL), "wait"))
+-    calls_call_answer (self->call); /* One per-call Accept, never a generic swap. */
++    dispatch_response (self, TRUE);
+ }
+
+
+@@ -379,7 +495,7 @@ calls_ui_call_data_accept (CuiCall *call_data)
+   g_return_if_fail (!!self->call);
+
+   if (calls_ui_call_data_can_answer (self))
+-    calls_call_answer (self->call);
++    dispatch_response (self, TRUE);
+ }
+
+
+@@ -392,7 +508,7 @@ calls_ui_call_data_hang_up (CuiCall *call_data)
+   g_return_if_fail (!!self->call);
+
+   if (calls_ui_call_data_can_release (self))
+-    calls_call_hang_up (self->call);
++    dispatch_response (self, FALSE);
+ }
+
+
+@@ -627,6 +743,8 @@ calls_ui_call_data_constructed (GObject *object)
+       g_simple_action_new_stateful ("answer-waiting", NULL,
+                                     g_variant_new ("(ssbbo)", "checking", "", FALSE, TRUE, "/"));
+
++    g_signal_connect_object (self->call, "message", G_CALLBACK (on_review_error),
++                             self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (context, "activate", G_CALLBACK (answer_waiting), self, 0);
+     g_object_set_data_full (object, "calls-a22x-context", context, g_object_unref);
+   }
+@@ -750,6 +868,8 @@ calls_ui_call_data_dispose (GObject *object)
+   g_clear_object (&self->best_match);
+
+   g_clear_pointer (&self->origin_id, g_free);
++  g_clear_handle_id (&self->review_timeout, g_source_remove);
++  g_clear_pointer (&self->review_id, g_free);
+   g_clear_pointer (&self->origin_name, g_free);
+
+   g_clear_handle_id (&self->timer_id, g_source_remove);
+@@ -862,6 +982,10 @@ calls_ui_call_data_class_init (CallsUiCallDataClass *klass)
+    * This signal is emitted when the state of the call changes, for
+    * example when it's answered or when the call is disconnected.
+    */
++  signals[REVIEW_CHANGED] =
++    g_signal_new ("review-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                  0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++
+   signals[STATE_CHANGED] =
+     g_signal_new ("state-changed",
+                   G_TYPE_FROM_CLASS (klass),
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index b1059642452a4e5399108047f493842da7ee48c9..3394aa72ecae56818c1babf870cc185c1d5a11d2 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -37,6 +37,11 @@ G_DECLARE_FINAL_TYPE (CallsUiCallData, calls_ui_call_data, CALLS, UI_CALL_DATA,
+
+ CallsUiCallData         *calls_ui_call_data_new               (CallsCall       *call,
+                                                                const char      *origin_id);
++GVariant     *calls_ui_call_data_dup_review        (CallsUiCallData *self);
++gboolean      calls_ui_call_data_respond           (CallsUiCallData *self,
++                                                   const char      *mode,
++                                                   const char      *revision,
++                                                   gboolean         answer);
+ void          calls_ui_call_data_refresh_context   (CallsUiCallData *self, GList *calls);
+ gboolean      calls_ui_call_data_can_release       (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_can_answer        (CallsUiCallData *self);
+diff --git a/src/dbus/org.gnome.Calls.Call.xml b/src/dbus/org.gnome.Calls.Call.xml
+index c2e573809534037173bb97a4761f642622067817..d1dd190d93057f1961705904edd02533623d13e0 100644
+--- a/src/dbus/org.gnome.Calls.Call.xml
++++ b/src/dbus/org.gnome.Calls.Call.xml
+@@ -35,6 +35,19 @@
+         Accept the incoming call.
+     -->
+     <method name="Accept"/>
++    <!--
++        RespondToIncoming:
++        @mode: The exact decision shown in Hints["a22x-review"].
++        @revision: One-use revision from the same hint.
++        @answer: Answer ring, hold and answer wait, or decline the incoming leg.
++
++        Stale decisions fail. Success denotes dispatch, not a radio result.
++    -->
++    <method name="RespondToIncoming">
++      <arg name="mode" type="s" direction="in"/>
++      <arg name="revision" type="s" direction="in"/>
++      <arg name="answer" type="b" direction="in"/>
++    </method>
+     <!--
+         Hangup:
+
+--

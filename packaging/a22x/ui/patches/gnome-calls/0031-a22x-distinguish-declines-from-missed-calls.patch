@@ -1,0 +1,110 @@
+Description: Distinguish local declines from missed calls
+ Suppress a false unanswered alert after an explicit incoming rejection.
+ Re-enable notifications if the modem reports failure or the request
+ times out. Preserve alerts for other lines and unanswered calls.
+ End notifier connections on disposal and allow repeated cleanup.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/calls-notifier.c b/src/calls-notifier.c
+index 75eb804b12d319120112dfc1220cc480e0773396..90d99d5de1fe84d9932b919c36a00065628334e6 100644
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -118,7 +118,8 @@ state_changed_cb (CallsNotifier *self,
+   g_return_if_fail (old_state != new_state);
+
+   if (old_state == CUI_CALL_STATE_INCOMING &&
+-      new_state == CUI_CALL_STATE_DISCONNECTED)
++      new_state == CUI_CALL_STATE_DISCONNECTED &&
++      !calls_ui_call_data_was_declined (CALLS_UI_CALL_DATA (call)))
+     notify (self, call);
+
+   /* Can use g_list_store_find with newer glib */
+@@ -138,10 +139,8 @@ call_added_cb (CallsNotifier *self, CuiCall *call)
+ {
+   g_list_store_append (self->unanswered, call);
+
+-  g_signal_connect_swapped (call,
+-                            "state-changed",
+-                            G_CALLBACK (state_changed_cb),
+-                            self);
++  g_signal_connect_object (call, "state-changed", G_CALLBACK (state_changed_cb),
++                           self, G_CONNECT_SWAPPED);
+ }
+
+
+@@ -161,10 +160,8 @@ calls_notifier_constructed (GObject *object)
+
+   G_OBJECT_CLASS (calls_notifier_parent_class)->constructed (object);
+
+-  g_signal_connect_swapped (calls_manager_get_default (),
+-                            "ui-call-added",
+-                            G_CALLBACK (call_added_cb),
+-                            self);
++  g_signal_connect_object (calls_manager_get_default (), "ui-call-added",
++                           G_CALLBACK (call_added_cb), self, G_CONNECT_SWAPPED);
+
+   calls = calls_manager_get_calls (calls_manager_get_default ());
+   for (c = calls; c != NULL; c = c->next)
+@@ -177,7 +174,6 @@ calls_notifier_dispose (GObject *object)
+ {
+   CallsNotifier *self = CALLS_NOTIFIER (object);
+
+-  g_list_store_remove_all (self->unanswered);
+   g_clear_object (&self->unanswered);
+
+   G_OBJECT_CLASS (calls_notifier_parent_class)->dispose (object);
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 5eb52d77c6729cc8f20ad9ba3d3a8967e18dff13..1a64765d4cf1e1e36d1c37930c90c11aa2e3fea8 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -79,6 +79,7 @@ struct _CallsUiCallData {
+   gboolean        ui_active; /* whether a UI should be shown (or the ringer should ring) */
+   char           *review_id;
+   guint           review_timeout;
++  gboolean        declined;
+   guint           set_active_id;
+ };
+
+@@ -331,6 +332,7 @@ review_timeout_cb (gpointer data)
+   CallsUiCallData *self = data;
+
+   self->review_timeout = 0;
++  self->declined = FALSE;
+   renew_review (self); /* A failed request may be retried explicitly. */
+   return G_SOURCE_REMOVE;
+ }
+@@ -349,6 +351,13 @@ on_review_error (CallsUiCallData *self,
+ }
+
+
++gboolean
++calls_ui_call_data_was_declined (CallsUiCallData *self)
++{
++  return self->declined;
++}
++
++
+ static void
+ dispatch_response (CallsUiCallData *self, gboolean answer)
+ {
+@@ -359,6 +368,7 @@ dispatch_response (CallsUiCallData *self, gboolean answer)
+       g_object_get_data (G_OBJECT (self), "calls-a22x-context")) {
+     /* The same user can act in Calls or in the shell. Consume the
+      * decision before dispatch regardless of which surface was used. */
++    self->declined = !answer;
+     self->review_timeout = g_timeout_add_seconds (5, review_timeout_cb, self);
+     renew_review (self);
+   }
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index 3394aa72ecae56818c1babf870cc185c1d5a11d2..8ebbfc6b1351f7df89c2a75823530aacee41d8e8 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -37,6 +37,7 @@ G_DECLARE_FINAL_TYPE (CallsUiCallData, calls_ui_call_data, CALLS, UI_CALL_DATA,
+
+ CallsUiCallData         *calls_ui_call_data_new               (CallsCall       *call,
+                                                                const char      *origin_id);
++gboolean      calls_ui_call_data_was_declined      (CallsUiCallData *self);
+ GVariant     *calls_ui_call_data_dup_review        (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_respond           (CallsUiCallData *self,
+                                                    const char      *mode,

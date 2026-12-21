@@ -9,3 +9,5 @@
 0027-a22x-review-call-waiting-and-share-audio-focus.patch
 0028-a22x-voicemail-for-confirmed-mobile-lines.patch
 0029-a22x-open-sms-replies-for-verified-incoming-lines.patch
+0030-a22x-review-incoming-call-actions-on-the-lock-screen.patch
+0031-a22x-distinguish-declines-from-missed-calls.patch
