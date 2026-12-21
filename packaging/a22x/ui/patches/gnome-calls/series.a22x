@@ -5,3 +5,4 @@
 0018-a22x-bind-audio-controls-to-current-call-owner.patch
 0025-a22x-verify-default-calling-line.patch
 0026-a22x-recheck-confirmed-call.patch
+0026a-a22x-ui-call-data-read-active-time-as-a-double.patch

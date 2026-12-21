@@ -6,10 +6,10 @@ Last-Update: 2026-12-20
 ---
 diff --git a/src/mobile-line-authority.h b/src/mobile-line-authority.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a633cfc20cb11897a2e7c7a98df93c3e9b342428
+index 0000000000000000000000000000000000000000..9c3232265dbfef90e656290db6aab42d8498b349
 --- /dev/null
 +++ b/src/mobile-line-authority.h
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,360 @@
 +/* SPDX-License-Identifier: GPL-3.0-or-later */
 +#pragma once
 +
@@ -40,6 +40,23 @@ index 0000000000000000000000000000000000000000..a633cfc20cb11897a2e7c7a98df93c3e
 +         g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
 +}
 +
++/**
++ * LineAuthority:
++ * @bus: connection used for modem queries and subscriptions
++ * @modem: modem proxy bound to this authority
++ * @owner: unique name of the current service owner
++ * @target: weak reference to the observer
++ * @notify: notifies the observer of a refreshed or invalidated snapshot
++ * @lines: validated line map, or %NULL when unavailable
++ * @cancel: cancels outstanding requests when the authority closes
++ * @changed: line change subscription
++ * @owner_changed: service owner change subscription
++ * @revision: generation of the requested snapshot
++ * @closed: whether this authority was retired
++ * @pending: whether a background refresh is in flight
++ *
++ * Tracks the live service that can confirm a line selection.
++ */
 +typedef struct {
 +  GDBusConnection *bus;
 +  GDBusProxy *modem;
@@ -53,6 +70,16 @@ index 0000000000000000000000000000000000000000..a633cfc20cb11897a2e7c7a98df93c3e
 +  gboolean closed, pending;
 +} LineAuthority;
 +
++/**
++ * LineRequest:
++ * @authority: authority retained until the request finishes
++ * @revision: revision captured when the read started
++ * @lines: proposed snapshot awaiting owner verification
++ * @checked: completion callback, or %NULL for a background refresh
++ * @data: user data passed to the completion callback
++ *
++ * Holds one asynchronous read across both checks.
++ */
 +typedef struct {
 +  LineAuthority *authority;
 +  guint64 revision;
@@ -192,10 +219,26 @@ index 0000000000000000000000000000000000000000..a633cfc20cb11897a2e7c7a98df93c3e
 +  line_authority_release (data);
 +}
 +
-+static inline void line_authority_read (LineAuthority *auth,
-+                                        void (*checked) (gboolean, gpointer),
-+                                        gpointer data);
++/**
++ * line_authority_read:
++ * @auth: authority for the selected modem
++ * @checked: completion callback, or %NULL for a background refresh
++ * @data: user data passed to @checked
++ *
++ * Read the current line map and verify its owner before use.
++ */
++static inline
++void line_authority_read (LineAuthority *auth,
++                          void (*checked) (gboolean, gpointer),
++                          gpointer data);
 +
++/**
++ * line_authority_done:
++ * @read: the request to finish and release
++ * @valid: whether the snapshot and owner checks succeeded
++ *
++ * Publish a current snapshot or report a stale request to its caller.
++ */
 +static inline void
 +line_authority_done (LineRequest *read, gboolean valid)
 +{
@@ -745,3 +788,38 @@ index 8b6807cb02b10f84cfeba1a34db4a97062675e2c..345d4f898c77e06f3b4a03e8ea8fee00
    else
      choose_line (self, target, contact);
  }
+diff --git a/doc/calls-docs.xml b/doc/calls-docs.xml
+index 12ad1b50fae2ca1c3d55194f134f7d3eb4297ed3..8cdb930d0bb946b396cc09c3dbeedc1ce1f26de0 100644
+--- a/doc/calls-docs.xml
++++ b/doc/calls-docs.xml
+@@ -63,6 +63,7 @@
+     <chapter id="utils">
+       <title>Utilities</title>
+       <xi:include href="xml/calls-log.xml"/>
++      <xi:include href="xml/mobile-line-authority.xml"/>
+       <xi:include href="xml/calls-util.xml"/>
+       <refentry id="calls-supporting-types">
+         <refmeta>
+@@ -91,6 +92,22 @@
+               See <link linkend="calls-call-record-migrate">calls_call_record_migrate()</link>.
+             </para>
+           </refsect2>
++          <refsect2 id="GSettings" role="typedef">
++            <title>GSettings</title>
++            <para>
++              The GIO settings object that provides the preferred voice and
++              message lines.
++              See <link linkend="line-defaults-supported">line_defaults_supported()</link>.
++            </para>
++          </refsect2>
++          <refsect2 id="GWeakRef" role="typedef">
++            <title>GWeakRef</title>
++            <para>
++              A GLib weak reference used to detect when the requesting view
++              has gone away.
++              See <link linkend="LineAuthority.target">LineAuthority.target</link>.
++            </para>
++          </refsect2>
+         </refsect1>
+       </refentry>
+     </chapter>

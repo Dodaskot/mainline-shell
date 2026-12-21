@@ -431,3 +431,41 @@ Last-Update: 2026-12-15
            </object>
          </child>
          <child>
+--- a/doc/calls-docs.xml
++++ b/doc/calls-docs.xml
+@@ -64,6 +64,35 @@
+       <title>Utilities</title>
+       <xi:include href="xml/calls-log.xml"/>
+       <xi:include href="xml/calls-util.xml"/>
++      <refentry id="calls-supporting-types">
++        <refmeta>
++          <refentrytitle>Supporting types</refentrytitle>
++          <manvolnum>3</manvolnum>
++        </refmeta>
++        <refnamediv>
++          <refname>Supporting types</refname>
++          <refpurpose>Library types used in Calls</refpurpose>
++        </refnamediv>
++        <refsect1>
++          <title>Types</title>
++          <refsect2 id="GomAdapter" role="typedef">
++            <title>GomAdapter</title>
++            <para>
++              The libgom adapter that executes the call history migration on
++              its database connection.
++              See <link linkend="calls-call-record-migrate">calls_call_record_migrate()</link>.
++            </para>
++          </refsect2>
++          <refsect2 id="GomRepository" role="typedef">
++            <title>GomRepository</title>
++            <para>
++              The libgom repository that stores call records and tracks the
++              schema version.
++              See <link linkend="calls-call-record-migrate">calls_call_record_migrate()</link>.
++            </para>
++          </refsect2>
++        </refsect1>
++      </refentry>
+     </chapter>
+
+     <chapter id="provider-abstraction">

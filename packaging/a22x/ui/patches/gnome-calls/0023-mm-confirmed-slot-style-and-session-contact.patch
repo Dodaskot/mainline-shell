@@ -342,6 +342,18 @@ index 0000000000000000000000000000000000000000..1bc63005b9250b4a841b01f8cc871f84
 +
 +  return TRUE;
 +}
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 0a05f2b959a010daa9736764ffa5f7c49b6ec453..45382909f91521d57714d0dc7448e3cab87e707b 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -8,6 +8,7 @@
+ src/calls-application.c
+ src/calls-best-match.c
+ src/calls-call-record-row.c
++src/calls-contacts-row.c
+ src/calls-emergency-call-types.c
+ src/calls-main-window.c
+ src/calls-notifier.c
 diff --git a/po/uk.po b/po/uk.po
 index e0e42c8f9586580e76123756d27cb67261bb8287..3c07744acc879313d9de9a9d84c6fdf9c5eccac6 100644
 --- a/po/uk.po
