@@ -18,18 +18,23 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def compile_client(build, app, out):
+def compile_client(build, app, out, *, client_source=None):
     """Reuse the target's compile and link options without modifying its objects."""
     test = "application" if app == "calls" else "test-notification-frame"
-    source = "test-application" if app == "calls" else test
+    entries = json.loads((build / "compile_commands.json").read_text())
+    # Some releases disable the application test. The plugins test also
+    # links the application sources and resources from this exact build.
+    if app == "calls" and not any(r["file"].endswith("/tests/test-application.c") for r in entries):
+        test = "plugins"
+    source = "test-" + test if app == "calls" else test
     entry = next(
         row
-        for row in json.loads((build / "compile_commands.json").read_text())
+        for row in entries
         if row["file"].endswith("/tests/" + source + ".c")
     )
     cmd = shlex.split(entry["command"])
     obj = out / (app + "-private.o")
-    cmd[cmd.index(entry["file"])] = str(HERE / (app + "-private.c"))
+    cmd[cmd.index(entry["file"])] = str(client_source or HERE / (app + "-private.c"))
     cmd[cmd.index("-o") + 1] = str(obj)
     for flag in ("-MT", "-MF"):
         if flag in cmd:
@@ -594,6 +599,20 @@ def main():
                 f.start()
                 f.line(2, 14, "roaming")
                 check(["5:0:1"])
+                before = tuple(f.test("Stats"))
+                f.line(1, 8, "roaming")
+                check(["5:0:1", "5:0:1"])
+                f.line(1, 9, "home")
+                f.line(2, 15, "home")
+                check(["5:0:0", "5:0:0"])
+                f.line(1, 10, "searching")
+                f.line(2, 16, "searching")
+                check(["2:0:0", "2:0:0"])
+                f.line(1, 11, "absent")
+                f.line(2, 17, "absent")
+                check(["0:0:0"])
+                assert tuple(f.test("Stats")) == before
+                print("PASS two roaming, two home, lost service and both absent stay read-only", flush=True)
 
     with tempfile.TemporaryDirectory() as output:
         binaries = {

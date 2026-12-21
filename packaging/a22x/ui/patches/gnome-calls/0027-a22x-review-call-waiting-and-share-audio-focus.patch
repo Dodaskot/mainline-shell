@@ -1,0 +1,1258 @@
+Description: Offer explicit per-leg waiting actions on the same live line
+ Keep MM WAITING distinct from ordinary ringing. Permit Hold and answer
+ only on a matched active pair. Review another line without answering it.
+ Follow confirmed swaps, revoke retired actions and preserve audio while
+ a different call owns it. Keep non-A22x APIs and state enums unchanged.
+ Detach retired calls and release call display references safely.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 525b672bfbeeb2890ca803d60b499cfcf38d5c10..e5b66c558e2d9485ace921c95c5e55d3b45f1b30 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -578,6 +578,33 @@ get_network_country_code (CallsOrigin *origin)
+ }
+
+
++static void refresh_legs (CallsMMOrigin *self);
++
++
++/* The UI keeps disconnected calls for a few seconds. Retire their actions
++ * immediately, even when CallDeleted arrived without a terminal state. */
++static void
++retire_leg (CallsMMOrigin *self, CallsCall *call)
++{
++  GSimpleAction *leg = g_object_get_data (G_OBJECT (call), "calls-a22x-leg");
++  GSimpleAction *hold = g_object_get_data (G_OBJECT (call), "calls-set-held");
++  MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
++
++  if (!leg)
++    return;
++
++  g_signal_handlers_disconnect_by_data (call, self);
++  if (proxy) {
++    g_signal_handlers_disconnect_by_data (proxy, call);
++    g_signal_handlers_disconnect_by_func (proxy, refresh_legs, self);
++  }
++  if (hold)
++    g_simple_action_set_enabled (hold, FALSE);
++  g_simple_action_set_state (leg, g_variant_new_string ("gone"));
++  calls_call_set_state (call, CALLS_CALL_STATE_DISCONNECTED);
++}
++
++
+ static void
+ remove_calls (CallsMMOrigin *self, const char *reason)
+ {
+@@ -588,6 +615,7 @@ remove_calls (CallsMMOrigin *self, const char *reason)
+
+   for (GList *node = paths; node != NULL; node = node->next) {
+     g_hash_table_steal_extended (self->calls, node->data, NULL, &call);
++    retire_leg (self, call);
+     g_signal_emit_by_name (self, "call-removed",
+                            CALLS_CALL (call), reason);
+     g_object_unref (call);
+@@ -672,17 +700,74 @@ hold_requested_cb (GSimpleAction *action,
+ }
+
+
++/* Refresh on either MM signal order. Never infer waiting from the number
++ * of pages. The cached state, direction, current voice roster and owner
++ * must all agree. A22xCanHold applies only to SetHeld, not to Accept. */
+ static void
+-update_hold_action (MMCall        *call,
+-                    GVariant      *changed,
+-                    const char   **invalidated,
+-                    GSimpleAction *action)
++refresh_legs (CallsMMOrigin *self)
+ {
+-  g_autoptr (GVariant) enabled =
+-    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (call), "A22xCanHold");
+-  g_simple_action_set_enabled (action,
+-                               enabled && g_variant_is_of_type (enabled, G_VARIANT_TYPE_BOOLEAN) &&
+-                               g_variant_get_boolean (enabled));
++  GHashTableIter iter;
++  gpointer value;
++  g_autoptr (GVariant) roster = NULL;
++  g_autofree const char **paths = NULL;
++  gsize count = 0;
++  gboolean current;
++  g_autoptr (GVariant) management = NULL;
++
++  if (!self->a22x_audio || self->retired || !self->voice)
++    return;
++
++  current = same_subscription (self);
++  roster = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice), "Calls");
++  if (roster && g_variant_is_of_type (roster, G_VARIANT_TYPE ("ao")))
++    paths = g_variant_get_objv (roster, &count);
++  management = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice),
++                                                 "A22xCallManagement");
++
++  g_hash_table_iter_init (&iter, self->calls);
++  while (g_hash_table_iter_next (&iter, NULL, &value)) {
++    CallsCall *call = value;
++    GSimpleAction *leg = g_object_get_data (G_OBJECT (call), "calls-a22x-leg");
++    GSimpleAction *hold = g_object_get_data (G_OBJECT (call), "calls-set-held");
++    MMCall *proxy = g_object_get_data (G_OBJECT (call), "calls-a22x-proxy");
++    const char *state = "checking";
++    gboolean managed = hold && management &&
++                       g_variant_is_of_type (management, G_VARIANT_TYPE_BOOLEAN) &&
++                       g_variant_get_boolean (management);
++    g_autofree char *owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (proxy));
++
++    if (current && !g_strcmp0 (self->owner, owner) &&
++        paths && g_strv_contains (paths, mm_call_get_path (proxy))) {
++      MMCallState mm = mm_call_get_state (proxy);
++      CallsCallState visible = calls_call_get_state (call);
++
++      if (visible == CALLS_CALL_STATE_INCOMING &&
++          mm_call_get_direction (proxy) == MM_CALL_DIRECTION_INCOMING) {
++        if (mm == MM_CALL_STATE_RINGING_IN)
++          state = count == 1 ? "ring" : "pending";
++        else if (mm == MM_CALL_STATE_WAITING)
++          state = managed && count == 2 ? "wait" : "pending";
++      } else if (mm == MM_CALL_STATE_ACTIVE && visible == CALLS_CALL_STATE_ACTIVE) {
++        state = "active";
++      } else if (mm == MM_CALL_STATE_HELD && visible == CALLS_CALL_STATE_HELD) {
++        state = "held";
++      } else if ((mm == MM_CALL_STATE_DIALING || mm == MM_CALL_STATE_RINGING_OUT) &&
++                 (visible == CALLS_CALL_STATE_DIALING || visible == CALLS_CALL_STATE_ALERTING)) {
++        state = "dial";
++      }
++    }
++
++    if (hold) {
++      g_autoptr (GVariant) enabled =
++        g_dbus_proxy_get_cached_property (G_DBUS_PROXY (proxy), "A22xCanHold");
++
++      g_simple_action_set_enabled (hold, managed &&
++                                   (g_str_equal (state, "active") || g_str_equal (state, "held")) &&
++                                   enabled && g_variant_is_of_type (enabled, G_VARIANT_TYPE_BOOLEAN) &&
++                                   g_variant_get_boolean (enabled));
++    }
++    g_simple_action_set_state (leg, g_variant_new_string (state));
++  }
+ }
+
+
+@@ -713,11 +798,9 @@ add_call (CallsMMOrigin *self,
+   if (self->managed_waiting) {
+     GSimpleAction *action = g_simple_action_new ("set-held", G_VARIANT_TYPE_BOOLEAN);
+
+-    update_hold_action (mm_call, NULL, NULL, action);
++    g_simple_action_set_enabled (action, FALSE);
+     g_signal_connect_object (action, "activate",
+                              G_CALLBACK (hold_requested_cb), mm_call, 0);
+-    g_signal_connect_object (mm_call, "g-properties-changed",
+-                             G_CALLBACK (update_hold_action), action, 0);
+     g_object_set_data_full (G_OBJECT (call), "calls-set-held", action, g_object_unref);
+   }
+
+@@ -728,6 +811,19 @@ add_call (CallsMMOrigin *self,
+   path = mm_call_dup_path (mm_call);
+   g_hash_table_insert (self->calls, path, call);
+
++  if (self->a22x_audio) {
++    GSimpleAction *leg = g_simple_action_new_stateful ("leg", NULL, g_variant_new_string ("checking"));
++
++    g_object_set_data_full (G_OBJECT (call), "calls-a22x-leg", leg, g_object_unref);
++    /* The CallsMMCall already owns its proxy. */
++    g_object_set_data (G_OBJECT (call), "calls-a22x-proxy", mm_call);
++    g_signal_connect_object (mm_call, "g-properties-changed", G_CALLBACK (refresh_legs),
++                             self, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
++    g_signal_connect_object (mm_call, "state-changed", G_CALLBACK (refresh_legs),
++                             self, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
++    refresh_legs (self);
++  }
++
+   g_signal_emit_by_name (CALLS_ORIGIN (self), "call-added",
+                          CALLS_CALL (call));
+
+@@ -877,6 +973,7 @@ call_deleted_cb (MMModemVoice *voice,
+
+   g_free (key);
+
++  retire_leg (self, call);
+   mm_reason = calls_mm_call_get_disconnect_reason (CALLS_MM_CALL (call));
+   g_signal_emit_by_name (self,
+                          "call-removed",
+@@ -1422,6 +1519,13 @@ constructed (GObject *object)
+   g_signal_connect (self->voice, "call-deleted",
+                     G_CALLBACK (call_deleted_cb), self);
+
++  if (self->a22x_audio) {
++    g_signal_connect_object (self->voice, "g-properties-changed", G_CALLBACK (refresh_legs),
++                             self, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
++    g_signal_connect_object (self->voice, "notify::g-name-owner", G_CALLBACK (refresh_legs),
++                             self, G_CONNECT_SWAPPED);
++  }
++
+   /* The initial snapshot and subsequent signals share the same pending calls. */
+   paths = mm_gdbus_modem_voice_get_calls (MM_GDBUS_MODEM_VOICE (self->voice));
+   for (guint i = 0; paths && paths[i]; i++)
+@@ -1631,6 +1735,14 @@ calls_mm_origin_retire (CallsMMOrigin *self)
+   g_cancellable_cancel (self->cancel);
+   g_hash_table_remove_all (self->pending_calls);
+   g_hash_table_remove_all (self->drafts);
++  if (self->a22x_audio) {
++    GHashTableIter iter;
++    gpointer call;
++
++    g_hash_table_iter_init (&iter, self->calls);
++    while (g_hash_table_iter_next (&iter, NULL, &call))
++      retire_leg (self, call);
++  }
+   if (self->voice)
+     g_signal_handlers_disconnect_by_data (self->voice, self);
+   if (self->mm_obj)
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 45382909f91521d57714d0dc7448e3cab87e707b..fbee8951de875556629ab4975eeb26a20e7c6209 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -8,6 +8,8 @@
+ src/calls-application.c
+ src/calls-best-match.c
+ src/calls-call-record-row.c
++src/calls-call-window.c
++src/calls-ui-call-data.c
+ src/calls-contacts-row.c
+ src/calls-emergency-call-types.c
+ src/calls-main-window.c
+diff --git a/po/uk.po b/po/uk.po
+index 3c07744acc879313d9de9a9d84c6fdf9c5eccac6..6868caaeefbfff614d1f2cd6b55ec6621ba12bc1 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -747,3 +747,24 @@ msgstr "Не вдалося виконати запит USSD"
+
+ msgid "Waiting for the audio controller"
+ msgstr "Очікування керування звуком"
++
++msgid "Call waiting on this line"
++msgstr "Другий виклик на цій лінії"
++
++msgid "Another line is busy. Calls cannot be swapped."
++msgstr "Інша лінія зайнята. Перемикання недоступне."
++
++msgid "Waiting for call status"
++msgstr "Очікуємо на стан виклику"
++
++msgid "View active call"
++msgstr "Поточний виклик"
++
++msgid "View incoming call"
++msgstr "Вхідний виклик"
++
++msgid "View held call"
++msgstr "Утримуваний виклик"
++
++msgid "View other call"
++msgstr "Інший виклик"
+diff --git a/src/calls-call-selector-item.c b/src/calls-call-selector-item.c
+index 0ed2c9b442828672d66bcebf1a1e17dbf8581961..d0d28b2340a3a72c2d625c4255f7523463144823 100644
+--- a/src/calls-call-selector-item.c
++++ b/src/calls-call-selector-item.c
+@@ -59,7 +59,16 @@ call_state_changed_cb (CallsCallSelectorItem *self,
+ {
+   const char *state_str = cui_call_state_to_string (cui_call_get_state (call));
+
+-  gtk_label_set_text (self->status, state_str);
++  if (g_object_get_data (G_OBJECT (call), "calls-a22x-context")) {
++    g_autofree char *line = calls_ui_call_data_dup_origin_name (CALLS_UI_CALL_DATA (call));
++    g_autofree char *status = g_strjoin (" · ", state_str, line, NULL);
++
++    gtk_label_set_text (self->status, status);
++    gtk_label_set_ellipsize (self->status, PANGO_ELLIPSIZE_END);
++    gtk_label_set_max_width_chars (self->status, 20);
++  } else {
++    gtk_label_set_text (self->status, state_str);
++  }
+ }
+
+
+diff --git a/src/calls-call-window.c b/src/calls-call-window.c
+index 55d58c3281625f551c700690834dfeb2923bad1f..f8622db1396a4b54af3412b911f601ef5cc968ee 100644
+--- a/src/calls-call-window.c
++++ b/src/calls-call-window.c
+@@ -50,6 +50,7 @@ struct _CallsCallWindow {
+   GtkStack               *main_stack;
+   GtkStack               *header_bar_stack;
+   GtkButton              *show_calls;
++  GtkButton              *other_call;
+   GtkStack               *call_stack;
+   GtkFlowBox             *call_selector;
+
+@@ -116,6 +117,97 @@ set_focus (CallsCallWindow *self,
+ }
+
+
++/* A shortcut changes the displayed page only. Swapping the network calls
++ * is a separate, explicit action on that page. */
++static CuiCallDisplay *
++other_live_display (CallsCallWindow *self)
++{
++  GtkWidget *current = gtk_stack_get_visible_child (self->call_stack);
++  CuiCallDisplay *other = NULL;
++
++  if (!self->calls || !current)
++    return NULL;
++
++  for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->calls)); i++) {
++    g_autoptr (CallsCallSelectorItem) item = g_list_model_get_item (G_LIST_MODEL (self->calls), i);
++    CuiCallDisplay *display = calls_call_selector_item_get_display (item);
++    CuiCall *call = cui_call_display_get_call (display);
++
++    if (GTK_WIDGET (display) == current || !call ||
++        cui_call_get_state (call) == CUI_CALL_STATE_DISCONNECTED)
++      continue;
++    if (other)
++      return NULL; /* Use the selector for more than two calls. */
++    other = display;
++  }
++
++  return other;
++}
++
++
++static void
++update_shortcut (CallsCallWindow *self)
++{
++  CuiCallDisplay *other = other_live_display (self);
++  const char *label = NULL;
++
++  if (other) {
++    CuiCall *call = cui_call_display_get_call (other);
++
++    if (g_object_get_data (G_OBJECT (call), "calls-a22x-context")) {
++      switch (cui_call_get_state (call)) {
++      case CUI_CALL_STATE_ACTIVE:
++        label = _("View active call");
++        break;
++      case CUI_CALL_STATE_INCOMING:
++        label = _("View incoming call");
++        break;
++      case CUI_CALL_STATE_HELD:
++        label = _("View held call");
++        break;
++      default:
++        label = _("View other call");
++      }
++    }
++  }
++
++  gtk_widget_set_visible (GTK_WIDGET (self->other_call), label != NULL);
++  if (label)
++    gtk_button_set_label (self->other_call, label);
++}
++
++
++static void
++show_other_call (CallsCallWindow *self)
++{
++  CuiCallDisplay *other = other_live_display (self);
++
++  if (other)
++    set_focus (self, other);
++}
++
++
++static void
++on_display_state (CallsCallWindow *self, GParamSpec *unused, CuiCall *changed)
++{
++  CuiCallDisplay *current = CUI_CALL_DISPLAY (gtk_stack_get_visible_child (self->call_stack));
++  CuiCall *call = current ? cui_call_display_get_call (current) : NULL;
++
++  if (call && g_object_get_data (G_OBJECT (call), "calls-a22x-context") &&
++      g_strcmp0 (gtk_stack_get_visible_child_name (self->main_stack), "active-call") == 0) {
++    /* Follow a confirmed swap or return from a terminated incoming call
++     * without waiting for the delayed removal of its call log entry. */
++    CuiCallDisplay *other = other_live_display (self);
++
++    if (other && (cui_call_get_state (call) == CUI_CALL_STATE_DISCONNECTED ||
++                  (cui_call_get_state (call) == CUI_CALL_STATE_HELD &&
++                   cui_call_get_state (cui_call_display_get_call (other)) == CUI_CALL_STATE_ACTIVE)))
++      set_focus (self, other);
++  }
++  update_shortcut (self);
++}
++
++
+ static void
+ show_calls_clicked_cb (GtkButton       *button,
+                        CallsCallWindow *self)
+@@ -155,9 +247,23 @@ add_call_to_window (CallsCallWindow *self,
+   gtk_stack_add_child (self->call_stack, GTK_WIDGET (display));
+
+   g_list_store_append (self->calls, item);
++  g_signal_connect_object (call, "notify::state", G_CALLBACK (on_display_state),
++                           self, G_CONNECT_SWAPPED);
+
+   update_visibility (self);
+-  set_focus (self, display);
++  if (!g_object_get_data (G_OBJECT (call), "calls-a22x-context") ||
++      cui_call_get_state (call) == CUI_CALL_STATE_INCOMING) {
++    set_focus (self, display);
++  } else {
++    CuiCallDisplay *current = CUI_CALL_DISPLAY (gtk_stack_get_visible_child (self->call_stack));
++    CuiCall *visible = current ? cui_call_display_get_call (current) : NULL;
++
++    if (!visible || cui_call_get_state (visible) == CUI_CALL_STATE_DISCONNECTED ||
++        (cui_call_get_state (visible) != CUI_CALL_STATE_INCOMING &&
++         cui_call_get_state (call) != CUI_CALL_STATE_HELD))
++      set_focus (self, display);
++  }
++  update_shortcut (self);
+ }
+
+
+@@ -190,10 +296,8 @@ add_call (CallsCallWindow *self,
+     return;
+   }
+
+-  g_signal_connect (call,
+-                    "notify::ui-active",
+-                    G_CALLBACK (on_call_notify_active_ui),
+-                    self);
++  g_signal_connect_object (call, "notify::ui-active",
++                           G_CALLBACK (on_call_notify_active_ui), self, 0);
+ }
+
+
+@@ -233,6 +337,7 @@ remove_call (CallsCallWindow *self,
+   }
+
+   update_visibility (self);
++  update_shortcut (self);
+ }
+
+
+@@ -276,6 +381,8 @@ calls_call_window_init (CallsCallWindow *self)
+   gtk_widget_init_template (GTK_WIDGET (self));
+
+   self->calls = g_list_store_new (CALLS_TYPE_CALL_SELECTOR_ITEM);
++  g_signal_connect_object (self->call_stack, "notify::visible-child",
++                           G_CALLBACK (update_shortcut), self, G_CONNECT_SWAPPED);
+
+   // Show errors in in-app-notification
+   g_signal_connect_object (calls_manager_get_default (),
+@@ -331,6 +438,8 @@ calls_call_window_class_init (CallsCallWindowClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, main_stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, header_bar_stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, show_calls);
++  gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, other_call);
++  gtk_widget_class_bind_template_callback (widget_class, show_other_call);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_selector);
+   gtk_widget_class_bind_template_callback (widget_class, call_selector_child_activated_cb);
+diff --git a/src/calls-dbus-manager.c b/src/calls-dbus-manager.c
+index 415f3ca850c14ece8705cf1d1da58a60c38ae138..a109df9fc18c942d12d742a76ef2fc8539833ef9 100644
+--- a/src/calls-dbus-manager.c
++++ b/src/calls-dbus-manager.c
+@@ -83,6 +83,11 @@ on_handle_call_accept (CallsDBusCallsCall    *skeleton,
+   g_return_val_if_fail (CALLS_DBUS_IS_CALLS_CALL (skeleton), FALSE);
+   g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (call), FALSE);
+
++  if (!calls_ui_call_data_can_answer (call)) {
++    g_dbus_method_invocation_return_error_literal (invocation, G_IO_ERROR, G_IO_ERROR_BUSY,
++                                                   "Use the call screen to review this call");
++    return TRUE;
++  }
+   cui_call_accept (CUI_CALL (call));
+
+   calls_dbus_calls_call_complete_accept (skeleton, invocation);
+@@ -98,6 +103,11 @@ on_handle_call_hangup (CallsDBusCallsCall    *skeleton,
+   g_return_val_if_fail (CALLS_DBUS_IS_CALLS_CALL (skeleton), FALSE);
+   g_return_val_if_fail (CALLS_IS_UI_CALL_DATA (call), FALSE);
+
++  if (!calls_ui_call_data_can_release (call)) {
++    g_dbus_method_invocation_return_error_literal (invocation, G_IO_ERROR, G_IO_ERROR_CLOSED,
++                                                   "Call is no longer available");
++    return TRUE;
++  }
+   cui_call_hang_up (CUI_CALL (call));
+
+   calls_dbus_calls_call_complete_hangup (skeleton, invocation);
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index 74347b79d428d8cde528a6b8cd23c0373b51fce1..b2ca9e72b303b1f39c01567874464b58ec7ef21a 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -255,6 +255,16 @@ on_message (CallsMessageSource *source,
+ }
+
+
++static void
++refresh_call_contexts (CallsManager *self)
++{
++  g_autoptr (GList) calls = calls_manager_get_calls (self);
++
++  for (GList *it = calls; it; it = it->next)
++    calls_ui_call_data_refresh_context (it->data, calls);
++}
++
++
+ static void
+ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+ {
+@@ -270,6 +280,13 @@ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+   g_hash_table_insert (self->calls, call, call_data);
+
+   g_object_set_data (G_OBJECT (call), "call-origin", origin);
++  g_signal_connect_object (call_data, "notify::state", G_CALLBACK (refresh_call_contexts),
++                           self, G_CONNECT_SWAPPED);
++  if (g_object_get_data (G_OBJECT (call), "calls-a22x-leg"))
++    g_signal_connect_object (g_object_get_data (G_OBJECT (call), "calls-a22x-leg"),
++                             "notify::state", G_CALLBACK (refresh_call_contexts),
++                             self, G_CONNECT_SWAPPED);
++  refresh_call_contexts (self);
+
+   g_signal_emit (self, signals[UI_CALL_ADDDED], 0, call_data);
+ }
+@@ -296,6 +313,7 @@ on_remove_delayed (struct CallsRemoveData *data)
+   } else {
+     g_signal_emit (data->manager, signals[UI_CALL_REMOVED], 0, call_data);
+     g_hash_table_remove (data->manager->calls, data->call);
++    refresh_call_contexts (data->manager);
+   }
+
+   g_free (data);
+@@ -598,7 +616,9 @@ on_providers_changed (GListModel   *model,
+     while (g_hash_table_iter_next (&calls_iter, &key, NULL)) {
+       gpointer origin = g_object_get_data (G_OBJECT (key), "call-origin");
+
+-      if (!calls_find_in_model (G_LIST_MODEL (self->origins_flat), origin, NULL))
++      /* Provider loss is not consent to hang up a call on an old owner. */
++      if (!g_object_get_data (G_OBJECT (key), "calls-a22x-leg") &&
++          !calls_find_in_model (G_LIST_MODEL (self->origins_flat), origin, NULL))
+         calls_call_hang_up (CALLS_CALL (key));
+     }
+   }
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index de3343b188f9dc971cc89d60a1e75cba02b43ecf..29b4ba4ba779af09baaa5a0fef66a9f4ab147e09 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -26,6 +26,7 @@
+ #include "calls-contacts-provider.h"
+ #include "calls-manager.h"
+
++#include <glib/gi18n.h>
+ #include <cui-call.h>
+ #include <cui-enums.h>
+
+@@ -192,6 +193,183 @@ calls_ui_call_data_get_protocol (CallsUiCallData *self)
+ }
+
+
++/* A22x only. MM WAITING is distinct from RINGING_IN even though both
++ * have the public CuiCallState INCOMING. No number or SIM label is used
++ * as a routing key. */
++static GVariant *
++leg_state (CallsUiCallData *self)
++{
++  GAction *leg = g_object_get_data (G_OBJECT (self->call), "calls-a22x-leg");
++
++  return leg ? g_action_get_state (leg) : NULL;
++}
++
++
++static gboolean
++same_live_origin (CallsUiCallData *a, CallsUiCallData *b, gboolean *different)
++{
++  GVariant *one = g_object_get_data (G_OBJECT (a), "calls-a22x-audio");
++  GVariant *two = g_object_get_data (G_OBJECT (b), "calls-a22x-audio");
++  const char *owner, *modem, *path, *owner2, *modem2, *path2;
++
++  if (!one || !two || !a->origin_id || !b->origin_id)
++    return FALSE;
++  g_variant_get (one, "(&s&o&o)", &owner, &modem, &path);
++  g_variant_get (two, "(&s&o&o)", &owner2, &modem2, &path2);
++  if (!g_str_equal (owner, owner2) || g_str_equal (path, path2))
++    return FALSE;
++
++  *different = !g_str_equal (modem, modem2);
++  return !*different && g_str_equal (a->origin_id, b->origin_id);
++}
++
++
++/* The return value also controls the global audio widgets. A displayed
++ * page does not itself own audio. While two legs both claim ACTIVE no
++ * page may change the route. */
++static const char *
++call_context (CallsUiCallData *self,
++              GList           *calls,
++              gboolean        *route,
++              gboolean        *keep_audio,
++              const char     **quiet_path)
++{
++  g_autoptr (GVariant) leg = leg_state (self);
++  g_autoptr (GVariant) peer_leg = NULL;
++  const char *state = g_variant_get_string (leg, NULL);
++  CallsUiCallData *peer = NULL;
++  gboolean present = FALSE, different = FALSE, competing = FALSE;
++  guint peers = 0;
++
++  *route = FALSE;
++  *keep_audio = g_str_equal (state, "gone");
++  for (GList *it = calls; it; it = it->next) {
++    CallsUiCallData *item = it->data;
++
++    if (item == self) {
++      present = TRUE;
++      continue;
++    }
++    if (item->state == CUI_CALL_STATE_DISCONNECTED)
++      continue;
++
++    if (item->state == CUI_CALL_STATE_ACTIVE || item->state == CUI_CALL_STATE_CALLING)
++      competing = TRUE;
++    if (competing || item->state == CUI_CALL_STATE_HELD)
++      *keep_audio = TRUE;
++    peer = item;
++    peers++;
++  }
++
++  if (!present || g_str_equal (state, "gone") || self->state == CUI_CALL_STATE_DISCONNECTED) {
++    /* Only the precisely identified ringing peer can be ignored in the
++     * voice roster when the conversation ends. It never owned audio and
++     * might be dismissed without the user taking a second call. */
++    if (quiet_path && !*keep_audio && peers == 1 &&
++        peer->state == CUI_CALL_STATE_INCOMING && same_live_origin (self, peer, &different)) {
++      GVariant *identity = g_object_get_data (G_OBJECT (peer), "calls-a22x-audio");
++
++      peer_leg = leg_state (peer);
++      if (peer_leg && !g_str_equal (g_variant_get_string (peer_leg, NULL), "checking"))
++        g_variant_get_child (identity, 2, "&o", quiet_path);
++    }
++    return "gone";
++  }
++  if (g_str_equal (state, "checking"))
++    return "checking";
++  *route = !competing &&
++           ((self->state == CUI_CALL_STATE_ACTIVE && g_str_equal (state, "active")) ||
++            (self->state == CUI_CALL_STATE_CALLING && g_str_equal (state, "dial")));
++
++  if (!peers) {
++    if (self->state == CUI_CALL_STATE_INCOMING)
++      return g_str_equal (state, "ring") ? "ring" : "busy";
++    return "single";
++  }
++  if (peers != 1)
++    return "busy";
++
++  peer_leg = leg_state (peer);
++  if (!peer_leg || !same_live_origin (self, peer, &different))
++    return different ? "other" : "busy";
++
++  if (self->state == CUI_CALL_STATE_INCOMING && g_str_equal (state, "wait") &&
++      peer->state == CUI_CALL_STATE_ACTIVE &&
++      g_str_equal (g_variant_get_string (peer_leg, NULL), "active"))
++    return "wait";
++  if ((self->state == CUI_CALL_STATE_ACTIVE && g_str_equal (state, "active") &&
++       peer->state == CUI_CALL_STATE_HELD &&
++       g_str_equal (g_variant_get_string (peer_leg, NULL), "held")) ||
++      (self->state == CUI_CALL_STATE_HELD && g_str_equal (state, "held") &&
++       peer->state == CUI_CALL_STATE_ACTIVE &&
++       g_str_equal (g_variant_get_string (peer_leg, NULL), "active")))
++    return "swap";
++  return "busy";
++}
++
++
++void
++calls_ui_call_data_refresh_context (CallsUiCallData *self, GList *calls)
++{
++  GSimpleAction *context = g_object_get_data (G_OBJECT (self), "calls-a22x-context");
++  gboolean route, keep_audio;
++  const char *mode, *note = NULL, *quiet_path = "/";
++  g_autofree char *hint = NULL;
++
++  if (!context)
++    return;
++  mode = call_context (self, calls, &route, &keep_audio, &quiet_path);
++  if (self->state == CUI_CALL_STATE_INCOMING) {
++    if (g_str_equal (mode, "wait"))
++      note = _("Call waiting on this line");
++    else if (g_str_equal (mode, "other"))
++      note = _("Another line is busy. Calls cannot be swapped.");
++    else if (!g_str_equal (mode, "ring"))
++      note = _("Waiting for call status");
++  }
++
++  hint = self->origin_name ? g_strjoin (" · ", self->origin_name, note, NULL) : g_strdup (note ?: "");
++  g_simple_action_set_state (context, g_variant_new ("(ssbbo)", mode, hint, route, keep_audio, quiet_path));
++}
++
++
++/* The ordinary Answer action must never acquire a new meaning while a
++ * waiting call replaces an incoming one. Check the roster again on click. */
++gboolean
++calls_ui_call_data_can_answer (CallsUiCallData *self)
++{
++  g_autoptr (GList) calls = NULL;
++  gboolean route, keep_audio;
++
++  if (!g_object_get_data (G_OBJECT (self), "calls-a22x-context"))
++    return TRUE;
++  calls = calls_manager_get_calls (calls_manager_get_default ());
++  return g_str_equal (call_context (self, calls, &route, &keep_audio, NULL), "ring");
++}
++
++
++gboolean
++calls_ui_call_data_can_release (CallsUiCallData *self)
++{
++  g_autoptr (GVariant) leg = leg_state (self);
++
++  return !leg || (self->state != CUI_CALL_STATE_DISCONNECTED &&
++                  !g_str_equal (g_variant_get_string (leg, NULL), "gone") &&
++                  !g_str_equal (g_variant_get_string (leg, NULL), "checking"));
++}
++
++
++static void
++answer_waiting (GSimpleAction *context, GVariant *unused, CallsUiCallData *self)
++{
++  g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
++  gboolean route, keep_audio;
++
++  if (g_str_equal (call_context (self, calls, &route, &keep_audio, NULL), "wait"))
++    calls_call_answer (self->call); /* One per-call Accept, never a generic swap. */
++}
++
++
+ static void
+ calls_ui_call_data_accept (CuiCall *call_data)
+ {
+@@ -200,7 +378,8 @@ calls_ui_call_data_accept (CuiCall *call_data)
+   g_return_if_fail (CALLS_IS_UI_CALL_DATA (self));
+   g_return_if_fail (!!self->call);
+
+-  calls_call_answer (self->call);
++  if (calls_ui_call_data_can_answer (self))
++    calls_call_answer (self->call);
+ }
+
+
+@@ -212,7 +391,8 @@ calls_ui_call_data_hang_up (CuiCall *call_data)
+   g_return_if_fail (CALLS_IS_UI_CALL_DATA (self));
+   g_return_if_fail (!!self->call);
+
+-  calls_call_hang_up (self->call);
++  if (calls_ui_call_data_can_release (self))
++    calls_call_hang_up (self->call);
+ }
+
+
+@@ -418,7 +598,6 @@ on_delay_set_active (CallsUiCallData *self)
+   set_ui_active (self, TRUE);
+
+   self->set_active_id = 0;
+-  g_object_unref (self);
+
+   return G_SOURCE_REMOVE;
+ }
+@@ -443,15 +622,24 @@ calls_ui_call_data_constructed (GObject *object)
+     g_object_set_data_full (object, "calls-a22x-audio",
+                             g_variant_ref (audio), (GDestroyNotify) g_variant_unref);
+
++  if (g_object_get_data (G_OBJECT (self->call), "calls-a22x-leg")) {
++    GSimpleAction *context =
++      g_simple_action_new_stateful ("answer-waiting", NULL,
++                                    g_variant_new ("(ssbbo)", "checking", "", FALSE, TRUE, "/"));
++
++    g_signal_connect_object (context, "activate", G_CALLBACK (answer_waiting), self, 0);
++    g_object_set_data_full (object, "calls-a22x-context", context, g_object_unref);
++  }
++
+   if (!calls_call_get_inbound (self->call) || self->state != CUI_CALL_STATE_INCOMING) {
+     set_ui_active (self, TRUE);
+     return;
+   }
+
+   set_ui_active (self, FALSE);
+-  self->set_active_id = g_timeout_add (DELAY_UI_MS,
+-                                       G_SOURCE_FUNC (on_delay_set_active),
+-                                       g_object_ref (self));
++  self->set_active_id = g_timeout_add_full (G_PRIORITY_DEFAULT, DELAY_UI_MS,
++                                            G_SOURCE_FUNC (on_delay_set_active),
++                                            g_object_ref (self), g_object_unref);
+ }
+ #undef DELAY_UI_MS
+
+diff --git a/src/calls-ui-call-data.h b/src/calls-ui-call-data.h
+index 3693bb01485e68d45a5ebc459d4dd2cc8634402e..b1059642452a4e5399108047f493842da7ee48c9 100644
+--- a/src/calls-ui-call-data.h
++++ b/src/calls-ui-call-data.h
+@@ -37,6 +37,9 @@ G_DECLARE_FINAL_TYPE (CallsUiCallData, calls_ui_call_data, CALLS, UI_CALL_DATA,
+
+ CallsUiCallData         *calls_ui_call_data_new               (CallsCall       *call,
+                                                                const char      *origin_id);
++void          calls_ui_call_data_refresh_context   (CallsUiCallData *self, GList *calls);
++gboolean      calls_ui_call_data_can_release       (CallsUiCallData *self);
++gboolean      calls_ui_call_data_can_answer        (CallsUiCallData *self);
+ void          calls_ui_call_data_silence_ring      (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_silenced      (CallsUiCallData *self);
+ gboolean      calls_ui_call_data_get_ui_active     (CallsUiCallData *self);
+diff --git a/src/ui/call-window.ui b/src/ui/call-window.ui
+index c5bb774c18543309869f0e3642dfc485e954691a..690f9d29efd728bf7978159628bb4a037bc2cf8b 100644
+--- a/src/ui/call-window.ui
++++ b/src/ui/call-window.ui
+@@ -58,6 +58,16 @@
+             <property name="name">active-call</property>
+             <property name="child">
+               <object class="GtkHeaderBar">
++                <property name="title-widget">
++                  <object class="GtkButton" id="other_call">
++                    <property name="visible">False</property>
++                    <property name="tooltip-text" translatable="yes">View other call</property>
++                    <signal name="clicked" handler="show_other_call" swapped="yes"/>
++                    <style>
++                      <class name="flat"/>
++                    </style>
++                  </object>
++                </property>
+                 <child>
+                   <object class="GtkButton" id="show_calls">
+                     <property name="icon-name">system-switch-user-symbolic</property>
+diff --git a/subprojects/libcall-ui/po/uk.po b/subprojects/libcall-ui/po/uk.po
+index 6c7ceac9875c4b1c991593ff30371296164021d4..06e4d3ecf71ccbe68472bde446a25e06052af179 100644
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -72,9 +72,6 @@ msgstr "Завершуємо виклик…"
+ #~ msgid "Add call"
+ #~ msgstr "Додати дзвінок"
+
+-#~ msgid "Hold"
+-#~ msgstr "Утримання"
+-
+ #~ msgid "Dial Pad"
+ #~ msgstr "Панель набору"
+
+@@ -138,3 +135,18 @@ msgstr "Завершуємо виклик…"
+
+ #~ msgid "Key pad"
+ #~ msgstr "Клавіатура"
++
++msgid "Hold and answer"
++msgstr "Утримати й відповісти"
++
++msgid "Switch calls"
++msgstr "Поміняти виклики місцями"
++
++msgid "Swap"
++msgstr "Поміняти"
++
++msgid "Resume"
++msgstr "Відновити"
++
++msgid "Hold"
++msgstr "Утримати"
+diff --git a/subprojects/libcall-ui/src/cui-a22x-audio.inc b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+index a4dbdd32136afa4030dd0b3c5d82a249bb93ce3c..2afa75b867645a3b3999537754791012da3f03f0 100644
+--- a/subprojects/libcall-ui/src/cui-a22x-audio.inc
++++ b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+@@ -95,7 +95,8 @@ only_active_call (CuiCallDisplay *self)
+   const char *ours;
+   const char *single;
+
+-  if (!paths || g_variant_n_children (paths) != 1 || !self->call ||
++  if ((self->context && (!self->offer_hold || self->offer_swap)) ||
++      !paths || g_variant_n_children (paths) != 1 || !self->call ||
+       cui_call_get_state (self->call) != CUI_CALL_STATE_ACTIVE)
+     return FALSE;
+
+@@ -114,7 +115,11 @@ other_a22x_call (CuiCallDisplay *self)
+   GVariantIter iter;
+   const char *path;
+   const char *ours;
++  const char *quiet = "/";
++  g_autoptr (GVariant) context = self->context ? g_action_get_state (self->context) : NULL;
+
++  if (context)
++    g_variant_get_child (context, 4, "&o", &quiet);
+   if (!self->audio_identity)
+     return FALSE;
+   if (!paths || (self->audio_expired && g_variant_n_children (paths)))
+@@ -123,7 +128,7 @@ other_a22x_call (CuiCallDisplay *self)
+   g_variant_get_child (self->audio_identity, 2, "&o", &ours);
+   g_variant_iter_init (&iter, paths);
+   while (g_variant_iter_next (&iter, "&o", &path)) {
+-    if (!g_str_equal (path, ours))
++    if (!g_str_equal (path, ours) && !g_str_equal (path, quiet))
+       return TRUE;
+   }
+
+@@ -148,7 +153,7 @@ audio_controls_current (CuiCallDisplay *self)
+   const char *ours;
+   CuiCallState state;
+
+-  if (self->audio_expired || !self->call)
++  if (self->audio_expired || !self->call || (self->context && !self->may_route))
+     return FALSE;
+   if (!paths) {
+     self->audio_expired = self->audio_bound;
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index d3016d2a80373d3fdacbfc67e34d08f51e9c6238..006d74d6b174e979ee7cca34cd807176fafa9ca2 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -82,6 +82,17 @@ struct _CuiCallDisplay {
+   guint                   restore_controls_id;
+   GtkButton              *hang_up;
+   GtkButton              *answer;
++  GtkButton              *answer_waiting;
++  GtkLabel               *line_context;
++  GtkLabel               *hold_label;
++  GtkBox                 *call_info;
++  GAction                *context;
++  gboolean                offer_single;
++  gboolean                offer_waiting;
++  gboolean                offer_hold;
++  gboolean                offer_swap;
++  gboolean                may_route;
++  gboolean                keep_audio;
+   CuiEncryptionIndicator *encryption_indicator;
+
+   GCancellable           *cancel;
+@@ -112,6 +123,9 @@ on_libcallaudio_async_finished (gboolean success, GError *error, gpointer data)
+ }
+
+
++static void update_context (CuiCallDisplay *self);
++
++
+ static gboolean
+ restore_controls (gpointer data)
+ {
+@@ -129,6 +143,7 @@ restore_controls (gpointer data)
+   self->update_status_time = TRUE;
+   gtk_widget_set_sensitive (GTK_WIDGET (self->answer), TRUE);
+   gtk_widget_set_sensitive (GTK_WIDGET (self->hang_up), TRUE);
++  update_context (self);
+   if (state != CUI_CALL_STATE_ACTIVE)
+     gtk_label_set_label (self->status, cui_call_state_to_string (state));
+   return G_SOURCE_REMOVE;
+@@ -138,7 +153,7 @@ restore_controls (gpointer data)
+ static void
+ wait_for_state_change (CuiCallDisplay *self)
+ {
+-  if (!self->hold_action)
++  if (!self->hold_action && !self->context)
+     return;
+
+   /* The controller may reject an operation without changing call state.
+@@ -153,6 +168,8 @@ on_answer_clicked (CuiCallDisplay *self)
+ {
+   g_return_if_fail (CUI_IS_CALL_DISPLAY (self));
+
++  if (self->context && (!self->offer_single || self->restore_controls_id))
++    return;
+   self->update_status_time = FALSE;
+   gtk_label_set_label (self->status,
+                        _("Accepting call…"));
+@@ -185,6 +202,7 @@ update_hold (CuiCallDisplay *self)
+ {
+   CuiCallState state = self->call ? cui_call_get_state (self->call) : CUI_CALL_STATE_UNKNOWN;
+   gboolean enabled = (state == CUI_CALL_STATE_ACTIVE || state == CUI_CALL_STATE_HELD) &&
++                     (!self->context || self->offer_hold) &&
+                      self->hold_action && g_action_get_enabled (self->hold_action);
+
+   self->updating_hold = TRUE;
+@@ -225,6 +243,91 @@ hold_toggled_cb (GtkToggleButton *togglebutton,
+ #include "cui-a22x-audio.inc"
+
+
++/* The optional call context belongs to the provider's UI call object.
++ * Only the separate Hold and answer button can request that operation. */
++static void
++update_context (CuiCallDisplay *self)
++{
++  g_autoptr (GVariant) value = NULL;
++  const char *mode, *hint;
++  gboolean incoming, held;
++
++  if (!self->context || !self->call)
++    return;
++
++  value = g_action_get_state (self->context);
++  g_variant_get (value, "(&s&sbb&o)", &mode, &hint, &self->may_route, &self->keep_audio, NULL);
++  incoming = cui_call_get_state (self->call) == CUI_CALL_STATE_INCOMING;
++  held = cui_call_get_state (self->call) == CUI_CALL_STATE_HELD;
++  self->offer_waiting = incoming && g_str_equal (mode, "wait");
++  self->offer_single = incoming && g_str_equal (mode, "ring");
++  self->offer_swap = g_str_equal (mode, "swap");
++  self->offer_hold = self->offer_swap || g_str_equal (mode, "single");
++
++  gtk_label_set_text (self->line_context, hint);
++  gtk_widget_set_visible (GTK_WIDGET (self->line_context), !!*hint);
++  gtk_widget_set_visible (GTK_WIDGET (self->answer), self->offer_single);
++  gtk_widget_set_visible (GTK_WIDGET (self->answer_waiting), self->offer_waiting);
++  gtk_widget_set_sensitive (GTK_WIDGET (self->answer_waiting),
++                            self->offer_waiting && !self->restore_controls_id);
++  if (!self->restore_controls_id)
++    gtk_widget_set_sensitive (GTK_WIDGET (self->hang_up),
++                              !g_str_equal (mode, "checking") && !g_str_equal (mode, "gone"));
++
++  gtk_label_set_text (self->hold_label,
++                      self->offer_swap ? _("Swap") : held ? _("Resume") : _("Hold"));
++  gtk_widget_set_tooltip_text (GTK_WIDGET (self->hold),
++                               self->offer_swap ? _("Switch calls") : held ? _("Resume") : _("Hold"));
++  update_hold (self);
++  update_audio_route (self);
++
++  /* MM may publish the roster after the state signal. Select call mode
++   * only once the route is unambiguous. Merely viewing a page is inert. */
++  if (self->may_route && !self->needs_cam_reset) {
++G_GNUC_BEGIN_IGNORE_DEPRECATIONS
++    call_audio_select_mode_async (CALL_AUDIO_MODE_CALL, on_libcallaudio_async_finished, NULL);
++G_GNUC_END_IGNORE_DEPRECATIONS
++    self->needs_cam_reset = TRUE;
++  }
++}
++
++
++static void
++clear_context (CuiCallDisplay *self)
++{
++  if (self->context) {
++    g_signal_handlers_disconnect_by_data (self->context, self);
++    g_clear_object (&self->context);
++    gtk_box_set_spacing (self->call_info, 12);
++    gtk_box_set_spacing (self->controls, 24);
++    gtk_widget_set_visible (GTK_WIDGET (self->line_context), FALSE);
++    gtk_widget_set_visible (GTK_WIDGET (self->answer_waiting), FALSE);
++    gtk_label_set_text (self->hold_label, _("Hold"));
++    gtk_widget_set_tooltip_text (GTK_WIDGET (self->hold), NULL);
++  }
++  self->may_route = TRUE;
++  self->keep_audio = FALSE;
++  self->offer_single = self->offer_waiting = self->offer_swap = FALSE;
++  self->offer_hold = TRUE;
++}
++
++
++static void
++on_answer_waiting_clicked (CuiCallDisplay *self)
++{
++  if (!self->context || !self->offer_waiting || self->restore_controls_id)
++    return;
++
++  self->update_status_time = FALSE;
++  gtk_label_set_label (self->status, _("Accepting call…"));
++  gtk_widget_set_sensitive (GTK_WIDGET (self->answer_waiting), FALSE);
++  wait_for_state_change (self);
++  g_action_activate (self->context, NULL);
++}
++
++
++
++
+ static void
+ mute_toggled_cb (GtkToggleButton *togglebutton,
+                  CuiCallDisplay  *self)
+@@ -298,8 +401,10 @@ on_call_state_changed (CuiCallDisplay *self,
+
+   state = cui_call_get_state (call);
+   g_clear_handle_id (&self->restore_controls_id, g_source_remove);
+-  update_hold (self);
+-  update_audio_route (self);
++  if (!self->context) {
++    update_hold (self);
++    update_audio_route (self);
++  }
+
+   g_debug ("Call %p changed state to %s",
+            call,
+@@ -310,6 +415,9 @@ on_call_state_changed (CuiCallDisplay *self,
+   gtk_widget_set_sensitive (GTK_WIDGET (self->answer), TRUE);
+   gtk_widget_set_sensitive (GTK_WIDGET (self->hang_up), TRUE);
+
++  if (self->context)
++    update_context (self);
++
+   /* Widgets and call audio mode*/
+   switch (state)
+   {
+@@ -317,12 +425,12 @@ on_call_state_changed (CuiCallDisplay *self,
+     adw_avatar_set_size (self->avatar, ADW_AVATAR_SIZE_BIG);
+
+     gtk_widget_set_visible (GTK_WIDGET (self->controls), false);
+-    gtk_widget_set_visible (GTK_WIDGET (self->answer), true);
++    gtk_widget_set_visible (GTK_WIDGET (self->answer), !self->context || self->offer_single);
+     gtk_widget_remove_css_class(GTK_WIDGET (self->hang_up), ADW_CSS_CLASS_DESTRUCTIVE_ACTION);
+     break;
+
+   case CUI_CALL_STATE_ACTIVE:
+-    adw_avatar_set_size (self->avatar, ADW_AVATAR_SIZE_DEFAULT);
++    adw_avatar_set_size (self->avatar, self->context ? 64 : ADW_AVATAR_SIZE_DEFAULT);
+     G_GNUC_FALLTHROUGH;
+
+   case CUI_CALL_STATE_CALLING:
+@@ -337,8 +445,9 @@ on_call_state_changed (CuiCallDisplay *self,
+       state != CUI_CALL_STATE_CALLING);
+
+     /* TODO: remove CUI_CALL_TYPE_UNKNOWN when all library users are recent enough */
+-    if (cui_call_get_call_type(call) == CUI_CALL_TYPE_CELLULAR ||
+-        cui_call_get_call_type(call) == CUI_CALL_TYPE_UNKNOWN) {
++    if (!self->context &&
++        (cui_call_get_call_type (call) == CUI_CALL_TYPE_CELLULAR ||
++         cui_call_get_call_type (call) == CUI_CALL_TYPE_UNKNOWN)) {
+ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+       call_audio_select_mode_async (CALL_AUDIO_MODE_CALL,
+                                     on_libcallaudio_async_finished,
+@@ -349,7 +458,7 @@ G_GNUC_END_IGNORE_DEPRECATIONS
+     break;
+
+   case CUI_CALL_STATE_DISCONNECTED:
+-    if (self->needs_cam_reset && !other_a22x_call (self))
++    if (self->needs_cam_reset && !self->keep_audio && !other_a22x_call (self))
+ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+       call_audio_select_mode_async (CALL_AUDIO_MODE_DEFAULT,
+                                     on_libcallaudio_async_finished,
+@@ -462,7 +571,7 @@ reset_ui (CuiCallDisplay *self)
+   self->update_status_time = TRUE;
+   adw_avatar_set_custom_image (self->avatar, NULL);
+   adw_avatar_set_text (self->avatar, "");
+-  adw_avatar_set_size (self->avatar, ADW_AVATAR_SIZE_DEFAULT);
++  adw_avatar_set_size (self->avatar, self->context ? 64 : ADW_AVATAR_SIZE_DEFAULT);
+   gtk_label_set_label (self->primary_contact_info, "");
+   gtk_label_set_label (self->secondary_contact_info, "");
+   gtk_label_set_label (self->status, "");
+@@ -483,9 +592,10 @@ on_call_unrefed (CuiCallDisplay *self,
+
+   g_debug ("Dropping call %p", call);
+
++  self->call = NULL;
++  clear_context (self);
+   clear_audio_route (self);
+   clear_hold_action (self);
+-  self->call = NULL;
+   update_hold (self);
+   self->dtmf_bind = NULL;
+   self->avatar_icon_bind = NULL;
+@@ -581,8 +691,9 @@ cui_call_display_dispose (GObject *object)
+ {
+   CuiCallDisplay *self = CUI_CALL_DISPLAY (object);
+
+-  GtkWidget *overlay = GTK_WIDGET (self->overlay);
++  GtkWidget *overlay = GTK_WIDGET (g_steal_pointer (&self->overlay));
+
++  clear_context (self);
+   clear_audio_route (self);
+   clear_hold_action (self);
+   g_clear_pointer (&overlay, gtk_widget_unparent);
+@@ -625,6 +736,11 @@ cui_call_display_class_init (CuiCallDisplayClass *klass)
+   gtk_widget_class_set_template_from_resource (widget_class, "/org/gnome/CallUI/ui/cui-call-display.ui");
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, overlay);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, answer);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, answer_waiting);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, line_context);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, hold_label);
++  gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, call_info);
++  gtk_widget_class_bind_template_callback (widget_class, on_answer_waiting_clicked);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, avatar);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, controls);
+   gtk_widget_class_bind_template_child (widget_class, CuiCallDisplay, dial_pad);
+@@ -728,6 +844,7 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+   if (self->call == call)
+     return;
+
++  clear_context (self);
+   clear_audio_route (self);
+   clear_hold_action (self);
+   if (self->call != NULL) {
+@@ -750,6 +867,14 @@ cui_call_display_set_call (CuiCallDisplay *self, CuiCall *call)
+     return;
+   }
+
++  self->context = g_object_get_data (G_OBJECT (call), "calls-a22x-context");
++  if (self->context) {
++    g_object_ref (self->context);
++    gtk_box_set_spacing (self->call_info, 4);
++    gtk_box_set_spacing (self->controls, 12);
++    g_signal_connect_object (self->context, "notify::state", G_CALLBACK (update_context),
++                             self, G_CONNECT_SWAPPED);
++  }
+   watch_audio_route (self, call);
+   self->hold_action = g_object_get_data (G_OBJECT (call), "calls-set-held");
+   if (self->hold_action) {
+diff --git a/subprojects/libcall-ui/src/cui-call-display.ui b/subprojects/libcall-ui/src/cui-call-display.ui
+index 379827f637452c0f0a1ec7ebef53c54041520ddb..23a443b5ade886d7f97265b2e5f89bed412d9a6c 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.ui
++++ b/subprojects/libcall-ui/src/cui-call-display.ui
+@@ -43,6 +43,20 @@
+                     </child>
+                   </object>
+                 </child>
++                <child>
++                  <object class="GtkLabel" id="line_context">
++                    <property name="visible">False</property>
++                    <property name="max-width-chars">28</property>
++                    <property name="wrap">True</property>
++                    <property name="wrap-mode">word-char</property>
++                    <property name="justify">center</property>
++                    <property name="lines">3</property>
++                    <property name="ellipsize">end</property>
++                    <style>
++                      <class name="heading"/>
++                    </style>
++                  </object>
++                </child>
+                 <child>
+                   <object class="AdwAvatar" id="avatar">
+                     <property name="size">80</property>
+@@ -228,7 +242,7 @@
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="GtkLabel">
++                      <object class="GtkLabel" id="hold_label">
+                         <property name="valign">start</property>
+                         <property name="vexpand">True</property>
+                         <property name="label" translatable="True">Hold</property>
+@@ -320,6 +334,27 @@
+                     </style>
+                   </object>
+                 </child>
++                <child>
++                  <object class="GtkButton" id="answer_waiting">
++                    <property name="visible">False</property>
++                    <property name="width-request">112</property>
++                    <property name="height-request">72</property>
++                    <property name="halign">center</property>
++                    <property name="valign">start</property>
++                    <signal name="clicked" handler="on_answer_waiting_clicked" swapped="yes"/>
++                    <child>
++                      <object class="GtkLabel">
++                        <property name="label" translatable="True">Hold and answer</property>
++                        <property name="max-width-chars">11</property>
++                        <property name="wrap">True</property>
++                        <property name="justify">center</property>
++                      </object>
++                    </child>
++                    <style>
++                      <class name="suggested-action"/>
++                    </style>
++                  </object>
++                </child>
+                 <child>
+                   <object class="GtkButton" id="answer">
+                     <property name="width-request">112</property>
+diff --git a/doc/calls-docs.xml b/doc/calls-docs.xml
+index 8cdb930d0bb946b396cc09c3dbeedc1ce1f26de0..a4cc774236cef8265806952ea191487e6c580982 100644
+--- a/doc/calls-docs.xml
++++ b/doc/calls-docs.xml
+@@ -108,6 +108,14 @@
+               See <link linkend="LineAuthority.target">LineAuthority.target</link>.
+             </para>
+           </refsect2>
++          <refsect2 id="GList" role="typedef">
++            <title>GList</title>
++            <para>
++              The GLib list used to determine incoming actions. It owns the
++              list links and borrows the call objects.
++              See <link linkend="calls-ui-call-data-refresh-context">calls_ui_call_data_refresh_context()</link>.
++            </para>
++          </refsect2>
+         </refsect1>
+       </refentry>
+     </chapter>
