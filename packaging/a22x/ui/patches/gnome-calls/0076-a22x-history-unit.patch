@@ -1,0 +1,214 @@
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -68,6 +68,7 @@
+   ['service-providers', ['test-service-providers.c']],
+   ['settings', ['test-settings.c']],
+   ['ui-call', ['test-ui-call.c', 'mock-call.c']],
++  ['ui-call-history', ['test-record-store.c', 'mock-call.c']],
+   ['util', ['test-util.c']],
+ ]
+
+--- /dev/null
++++ b/tests/test-record-store.c
+@@ -0,0 +1,201 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Exercise the record store independently of any call provider. All calls
++ * and data directories are local to the tests. No system bus is required.
++ */
++
++#include "calls-manager.h"
++#include "calls-record-store.h"
++#include "calls-call-record.h"
++#include "calls-ui-call-data.h"
++#include "mock-call.h"
++
++#include <glib.h>
++#include <gom/gom.h>
++
++
++static gboolean
++wait_expired (gpointer data)
++{
++  gboolean *expired = data;
++
++  *expired = TRUE;
++  return G_SOURCE_REMOVE;
++}
++
++
++static void
++wait_for_store (CallsRecordStore *store)
++{
++  gboolean expired = FALSE;
++  guint guard = g_timeout_add_seconds (5, wait_expired, &expired);
++
++  while (!expired && calls_record_store_is_busy (store))
++    g_main_context_iteration (NULL, TRUE);
++
++  g_assert_false (expired);
++  g_source_remove (guard);
++}
++
++
++static CallsMockCall *
++new_incoming_call (void)
++{
++  return g_object_new (CALLS_TYPE_MOCK_CALL,
++                       "inbound", TRUE,
++                       "id", "",
++                       "name", "",
++                       NULL);
++}
++
++
++static void
++assert_latest_record (CallsRecordStore *store,
++                      guint             count,
++                      gboolean          accepted)
++{
++  GListModel *model = calls_record_store_get_list_model (store);
++  g_autoptr (CallsCallRecord) record = NULL;
++  g_autoptr (GDateTime) start = NULL;
++  g_autoptr (GDateTime) answered = NULL;
++  g_autoptr (GDateTime) end = NULL;
++
++  wait_for_store (store);
++  g_assert_cmpuint (g_list_model_get_n_items (model), ==, count);
++  record = g_list_model_get_item (model, 0);
++  g_object_get (record,
++                "start", &start,
++                "answered", &answered,
++                "end", &end,
++                NULL);
++  g_assert_nonnull (start);
++  g_assert_nonnull (end);
++  g_assert_cmpint (g_date_time_compare (start, end), <=, 0);
++  if (accepted) {
++    g_assert_nonnull (answered);
++    g_assert_cmpint (g_date_time_compare (start, answered), <=, 0);
++    g_assert_cmpint (g_date_time_compare (answered, end), <=, 0);
++  } else {
++    g_assert_null (answered);
++  }
++}
++
++
++static void
++test_initial_state (gconstpointer data)
++{
++  CallsCallState initial = GPOINTER_TO_INT (data);
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++  g_autoptr (CallsMockCall) mock = new_incoming_call ();
++  CallsCall *call = CALLS_CALL (mock);
++  g_autoptr (CallsUiCallData) ui = NULL;
++  gboolean accepted = initial != CALLS_CALL_STATE_INCOMING;
++
++  wait_for_store (store);
++  if (accepted)
++    calls_call_set_state (call, initial);
++  ui = calls_ui_call_data_new (call, "test-line");
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  g_assert_true (calls_record_store_is_busy (store));
++  wait_for_store (store);
++
++  calls_call_hang_up (call);
++  g_assert_true (calls_record_store_is_busy (store));
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  assert_latest_record (store, 1, accepted);
++
++  g_clear_object (&store);
++  store = calls_record_store_new ();
++  assert_latest_record (store, 1, accepted);
++}
++
++
++static void
++run_sql (GomAdapter *adapter,
++         gpointer    sql)
++{
++  g_autoptr (GError) error = NULL;
++
++  gom_adapter_execute_sql (adapter, sql, &error);
++  g_assert_no_error (error);
++}
++
++
++static void
++test_pending_insert (gconstpointer data)
++{
++  gboolean accepted = GPOINTER_TO_INT (data);
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++  g_autoptr (CallsMockCall) first = new_incoming_call ();
++  g_autoptr (CallsUiCallData) ui = NULL;
++  g_autoptr (CallsCallRecord) seed = NULL;
++  g_autoptr (GomRepository) repo = NULL;
++  g_autoptr (CallsMockCall) second = new_incoming_call ();
++  GomAdapter *adapter;
++
++  /* Get this test's adapter from an older missed call. */
++  wait_for_store (store);
++  ui = calls_ui_call_data_new (CALLS_CALL (first), "other-line");
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  wait_for_store (store);
++  calls_call_hang_up (CALLS_CALL (first));
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  assert_latest_record (store, 1, FALSE);
++  g_clear_object (&ui);
++  seed = g_list_model_get_item (calls_record_store_get_list_model (store), 0);
++  g_object_get (seed, "repository", &repo, NULL);
++  adapter = gom_repository_get_adapter (repo);
++
++  /* Fail only the next INSERT. Do not iterate the main context between
++   * adding and ending the call, so the first reply is still outstanding. */
++  ui = calls_ui_call_data_new (CALLS_CALL (second), "test-line");
++  g_test_expect_message ("CallsRecordStore", G_LOG_LEVEL_WARNING, "*Synthetic refusal*");
++  gom_adapter_queue_write (adapter, run_sql,
++                           "CREATE TEMP TRIGGER fail_first BEFORE INSERT ON calls "
++                           "BEGIN SELECT RAISE(FAIL, 'Synthetic refusal'); END");
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  gom_adapter_queue_write (adapter, run_sql, "DROP TRIGGER fail_first");
++  if (accepted)
++    calls_call_answer (CALLS_CALL (second));
++  calls_call_hang_up (CALLS_CALL (second));
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  g_clear_object (&ui);
++  g_clear_object (&second);
++  g_assert_true (calls_record_store_is_busy (store));
++  wait_for_store (store);
++  g_test_assert_expected_messages ();
++  assert_latest_record (store, 2, accepted);
++
++  g_clear_object (&seed);
++  g_clear_object (&repo);
++  g_clear_object (&store);
++  store = calls_record_store_new ();
++  assert_latest_record (store, 2, accepted);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  /* Use a separate data directory for each case even in parallel Meson runs. */
++  g_unsetenv ("CALLS_RECORD_DIR");
++  /* Folks needs the system MIME database to identify its key-file backend.
++   * Cache its location before GLib replaces the XDG directories per case. */
++  g_content_type_get_mime_dirs ();
++  g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
++
++  g_test_add_data_func ("/Calls/record-store/incoming",
++                        GINT_TO_POINTER (CALLS_CALL_STATE_INCOMING), test_initial_state);
++  g_test_add_data_func ("/Calls/record-store/active",
++                        GINT_TO_POINTER (CALLS_CALL_STATE_ACTIVE), test_initial_state);
++  g_test_add_data_func ("/Calls/record-store/held",
++                        GINT_TO_POINTER (CALLS_CALL_STATE_HELD), test_initial_state);
++  g_test_add_data_func ("/Calls/record-store/pending-missed",
++                        GINT_TO_POINTER (FALSE), test_pending_insert);
++  g_test_add_data_func ("/Calls/record-store/pending-answered",
++                        GINT_TO_POINTER (TRUE), test_pending_insert);
++
++  return g_test_run ();
++}

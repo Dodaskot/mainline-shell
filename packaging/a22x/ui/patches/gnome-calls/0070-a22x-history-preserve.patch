@@ -1,0 +1,55 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -439,12 +439,20 @@
+
+   ok = gom_resource_save_finish (resource, res, &error);
+   if (!ok) {
++    GDateTime *answered = NULL;
++
+     if (error)
+       g_warning ("Error saving call record to database: %s",
+                  error->message);
+     else
+       g_warning ("Unknown error saving call record to database");
+
++    /* The next state may be the end of the call. Keep the first known
++     * answer on this call until its replacement record is created. */
++    g_object_get (resource, "answered", &answered, NULL);
++    if (answered)
++      g_object_set_data_full (call_obj, "calls-call-answered",
++                              answered, (GDestroyNotify) g_date_time_unref);
+     g_object_set_data (call_obj, "calls-call-record", NULL);
+
+   } else {
+@@ -470,6 +478,9 @@
+   GDateTime *start;
+   CallsCallRecord *record;
+   struct CallsRecordCallData *data;
++  g_autoptr (GDateTime) answered = NULL;
++  g_autoptr (GDateTime) end = NULL;
++  CuiCallState state;
+   gboolean inbound;
+   g_autofree char *protocol = NULL;
+
+@@ -487,6 +498,14 @@
+   g_assert (start != NULL);
+
+   g_object_get (call, "inbound", &inbound, "protocol", &protocol, NULL);
++
++  /* A retry can itself be triggered by an answer or a disconnect. */
++  state = cui_call_get_state (CUI_CALL (call));
++  answered = g_object_steal_data (call_obj, "calls-call-answered");
++  if (!answered && (state == CUI_CALL_STATE_ACTIVE || state == CUI_CALL_STATE_HELD))
++    answered = g_date_time_new_now_utc ();
++  if (state == CUI_CALL_STATE_DISCONNECTED)
++    end = g_date_time_new_now_utc ();
+
+   record = g_object_new (CALLS_TYPE_CALL_RECORD,
+                          "repository", self->repository,
+@@ -498,4 +517,6 @@
+                          "start", start,
++                         "answered", answered,
++                         "end", end,
+                          NULL);
+
+   g_object_set_data_full (call_obj, "calls-call-record",

@@ -1,0 +1,16 @@
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -343,6 +343,13 @@
+                 "target", &target,
+                 NULL);
+
++  /* Keep the localized anonymous caller label readable at large text sizes. */
++  if (STR_IS_NULL_OR_EMPTY (target)) {
++    gtk_label_set_ellipsize (self->target, PANGO_ELLIPSIZE_NONE);
++    gtk_label_set_wrap_mode (self->target, PANGO_WRAP_WORD_CHAR);
++    gtk_label_set_wrap (self->target, TRUE);
++  }
++
+   // Look up the best match object
+   contacts_provider = calls_manager_get_contacts_provider (calls_manager_get_default ());
+   self->contact = calls_contacts_provider_lookup_id (contacts_provider, target);

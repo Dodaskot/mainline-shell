@@ -1,0 +1,10 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -714,6 +714,7 @@
+ {
+   CallsRecordStore *self = CALLS_RECORD_STORE (object);
+
++  g_clear_object (&self->list_store);
+   g_clear_object (&self->repository);
+
+   G_OBJECT_CLASS (calls_record_store_parent_class)->dispose (object);

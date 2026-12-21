@@ -1,0 +1,179 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -100,6 +100,7 @@
+   int                  busy;
+
+   GListStore          *list_store;
++  GPtrArray           *opening_calls;
+ };
+
+ G_DEFINE_TYPE (CallsRecordStore, calls_record_store, G_TYPE_OBJECT);
+@@ -181,6 +182,33 @@
+ }
+
+
++static void record_call (CallsRecordStore *self, CallsUiCallData *call);
++
++
++/* Wait for both the migration and the initial read. An earlier INSERT
++ * could also appear in the initial query and create a duplicate row. */
++static void
++finish_opening (CallsRecordStore *self,
++                gboolean          success)
++{
++  g_autoptr (GPtrArray) calls = g_steal_pointer (&self->opening_calls);
++
++  for (guint i = 0; i < calls->len; i++) {
++    CallsUiCallData *call = g_ptr_array_index (calls, i);
++
++    if (success) {
++      record_call (self, call);
++      continue;
++    }
++
++    g_signal_handlers_disconnect_by_data (call, self);
++    g_object_set_data (G_OBJECT (call), "calls-call-start", NULL);
++    g_object_set_data (G_OBJECT (call), "calls-call-answered", NULL);
++    g_object_set_data (G_OBJECT (call), "calls-call-end", NULL);
++  }
++}
++
++
+ static void
+ load_calls_fetch_cb (GomResourceGroup *group,
+                      GAsyncResult     *res,
+@@ -228,6 +256,7 @@
+
+   g_free (records);
+ exit:
++  finish_opening (self, TRUE);
+   self->busy--;
+   g_object_unref (self);
+ }
+@@ -240,7 +269,7 @@
+ {
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GomResourceGroup) group = NULL;
+-  guint count;
++  guint count = 0;
+
+   group = gom_repository_find_finish (repository,
+                                       res,
+@@ -268,6 +297,8 @@
+                                   (GAsyncReadyCallback) load_calls_fetch_cb,
+                                   g_object_ref (self));
+ exit:
++  if (count == 0)
++    finish_opening (self, TRUE);
+   self->busy--;
+   g_object_unref (self);
+ }
+@@ -318,6 +349,7 @@
+
+     g_clear_object (&self->repository);
+     g_clear_object (&self->adapter);
++    finish_opening (self, FALSE);
+   } else {
+     g_debug ("Successfully migrated call record database `%s'",
+              self->filename);
+@@ -399,6 +431,7 @@
+                  self->filename);
+
+     close_adapter (self);
++    finish_opening (self, FALSE);
+     g_signal_emit (self, signals[SIGNAL_DB_DONE], 0, FALSE);
+   } else {
+     g_debug ("Successfully opened call record database `%s'",
+@@ -432,6 +465,7 @@
+
+   uri = g_strdup_printf ("file:%s", self->filename);
+   g_debug ("Opening call record database using URI `%s'", uri);
++  self->opening_calls = g_ptr_array_new_with_free_func (g_object_unref);
+   self->adapter = gom_adapter_new ();
+   self->busy++;
+   gom_adapter_open_async
+@@ -444,7 +478,6 @@
+ }
+
+
+-static void record_call (CallsRecordStore *self, CallsUiCallData *call);
+ static void update_record (CallsRecordStore *self, CallsCallRecord *record);
+
+
+@@ -688,6 +721,25 @@
+
+
+ static void
++remember_opening_state (CallsUiCallData *call,
++                        CuiCallState     state)
++{
++  const char *key;
++
++  if (state == CUI_CALL_STATE_ACTIVE || state == CUI_CALL_STATE_HELD)
++    key = "calls-call-answered";
++  else if (state == CUI_CALL_STATE_DISCONNECTED)
++    key = "calls-call-end";
++  else
++    return;
++
++  if (!g_object_get_data (G_OBJECT (call), key))
++    g_object_set_data_full (G_OBJECT (call), key, g_date_time_new_now_utc (),
++                            (GDestroyNotify) g_date_time_unref);
++}
++
++
++static void
+ state_changed_cb (CallsRecordStore *self,
+                   CuiCallState      new_state,
+                   CuiCallState      old_state,
+@@ -701,6 +753,11 @@
+   g_debug ("Call state changed from %s (%d) to %s (%d)",
+            cui_call_state_to_string (old_state), old_state,
+            cui_call_state_to_string (new_state), new_state);
++
++  if (self->opening_calls) {
++    remember_opening_state (call, new_state);
++    return;
++  }
+
+   /* Check whether the call is recorded */
+   if (!record) {
+@@ -777,12 +834,15 @@
+   g_object_set_data_full (call_obj, "calls-call-start",
+                           start, (GDestroyNotify) g_date_time_unref);
+
+-  if (!self->repository) {
++  if (!self->repository)
+     open_repo (self);
+-    return;
+-  }
+-
+-  record_call (self, call);
++
++  if (self->opening_calls) {
++    remember_opening_state (call, cui_call_get_state (CUI_CALL (call)));
++    g_ptr_array_add (self->opening_calls, g_object_ref (call));
++  } else {
++    record_call (self, call);
++  }
+
+   g_signal_connect_object (call,
+                            "state-changed",
+@@ -802,6 +862,8 @@
+
+   if (record)
+     stamp_call (self, record, "end");
++  else if (self->opening_calls && g_object_get_data (G_OBJECT (call), "calls-call-start"))
++    remember_opening_state (call, CUI_CALL_STATE_DISCONNECTED);
+
+   g_signal_handlers_disconnect_by_data (call, self);
+ }
+@@ -842,6 +904,7 @@
+ {
+   CallsRecordStore *self = CALLS_RECORD_STORE (object);
+
++  g_clear_pointer (&self->opening_calls, g_ptr_array_unref);
+   g_clear_object (&self->list_store);
+   g_clear_object (&self->repository);
+
+--

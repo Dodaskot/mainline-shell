@@ -1,0 +1,34 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -127,8 +127,6 @@
+     if (error) {
+       g_warning ("Error deleting call record with id %u from database %s",
+                  id, error->message);
+-      return;
+-
+     } else {
+       g_warning ("Unknown error deleting call record with id %u from database",
+                  id);
+@@ -138,6 +136,9 @@
+     g_debug ("Successfully deleted call record with id %u from database",
+              id);
+   }
++
++  self->busy--;
++  g_object_unref (self);
+ }
+
+
+@@ -145,9 +146,10 @@
+ delete_call_cb (CallsCallRecord  *record,
+                 CallsRecordStore *self)
+ {
++  self->busy++;
+   gom_resource_delete_async (GOM_RESOURCE (record),
+                              (GAsyncReadyCallback) delete_record_cb,
+-                             self);
++                             g_object_ref (self));
+ }
+
+
+--

@@ -1,0 +1,38 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -152,6 +152,15 @@
+
+
+ static void
++watch_record (CallsRecordStore *self,
++              CallsCallRecord  *record)
++{
++  g_signal_connect_object (record, "call-delete",
++                           G_CALLBACK (delete_call_cb), self, 0);
++}
++
++
++static void
+ load_calls_fetch_cb (GomResourceGroup *group,
+                      GAsyncResult     *res,
+                      CallsRecordStore *self)
+@@ -188,10 +197,7 @@
+
+     records[i] = record;
+
+-    g_signal_connect (record,
+-                      "call-delete",
+-                      G_CALLBACK (delete_call_cb),
+-                      self);
++    watch_record (self, record);
+   }
+
+   g_list_store_splice (G_LIST_STORE (self->list_store),
+@@ -449,6 +455,7 @@
+
+   } else {
+     g_debug ("Successfully saved new call record to database");
++    watch_record (data->self, CALLS_CALL_RECORD (resource));
+     g_list_store_insert (G_LIST_STORE (data->self->list_store),
+                          0,
+                          CALLS_CALL_RECORD (resource));

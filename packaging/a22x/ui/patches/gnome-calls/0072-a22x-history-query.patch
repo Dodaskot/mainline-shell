@@ -1,0 +1,48 @@
+--- a/src/calls-record-store.c
++++ b/src/calls-record-store.c
+@@ -168,7 +168,6 @@
+     g_debug ("Error fetching call records: %s",
+              error->message);
+     goto exit;
+-    return;
+   }
+   g_assert (ok);
+
+@@ -201,7 +200,6 @@
+                        count);
+
+   g_free (records);
+-  g_object_unref (group);
+ exit:
+   self->busy--;
+   g_object_unref (self);
+@@ -214,7 +212,7 @@
+                     CallsRecordStore *self)
+ {
+   g_autoptr (GError) error = NULL;
+-  GomResourceGroup *group;
++  g_autoptr (GomResourceGroup) group = NULL;
+   guint count;
+
+   group = gom_repository_find_finish (repository,
+@@ -251,8 +249,8 @@
+ static void
+ load_calls (CallsRecordStore *self)
+ {
+-  GomFilter *filter;
+-  GomSorting *sorting;
++  g_autoptr (GomFilter) filter = NULL;
++  g_autoptr (GomSorting) sorting = NULL;
+
+   filter = gom_filter_new_is_not_null
+              (CALLS_TYPE_CALL_RECORD, "start");
+@@ -271,8 +269,6 @@
+                                     sorting,
+                                     (GAsyncReadyCallback) load_calls_find_cb,
+                                     g_object_ref (self));
+-
+-  g_object_unref (G_OBJECT (filter));
+ }
+
+
+--

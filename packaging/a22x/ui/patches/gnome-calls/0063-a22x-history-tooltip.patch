@@ -1,0 +1,26 @@
+--- a/src/ui/call-record-row.ui
++++ b/src/ui/call-record-row.ui
+@@ -68,7 +68,7 @@
+             <property name="margin_bottom">8</property>
+             <property name="halign">center</property>
+             <property name="valign">center</property>
+-            <property name="tooltip-text">Call</property>
++            <property name="tooltip-text" translatable="yes" context="history action" comments="Verb on the call button in a recent call row.">Call</property>
+             <property name="icon-name">call-start-symbolic</property>
+             <style>
+               <class name="flat"/>
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -338,6 +338,12 @@
+ msgid "Call back"
+ msgstr "Передзвонити"
+
++#. Verb on the call button in a recent call row.
++#: src/ui/call-record-row.ui:71
++msgctxt "history action"
++msgid "Call"
++msgstr "Зателефонувати"
++
+ #: src/ui/account-overview.ui:27
+ msgid "Add VoIP Accounts"
+ msgstr "Додати облікові записи VoIP"

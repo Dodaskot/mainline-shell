@@ -1,0 +1,124 @@
+--- a/tests/test-record-store.c
++++ b/tests/test-record-store.c
+@@ -176,9 +176,107 @@
+ }
+
+
++typedef struct {
++  GAsyncQueue *ready;
++  GAsyncQueue *resume;
++} WriteBarrier;
++
++
++static void
++pause_adapter (GomAdapter *adapter,
++               gpointer    user_data)
++{
++  WriteBarrier *barrier = user_data;
++
++  g_async_queue_push (barrier->ready, barrier);
++  g_assert_true (g_async_queue_timeout_pop (barrier->resume, 5 * G_USEC_PER_SEC) == barrier);
++}
++
++
++typedef enum {
++  ANSWER = 0,
++  HELD = 1,
++  REMOVED = 2,
++  SETTLED = 3,
++  KIND_MASK = 3,
++  REFUSE_FIRST = 4,
++} Scenario;
++
++
++static void
++test_pending_updates (gconstpointer data)
++{
++  guint scenario = GPOINTER_TO_UINT (data);
++  guint kind = scenario & KIND_MASK;
++  CallsManager *manager = calls_manager_get_default ();
++  g_autoptr (CallsRecordStore) store = calls_record_store_new ();
++  g_autoptr (CallsMockCall) mock = new_incoming_call ();
++  CallsCall *call = CALLS_CALL (mock);
++  g_autoptr (CallsUiCallData) ui = NULL;
++  g_autoptr (CallsCallRecord) row = NULL;
++  g_autoptr (GomRepository) repo = NULL;
++  g_autoptr (GAsyncQueue) ready = g_async_queue_new ();
++  g_autoptr (GAsyncQueue) resume = g_async_queue_new ();
++  WriteBarrier barrier = { ready, resume };
++  GomAdapter *adapter;
++
++  wait_for_store (store);
++  ui = calls_ui_call_data_new (call, "test-line");
++  g_signal_emit_by_name (manager, "ui-call-added", ui);
++  wait_for_store (store);
++  row = g_list_model_get_item (calls_record_store_get_list_model (store), 0);
++  g_assert_nonnull (row);
++  g_object_get (row, "repository", &repo, NULL);
++  adapter = gom_repository_get_adapter (repo);
++
++  /* The INSERT has finished. Let only the worker pause, then enqueue
++   * the answer, a possible one-shot failure and the end of the SAME call. */
++  if (scenario & REFUSE_FIRST) {
++    g_test_expect_message ("CallsRecordStore", G_LOG_LEVEL_WARNING, "*Synthetic update refusal*");
++    gom_adapter_queue_write (adapter, run_sql,
++                             "CREATE TEMP TRIGGER fail_update BEFORE UPDATE ON calls "
++                             "BEGIN SELECT RAISE(FAIL, 'Synthetic update refusal'); END");
++  }
++  gom_adapter_queue_write (adapter, pause_adapter, &barrier);
++  g_assert_true (g_async_queue_timeout_pop (ready, 5 * G_USEC_PER_SEC) == &barrier);
++
++  if (kind == HELD)
++    calls_call_set_state (call, CALLS_CALL_STATE_HELD);
++  else
++    calls_call_answer (call);
++  g_assert_true (calls_record_store_is_busy (store));
++  if (scenario & REFUSE_FIRST)
++    gom_adapter_queue_write (adapter, run_sql, "DROP TRIGGER fail_update");
++  if (kind == SETTLED) {
++    g_async_queue_push (resume, &barrier);
++    wait_for_store (store);
++  }
++  if (kind != REMOVED)
++    calls_call_hang_up (call);
++  g_signal_emit_by_name (manager, "ui-call-removed", ui);
++  g_assert_true (calls_record_store_is_busy (store));
++  g_clear_object (&ui);
++  g_clear_object (&mock);
++  g_clear_object (&row);
++  g_clear_object (&repo);
++
++  if (kind != SETTLED)
++    g_async_queue_push (resume, &barrier);
++  wait_for_store (store);
++  if (scenario & REFUSE_FIRST)
++    g_test_assert_expected_messages ();
++  assert_latest_record (store, 1, TRUE);
++  g_clear_object (&store);
++  store = calls_record_store_new ();
++  assert_latest_record (store, 1, TRUE);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
++  static const char *names[] = { "answer", "held", "removed", "settled" };
++
+   /* Use a separate data directory for each case even in parallel Meson runs. */
+   g_unsetenv ("CALLS_RECORD_DIR");
+   /* Folks needs the system MIME database to identify its key-file backend.
+@@ -197,5 +295,13 @@
+   g_test_add_data_func ("/Calls/record-store/pending-answered",
+                         GINT_TO_POINTER (TRUE), test_pending_insert);
+
++  for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
++    g_autofree char *ok = g_strdup_printf ("/Calls/record-store/update-%s", names[i]);
++    g_autofree char *fail = g_strdup_printf ("/Calls/record-store/update-%s-refused", names[i]);
++
++    g_test_add_data_func (ok, GUINT_TO_POINTER (i), test_pending_updates);
++    g_test_add_data_func (fail, GUINT_TO_POINTER (i | REFUSE_FIRST), test_pending_updates);
++  }
++
+   return g_test_run ();
+ }
