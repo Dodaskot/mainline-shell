@@ -1,0 +1,11 @@
+diff --git a/plugins/provider/tests/test-media.c b/plugins/provider/tests/test-media.c
+--- a/plugins/provider/tests/test-media.c
++++ b/plugins/provider/tests/test-media.c
+@@ -264,4 +264,6 @@
+                              NULL);
+-  g_object_unref (call);
++  g_object_run_dispose (G_OBJECT (call));
++  g_object_run_dispose (G_OBJECT (call));
+   g_assert_finalize_object (pipeline);
++  g_assert_finalize_object (call);
+ }

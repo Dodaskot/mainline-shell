@@ -71,3 +71,5 @@
 0090-a22x-localise-the-new-mobile-line-settings.patch
 0091-a22x-defer-an-early-sip-answer-until-the-offer.patch
 0092-a22x-test-an-immediate-sip-answer-and-cancellation.patch
+0093-a22x-release-sip-objects-on-dispose.patch
+0094-a22x-test-idempotent-sip-call-dispose.patch
