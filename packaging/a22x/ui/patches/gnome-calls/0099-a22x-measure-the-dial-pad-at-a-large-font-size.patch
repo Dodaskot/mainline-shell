@@ -1,0 +1,65 @@
+diff --git a/tests/meson.build b/tests/meson.build
+index 69fa31a9e03d23afffedd9f42407023ae469cff2..ac596cf1e4356817635a106479be60ce4730d7fd 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -72,6 +72,13 @@ tests = [
+   ['util', ['test-util.c']],
+ ]
+
++dialpad_width = executable(
++  'dialpad-width',
++  'test-dialpad-width.c',
++  dependencies: libcall_ui_dep,
++)
++test('dialpad-width', dialpad_width, env: test_env)
++
+ mobile_navigation = executable(
+   'mobile-navigation',
+   'test-mobile-navigation.c',
+diff --git a/tests/test-dialpad-width.c b/tests/test-dialpad-width.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d538f8809c82e2efe6717ec7b3a8d620a5272a0c
+--- /dev/null
++++ b/tests/test-dialpad-width.c
+@@ -0,0 +1,41 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <adwaita.h>
++#include <call-ui.h>
++
++
++static void
++test_dialpad_width (void)
++{
++  GtkSettings *settings = gtk_settings_get_default ();
++  g_autoptr (CuiDialpad) dialpad = NULL;
++  int minimum;
++
++  g_object_set (settings,
++                "gtk-xft-dpi", 96 * 1024,
++                "gtk-font-name", "Sans 20",
++                NULL);
++  dialpad = g_object_ref_sink (cui_dialpad_new ());
++  gtk_widget_measure (GTK_WIDGET (dialpad), GTK_ORIENTATION_HORIZONTAL, -1,
++                      &minimum, NULL, NULL, NULL);
++
++  /* Leave room for both side margins in CallsNewCallBox. */
++  g_assert_cmpint (minimum, >, 0);
++  g_assert_cmpint (minimum + 2 * 8, <=, 360);
++}
++
++
++int
++main (int argc, char **argv)
++{
++  int result;
++
++  gtk_test_init (&argc, &argv, NULL);
++  adw_init ();
++  cui_init (FALSE);
++  g_test_add_func ("/Calls/dialpad/large-font", test_dialpad_width);
++  result = g_test_run ();
++  cui_uninit ();
++
++  return result;
++}
