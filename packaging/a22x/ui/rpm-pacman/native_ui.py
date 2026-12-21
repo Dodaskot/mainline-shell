@@ -15,7 +15,7 @@ bp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bp)
 
 FEDORA_KEY = "4f50a6114cd5c6976a7f1179655a4b02f577861e"
-REVISION = 7
+REVISION = 8
 # A GTK client can connect while Xvfb resets as the preceding test closes
 # its display. Keep the same server alive for the complete Phosh suite.
 PHOSH_XVFB = "xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'"
