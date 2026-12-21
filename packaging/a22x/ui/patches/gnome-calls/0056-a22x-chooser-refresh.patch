@@ -1,0 +1,153 @@
+--- a/src/calls-origin.c
++++ b/src/calls-origin.c
+@@ -38,6 +38,7 @@
+ enum {
+   SIGNAL_CALL_ADDED,
+   SIGNAL_CALL_REMOVED,
++  SIGNAL_AVAILABILITY_CHANGED,
+   SIGNAL_LAST_SIGNAL,
+ };
+ static guint signals[SIGNAL_LAST_SIGNAL];
+@@ -106,6 +107,20 @@
+                    NULL, NULL, NULL, NULL,
+                    G_TYPE_NONE,
+                    2, arg_types);
++
++  /**
++   * CallsOrigin::availability-changed:
++   * @self: the origin
++   *
++   * The backend observed a change that can affect outgoing calls.
++   * Check calls_origin_is_available() again before using the origin.
++   */
++  signals[SIGNAL_AVAILABILITY_CHANGED] =
++    g_signal_new ("availability-changed",
++                  G_TYPE_FROM_INTERFACE (iface),
++                  G_SIGNAL_RUN_LAST,
++                  0, NULL, NULL, NULL,
++                  G_TYPE_NONE, 0);
+ }
+
+ #define DEFINE_ORIGIN_GETTER(prop,rettype,errval) \
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -53,6 +53,7 @@
+   GCancellable    *cancel;
+   gboolean         retired;
+   gboolean         creating;
++  gboolean         registered;
+   char            *owner;
+   char            *sim_path;
+   guint            slot;
+@@ -1474,6 +1475,21 @@
+ }
+
+ static void
++on_registration_changed (MMModem       *modem,
++                         GParamSpec    *pspec,
++                         CallsMMOrigin *self)
++{
++  gboolean registered = mm_modem_get_state (modem) >= MM_MODEM_STATE_REGISTERED;
++
++  if (self->registered == registered)
++    return;
++
++  self->registered = registered;
++  g_signal_emit_by_name (self, "availability-changed");
++}
++
++
++static void
+ constructed (GObject *object)
+ {
+   const char * const *paths;
+@@ -1485,6 +1501,9 @@
+
+   modem = mm_object_get_modem (self->mm_obj);
+   self->mapped_slot = physical_slot (modem);
++  self->registered = mm_modem_get_state (modem) >= MM_MODEM_STATE_REGISTERED;
++  g_signal_connect_object (modem, "notify::state",
++                           G_CALLBACK (on_registration_changed), self, 0);
+   self->line_styles = a22x_line_styles ();
+   if (self->line_styles)
+     g_signal_connect_object (self->line_styles, "changed",
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -682,6 +682,7 @@
+   char      *target;
+   GPtrArray *origins;
+   GPtrArray *keys;
++  gboolean   check_keys;
+   GtkWidget *remember;
+   GObject   *contact;
+ } ChooserData;
+@@ -736,6 +737,48 @@
+     return FALSE;
+   return !CALLS_IS_ACCOUNT (origin) ||
+          calls_account_get_state (CALLS_ACCOUNT (origin)) == CALLS_ACCOUNT_STATE_ONLINE;
++}
++
++
++/* An open dialog represents one set of choices. Retire a stale response
++ * without replacing it or re-enabling it on a later registration. */
++static void
++refresh_chooser (AdwAlertDialog *dialog)
++{
++  ChooserData *data = g_object_get_data (G_OBJECT (dialog), "calls-chooser");
++
++  for (guint i = 0; i < data->origins->len; i++) {
++    CallsOrigin *origin = data->origins->pdata[i];
++    g_autofree char *id = g_strdup_printf ("line-%u", i);
++    g_autofree char *key = NULL;
++
++    if (!adw_alert_dialog_get_response_enabled (dialog, id))
++      continue;
++
++    if (data->check_keys)
++      key = shared_voice_key (origin);
++    if (!origin_can_dial (origin, data->target) || g_strcmp0 (data->keys->pdata[i], key))
++      adw_alert_dialog_set_response_enabled (dialog, id, FALSE);
++  }
++}
++
++
++static void
++on_chooser_origins_changed (GListModel     *model,
++                            guint           position,
++                            guint           removed,
++                            guint           added,
++                            AdwAlertDialog *dialog)
++{
++  refresh_chooser (dialog);
++}
++
++
++static void
++on_chooser_availability_changed (CallsOrigin    *origin,
++                                 AdwAlertDialog *dialog)
++{
++  refresh_chooser (dialog);
+ }
+
+
+@@ -823,6 +866,7 @@
+   data->contact = contact ? g_object_ref (contact) : NULL;
+   data->origins = g_ptr_array_new_with_free_func (g_object_unref);
+   data->keys = g_ptr_array_new_with_free_func (g_free);
++  data->check_keys = self->defaults != NULL;
+   for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
+     g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
+
+@@ -874,6 +918,11 @@
+     adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), data->remember);
+   }
+   g_object_set_data_full (G_OBJECT (dialog), "calls-chooser", data, chooser_data_free);
++  g_signal_connect_object (origins, "items-changed",
++                           G_CALLBACK (on_chooser_origins_changed), dialog, 0);
++  for (guint i = 0; i < data->origins->len; i++)
++    g_signal_connect_object (data->origins->pdata[i], "availability-changed",
++                             G_CALLBACK (on_chooser_availability_changed), dialog, 0);
+   g_signal_connect_object (dialog, "response", G_CALLBACK (chooser_response_cb), self,
+                            G_CONNECT_SWAPPED);
+
+--

@@ -30,3 +30,13 @@
 0049-a22x-call-ui-translate-controls-in-library.patch
 0050-a22x-call-ui-translate-encryption-status.patch
 0051-a22x-call-ui-translate-audio-route.patch
+0052-a22x-mail-status.patch
+0053-a22x-box-close.patch
+0054-a22x-footer.patch
+0055-a22x-single.patch
+0056-a22x-chooser-refresh.patch
+0057-a22x-line-operator.patch
+0058-a22x-chooser-name.patch
+0059-a22x-history-properties.patch
+0060-a22x-history-signal.patch
+0061-a22x-history-popover.patch

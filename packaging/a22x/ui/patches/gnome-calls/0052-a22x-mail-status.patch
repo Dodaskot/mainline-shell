@@ -1,0 +1,51 @@
+--- a/src/calls-voicemail.inc
++++ b/src/calls-voicemail.inc
+@@ -159,12 +159,15 @@
+     g_autofree char *status = NULL;
+
+     gtk_widget_set_visible (GTK_WIDGET (line->row), present);
+-    if (!present)
++    if (!present) {
++      gtk_widget_set_tooltip_text (GTK_WIDGET (line->row), NULL);
+       continue;
++    }
+
+     name = calls_origin_get_name (line->origin);
+     status = mail_status (line);
+     adw_preferences_row_set_title (ADW_PREFERENCES_ROW (line->row), name ?: _("Line"));
++    gtk_widget_set_tooltip_text (GTK_WIDGET (line->row), name);
+     adw_action_row_set_subtitle (line->row, status);
+     gtk_widget_set_sensitive (GTK_WIDGET (line->listen), !view->dialing && mail_can_listen (self, line));
+     gtk_widget_set_sensitive (GTK_WIDGET (line->edit), !view->dialing);
+@@ -180,7 +183,8 @@
+     g_autofree char *name = calls_origin_get_name (last->origin);
+     g_autofree char *status = mail_status (last);
+
+-    subtitle = g_strjoin (" · ", name ?: _("Line"), status, NULL);
++    /* Leave the message count visible if a long carrier name is shortened. */
++    subtitle = g_strjoin (" · ", status, name ?: _("Line"), NULL);
+   } else if (waiting > 1) {
+     subtitle = g_strdup (_("New voicemail on both lines"));
+   } else if (visible == 1) {
+@@ -190,6 +194,7 @@
+   }
+
+   adw_expander_row_set_subtitle (self->mail_group, subtitle);
++  gtk_widget_set_tooltip_text (GTK_WIDGET (self->mail_group), visible ? subtitle : NULL);
+   gtk_widget_set_visible (GTK_WIDGET (self->mailbox), visible > 0);
+ }
+
+@@ -364,10 +369,12 @@
+
+     line->present = FALSE;
+     gtk_widget_set_visible (GTK_WIDGET (line->row), FALSE);
++    gtk_widget_set_tooltip_text (GTK_WIDGET (line->row), NULL);
+     gtk_widget_set_sensitive (GTK_WIDGET (line->listen), FALSE);
+     gtk_widget_set_sensitive (GTK_WIDGET (line->edit), FALSE);
+   }
+   adw_expander_row_set_subtitle (self->mail_group, "");
++  gtk_widget_set_tooltip_text (GTK_WIDGET (self->mail_group), NULL);
+   gtk_widget_set_visible (GTK_WIDGET (self->mailbox), FALSE);
+ }
+
+--

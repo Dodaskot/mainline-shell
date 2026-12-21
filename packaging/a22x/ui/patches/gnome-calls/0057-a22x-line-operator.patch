@@ -1,0 +1,66 @@
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -42,6 +42,7 @@
+   GObject          parent_instance;
+   MMObject        *mm_obj;
+   MMModemVoice    *voice;
++  GSignalGroup    *operator_signals;
+   MMModem3gppUssd *ussd;
+   MMModemLocation *location;
+   MMLocation3gpp  *location_3gpp;
+@@ -1306,6 +1307,20 @@
+ }
+
+
++/* The 3GPP interface may disappear or be replaced while the Modem and
++ * Voice objects stay in service. Keep the SIM name as the first choice. */
++static void
++operator_source_changed (CallsMMOrigin *self)
++{
++  if (self->retired || !self->operator_signals)
++    return;
++
++  g_signal_group_set_target (self->operator_signals,
++                             mm_object_peek_modem_3gpp (self->mm_obj));
++  update_name (self);
++}
++
++
+ static void
+ ussd_properties_changed_cb (CallsMMOrigin *self,
+                             GVariant      *properties)
+@@ -1508,20 +1523,18 @@
+   if (self->line_styles)
+     g_signal_connect_object (self->line_styles, "changed",
+                              G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
+-  update_name (self);
+   g_signal_connect_object (modem, "notify::primary-sim-slot",
+                            G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
+   g_signal_connect_object (modem, "notify::sim-slots",
+                            G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
+   g_signal_connect_object (modem, "notify::model",
+                            G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
+-  {
+-    g_autoptr (MMModem3gpp) modem_3gpp = mm_object_get_modem_3gpp (self->mm_obj);
+-
+-    if (modem_3gpp)
+-      g_signal_connect_object (modem_3gpp, "notify::operator-name",
+-                               G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
+-  }
++  self->operator_signals = g_signal_group_new (MM_TYPE_MODEM_3GPP);
++  g_signal_group_connect_object (self->operator_signals, "notify::operator-name",
++                                 G_CALLBACK (update_name), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (self->mm_obj, "notify::modem3gpp",
++                           G_CALLBACK (operator_source_changed), self, G_CONNECT_SWAPPED);
++  operator_source_changed (self);
+
+   self->sim_path = mm_modem_dup_sim_path (modem);
+   self->lock = mm_modem_get_unlock_required (modem);
+@@ -1598,6 +1611,7 @@
+   g_hash_table_remove_all (self->pending_calls);
+   remove_calls (self, NULL);
+   g_clear_object (&self->voice);
++  g_clear_object (&self->operator_signals);
+   g_clear_object (&self->mm_obj);
+   g_clear_signal_handler (&self->ussd_handle_id, self->ussd);
+   g_clear_object (&self->ussd);

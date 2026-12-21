@@ -1,0 +1,39 @@
+--- a/src/calls-call-record.c
++++ b/src/calls-call-record.c
+@@ -167,13 +167,13 @@
+     break;
+
+   case PROP_LINE_ID:
+-    g_free (self->line_id);
+-    self->line_id = g_value_dup_string (value);
++    if (g_set_str (&self->line_id, g_value_get_string (value)))
++      g_object_notify_by_pspec (object, props[PROP_LINE_ID]);
+     break;
+
+   case PROP_LINE_LABEL:
+-    g_free (self->line_label);
+-    self->line_label = g_value_dup_string (value);
++    if (g_set_str (&self->line_label, g_value_get_string (value)))
++      g_object_notify_by_pspec (object, props[PROP_LINE_LABEL]);
+     break;
+
+   case PROP_PROTOCOL:
+@@ -303,13 +303,15 @@
+
+   props[PROP_LINE_ID] =
+     g_param_spec_string ("line-id", "Line id", "Session-scoped callback token",
+-                         NULL, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
++                         NULL, G_PARAM_READWRITE | G_PARAM_CONSTRUCT |
++                         G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+   g_object_class_install_property (object_class, PROP_LINE_ID, props[PROP_LINE_ID]);
+   gom_resource_class_set_property_new_in_version (resource_class, "line-id", 3);
+
+   props[PROP_LINE_LABEL] =
+     g_param_spec_string ("line-label", "Line label", "Line when the call was created",
+-                         NULL, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
++                         NULL, G_PARAM_READWRITE | G_PARAM_CONSTRUCT |
++                         G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+   g_object_class_install_property (object_class, PROP_LINE_LABEL, props[PROP_LINE_LABEL]);
+   gom_resource_class_set_property_new_in_version (resource_class, "line-label", 3);
+
+--

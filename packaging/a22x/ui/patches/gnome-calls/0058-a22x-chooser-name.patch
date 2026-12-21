@@ -1,0 +1,70 @@
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -782,6 +782,40 @@
+ }
+
+
++static char *
++chooser_label (CallsOrigin *origin)
++{
++  g_autofree char *name = calls_origin_get_name (origin);
++  g_auto (GStrv) parts = g_strsplit (name ?: _("Line"), "_", -1);
++
++  return g_strjoinv ("__", parts);
++}
++
++
++static void
++on_chooser_name_changed (CallsOrigin    *origin,
++                         GParamSpec     *pspec,
++                         AdwAlertDialog *dialog)
++{
++  ChooserData *data = g_object_get_data (G_OBJECT (dialog), "calls-chooser");
++  g_autofree char *id = NULL;
++  g_autofree char *label = NULL;
++  guint index;
++
++  if (!g_ptr_array_find (data->origins, origin, &index))
++    return;
++
++  refresh_chooser (dialog);
++  id = g_strdup_printf ("line-%u", index);
++  if (!adw_alert_dialog_get_response_enabled (dialog, id))
++    return;
++
++  /* Keep the same response, position and origin while its name changes. */
++  label = chooser_label (origin);
++  adw_alert_dialog_set_response_label (dialog, id, label);
++}
++
++
+ typedef enum {
+   VOICE_DEFAULT,
+   VOICE_PERSONAL,
+@@ -889,10 +923,8 @@
+   adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "cancel", _("_Cancel"));
+   adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
+   for (guint i = 0; i < data->origins->len; i++) {
+-    g_autofree char *name = calls_origin_get_name (data->origins->pdata[i]);
+     g_autofree char *id = g_strdup_printf ("line-%u", i);
+-    g_auto (GStrv) parts = g_strsplit (name ?: _("Line"), "_", -1);
+-    g_autofree char *label = g_strjoinv ("__", parts);
++    g_autofree char *label = chooser_label (data->origins->pdata[i]);
+
+     adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), id, label);
+   }
+@@ -920,9 +952,12 @@
+   g_object_set_data_full (G_OBJECT (dialog), "calls-chooser", data, chooser_data_free);
+   g_signal_connect_object (origins, "items-changed",
+                            G_CALLBACK (on_chooser_origins_changed), dialog, 0);
+-  for (guint i = 0; i < data->origins->len; i++)
++  for (guint i = 0; i < data->origins->len; i++) {
+     g_signal_connect_object (data->origins->pdata[i], "availability-changed",
+                              G_CALLBACK (on_chooser_availability_changed), dialog, 0);
++    g_signal_connect_object (data->origins->pdata[i], "notify::name",
++                             G_CALLBACK (on_chooser_name_changed), dialog, 0);
++  }
+   g_signal_connect_object (dialog, "response", G_CALLBACK (chooser_response_cb), self,
+                            G_CONNECT_SWAPPED);
+
+--

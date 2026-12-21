@@ -1,0 +1,41 @@
+--- a/src/calls-history-box.c
++++ b/src/calls-history-box.c
+@@ -85,14 +85,20 @@
+
+
+ static void
+-delete_call_cb (CallsCallRecord *record,
+-                CallsHistoryBox *self)
+-{
++delete_call_cb (CallsCallRecord    *record,
++                CallsCallRecordRow *row)
++{
++  CallsHistoryBox *self;
+   guint position;
+   guint id;
+   gboolean ok;
+
+   g_return_if_fail (CALLS_IS_CALL_RECORD (record));
++
++  self = CALLS_HISTORY_BOX (gtk_widget_get_ancestor (GTK_WIDGET (row),
++                                                   CALLS_TYPE_HISTORY_BOX));
++  if (!self)
++    return;
+
+   ok = calls_find_in_model (self->model,
+                             record,
+@@ -124,10 +130,9 @@
+   g_debug ("Created new row [%p] for record [%p]",
+            row_widget, record);
+
+-  g_signal_connect (record,
+-                    "call-delete",
+-                    G_CALLBACK (delete_call_cb),
+-                    self);
++  /* A slice can unbind and later recreate the row for the same record. */
++  g_signal_connect_object (record, "call-delete",
++                           G_CALLBACK (delete_call_cb), row_widget, 0);
+   return row_widget;
+ }
+
+--

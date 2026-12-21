@@ -1,0 +1,12 @@
+--- a/subprojects/libcall-ui/src/cui-dialpad.ui
++++ b/subprojects/libcall-ui/src/cui-dialpad.ui
+@@ -13,3 +13,3 @@
+             <property name="margin-top">16</property>
+-            <property name="margin-bottom">16</property>
++            <property name="margin-bottom">2</property>
+             <property name="orientation">vertical</property>
+@@ -31,3 +31,3 @@
+                 <property name="margin-top">18</property>
+-                <property name="margin-bottom">18</property>
++                <property name="margin-bottom">10</property>
+                 <property name="row-spacing">10</property>
