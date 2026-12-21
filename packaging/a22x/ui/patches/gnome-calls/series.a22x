@@ -65,3 +65,4 @@
 0084-a22x-calls-transfer.patch
 0085-a22x-mm-retire-confirmed-failed-drafts.patch
 0086-a22x-mm-test-failed-draft-ownership.patch
+0087-a22x-keep-the-ussd-owner-helper-private.patch

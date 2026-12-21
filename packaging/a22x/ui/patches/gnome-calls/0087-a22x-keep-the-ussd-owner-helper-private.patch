@@ -1,0 +1,99 @@
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -29,7 +29,7 @@
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
+ #include "calls-message-source.h"
+-#include "calls-new-call-box.h"
++#include "calls-new-call-box-private.h"
+ #include "calls-settings.h"
+ #include "calls-ussd.h"
+ #include "calls-util.h"
+@@ -1177,7 +1177,7 @@
+ }
+
+ /**
+- * calls_new_call_box_start_ussd_async: (finish-func send_ussd_finish)
++ * calls_new_call_box_start_ussd_async: (skip) (finish-func send_ussd_finish)
+  * @self: a dial pad
+  * @target: the non-empty request
+  * @owner: (out) (transfer full) (nullable): location for the selected origin
+diff --git a/src/calls-new-call-box.h b/src/calls-new-call-box.h
+--- a/src/calls-new-call-box.h
++++ b/src/calls-new-call-box.h
+@@ -35,6 +35,16 @@
+ G_DECLARE_FINAL_TYPE (CallsNewCallBox, calls_new_call_box, CALLS, NEW_CALL_BOX, AdwBin)
+
+ CallsNewCallBox *calls_new_call_box_new  (void);
++
++void             calls_new_call_box_send_ussd_async  (CallsNewCallBox    *self,
++                                                      const char         *target,
++                                                      GCancellable       *cancellable,
++                                                      GAsyncReadyCallback callback,
++                                                      gpointer            user_data);
++char *           calls_new_call_box_send_ussd_finish (CallsNewCallBox *self,
++                                                      GAsyncResult    *result,
++                                                      GError         **error);
++
+ void             calls_new_call_box_dial (CallsNewCallBox *self,
+                                           const gchar     *target);
+ void             calls_new_call_box_dial_contact (CallsNewCallBox *self,
+@@ -45,20 +55,5 @@
+                                                      const char      *target);
+ GMenuModel      *calls_new_call_box_get_line_menu    (CallsNewCallBox *self);
+ GActionGroup    *calls_new_call_box_get_line_actions (CallsNewCallBox *self);
+-void             calls_new_call_box_send_ussd_async  (CallsNewCallBox    *self,
+-                                                      const char         *target,
+-                                                      GCancellable       *cancellable,
+-                                                      GAsyncReadyCallback callback,
+-                                                      gpointer            user_data);
+-G_GNUC_INTERNAL
+-void             calls_new_call_box_start_ussd_async (CallsNewCallBox    *self,
+-                                                      const char         *target,
+-                                                      CallsUssd         **owner,
+-                                                      GCancellable       *cancellable,
+-                                                      GAsyncReadyCallback callback,
+-                                                      gpointer            user_data);
+-char            *calls_new_call_box_send_ussd_finish (CallsNewCallBox *self,
+-                                                      GAsyncResult    *result,
+-                                                      GError         **error);
+
+ G_END_DECLS
+diff --git a/src/calls-main-window.c b/src/calls-main-window.c
+--- a/src/calls-main-window.c
++++ b/src/calls-main-window.c
+@@ -32,7 +32,7 @@
+ #include "calls-history-box.h"
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
+-#include "calls-new-call-box.h"
++#include "calls-new-call-box-private.h"
+ #include "calls-origin.h"
+ #include "calls-ussd.h"
+ #include "calls-util.h"
+diff --git a/src/calls-new-call-box-private.h b/src/calls-new-call-box-private.h
+new file mode 100644
+--- /dev/null
++++ b/src/calls-new-call-box-private.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++/*< private_header >*/
++
++#pragma once
++
++#include "calls-new-call-box.h"
++#include "calls-ussd.h"
++
++G_BEGIN_DECLS
++
++G_GNUC_INTERNAL
++void calls_new_call_box_start_ussd_async (CallsNewCallBox    *self,
++                                          const char         *target,
++                                          CallsUssd         **owner,
++                                          GCancellable       *cancellable,
++                                          GAsyncReadyCallback callback,
++                                          gpointer            user_data);
++
++G_END_DECLS
