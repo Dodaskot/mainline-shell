@@ -1,0 +1,16 @@
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -321,7 +321,13 @@
+ renew_review (CallsUiCallData *self)
+ {
++  GSimpleAction *context = g_object_get_data (G_OBJECT (self), "calls-a22x-context");
++
+   g_clear_pointer (&self->review_id, g_free);
+   if (!self->review_timeout && self->state == CUI_CALL_STATE_INCOMING)
+     self->review_id = g_uuid_string_random ();
++
++  /* A response from another surface consumes this decision too. */
++  if (context)
++    g_simple_action_set_enabled (context, !self->review_timeout);
+   g_signal_emit (self, signals[REVIEW_CHANGED], 0);
+ }

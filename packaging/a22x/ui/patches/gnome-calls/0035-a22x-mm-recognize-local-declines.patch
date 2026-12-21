@@ -1,0 +1,384 @@
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -52,6 +52,22 @@
+   CALLS_CALL_STATE_DISCONNECTED
+ } CallsCallState;
+
++/**
++ * CallsIncomingDisposition:
++ * @CALLS_INCOMING_DISPOSITION_DEFAULT: Use the provider's existing UI policy
++ * @CALLS_INCOMING_DISPOSITION_UNKNOWN: No conclusive termination event
++ * @CALLS_INCOMING_DISPOSITION_PENDING: Awaiting the matching release result
++ * @CALLS_INCOMING_DISPOSITION_MISSED: The incoming call ended unanswered
++ * @CALLS_INCOMING_DISPOSITION_DECLINED: A local decline was confirmed
++ */
++typedef enum {
++  CALLS_INCOMING_DISPOSITION_DEFAULT,
++  CALLS_INCOMING_DISPOSITION_UNKNOWN,
++  CALLS_INCOMING_DISPOSITION_PENDING,
++  CALLS_INCOMING_DISPOSITION_MISSED,
++  CALLS_INCOMING_DISPOSITION_DECLINED,
++} CallsIncomingDisposition;
++
+ typedef enum {
+   CALLS_CALL_TYPE_UNKNOWN = 0,
+   CALLS_CALL_TYPE_CELLULAR,
+@@ -78,6 +94,9 @@
+ const char    *calls_call_get_name               (CallsCall *self);
+ void           calls_call_set_name               (CallsCall  *self,
+                                                   const char *name);
++CallsIncomingDisposition calls_call_get_incoming_disposition (CallsCall *self);
++void                     calls_call_set_incoming_disposition (CallsCall                *self,
++                                                               CallsIncomingDisposition  disposition);
+ CallsCallState calls_call_get_state              (CallsCall *self);
+ void           calls_call_set_state              (CallsCall     *self,
+                                                   CallsCallState state);
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -52,6 +52,7 @@
+   PROP_ID,
+   PROP_NAME,
+   PROP_STATE,
++  PROP_INCOMING_DISPOSITION,
+   PROP_PROTOCOL,
+   PROP_CALL_TYPE,
+   PROP_ENCRYPTED,
+@@ -70,6 +71,7 @@
+   char          *id;
+   char          *name;
+   CallsCallState state;
++  CallsIncomingDisposition disposition;
+   gboolean       inbound;
+   gboolean       encrypted;
+   CallsCallType  call_type;
+@@ -165,6 +167,10 @@
+
+   case PROP_NAME:
+     g_value_set_string (value, calls_call_get_name (self));
++    break;
++
++  case PROP_INCOMING_DISPOSITION:
++    g_value_set_enum (value, calls_call_get_incoming_disposition (self));
+     break;
+
+   case PROP_STATE:
+@@ -258,6 +264,17 @@
+                          G_PARAM_STATIC_STRINGS);
+
+   /**
++   * CallsCall:incoming-disposition:
++   *
++   * The provider's evidence for how an incoming call ended.
++   */
++  properties[PROP_INCOMING_DISPOSITION] =
++    g_param_spec_enum ("incoming-disposition", "", "",
++                       CALLS_TYPE_INCOMING_DISPOSITION,
++                       CALLS_INCOMING_DISPOSITION_DEFAULT,
++                       G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
++
++  /**
+    * CallsCall:state: (attributes org.gtk.Property.get=calls_call_get_state org.gtk.Property.set=calls_call_set_state)
+    *
+    * The state of the call or %CALLS_CALL_STATE_UNKNOWN if unknown.
+@@ -437,6 +454,47 @@
+ }
+
+ /**
++ * calls_call_get_incoming_disposition:
++ * @self: a #CallsCall
++ *
++ * Returns: The current disposition for this incoming call.
++ */
++CallsIncomingDisposition
++calls_call_get_incoming_disposition (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), CALLS_INCOMING_DISPOSITION_UNKNOWN);
++
++  return priv->disposition;
++}
++
++
++/**
++ * calls_call_set_incoming_disposition:
++ * @self: a #CallsCall
++ * @disposition: The provider's disposition for this incoming call
++ *
++ * Set the disposition before publishing the disconnected state. A pending
++ * result can be resolved later without keeping the call on screen.
++ */
++void
++calls_call_set_incoming_disposition (CallsCall                *self,
++                                     CallsIncomingDisposition  disposition)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (priv->disposition == disposition)
++    return;
++
++  priv->disposition = disposition;
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_INCOMING_DISPOSITION]);
++}
++
++
++/**
+  * calls_call_set_state: (attributes org.gtk.Method.set_property=state org.gtk.Method.signal=state-changed)
+  * @self: a #CallsCall
+  * @state: a #CallsCallState
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -37,6 +37,12 @@
+   GObject parent_instance;
+   MMCall *mm_call;
+   char   *disconnect_reason;
++  char   *owner;
++  guint64 incoming_request;
++  gboolean decline_pending;
++  gboolean decline_accepted;
++  gboolean has_decline_hint;
++  gboolean local_decline;
+ };
+
+ static void calls_mm_call_message_source_interface_init (CallsMessageSourceInterface *iface);
+@@ -137,6 +143,47 @@
+   { -1, -1 }
+ };
+
++/* The hint belongs to one terminal update. A previous cached true or a
++ * similarly named property on a replacement call is not a confirmation. */
++static void
++on_call_properties (GDBusProxy         *proxy,
++                    GVariant           *changed,
++                    const char * const *invalidated,
++                    CallsMMCall        *self)
++{
++  g_autoptr (GVariant) hint = g_variant_lookup_value (changed, "A22xLocalDecline", NULL);
++  gint32 state, reason;
++
++  if (hint || (invalidated && g_strv_contains (invalidated, "A22xLocalDecline")))
++    self->has_decline_hint = TRUE;
++
++  self->local_decline = hint && g_variant_is_of_type (hint, G_VARIANT_TYPE_BOOLEAN) &&
++                        g_variant_get_boolean (hint) &&
++                        g_variant_lookup (changed, "State", "i", &state) &&
++                        state == MM_CALL_STATE_TERMINATED &&
++                        g_variant_lookup (changed, "StateReason", "i", &reason) &&
++                        reason == MM_CALL_STATE_REASON_TERMINATED;
++}
++
++
++static CallsIncomingDisposition
++incoming_result (CallsMMCall *self)
++{
++  g_autofree char *owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (self->mm_call));
++
++  if (!owner || g_strcmp0 (owner, self->owner))
++    return CALLS_INCOMING_DISPOSITION_UNKNOWN;
++  if (self->local_decline)
++    return CALLS_INCOMING_DISPOSITION_DECLINED;
++  if (self->decline_pending)
++    return CALLS_INCOMING_DISPOSITION_PENDING;
++  if (self->decline_accepted)
++    return self->has_decline_hint ? CALLS_INCOMING_DISPOSITION_UNKNOWN :
++      CALLS_INCOMING_DISPOSITION_DECLINED;
++  return CALLS_INCOMING_DISPOSITION_MISSED;
++}
++
++
+ static void
+ state_changed_cb (CallsMMCall      *self,
+                   MMCallState       old_state,
+@@ -149,8 +196,14 @@
+   const char *reason_str = "reason unmatched";
+   CallsCallState call_state = CALLS_CALL_STATE_UNKNOWN;
+
+-  if (new_state == MM_CALL_STATE_TERMINATED)
++  if (new_state == MM_CALL_STATE_TERMINATED) {
+     set_disconnect_reason (self, reason);
++    if ((old_state == MM_CALL_STATE_RINGING_IN || old_state == MM_CALL_STATE_WAITING) &&
++        calls_call_get_state (CALLS_CALL (self)) == CALLS_CALL_STATE_INCOMING &&
++        mm_call_get_direction (self->mm_call) == MM_CALL_DIRECTION_INCOMING &&
++        (!self->has_decline_hint || reason == MM_CALL_STATE_REASON_TERMINATED))
++      calls_call_set_incoming_disposition (CALLS_CALL (self), incoming_result (self));
++  }
+
+
+   for (state_map_row = STATE_MAP; state_map_row->mm != -1; state_map_row++) {
+@@ -196,8 +249,23 @@
+ struct CallsMMOperationData {
+   const char  *desc;
+   CallsMMCall *self;
++  guint64      incoming_request;
+   gboolean     (*finish_func) (MMCall *, GAsyncResult *, GError **);
+ };
++
++static void
++track_incoming_operation (struct CallsMMOperationData *data)
++{
++  CallsMMCall *self = data->self;
++
++  if (calls_call_get_state (CALLS_CALL (self)) != CALLS_CALL_STATE_INCOMING)
++    return;
++
++  data->incoming_request = ++self->incoming_request;
++  self->decline_pending = data->finish_func == mm_call_hangup_finish;
++  self->decline_accepted = FALSE;
++}
++
+
+ static void
+ operation_cb (MMCall                      *mm_call,
+@@ -209,6 +277,18 @@
+   g_autoptr (GError) error = NULL;
+
+   ok = data->finish_func (mm_call, res, &error);
++  /* A retry consumes a new decision. Its controls must stay pending if
++   * an older request replies late, including a negative acknowledgement. */
++  if (data->incoming_request && data->incoming_request != data->self->incoming_request)
++    goto out;
++  if (data->incoming_request && data->finish_func == mm_call_hangup_finish) {
++    CallsCall *call = CALLS_CALL (data->self);
++
++    data->self->decline_pending = FALSE;
++    data->self->decline_accepted = ok;
++    if (calls_call_get_incoming_disposition (call) == CALLS_INCOMING_DISPOSITION_PENDING)
++      calls_call_set_incoming_disposition (call, incoming_result (data->self));
++  }
+   if (!ok) {
+     g_warning ("Error %s MM call '%s': %s (domain: %s [%d])",
+                data->desc,
+@@ -219,6 +299,7 @@
+     CALLS_ERROR (data->self, error);
+   }
+
++ out:
+   g_object_unref (data->self);
+   g_free (data);
+ }
+@@ -235,6 +316,7 @@
+     data->desc = desc_str;                              \
+     data->self = g_object_ref (self);                   \
+     data->finish_func = mm_call_##op##_finish;          \
++    track_incoming_operation (data);                    \
+                                                         \
+     mm_call_##op                                        \
+       (self->mm_call,                                   \
+@@ -299,6 +381,16 @@
+   const char *path;
+   gboolean outgoing;
+
++  g_autoptr (GVariant) hint =
++    g_dbus_proxy_get_cached_property (G_DBUS_PROXY (gdbus_call), "A22xLocalDecline");
++
++  self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (gdbus_call));
++  self->has_decline_hint = hint != NULL;
++  /* Disappearing objects without a terminal report have no known outcome. */
++  calls_call_set_incoming_disposition (CALLS_CALL (self), CALLS_INCOMING_DISPOSITION_UNKNOWN);
++  g_signal_connect_object (gdbus_call, "g-properties-changed",
++                           G_CALLBACK (on_call_properties), self, 0);
++
+   g_signal_connect_object (gdbus_call, "notify::number",
+                            G_CALLBACK (on_number_changed), self, 0);
+   g_signal_connect_swapped (gdbus_call, "state-changed",
+@@ -336,6 +428,7 @@
+   if (self->mm_call)
+     g_signal_handlers_disconnect_by_data (self->mm_call, self);
+   g_clear_object (&self->mm_call);
++  g_clear_pointer (&self->owner, g_free);
+
+   G_OBJECT_CLASS (calls_mm_call_parent_class)->dispose (object);
+ }
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -106,31 +106,72 @@
+
+
+ static void
++forget_call (CallsNotifier *self, CuiCall *call)
++{
++  guint position;
++
++  if (g_list_store_find (self->unanswered, call, &position)) {
++    g_signal_handlers_disconnect_by_data (call, self);
++    g_list_store_remove (self->unanswered, position);
++  }
++}
++
++
++static void
++on_disposition_changed (CallsNotifier *self, GParamSpec *pspec, CallsCall *resolved)
++{
++  CallsIncomingDisposition disposition = calls_call_get_incoming_disposition (resolved);
++
++  if (disposition == CALLS_INCOMING_DISPOSITION_PENDING)
++    return;
++  g_signal_handlers_disconnect_by_func (resolved, on_disposition_changed, self);
++  if (!self->unanswered)
++    return;
++
++  for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->unanswered)); i++) {
++    g_autoptr (CuiCall) item = g_list_model_get_item (G_LIST_MODEL (self->unanswered), i);
++    g_autoptr (CallsCall) source = NULL;
++
++    g_object_get (item, "call", &source, NULL);
++    if (source != resolved)
++      continue;
++
++    if (disposition == CALLS_INCOMING_DISPOSITION_MISSED)
++      notify (self, item);
++    forget_call (self, item);
++    return;
++  }
++}
++
++
++static void
+ state_changed_cb (CallsNotifier *self,
+                   CuiCallState   new_state,
+                   CuiCallState   old_state,
+                   CuiCall       *call)
+ {
+-  guint n;
+-
+   g_return_if_fail (CALLS_IS_NOTIFIER (self));
+   g_return_if_fail (CUI_IS_CALL (call));
+   g_return_if_fail (old_state != new_state);
+
+-  if (old_state == CUI_CALL_STATE_INCOMING &&
+-      new_state == CUI_CALL_STATE_DISCONNECTED &&
+-      !calls_ui_call_data_was_declined (CALLS_UI_CALL_DATA (call)))
+-    notify (self, call);
+-
+-  /* Can use g_list_store_find with newer glib */
+-  n = g_list_model_get_n_items (G_LIST_MODEL (self->unanswered));
+-  for (int i = 0; i < n; i++) {
+-    g_autoptr (CuiCall) item = g_list_model_get_item (G_LIST_MODEL (self->unanswered), i);
+-    if (item == call) {
+-      g_list_store_remove (self->unanswered, i);
+-      g_signal_handlers_disconnect_by_data (item, self);
++  if (old_state == CUI_CALL_STATE_INCOMING && new_state == CUI_CALL_STATE_DISCONNECTED) {
++    g_autoptr (CallsCall) source = NULL;
++    CallsIncomingDisposition disposition;
++
++    g_object_get (call, "call", &source, NULL);
++    disposition = calls_call_get_incoming_disposition (source);
++    if (disposition == CALLS_INCOMING_DISPOSITION_PENDING) {
++      /* Some providers confirm the address-specific request after teardown. */
++      g_signal_connect_object (source, "notify::incoming-disposition",
++                               G_CALLBACK (on_disposition_changed), self, G_CONNECT_SWAPPED);
++      return;
+     }
+-  }
++    if (disposition == CALLS_INCOMING_DISPOSITION_MISSED ||
++        (disposition == CALLS_INCOMING_DISPOSITION_DEFAULT &&
++         !calls_ui_call_data_was_declined (CALLS_UI_CALL_DATA (call))))
++      notify (self, call);
++  }
++  forget_call (self, call);
+ }
+
+
+--

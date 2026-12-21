@@ -12,3 +12,11 @@
 0030-a22x-review-incoming-call-actions-on-the-lock-screen.patch
 0031-a22x-distinguish-declines-from-missed-calls.patch
 0033-a22x-share-call-audio-controls.patch
+0034-a22x-mm-confirm-per-call-waiting.patch
+0035-a22x-mm-recognize-local-declines.patch
+0036-a22x-mm-filter-unconfirmed-missed-calls.patch
+0037-a22x-call-window-hang-up-only-on-explicit-close.patch
+0038-a22x-manager-retire-confirmed-local-ends.patch
+0039-a22x-record-store-detach-manager-signals.patch
+0040-a22x-calls-disable-incoming-request-during-dispatch.patch
+0041-a22x-call-ui-track-incoming-decision-availability.patch

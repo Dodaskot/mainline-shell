@@ -1,0 +1,225 @@
+--- a/src/calls-call.h
++++ b/src/calls-call.h
+@@ -112,6 +112,8 @@
+ void           calls_call_send_dtmf_tone         (CallsCall *self,
+                                                   char       key);
+ gboolean       calls_call_get_we_hung_up         (CallsCall *self);
++void           calls_call_confirm_local_end      (CallsCall *self);
++gboolean       calls_call_get_local_end          (CallsCall *self);
+
+ gboolean       calls_call_state_parse_nick (CallsCallState *state,
+                                             const char     *nick);
+--- a/src/calls-call.c
++++ b/src/calls-call.c
+@@ -76,6 +76,7 @@
+   gboolean       encrypted;
+   CallsCallType  call_type;
+   gboolean       hung_up;
++  gboolean       local_end;
+ } CallsCallPrivate;
+
+ G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE (CallsCall, calls_call, G_TYPE_OBJECT)
+@@ -516,6 +517,8 @@
+     return;
+   }
+
++  if (state != CALLS_CALL_STATE_DISCONNECTED)
++    priv->local_end = FALSE;
+   priv->state = state;
+
+   g_object_ref (self);
+@@ -713,6 +716,46 @@
+ }
+
+ /**
++ * calls_call_confirm_local_end:
++ * @self: a #CallsCall
++ *
++ * Publish a disconnected state with positive local termination evidence.
++ * Only the provider can establish that a specific call ended this way.
++ * A request or a successful reply alone is insufficient.
++ */
++void
++calls_call_confirm_local_end (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_if_fail (CALLS_IS_CALL (self));
++
++  if (priv->state == CALLS_CALL_STATE_DISCONNECTED)
++    return;
++
++  priv->local_end = TRUE;
++  calls_call_set_state (self, CALLS_CALL_STATE_DISCONNECTED);
++}
++
++
++/**
++ * calls_call_get_local_end:
++ * @self: a #CallsCall
++ *
++ * Returns: %TRUE for a confirmed local termination of this call.
++ */
++gboolean
++calls_call_get_local_end (CallsCall *self)
++{
++  CallsCallPrivate *priv = calls_call_get_instance_private (self);
++
++  g_return_val_if_fail (CALLS_IS_CALL (self), FALSE);
++
++  return priv->local_end;
++}
++
++
++/**
+  * calls_call_get_we_hung_up:
+  * @self: The call
+  *
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -265,6 +265,12 @@
+ }
+
+
++static void on_call_state (CallsCall      *call,
++                           CallsCallState  state,
++                           CallsCallState  previous,
++                           CallsManager   *self);
++
++
+ static void
+ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+ {
+@@ -280,6 +286,7 @@
+   g_hash_table_insert (self->calls, call, call_data);
+
+   g_object_set_data (G_OBJECT (call), "call-origin", origin);
++  g_signal_connect_object (call, "state-changed", G_CALLBACK (on_call_state), self, 0);
+   g_signal_connect_object (call_data, "notify::state", G_CALLBACK (refresh_call_contexts),
+                            self, G_CONNECT_SWAPPED);
+   if (g_object_get_data (G_OBJECT (call), "calls-a22x-leg"))
+@@ -330,25 +337,47 @@
+ }
+
+
++static void
++queue_removal (CallsManager *self, CallsCall *call, guint delay_ms)
++{
++  struct CallsRemoveData *data = g_new (struct CallsRemoveData, 1);
++
++  g_weak_ref_init (&data->manager, self);
++  g_weak_ref_init (&data->call, call);
++  if (delay_ms)
++    g_timeout_add_full (G_PRIORITY_DEFAULT, delay_ms,
++                        on_remove_delayed, data, calls_remove_data_free);
++  else
++    g_idle_add_full (G_PRIORITY_DEFAULT_IDLE,
++                     on_remove_delayed, data, calls_remove_data_free);
++}
++
++
++static void
++on_call_state (CallsCall      *call,
++               CallsCallState  state,
++               CallsCallState  previous,
++               CallsManager   *self)
++{
++  if (state == CALLS_CALL_STATE_DISCONNECTED && calls_call_get_local_end (call))
++    /* Let history and D-Bus observe the terminal transition first. */
++    queue_removal (self, call, 0);
++}
++
++
+ #define DELAY_CALL_REMOVE_MS 3000
+ static void
+ remove_call (CallsManager *self, CallsCall *call, gchar *reason, CallsOrigin *origin)
+ {
+-  struct CallsRemoveData *data;
+-
+   g_return_if_fail (CALLS_IS_MANAGER (self));
+   g_return_if_fail (CALLS_IS_ORIGIN (origin));
+   g_return_if_fail (CALLS_IS_CALL (call));
+
+-  data = g_new (struct CallsRemoveData, 1);
+-  g_weak_ref_init (&data->manager, self);
+-  g_weak_ref_init (&data->call, call);
+-
+-  /** Having the delay centrally managed makes sure our UI
+-   *  and the DBus side stays consistent
+-   */
+-  g_timeout_add_full (G_PRIORITY_DEFAULT, DELAY_CALL_REMOVE_MS,
+-                      on_remove_delayed, data, calls_remove_data_free);
++  if (calls_call_get_local_end (call))
++    return;
++
++  /* Preserve the ordinary display interval for remote or uncertain ends. */
++  queue_removal (self, call, DELAY_CALL_REMOVE_MS);
+
+   /* Notify that remote side hung up */
+   if (!calls_call_get_we_hung_up (call) && lfb_is_initted ()) {
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -43,6 +43,7 @@
+   gboolean decline_accepted;
+   gboolean has_decline_hint;
+   gboolean local_decline;
++  gboolean local_hangup;
+ };
+
+ static void calls_mm_call_message_source_interface_init (CallsMessageSourceInterface *iface);
+@@ -153,9 +154,16 @@
+ {
+   g_autoptr (GVariant) hint = g_variant_lookup_value (changed, "A22xLocalDecline", NULL);
+   gint32 state, reason;
++  gboolean local;
+
+   if (hint || (invalidated && g_strv_contains (invalidated, "A22xLocalDecline")))
+     self->has_decline_hint = TRUE;
++
++  self->local_hangup = g_variant_lookup (changed, "A22xLocalHangup", "b", &local) && local &&
++                       g_variant_lookup (changed, "State", "i", &state) &&
++                       state == MM_CALL_STATE_TERMINATED &&
++                       g_variant_lookup (changed, "StateReason", "i", &reason) &&
++                       reason == MM_CALL_STATE_REASON_TERMINATED;
+
+   self->local_decline = hint && g_variant_is_of_type (hint, G_VARIANT_TYPE_BOOLEAN) &&
+                         g_variant_get_boolean (hint) &&
+@@ -195,6 +203,23 @@
+   const char *state_str = "state unmatched";
+   const char *reason_str = "reason unmatched";
+   CallsCallState call_state = CALLS_CALL_STATE_UNKNOWN;
++  gboolean local_end = FALSE;
++
++  if (new_state == MM_CALL_STATE_TERMINATED && reason == MM_CALL_STATE_REASON_TERMINATED &&
++      self->local_hangup != self->local_decline) {
++    g_autofree char *owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (self->mm_call));
++    CallsCallState previous = calls_call_get_state (CALLS_CALL (self));
++
++    if (owner && g_strcmp0 (owner, self->owner) == 0) {
++      if (self->local_hangup)
++        local_end = (old_state == MM_CALL_STATE_ACTIVE && previous == CALLS_CALL_STATE_ACTIVE) ||
++                    (old_state == MM_CALL_STATE_HELD && previous == CALLS_CALL_STATE_HELD);
++      else
++        local_end = (old_state == MM_CALL_STATE_RINGING_IN || old_state == MM_CALL_STATE_WAITING) &&
++                    previous == CALLS_CALL_STATE_INCOMING &&
++                    mm_call_get_direction (self->mm_call) == MM_CALL_DIRECTION_INCOMING;
++    }
++  }
+
+   if (new_state == MM_CALL_STATE_TERMINATED) {
+     set_disconnect_reason (self, reason);
+@@ -239,7 +264,12 @@
+            mm_call_get_path (self->mm_call),
+            state_str,
+            reason_str);
+-  calls_call_set_state (CALLS_CALL (self), call_state);
++  self->local_hangup = FALSE;
++  self->local_decline = FALSE;
++  if (local_end)
++    calls_call_confirm_local_end (CALLS_CALL (self));
++  else
++    calls_call_set_state (CALLS_CALL (self), call_state);
+ }
+
+
+--

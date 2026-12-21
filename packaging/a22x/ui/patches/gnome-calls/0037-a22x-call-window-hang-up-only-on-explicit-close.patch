@@ -1,0 +1,44 @@
+--- a/src/calls-application.c
++++ b/src/calls-application.c
+@@ -600,19 +600,14 @@
+ }
+
+
+-static void
+-notify_window_visible_cb (GtkWidget        *window,
+-                          GParamSpec       *pspec,
+-                          CallsApplication *application)
+-{
+-  CallsManager *manager = calls_manager_get_default ();
+-
+-  g_return_if_fail (CALLS_IS_APPLICATION (application));
+-  g_return_if_fail (CALLS_IS_CALL_WINDOW (window));
+-
+-  /* The UI is being closed, hang up active calls */
+-  if (!gtk_widget_is_visible (window))
+-    calls_manager_hang_up_all_calls (manager);
++static gboolean
++on_call_window_close_request (GtkWindow        *window,
++                              CallsApplication *application)
++{
++  /* Only a close request expresses intent. The window also hides itself
++   * when its last page goes away, while a new incoming page can be pending. */
++  calls_manager_hang_up_all_calls (application->manager);
++  return FALSE;
+ }
+
+
+@@ -684,10 +679,10 @@
+   g_assert (self->call_window != NULL);
+
+   g_signal_connect_object (self->call_window,
+-                           "notify::visible",
+-                           G_CALLBACK (notify_window_visible_cb),
++                           "close-request",
++                           G_CALLBACK (on_call_window_close_request),
+                            self,
+-                           G_CONNECT_AFTER);
++                           0);
+
+   g_signal_connect (G_OBJECT (self->main_window),
+                     "hide",
