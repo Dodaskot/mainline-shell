@@ -1,0 +1,37 @@
+--- a/src/wwan/phosh-wwan-ofono.c
++++ b/src/wwan/phosh-wwan-ofono.c
+@@ -69,10 +69,20 @@
+ static void
+ phosh_wwan_ofono_update_signal_quality (PhoshWWanOfono *self, GVariant *v)
+ {
++  guint quality = 0;
++
+   g_return_if_fail (self);
+   g_return_if_fail (v);
+
+-  self->signal_quality = g_variant_get_byte (v);
++  /* Match the documented 0..100 range of PhoshWWan:signal-quality. */
++  if (g_variant_is_of_type (v, G_VARIANT_TYPE_BYTE))
++    quality = g_variant_get_byte (v);
++  if (quality > 100)
++    quality = 0;
++  if (self->signal_quality == quality)
++    return;
++
++  self->signal_quality = quality;
+   g_object_notify (G_OBJECT (self), "signal-quality");
+ }
+
+@@ -297,8 +307,10 @@
+
+   phosh_wwan_ofono_update_present (self, FALSE);
+
+-  self->signal_quality = 0;
+-  g_object_notify (G_OBJECT (self), "signal-quality");
++  if (self->signal_quality) {
++    self->signal_quality = 0;
++    g_object_notify (G_OBJECT (self), "signal-quality");
++  }
+
+   self->access_tec = NULL;
+   g_object_notify (G_OBJECT (self), "access-tec");

@@ -1,0 +1,409 @@
+--- /dev/null
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -0,0 +1,62 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include "phosh-wwan-iface.h"
++
++G_BEGIN_DECLS
++
++#define PHOSH_TYPE_WWAN_LINES (phosh_wwan_lines_get_type ())
++
++G_DECLARE_INTERFACE (PhoshWWanLines, phosh_wwan_lines, PHOSH, WWAN_LINES, PhoshWWan)
++
++/**
++ * PhoshWWanLineState:
++ * @PHOSH_WWAN_LINE_STATE_ABSENT: Missing line or no SIM
++ * @PHOSH_WWAN_LINE_STATE_LOCKED: SIM unavailable until unlocked
++ * @PHOSH_WWAN_LINE_STATE_OFFLINE: No current registration
++ * @PHOSH_WWAN_LINE_STATE_UNKNOWN: Registration not yet known
++ * @PHOSH_WWAN_LINE_STATE_MEASURED: Registered with a recent signal reading
++ * @PHOSH_WWAN_LINE_STATE_REGISTERED: Registered without a recent reading
++ *
++ * Cached display state of one mobile line.
++ */
++typedef enum {
++  PHOSH_WWAN_LINE_STATE_ABSENT,
++  PHOSH_WWAN_LINE_STATE_LOCKED,
++  PHOSH_WWAN_LINE_STATE_OFFLINE,
++  PHOSH_WWAN_LINE_STATE_UNKNOWN,
++  PHOSH_WWAN_LINE_STATE_MEASURED,
++  PHOSH_WWAN_LINE_STATE_REGISTERED,
++} PhoshWWanLineState;
++
++/**
++ * PhoshWWanLinesInterface:
++ * @parent_iface: Parent interface
++ * @get_n_extra: Get the number of entries after the primary one
++ * @get_line: Read the cached state of one entry
++ *
++ * Both virtual functions are required for providers implementing this
++ * optional extension of [iface@Phosh.WWan].
++ */
++struct _PhoshWWanLinesInterface
++{
++  GTypeInterface parent_iface;
++
++  guint                (*get_n_extra) (PhoshWWanLines  *self);
++  PhoshWWanLineState   (*get_line)    (PhoshWWanLines  *self,
++                                       guint            index,
++                                       guint           *quality,
++                                       const char     **access_tec,
++                                       const char     **operator_name,
++                                       gboolean        *roaming);
++};
++
++guint               phosh_wwan_lines_get_n_extra (PhoshWWanLines  *self);
++PhoshWWanLineState  phosh_wwan_lines_get_line    (PhoshWWanLines  *self,
++                                                 guint            index,
++                                                 guint           *quality,
++                                                 const char     **access_tec,
++                                                 const char     **operator_name,
++                                                 gboolean        *roaming);
++
++G_END_DECLS
+--- /dev/null
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -0,0 +1,82 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#define G_LOG_DOMAIN "phosh-wwan-lines"
++
++#include "phosh-wwan-lines.h"
++
++/**
++ * PhoshWWanLines:
++ *
++ * Optional, read-only line details. Providers without this interface
++ * continue to expose their primary line through [iface@Phosh.WWan].
++ */
++G_DEFINE_INTERFACE (PhoshWWanLines, phosh_wwan_lines, PHOSH_TYPE_WWAN)
++
++static void
++phosh_wwan_lines_default_init (PhoshWWanLinesInterface *iface)
++{
++  /**
++   * PhoshWWanLines::lines-changed:
++   *
++   * The order, count or display state of the lines may have changed.
++   * Read the current details again before displaying them.
++   */
++  g_signal_new ("lines-changed", G_TYPE_FROM_INTERFACE (iface),
++                G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++}
++
++
++/**
++ * phosh_wwan_lines_get_n_extra:
++ * @self: A provider of line details
++ *
++ * Returns: Number of entries following the primary entry.
++ */
++guint
++phosh_wwan_lines_get_n_extra (PhoshWWanLines *self)
++{
++  g_return_val_if_fail (PHOSH_IS_WWAN_LINES (self), 0);
++
++  return PHOSH_WWAN_LINES_GET_IFACE (self)->get_n_extra (self);
++}
++
++
++/**
++ * phosh_wwan_lines_get_line:
++ * @self: A provider of line details
++ * @index: Zero for the primary entry, one or greater for additional entries
++ * @quality: (out): Percentage, valid only in the measured state
++ * @access_tec: (out) (transfer none) (nullable): Registered access technology
++ * @operator_name: (out) (transfer none) (nullable): Operator if known
++ * @roaming: (out): Whether the line reports roaming
++ *
++ * Read cached information without contacting a service. Display positions
++ * may change. The provider owns both strings until its next update.
++ *
++ * Returns: Current display state or %PHOSH_WWAN_LINE_STATE_ABSENT.
++ */
++PhoshWWanLineState
++phosh_wwan_lines_get_line (PhoshWWanLines  *self,
++                           guint            index,
++                           guint           *quality,
++                           const char     **access_tec,
++                           const char     **operator_name,
++                           gboolean        *roaming)
++{
++  PhoshWWanLinesInterface *iface;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_LINES (self), PHOSH_WWAN_LINE_STATE_ABSENT);
++  g_return_val_if_fail (quality && access_tec && operator_name && roaming,
++                        PHOSH_WWAN_LINE_STATE_ABSENT);
++
++  *quality = 0;
++  *access_tec = NULL;
++  *operator_name = NULL;
++  *roaming = FALSE;
++
++  iface = PHOSH_WWAN_LINES_GET_IFACE (self);
++  if (index > iface->get_n_extra (self))
++    return PHOSH_WWAN_LINE_STATE_ABSENT;
++
++  return iface->get_line (self, index, quality, access_tec, operator_name, roaming);
++}
+--- a/src/wwan/meson.build
++++ b/src/wwan/meson.build
+@@ -2,6 +2,7 @@
+
+ phosh_wwan_headers = files(
+   'phosh-wwan-iface.h',
++  'phosh-wwan-lines.h',
+   'phosh-wwan-mm.h',
+   'phosh-wwan-ofono.h',
+   'wwan-manager.h',
+@@ -9,6 +10,7 @@
+
+ phosh_wwan_sources = files(
+   'phosh-wwan-iface.c',
++  'phosh-wwan-lines.c',
+   'phosh-wwan-mm.c',
+   'phosh-wwan-ofono.c',
+   'wwan-manager.c',
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -12,6 +12,7 @@
+ #include "phosh-config.h"
+
+ #include "phosh-wwan-iface.h"
++#include "phosh-wwan-lines.h"
+ #include "phosh-wwan-mm.h"
+ #include "util.h"
+
+@@ -77,9 +78,22 @@
+
+
+ static void phosh_wwan_mm_interface_init (PhoshWWanInterface *iface);
++static void phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface);
+ G_DEFINE_TYPE_WITH_CODE (PhoshWWanMM, phosh_wwan_mm, PHOSH_TYPE_WWAN_MANAGER,
+                          G_IMPLEMENT_INTERFACE (PHOSH_TYPE_WWAN,
+-                                                phosh_wwan_mm_interface_init))
++                                                phosh_wwan_mm_interface_init)
++                         G_IMPLEMENT_INTERFACE (PHOSH_TYPE_WWAN_LINES,
++                                                phosh_wwan_mm_lines_init))
++
++
++static void
++emit_lines_changed (PhoshWWanMM *self)
++{
++  /* Retain the existing MM signal for direct users of this provider. */
++  g_signal_emit (self, signals[EXTRA_MODEMS_CHANGED], 0);
++  g_signal_emit_by_name (self, "lines-changed");
++}
++
+
+ static void
+ phosh_wwan_mm_update_signal_quality (PhoshWWanMM *self)
+@@ -694,7 +708,7 @@
+       phosh_wwan_mm_track_modem (self, primary);
+   }
+
+-  g_signal_emit (self, signals[EXTRA_MODEMS_CHANGED], 0);
++  emit_lines_changed (self);
+ }
+
+
+@@ -734,7 +748,7 @@
+     modem_sync_3gpp (self, self->object);
+   }
+
+-  g_signal_emit (self, signals[EXTRA_MODEMS_CHANGED], 0);
++  emit_lines_changed (self);
+ }
+
+
+@@ -758,7 +772,7 @@
+
+   /* A registration-only change can toggle the primary roaming badge. */
+   if (MM_IS_MODEM (iface) || MM_IS_MODEM_3GPP (iface))
+-    g_signal_emit (self, signals[EXTRA_MODEMS_CHANGED], 0);
++    emit_lines_changed (self);
+ }
+
+
+@@ -995,6 +1009,52 @@
+   self = PHOSH_WWAN_MM (phosh_wwan);
+
+   return self->operator;
++}
++
++
++static guint
++get_n_extra (PhoshWWanLines *lines)
++{
++  return phosh_wwan_mm_get_n_extra_modems (PHOSH_WWAN_MM (lines));
++}
++
++
++static PhoshWWanLineState
++get_line (PhoshWWanLines  *lines,
++          guint            index,
++          guint           *quality,
++          const char     **access_tec,
++          const char     **operator_name,
++          gboolean        *roaming)
++{
++  PhoshWWanMMExtraState state;
++
++  state = phosh_wwan_mm_get_line (PHOSH_WWAN_MM (lines), index, quality,
++                                  access_tec, operator_name, roaming);
++  switch (state) {
++  case PHOSH_WWAN_MM_EXTRA_STATE_ABSENT:
++    return PHOSH_WWAN_LINE_STATE_ABSENT;
++  case PHOSH_WWAN_MM_EXTRA_STATE_LOCKED:
++    return PHOSH_WWAN_LINE_STATE_LOCKED;
++  case PHOSH_WWAN_MM_EXTRA_STATE_OFFLINE:
++    return PHOSH_WWAN_LINE_STATE_OFFLINE;
++  case PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN:
++    return PHOSH_WWAN_LINE_STATE_UNKNOWN;
++  case PHOSH_WWAN_MM_EXTRA_STATE_MEASURED:
++    return PHOSH_WWAN_LINE_STATE_MEASURED;
++  case PHOSH_WWAN_MM_EXTRA_STATE_REGISTERED:
++    return PHOSH_WWAN_LINE_STATE_REGISTERED;
++  default:
++    return PHOSH_WWAN_LINE_STATE_UNKNOWN;
++  }
++}
++
++
++static void
++phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
++{
++  iface->get_n_extra = get_n_extra;
++  iface->get_line = get_line;
+ }
+
+
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -13,7 +13,7 @@
+ #include "phosh-config.h"
+ #include "wwan-info.h"
+ #include "wwan/wwan-manager.h"
+-#include "wwan/phosh-wwan-mm.h"
++#include "wwan/phosh-wwan-lines.h"
+
+ #include "shell-priv.h"
+
+@@ -150,7 +150,7 @@
+
+
+ static gboolean
+-line_status (PhoshWWanMM        *mm,
++line_status (PhoshWWanLines     *lines,
+              guint               index,
+              gboolean            data_enabled,
+              PhoshWWanInfoExtra *line)
+@@ -158,30 +158,30 @@
+   const char *tech = NULL;
+   guint quality;
+   gboolean roaming;
+-  PhoshWWanMMExtraState state;
+-
+-  state = phosh_wwan_mm_get_line (mm, index, &quality, &tech, &line->operator_name, &roaming);
++  PhoshWWanLineState state;
++
++  state = phosh_wwan_lines_get_line (lines, index, &quality, &tech, &line->operator_name, &roaming);
+   switch (state) {
+-  case PHOSH_WWAN_MM_EXTRA_STATE_LOCKED:
++  case PHOSH_WWAN_LINE_STATE_LOCKED:
+     line->icon_name = "auth-sim-locked-symbolic";
+     break;
+-  case PHOSH_WWAN_MM_EXTRA_STATE_OFFLINE:
++  case PHOSH_WWAN_LINE_STATE_OFFLINE:
+     line->icon_name = "network-cellular-offline-symbolic";
+     g_strlcpy (line->label, "×", sizeof line->label);
+     break;
+-  case PHOSH_WWAN_MM_EXTRA_STATE_UNKNOWN:
++  case PHOSH_WWAN_LINE_STATE_UNKNOWN:
+     line->icon_name = "network-cellular-symbolic";
+     g_strlcpy (line->label, "?", sizeof line->label);
+     break;
+-  case PHOSH_WWAN_MM_EXTRA_STATE_REGISTERED:
+-  case PHOSH_WWAN_MM_EXTRA_STATE_MEASURED:
+-    line->icon_name = state == PHOSH_WWAN_MM_EXTRA_STATE_MEASURED
++  case PHOSH_WWAN_LINE_STATE_REGISTERED:
++  case PHOSH_WWAN_LINE_STATE_MEASURED:
++    line->icon_name = state == PHOSH_WWAN_LINE_STATE_MEASURED
+                         ? signal_quality_icon_name (quality, data_enabled)
+                         : "network-cellular-symbolic";
+     g_snprintf (line->label, sizeof line->label, "%s%s%s",
+                 roaming ? "R" : "", roaming && tech ? " " : "", tech ?: "");
+     break;
+-  case PHOSH_WWAN_MM_EXTRA_STATE_ABSENT:
++  case PHOSH_WWAN_LINE_STATE_ABSENT:
+   default:
+     return FALSE;
+   }
+@@ -198,19 +198,19 @@
+ get_extra_modems (PhoshWWanInfo *self)
+ {
+   GArray *extras = g_array_new (FALSE, TRUE, sizeof (PhoshWWanInfoExtra));
+-  PhoshWWanMM *mm;
++  PhoshWWanLines *lines;
+   guint n;
+
+   /* Only the top bar shows details. Quick settings stay on the tracked modem. */
+-  if (!self->show_detail || !PHOSH_IS_WWAN_MM (self->wwan))
++  if (!self->show_detail || !PHOSH_IS_WWAN_LINES (self->wwan))
+     return extras;
+
+-  mm = PHOSH_WWAN_MM (self->wwan);
+-  n = phosh_wwan_mm_get_n_extra_modems (mm);
++  lines = PHOSH_WWAN_LINES (self->wwan);
++  n = phosh_wwan_lines_get_n_extra (lines);
+   for (guint i = 0; i < n; i++) {
+     PhoshWWanInfoExtra extra = { 0 };
+
+-    if (!line_status (mm, i + 1, TRUE, &extra))
++    if (!line_status (lines, i + 1, TRUE, &extra))
+       continue;
+     g_array_append_val (extras, extra);
+   }
+@@ -338,8 +338,8 @@
+
+   if (!icon_name) {
+     data_enabled = phosh_wwan_manager_get_data_enabled (PHOSH_WWAN_MANAGER (self->wwan));
+-    if (PHOSH_IS_WWAN_MM (self->wwan) &&
+-        line_status (PHOSH_WWAN_MM (self->wwan), 0, data_enabled, &primary)) {
++    if (PHOSH_IS_WWAN_LINES (self->wwan) &&
++        line_status (PHOSH_WWAN_LINES (self->wwan), 0, data_enabled, &primary)) {
+       icon_name = primary.icon_name;
+       if (self->show_detail && primary.label[0])
+         access_tec = primary.label;
+@@ -355,7 +355,7 @@
+   set_technology (self, self->access_tec, access_tec);
+   gtk_widget_set_visible (self->access_tec, !!access_tec);
+   update_extra_widgets (self, extras, promote_extra ? 1 : 0);
+-  if (PHOSH_IS_WWAN_MM (self->wwan)) {
++  if (PHOSH_IS_WWAN_LINES (self->wwan)) {
+     g_autoptr (GString) text = g_string_new (NULL);
+     AtkObject *accessible = gtk_widget_get_accessible (GTK_WIDGET (self));
+
+@@ -395,7 +395,7 @@
+
+   g_return_if_fail (PHOSH_IS_WWAN_INFO (self));
+
+-  if (!self->show_detail || !PHOSH_IS_WWAN_MM (self->wwan) ||
++  if (!self->show_detail || !PHOSH_IS_WWAN_LINES (self->wwan) ||
+       !gtk_widget_get_mapped (GTK_WIDGET (self)))
+     return;
+
+@@ -464,8 +464,8 @@
+
+   self->wwan = g_object_ref (phosh_shell_get_wwan (phosh_shell_get_default ()));
+
+-  if (PHOSH_IS_WWAN_MM (self->wwan)) {
+-    g_signal_connect_swapped (self->wwan, "extra-modems-changed",
++  if (PHOSH_IS_WWAN_LINES (self->wwan)) {
++    g_signal_connect_swapped (self->wwan, "lines-changed",
+                               G_CALLBACK (on_extra_modems_changed), self);
+   }
+
+--

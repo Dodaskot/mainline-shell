@@ -1,0 +1,751 @@
+--- a/src/wwan/phosh-wwan-lines.c
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -80,3 +80,32 @@
+
+   return iface->get_line (self, index, quality, access_tec, operator_name, roaming);
+ }
++
++
++/**
++ * phosh_wwan_lines_get_data_line:
++ * @self: A provider of line details
++ * @index: (out): Current display index, valid only for %PHOSH_WWAN_DATA_ACTIVE
++ *
++ * Returns: Cached mobile data state, or %PHOSH_WWAN_DATA_DEFAULT if
++ *   the provider does not implement this optional query.
++ */
++PhoshWWanDataState
++phosh_wwan_lines_get_data_line (PhoshWWanLines *self, guint *index)
++{
++  PhoshWWanLinesInterface *iface;
++  PhoshWWanDataState state;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_LINES (self), PHOSH_WWAN_DATA_DEFAULT);
++  g_return_val_if_fail (index, PHOSH_WWAN_DATA_DEFAULT);
++
++  *index = G_MAXUINT;
++  iface = PHOSH_WWAN_LINES_GET_IFACE (self);
++  if (!iface->get_data_line)
++    return PHOSH_WWAN_DATA_DEFAULT;
++
++  state = iface->get_data_line (self, index);
++  if (state == PHOSH_WWAN_DATA_ACTIVE && *index > iface->get_n_extra (self))
++    return PHOSH_WWAN_DATA_UNKNOWN;
++  return state;
++}
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -30,13 +30,30 @@
+ } PhoshWWanLineState;
+
+ /**
++ * PhoshWWanDataState:
++ * @PHOSH_WWAN_DATA_DEFAULT: Keep the provider's original presentation
++ * @PHOSH_WWAN_DATA_UNKNOWN: No reliable association, including a handover
++ * @PHOSH_WWAN_DATA_IDLE: No active mobile data connection
++ * @PHOSH_WWAN_DATA_ACTIVE: One line is carrying mobile data
++ *
++ * Current mobile data activity, independent of the selected profile.
++ */
++typedef enum {
++  PHOSH_WWAN_DATA_DEFAULT,
++  PHOSH_WWAN_DATA_UNKNOWN,
++  PHOSH_WWAN_DATA_IDLE,
++  PHOSH_WWAN_DATA_ACTIVE,
++} PhoshWWanDataState;
++
++/**
+  * PhoshWWanLinesInterface:
+  * @parent_iface: Parent interface
+  * @get_n_extra: Get the number of entries after the primary one
+  * @get_line: Read the cached state of one entry
++ * @get_data_line: Optional current data association
+  *
+- * Both virtual functions are required for providers implementing this
+- * optional extension of [iface@Phosh.WWan].
++ * Only the first two functions are required for providers implementing
++ * this optional extension of [iface@Phosh.WWan].
+  */
+ struct _PhoshWWanLinesInterface
+ {
+@@ -49,6 +66,8 @@
+                                        const char     **access_tec,
+                                        const char     **operator_name,
+                                        gboolean        *roaming);
++  PhoshWWanDataState   (*get_data_line) (PhoshWWanLines *self,
++                                         guint          *index);
+ };
+
+ guint               phosh_wwan_lines_get_n_extra (PhoshWWanLines  *self);
+@@ -59,4 +78,7 @@
+                                                  const char     **operator_name,
+                                                  gboolean        *roaming);
+
++PhoshWWanDataState  phosh_wwan_lines_get_data_line (PhoshWWanLines *self,
++                                                     guint          *index);
++
+ G_END_DECLS
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -74,6 +74,7 @@
+
+   /* All other modems with a Modem interface, in display order */
+   GPtrArray                      *extra_modems;
++  gboolean                        data_stale;
+ } PhoshWWanMM;
+
+
+@@ -721,11 +722,25 @@
+ }
+
+
++/* An owner can recycle a path and port after withdrawing just one
++ * modem. Do not let the old connection identify the replacement. */
++static void
++forget_data_device (PhoshWWanMM *self, GDBusObject *object)
++{
++  const char *udi, *port;
++
++  if (!phosh_wwan_manager_get_active_device (PHOSH_WWAN_MANAGER (self), &udi, &port) ||
++      g_strcmp0 (udi, g_dbus_object_get_object_path (object)) == 0)
++    self->data_stale = TRUE;
++}
++
++
+ static void
+ on_mm_object_removed (PhoshWWanMM *self, GDBusObject *object, MMManager *manager)
+ {
+   g_debug ("Modem removed at path: %s", g_dbus_object_get_object_path (object));
+
++  forget_data_device (self, object);
+   phosh_wwan_mm_sync_modems (self, object);
+ }
+
+@@ -737,6 +752,11 @@
+                                   MMManager      *manager)
+ {
+   if (MM_IS_MODEM (iface)) {
++    g_autoptr (GDBusInterface) current = NULL;
++
++    current = g_dbus_object_get_interface (object, MM_DBUS_INTERFACE_MODEM);
++    if (!current)
++      forget_data_device (self, object);
+     phosh_wwan_mm_sync_modems (self, NULL);
+     return;
+   }
+@@ -779,7 +799,21 @@
+ static void
+ on_mm_name_owner_changed (PhoshWWanMM *self, GParamSpec *pspec, MMManager *manager)
+ {
++  g_autofree char *owner = g_dbus_object_manager_client_get_name_owner (G_DBUS_OBJECT_MANAGER_CLIENT (manager));
++
++  /* A replacement service may recycle both the path and the port. */
++  if (!owner)
++    self->data_stale = TRUE;
+   phosh_wwan_mm_sync_modems (self, NULL);
++}
++
++
++static void
++on_active_device_changed (PhoshWWanMM *self, gboolean replaced, gpointer unused)
++{
++  if (replaced)
++    self->data_stale = FALSE;
++  emit_lines_changed (self);
+ }
+
+
+@@ -1050,11 +1084,86 @@
+ }
+
+
++/* Require agreement between both services. Object paths are opaque,
++ * and reordering or moving the selected profile is not an activation. */
++static PhoshWWanDataState
++get_data_line (PhoshWWanLines *lines, guint *index)
++{
++  PhoshWWanMM *self = PHOSH_WWAN_MM (lines);
++  const char *udi, *port, *bearer = NULL;
++  guint n = get_n_extra (lines);
++  guint found = G_MAXUINT;
++
++  if (!n)
++    return PHOSH_WWAN_DATA_DEFAULT;
++  if (!phosh_wwan_manager_get_active_device (PHOSH_WWAN_MANAGER (self), &udi, &port) ||
++      (self->data_stale && udi))
++    return PHOSH_WWAN_DATA_UNKNOWN;
++
++  for (guint i = 0; i <= n; i++) {
++    MMObject *obj = i ? g_ptr_array_index (self->extra_modems, i - 1) : self->object;
++    MMModem *modem = obj ? mm_object_peek_modem (obj) : NULL;
++    const char *path, *primary;
++    const char * const *bearers;
++    MMModemState state;
++    gboolean match;
++
++    if (!modem)
++      return PHOSH_WWAN_DATA_UNKNOWN;
++    path = g_dbus_object_get_object_path (G_DBUS_OBJECT (obj));
++    primary = mm_modem_get_primary_port (modem);
++    state = mm_modem_get_state (modem);
++    if (state == MM_MODEM_STATE_CONNECTING || state == MM_MODEM_STATE_DISCONNECTING)
++      return PHOSH_WWAN_DATA_UNKNOWN;
++
++    match = udi && g_str_equal (path, udi);
++    if (match != (port && *port && g_strcmp0 (primary, port) == 0))
++      return PHOSH_WWAN_DATA_UNKNOWN;
++    if (!match && state != MM_MODEM_STATE_CONNECTED)
++      continue;
++    if (!match || state != MM_MODEM_STATE_CONNECTED || found != G_MAXUINT)
++      return PHOSH_WWAN_DATA_UNKNOWN;
++
++    bearers = mm_modem_get_bearer_paths (modem);
++    if (!bearers || !bearers[0] || bearers[1] || g_str_equal (bearers[0], "/"))
++      return PHOSH_WWAN_DATA_UNKNOWN;
++    bearer = bearers[0];
++    found = i;
++  }
++
++  if (found != G_MAXUINT) {
++    PhoshWWanLineState state;
++    const char *tech, *name;
++    gboolean roaming;
++    guint quality;
++
++    for (guint i = 0; i <= n; i++) {
++      MMObject *obj = i ? g_ptr_array_index (self->extra_modems, i - 1) : self->object;
++      const char * const *paths;
++
++      if (i == found)
++        continue;
++      paths = mm_modem_get_bearer_paths (mm_object_peek_modem (obj));
++      if (paths && g_strv_contains (paths, bearer))
++        return PHOSH_WWAN_DATA_UNKNOWN;
++    }
++
++    state = get_line (lines, found, &quality, &tech, &name, &roaming);
++    if (state != PHOSH_WWAN_LINE_STATE_MEASURED && state != PHOSH_WWAN_LINE_STATE_REGISTERED)
++      return PHOSH_WWAN_DATA_UNKNOWN;
++    *index = found;
++    return PHOSH_WWAN_DATA_ACTIVE;
++  }
++  return udi ? PHOSH_WWAN_DATA_UNKNOWN : PHOSH_WWAN_DATA_IDLE;
++}
++
++
+ static void
+ phosh_wwan_mm_lines_init (PhoshWWanLinesInterface *iface)
+ {
+   iface->get_n_extra = get_n_extra;
+   iface->get_line = get_line;
++  iface->get_data_line = get_data_line;
+ }
+
+
+@@ -1100,6 +1209,7 @@
+ {
+   self->cancel = g_cancellable_new ();
+   self->extra_modems = g_ptr_array_new_with_free_func (g_object_unref);
++  g_signal_connect (self, "active-device-changed", G_CALLBACK (on_active_device_changed), NULL);
+
+   g_bus_get (G_BUS_TYPE_SYSTEM,
+              self->cancel,
+--- a/src/wwan/wwan-manager.c
++++ b/src/wwan/wwan-manager.c
+@@ -19,6 +19,7 @@
+
+ enum {
+   NEW_CBM,
++  ACTIVE_DEVICE_CHANGED,
+   N_SIGNALS
+ };
+ static guint signals[N_SIGNALS];
+@@ -51,6 +52,14 @@
+
+   gboolean            has_data;
+   char               *last_uuid;
++
++  GPtrArray          *watched;
++  NMActiveConnection *data_connection;
++  gboolean            device_known;
++  char               *active_udi;
++  char               *active_port;
++  guint               nm_properties;
++  guint               validate_idle;
+ } PhoshWWanManagerPrivate;
+
+ G_DEFINE_TYPE_WITH_PRIVATE (PhoshWWanManager, phosh_wwan_manager, G_TYPE_OBJECT);
+@@ -330,24 +339,314 @@
+ }
+
+
++/* Take a single snapshot of the libnm cache. A preferred connection,
++ * a connection still coming up or a stale reverse link is not evidence
++ * of which modem is currently carrying data. */
++static gboolean
++read_active_device (NMClient *client, NMDevice **device)
++{
++  const GPtrArray *connections = nm_client_get_active_connections (client);
++  const GPtrArray *devices = nm_client_get_devices (client);
++  NMDevice *active = NULL;
++  gboolean listed = FALSE;
++
++  if (!nm_client_get_nm_running (client))
++    return FALSE;
++
++  for (guint i = 0; i < connections->len; i++) {
++    NMActiveConnection *conn = g_ptr_array_index (connections, i);
++    const GPtrArray *bound;
++
++    if (!nm_active_connection_get_connection_type (conn))
++      return FALSE;
++    if (!is_wwan_connection (conn))
++      continue;
++    if (active || nm_active_connection_get_state (conn) != NM_ACTIVE_CONNECTION_STATE_ACTIVATED)
++      return FALSE;
++    bound = nm_active_connection_get_devices (conn);
++    if (!bound || bound->len != 1)
++      return FALSE;
++    active = g_ptr_array_index (bound, 0);
++    if (!NM_IS_DEVICE_MODEM (active) || nm_device_get_device_type (active) != NM_DEVICE_TYPE_MODEM ||
++        !nm_device_get_managed (active) ||
++        nm_device_get_state (active) != NM_DEVICE_STATE_ACTIVATED ||
++        nm_device_get_active_connection (active) != conn ||
++        !nm_device_get_udi (active) || !nm_device_get_iface (active))
++      return FALSE;
++  }
++
++  for (guint i = 0; i < devices->len; i++) {
++    NMDevice *peer = g_ptr_array_index (devices, i);
++
++    if (peer == active) {
++      listed = TRUE;
++      continue;
++    }
++    if (NM_IS_DEVICE_MODEM (peer)) {
++      NMDeviceState state = nm_device_get_state (peer);
++
++      if (nm_device_get_active_connection (peer) ||
++          (state >= NM_DEVICE_STATE_PREPARE && state <= NM_DEVICE_STATE_DEACTIVATING))
++        return FALSE;
++    }
++    if (active && (g_strcmp0 (nm_device_get_udi (active), nm_device_get_udi (peer)) == 0 ||
++                   g_strcmp0 (nm_device_get_iface (active), nm_device_get_iface (peer)) == 0))
++      return FALSE;
++  }
++
++  if (active && (!listed || !nm_client_networking_get_enabled (client) ||
++                 !nm_client_wwan_get_enabled (client) ||
++                 !nm_client_wwan_hardware_get_enabled (client)))
++    return FALSE;
++  *device = active;
++  return TRUE;
++}
++
++
++/* An unlisted device can return as the same cached NMObject. Retain
++ * its withdrawn fields for exactly the lifetime of that object. */
++#define WITHDRAWN_DATA_FIELDS "phosh-wwan-withdrawn-data-fields"
++
++
++static gboolean
++has_withdrawn_fields (PhoshWWanManagerPrivate *priv)
++{
++  if (g_object_get_data (G_OBJECT (priv->nmclient), WITHDRAWN_DATA_FIELDS))
++    return TRUE;
++  for (guint i = 0; i < priv->watched->len; i++) {
++    if (g_object_get_data (g_ptr_array_index (priv->watched, i), WITHDRAWN_DATA_FIELDS))
++      return TRUE;
++  }
++  return FALSE;
++}
++
++
++static void
++update_active_device (PhoshWWanManager *self)
++{
++  PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
++  NMDevice *device = NULL;
++  NMActiveConnection *conn;
++  gboolean known, changed, replaced;
++
++  known = !priv->validate_idle && !has_withdrawn_fields (priv) &&
++          read_active_device (priv->nmclient, &device);
++  conn = device ? nm_device_get_active_connection (device) : NULL;
++  changed = known != priv->device_known;
++  priv->device_known = known;
++
++  /* A transient unknown state does not establish a new session. */
++  replaced = known && g_set_object (&priv->data_connection, conn);
++  changed |= replaced;
++  changed |= g_set_str (&priv->active_udi, device ? nm_device_get_udi (device) : NULL);
++  changed |= g_set_str (&priv->active_port, device ? nm_device_get_iface (device) : NULL);
++  if (changed)
++    g_signal_emit (self, signals[ACTIVE_DEVICE_CHANGED], 0, replaced);
++}
++
++
++#if NM_CHECK_VERSION(1,22,0)
++typedef struct {
++  const char *name;
++  const char *type;
++} DataProperty;
++
++
++static gboolean
++validate_device (gpointer data)
++{
++  PhoshWWanManager *self = PHOSH_WWAN_MANAGER (data);
++  PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
++
++  priv->validate_idle = 0;
++  update_active_device (self);
++  return G_SOURCE_REMOVE;
++}
++
++
++/* libnm may keep its last value when a property is invalidated without
++ * a replacement. Only use this signal to withhold the association. All
++ * actual values and identities still come from the NMClient cache. */
++static void
++on_nm_properties (GDBusConnection *bus,
++                  const char      *sender,
++                  const char      *path,
++                  const char      *interface,
++                  const char      *signal,
++                  GVariant        *params,
++                  gpointer         data)
++{
++  static const DataProperty client_fields[] = {
++    { "ActiveConnections", "ao" }, { "Devices", "ao" }, { "NetworkingEnabled", "b" },
++    { "WwanEnabled", "b" }, { "WwanHardwareEnabled", "b" }, { NULL, NULL },
++  };
++  static const DataProperty device_fields[] = {
++    { "Udi", "s" }, { "Interface", "s" }, { "DeviceType", "u" }, { "Managed", "b" },
++    { "State", "u" }, { "StateReason", "(uu)" }, { "ActiveConnection", "o" }, { NULL, NULL },
++  };
++  static const DataProperty profile_fields[] = {
++    { "State", "u" }, { "Type", "s" }, { "Devices", "ao" }, { NULL, NULL },
++  };
++  PhoshWWanManager *self = PHOSH_WWAN_MANAGER (data);
++  PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
++  g_autoptr (GVariant) changed = NULL;
++  g_auto (GStrv) invalid = NULL;
++  const DataProperty *fields;
++  const char *iface;
++  GObject *obj;
++  guint previous, mask;
++
++  if (g_strcmp0 (sender, nm_client_get_dbus_name_owner (priv->nmclient)) ||
++      !g_variant_is_of_type (params, G_VARIANT_TYPE ("(sa{sv}as)")))
++    return;
++  g_variant_get_child (params, 0, "&s", &iface);
++  if (g_str_equal (path, NM_DBUS_PATH) && g_str_equal (iface, NM_DBUS_INTERFACE)) {
++    obj = G_OBJECT (priv->nmclient);
++    fields = client_fields;
++  } else {
++    obj = (GObject *) nm_client_get_object_by_path (priv->nmclient, path);
++    if (!obj)
++      return;
++    if (NM_IS_DEVICE_MODEM (obj) && g_str_equal (iface, NM_DBUS_INTERFACE_DEVICE))
++      fields = device_fields;
++    else if (NM_IS_ACTIVE_CONNECTION (obj) &&
++             g_str_equal (iface, NM_DBUS_INTERFACE_ACTIVE_CONNECTION))
++      fields = profile_fields;
++    else
++      return;
++  }
++
++  previous = GPOINTER_TO_UINT (g_object_get_data (obj, WITHDRAWN_DATA_FIELDS));
++  g_variant_get_child (params, 2, "^as", &invalid);
++  if (!invalid[0] && !previous)
++    return;
++  changed = g_variant_get_child_value (params, 1);
++  mask = previous;
++  for (guint i = 0; fields[i].name; i++) {
++    if (g_strv_contains ((const char * const *) invalid, fields[i].name)) {
++      mask |= 1u << i;
++    } else if (mask & (1u << i)) {
++      g_autoptr (GVariant) value = NULL;
++
++      value = g_variant_lookup_value (changed, fields[i].name, G_VARIANT_TYPE (fields[i].type));
++      if (value)
++        mask &= ~(1u << i);
++    }
++  }
++  if (mask == previous)
++    return;
++  g_object_set_data (obj, WITHDRAWN_DATA_FIELDS, GUINT_TO_POINTER (mask));
++  if (obj != G_OBJECT (priv->nmclient) && !g_ptr_array_find (priv->watched, obj, NULL))
++    return;
++  if (mask) {
++    update_active_device (self);
++  } else {
++    /* Let libnm finish applying the change before trusting its cache. */
++    if (!priv->validate_idle)
++      priv->validate_idle = g_idle_add (validate_device, self);
++  }
++}
++#endif
++
++
++static void
++on_device_changed (GObject *object, GParamSpec *pspec, PhoshWWanManager *self)
++{
++  const char *name = pspec->name;
++
++  if (g_str_equal (name, NM_CLIENT_WWAN_ENABLED) ||
++      g_str_equal (name, NM_CLIENT_WWAN_HARDWARE_ENABLED) ||
++      g_str_equal (name, NM_CLIENT_NETWORKING_ENABLED) ||
++      g_str_equal (name, NM_ACTIVE_CONNECTION_STATE) ||
++      g_str_equal (name, NM_ACTIVE_CONNECTION_TYPE) ||
++      g_str_equal (name, NM_ACTIVE_CONNECTION_DEVICES) ||
++      g_str_equal (name, NM_DEVICE_ACTIVE_CONNECTION) ||
++      g_str_equal (name, NM_DEVICE_MANAGED) ||
++      g_str_equal (name, NM_DEVICE_INTERFACE) ||
++      g_str_equal (name, NM_DEVICE_UDI))
++    update_active_device (self);
++}
++
++
++static void
++clear_device_watches (PhoshWWanManager *self)
++{
++  PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
++
++  if (!priv->watched)
++    return;
++  for (guint i = 0; i < priv->watched->len; i++)
++    g_signal_handlers_disconnect_by_func (g_ptr_array_index (priv->watched, i),
++                                          on_device_changed, self);
++  g_ptr_array_set_size (priv->watched, 0);
++}
++
++
++static void
++watch_devices (PhoshWWanManager *self, GParamSpec *pspec, NMClient *client)
++{
++  PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
++  const GPtrArray *members[] = { nm_client_get_devices (client),
++                                 nm_client_get_active_connections (client) };
++
++  clear_device_watches (self);
++  for (guint i = 0; i < G_N_ELEMENTS (members); i++) {
++    for (guint j = 0; j < members[i]->len; j++) {
++      GObject *obj = g_ptr_array_index (members[i], j);
++
++      g_ptr_array_add (priv->watched, g_object_ref (obj));
++      g_signal_connect_object (obj, "notify", G_CALLBACK (on_device_changed), self, 0);
++    }
++  }
++  if (!nm_client_get_nm_running (client))
++    g_object_set_data (G_OBJECT (client), WITHDRAWN_DATA_FIELDS, NULL);
++  update_active_device (self);
++}
++
++
+ static void
+ on_nm_client_ready (GObject *obj, GAsyncResult *res, gpointer data)
+ {
+   g_autoptr (GError) err = NULL;
+-  PhoshWWanManager *self;
++  GWeakRef *ref = data;
++  g_autoptr (PhoshWWanManager) self = g_weak_ref_get (ref);
++  g_autoptr (NMClient) nmclient = nm_client_new_finish (res, &err);
+   PhoshWWanManagerPrivate *priv;
+-  NMClient *nmclient;
+-
+-  nmclient = nm_client_new_finish (res, &err);
++
++  g_weak_ref_clear (ref);
++  g_free (ref);
++  if (!self || g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++  priv = phosh_wwan_manager_get_instance_private (self);
++  if (!priv->cancel)
++    return;
+   if (nmclient == NULL) {
+     phosh_async_error_warn (err, "Failed to init NM");
+     return;
+   }
+
+-  g_return_if_fail (PHOSH_IS_WWAN_MANAGER (data));
+-  self = PHOSH_WWAN_MANAGER (data);
+-  priv = phosh_wwan_manager_get_instance_private (self);
+-  priv->nmclient = nmclient;
++  priv->nmclient = g_object_ref (nmclient);
++  priv->watched = g_ptr_array_new_with_free_func (g_object_unref);
++#if NM_CHECK_VERSION(1,22,0)
++  priv->nm_properties =
++    g_dbus_connection_signal_subscribe (nm_client_get_dbus_connection (nmclient),
++                                        NM_DBUS_SERVICE, "org.freedesktop.DBus.Properties",
++                                        "PropertiesChanged", NULL, NULL,
++                                        G_DBUS_SIGNAL_FLAGS_NONE, on_nm_properties, self, NULL);
++#endif
++  g_signal_connect_object (nmclient, "notify::active-connections",
++                           G_CALLBACK (watch_devices), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (nmclient, "notify::devices",
++                           G_CALLBACK (watch_devices), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (nmclient, "notify::nm-running",
++                           G_CALLBACK (watch_devices), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (nmclient, "notify::networking-enabled",
++                           G_CALLBACK (on_device_changed), self, 0);
++  g_signal_connect_object (nmclient, "notify::wwan-hardware-enabled",
++                           G_CALLBACK (on_device_changed), self, 0);
++  g_signal_connect_object (nmclient, "notify::wwan-enabled",
++                           G_CALLBACK (on_device_changed), self, 0);
++  watch_devices (self, NULL, nmclient);
+
+   g_signal_connect_swapped (priv->nmclient, "notify::active-connections",
+                             G_CALLBACK (on_nmclient_active_connections_changed), self);
+@@ -367,10 +666,13 @@
+   PhoshWWanManager *self = PHOSH_WWAN_MANAGER (object);
+   PhoshWWanManagerPrivate *priv = phosh_wwan_manager_get_instance_private (self);
+
++  GWeakRef *ref = g_new (GWeakRef, 1);
++
+   G_OBJECT_CLASS (phosh_wwan_manager_parent_class)->constructed (object);
+
+   priv->cancel = g_cancellable_new ();
+-  nm_client_new_async (priv->cancel, on_nm_client_ready, self);
++  g_weak_ref_init (ref, self);
++  nm_client_new_async (priv->cancel, on_nm_client_ready, ref);
+ }
+
+ static void
+@@ -383,6 +685,21 @@
+   g_clear_object (&priv->cancel);
+
+   g_clear_object (&priv->active);
++
++#if NM_CHECK_VERSION(1,22,0)
++  if (priv->nm_properties) {
++    g_dbus_connection_signal_unsubscribe (nm_client_get_dbus_connection (priv->nmclient),
++                                          priv->nm_properties);
++    priv->nm_properties = 0;
++  }
++#endif
++  g_clear_handle_id (&priv->validate_idle, g_source_remove);
++  clear_device_watches (self);
++  g_clear_pointer (&priv->watched, g_ptr_array_unref);
++  g_clear_object (&priv->data_connection);
++  g_clear_pointer (&priv->active_udi, g_free);
++  g_clear_pointer (&priv->active_port, g_free);
++  priv->device_known = FALSE;
+
+   if (priv->nmclient) {
+     g_signal_handlers_disconnect_by_data (priv->nmclient, self);
+@@ -433,6 +750,16 @@
+   g_object_class_install_properties (object_class, PROP_LAST_PROP, props);
+
+   /**
++   * PhoshWWanManager::active-device-changed:
++   * @replaced: Whether a new connection or a return to idle was observed
++   *
++   * The current data device or the certainty of its association changed.
++   */
++  signals[ACTIVE_DEVICE_CHANGED] =
++    g_signal_new ("active-device-changed", G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
++
++  /**
+    * PhoshWwanManager::new-cbm
+    * @self: The wwan manager
+    * @message: The message text
+@@ -481,6 +808,34 @@
+ }
+
+ /**
++ * phosh_wwan_manager_get_active_device:
++ * @self: A WWAN manager
++ * @udi: (out) (transfer none) (nullable): Active device UDI
++ * @port: (out) (transfer none) (nullable): Active device interface
++ *
++ * Both strings are owned by the manager until the next update.
++ *
++ * Returns: %TRUE for a unique active device or a known idle state
++ *   (both strings %NULL), %FALSE if unresolved.
++ */
++gboolean
++phosh_wwan_manager_get_active_device (PhoshWWanManager  *self,
++                                       const char       **udi,
++                                       const char       **port)
++{
++  PhoshWWanManagerPrivate *priv;
++
++  g_return_val_if_fail (PHOSH_IS_WWAN_MANAGER (self), FALSE);
++  g_return_val_if_fail (udi && port, FALSE);
++
++  priv = phosh_wwan_manager_get_instance_private (self);
++  *udi = priv->active_udi;
++  *port = priv->active_port;
++  return priv->device_known;
++}
++
++
++/**
+  * phosh_wwan_manager_get_data_enabled:
+  * @self: The wwan manager
+  *
+--- a/src/wwan/wwan-manager.h
++++ b/src/wwan/wwan-manager.h
+@@ -23,5 +23,8 @@
+ gboolean           phosh_wwan_manager_get_data_enabled (PhoshWWanManager *self);
+ void               phosh_wwan_manager_set_data_enabled (PhoshWWanManager *self, gboolean enabled);
+ gboolean           phosh_wwan_manager_has_data (PhoshWWanManager *self);
++gboolean           phosh_wwan_manager_get_active_device (PhoshWWanManager  *self,
++                                                         const char       **udi,
++                                                         const char       **port);
+
+ G_END_DECLS
+--- a/src/wwan-info.c
++++ b/src/wwan-info.c
+@@ -194,7 +194,7 @@
+  * when not registered and "?" when unknown.
+  */
+ static GArray *
+-get_extra_modems (PhoshWWanInfo *self)
++get_extra_modems (PhoshWWanInfo *self, PhoshWWanDataState data, guint active)
+ {
+   GArray *extras = g_array_new (FALSE, TRUE, sizeof (PhoshWWanInfoExtra));
+   PhoshWWanLines *lines;
+@@ -209,7 +209,10 @@
+   for (guint i = 0; i < n; i++) {
+     PhoshWWanInfoExtra extra = { 0 };
+
+-    if (!line_status (lines, i + 1, TRUE, &extra))
++    gboolean enabled = data != PHOSH_WWAN_DATA_IDLE &&
++                       (data != PHOSH_WWAN_DATA_ACTIVE || active == i + 1);
++
++    if (!line_status (lines, i + 1, enabled, &extra))
+       continue;
+     g_array_append_val (extras, extra);
+   }
+@@ -263,9 +266,13 @@
+   gboolean present, enabled, data_enabled, promote_extra;
+   g_autoptr (GArray) extras = NULL;
+   PhoshWWanInfoExtra primary = { 0 };
++  PhoshWWanDataState data = PHOSH_WWAN_DATA_DEFAULT;
++  guint active = G_MAXUINT;
+
+   g_return_if_fail (PHOSH_IS_WWAN_INFO (self));
+-  extras = get_extra_modems (self);
++  if (self->show_detail && PHOSH_IS_WWAN_LINES (self->wwan))
++    data = phosh_wwan_lines_get_data_line (PHOSH_WWAN_LINES (self->wwan), &active);
++  extras = get_extra_modems (self, data, active);
+   present = phosh_wwan_is_present (self->wwan);
+   /* When the tracked modem has no usable SIM show the first extra one instead */
+   promote_extra = extras->len && (!present || !phosh_wwan_has_sim (self->wwan));
+@@ -298,7 +305,11 @@
+   }
+
+   if (!icon_name) {
+-    data_enabled = phosh_wwan_manager_get_data_enabled (PHOSH_WWAN_MANAGER (self->wwan));
++    if (data == PHOSH_WWAN_DATA_DEFAULT)
++      data_enabled = phosh_wwan_manager_get_data_enabled (PHOSH_WWAN_MANAGER (self->wwan));
++    else
++      data_enabled = data == PHOSH_WWAN_DATA_UNKNOWN ||
++                     (data == PHOSH_WWAN_DATA_ACTIVE && active == 0);
+     if (PHOSH_IS_WWAN_LINES (self->wwan) &&
+         line_status (PHOSH_WWAN_LINES (self->wwan), 0, data_enabled, &primary)) {
+       icon_name = primary.icon_name;

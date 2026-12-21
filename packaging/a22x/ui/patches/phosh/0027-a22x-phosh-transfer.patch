@@ -1,0 +1,67 @@
+--- a/src/call.c
++++ b/src/call.c
+@@ -217,6 +217,12 @@
+ }
+
+
++/**
++ * phosh_call_get_path:
++ * @self: a call
++ *
++ * Returns: (transfer none): The object path owned by the current call proxy.
++ */
+ const char *
+ phosh_call_get_path (PhoshCall *self)
+ {
+@@ -224,6 +230,12 @@
+ }
+
+
++/**
++ * phosh_call_retire:
++ * @self: a call
++ *
++ * Cancel outstanding operations when the call is no longer available.
++ */
+ void
+ phosh_call_retire (PhoshCall *self)
+ {
+@@ -262,6 +274,16 @@
+ }
+
+
++/**
++ * phosh_call_dup_review:
++ * @self: a call
++ *
++ * An incoming call can have a temporary checking state while the service
++ * updates its decision. Keep this snapshot for phosh_call_respond().
++ *
++ * Returns: (transfer full) (nullable): A reference to the current review,
++ *   or %NULL if review is unavailable.
++ */
+ GVariant *
+ phosh_call_dup_review (PhoshCall *self)
+ {
+@@ -276,6 +298,21 @@
+ }
+
+
++/**
++ * phosh_call_respond:
++ * @self: a call
++ * @shown: (transfer none) (nullable): the review displayed by the caller
++ * @answer: %TRUE to answer, %FALSE to decline
++ * @callback: (scope async) (closure data) (nullable): callback for a submitted request
++ * @data: user data for @callback
++ *
++ * Submit a decision only while the displayed review is current. The callback
++ * receives the D-Bus proxy as its source. Use g_dbus_proxy_call_finish() to
++ * read its result.
++ *
++ * Returns: %TRUE if the asynchronous request was submitted. On %FALSE no
++ *   callback will run.
++ */
+ gboolean
+ phosh_call_respond (PhoshCall           *self,
+                     GVariant            *shown,

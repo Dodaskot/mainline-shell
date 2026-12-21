@@ -7,3 +7,14 @@
 0014-a22x-wwan-disconnect-source-on-close.patch
 0015-a22x-wwan-use-line-specific-state.patch
 0016-a22x-wwan-notify-only-changed-state.patch
+0017-a22x-panel.patch
+0018-a22x-panel-extra.patch
+0019-a22x-wwan-lines-panel.patch
+0020-a22x-wwan-data-final.patch
+0021-a22x-wwan-properties.patch
+0022-a22x-wwan-strength.patch
+0023-a22x-wwan-properties-unit.patch
+0024-a22x-wwan-lines-unit.patch
+0025-a22x-wwan-data-unit.patch
+0026-a22x-wwan-strength-unit.patch
+0027-a22x-phosh-transfer.patch

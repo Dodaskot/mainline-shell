@@ -1,0 +1,124 @@
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -316,6 +316,111 @@
+ }
+
+
++typedef struct {
++  TestRich           parent;
++  PhoshWWanDataState data;
++  guint              index;
++} TestData;
++
++typedef TestRichClass TestDataClass;
++
++static void data_iface (PhoshWWanLinesInterface *iface);
++GType test_data_get_type (void);
++
++G_DEFINE_TYPE_WITH_CODE (TestData, test_data, test_rich_get_type (),
++                         G_IMPLEMENT_INTERFACE (PHOSH_TYPE_WWAN_LINES, data_iface))
++
++
++static void
++test_data_init (TestData *self)
++{
++}
++
++
++static void
++test_data_class_init (TestDataClass *klass)
++{
++}
++
++
++static PhoshWWanDataState
++get_data (PhoshWWanLines *lines, guint *index)
++{
++  TestData *self = (TestData *) lines;
++
++  if (self->data == PHOSH_WWAN_DATA_ACTIVE)
++    *index = self->index;
++
++  return self->data;
++}
++
++
++static void
++data_iface (PhoshWWanLinesInterface *iface)
++{
++  iface->get_data_line = get_data;
++}
++
++
++static void
++test_optional (void)
++{
++  g_autoptr (PhoshWWanLines) lines = g_object_new (test_rich_get_type (), NULL);
++  guint index = 0;
++
++  ((TestRadio *) lines)->count = 2;
++  g_assert_cmpuint (phosh_wwan_lines_get_n_extra (lines), ==, 1);
++  g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_DEFAULT);
++  g_assert_cmpuint (index, ==, G_MAXUINT);
++}
++
++
++static void
++test_data_state (void)
++{
++  g_autoptr (PhoshWWanLines) lines = g_object_new (test_data_get_type (), NULL);
++  TestData *radio = (TestData *) lines;
++  guint index = 0;
++
++  radio->parent.parent.count = 2;
++  radio->data = PHOSH_WWAN_DATA_ACTIVE;
++  for (guint i = 0; i < 2; i++) {
++    radio->index = i;
++    g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_ACTIVE);
++    g_assert_cmpuint (index, ==, i);
++  }
++
++  radio->data = PHOSH_WWAN_DATA_UNKNOWN;
++  g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_UNKNOWN);
++  g_assert_cmpuint (index, ==, G_MAXUINT);
++  radio->data = PHOSH_WWAN_DATA_IDLE;
++  g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_IDLE);
++  g_assert_cmpuint (index, ==, G_MAXUINT);
++}
++
++
++static void
++test_stale_index (void)
++{
++  g_autoptr (PhoshWWanLines) lines = g_object_new (test_data_get_type (), NULL);
++  TestData *radio = (TestData *) lines;
++  guint index;
++
++  radio->parent.parent.count = 2;
++  radio->data = PHOSH_WWAN_DATA_ACTIVE;
++  radio->index = 1;
++  g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_ACTIVE);
++  g_assert_cmpuint (index, ==, 1);
++  radio->parent.parent.count = 1;
++  g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_UNKNOWN);
++  radio->index = G_MAXUINT;
++  g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_UNKNOWN);
++  radio->index = 0;
++  g_assert_cmpint (phosh_wwan_lines_get_data_line (lines, &index), ==, PHOSH_WWAN_DATA_ACTIVE);
++  g_assert_cmpuint (index, ==, 0);
++}
++
++
+ int
+ main (int argc, char **argv)
+ {
+@@ -326,5 +431,9 @@
+   g_test_add_func ("/phosh/wwan-lines/display-state", test_display_state);
+   g_test_add_func ("/phosh/wwan-lines/changed", test_signal);
+
++  g_test_add_func ("/phosh/wwan-lines/data/optional", test_optional);
++  g_test_add_func ("/phosh/wwan-lines/data/state", test_data_state);
++  g_test_add_func ("/phosh/wwan-lines/data/stale-index", test_stale_index);
++
+   return g_test_run ();
+ }
