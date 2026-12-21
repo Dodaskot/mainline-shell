@@ -1,0 +1,703 @@
+Description: Offer a line-bound SMS draft for incoming and missed calls
+ Add a separate reply action to the call window and missed notifications.
+ Reuse the incoming history action. Require a live SMS line and a fresh
+ authority snapshot, pin the Chatty owner and never dial or release a call.
+ Use opaque notification identifiers and no recipient in command lines.
+ Cancel draft requests when the application shuts down.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index e5b66c558e2d9485ace921c95c5e55d3b45f1b30..c7e47019b3734dfe0dab9e8f7722d701b568843e 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -1499,6 +1499,7 @@ constructed (GObject *object)
+   managed = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (self->voice),
+                                               "A22xCallManagement");
+   self->a22x_audio = g_strcmp0 (mm_modem_get_plugin (modem), "a22x") == 0;
++  g_object_set_data (object, "calls-bound-sms", GINT_TO_POINTER (self->a22x_audio));
+   self->managed_waiting = self->a22x_audio &&
+                           managed && g_variant_is_of_type (managed, G_VARIANT_TYPE_BOOLEAN) &&
+                           g_variant_get_boolean (managed);
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index d7143ee02aff042518d17a8da0a1caa177754e2d..bcf17c3e701ae6ea5c19bd0e5137a1890f4de119 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -14,6 +14,7 @@
+ src/calls-emergency-call-types.c
+ src/calls-main-window.c
+ src/calls-notifier.c
++src/calls-sms-reply.c
+ src/ui/account-overview.ui
+ src/ui/call-record-row.ui
+ src/ui/call-selector-item.ui
+diff --git a/po/uk.po b/po/uk.po
+index a9a1d54a634d8d69aad9f74455a753ad76c993e8..9506ada683ae97d11cef93a70d5e1061c9ae8152 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -818,3 +818,9 @@ msgstr[0] "%d нове голосове повідомлення"
+ msgstr[1] "%d нові голосові повідомлення"
+ msgstr[2] "%d нових голосових повідомлень"
+ msgstr[3] "%d нове голосове повідомлення"
++
++msgid "Reply by SMS"
++msgstr "Відповісти SMS"
++
++msgid "Could not open an SMS draft. Check the line and Chats."
++msgstr "Не вдалося відкрити чернетку SMS. Перевірте лінію та застосунок «Спілкування»."
+diff --git a/src/calls-call-record-row.c b/src/calls-call-record-row.c
+index c93d79f37355e864570559f8d9ea8cd5b3b3953f..536debb15fb126b470a805b1f2b47e2ed8c3b5b7 100644
+--- a/src/calls-call-record-row.c
++++ b/src/calls-call-record-row.c
+@@ -28,6 +28,7 @@
+ #include "calls-best-match.h"
+ #include "calls-contacts-provider.h"
+ #include "calls-manager.h"
++#include "calls-sms-reply.h"
+ #include "calls-util.h"
+
+ #include <adwaita.h>
+@@ -290,16 +291,22 @@ setup_popover_actions (CallsCallRecordRow *self)
+   g_autofree gchar *protocol = NULL;
+   gboolean enable_copy = FALSE;
+   gboolean enable_sms = FALSE;
++  gboolean inbound = FALSE;
++  g_autofree char *line_id = NULL;
+
+   g_object_get (self->record,
+                 "target", &target,
+                 "protocol", &protocol,
++                "inbound", &inbound,
++                "line-id", &line_id,
+                 NULL);
+
+   if (!STR_IS_NULL_OR_EMPTY (target)) {
+     enable_copy = TRUE;
+
+-    if (g_strcmp0 (protocol, "tel") == 0) {
++    if (inbound && calls_sms_reply_bound (line_id)) {
++      enable_sms = g_strcmp0 (protocol, "tel") == 0 && calls_sms_reply_available (line_id, target);
++    } else if (g_strcmp0 (protocol, "tel") == 0) {
+       g_autoptr (GAppInfo) app_info_sms =
+         g_app_info_get_default_for_uri_scheme ("sms");
+
+@@ -614,10 +621,18 @@ new_sms_activated (GSimpleAction *action,
+   g_autoptr (GdkAppLaunchContext) launch_context = NULL;
+   g_autofree char *target = NULL;
+   g_autofree char *uri = NULL;
++  g_autofree char *line_id = NULL;
++  gboolean inbound = FALSE;
+
+   g_object_get (self->record,
+                 "target", &target,
++                "inbound", &inbound,
++                "line-id", &line_id,
+                 NULL);
++  if (inbound && calls_sms_reply_bound (line_id)) {
++    calls_sms_reply_open (line_id, target, NULL);
++    return;
++  }
+   uri = g_strdup_printf ("sms:%s", target);
+
+   display = gdk_display_get_default ();
+@@ -626,7 +641,7 @@ new_sms_activated (GSimpleAction *action,
+   if (!g_app_info_launch_default_for_uri (uri,
+                                           G_APP_LAUNCH_CONTEXT (launch_context),
+                                           &error))
+-    g_warning ("Could not launch sms URI handler: %s", error->message);
++    g_warning ("Could not launch SMS handler");
+ }
+
+
+diff --git a/src/calls-call-window.c b/src/calls-call-window.c
+index f8622db1396a4b54af3412b911f601ef5cc968ee..786ac4bad2d49c123db1261f81aa7d9760cb6745 100644
+--- a/src/calls-call-window.c
++++ b/src/calls-call-window.c
+@@ -32,6 +32,7 @@
+ #include "calls-new-call-box.h"
+ #include "calls-in-app-notification.h"
+ #include "calls-manager.h"
++#include "calls-sms-reply.h"
+ #include "calls-ui-call-data.h"
+ #include "calls-util.h"
+
+@@ -51,6 +52,9 @@ struct _CallsCallWindow {
+   GtkStack               *header_bar_stack;
+   GtkButton              *show_calls;
+   GtkButton              *other_call;
++  GtkButton              *reply_sms;
++  CallsOrigin            *reply_origin;
++  gulong                  reply_changed;
+   GtkStack               *call_stack;
+   GtkFlowBox             *call_selector;
+
+@@ -145,6 +149,31 @@ other_live_display (CallsCallWindow *self)
+ }
+
+
++static CuiCall *
++reply_target (CallsCallWindow *self)
++{
++  GtkWidget *display = gtk_stack_get_visible_child (self->call_stack);
++  CuiCall *call = display ? cui_call_display_get_call (CUI_CALL_DISPLAY (display)) : NULL;
++
++  if (!CALLS_IS_UI_CALL_DATA (call) || cui_call_get_state (call) != CUI_CALL_STATE_INCOMING ||
++      !calls_sms_reply_available (calls_ui_call_data_get_origin_id (CALLS_UI_CALL_DATA (call)),
++                                  cui_call_get_id (call)))
++    return NULL;
++  return call;
++}
++
++
++static void
++reply_sms_clicked (CallsCallWindow *self)
++{
++  CuiCall *call = reply_target (self);
++
++  if (call)
++    calls_sms_reply_open (calls_ui_call_data_get_origin_id (CALLS_UI_CALL_DATA (call)),
++                          cui_call_get_id (call), call);
++}
++
++
+ static void
+ update_shortcut (CallsCallWindow *self)
+ {
+@@ -171,6 +200,23 @@ update_shortcut (CallsCallWindow *self)
+     }
+   }
+
++  {
++    GtkWidget *page = gtk_stack_get_visible_child (self->call_stack);
++    CuiCall *call = page ? cui_call_display_get_call (CUI_CALL_DISPLAY (page)) : NULL;
++    CallsOrigin *origin = NULL;
++
++    if (CALLS_IS_UI_CALL_DATA (call) && cui_call_get_state (call) == CUI_CALL_STATE_INCOMING)
++      origin = calls_manager_get_origin_by_id (calls_manager_get_default (),
++                                               calls_ui_call_data_get_origin_id (CALLS_UI_CALL_DATA (call)));
++    if (self->reply_origin != origin) {
++      g_clear_signal_handler (&self->reply_changed, self->reply_origin);
++      g_set_object (&self->reply_origin, origin);
++      if (origin)
++        self->reply_changed = g_signal_connect_object (origin, "notify::name",
++                                      G_CALLBACK (update_shortcut), self, G_CONNECT_SWAPPED);
++    }
++    gtk_widget_set_visible (GTK_WIDGET (self->reply_sms), reply_target (self) != NULL);
++  }
+   gtk_widget_set_visible (GTK_WIDGET (self->other_call), label != NULL);
+   if (label)
+     gtk_button_set_label (self->other_call, label);
+@@ -418,6 +464,8 @@ dispose (GObject *object)
+   if (self->calls)
+     remove_calls (self);
+
++  g_clear_signal_handler (&self->reply_changed, self->reply_origin);
++  g_clear_object (&self->reply_origin);
+   g_clear_object (&self->calls);
+
+   G_OBJECT_CLASS (calls_call_window_parent_class)->dispose (object);
+@@ -440,6 +488,8 @@ calls_call_window_class_init (CallsCallWindowClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, show_calls);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, other_call);
+   gtk_widget_class_bind_template_callback (widget_class, show_other_call);
++  gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, reply_sms);
++  gtk_widget_class_bind_template_callback (widget_class, reply_sms_clicked);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_stack);
+   gtk_widget_class_bind_template_child (widget_class, CallsCallWindow, call_selector);
+   gtk_widget_class_bind_template_callback (widget_class, call_selector_child_activated_cb);
+diff --git a/src/calls-notifier.c b/src/calls-notifier.c
+index a5ec76d0a2b534b4b127c4b0c12fbf86078b2de6..75eb804b12d319120112dfc1220cc480e0773396 100644
+--- a/src/calls-notifier.c
++++ b/src/calls-notifier.c
+@@ -27,6 +27,7 @@
+ #include "calls-config.h"
+
+ #include "calls-manager.h"
++#include "calls-sms-reply.h"
+ #include "calls-notifier.h"
+ #include "calls-ui-call-data.h"
+ #include "calls-util.h"
+@@ -97,7 +98,9 @@ notify (CallsNotifier *self, CuiCall *call)
+   else if (got_id)
+     g_notification_add_button_with_target (notification, _("Call back"), "app.dial", "s", id);
+
+-  ref = g_strdup_printf ("missed-call-%s-%s", origin ?: "", id ?: "unknown");
++  ref = g_uuid_string_random ();
++  if (got_id && origin)
++    calls_sms_reply_notify (app, notification, origin, id, ref);
+   g_application_send_notification (app, ref, notification);
+ }
+
+diff --git a/src/calls-sms-reply.c b/src/calls-sms-reply.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..9edfb13769774ef4e3e4010afc32b500f25f9259
+--- /dev/null
++++ b/src/calls-sms-reply.c
+@@ -0,0 +1,373 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Ask Chatty for a composer. No call control, SMS creation, URI or fallback. */
++#include "calls-config.h"
++#include "calls-sms-reply.h"
++#include "calls-emergency-call-types.h"
++#include "calls-manager.h"
++#include "calls-origin.h"
++#include "calls-message-source.h"
++#include "calls-ui-call-data.h"
++#include "mobile-line-authority.h"
++
++#include <glib/gi18n.h>
++
++#define CHATTY_NAME "sm.puri.Chatty"
++#define CHATTY_REPLY_PATH "/sm/puri/Chatty/CallReply"
++#define CHATTY_REPLY_IFACE "sm.puri.Chatty.CallReply1"
++
++typedef struct {
++  char *origin_id, *address, *key, *owner;
++  CuiCall *incoming;
++  GDBusConnection *session;
++  GCancellable *cancel;
++  gboolean activated;
++} Reply;
++
++static gboolean opening;
++
++
++static void
++reply_error (void)
++{
++  calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                     _("Could not open an SMS draft. Check the line and Chats."),
++                                     GTK_MESSAGE_WARNING);
++}
++
++
++static void
++reply_done (Reply *reply, gboolean success)
++{
++  gboolean cancelled = g_cancellable_is_cancelled (reply->cancel);
++
++  g_clear_object (&reply->cancel);
++  g_clear_object (&reply->incoming);
++  g_clear_object (&reply->session);
++  g_free (reply->origin_id);
++  g_free (reply->address);
++  g_free (reply->key);
++  g_free (reply->owner);
++  g_free (reply);
++  opening = FALSE;
++  if (!success && !cancelled)
++    reply_error ();
++}
++
++
++static char *
++reply_line (const char *origin_id, const char *address, LineAuthority **source)
++{
++  CallsManager *manager = calls_manager_get_default ();
++  GListModel *origins = calls_manager_get_origins (manager);
++  const char *digits;
++  LineAuthority *match = NULL;
++
++  if (!origin_id || !g_uuid_string_is_valid (origin_id) || !address)
++    return NULL;
++  digits = *address == '+' ? address + 1 : address;
++  if (strlen (digits) < 5 || strlen (digits) > 15 ||
++      (*address == '+' && *digits == '0') ||
++      calls_emergency_call_types_is_builtin (digits))
++    return NULL;
++  for (const char *p = digits; *p; p++)
++    if (!g_ascii_isdigit (*p))
++      return NULL;
++
++  for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++    g_auto (GStrv) emergency = calls_origin_get_emergency_numbers (origin);
++    g_autofree char *id = calls_origin_get_id (origin);
++
++    for (guint j = 0; emergency && emergency[j]; j++) {
++      const char *entry = emergency[j];
++
++      if (!g_strcmp0 (*entry == '+' ? entry + 1 : entry, digits))
++        return NULL;
++    }
++    if (g_strcmp0 (id, origin_id))
++      continue;
++    if (match)
++      return NULL;
++    match = g_object_get_data (G_OBJECT (origin), "mobile-line-authority");
++    if (!match || match->pending || !line_authority_live (match, match->modem))
++      return NULL;
++  }
++  if (!match)
++    return NULL;
++  if (source)
++    *source = match;
++  return line_authority_key (match, match->modem, LINE_SMS);
++}
++
++
++/* Keep ordinary SMS handlers on installations without A22x. A stale
++ * A22x history entry must never silently open an unbound SMS URI. */
++gboolean
++calls_sms_reply_bound (const char *origin_id)
++{
++  CallsManager *manager = calls_manager_get_default ();
++  GListModel *origins = calls_manager_get_origins (manager);
++  gboolean tagged = origin_id && g_uuid_string_is_valid (origin_id);
++
++  for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
++    g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
++    g_autofree char *id = calls_origin_get_id (origin);
++    LineAuthority *auth = g_object_get_data (G_OBJECT (origin), "mobile-line-authority");
++
++    if (tagged && g_strcmp0 (id, origin_id))
++      continue;
++    if (g_object_get_data (G_OBJECT (origin), "calls-bound-sms") || (auth && auth->lines))
++      return TRUE;
++    if (tagged)
++      return FALSE;
++  }
++  return tagged;
++}
++
++
++gboolean
++calls_sms_reply_available (const char *origin_id, const char *address)
++{
++  g_autofree char *key = reply_line (origin_id, address, NULL);
++
++  return key != NULL;
++}
++
++
++static gboolean
++reply_current (Reply *reply, LineAuthority **source)
++{
++  g_autofree char *key = NULL;
++
++  if (g_cancellable_is_cancelled (reply->cancel))
++    return FALSE;
++  key = reply_line (reply->origin_id, reply->address, source);
++
++  if (!key || g_strcmp0 (reply->key, key))
++    return FALSE;
++  if (reply->incoming) {
++    g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
++
++    return g_list_find (calls, reply->incoming) &&
++      cui_call_get_state (reply->incoming) == CUI_CALL_STATE_INCOMING &&
++      !g_strcmp0 (cui_call_get_id (reply->incoming), reply->address) &&
++      !g_strcmp0 (calls_ui_call_data_get_origin_id (CALLS_UI_CALL_DATA (reply->incoming)),
++                  reply->origin_id);
++  }
++  return TRUE;
++}
++
++
++static void
++reply_opened (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  gboolean opened = FALSE;
++
++  if (body)
++    g_variant_get (body, "(b)", &opened);
++  reply_done (data, opened);
++}
++
++
++static void
++reply_dispatch (GObject *object, GAsyncResult *result, gpointer data)
++{
++  Reply *reply = data;
++  g_autoptr (GVariant) value = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  const char *owner = NULL;
++
++  if (value)
++    g_variant_get (value, "(&s)", &owner);
++  if (!owner || g_strcmp0 (owner, reply->owner) || !reply_current (reply, NULL)) {
++    reply_done (reply, FALSE);
++    return;
++  }
++  /* A session replacement cannot receive a request addressed to the
++   * original unique owner. Chatty rechecks its own live SMS route. */
++  g_dbus_connection_call (reply->session, reply->owner, CHATTY_REPLY_PATH, CHATTY_REPLY_IFACE,
++                          "OpenDraft", g_variant_new ("(ss)", reply->key, reply->address),
++                          G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          5500, reply->cancel, reply_opened, reply);
++}
++
++
++static void
++reply_checked (gboolean current, gpointer data)
++{
++  Reply *reply = data;
++
++  if (!current || !reply_current (reply, NULL)) {
++    reply_done (reply, FALSE);
++    return;
++  }
++  g_dbus_connection_call (reply->session, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", CHATTY_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 800, reply->cancel,
++                          reply_dispatch, reply);
++}
++
++
++static void reply_resolve (Reply *reply);
++
++
++static void
++reply_activated (GObject *object, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GVariant) result_code = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  if (result_code)
++    reply_resolve (data);
++  else
++    reply_done (data, FALSE);
++}
++
++
++static void
++reply_owner (GObject *object, GAsyncResult *result, gpointer data)
++{
++  Reply *reply = data;
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, &error);
++  LineAuthority *auth = NULL;
++
++  if (!body && !reply->activated &&
++      g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER)) {
++    reply->activated = TRUE;
++    g_dbus_connection_call (reply->session, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                            "org.freedesktop.DBus", "StartServiceByName",
++                            g_variant_new ("(su)", CHATTY_NAME, 0u), G_VARIANT_TYPE ("(u)"),
++                            G_DBUS_CALL_FLAGS_NO_AUTO_START, 4000, reply->cancel, reply_activated, reply);
++    return;
++  }
++  if (body)
++    g_variant_get (body, "(s)", &reply->owner);
++  if (!reply->owner || !g_dbus_is_unique_name (reply->owner) || !reply_current (reply, &auth)) {
++    reply_done (reply, FALSE);
++    return;
++  }
++  line_authority_read (auth, reply_checked, reply);
++}
++
++
++static void
++reply_resolve (Reply *reply)
++{
++  g_dbus_connection_call (reply->session, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", CHATTY_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, reply->cancel,
++                          reply_owner, reply);
++}
++
++
++void
++calls_sms_reply_open (const char *origin_id, const char *address, CuiCall *incoming)
++{
++  GApplication *app = g_application_get_default ();
++  GDBusConnection *session = app ? g_application_get_dbus_connection (app) : NULL;
++  g_autofree char *key = reply_line (origin_id, address, NULL);
++  Reply *reply;
++
++  if (opening)
++    return;
++  if (!session || !key || (incoming && !CALLS_IS_UI_CALL_DATA (incoming))) {
++    reply_error ();
++    return;
++  }
++  opening = TRUE;
++  reply = g_new0 (Reply, 1);
++  reply->cancel = g_cancellable_new ();
++  g_signal_connect_object (app, "shutdown", G_CALLBACK (g_cancellable_cancel),
++                           reply->cancel, G_CONNECT_SWAPPED);
++  reply->key = g_steal_pointer (&key);
++  reply->session = g_object_ref (session);
++  reply->origin_id = g_strdup (origin_id);
++  reply->address = g_strdup (address);
++  if (incoming)
++    reply->incoming = g_object_ref (incoming);
++  reply_resolve (reply);
++}
++
++
++typedef struct {
++  char *id, *origin_id, *address, *key;
++} Notice;
++
++
++static void
++notice_free (gpointer data)
++{
++  Notice *notice = data;
++
++  g_free (notice->id);
++  g_free (notice->origin_id);
++  g_free (notice->address);
++  g_free (notice->key);
++  g_free (notice);
++}
++
++
++static void
++reply_notice (GSimpleAction *action, GVariant *parameter, gpointer user_data)
++{
++  GPtrArray *notices = g_object_get_data (G_OBJECT (action), "notices");
++  const char *token;
++
++  if (!notices || !parameter || !g_variant_is_of_type (parameter, G_VARIANT_TYPE_STRING))
++    return;
++  token = g_variant_get_string (parameter, NULL);
++
++  for (guint i = 0; i < notices->len; i++) {
++    Notice *notice = g_ptr_array_index (notices, i);
++    g_autofree char *now = NULL;
++
++    if (!g_str_equal (notice->id, token))
++      continue;
++    now = reply_line (notice->origin_id, notice->address, NULL);
++    if (!g_strcmp0 (notice->key, now)) {
++      calls_sms_reply_open (notice->origin_id, notice->address, NULL);
++      return;
++    }
++    g_ptr_array_remove_index (notices, i);
++    break;
++  }
++  reply_error ();
++}
++
++
++/* Bound the lifetime of the notification targets to this application.
++ * Only opaque tokens cross the shell's notification action boundary. */
++void
++calls_sms_reply_notify (GApplication *app, GNotification *notice,
++                        const char *origin_id, const char *address, const char *token)
++{
++  g_autofree char *key = reply_line (origin_id, address, NULL);
++  GAction *action;
++  GPtrArray *notices;
++  Notice *entry;
++
++  if (!key || !app || !notice || !token || !g_uuid_string_is_valid (token))
++    return;
++  action = g_action_map_lookup_action (G_ACTION_MAP (app), "reply-via-sms");
++  if (!action) {
++    g_autoptr (GSimpleAction) created = g_simple_action_new ("reply-via-sms", G_VARIANT_TYPE_STRING);
++
++    notices = g_ptr_array_new_with_free_func (notice_free);
++    g_object_set_data_full (G_OBJECT (created), "notices", notices, (GDestroyNotify) g_ptr_array_unref);
++    g_signal_connect (created, "activate", G_CALLBACK (reply_notice), NULL);
++    g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (created));
++  } else {
++    notices = g_object_get_data (G_OBJECT (action), "notices");
++    if (!notices)
++      return;
++  }
++  if (notices->len >= 32)
++    g_ptr_array_remove_index (notices, 0);
++  entry = g_new0 (Notice, 1);
++  entry->id = g_strdup (token);
++  entry->origin_id = g_strdup (origin_id);
++  entry->address = g_strdup (address);
++  entry->key = g_steal_pointer (&key);
++  g_ptr_array_add (notices, entry);
++  g_notification_add_button_with_target (notice, _("Reply by SMS"), "app.reply-via-sms", "s", token);
++}
+diff --git a/src/calls-sms-reply.h b/src/calls-sms-reply.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc8372d96e3890dc659fbac431fe7cc21d1f611b
+--- /dev/null
++++ b/src/calls-sms-reply.h
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <cui-call.h>
++#include <gio/gio.h>
++
++gboolean calls_sms_reply_bound     (const char *origin_id);
++gboolean calls_sms_reply_available (const char *origin_id, const char *address);
++void     calls_sms_reply_open      (const char *origin_id, const char *address, CuiCall *incoming);
++void     calls_sms_reply_notify    (GApplication *app, GNotification *notice,
++                                    const char *origin_id, const char *address, const char *token);
+diff --git a/src/meson.build b/src/meson.build
+index 586ec785489ebfaab6546f820def22d45647e042..040227e7196377c35bc173644df238009786933f 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -121,6 +121,7 @@
+   'calls-secret-store.c',
+   'calls-service-providers.c',
+   'calls-settings.c',
++  'calls-sms-reply.c',
+   'calls-ui-call-data.c',
+   'calls-ussd.c',
+   'calls-util.c',
+diff --git a/src/ui/call-window.ui b/src/ui/call-window.ui
+index 690f9d29efd728bf7978159628bb4a037bc2cf8b..4679f6a26e093c890190d10b390a10966602812e 100644
+--- a/src/ui/call-window.ui
++++ b/src/ui/call-window.ui
+@@ -68,6 +68,17 @@
+                     </style>
+                   </object>
+                 </property>
++                <child type="end">
++                  <object class="GtkButton" id="reply_sms">
++                    <property name="visible">False</property>
++                    <property name="icon-name">mail-reply-sender-symbolic</property>
++                    <property name="tooltip-text" translatable="yes">Reply by SMS</property>
++                    <signal name="clicked" handler="reply_sms_clicked" swapped="yes"/>
++                    <style>
++                      <class name="flat"/>
++                    </style>
++                  </object>
++                </child>
+                 <child>
+                   <object class="GtkButton" id="show_calls">
+                     <property name="icon-name">system-switch-user-symbolic</property>
+diff --git a/doc/calls-docs.xml b/doc/calls-docs.xml
+index 3f414a2c5e34d8af21152c8a9b585a64e36c5914..2acf91a78766f0dfb8be32ee43eff756519e3856 100644
+--- a/doc/calls-docs.xml
++++ b/doc/calls-docs.xml
+@@ -65,6 +65,7 @@
+       <xi:include href="xml/calls-log.xml"/>
+       <xi:include href="xml/mobile-line-authority.xml"/>
+       <xi:include href="xml/calls-emergency-call-types.xml"/>
++      <xi:include href="xml/calls-sms-reply.xml"/>
+       <xi:include href="xml/calls-util.xml"/>
+       <refentry id="calls-supporting-types">
+         <refmeta>
+@@ -117,6 +118,30 @@
+               See <link linkend="calls-ui-call-data-refresh-context">calls_ui_call_data_refresh_context()</link>.
+             </para>
+           </refsect2>
++          <refsect2 id="CuiCall" role="typedef">
++            <title>CuiCall</title>
++            <para>
++              The libcall-ui interface for the incoming call associated with a
++              draft reply.
++              See <link linkend="calls-sms-reply-open">calls_sms_reply_open()</link>.
++            </para>
++          </refsect2>
++          <refsect2 id="GApplication" role="typedef">
++            <title>GApplication</title>
++            <para>
++              The GIO application that owns the action for opening a message
++              draft.
++              See <link linkend="calls-sms-reply-notify">calls_sms_reply_notify()</link>.
++            </para>
++          </refsect2>
++          <refsect2 id="GNotification" role="typedef">
++            <title>GNotification</title>
++            <para>
++              The desktop notification that offers a reply action for a missed
++              call.
++              See <link linkend="calls-sms-reply-notify">calls_sms_reply_notify()</link>.
++            </para>
++          </refsect2>
+         </refsect1>
+       </refentry>
+     </chapter>
