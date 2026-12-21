@@ -2,3 +2,8 @@
 0009-a22x-review-waiting-calls-on-the-lock-screen.patch
 0010-a22x-call-notification-notify-origin-and-reviewed-actions-independently.patch
 0011-a22x-share-call-audio-controls.patch
+0012-a22x-wwan-withdraw-registration-on-interface-loss.patch
+0013-a22x-wwan-replace-incomplete-provider-name.patch
+0014-a22x-wwan-disconnect-source-on-close.patch
+0015-a22x-wwan-use-line-specific-state.patch
+0016-a22x-wwan-notify-only-changed-state.patch

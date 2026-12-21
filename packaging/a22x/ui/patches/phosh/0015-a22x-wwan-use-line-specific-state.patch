@@ -1,0 +1,18 @@
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -627,7 +627,14 @@
+     objects = g_dbus_object_manager_get_objects (G_DBUS_OBJECT_MANAGER (self->manager));
+
+   for (GList *l = objects; l; l = l->next) {
+-    if (l->data == removed || !MM_IS_OBJECT (l->data) || !mm_object_peek_modem (MM_OBJECT (l->data)))
++    g_autoptr (GDBusInterface) iface = NULL;
++
++    if (l->data == removed || !MM_IS_OBJECT (l->data))
++      continue;
++
++    /* An object can still be exported after losing its Modem interface. */
++    iface = g_dbus_object_get_interface (l->data, MM_DBUS_INTERFACE_MODEM);
++    if (!MM_IS_MODEM (iface))
+       continue;
+
+     g_ptr_array_add (self->extra_modems, g_object_ref (l->data));

@@ -1,0 +1,92 @@
+--- a/src/wwan/phosh-wwan-mm.c
++++ b/src/wwan/phosh-wwan-mm.c
+@@ -716,20 +716,43 @@
+ }
+
+
++static GWeakRef *
++wwan_weak_ref_new (PhoshWWanMM *self)
++{
++  GWeakRef *ref = g_new (GWeakRef, 1);
++
++  g_weak_ref_init (ref, self);
++  return ref;
++}
++
++
++static PhoshWWanMM *
++wwan_weak_ref_finish (GWeakRef *ref)
++{
++  PhoshWWanMM *self = g_weak_ref_get (ref);
++
++  g_weak_ref_clear (ref);
++  g_free (ref);
++  return self;
++}
++
++
+ static void
+ on_mm_manager_ready (GObject *source_object, GAsyncResult *res, gpointer user_data)
+ {
+-  PhoshWWanMM *self = PHOSH_WWAN_MM (user_data);
++  g_autoptr (PhoshWWanMM) self = wwan_weak_ref_finish (user_data);
+   g_autoptr (GError) err = NULL;
+-  MMManager *manager;
+-
+-  manager = mm_manager_new_finish (res, &err);
++  g_autoptr (MMManager) manager = mm_manager_new_finish (res, &err);
++
++  if (!self || !self->cancel || g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    return;
++
+   if (!manager) {
+     g_message ("Failed to connect modem manager: %s", err->message);
+     return;
+   }
+
+-  self->manager = manager;
++  self->manager = g_steal_pointer (&manager);
+
+   g_signal_connect_swapped (self->manager,
+                             "object-added",
+@@ -938,22 +961,24 @@
+ static void
+ on_bus_get_ready (GObject *source_object, GAsyncResult *res, gpointer user_data)
+ {
+-  PhoshWWanMM *self = PHOSH_WWAN_MM (user_data);
++  g_autoptr (PhoshWWanMM) self = wwan_weak_ref_finish (user_data);
+   g_autoptr (GError) err = NULL;
+-  GDBusConnection *connection;
+-
+-  connection = g_bus_get_finish (res, &err);
++  g_autoptr (GDBusConnection) connection = g_bus_get_finish (res, &err);
++
++  if (!self || !self->cancel)
++    return;
++
+   if (!connection) {
+     phosh_async_error_warn (err, "Failed to attach to system bus");
+     return;
+   }
+
+-  self->connection = connection;
++  self->connection = g_steal_pointer (&connection);
+   mm_manager_new (self->connection,
+                   G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
+                   self->cancel,
+                   on_mm_manager_ready,
+-                  self);
++                  wwan_weak_ref_new (self));
+ }
+
+
+@@ -966,7 +991,7 @@
+   g_bus_get (G_BUS_TYPE_SYSTEM,
+              self->cancel,
+              on_bus_get_ready,
+-             self);
++             wwan_weak_ref_new (self));
+ }
+
+
+--
