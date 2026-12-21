@@ -3,3 +3,5 @@
 0011-a22x-publish-the-call-identity-for-the-A22x-audio-ro.patch
 0012-a22x-optional-Bluetooth-speaker-mute-route-via-org.a.patch
 0018-a22x-bind-audio-controls-to-current-call-owner.patch
+0025-a22x-verify-default-calling-line.patch
+0026-a22x-recheck-confirmed-call.patch

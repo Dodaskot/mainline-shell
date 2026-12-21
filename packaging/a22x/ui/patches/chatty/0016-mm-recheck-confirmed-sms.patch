@@ -1,0 +1,77 @@
+Description: Verify the original line again when an SMS dialog is confirmed
+ Reject a silent change of epoch before Create or Send. A current
+ manual confirmation remains independent of the shared default.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/chatty-message-bar.c b/src/chatty-message-bar.c
+index 9b820e23b99a1c572de54e81c81710cc387339e9..94b12667b1e2109598fdae182800a2b2a663b207 100644
+--- a/src/chatty-message-bar.c
++++ b/src/chatty-message-bar.c
+@@ -633,7 +633,8 @@ typedef struct {
+   GPtrArray *routes;
+   GtkCheckButton *remember;
+   ChattyMmRoute *preferred;
+-  ChattyMmRoute *automatic;
++  ChattyMmRoute *checking;
++  gboolean confirmed;
+   guint64 revision;
+ } MmComposition;
+
+@@ -719,14 +720,20 @@ mm_route_checked (gboolean current, gpointer data)
+   gboolean ask;
+
+   if (current && self->chat == pending->chat && self->revision == pending->revision &&
+-      gtk_widget_get_root (GTK_WIDGET (self)) && chatty_mm_route_verified (pending->automatic)) {
++      gtk_widget_get_root (GTK_WIDGET (self)) && chatty_mm_route_verified (pending->checking)) {
++    /* A confirmation chooses its own route, independently of any
++     * default. mm_submit also checks the draft and the live topology. */
++    if (pending->confirmed) {
++      mm_submit (pending, pending->checking);
++      return;
++    }
+     routes = message_bar_sms_routes (self, &ask);
+     if (routes)
+       selected = message_bar_selected_route (self, routes);
+   }
+   if (selected && !g_strcmp0 (chatty_mm_route_selection (selected),
+-                              chatty_mm_route_selection (pending->automatic)))
+-    mm_submit (pending, pending->automatic);
++                              chatty_mm_route_selection (pending->checking)))
++    mm_submit (pending, pending->checking);
+   else
+     mm_composition_done (pending, _("The message or SIM card changed. Please choose again."));
+ }
+@@ -736,6 +743,7 @@ mm_choice_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+ {
+   MmComposition *pending = user_data;
+   const char *answer = adw_alert_dialog_choose_finish (ADW_ALERT_DIALOG (object), result);
++  ChattyMmRoute *chosen;
+   guint64 index;
+
+   if (g_strcmp0 (answer, "forget") == 0) {
+@@ -748,7 +756,14 @@ mm_choice_cb (GObject *object, GAsyncResult *result, gpointer user_data)
+     mm_composition_done (pending, NULL);
+     return;
+   }
+-  mm_submit (pending, g_ptr_array_index (pending->routes, index));
++  chosen = g_ptr_array_index (pending->routes, index);
++  if (chatty_mm_route_shared (chosen) && chatty_mm_route_verified (chosen)) {
++    pending->confirmed = TRUE;
++    pending->checking = chosen;
++    chatty_mm_route_check (chosen, mm_route_checked, pending);
++    return;
++  }
++  mm_submit (pending, chosen);
+ }
+
+ static void
+@@ -786,7 +801,7 @@ mm_choose (ChattyMessageBar *self, ChattyMessage *message)
+       return;
+     }
+     if (route && chatty_mm_route_verified (route)) {
+-      pending->automatic = route;
++      pending->checking = route;
+       chatty_mm_route_check (route, mm_route_checked, pending);
+       return;
+     }

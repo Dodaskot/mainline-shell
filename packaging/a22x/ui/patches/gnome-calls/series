@@ -16,4 +16,5 @@
 0021-mm-tolerate-modem-interfaces-without-introspection-data.patch
 0022-schema-share-mobile-line-styles.patch
 0023-mm-confirmed-slot-style-and-session-contact.patch
+0024-schema-share-session-mobile-defaults.patch
 0032-mm-read-the-number-from-the-call-proxy.patch

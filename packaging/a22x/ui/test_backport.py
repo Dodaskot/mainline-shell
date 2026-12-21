@@ -75,7 +75,7 @@ class Recipes(unittest.TestCase):
     def test_native_wwan_panels(self):
         source = 'gnome-control-center'
         upstream = list(bp.patch_files({'source': source}))
-        self.assertEqual(len(upstream), 11)
+        self.assertEqual(len(upstream), 13)
         for distro, version in (('debian-13', '50'), ('ubuntu-26.04', '50')):
             chain = json.loads((HERE / 'chains' / (distro + '.json')).read_text())
             panels = [item for item in chain['chain'] if item['source'] == source]
@@ -86,7 +86,7 @@ class Recipes(unittest.TestCase):
             self.assertIn(source, chain['install'])
             self.assertIn(source + '-data', chain['install'])
             patches = list(bp.patch_files(panel))
-            self.assertEqual(len(patches), 11)
+            self.assertEqual(len(patches), 13)
             self.assertEqual(patches[0].read_bytes(), upstream[0].read_bytes())
             self.assertNotEqual(patches[1].read_bytes(), upstream[1].read_bytes())
             for path in patches:

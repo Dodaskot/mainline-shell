@@ -681,7 +681,12 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
         # The wizard profile bound to SIM 2 is listed first on its modem.
         second = network.device(modems[2], congstar)
         second.extra.extend(unbound)
+        # A real active device must notify a transition to DISCONNECTED.
+        # Keeping state 30 with an ActiveConnection can leave the row on
+        # and make two "toggle" commands issue two disconnects.
+        second.state = 100  # NM_DEVICE_STATE_ACTIVATED
         network.activate(second, working)
+        f.environment["A22X_UI_PROFILE_WINDOW"] = "1"
 
         def view(ui, n, chosen):
             row = ui.snap()
@@ -712,11 +717,29 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
             writes = len(network.writes)
             assert ui.ask("D2") == "data"
             wait(lambda: network.disconnections)
+            # Wait for the client's view of NM, not just the method call
+            # on our fake service. Turning data back on now needs approval.
+            def off():
+                return ui.ask("s").startswith("state 2 1 device-settings 0:Line 1|")
+
+            wait(off)
             assert network.disconnections == [second.number]
-            assert ui.ask("D2") == "data"
-            wait(lambda: len(network.writes) >= writes + 2)
-            assert {n for n, *_ in network.writes[writes:]} == {working.number}
-            assert all(c[0] == working.path for c in network.activations), network.activations
+            assert not working.settings["connection"]["autoconnect"]
+            for answer in ("W-", "W+"):
+                assert ui.ask("D2") == "data"
+                wait(lambda: ui.ask("W?") == "confirm")
+                assert len(network.writes) == writes + 1 and not network.activations
+                assert ui.ask(answer) == "responded"
+                wait(lambda: ui.ask("W?") == "closed")
+                if answer == "W-":
+                    assert off()
+                    assert len(network.writes) == writes + 1 and not network.activations
+            wait(lambda: network.activations)
+            assert network.disconnections == [second.number]
+            assert network.activations == [(working.path, second.path, "/")]
+            assert [n for n, *_ in network.writes[writes:]] == [working.number, working.number]
+            # libnm may omit the default true value in the wire format.
+            assert working.settings["connection"].get("autoconnect", True)
             assert congstar.settings["connection"]["autoconnect"] == congstar.original["connection"]["autoconnect"]
             assert hyper.settings["connection"]["autoconnect"] == hyper.original["connection"]["autoconnect"]
             untouched(other, wizard)

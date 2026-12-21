@@ -1,0 +1,24 @@
+Description: Share the two independent mobile line preferences
+ Default to asking for a line. Share opaque routing tokens with the
+ desktop without persisting modem, card or contact information.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/data/org.gnome.Calls.gschema.xml b/data/org.gnome.Calls.gschema.xml
+index 26626e30fdfc4f4111af79048e92d5df65330ea9..d5f4b3faedf70fa43729bb9552d6541f8729f8e3 100644
+--- a/data/org.gnome.Calls.gschema.xml
++++ b/data/org.gnome.Calls.gschema.xml
+@@ -64,5 +64,13 @@
+       <default>0</default>
+       <summary>Colour of the second SIM slot</summary>
+     </key>
++    <key name="voice-default" type="s">
++      <default>'ask'</default>
++      <summary>Ask for a calling SIM or use a verified line in the current modem session</summary>
++    </key>
++    <key name="sms-default" type="s">
++      <default>'ask'</default>
++      <summary>Ask for an SMS SIM or use a verified line in the current modem session</summary>
++    </key>
+   </schema>
+ </schemalist>

@@ -1,0 +1,182 @@
+Description: Recheck the displayed mobile line before confirming a call
+ Validate both the cached choice and a fresh authority read. Only
+ remember a calling line after its original epoch has been confirmed.
+ Keep ordinary manual calls available on standard ModemManager.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 345d4f898c77e06f3b4a03e8ea8fee00ce56dbec..aaddadf4bf903c7fd068c86a46535da9f81516a4 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -611,6 +611,7 @@ calls_new_call_box_new (void)
+ typedef struct {
+   char      *target;
+   GPtrArray *origins;
++  GPtrArray *keys;
+   GtkWidget *remember;
+   GObject   *contact;
+ } ChooserData;
+@@ -649,6 +650,7 @@ chooser_data_free (gpointer user_data)
+   g_free (data->target);
+   g_clear_object (&data->contact);
+   g_ptr_array_unref (data->origins);
++  g_ptr_array_unref (data->keys);
+   g_free (data);
+ }
+
+@@ -667,6 +669,16 @@ origin_can_dial (CallsOrigin *origin,
+ }
+
+
++typedef enum {
++  VOICE_DEFAULT,
++  VOICE_PERSONAL,
++  VOICE_CONFIRM,
++  VOICE_REMEMBER
++} VoiceChoice;
++
++static void dial_verified_origin (CallsNewCallBox *self, CallsOrigin *origin,
++                                  const char *target, GObject *contact, VoiceChoice choice);
++
+ static void
+ chooser_response_cb (CallsNewCallBox *self,
+                      const char      *response,
+@@ -674,6 +686,7 @@ chooser_response_cb (CallsNewCallBox *self,
+ {
+   ChooserData *data = g_object_get_data (G_OBJECT (dialog), "calls-chooser");
+   CallsOrigin *origin = NULL;
++  g_autofree char *key = NULL;
+   guint64 index;
+
+   if (data && data->contact && g_str_equal (response, "ask")) {
+@@ -686,20 +699,29 @@ chooser_response_cb (CallsNewCallBox *self,
+     return;
+
+   origin = data->origins->pdata[index];
+-  /* The line may have gone while the dialog was open. Never substitute. */
+-  if (!origin_can_dial (origin, data->target)) {
++  /* Both the displayed origin and its displayed epoch must still match. */
++  key = self->defaults ? shared_voice_key (origin) : NULL;
++  if (!origin_can_dial (origin, data->target) || g_strcmp0 (data->keys->pdata[index], key)) {
+     calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
+                                       _("The selected line is unavailable. Choose a line again."),
+                                       GTK_MESSAGE_WARNING);
+     return;
+   }
+
+-  if (data->contact) {
+-    g_autofree char *key = self->defaults ? shared_voice_key (origin) : NULL;
++  if (key) {
++    gboolean remember = gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember));
++
++    dial_verified_origin (self, origin, data->target, data->contact,
++                          remember ? VOICE_REMEMBER : VOICE_CONFIRM);
++    return;
++  }
+
+-    if ((!self->defaults || key) && gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember)))
++  /* Standard MM without the extension allows a direct explicit call,
++   * but cannot create a preference for an unverified subscription. */
++  if (data->contact) {
++    if (!self->defaults && gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember)))
+       remember_for_contact (data->contact, origin);
+-  } else if (gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember))) {
++  } else if (!self->defaults && gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember))) {
+     set_voice_default (self, origin);
+     g_set_object (&self->selected, origin);
+     self->explicit_choice = FALSE;
+@@ -730,11 +752,14 @@ choose_line (CallsNewCallBox *self,
+   data->target = g_strdup (target);
+   data->contact = contact ? g_object_ref (contact) : NULL;
+   data->origins = g_ptr_array_new_with_free_func (g_object_unref);
++  data->keys = g_ptr_array_new_with_free_func (g_free);
+   for (guint i = 0; i < g_list_model_get_n_items (origins); i++) {
+     g_autoptr (CallsOrigin) origin = g_list_model_get_item (origins, i);
+
+-    if (origin_can_dial (origin, target))
++    if (origin_can_dial (origin, target)) {
++      g_ptr_array_add (data->keys, self->defaults ? shared_voice_key (origin) : NULL);
+       g_ptr_array_add (data->origins, g_steal_pointer (&origin));
++    }
+   }
+
+   if (data->origins->len == 0) {
+@@ -762,9 +787,7 @@ choose_line (CallsNewCallBox *self,
+                                                         _("_Remember this choice"));
+   gtk_widget_set_halign (data->remember, GTK_ALIGN_CENTER);
+   for (guint i = 0; self->defaults && i < data->origins->len; i++) {
+-    g_autofree char *key = shared_voice_key (data->origins->pdata[i]);
+-
+-    if (!key)
++    if (!data->keys->pdata[i])
+       gtk_widget_set_sensitive (data->remember, FALSE);
+   }
+   if (contact) {
+@@ -803,6 +826,7 @@ typedef struct {
+   char *target, *key;
+   guint64 revision;
+   gboolean automatic;
++  VoiceChoice choice;
+ } VoiceRequest;
+
+ static void
+@@ -821,12 +845,20 @@ shared_voice_checked (gboolean current, gpointer data)
+     if (key && !g_strcmp0 (key, request->key) &&
+         (!request->automatic || (!g_strcmp0 (key, wanted) && self->selected == request->origin)) &&
+         origin_can_dial (request->origin, request->target)) {
+-      if (self->explicit_choice) {
++      if (request->choice == VOICE_REMEMBER && contact)
++        remember_for_contact (contact, request->origin);
++      else if (request->choice == VOICE_REMEMBER)
++        set_voice_default (self, request->origin);
++      if (self->explicit_choice || (request->choice == VOICE_REMEMBER && !contact)) {
+         self->explicit_choice = FALSE;
+         self->needs_choice = FALSE;
+         origin_count_changed_cb (self);
+       }
+       calls_origin_dial (request->origin, request->target);
++    } else if (request->choice == VOICE_CONFIRM || request->choice == VOICE_REMEMBER) {
++      calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                        _("The selected line is unavailable. Choose a line again."),
++                                        GTK_MESSAGE_WARNING);
+     } else {
+       choose_line (self, request->target, contact);
+     }
+@@ -841,7 +873,7 @@ shared_voice_checked (gboolean current, gpointer data)
+
+ static void
+ dial_verified_origin (CallsNewCallBox *self, CallsOrigin *origin,
+-                      const char *target, GObject *contact, gboolean personal)
++                      const char *target, GObject *contact, VoiceChoice choice)
+ {
+   g_autofree char *key = NULL;
+   VoiceRequest *request;
+@@ -863,7 +895,8 @@ dial_verified_origin (CallsNewCallBox *self, CallsOrigin *origin,
+   request->key = g_steal_pointer (&key);
+   request->target = g_strdup (target);
+   request->revision = ++self->dial_revision;
+-  request->automatic = !self->explicit_choice && !personal;
++  request->choice = choice;
++  request->automatic = !self->explicit_choice && choice == VOICE_DEFAULT;
+   line_authority_read (voice_authority (origin), shared_voice_checked, request);
+ }
+
+@@ -882,7 +915,7 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+     return;
+   }
+
+-  dial_verified_origin (self, origin, target, NULL, FALSE);
++  dial_verified_origin (self, origin, target, NULL, VOICE_DEFAULT);
+ }
+
+
+@@ -921,7 +954,7 @@ calls_new_call_box_dial_contact (CallsNewCallBox *self,
+     origin = ref && !(self->defaults && self->explicit_choice) ?
+       g_weak_ref_get (ref) : get_origin (self, target);
+   if (origin && origin_can_dial (origin, target))
+-    dial_verified_origin (self, origin, target, contact, ref != NULL);
++    dial_verified_origin (self, origin, target, contact, ref ? VOICE_PERSONAL : VOICE_DEFAULT);
+   else
+     choose_line (self, target, contact);
+ }

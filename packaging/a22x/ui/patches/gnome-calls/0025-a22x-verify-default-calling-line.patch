@@ -1,0 +1,747 @@
+Description: Verify the current calling line before using a shared preference
+ Read GetMobileLines from the unique MM owner. Reject stale generations,
+ preserve one-call and contact overrides, and never retry a dial.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/mobile-line-authority.h b/src/mobile-line-authority.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a633cfc20cb11897a2e7c7a98df93c3e9b342428
+--- /dev/null
++++ b/src/mobile-line-authority.h
+@@ -0,0 +1,317 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <gio/gio.h>
++#include <string.h>
++
++/* Read-only companion to the standard MM objects. The saved value can
++ * match only this bus instance, owner and authority epoch. Tray labels,
++ * equipment, subscriber and contact details never enter this key. */
++#define LINE_MM_NAME "org.freedesktop.ModemManager1"
++#define LINE_MM_ROOT "/org/freedesktop/ModemManager1"
++#define LINE_AUTH_IFACE "org.a22x.ModemAuthority1"
++#define LINE_DEFAULT_VOICE "voice-default"
++#define LINE_DEFAULT_SMS "sms-default"
++#define LINE_ASK "ask"
++
++enum { LINE_EPOCH = 0, LINE_VOICE = 1, LINE_SMS = 2 };
++
++static inline gboolean
++line_defaults_supported (GSettings *settings)
++{
++  g_autoptr (GSettingsSchema) schema = NULL;
++
++  if (!settings)
++    return FALSE;
++  g_object_get (settings, "settings-schema", &schema, NULL);
++  return schema && g_settings_schema_has_key (schema, LINE_DEFAULT_VOICE) &&
++         g_settings_schema_has_key (schema, LINE_DEFAULT_SMS);
++}
++
++typedef struct {
++  GDBusConnection *bus;
++  GDBusProxy *modem;
++  char *owner;
++  GWeakRef target;
++  void (*notify) (GObject *);
++  GVariant *lines;
++  GCancellable *cancel;
++  guint changed, owner_changed;
++  guint64 revision;
++  gboolean closed, pending;
++} LineAuthority;
++
++typedef struct {
++  LineAuthority *authority;
++  guint64 revision;
++  GVariant *lines;
++  void (*checked) (gboolean current, gpointer data);
++  gpointer data;
++} LineRequest;
++
++static inline gboolean
++line_path_valid (const char *path, const char *prefix)
++{
++  return g_str_has_prefix (path, prefix) && path[strlen (prefix)] &&
++         !strchr (path + strlen (prefix), '/');
++}
++
++/* Validate the whole mapping, including duplicate dictionary entries.
++ * Object-path suffixes are opaque. They never imply a slot number. */
++static inline GVariant *
++line_snapshot (GVariant *body)
++{
++  g_autoptr (GVariant) lines = NULL;
++  const char *modem, *sim, *first_modem = NULL, *first_sim = NULL;
++  guint64 generation, epochs[2] = {0, 0};
++  guint version, slot, flags;
++  GVariantIter iter;
++
++  if (!body || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outu)})")))
++    return NULL;
++  g_variant_get (body, "(u@a{o(outu)})", &version, &lines);
++  if (version != 1 || g_variant_n_children (lines) > 2)
++    return NULL;
++  g_variant_iter_init (&iter, lines);
++  while (g_variant_iter_next (&iter, "{&o(&outu)}", &modem, &sim, &slot, &generation, &flags)) {
++    if (!line_path_valid (modem, LINE_MM_ROOT "/Modem/") ||
++        !line_path_valid (sim, LINE_MM_ROOT "/SIM/") ||
++        !g_strcmp0 (first_modem, modem) || !g_strcmp0 (first_sim, sim) ||
++        slot < 1 || slot > 2 || epochs[slot - 1] || !generation ||
++        (flags & ~(LINE_VOICE | LINE_SMS)))
++      return NULL;
++    first_modem = modem;
++    first_sim = sim;
++    epochs[slot - 1] = generation;
++  }
++  return g_steal_pointer (&lines);
++}
++
++static inline gboolean
++line_authority_live (LineAuthority *auth, GDBusProxy *modem)
++{
++  g_autofree char *owner = NULL;
++
++  if (!auth || auth->closed || !modem || g_dbus_connection_is_closed (auth->bus) ||
++      g_dbus_proxy_get_connection (modem) != auth->bus)
++    return FALSE;
++  owner = g_dbus_proxy_get_name_owner (modem);
++  return !g_strcmp0 (owner, auth->owner);
++}
++
++static inline char *
++line_authority_key (LineAuthority *auth, GDBusProxy *modem, guint service)
++{
++  g_autoptr (GVariant) primary = NULL;
++  g_autoptr (GVariant) slots = NULL;
++  g_autoptr (GVariant) sim_path = NULL;
++  g_autofree char *input = NULL;
++  g_autofree char *digest = NULL;
++  const char *path, *sim, *active, *other, *guid;
++  guint64 generation;
++  guint slot, flags;
++
++  if (!line_authority_live (auth, modem) || !auth->lines)
++    return NULL;
++  path = g_dbus_proxy_get_object_path (modem);
++  guid = g_dbus_connection_get_guid (auth->bus);
++  if (!guid || !g_dbus_is_guid (guid) ||
++      !g_variant_lookup (auth->lines, path, "(&outu)", &sim, &slot, &generation, &flags) ||
++      (service && !(flags & service)))
++    return NULL;
++  primary = g_dbus_proxy_get_cached_property (modem, "PrimarySimSlot");
++  slots = g_dbus_proxy_get_cached_property (modem, "SimSlots");
++  sim_path = g_dbus_proxy_get_cached_property (modem, "Sim");
++  if (!primary || !g_variant_is_of_type (primary, G_VARIANT_TYPE_UINT32) ||
++      g_variant_get_uint32 (primary) != slot ||
++      !slots || !g_variant_is_of_type (slots, G_VARIANT_TYPE ("ao")) ||
++      g_variant_n_children (slots) != 2 ||
++      !sim_path || !g_variant_is_of_type (sim_path, G_VARIANT_TYPE_OBJECT_PATH) ||
++      g_strcmp0 (g_variant_get_string (sim_path, NULL), sim))
++    return NULL;
++  g_variant_get_child (slots, slot - 1, "&o", &active);
++  g_variant_get_child (slots, 2 - slot, "&o", &other);
++  if (g_strcmp0 (active, sim) || !g_strcmp0 (other, sim))
++    return NULL;
++  /* The authenticated server GUID changes when the bus restarts, even
++   * if the new daemon issues an identical unique name to a new owner. */
++  input = g_strdup_printf ("mobile-line-v1|%s|%s|%s|%s|%u|%" G_GUINT64_FORMAT "|%u",
++                           guid, auth->owner, path, sim, slot, generation, service);
++  digest = g_compute_checksum_for_string (G_CHECKSUM_SHA256, input, -1);
++  return g_strconcat ("v1:", digest, NULL);
++}
++
++static inline void
++line_authority_destroy (gpointer data)
++{
++  LineAuthority *auth = data;
++
++  g_clear_pointer (&auth->lines, g_variant_unref);
++  g_weak_ref_clear (&auth->target);
++  g_object_unref (auth->cancel);
++  g_object_unref (auth->bus);
++  g_object_unref (auth->modem);
++  g_free (auth->owner);
++}
++
++static inline void
++line_authority_release (gpointer data)
++{
++  g_rc_box_release_full (data, line_authority_destroy);
++}
++
++static inline void
++line_authority_close (LineAuthority *auth)
++{
++  if (auth->closed)
++    return;
++  auth->closed = TRUE;
++  auth->revision++;
++  g_cancellable_cancel (auth->cancel);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->changed);
++  g_dbus_connection_signal_unsubscribe (auth->bus, auth->owner_changed);
++  g_clear_pointer (&auth->lines, g_variant_unref);
++}
++
++static inline void
++line_authority_free (gpointer data)
++{
++  line_authority_close (data);
++  line_authority_release (data);
++}
++
++static inline void line_authority_read (LineAuthority *auth,
++                                        void (*checked) (gboolean, gpointer),
++                                        gpointer data);
++
++static inline void
++line_authority_done (LineRequest *read, gboolean valid)
++{
++  LineAuthority *auth = read->authority;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++  gboolean current = target && line_authority_live (auth, auth->modem) &&
++                     read->revision == auth->revision;
++  gboolean changed = FALSE;
++
++  if (!read->checked)
++    auth->pending = FALSE;
++  if (current) {
++    changed = valid ? !auth->lines || !g_variant_equal (auth->lines, read->lines) : !!auth->lines;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    if (valid)
++      auth->lines = g_steal_pointer (&read->lines);
++    if (changed || !read->checked)
++      auth->notify (target);
++  } else if (!read->checked && target && !auth->closed && read->revision != auth->revision) {
++    /* Coalesce a burst of Changed signals into one follow-up read. */
++    line_authority_read (auth, NULL, NULL);
++  }
++  if (read->checked)
++    read->checked (current && valid && !auth->closed && read->revision == auth->revision, read->data);
++  g_clear_pointer (&read->lines, g_variant_unref);
++  line_authority_release (auth);
++  g_free (read);
++}
++
++static inline void
++line_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  const char *owner = NULL;
++
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  line_authority_done (read, !g_strcmp0 (owner, read->authority->owner));
++}
++
++static inline void
++line_snapshot_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  LineRequest *read = data;
++  LineAuthority *auth = read->authority;
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  if (reply && !auth->closed && read->revision == auth->revision &&
++      g_dbus_message_get_message_type (reply) == G_DBUS_MESSAGE_TYPE_METHOD_RETURN &&
++      !g_strcmp0 (g_dbus_message_get_sender (reply), auth->owner))
++    read->lines = line_snapshot (g_dbus_message_get_body (reply));
++  if (!read->lines) {
++    line_authority_done (read, FALSE);
++    return;
++  }
++  g_dbus_connection_call (auth->bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, auth->cancel, line_owner_reply, read);
++}
++
++static inline void
++line_authority_read (LineAuthority *auth, void (*checked) (gboolean, gpointer), gpointer data)
++{
++  g_autoptr (GDBusMessage) request = NULL;
++  LineRequest *read;
++
++  if (!auth || !line_authority_live (auth, auth->modem) || auth->pending) {
++    if (checked)
++      checked (FALSE, data);
++    return;
++  }
++  read = g_new0 (LineRequest, 1);
++  read->authority = g_rc_box_acquire (auth);
++  read->revision = auth->revision;
++  read->checked = checked;
++  read->data = data;
++  if (!checked)
++    auth->pending = TRUE;
++  request = g_dbus_message_new_method_call (auth->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetMobileLines");
++  g_dbus_message_set_flags (request, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (auth->bus, request, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                              1000, NULL, auth->cancel, line_snapshot_reply, read);
++}
++
++static inline void
++line_authority_event (GDBusConnection *bus, const char *sender, const char *path,
++                      const char *interface, const char *member, GVariant *args, gpointer data)
++{
++  LineAuthority *auth = data;
++  g_autoptr (GObject) target = g_weak_ref_get (&auth->target);
++
++  if (!target || auth->closed)
++    return;
++  if (!g_strcmp0 (member, "NameOwnerChanged")) {
++    line_authority_close (auth);
++  } else {
++    auth->revision++;
++    g_clear_pointer (&auth->lines, g_variant_unref);
++    line_authority_read (auth, NULL, NULL);
++  }
++  auth->notify (target);
++}
++
++static inline LineAuthority *
++line_authority_new (GObject *target, GDBusProxy *modem, void (*notify) (GObject *))
++{
++  g_autofree char *owner = g_dbus_proxy_get_name_owner (modem);
++  LineAuthority *auth;
++
++  if (!owner || !g_dbus_is_unique_name (owner))
++    return NULL;
++  auth = g_rc_box_new0 (LineAuthority);
++  auth->owner = g_steal_pointer (&owner);
++  auth->modem = g_object_ref (modem);
++  auth->bus = g_object_ref (g_dbus_proxy_get_connection (modem));
++  auth->notify = notify;
++  auth->cancel = g_cancellable_new ();
++  g_weak_ref_init (&auth->target, target);
++  auth->owner_changed = g_dbus_connection_signal_subscribe (auth->bus,
++    "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
++    "/org/freedesktop/DBus", LINE_MM_NAME, G_DBUS_SIGNAL_FLAGS_NONE, line_authority_event,
++    g_rc_box_acquire (auth), line_authority_release);
++  auth->changed = g_dbus_connection_signal_subscribe (auth->bus, auth->owner,
++    LINE_AUTH_IFACE, "Changed", LINE_MM_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++    line_authority_event, g_rc_box_acquire (auth), line_authority_release);
++  line_authority_read (auth, NULL, NULL);
++  return auth;
++}
+diff --git a/plugins/provider/mm/calls-mm-origin.c b/plugins/provider/mm/calls-mm-origin.c
+index 52f8f341daadd8c5ef56738dc56e08a523edcccb..525b672bfbeeb2890ca803d60b499cfcf38d5c10 100644
+--- a/plugins/provider/mm/calls-mm-origin.c
++++ b/plugins/provider/mm/calls-mm-origin.c
+@@ -26,6 +26,7 @@
+
+ #include "calls-mm-origin.h"
+ #include "a22x-line-style.h"
++#include "mobile-line-authority.h"
+ #include "mobile-line-identity.h"
+ #include "calls-origin.h"
+ #include "calls-ussd.h"
+@@ -46,6 +47,8 @@ struct _CallsMMOrigin {
+   MMLocation3gpp  *location_3gpp;
+   MMSim           *sim;
+   GSettings       *line_styles;
++  LineAuthority   *authority;
++  char            *authority_epoch;
+   int              mapped_slot;
+   GCancellable    *cancel;
+   gboolean         retired;
+@@ -398,8 +401,15 @@ is_available (CallsOrigin *origin)
+   g_autoptr (MMModem) modem = NULL;
+   g_autoptr (MMModem3gpp) gpp = NULL;
+
+-  if (!same_subscription (self))
++  if (!same_subscription (self) ||
++      (self->authority && (self->authority->closed || self->authority->pending)))
+     return FALSE;
++  if (self->authority && self->authority->lines) {
++    g_autofree char *allowed = line_authority_key (self->authority, self->authority->modem,
++                                                  LINE_VOICE);
++    if (!allowed)
++      return FALSE;
++  }
+   modem = mm_object_get_modem (self->mm_obj);
+   if (mm_modem_get_state (modem) < MM_MODEM_STATE_REGISTERED ||
+       (self->lock != MM_MODEM_LOCK_NONE && self->lock != MM_MODEM_LOCK_UNKNOWN &&
+@@ -1310,6 +1320,28 @@ sim_changed (CallsMMOrigin *self,
+ }
+
+
++/* A repeated path with a new epoch is a new origin. Retire the action
++ * and contact references just as for a changed SIM object. */
++static void
++voice_authority_changed (GObject *object)
++{
++  CallsMMOrigin *self = CALLS_MM_ORIGIN (object);
++  LineAuthority *auth = self->authority;
++  g_autofree char *epoch = NULL;
++
++  if (!auth || self->retired)
++    return;
++  epoch = line_authority_key (auth, auth->modem, LINE_EPOCH);
++  if (self->authority_epoch && !auth->pending && !auth->closed &&
++      g_strcmp0 (epoch, self->authority_epoch)) {
++    g_signal_emit_by_name (self, "subscription-changed");
++    return;
++  }
++  if (!self->authority_epoch)
++    self->authority_epoch = g_steal_pointer (&epoch);
++  g_object_notify (object, "name");
++}
++
+ static void
+ constructed (GObject *object)
+ {
+@@ -1375,6 +1407,15 @@ constructed (GObject *object)
+                           g_variant_get_boolean (managed);
+   /* Discovery must not modify the network call waiting setting. */
+   self->owner = g_dbus_proxy_get_name_owner (G_DBUS_PROXY (self->voice));
++  if (line_defaults_supported (self->line_styles)) {
++    g_autoptr (GVariant) saved = g_settings_get_user_value (self->line_styles, LINE_DEFAULT_VOICE);
++
++    if (self->a22x_audio || self->mapped_slot || saved) {
++      self->authority = line_authority_new (object, G_DBUS_PROXY (modem), voice_authority_changed);
++      g_object_set_data (object, "mobile-line-authority", self->authority);
++      g_object_set_data (object, "mobile-line-defaults", self->line_styles);
++    }
++  }
+
+   g_signal_connect (self->voice, "call-added",
+                     G_CALLBACK (call_added_cb), self);
+@@ -1583,6 +1624,10 @@ calls_mm_origin_retire (CallsMMOrigin *self)
+     return;
+
+   self->retired = TRUE;
++  g_object_set_data (G_OBJECT (self), "mobile-line-authority", NULL);
++  g_object_set_data (G_OBJECT (self), "mobile-line-defaults", NULL);
++  g_clear_pointer (&self->authority, line_authority_free);
++  g_clear_pointer (&self->authority_epoch, g_free);
+   g_cancellable_cancel (self->cancel);
+   g_hash_table_remove_all (self->pending_calls);
+   g_hash_table_remove_all (self->drafts);
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index 8b6807cb02b10f84cfeba1a34db4a97062675e2c..345d4f898c77e06f3b4a03e8ea8fee00ce56dbec 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -32,6 +32,7 @@
+ #include "calls-settings.h"
+ #include "calls-ussd.h"
+ #include "calls-util.h"
++#include "mobile-line-authority.h"
+
+ #include <adwaita.h>
+ #include <call-ui.h>
+@@ -58,6 +59,8 @@ struct _CallsNewCallBox {
+
+   AdwSwitchRow *voice_default;
+   GSettings    *preferences;
++  GSettings    *defaults;
++  guint64       dial_revision;
+   GPtrArray    *choices;
+   CallsOrigin  *selected;
+   CallsOrigin  *session_default;
+@@ -137,6 +140,30 @@ set_numeric (CallsNewCallBox *self,
+ static void origin_count_changed_cb (CallsNewCallBox *self);
+
+
++static LineAuthority *
++voice_authority (CallsOrigin *origin)
++{
++  return g_object_get_data (G_OBJECT (origin), "mobile-line-authority");
++}
++
++static char *
++shared_voice_key (CallsOrigin *origin)
++{
++  LineAuthority *auth = voice_authority (origin);
++
++  return auth && calls_origin_is_available (origin) ?
++    line_authority_key (auth, auth->modem, LINE_VOICE) : NULL;
++}
++
++static void
++shared_voice_changed (CallsNewCallBox *self)
++{
++  self->dial_revision++;
++  if (!self->explicit_choice)
++    self->needs_choice = FALSE;
++  origin_count_changed_cb (self);
++}
++
+ /* Keep the selection model alive until AdwComboRow has finished emitting
+  * notify::selected. Replacing it inside that handler is unsafe. */
+ static void
+@@ -147,14 +174,21 @@ sync_voice_default (CallsNewCallBox *self)
+   g_autofree char *key = NULL;
+   gboolean active = FALSE;
+
+-  if (self->selected) {
++  if (self->defaults && self->selected) {
++    g_autofree char *wanted = g_settings_get_string (self->defaults, LINE_DEFAULT_VOICE);
++
++    key = shared_voice_key (self->selected);
++    active = !g_strcmp0 (wanted, key);
++  } else if (self->selected) {
+     key = calls_origin_dup_voice_key (self->selected, *salt ? salt : "probe");
+     active = *preferred ? g_strcmp0 (preferred, key) == 0 : self->selected == self->session_default;
+   }
+   adw_switch_row_set_active (self->voice_default, active);
+   adw_action_row_set_subtitle (ADW_ACTION_ROW (self->voice_default),
+-                               key ? NULL : _("For this session only"));
+-  gtk_widget_set_sensitive (GTK_WIDGET (self->voice_default), self->selected != NULL);
++                               key ? NULL : self->defaults ? _("Ask every time") :
++                                                               _("For this session only"));
++  gtk_widget_set_sensitive (GTK_WIDGET (self->voice_default),
++                            self->selected != NULL && (!self->defaults || key != NULL));
+   set_numeric (self, !self->selected || calls_origin_supports_protocol (self->selected, "tel"));
+ }
+
+@@ -174,6 +208,7 @@ notify_selected_index_cb (CallsNewCallBox *self)
+   if (origin == self->selected)
+     return;
+   g_set_object (&self->selected, origin);
++  self->dial_revision++;
+   self->explicit_choice = origin != NULL;
+   self->needs_choice = origin == NULL;
+   self->rebuilding = TRUE;
+@@ -191,6 +226,12 @@ set_voice_default (CallsNewCallBox *self,
+   g_autofree char *salt = NULL;
+   g_autofree char *key = NULL;
+
++  if (self->defaults) {
++    key = origin ? shared_voice_key (origin) : g_strdup (LINE_ASK);
++    if (key)
++      g_settings_set_string (self->defaults, LINE_DEFAULT_VOICE, key);
++    return;
++  }
+   if (origin) {
+     salt = g_settings_get_string (self->preferences, "voice-line-salt");
+     if (!*salt) {
+@@ -236,6 +277,7 @@ voice_line_activated_cb (CallsNewCallBox *self,
+   /* A stale menu entry must not select another line. */
+   if (*id && !origin)
+     return;
++  self->dial_revision++;
+
+   set_voice_default (self, origin);
+   g_set_object (&self->selected, origin);
+@@ -272,6 +314,12 @@ rebuild_line_menu (CallsNewCallBox *self,
+
+     if (STR_IS_NULL_OR_EMPTY (id))
+       continue;
++    if (self->defaults) {
++      g_autofree char *key = shared_voice_key (origin);
++
++      if (!key)
++        continue;
++    }
+     item = g_menu_item_new (label, NULL);
+     g_menu_item_set_action_and_target_value (item, "line.voice-line", g_variant_new_string (id));
+     g_menu_append_item (choices, item);
+@@ -366,15 +414,30 @@ origin_count_changed_cb (CallsNewCallBox *self)
+
+   clear_choices (self);
+   self->choices = g_ptr_array_new_with_free_func (g_object_unref);
++  /* Keep the shared policy in force while the last line disappears.
++   * A legacy single modem without a tray map retains its own settings. */
++  for (guint i = 0; !self->defaults && i < count; i++) {
++    g_autoptr (CallsOrigin) item = g_list_model_get_item (origins, i);
++    GSettings *defaults = g_object_get_data (G_OBJECT (item), "mobile-line-defaults");
++
++    if (defaults) {
++      self->defaults = g_object_ref (defaults);
++      g_clear_object (&self->session_default);
++      g_signal_connect_object (defaults, "changed::" LINE_DEFAULT_VOICE,
++                               G_CALLBACK (shared_voice_changed), self, G_CONNECT_SWAPPED);
++    }
++  }
+   salt = g_settings_get_string (self->preferences, "voice-line-salt");
+-  key = g_settings_get_string (self->preferences, "preferred-voice-line");
++  key = self->defaults ? g_settings_get_string (self->defaults, LINE_DEFAULT_VOICE) :
++                         g_settings_get_string (self->preferences, "preferred-voice-line");
+   use_default = calls_settings_get_use_default_origins (calls_manager_get_settings (manager));
+
+   gtk_string_list_append (names, _("Ask every time"));
+   for (guint i = 0; i < count; i++) {
+     CallsOrigin *origin = g_list_model_get_item (origins, i);
+     g_autofree char *name = calls_origin_get_name (origin);
+-    g_autofree char *candidate = calls_origin_dup_voice_key (origin, salt);
++    g_autofree char *candidate = self->defaults ? shared_voice_key (origin) :
++                                                  calls_origin_dup_voice_key (origin, salt);
+
+     g_ptr_array_add (self->choices, origin);
+     gtk_string_list_append (names, name ?: _("Line"));
+@@ -383,7 +446,7 @@ origin_count_changed_cb (CallsNewCallBox *self)
+     if (origin == self->selected)
+       index = i + 1;
+     if ((*key && g_strcmp0 (key, candidate) == 0) ||
+-        (!*key && origin == self->session_default)) {
++        (!self->defaults && !*key && origin == self->session_default)) {
+       preferred = i + 1;
+       matches++;
+     }
+@@ -399,7 +462,7 @@ origin_count_changed_cb (CallsNewCallBox *self)
+   if (!self->explicit_choice && !self->needs_choice) {
+     if (use_default && matches == 1)
+       index = preferred;
+-    else if (count == 1 && (!*key || !use_default))
++    else if (!self->defaults && count == 1 && (!*key || !use_default))
+       index = 1;
+     else
+       index = 0;
+@@ -439,6 +502,7 @@ calls_new_call_box_get_property (GObject    *object,
+ static void
+ on_main_window_closed (CallsNewCallBox *self)
+ {
++  self->dial_revision++;
+   cui_dialpad_set_number (self->dialpad, "");
+   gtk_editable_set_text (GTK_EDITABLE (self->address_entry), "");
+ }
+@@ -486,7 +550,9 @@ calls_new_call_box_dispose (GObject *object)
+     adw_dialog_force_close (self->chooser);
+   g_clear_weak_pointer (&self->chooser);
+   clear_choices (self);
++  self->dial_revision++;
+   g_clear_object (&self->preferences);
++  g_clear_object (&self->defaults);
+   g_clear_object (&self->line_menu);
+   g_clear_object (&self->voice_line_action);
+   g_clear_object (&self->line_actions);
+@@ -629,7 +695,9 @@ chooser_response_cb (CallsNewCallBox *self,
+   }
+
+   if (data->contact) {
+-    if (gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember)))
++    g_autofree char *key = self->defaults ? shared_voice_key (origin) : NULL;
++
++    if ((!self->defaults || key) && gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember)))
+       remember_for_contact (data->contact, origin);
+   } else if (gtk_check_button_get_active (GTK_CHECK_BUTTON (data->remember))) {
+     set_voice_default (self, origin);
+@@ -654,6 +722,7 @@ choose_line (CallsNewCallBox *self,
+   AdwDialog *dialog;
+   GtkRoot *root;
+
++  self->dial_revision++;
+   if (self->chooser)
+     adw_dialog_force_close (self->chooser);
+
+@@ -692,6 +761,12 @@ choose_line (CallsNewCallBox *self,
+                                                         _("_Remember for this contact") :
+                                                         _("_Remember this choice"));
+   gtk_widget_set_halign (data->remember, GTK_ALIGN_CENTER);
++  for (guint i = 0; self->defaults && i < data->origins->len; i++) {
++    g_autofree char *key = shared_voice_key (data->origins->pdata[i]);
++
++    if (!key)
++      gtk_widget_set_sensitive (data->remember, FALSE);
++  }
+   if (contact) {
+     GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
+     GtkWidget *hint = gtk_label_new (_("For this session only"));
+@@ -717,6 +792,81 @@ choose_line (CallsNewCallBox *self,
+ }
+
+
++/* A user-initiated dial may wait for one fresh authority reply. The
++ * request cannot survive closing the window, changing a preference,
++ * replacing the origin or starting another dial. Never retry a call. */
++typedef struct {
++  GWeakRef box;
++  CallsOrigin *origin;
++  GWeakRef contact;
++  gboolean had_contact;
++  char *target, *key;
++  guint64 revision;
++  gboolean automatic;
++} VoiceRequest;
++
++static void
++shared_voice_checked (gboolean current, gpointer data)
++{
++  VoiceRequest *request = data;
++  g_autoptr (CallsNewCallBox) self = g_weak_ref_get (&request->box);
++  g_autoptr (GObject) contact = g_weak_ref_get (&request->contact);
++  g_autofree char *key = current ? shared_voice_key (request->origin) : NULL;
++
++  if (self && self->preferences && (!request->had_contact || contact) &&
++      request->revision == self->dial_revision &&
++      gtk_widget_get_root (GTK_WIDGET (self))) {
++    g_autofree char *wanted = g_settings_get_string (self->defaults, LINE_DEFAULT_VOICE);
++
++    if (key && !g_strcmp0 (key, request->key) &&
++        (!request->automatic || (!g_strcmp0 (key, wanted) && self->selected == request->origin)) &&
++        origin_can_dial (request->origin, request->target)) {
++      if (self->explicit_choice) {
++        self->explicit_choice = FALSE;
++        self->needs_choice = FALSE;
++        origin_count_changed_cb (self);
++      }
++      calls_origin_dial (request->origin, request->target);
++    } else {
++      choose_line (self, request->target, contact);
++    }
++  }
++  g_weak_ref_clear (&request->box);
++  g_object_unref (request->origin);
++  g_weak_ref_clear (&request->contact);
++  g_free (request->target);
++  g_free (request->key);
++  g_free (request);
++}
++
++static void
++dial_verified_origin (CallsNewCallBox *self, CallsOrigin *origin,
++                      const char *target, GObject *contact, gboolean personal)
++{
++  g_autofree char *key = NULL;
++  VoiceRequest *request;
++
++  if (!self->defaults) {
++    calls_origin_dial (origin, target);
++    return;
++  }
++  key = shared_voice_key (origin);
++  if (!key) {
++    choose_line (self, target, contact);
++    return;
++  }
++  request = g_new0 (VoiceRequest, 1);
++  g_weak_ref_init (&request->box, self);
++  request->origin = g_object_ref (origin);
++  g_weak_ref_init (&request->contact, contact);
++  request->had_contact = contact != NULL;
++  request->key = g_steal_pointer (&key);
++  request->target = g_strdup (target);
++  request->revision = ++self->dial_revision;
++  request->automatic = !self->explicit_choice && !personal;
++  line_authority_read (voice_authority (origin), shared_voice_checked, request);
++}
++
+ void
+ calls_new_call_box_dial (CallsNewCallBox *self,
+                          const gchar     *target)
+@@ -732,7 +882,7 @@ calls_new_call_box_dial (CallsNewCallBox *self,
+     return;
+   }
+
+-  calls_origin_dial (origin, target);
++  dial_verified_origin (self, origin, target, NULL, FALSE);
+ }
+
+
+@@ -768,9 +918,10 @@ calls_new_call_box_dial_contact (CallsNewCallBox *self,
+
+   ref = g_object_get_data (contact, CONTACT_VOICE_LINE);
+   if (!choose)
+-    origin = ref ? g_weak_ref_get (ref) : get_origin (self, target);
++    origin = ref && !(self->defaults && self->explicit_choice) ?
++      g_weak_ref_get (ref) : get_origin (self, target);
+   if (origin && origin_can_dial (origin, target))
+-    calls_origin_dial (origin, target);
++    dial_verified_origin (self, origin, target, contact, ref != NULL);
+   else
+     choose_line (self, target, contact);
+ }

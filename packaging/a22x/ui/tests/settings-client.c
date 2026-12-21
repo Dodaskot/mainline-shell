@@ -25,12 +25,12 @@ cc_window_get_navigation_view (CcWindow *window)
 #endif
 static GMainLoop *loop;
 static CcWwanPanel *panel;
+static GtkWidget *test_window;
 
 #ifdef TEST_SIM_EDITOR
 /* Run only after main has verified the two private bus addresses and the
  * replay owner. Change cached topology on the test process's proxies only.
  * Never set a SIM identifier, a subscriber property or an NM setting. */
-static GtkWidget *test_window;
 static char layout;
 
 static void
@@ -218,7 +218,31 @@ command (GIOChannel *channel, GIOCondition condition, gpointer unused)
         puts ("@layout");
     } else
 #endif
-    if (line[0] == 'd') {
+    if (test_window && line[0] == 'W') {
+        AdwDialog *visible = adw_window_get_visible_dialog (ADW_WINDOW (test_window));
+
+        if (!visible) {
+            puts ("@closed");
+        } else {
+            CcWwanDevice *device = g_object_get_data (G_OBJECT (visible), "device");
+
+            g_assert_true (ADW_IS_ALERT_DIALOG (visible));
+            g_assert_true (CC_IS_WWAN_DEVICE (device));
+            g_assert_cmpstr (cc_wwan_device_get_model (device), ==, "Line 2");
+            g_assert_true (adw_alert_dialog_get_response_enabled (ADW_ALERT_DIALOG (visible), "switch"));
+            g_assert_true (adw_alert_dialog_get_response_enabled (ADW_ALERT_DIALOG (visible), "cancel"));
+            if (line[1] == '?') {
+                puts ("@confirm");
+            } else {
+                g_assert_true (line[1] == '+' || line[1] == '-');
+                g_object_ref (visible);
+                g_signal_emit_by_name (visible, "response", line[1] == '+' ? "switch" : "cancel");
+                adw_dialog_force_close (visible);
+                g_object_unref (visible);
+                puts ("@responded");
+            }
+        }
+    } else if (line[0] == 'd') {
         gboolean done = FALSE;
         g_autofree char *model = g_strdup_printf ("Line %c", line[1]);
         GListModel *rows = adw_combo_row_get_model (panel->data_list_row);
@@ -303,6 +327,7 @@ int
 main (void)
 {
     const char *address = g_getenv ("DBUS_SYSTEM_BUS_ADDRESS");
+    gboolean show_window = g_getenv ("A22X_UI_PROFILE_WINDOW") != NULL;
     g_autoptr (GDBusConnection) bus = NULL;
     g_autoptr (GVariant) replay = NULL;
     g_autoptr (GVariant) mm = NULL;
@@ -337,9 +362,13 @@ main (void)
     panel = g_object_ref_sink (g_object_new (CC_TYPE_WWAN_PANEL, NULL));
 #ifdef TEST_SIM_EDITOR
     if (g_getenv ("A22X_UI_SYNTHETIC_SLOTS")) {
+        g_assert_nonnull (panel->line_styles);
+        show_window = TRUE;
+    }
+#endif
+    if (show_window) {
         GtkWidget *nav = adw_navigation_view_new ();
 
-        g_assert_nonnull (panel->line_styles);
         test_window = adw_window_new ();
         gtk_window_set_default_size (GTK_WINDOW (test_window), 390, 700);
         adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (panel), "WWAN");
@@ -347,17 +376,14 @@ main (void)
         adw_window_set_content (ADW_WINDOW (test_window), nav);
         gtk_window_present (GTK_WINDOW (test_window));
     }
-#endif
     loop = g_main_loop_new (NULL, FALSE);
     input = g_io_channel_unix_new (0);
     g_io_add_watch (input, G_IO_IN | G_IO_HUP, command, NULL);
     puts ("@ready");
     fflush (stdout);
     g_main_loop_run (loop);
-#ifdef TEST_SIM_EDITOR
     if (test_window)
         gtk_window_destroy (GTK_WINDOW (test_window));
-#endif
     g_clear_object (&panel);
     cc_object_storage_destroy ();
     g_main_loop_unref (loop);
