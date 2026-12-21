@@ -61,8 +61,8 @@ both line preference schemas.
   and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
-  series before refreshing the source pins. Fedora uses a local `.a22x9`
-  release and Arch appends `.9` to pkgrel. Output packages are local,
+  series before refreshing the source pins. Fedora uses a local `.a22x10`
+  release and Arch appends `.10` to pkgrel. Output packages are local,
   unsigned test artifacts. Keep the matching install list and hashes with
   the files.
 * Phosh Mobile Settings comes from each distribution. The test selects GTK
@@ -315,6 +315,8 @@ After a call swap, the lock screen follows the active call. Each call
 has its own display so keypad input cannot carry over to another call.
 Calls releases SIP media resources at disposal and frees the last
 plugin and codec lists when its settings object is finalized.
+The dial pad keeps its right column visible at a width of 360 pixels
+with a 20 pt font at 96 dpi. The voicemail summary can use three lines.
 
 Calls rechecks the selected line before placing a call or opening an
 SMS reply. The reply opens as a draft. Chatty distinguishes delivery
@@ -323,8 +325,8 @@ unconfirmed when the network does not supply a final report.
 
 ## Dual-SIM labels and choices
 
-The package revision is 14 for Debian and 13 for Ubuntu. Fedora uses
-`.a22x9` and Arch appends `.9` to pkgrel. All four UI
+The package revision is 15 for Debian and 14 for Ubuntu. Fedora uses
+`.a22x10` and Arch appends `.10` to pkgrel. All four UI
 projects name a line "SIM n · Operator" and use the short "SIM n" where
 space is tight (call history, message bubbles, conversation list, the
 SIM button of Chats). The number is the primary slot when the modem
