@@ -1,8 +1,8 @@
 --- a/tests/meson.build
 +++ b/tests/meson.build
-@@ -206,6 +206,16 @@
-   test(test, t, env: test_env_unit, depends: [compiled_schemas], suite: ['unit'])
- endforeach
+@@ -145,6 +145,16 @@
+   'wall-clock',
+ ]
 
 +t = executable(
 +  'test-mobile-provider',
@@ -14,9 +14,9 @@
 +)
 +test('mobile-provider', t, env: test_env_unit, depends: [compiled_schemas], suite: ['unit'])
 +
- foreach test : tests_searchd
-   t = executable(
-     'test-@0@'.format(test),
+ tests_searchd = ['search-result-meta', 'search-source', 'search-provider']
+
+ tests_phoc = [
 --- /dev/null
 +++ b/tests/test-mobile-provider.c
 @@ -0,0 +1,88 @@
