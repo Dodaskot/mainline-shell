@@ -100,7 +100,7 @@ install_and_verify() {
             xdg-desktop-portal-gtk xdg-desktop-portal-wlr
         dnf check
         rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n' "${names[@]}" | sort > /tmp/installed
-        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.fc45\.a22x8 (aarch64|noarch)$' /tmp/installed; then
+        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.fc45\.a22x9 (aarch64|noarch)$' /tmp/installed; then
             exit 1
         fi
         files=(rpm -ql)
@@ -110,7 +110,7 @@ install_and_verify() {
         pacman -U --noconfirm ./*.pkg.tar.*
         pacman -Dk
         pacman -Q "${names[@]}" | sort > /tmp/installed
-        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.8$' /tmp/installed; then
+        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.9$' /tmp/installed; then
             exit 1
         fi
         files=(pacman -Qql)
