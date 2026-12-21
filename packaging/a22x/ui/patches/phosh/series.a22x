@@ -20,3 +20,7 @@
 0027-a22x-phosh-transfer.patch
 0028-a22x-follow-resumed-calls-on-the-lock-screen.patch
 0029-a22x-test-switching-and-resuming-calls.patch
+0030-a22x-wwan-use-project-spdx-headers.patch
+0031-a22x-tests-format-wwan-meson-calls.patch
+0032-a22x-format-added-source-lines.patch
+0033-a22x-wrap-new-call-comments-and-signal.patch

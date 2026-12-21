@@ -1,0 +1,74 @@
+Description: Use the Phosh SPDX header layout on the five new WWAN files
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/src/wwan/phosh-wwan-lines.c b/src/wwan/phosh-wwan-lines.c
+index 0d75c6672485a6a2ca0f8a7acfb71dbda46a5c2c..5d95dd2be1f77c412d3fc420b86d0856a4dd2f72 100644
+--- a/src/wwan/phosh-wwan-lines.c
++++ b/src/wwan/phosh-wwan-lines.c
+@@ -1,4 +1,7 @@
+-/* SPDX-License-Identifier: GPL-3.0-or-later */
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
+
+ #define G_LOG_DOMAIN "phosh-wwan-lines"
+
+diff --git a/src/wwan/phosh-wwan-lines.h b/src/wwan/phosh-wwan-lines.h
+index d6e09eddf984e9916cfc398d76349b09d4c34213..b2ca006b3898cf19f7eb6be9f57e1a274fa49ca6 100644
+--- a/src/wwan/phosh-wwan-lines.h
++++ b/src/wwan/phosh-wwan-lines.h
+@@ -1,4 +1,8 @@
+-/* SPDX-License-Identifier: GPL-3.0-or-later */
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
+ #pragma once
+
+ #include "phosh-wwan-iface.h"
+diff --git a/tests/test-mobile-provider.c b/tests/test-mobile-provider.c
+index 0e3730340aa0947fa811d3920c31d795ad0304c9..81a37f5d3c499e91c822a71df97fb887cf17174e 100644
+--- a/tests/test-mobile-provider.c
++++ b/tests/test-mobile-provider.c
+@@ -1,4 +1,7 @@
+-/* SPDX-License-Identifier: GPL-3.0-or-later */
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
+
+ #include <string.h>
+ #include <gio/gio.h>
+diff --git a/tests/test-ofono-strength.c b/tests/test-ofono-strength.c
+index 0b67b8ba6aac80e2eedaa28abab005e4185aa376..7980d1cd2b5c4114d02422d88a293b23edca04a9 100644
+--- a/tests/test-ofono-strength.c
++++ b/tests/test-ofono-strength.c
+@@ -1,4 +1,7 @@
+-/* SPDX-License-Identifier: GPL-3.0-or-later */
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
+
+ #include <gio/gio.h>
+
+diff --git a/tests/test-wwan-lines.c b/tests/test-wwan-lines.c
+index 7ac4b78e3dd7537da0411bc512c9f0f7b87855c1..77688ac8446c7ec81c4abf39c718bc281813614b 100644
+--- a/tests/test-wwan-lines.c
++++ b/tests/test-wwan-lines.c
+@@ -1,5 +1,10 @@
+-/* SPDX-License-Identifier: GPL-3.0-or-later
+- * No MM types. Test the mandatory provider and its optional extension. */
++/*
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * No MM types. Test the mandatory provider and its optional extension.
++ */
++
+ #include "wwan/phosh-wwan-iface.h"
+ #include "wwan/phosh-wwan-lines.h"
+ #include "wwan/wwan-manager.h"
