@@ -1,0 +1,139 @@
+--- a/src/lockscreen.c
++++ b/src/lockscreen.c
+@@ -125,7 +125,7 @@
+   GtkBox            *call_body;
+   GtkLabel          *call_line;
+   GtkWidget         *review;
+-  CuiCallDisplay    *call_display;
++  GtkWidget         *call_display;
+
+   PhoshCallsManager *calls_manager;
+   char *active;              /* opaque handle to the active call */
+@@ -669,8 +669,19 @@
+   }
+   gtk_label_set_text (priv->call_line, line ?: "");
+   gtk_widget_set_visible (GTK_WIDGET (priv->call_line), line && !priv->review);
+-  gtk_widget_set_visible (GTK_WIDGET (priv->call_display), call && !priv->review);
+-  cui_call_display_set_call (priv->call_display, call && !priv->review ? CUI_CALL (call) : NULL);
++  /* A keypad entry and an in-flight button press belong to one call.
++   * Keep the widget on metadata updates, never reuse it for another leg. */
++  if (priv->call_display &&
++      (!call || priv->review ||
++       cui_call_display_get_call (CUI_CALL_DISPLAY (priv->call_display)) != CUI_CALL (call))) {
++    cui_call_display_set_call (CUI_CALL_DISPLAY (priv->call_display), NULL);
++    g_clear_pointer (&priv->call_display, gtk_widget_destroy);
++  }
++  if (call && !priv->review && !priv->call_display) {
++    priv->call_display = GTK_WIDGET (cui_call_display_new (CUI_CALL (call)));
++    gtk_box_pack_start (priv->call_body, priv->call_display, TRUE, TRUE, 0);
++    gtk_widget_show (priv->call_display);
++  }
+   if (priv->review) {
+     gtk_box_pack_start (priv->call_body, priv->review, FALSE, FALSE, 0);
+     gtk_widget_show (priv->review);
+@@ -685,12 +696,50 @@
+ }
+
+
++static void update_active_call (PhoshLockscreen *self, const char *path);
++
++
++/* Either leg can report its new state first. Wait for a confirmed ACTIVE
++ * peer before leaving a held page. A late resume after removal has no
++ * call-added signal and must restore the now empty page as well. */
++static void
++on_active_call_changed (PhoshLockscreen *self, GParamSpec *pspec, GObject *source)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++  const char *path;
++  PhoshCall *shown, *next;
++
++  if (!priv->calls_manager)
++    return;
++
++  shown = priv->active ? phosh_calls_manager_get_call (priv->calls_manager, priv->active) : NULL;
++  if (source != G_OBJECT (priv->calls_manager) && source != G_OBJECT (shown))
++    return;
++  if (priv->active && (!shown || cui_call_get_state (CUI_CALL (shown)) != CUI_CALL_STATE_HELD))
++    return;
++
++  path = phosh_calls_manager_get_active_call_handle (priv->calls_manager);
++  if (!path || g_strcmp0 (path, priv->active) == 0)
++    return;
++
++  next = phosh_calls_manager_get_call (priv->calls_manager, path);
++  if (!next || cui_call_get_state (CUI_CALL (next)) != CUI_CALL_STATE_ACTIVE)
++    return;
++
++  if (!shown)
++    hdy_deck_set_visible_child (priv->deck, GTK_WIDGET (priv->box_call_display));
++
++  update_active_call (self, path);
++}
++
++
+ static void
+ disconnect_call_display (PhoshLockscreen *self, PhoshCall *call)
+ {
+   if (!call)
+     return;
+
++  g_signal_handlers_disconnect_by_func (call, on_active_call_changed, self);
+   g_signal_handlers_disconnect_by_func (call, refresh_call_display, self);
+   g_signal_handlers_disconnect_by_func (call, on_review_changed, self);
+ }
+@@ -710,6 +759,8 @@
+   g_clear_pointer (&priv->active, g_free);
+   if (call) {
+     priv->active = g_strdup (path);
++    g_signal_connect_object (call, "notify::state", G_CALLBACK (on_active_call_changed),
++                             self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (call, "notify::state", G_CALLBACK (refresh_call_display),
+                              self, G_CONNECT_SWAPPED);
+     g_signal_connect_object (call, "notify::origin-label", G_CALLBACK (refresh_call_display),
+@@ -731,7 +782,9 @@
+   priv = phosh_lockscreen_get_instance_private (self);
+   g_return_if_fail (PHOSH_IS_CALLS_MANAGER (priv->calls_manager));
+
+-  update_active_call (self, phosh_calls_manager_get_active_call_handle (priv->calls_manager) ?: path);
++  path = phosh_calls_manager_get_active_call_handle (priv->calls_manager) ?: path;
++  if (g_strcmp0 (path, priv->active))
++    update_active_call (self, path);
+
+   hdy_deck_set_visible_child (priv->deck, GTK_WIDGET (priv->box_call_display));
+ }
+@@ -993,6 +1046,12 @@
+   g_signal_connect_object (priv->calls_manager,
+                            "call-removed",
+                            G_CALLBACK (on_calls_call_removed),
++                           self,
++                           G_CONNECT_SWAPPED);
++
++  g_signal_connect_object (priv->calls_manager,
++                           "notify::active-call",
++                           G_CALLBACK (on_active_call_changed),
+                            self,
+                            G_CONNECT_SWAPPED);
+
+@@ -1312,7 +1371,6 @@
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, box_call_display);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, call_body);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, call_line);
+-  gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, call_display);
+ }
+
+
+--- a/src/ui/lockscreen.ui
++++ b/src/ui/lockscreen.ui
+@@ -261,11 +261,6 @@
+                         <property name="max-width-chars">28</property>
+                       </object>
+                     </child>
+-                    <child>
+-                      <object class="CuiCallDisplay" id="call_display">
+-                        <property name="visible">1</property>
+-                      </object>
+-                    </child>
+                   </object>
+                 </child>
+               </object>

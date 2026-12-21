@@ -1,0 +1,205 @@
+--- a/tests/test-calls-manager.c
++++ b/tests/test-calls-manager.c
+@@ -6,7 +6,13 @@
+  * Author: Guido Günther <agx@sigxcpu.org>
+  */
+
++#include "lockscreen-priv.h"
++#include "monitor/monitor.h"
++#include "phosh-wayland.h"
+ #include "shell-priv.h"
++
++#include <cui-call-display.h>
++#include <handy.h>
+
+ #include "testlib-full-shell.h"
+ #include "calls-dbus.h"
+@@ -196,6 +202,179 @@
+ }
+
+
++/* Observe the real call page on the shell thread, using only the fixture's
++ * private bus. No dial target, keypad event or modem operation is needed. */
++#define FIRST_CALL OBJECT_PATH "/Call/1"
++#define SECOND_CALL OBJECT_PATH "/Call/2"
++
++typedef struct {
++  PhoshTestFullShellFixture *fixture;
++  CallsMock *mock;
++  GtkWidget *screen;
++  GtkWidget *old_mute;
++  PhoshDBusCallsCall        *first;
++  PhoshDBusCallsCall        *second;
++  gboolean late;
++  guint step;
++} DisplayTest;
++
++
++static PhoshDBusCallsCall *
++export_leg (CallsMock *mock, const char *path, PhoshCallState state)
++{
++  g_autoptr (PhoshDBusObjectSkeleton) object = phosh_dbus_object_skeleton_new (path);
++  PhoshDBusCallsCall *leg = phosh_dbus_calls_call_skeleton_new ();
++  GVariantBuilder hints;
++
++  g_variant_builder_init (&hints, G_VARIANT_TYPE_VARDICT);
++  g_variant_builder_add (&hints, "{sv}", "audio-actions", g_variant_new_uint32 (1));
++  phosh_dbus_calls_call_set_hints (leg, g_variant_builder_end (&hints));
++  phosh_dbus_calls_call_set_can_dtmf (leg, TRUE);
++  phosh_dbus_calls_call_set_state (leg, state);
++  phosh_dbus_object_skeleton_set_calls_call (object, leg);
++  g_dbus_object_manager_server_export (mock->object_manager, G_DBUS_OBJECT_SKELETON (object));
++
++  return leg;
++}
++
++
++static GtkWidget *
++get_display (GtkWidget *screen)
++{
++  GObject *body = gtk_widget_get_template_child (screen, PHOSH_TYPE_LOCKSCREEN, "call_body");
++  g_autoptr (GList) children = gtk_container_get_children (GTK_CONTAINER (body));
++
++  for (GList *it = children; it; it = it->next) {
++    if (CUI_IS_CALL_DISPLAY (it->data))
++      return it->data;
++  }
++
++  return NULL;
++}
++
++
++static GObject *
++control (GtkWidget *display, const char *name)
++{
++  return gtk_widget_get_template_child (display, CUI_TYPE_CALL_DISPLAY, name);
++}
++
++
++static gboolean
++check_call_page (gpointer data)
++{
++  DisplayTest *test = data;
++  PhoshShell *shell = phosh_shell_get_default ();
++  PhoshCallsManager *manager = phosh_shell_get_calls_manager (shell);
++  const char *path = phosh_calls_manager_get_active_call_handle (manager);
++  guint count = g_list_model_get_n_items (G_LIST_MODEL (manager));
++  GtkWidget *display;
++  GtkEntry *entry;
++  GtkToggleButton *pad;
++  HdyDeck *deck;
++  GObject *page;
++
++  switch (test->step) {
++  case 0: {
++    PhoshWayland *wl = phosh_wayland_get_default ();
++
++    test->screen = phosh_lockscreen_new (PHOSH_TYPE_LOCKSCREEN,
++                                         phosh_wayland_get_zwlr_layer_shell_v1 (wl),
++                                         phosh_shell_get_primary_monitor (shell)->wl_output,
++                                         manager);
++    test->mock = calls_mock_new ();
++    calls_mock_export (test->mock);
++    break;
++  }
++  case 1:
++    if (!phosh_calls_manager_get_present (manager) || !test->mock->bus_acquired)
++      return G_SOURCE_CONTINUE;
++    test->first = export_leg (test->mock, FIRST_CALL, PHOSH_CALL_STATE_ACTIVE);
++    break;
++  case 2:
++    if (count != 1 || g_strcmp0 (path, FIRST_CALL))
++      return G_SOURCE_CONTINUE;
++    display = get_display (test->screen);
++    g_assert_nonnull (display);
++    entry = GTK_ENTRY (control (display, "keypad_entry"));
++    pad = GTK_TOGGLE_BUTTON (control (display, "dial_pad"));
++    /* Change the buffer directly. The entry's insert-text handler sends DTMF. */
++    gtk_entry_buffer_set_text (gtk_entry_get_buffer (entry), "*", -1);
++    gtk_toggle_button_set_active (pad, TRUE);
++    g_assert_cmpuint (gtk_entry_get_text_length (entry), ==, 1);
++    g_assert_true (gtk_toggle_button_get_active (pad));
++    test->old_mute = GTK_WIDGET (g_object_ref (control (display, "mute")));
++    test->second = export_leg (test->mock, SECOND_CALL, PHOSH_CALL_STATE_HELD);
++    break;
++  case 3:
++    if (count != 2)
++      return G_SOURCE_CONTINUE;
++    g_assert_cmpstr (path, ==, FIRST_CALL);
++    if (test->late)
++      g_dbus_object_manager_server_unexport (test->mock->object_manager, FIRST_CALL);
++    else
++      phosh_dbus_calls_call_set_state (test->first, PHOSH_CALL_STATE_HELD);
++    break;
++  case 4:
++    if (path || count != (test->late ? 1 : 2))
++      return G_SOURCE_CONTINUE;
++    phosh_dbus_calls_call_set_state (test->second, PHOSH_CALL_STATE_ACTIVE);
++    break;
++  case 5:
++    if (g_strcmp0 (path, SECOND_CALL))
++      return G_SOURCE_CONTINUE;
++    display = get_display (test->screen);
++    g_assert_nonnull (display);
++    g_assert_true (cui_call_display_get_call (CUI_CALL_DISPLAY (display)) ==
++                   CUI_CALL (phosh_calls_manager_get_call (manager, path)));
++    g_assert_true (gtk_widget_get_visible (display));
++    deck = HDY_DECK (gtk_widget_get_template_child (test->screen, PHOSH_TYPE_LOCKSCREEN, "deck"));
++    page = gtk_widget_get_template_child (test->screen, PHOSH_TYPE_LOCKSCREEN, "box_call_display");
++    g_assert_true (hdy_deck_get_visible_child (deck) == GTK_WIDGET (page));
++    g_assert_null (gtk_widget_get_parent (test->old_mute));
++    entry = GTK_ENTRY (control (display, "keypad_entry"));
++    pad = GTK_TOGGLE_BUTTON (control (display, "dial_pad"));
++    g_assert_cmpuint (gtk_entry_get_text_length (entry), ==, 0);
++    g_assert_false (gtk_toggle_button_get_active (pad));
++    gtk_widget_destroy (test->screen);
++    g_clear_object (&test->old_mute);
++    g_clear_object (&test->first);
++    g_clear_object (&test->second);
++    calls_mock_dispose (test->mock);
++    g_async_queue_push (test->fixture->queue, GINT_TO_POINTER (1));
++    return G_SOURCE_REMOVE;
++  default:
++    g_assert_not_reached ();
++  }
++  test->step++;
++  return G_SOURCE_CONTINUE;
++}
++
++
++static void
++test_call_page (gconstpointer cfg)
++{
++  PhoshTestFullShellFixture fixture = { 0 };
++  DisplayTest test = { .fixture = &fixture,
++                       .late = g_str_has_suffix (g_test_get_path (), "/late") };
++
++  /* Each full shell calls cui_uninit (). A later cui_init () in the same
++   * process does not reopen libcallaudio. Give each display a fresh shell. */
++  if (!g_test_subprocess ()) {
++    g_test_trap_subprocess (NULL, 15 * G_TIME_SPAN_SECOND, G_TEST_SUBPROCESS_INHERIT_STDERR);
++    g_test_trap_assert_passed ();
++    g_test_trap_assert_stderr_unmatched ("*Cui-WARNING*");
++    return;
++  }
++
++  phosh_test_full_shell_setup (&fixture, cfg);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture.queue, POP_TIMEOUT));
++  g_timeout_add (10, check_call_page, &test);
++  g_assert_nonnull (g_async_queue_timeout_pop (fixture.queue, POP_TIMEOUT));
++  phosh_test_full_shell_teardown (&fixture, NULL);
++}
++
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -208,5 +387,8 @@
+   PHOSH_FULL_SHELL_TEST_ADD ("/phosh/dbus/calls-manager/present", cfg, test_phosh_calls_present);
+   PHOSH_FULL_SHELL_TEST_ADD ("/phosh/dbus/calls-manager/incoming", cfg, test_phosh_calls_incoming);
+
++  g_test_add_data_func ("/phosh/dbus/calls-manager/display/swap", cfg, test_call_page);
++  g_test_add_data_func ("/phosh/dbus/calls-manager/display/late", cfg, test_call_page);
++
+   return g_test_run ();
+ }

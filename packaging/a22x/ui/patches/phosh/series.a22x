@@ -18,3 +18,5 @@
 0025-a22x-wwan-data-unit.patch
 0026-a22x-wwan-strength-unit.patch
 0027-a22x-phosh-transfer.patch
+0028-a22x-follow-resumed-calls-on-the-lock-screen.patch
+0029-a22x-test-switching-and-resuming-calls.patch
