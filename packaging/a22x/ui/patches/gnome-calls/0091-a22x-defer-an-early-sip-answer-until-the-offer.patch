@@ -1,0 +1,70 @@
+diff --git a/plugins/provider/sip/calls-sip-call.c b/plugins/provider/sip/calls-sip-call.c
+--- a/plugins/provider/sip/calls-sip-call.c
++++ b/plugins/provider/sip/calls-sip-call.c
+@@ -73,3 +73,5 @@
+
++  gboolean               incoming_ready;
++  gboolean               answer_pending;
+   nua_handle_t          *nh;
+   GList                 *codecs;
+@@ -105,4 +107,11 @@
+     return;
+   }
++
++  /* call-added can precede the state event carrying the remote offer. */
++  if (!self->incoming_ready) {
++    self->answer_pending = TRUE;
++    return;
++  }
++  self->answer_pending = FALSE;
+
+   rtp_port = calls_sip_media_pipeline_get_rtp_port (self->pipeline);
+@@ -166,4 +175,5 @@
+   self = CALLS_SIP_CALL (call);
+
++  self->answer_pending = FALSE;
+   switch (calls_call_get_state (call)) {
+   case CALLS_CALL_STATE_DIALING:
+@@ -322,4 +332,31 @@
+
+
++/**
++ * calls_sip_call_set_state:
++ * @self: A #CallsSipCall
++ * @state: The updated call state from the SIP stack
++ *
++ * Complete an early answer on the same incoming call after the offer
++ * has been processed. Do not overwrite the resulting active state.
++ */
++void
++calls_sip_call_set_state (CallsSipCall  *self,
++                          CallsCallState state)
++{
++  g_return_if_fail (CALLS_IS_SIP_CALL (self));
++
++  self->incoming_ready = state == CALLS_CALL_STATE_INCOMING;
++
++  if (self->incoming_ready && self->answer_pending &&
++      calls_call_get_state (CALLS_CALL (self)) == CALLS_CALL_STATE_INCOMING) {
++    calls_sip_call_answer (CALLS_CALL (self));
++    return;
++  }
++
++  self->answer_pending = FALSE;
++  calls_call_set_state (CALLS_CALL (self), state);
++}
++
++
+ /**
+  * calls_sip_call_setup_remote_media_connection:
+diff --git a/plugins/provider/sip/calls-sip-origin.c b/plugins/provider/sip/calls-sip-origin.c
+--- a/plugins/provider/sip/calls-sip-origin.c
++++ b/plugins/provider/sip/calls-sip-origin.c
+@@ -768,5 +768,5 @@
+   }
+
+-  calls_call_set_state (CALLS_CALL (call), state);
++  calls_sip_call_set_state (call, state);
+ }
+
+--
