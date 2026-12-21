@@ -24,3 +24,4 @@
 0031-a22x-tests-format-wwan-meson-calls.patch
 0032-a22x-format-added-source-lines.patch
 0033-a22x-wrap-new-call-comments-and-signal.patch
+0034-a22x-wrap-audio-action-callbacks.patch

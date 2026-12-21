@@ -1,0 +1,30 @@
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -222,5 +222,6 @@
+
+ static void
+-audio_action_enabled (GActionGroup *actions, const char *name, gboolean enabled, CuiCallDisplay *self)
++audio_action_enabled (GActionGroup *actions, const char *name, gboolean enabled,
++                      CuiCallDisplay *self)
+ {
+   sync_audio (self, NULL);
+@@ -229,5 +230,6 @@
+
+ static void
+-audio_action_changed (GActionGroup *actions, const char *name, GVariant *value, CuiCallDisplay *self)
++audio_action_changed (GActionGroup *actions, const char *name, GVariant *value,
++                      CuiCallDisplay *self)
+ {
+   sync_audio (self, NULL);
+@@ -265,6 +267,8 @@
+   g_signal_connect_object (actions, "action-added", G_CALLBACK (audio_action_added), self, 0);
+   g_signal_connect_object (actions, "action-removed", G_CALLBACK (audio_action_removed), self, 0);
+-  g_signal_connect_object (actions, "action-enabled-changed", G_CALLBACK (audio_action_enabled), self, 0);
+-  g_signal_connect_object (actions, "action-state-changed", G_CALLBACK (audio_action_changed), self, 0);
++  g_signal_connect_object (actions, "action-enabled-changed",
++                           G_CALLBACK (audio_action_enabled), self, 0);
++  g_signal_connect_object (actions, "action-state-changed",
++                           G_CALLBACK (audio_action_changed), self, 0);
+
+   /* Start asynchronous discovery, including on an initially empty group. */
