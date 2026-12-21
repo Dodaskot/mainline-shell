@@ -11,3 +11,4 @@
 0029-a22x-open-sms-replies-for-verified-incoming-lines.patch
 0030-a22x-review-incoming-call-actions-on-the-lock-screen.patch
 0031-a22x-distinguish-declines-from-missed-calls.patch
+0033-a22x-share-call-audio-controls.patch

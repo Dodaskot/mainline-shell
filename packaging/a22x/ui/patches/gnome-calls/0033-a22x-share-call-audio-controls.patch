@@ -1,0 +1,268 @@
+diff --git a/src/calls-dbus-manager.c b/src/calls-dbus-manager.c
+index 0f1bbf3..6f46199 100644
+--- a/src/calls-dbus-manager.c
++++ b/src/calls-dbus-manager.c
+@@ -232,6 +232,57 @@ on_handle_call_silence (CallsDBusCallsCall    *skeleton,
+ }
+
+
++typedef struct {
++  GDBusConnection *connection;
++  guint            id;
++} AudioExport;
++
++
++static void
++audio_export_free (gpointer data)
++{
++  AudioExport *export = data;
++
++  g_dbus_connection_unexport_action_group (export->connection, export->id);
++  g_object_unref (export->connection);
++  g_free (export);
++}
++
++
++/* The shell can request a change on the existing call. It never needs a
++ * modem object path or a second controller for the same audio hardware. */
++static void
++export_audio_actions (CallsDBusManager        *self,
++                      CallsDBusObjectSkeleton *object,
++                      CuiCall                 *call,
++                      const char              *path)
++{
++  g_autoptr (GDBusConnection) connection = NULL;
++  g_autoptr (GError) error = NULL;
++  GActionGroup *actions = g_object_get_data (G_OBJECT (call), "cui-audio-actions");
++  AudioExport *export;
++  guint id;
++
++  if (!actions)
++    return;
++
++  connection = g_dbus_object_manager_server_get_connection (self->object_manager);
++  if (!connection)
++    return;
++
++  id = g_dbus_connection_export_action_group (connection, path, actions, &error);
++  if (!id) {
++    g_warning ("Could not export call audio controls: %s", error->message);
++    return;
++  }
++
++  export = g_new (AudioExport, 1);
++  export->connection = g_steal_pointer (&connection);
++  export->id = id;
++  g_object_set_data_full (G_OBJECT (object), "audio-export", export, audio_export_free);
++}
++
++
+ static GVariant *
+ build_hints (CallsUiCallData *call)
+ {
+@@ -247,6 +298,8 @@ build_hints (CallsUiCallData *call)
+     g_variant_dict_insert_value (&dict, "a22x-review", review);
+   g_variant_dict_insert (&dict, "ui-active", "b",
+                          calls_ui_call_data_get_ui_active (call));
++  if (g_object_get_data (G_OBJECT (call), "cui-audio-actions"))
++    g_variant_dict_insert (&dict, "audio-actions", "u", 1u);
+   if (calls_ui_call_data_get_origin_id (call) &&
+       g_uuid_string_is_valid (calls_ui_call_data_get_origin_id (call))) {
+     g_autofree char *name = calls_ui_call_data_dup_origin_name (call);
+@@ -318,6 +371,7 @@ call_added_cb (CallsDBusManager *self, CuiCall *call)
+                                avatar_loadable_icon_transform_to_image_path,
+                                NULL, NULL, NULL);
+
++  export_audio_actions (self, object, call, path);
+   g_signal_connect_object (call, "notify::ui-active", G_CALLBACK (on_notify_update_hints),
+                            iface, 0);
+   g_signal_connect_object (call, "review-changed", G_CALLBACK (on_review_changed),
+@@ -345,6 +399,7 @@ call_removed_cb (CallsDBusManager *self, CallsUiCallData *call)
+   g_return_if_fail (CALLS_DBUS_IS_OBJECT (obj));
+
+   path = g_dbus_object_get_object_path (G_DBUS_OBJECT (obj));
++  g_object_set_data (G_OBJECT (obj), "audio-export", NULL);
+   g_dbus_object_manager_server_unexport (self->object_manager, path);
+
+   g_list_store_remove (self->objs, pos);
+@@ -388,6 +443,7 @@ calls_dbus_manager_dispose (GObject *object)
+         break;
+
+       path = g_dbus_object_get_object_path (G_DBUS_OBJECT (obj));
++      g_object_set_data (G_OBJECT (obj), "audio-export", NULL);
+       g_dbus_object_manager_server_unexport (self->object_manager, path);
+     }
+   }
+diff --git a/src/calls-ui-call-data.c b/src/calls-ui-call-data.c
+index 1a64765..72e3033 100644
+--- a/src/calls-ui-call-data.c
++++ b/src/calls-ui-call-data.c
+@@ -744,9 +744,12 @@ calls_ui_call_data_constructed (GObject *object)
+     g_object_set_data_full (object, "calls-set-held", g_object_ref (hold), g_object_unref);
+
+   audio = g_object_get_data (G_OBJECT (self->call), "calls-a22x-audio");
+-  if (audio)
++  if (audio && g_variant_is_of_type (audio, G_VARIANT_TYPE ("(soo)"))) {
+     g_object_set_data_full (object, "calls-a22x-audio",
+                             g_variant_ref (audio), (GDestroyNotify) g_variant_unref);
++    g_object_set_data_full (object, "cui-audio-actions",
++                            g_simple_action_group_new (), g_object_unref);
++  }
+
+   if (g_object_get_data (G_OBJECT (self->call), "calls-a22x-leg")) {
+     GSimpleAction *context =
+diff --git a/subprojects/libcall-ui/src/cui-a22x-audio.inc b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+index 2afa75b..213a996 100644
+--- a/subprojects/libcall-ui/src/cui-a22x-audio.inc
++++ b/subprojects/libcall-ui/src/cui-a22x-audio.inc
+@@ -176,6 +176,25 @@ audio_controls_current (CuiCallDisplay *self)
+ }
+
+
++static void
++publish_audio_control (CuiCallDisplay  *self,
++                       const char      *name,
++                       GtkToggleButton *button,
++                       GVariant        *state)
++{
++  GAction *action;
++  g_autoptr (GVariant) value = g_variant_ref_sink (state);
++
++  action = g_action_map_lookup_action (G_ACTION_MAP (self->audio_actions), name);
++  if (!action)
++    return;
++
++  g_simple_action_set_state (G_SIMPLE_ACTION (action), value);
++  g_simple_action_set_enabled (G_SIMPLE_ACTION (action),
++                               gtk_widget_is_sensitive (GTK_WIDGET (button)));
++}
++
++
+ static void
+ update_audio_route (CuiCallDisplay *self)
+ {
+@@ -254,6 +273,16 @@ update_audio_route (CuiCallDisplay *self)
+                                 single && requested && active && !blocked && !speaker);
+   gtk_widget_set_sensitive (button, enabled);
+   self->audio_syncing = FALSE;
++  if (self->audio_actions) {
++    publish_audio_control (self, "speaker", self->speaker,
++                           g_variant_new_boolean (controls && speaker));
++    publish_audio_control (self, "mute", self->mute,
++                           g_variant_new_boolean (controls && mute));
++    publish_audio_control (self, "bluetooth", self->audio_route,
++                           g_variant_new ("(bbbss)", available, requested,
++                                          gtk_toggle_button_get_active (self->audio_route),
++                                          label, hint));
++  }
+ }
+
+
+@@ -386,11 +415,68 @@ route_proxy_ready_cb (GObject      *source,
+ }
+
+
++/* A remote client can ask for an explicit new value, never change the
++ * displayed state. Only the controller can confirm an audio route. */
++static void
++ignore_audio_state (GSimpleAction *action,
++                    GVariant      *state,
++                    gpointer       unused)
++{
++}
++
++
++static void
++activate_audio_control (GSimpleAction  *action,
++                        GVariant       *parameter,
++                        CuiCallDisplay *self)
++{
++  const char *name = g_action_get_name (G_ACTION (action));
++  GtkToggleButton *button;
++  gboolean wanted;
++
++  if (!self->audio_actions || self->audio_syncing ||
++      g_action_map_lookup_action (G_ACTION_MAP (self->audio_actions), name) != G_ACTION (action) ||
++      !parameter || !g_variant_is_of_type (parameter, G_VARIANT_TYPE_BOOLEAN))
++    return;
++
++  update_audio_route (self);
++  if (!g_action_get_enabled (G_ACTION (action)))
++    return;
++
++  wanted = g_variant_get_boolean (parameter);
++  if (g_str_equal (name, "bluetooth")) {
++    if (wanted != self->bt_requested)
++      audio_route_toggled_cb (self->audio_route, self);
++    return;
++  }
++
++  button = g_str_equal (name, "speaker") ? self->speaker : self->mute;
++  if (wanted != gtk_toggle_button_get_active (button))
++    route_control (self, button, wanted);
++}
++
++
++static void
++add_audio_control (CuiCallDisplay *self,
++                   const char     *name,
++                   GVariant       *state)
++{
++  g_autoptr (GSimpleAction) action =
++    g_simple_action_new_stateful (name, G_VARIANT_TYPE_BOOLEAN, state);
++
++  g_simple_action_set_enabled (action, FALSE);
++  g_signal_connect (action, "change-state", G_CALLBACK (ignore_audio_state), NULL);
++  g_signal_connect_object (action, "activate", G_CALLBACK (activate_audio_control), self, 0);
++  g_action_map_add_action (G_ACTION_MAP (self->audio_actions), G_ACTION (action));
++}
++
++
+ static void
+ watch_audio_route (CuiCallDisplay *self,
+                    CuiCall        *call)
+ {
+   GVariant *identity = g_object_get_data (G_OBJECT (call), "calls-a22x-audio");
++  GSimpleActionGroup *actions = g_object_get_data (G_OBJECT (call), "cui-audio-actions");
+   const char *modem;
+   /* Invalidation revokes the capability immediately. Retaining a cached
+    * value during a failed Get would keep the previous route clickable. */
+@@ -401,6 +487,13 @@ watch_audio_route (CuiCallDisplay *self,
+
+   self->audio_identity = g_variant_ref (identity);
+   self->audio_lifetime = g_cancellable_new ();
++  if (actions && !g_action_group_has_action (G_ACTION_GROUP (actions), "bluetooth")) {
++    self->audio_actions = g_object_ref (actions);
++    add_audio_control (self, "speaker", g_variant_new_boolean (FALSE));
++    add_audio_control (self, "mute", g_variant_new_boolean (FALSE));
++    add_audio_control (self, "bluetooth",
++                       g_variant_new ("(bbbss)", FALSE, FALSE, FALSE, "", ""));
++  }
+   g_variant_get_child (identity, 1, "&o", &modem);
+   /* GDBusProxy performs GetAll and tracks owner changes. Never route a
+    * previous display to the next owner, even if it reuses an object path. */
+@@ -430,6 +523,12 @@ clear_audio_route (CuiCallDisplay *self)
+   self->audio_pending = 0;
+   self->bt_pending = self->bt_requested = self->bt_failed = FALSE;
+   update_audio_route (self);
++  if (self->audio_actions) {
++    g_action_map_remove_action (G_ACTION_MAP (self->audio_actions), "speaker");
++    g_action_map_remove_action (G_ACTION_MAP (self->audio_actions), "mute");
++    g_action_map_remove_action (G_ACTION_MAP (self->audio_actions), "bluetooth");
++    g_clear_object (&self->audio_actions);
++  }
+   g_clear_pointer (&self->audio_identity, g_variant_unref);
+   self->audio_bound = self->audio_expired = FALSE;
+   /* A display can be reused for a generic call. Restore libcallaudio. */
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+index 006d74d..45f109e 100644
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -64,6 +64,7 @@ struct _CuiCallDisplay {
+   GtkImage               *audio_route_icon;
+   GtkLabel               *audio_route_label;
+   GVariant               *audio_identity;
++  GSimpleActionGroup     *audio_actions;
+   GDBusProxy             *audio_proxy;
+   GDBusProxy             *voice_proxy;
+   GCancellable           *audio_lifetime;
