@@ -301,6 +301,9 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
                 layout(token)
                 state(2, 0, 0, 0, 0, 1, 0, 0)
                 assert ui.ask("T+") == "hidden"
+                if token in {"4", "5", "6", "7", "9", "B"}:
+                    assert ui.ask("d1") == ui.ask("d2") == "unavailable"
+                    read_only()
                 print("PASS editor hidden, no personalisation for", description, flush=True)
 
             layout("1")
@@ -541,7 +544,7 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
         for locks, count, line in (("35", 2, 1), ("53", 2, 1), ("23", 1, 2), ("54", 1, 1)):
             f.environment["A22X_UI_SYNTHETIC_LOCKS"] = locks
             with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
-                view(ui, count, f"Line {line}")
+                view(ui, count, "-" if locks == "23" else f"Line {line}")
                 assert not network.writes and not network.activations and not network.disconnections
             print("PASS local SIM lock states", locks, "available data profiles", count)
         del f.environment["A22X_UI_SYNTHETIC_LOCKS"]
@@ -549,7 +552,7 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
         with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
             view(ui, 2, "Line 1")
             f.line(1, 9, "pin")
-            view(ui, 1, "Line 2")
+            view(ui, 1, "-")
             assert ui.ask("d2") == "unavailable"
             f.line(1, 10, "home")
             view(ui, 2, "Line 1")
@@ -625,7 +628,7 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
         devices[2].change_available(True)
         writes = len(network.writes)
         with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
-            view(ui, 2, "Line 1")
+            view(ui, 2, "-")
             assert ui.ask("d2") == "selected"
             view(ui, 2, "Line 2")
             written = {x[0]: x[1] for x in network.writes[writes:]}
@@ -675,12 +678,14 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
         working = profile("Mobile internet SIM2", 2, None, True, 1040, 1797000500)
         other = profile("Mobile internet", 1, None, True, 1050, 1796000000)
         wizard = profile("Provider wizard", 1, None, False, 1050)
-        unbound = [working, other, wizard]
+        working.settings["gsm"]["device-id"] = "fixture-line-2"
+        working.original = copy.deepcopy(working.settings)
+        shared = [working, other, wizard]
         first = network.device(modems[1], hyper)
-        first.extra.extend(unbound)
+        first.extra.extend(shared)
         # The wizard profile bound to SIM 2 is listed first on its modem.
         second = network.device(modems[2], congstar)
-        second.extra.extend(unbound)
+        second.extra.extend(shared)
         # A real active device must notify a transition to DISCONNECTED.
         # Keeping state 30 with an ActiveConnection can leave the row on
         # and make two "toggle" commands issue two disconnects.
@@ -713,14 +718,22 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
                 assert p.settings["connection"]["autoconnect"] == p.original["connection"]["autoconnect"]
             untouched(other, wizard)
             assert not network.activations and not network.disconnections
-            print("PASS data line choice uses the active unbound SIM 2 profile, wizard demoted")
+            print("PASS data line choice uses the active device-bound SIM 2 profile, wizard demoted")
+            # A policy changed externally must survive a later, unrelated
+            # data toggle. Update both the remote version and libnm cache.
+            from settings_nm_fixture import CON
+            working.settings["gsm"]["home-only"] = False
+            working.version += 1
+            working.PropertiesChanged(CON, {"VersionId": T(working.version)}, [])
+            working.Updated()
+            view(ui, 2, "Line 2")
             writes = len(network.writes)
             assert ui.ask("D2") == "data"
             wait(lambda: network.disconnections)
             # Wait for the client's view of NM, not just the method call
             # on our fake service. Turning data back on now needs approval.
             def off():
-                return ui.ask("s").startswith("state 2 1 device-settings 0:Line 1|")
+                return ui.ask("s").startswith("state 2 1 device-settings 0:-|")
 
             wait(off)
             assert network.disconnections == [second.number]
@@ -740,11 +753,221 @@ def exercise(build, native, program, *, line_schema=None, editor_only=False):
             assert [n for n, *_ in network.writes[writes:]] == [working.number, working.number]
             # libnm may omit the default true value in the wire format.
             assert working.settings["connection"].get("autoconnect", True)
+            assert all(not update["gsm"].get("home-only", False) for _, update, *_ in network.writes[writes:])
+            print("PASS data toggles preserve an externally updated roaming policy")
             assert congstar.settings["connection"]["autoconnect"] == congstar.original["connection"]["autoconnect"]
             assert hyper.settings["connection"]["autoconnect"] == hyper.original["connection"]["autoconnect"]
             untouched(other, wizard)
             print("PASS SIM 2 data switch acts only on its working profile and only on SIM 2")
         network.bus.close()
+
+    def exercise_bound_data(f):
+        """Profile selection uses modem/subscription bindings, never profile names or recency alone."""
+        import copy
+        from settings_nm_fixture import T
+
+        network = Network(f)
+        f.line(1, 8, "home")
+        f.line(2, 14, "roaming")
+        objects = f.mm(MROOT, OM, "GetManagedObjects")
+
+        def make(slot, metric):
+            profile = network.add(slot)
+            profile.settings["connection"]["autoconnect"] = True
+            for family in ("ipv4", "ipv6"):
+                ip = profile.settings[family]
+                ip["route-metric"] = type(ip["route-metric"])(metric)
+            return profile
+
+        first = make(1, 1040)
+        second = make(2, 1050)
+        second.settings["gsm"]["home-only"] = False
+        devices = []
+        for slot, profile in enumerate((first, second), 1):
+            modem = next(path for path, obj in objects.items()
+                         if MODEM in obj and obj[MODEM]["Model"] == f"Line {slot}")
+            devices.append(network.device(modem, profile))
+        # An available profile may be unrelated to the current subscription.
+        foreign, mismatched, bare, wrong_port = [make(2, 1040) for _ in range(4)]
+        foreign.settings["gsm"]["device-id"] = "fixture-other-device"
+        mismatched.settings["gsm"]["sim-id"] = "fixture-subscription-A"
+        bare.settings["gsm"].pop("device-id")
+        bare.settings["connection"]["timestamp"] = T(999)
+        wrong_port.settings["connection"]["interface-name"] = "unrelated0"
+        for device in devices:
+            device.extra.extend((foreign, mismatched, bare, wrong_port))
+        original = [copy.deepcopy(p.settings) for p in network.profiles]
+
+        def restore():
+            assert not network.activations and not network.disconnections
+            for p, prev in zip(network.profiles, original, strict=True):
+                p.settings = copy.deepcopy(prev)
+                p.version += 1
+            network.writes.clear()
+
+        def view(ui, n, chosen):
+            row = ui.snap()
+            assert row.startswith(f"state 2 {n} device-settings {int(n > 1)}:{chosen}|"), row
+
+        def expect_preference(ipv6):
+            with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+                view(ui, 2, "Line 1")
+                assert not network.writes
+                assert ui.ask("d2") == "selected"
+                view(ui, 2, "Line 2")
+                assert [n for n, *_ in network.writes] == [second.number, first.number]
+                for n, updated, flags, options in network.writes:
+                    assert int(flags) == 65 and int(options["version-id"]) == network.profiles[n - 1].version - 1
+                    expected = copy.deepcopy(before[n - 1])
+                    for family in (("ipv4", "ipv6") if ipv6 else ("ipv4",)):
+                        expected[family].update({"route-metric": 1040 if n == 2 else 1050,
+                                                 "dns-priority": 115 if n == 2 else 120})
+                    assert updated == expected
+                assert all(p.settings == s for p, s in zip(network.profiles[2:], original[2:], strict=True))
+                assert not network.activations and not network.disconnections
+            with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+                view(ui, 2, "Line 2")
+                assert len(network.writes) == 2
+            restore()
+
+        before = copy.deepcopy(original)
+        expect_preference(True)
+        print("PASS device-only bindings 1040/1050, fresh process, unrelated profiles and roaming unchanged")
+        for p in (first, second):
+            p.settings["ipv6"]["method"] = "disabled"
+        before = [copy.deepcopy(p.settings) for p in network.profiles]
+        expect_preference(False)
+        print("PASS disabled IPv6 remains unchanged when choosing an IPv4 data line")
+
+        def reject(label, count=1):
+            with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+                view(ui, count, "-")
+                assert ui.ask("d1") == "unavailable"
+                assert ui.ask("d2") == "unavailable"
+                view(ui, count, "-")
+                assert not network.writes and not network.activations and not network.disconnections
+            print("PASS no data write for", label, flush=True)
+
+        first.settings["gsm"].pop("device-id")
+        first.settings["connection"]["timestamp"] = T(100)
+        reject("unbound recent profile and sole remaining low metric")
+        restore()
+        first.settings["gsm"].pop("device-id")
+        first.settings["connection"]["interface-name"] = "fake1"
+        reject("port without GSM binding")
+        restore()
+        first.settings["gsm"]["sim-id"] = "fixture-subscription-B"
+        reject("conflicting modem and SIM bindings")
+        restore()
+        first.settings["connection"]["interface-name"] = "wrong0"
+        reject("conflicting interface binding")
+        restore()
+        for ip in ("ipv4", "ipv6"):
+            metric = first.settings[ip]["route-metric"]
+            first.settings[ip]["route-metric"] = type(metric)(1039)
+        reject("nearby route metric is not preferred")
+        restore()
+        first.settings["ipv6"]["route-metric"] = second.settings["ipv6"]["route-metric"]
+        reject("disagreeing IPv4 and IPv6 priorities")
+        restore()
+        first.settings["ipv4"]["method"] = "disabled"
+        reject("IPv6 only with stale high metric in disabled IPv4")
+        for family in ("ipv4", "ipv6"):
+            second.settings[family]["route-metric"] = first.settings[family]["route-metric"]
+        reject("a hidden stale high must not imply a confirmed winner on another modem")
+        restore()
+        first.settings.pop("ipv4")
+        reject("IPv6 without any IPv4 settings")
+        restore()
+        devices[0].state = 100
+        network.activate(devices[0], bare)
+        reject("active unbound profile, no fallback to another available one")
+        devices[0].active = None
+        devices[0].state = 30
+        for active in network.actives:
+            active.remove_from_connection()
+        network.actives.clear()
+        devices[1].state = 100
+        network.activate(devices[1], first)
+        reject("profile active on another device", 0)
+        devices[1].active = None
+        devices[1].state = 30
+        for active in network.actives:
+            active.remove_from_connection()
+        network.actives.clear()
+        duplicate = make(1, 1040)
+        reject("a hidden bound profile influencing the service")
+        devices[0].extra.append(duplicate)
+        reject("two equally eligible bound profiles")
+        first.settings["connection"]["timestamp"] = T(100)
+        duplicate.settings["connection"]["timestamp"] = T(100)
+        reject("two bound profiles with the same last use")
+        duplicate.settings["connection"]["timestamp"] = T(101)
+        reject("two used profiles, recency alone cannot identify the intended profile")
+        devices[0].extra.remove(duplicate)
+        network.remove(duplicate)
+        restore()
+
+        # The last read is normally skipped for writes. Even this profile
+        # can become stale while the promoted one is already prepared.
+        for ip in ("ipv4", "ipv6"):
+            first.settings[ip]["route-metric"] = second.settings[ip]["route-metric"]
+            first.settings[ip]["dns-priority"] = 120
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            view(ui, 2, "-")
+            first.delay = True
+            assert ui.ask("d2") == "selected"
+            wait(lambda: first.pending)
+            first.settings["connection"]["interface-name"] = "rebound0"
+            first.release()
+            view(ui, 2, "-")
+            assert not network.writes
+        restore()
+        print("PASS stale last GetSettings of an already low profile aborts before promotion")
+
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            view(ui, 2, "Line 1")
+            second.delay = True
+            assert ui.ask("d2") == "selected"
+            wait(lambda: second.pending)
+            duplicate = make(1, 1040)
+            devices[0].extra.append(duplicate)
+            devices[0].change_available(True)
+            view(ui, 1, "-")
+            second.release()
+            view(ui, 1, "-")
+            assert not network.writes
+        devices[0].extra.remove(duplicate)
+        network.remove(duplicate)
+        restore()
+        print("PASS ambiguous profile appearing during preflight aborts before any write")
+        # No stale approval if NM bumps the version while a user is
+        # reading the confirmation dialog, even if its path is unchanged.
+        from settings_nm_fixture import CON
+        second.settings["connection"]["autoconnect"] = False
+        f.environment["A22X_UI_PROFILE_WINDOW"] = "1"
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            view(ui, 1, "Line 1")
+            assert ui.ask("D2") == "data"
+            wait(lambda: ui.ask("W?") == "confirm")
+            second.version += 1
+            second.PropertiesChanged(CON, {"VersionId": T(second.version)}, [])
+            second.Updated()
+            view(ui, 1, "Line 1")
+            assert ui.ask("W+") == "responded"
+            wait(lambda: ui.ask("W?") == "closed")
+            view(ui, 1, "Line 1")
+            assert not network.writes
+        restore()
+        print("PASS a stale approval cannot enable or promote a revised profile")
+        assert tuple(f.test("Stats")) == (0, 0)
+        assert tuple(f.test("SmsCounts")) == (0, 0, 0)
+        network.bus.close()
+
+    with fixture(program=program, start=False) as f:
+        f.command.append("--synthetic-subscriptions")
+        f.start()
+        exercise_bound_data(f)
 
     for known in (False, True):
         with fixture(program=program, start=False) as f:
