@@ -26,6 +26,174 @@ cc_window_get_navigation_view (CcWindow *window)
 static GMainLoop *loop;
 static CcWwanPanel *panel;
 
+#ifdef TEST_SIM_EDITOR
+/* Run only after main has verified the two private bus addresses and the
+ * replay owner. Change cached topology on the test process's proxies only.
+ * Never set a SIM identifier, a subscriber property or an NM setting. */
+static GtkWidget *test_window;
+static char layout;
+
+static void
+test_layout (MMManager *manager, char mode)
+{
+    g_autolist(GDBusObject) objects = g_dbus_object_manager_get_objects (G_DBUS_OBJECT_MANAGER (manager));
+    guint seen = 0;
+
+    g_assert_nonnull (strchr ("0123456789AB", mode));
+    for (GList *l = objects; l; l = l->next) {
+        MMModem *modem = MM_IS_OBJECT (l->data) ? mm_object_peek_modem (l->data) : NULL;
+        const char *map[] = { "/", "/", NULL };
+        const char *invalidated[] = { NULL };
+        const char *sim;
+        guint index, primary, count = 2;
+        g_autofree char *model = NULL;
+        g_autoptr(GVariant) slots = NULL;
+        g_autoptr(GVariant) changed = NULL;
+        GVariantBuilder delta;
+
+        if (!modem)
+            continue;
+        index = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (modem), "test-index"));
+        if (!index) {
+            const char *label = mm_modem_get_model (modem);
+            g_assert_true (g_strcmp0 (label, "Line 1") == 0 || g_strcmp0 (label, "Line 2") == 0);
+            index = g_str_equal (label, "Line 1") ? 1 : 2;
+            g_object_set_data (G_OBJECT (modem), "test-index", GUINT_TO_POINTER (index));
+        }
+        seen |= 1u << (index - 1);
+        sim = mm_modem_get_sim_path (modem);
+        g_assert_true (sim && !g_str_equal (sim, "/"));
+        model = g_strdup_printf (mode == '8' ? "Legacy SIM %u" : "Line %u", index);
+        primary = mode == '2' ? 3 - index : index;
+        if (mode == '3' || mode == '8' || (mode == '7' && index == 2)) {
+            primary = 1;
+            count = 1; /* A legacy service does not identify a physical slot. */
+        } else if (mode == '4') {
+            primary = 1; /* Conflicting positions across modems. */
+        }
+        map[primary - 1] = sim;
+        if (mode == '0') {
+            primary = 0;
+            count = 0;
+        } else if (index == 2) {
+            if (mode == '5' || mode == 'A') {
+                map[0] = sim;
+                map[1] = "/"; /* The primary slot does not contain Sim. */
+            } else if (mode == '6') {
+                map[0] = sim; /* Ambiguous mapping within a modem. */
+            } else if (mode == '9') {
+                primary = 0;
+            } else if (mode == 'B') {
+                primary = 3;
+            }
+        }
+        slots = g_variant_ref_sink (g_variant_new_objv (map, count));
+        g_dbus_proxy_set_cached_property (G_DBUS_PROXY (modem), "Model", g_variant_new_string (model));
+        g_dbus_proxy_set_cached_property (G_DBUS_PROXY (modem), "PrimarySimSlot", g_variant_new_uint32 (primary));
+        g_dbus_proxy_set_cached_property (G_DBUS_PROXY (modem), "SimSlots", count ? slots : NULL);
+        if (!panel || mode == 'A')
+            continue; /* Save must also validate the current cache before a redraw. */
+        g_variant_builder_init (&delta, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add (&delta, "{sv}", "PrimarySimSlot", g_variant_new_uint32 (primary));
+        g_variant_builder_add (&delta, "{sv}", "SimSlots", slots);
+        changed = g_variant_ref_sink (g_variant_builder_end (&delta));
+        /* Local proxy changes are not forwarded from the bus. Notify
+         * both the generated proxy cache and the real panel observer. */
+        g_signal_emit_by_name (modem, "g-properties-changed", changed, invalidated);
+        g_signal_emit_by_name (manager, "interface-proxy-properties-changed",
+                               l->data, modem, changed, invalidated);
+    }
+    g_assert_cmpuint (seen, ==, 3);
+    layout = mode;
+}
+
+/* Return a bit mask, never raw profile data or subscriber details. */
+static guint
+test_label (CcWwanDevice *device, const char *label, gboolean same)
+{
+    const char *model = cc_wwan_device_get_model (device);
+    guint index = g_strcmp0 (model, "Line 1") == 0 ? 1 : 2;
+    guint slot = layout == '2' ? 3 - index : index;
+
+    const char *second = same ? "🔵 SIM 2 · Дім" : "🟢 SIM 2 · Робота";
+
+    if (g_strcmp0 (label, slot == 1 ? "🔵 SIM 1 · Дім" : second) == 0)
+        return 1u << (slot - 1);
+    if (label && (strstr (label, "Дім") || strstr (label, "Робота") ||
+                  strstr (label, "🔵") || strstr (label, "🟢")))
+        return 4; /* A style was applied to the wrong line. */
+    return 0;
+}
+
+static void
+test_editor_command (char cmd)
+{
+    AdwDialog *visible = adw_window_get_visible_dialog (ADW_WINDOW (test_window));
+    LineEditor *edit = visible ? g_object_get_data (G_OBJECT (visible), "line-editor") : NULL;
+    gboolean shown = panel->line_manager && gtk_widget_get_visible (panel->line_manager) &&
+                     gtk_widget_get_mapped (panel->line_manager);
+
+    if (cmd == '?') {
+        g_autoptr(GSettings) prefs = a22x_line_styles ();
+        g_autofree char *name1 = g_settings_get_string (prefs, "sim1-name");
+        g_autofree char *name2 = g_settings_get_string (prefs, "sim2-name");
+        guint first = g_settings_get_uint (prefs, "sim1-color");
+        guint second = g_settings_get_uint (prefs, "sim2-color");
+        guint stored = !*name1 && !*name2 && !first && !second ? 0 :
+            g_str_equal (name1, "Дім") && g_str_equal (name2, "Робота") && first == 1 && second == 2 ? 1 :
+            g_str_equal (name1, "Дім") && g_str_equal (name2, "Дім") && first == 1 && second == 1 ? 3 : 2;
+        guint pages = 0, choices = 0;
+        GListModel *rows = adw_combo_row_get_model (ADW_COMBO_ROW (panel->data_list_row));
+
+        for (GtkWidget *child = gtk_widget_get_first_child (GTK_WIDGET (panel->devices_stack)); child;
+             child = gtk_widget_get_next_sibling (child)) {
+            CcWwanDevice *device = cc_wwan_device_page_get_device (CC_WWAN_DEVICE_PAGE (child));
+            GtkStackPage *page = gtk_stack_get_page (panel->devices_stack, child);
+            pages |= test_label (device, gtk_stack_page_get_title (page), stored == 3);
+        }
+        for (guint i = 0; i < g_list_model_get_n_items (rows); i++) {
+            g_autoptr(GObject) item = g_list_model_get_item (rows, i);
+            CcWwanDevice *device = g_object_get_data (item, "device");
+            if (device)
+                choices |= test_label (device, gtk_string_object_get_string (GTK_STRING_OBJECT (item)), stored == 3);
+        }
+        printf ("@editor %u %d %d %d %d %u %u %u\n",
+                g_list_model_get_n_items (G_LIST_MODEL (panel->devices)), shown, edit != NULL,
+                edit && adw_alert_dialog_get_response_enabled (edit->dialog, "save"),
+                edit && gtk_widget_get_visible (edit->hint), stored, pages, choices);
+        return;
+    }
+    if (cmd == '+') {
+        if (shown) {
+            GtkListBoxRow *row = gtk_list_box_get_row_at_index (GTK_LIST_BOX (panel->line_manager), 0);
+            g_assert_true (ADW_IS_ACTION_ROW (row));
+            adw_action_row_activate (ADW_ACTION_ROW (row));
+        }
+        puts (shown ? "@activated" : "@hidden");
+        return;
+    }
+    g_assert_nonnull (edit);
+    if (cmd == 's' || cmd == 'c') {
+        g_object_ref (visible);
+        g_signal_emit_by_name (visible, "response", cmd == 's' ? "save" : "cancel");
+        adw_dialog_force_close (visible);
+        g_object_unref (visible);
+    } else if (cmd == '=') {
+        for (guint i = 0; i < 2; i++) {
+            gtk_editable_set_text (GTK_EDITABLE (edit->names[i]), "Дім");
+            adw_combo_row_set_selected (edit->colors[i], 1);
+        }
+    } else {
+        g_assert_nonnull (strchr ("nixz", cmd));
+        gtk_editable_set_text (GTK_EDITABLE (edit->names[0]), cmd == 'n' ? "  Дім  " : cmd == 'z' ? "" : "Зміна");
+        gtk_editable_set_text (GTK_EDITABLE (edit->names[1]), cmd == 'i' ? "<bad>" : cmd == 'z' ? "" : "Робота");
+        adw_combo_row_set_selected (edit->colors[0], cmd == 'z' ? 0 : cmd == 'n' ? 1 : 4);
+        adw_combo_row_set_selected (edit->colors[1], cmd == 'z' ? 0 : 2);
+    }
+    puts ("@done");
+}
+#endif
+
 static GVariant *
 owner (GDBusConnection *bus, const char *name)
 {
@@ -42,6 +210,14 @@ command (GIOChannel *channel, GIOCondition condition, gpointer unused)
         g_main_loop_quit (loop);
         return G_SOURCE_REMOVE;
     }
+#ifdef TEST_SIM_EDITOR
+    if (test_window && line[0] == 'T') {
+        test_editor_command (line[1]);
+    } else if (test_window && line[0] == 'P') {
+        test_layout (panel->mm_manager, line[1]);
+        puts ("@layout");
+    } else
+#endif
     if (line[0] == 'd') {
         gboolean done = FALSE;
         g_autofree char *model = g_strdup_printf ("Line %c", line[1]);
@@ -150,17 +326,38 @@ main (void)
     cc_object_storage_initialize ();
     manager = mm_manager_new_sync (bus, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START, NULL, &error);
     g_assert_no_error (error);
+#ifdef TEST_SIM_EDITOR
+    if (g_getenv ("A22X_UI_SYNTHETIC_SLOTS"))
+        test_layout (manager, '1');
+#endif
     network = nm_client_new (NULL, &error);
     g_assert_no_error (error);
     cc_object_storage_add_object (CC_OBJECT_MMMANAGER, manager);
     cc_object_storage_add_object (CC_OBJECT_NMCLIENT, network);
     panel = g_object_ref_sink (g_object_new (CC_TYPE_WWAN_PANEL, NULL));
+#ifdef TEST_SIM_EDITOR
+    if (g_getenv ("A22X_UI_SYNTHETIC_SLOTS")) {
+        GtkWidget *nav = adw_navigation_view_new ();
+
+        g_assert_nonnull (panel->line_styles);
+        test_window = adw_window_new ();
+        gtk_window_set_default_size (GTK_WINDOW (test_window), 390, 700);
+        adw_navigation_page_set_title (ADW_NAVIGATION_PAGE (panel), "WWAN");
+        adw_navigation_view_add (ADW_NAVIGATION_VIEW (nav), ADW_NAVIGATION_PAGE (panel));
+        adw_window_set_content (ADW_WINDOW (test_window), nav);
+        gtk_window_present (GTK_WINDOW (test_window));
+    }
+#endif
     loop = g_main_loop_new (NULL, FALSE);
     input = g_io_channel_unix_new (0);
     g_io_add_watch (input, G_IO_IN | G_IO_HUP, command, NULL);
     puts ("@ready");
     fflush (stdout);
     g_main_loop_run (loop);
+#ifdef TEST_SIM_EDITOR
+    if (test_window)
+        gtk_window_destroy (GTK_WINDOW (test_window));
+#endif
     g_clear_object (&panel);
     cc_object_storage_destroy ();
     g_main_loop_unref (loop);

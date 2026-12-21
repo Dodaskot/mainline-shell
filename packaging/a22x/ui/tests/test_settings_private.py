@@ -16,7 +16,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parent
 
 
-def compile_panel(src, out):
+def compile_panel(src, out, *, editor=False):
     version = re.search(r"version\s*:\s*'([0-9.]+)'", (src / "meson.build").read_text())[1]
     variant = version.split(".")[0]
     if variant not in ("48", "50", "51"):
@@ -73,6 +73,8 @@ def compile_panel(src, out):
     flags.extend(pkg("--cflags"))
     if variant != "51":
         flags.append("-DOLDER_SHELL")
+    if editor:
+        flags.append("-DTEST_SIM_EDITOR")
     objects = []
     sources = [
         *sorted(ww.glob("*.c")),
@@ -99,7 +101,7 @@ def compile_panel(src, out):
     run("cc", "-Wl,--gc-sections", *objects, *pkg("--libs"), "-o", out / "settings-client")
 
 
-def exercise(build, native, program):
+def exercise(build, native, program, *, line_schema=None, editor_only=False):
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(native / "tests"))
     from gi.repository import GLib
@@ -198,6 +200,166 @@ def exercise(build, native, program):
                 return
             select.select([], [], [], 0.003)
         raise TimeoutError("profile did not respond")
+
+    def exercise_editor(f):
+        """Use physical slot paths on local MM proxies; keep all NM state read-only."""
+        import copy
+
+        network = Network(f)
+        f.line(2, 14, "roaming")
+        f.line(1, 8, "home")
+        objects = f.mm(MROOT, OM, "GetManagedObjects")
+        profiles = []
+        for slot in (1, 2):
+            path = next(p for p, iface in objects.items()
+                        if MODEM in iface and iface[MODEM]["Model"] == f"Line {slot}")
+            profile = network.add(slot, sim="fixture-subscription-" + ("A" if slot == 1 else "B"))
+            profile.settings["connection"]["autoconnect"] = True
+            for ip in ("ipv4", "ipv6"):
+                profile.settings[ip]["route-metric"] = type(profile.settings[ip]["route-metric"])(
+                    1040 if slot == 1 else 1050
+                )
+            network.device(path, profile)
+            profiles.append((profile, copy.deepcopy(profile.settings)))
+
+        def read_only():
+            tick()
+            assert not network.writes and not network.activations and not network.disconnections
+            assert all(p.settings == snapshot for p, snapshot in profiles)
+            assert set(network.requests) <= {
+                "GetManagedObjects", "GetSettings", "GetPermissions", "GetAll", "Get", "Introspect",
+            }
+            assert tuple(f.test("Stats")) == (0, 0)
+            assert tuple(f.test("SmsCounts")) == (0, 0, 0)
+
+        f.environment["A22X_UI_SYNTHETIC_SLOTS"] = "1"
+        f.environment["GSETTINGS_SCHEMA_DIR"] = str(line_schema)
+        f.environment["LC_ALL"] = "C.UTF-8"
+        f.environment["LANGUAGE"] = "C"
+        with tempfile.TemporaryDirectory() as home, client(f, home) as ui:
+            def snapshot():
+                fields = ui.ask("T?").split()
+                assert fields[0] == "editor"
+                return tuple(map(int, fields[1:]))
+
+            def state(*want):
+                # Device count, visible row, open dialog, save enabled, error
+                # hint, saved style state, matching pages, matching data rows.
+                deadline = time.monotonic() + 6
+                while time.monotonic() < deadline:
+                    current = snapshot()
+                    if all(expected is None or value == expected
+                           for value, expected in zip(current, want)):
+                        read_only()
+                        return
+                    select.select([], [], [], 0.02)
+                raise AssertionError(("editor", current, want))
+
+            def open_dialog():
+                assert ui.ask("T+") == "activated"
+                state(2, 1, 1, 0, 0)
+
+            def edit(command):
+                assert ui.ask("T" + command) == "done"
+
+            def layout(token):
+                assert ui.ask("P" + token) == "layout"
+
+            state(2, 1, 0, 0, 0, 0, 0, 0)
+            open_dialog()
+            edit("i")
+            state(2, 1, 1, 0, 1, 0, 0, 0)
+            edit("s")  # Even a forced save cannot partially commit a rejected name.
+            state(2, 1, 0, 0, 0, 0, 0, 0)
+            open_dialog()
+            edit("n")
+            state(2, 1, 1, 1, 0, 0, 0, 0)
+            edit("c")
+            state(2, 1, 0, 0, 0, 0, 0, 0)
+            print("PASS editor invalid name and cancel keep all four keys unchanged", flush=True)
+
+            open_dialog()
+            edit("n")
+            edit("s")
+            state(2, 1, 0, 0, 0, 1, 3, 3)
+            print("PASS editor both names and colours, trim, pages and data selector", flush=True)
+            layout("2")
+            state(2, 1, 0, 0, 0, 1, 3, 3)
+            print("PASS editor reversed physical slots override discovery and model order", flush=True)
+
+            for token, description in (
+                ("0", "no slot properties"),
+                ("3", "single-slot legacy map"),
+                ("4", "two modems claim the same primary"),
+                ("5", "primary points away from the active SIM"),
+                ("6", "active SIM path occurs twice"),
+                ("7", "partial slot information"),
+                ("8", "legacy model labels only"),
+                ("9", "missing primary"),
+                ("B", "primary out of range"),
+            ):
+                layout(token)
+                state(2, 0, 0, 0, 0, 1, 0, 0)
+                assert ui.ask("T+") == "hidden"
+                print("PASS editor hidden, no personalisation for", description, flush=True)
+
+            layout("1")
+            state(2, 1, 0, 0, 0, 1, 3, 3)
+            open_dialog()
+            edit("x")
+            layout("A")  # Local cache changed before the notification.
+            edit("s")
+            state(2, None, 0, 0, 0, 1)
+            print("PASS editor checks the current cached paths before a save", flush=True)
+
+            layout("1")
+            state(2, 1, 0, 0, 0, 1, 3, 3)
+            open_dialog()
+            edit("x")
+            f.line(2, 15, "absent")
+            state(1, 0, 1)
+            edit("s")
+            state(1, 0, 0, 0, 0, 1)
+            print("PASS editor lost line cannot commit an open edit", flush=True)
+
+            f.line(2, 16, "home")
+            state(2)
+            layout("1")
+            state(2, 1, 0, 0, 0, 1, 3, 3)
+            open_dialog()
+            edit("x")
+            f.line(2, 17, "absent")
+            state(1, 0, 1)
+            f.line(2, 18, "home")
+            state(2)
+            layout("1")
+            state(2, 1, 1)
+            edit("s")
+            state(2, 1, 0, 0, 0, 1, 3, 3)
+            print("PASS editor same paths and slots after hotplug reject a stale dialog", flush=True)
+
+            open_dialog()
+            edit("=")
+            edit("s")
+            state(2, 1, 0, 0, 0, 3, 3, 3)
+            print("PASS editor equal names and colours keep distinct numeric slots", flush=True)
+
+            open_dialog()
+            edit("z")
+            edit("s")
+            state(2, 1, 0, 0, 0, 0, 0, 0)
+        read_only()
+        assert {"GetManagedObjects", "GetSettings"} <= set(network.requests)
+        print("PASS editor reset, NM and MM read-only throughout", flush=True)
+        network.bus.close()
+
+    if line_schema:
+        with fixture(program=program, start=False) as f:
+            f.command.append("--synthetic-subscriptions")
+            f.start()
+            exercise_editor(f)
+        if editor_only:
+            return
 
     def exercise_roaming(f):
         network = Network(f)
@@ -588,13 +750,20 @@ def main():
     parser.add_argument(
         "--program", type=Path, help="opt-in replay binary with synthetic subscriptions"
     )
+    parser.add_argument("--line-schema", type=Path, help="directory with compiled MobileLines test schema")
+    parser.add_argument("--editor-only", action="store_true", help="run only the SIM editor scenarios")
     args = parser.parse_args()
+    if args.editor_only and not args.line_schema:
+        parser.error("--editor-only needs --line-schema")
+    if args.line_schema and not (args.line_schema / "gschemas.compiled").is_file():
+        parser.error("compiled test schema missing")
     if not __debug__:
         raise RuntimeError("Run without -O so test assertions remain active")
     with tempfile.TemporaryDirectory() as output:
         build = Path(output)
-        compile_panel(args.source.resolve(), build)
-        exercise(build, args.native.resolve(), args.program.resolve() if args.program else None)
+        compile_panel(args.source.resolve(), build, editor=bool(args.line_schema))
+        exercise(build, args.native.resolve(), args.program.resolve() if args.program else None,
+                 line_schema=args.line_schema.resolve() if args.line_schema else None, editor_only=args.editor_only)
 
 
 if __name__ == "__main__":
