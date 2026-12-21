@@ -20,3 +20,13 @@
 0039-a22x-record-store-detach-manager-signals.patch
 0040-a22x-calls-disable-incoming-request-during-dispatch.patch
 0041-a22x-call-ui-track-incoming-decision-availability.patch
+0042-a22x-call-window-allow-small-allocation.patch
+0043-a22x-call-ui-fit-controls-on-short-screens.patch
+0044-a22x-call-window-use-compact-controls-on-short-screens.patch
+0045-a22x-calls-keep-reason-in-view.patch
+0046-a22x-new-call-fit-mobile-width.patch
+0047-a22x-call-ui-dialpad-limit-insets.patch
+0048-a22x-call-window-ellipsize-peer-label.patch
+0049-a22x-call-ui-translate-controls-in-library.patch
+0050-a22x-call-ui-translate-encryption-status.patch
+0051-a22x-call-ui-translate-audio-route.patch

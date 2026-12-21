@@ -1,0 +1,68 @@
+--- a/subprojects/libcall-ui/po/uk.po
++++ b/subprojects/libcall-ui/po/uk.po
+@@ -156,3 +156,55 @@
+ #: src/cui-dialpad.ui:44
+ msgid "Call that phone number"
+ msgstr "Подзвонити за цим номером"
++
++#: src/cui-a22x-audio.inc:224
++msgid "Blocked"
++msgstr "Заблоковано"
++
++#: src/cui-a22x-audio.inc:227
++msgid "Bluetooth"
++msgstr "Bluetooth"
++
++#: src/cui-a22x-audio.inc:225
++msgid "Bluetooth audio release was not confirmed"
++msgstr "Вимкнення звуку через Bluetooth не підтверджено"
++
++#: src/cui-a22x-audio.inc:234
++msgid "Bluetooth audio request failed"
++msgstr "Не вдалося ввімкнути звук через Bluetooth"
++
++#: src/cui-a22x-audio.inc:228
++msgid "Bluetooth requires one active call"
++msgstr "Для Bluetooth потрібен один активний виклик"
++
++#: src/cui-a22x-audio.inc:240
++msgid "Cancel Bluetooth audio"
++msgstr "Скасувати підключення звуку через Bluetooth"
++
++#: src/cui-a22x-audio.inc:236
++msgid "Connected"
++msgstr "З’єднано"
++
++#: src/cui-a22x-audio.inc:230
++msgid "Connecting"
++msgstr "З’єднання"
++
++#: src/cui-a22x-audio.inc:237
++msgid "Disconnect Bluetooth audio"
++msgstr "Вимкнути звук через Bluetooth"
++
++#: src/cui-a22x-audio.inc:233
++msgid "Failed"
++msgstr "Помилка"
++
++#: src/cui-a22x-audio.inc:230
++msgid "Stopping"
++msgstr "Зупинення"
++
++#: src/cui-a22x-audio.inc:243
++msgid "Use Bluetooth audio"
++msgstr "Увімкнути звук через Bluetooth"
++
++#: src/cui-a22x-audio.inc:231
++msgid "Waiting for the audio controller"
++msgstr "Очікуємо на відповідь контролера звуку"
+--- a/subprojects/libcall-ui/po/POTFILES.in
++++ b/subprojects/libcall-ui/po/POTFILES.in
+@@ -1,6 +1,7 @@
+ # List of source files containing translatable strings.
+ src/cui-call.c
+ src/cui-call-display.c
++src/cui-a22x-audio.inc
+ src/cui-call-display.ui
+ src/cui-dialpad.ui
+ src/cui-encryption-indicator.ui

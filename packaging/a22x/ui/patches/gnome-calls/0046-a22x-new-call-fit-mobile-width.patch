@@ -1,0 +1,19 @@
+--- a/src/ui/new-call-box.ui
++++ b/src/ui/new-call-box.ui
+@@ -8,13 +8,13 @@
+         <property name="child">
+           <object class="GtkBox" id="child">
+             <property name="hexpand">True</property>
+-            <property name="margin-start">24</property>
+-            <property name="margin-end">24</property>
++            <property name="margin-start">8</property>
++            <property name="margin-end">8</property>
+             <property name="margin_top">6</property>
+             <property name="orientation">vertical</property>
+             <child>
+               <object class="AdwClamp">
+-                <property name="orientation">vertical</property>
++                <property name="orientation">horizontal</property>
+                 <child>
+                   <object class="GtkBox">
+                     <property name="orientation">vertical</property>

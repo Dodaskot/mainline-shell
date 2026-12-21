@@ -1,0 +1,21 @@
+--- a/src/calls-call-window.c
++++ b/src/calls-call-window.c
+@@ -218,8 +218,16 @@
+     gtk_widget_set_visible (GTK_WIDGET (self->reply_sms), reply_target (self) != NULL);
+   }
+   gtk_widget_set_visible (GTK_WIDGET (self->other_call), label != NULL);
+-  if (label)
++  if (label) {
++    GtkWidget *text;
++
+     gtk_button_set_label (self->other_call, label);
++    gtk_widget_set_tooltip_text (GTK_WIDGET (self->other_call), label);
++    text = gtk_button_get_child (self->other_call);
++    if (GTK_IS_LABEL (text)) {
++      gtk_label_set_ellipsize (GTK_LABEL (text), PANGO_ELLIPSIZE_END);
++    }
++  }
+ }
+
+
+--
