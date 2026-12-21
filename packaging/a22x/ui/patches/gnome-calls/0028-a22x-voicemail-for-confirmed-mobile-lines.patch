@@ -1,0 +1,1056 @@
+Description: Show voicemail and allow explicit session-only access per confirmed line
+ Use versioned, read-only MWI from the same MM owner as GetMobileLines.
+ Keep unknown separate from clear, refuse mismatched epochs, mask the
+ access number and revalidate the selected voice line before each dial.
+ Keep the group hidden on systems lacking the optional API.
+ Use weak references for mailbox and delayed call removal.
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/plugins/provider/mm/calls-mm-call.c b/plugins/provider/mm/calls-mm-call.c
+index cea28fbe3f07b273808bd3821c4618ca2ad60cb3..e8b8e51ed2f89f182aa7849a21b27dd9613d9829 100644
+--- a/plugins/provider/mm/calls-mm-call.c
++++ b/plugins/provider/mm/calls-mm-call.c
+@@ -321,14 +321,9 @@ constructed (GObject *object)
+   path = mm_call_get_path (self->mm_call);
+
+   if (direction == MM_CALL_DIRECTION_UNKNOWN)
+-    g_debug ("New call (%s) with '%s'",
+-             path, number);
++    g_debug ("New call (%s)", path);
+   else
+-    g_debug ("New %s call (%s) %s %s",
+-             outgoing ? "outgoing" : "incoming",
+-             path,
+-             outgoing ? "to" : "from",
+-             number);
++    g_debug ("New %s call (%s)", outgoing ? "outgoing" : "incoming", path);
+
+   G_OBJECT_CLASS (calls_mm_call_parent_class)->constructed (object);
+ }
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index fbee8951de875556629ab4975eeb26a20e7c6209..d7143ee02aff042518d17a8da0a1caa177754e2d 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -35,4 +35,5 @@
+ plugins/provider/sip/sip-account-widget.ui
+ src/calls-manager.c
+ src/calls-new-call-box.c
++src/calls-voicemail.inc
+ plugins/provider/mm/calls-mm-origin.c
+diff --git a/po/uk.po b/po/uk.po
+index 6868caaeefbfff614d1f2cd6b55ec6621ba12bc1..a9a1d54a634d8d69aad9f74455a753ad76c993e8 100644
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -768,3 +768,53 @@ msgstr "Утримуваний виклик"
+
+ msgid "View other call"
+ msgstr "Інший виклик"
++
++msgid "Voicemail"
++msgstr "Голосова пошта"
++
++msgid "Voicemail status unavailable"
++msgstr "Стан голосової пошти невідомий"
++
++msgid "No new voicemail"
++msgstr "Нових голосових повідомлень немає"
++
++msgid "New voicemail"
++msgstr "Є нові голосові повідомлення"
++
++msgid "255+ new voicemail messages"
++msgstr "255+ нових голосових повідомлень"
++
++msgid "New voicemail on both lines"
++msgstr "Нові голосові повідомлення на обох лініях"
++
++msgid "Check each line or set an access number"
++msgstr "Перевірте лінії або вкажіть номер доступу"
++
++msgid "Voicemail access number"
++msgstr "Номер доступу до голосової пошти"
++
++msgid "Enter the voicemail access number without a passcode. Calls keeps it only for this line in this session."
++msgstr "Введіть номер голосової пошти без коду доступу. Номер діятиме для цієї лінії до завершення сеансу."
++
++msgid "Voicemail access could not be verified. Check the line."
++msgstr "Не вдалося підтвердити доступ до голосової пошти. Перевірте лінію."
++
++msgid "Set voicemail number"
++msgstr "Вказати номер голосової пошти"
++
++msgid "Call voicemail"
++msgstr "Подзвонити на голосову пошту"
++
++msgid "_Remove"
++msgstr "_Вилучити"
++
++msgid "_Save"
++msgstr "_Зберегти"
++
++#, c-format
++msgid "%d new voicemail message"
++msgid_plural "%d new voicemail messages"
++msgstr[0] "%d нове голосове повідомлення"
++msgstr[1] "%d нові голосові повідомлення"
++msgstr[2] "%d нових голосових повідомлень"
++msgstr[3] "%d нове голосове повідомлення"
+diff --git a/src/calls-emergency-call-types.c b/src/calls-emergency-call-types.c
+index 44a9a6dae3d00d582f76b31b11e4be1c55c7761b..839cff46df6af7da5a845dc83410ee553c284ea3 100644
+--- a/src/calls-emergency-call-types.c
++++ b/src/calls-emergency-call-types.c
+@@ -355,6 +355,20 @@ flags_to_string (CallsEmergencyCallTypeFlags flags)
+ }
+
+
++/* Never offer a built-in emergency destination as a saved mailbox,
++ * even when a line has not yet supplied its country or emergency list. */
++gboolean
++calls_emergency_call_types_is_builtin (const char *number)
++{
++  g_return_val_if_fail (number != NULL, FALSE);
++  for (guint i = 0; i < G_N_ELEMENTS (emergency_number_types); i++)
++    for (guint j = 0; j < G_N_ELEMENTS (emergency_number_types[i].numbers); j++)
++      if (!g_strcmp0 (number, emergency_number_types[i].numbers[j].number))
++        return TRUE;
++  return FALSE;
++}
++
++
+ char *
+ calls_emergency_call_type_get_name (const char *lookup, const char *country_code)
+ {
+diff --git a/src/calls-emergency-call-types.h b/src/calls-emergency-call-types.h
+index 3ca05f9ecd9f64b1b8f187f95e408d0c3119965a..a2beb0c23cd4d2a0874a63eb88cbe006f210c627 100644
+--- a/src/calls-emergency-call-types.h
++++ b/src/calls-emergency-call-types.h
+@@ -52,5 +52,6 @@ void                           calls_emergency_call_country_data_free (CallsEmer
+
+ void  calls_emergency_call_types_init (const char *dbfilename);
+ void  calls_emergency_call_types_destroy (void);
++gboolean calls_emergency_call_types_is_builtin (const char *number);
+ char *calls_emergency_call_type_get_name (const char *number, const char *country_code);
+ GStrv calls_emergency_call_types_get_numbers_by_country_code (const char *country_code);
+diff --git a/src/calls-manager.c b/src/calls-manager.c
+index b2ca9e72b303b1f39c01567874464b58ec7ef21a..2619ed4c668d93cfd5e5732f76c632e7ebe20dcd 100644
+--- a/src/calls-manager.c
++++ b/src/calls-manager.c
+@@ -293,31 +293,39 @@ add_call (CallsManager *self, CallsCall *call, CallsOrigin *origin)
+
+
+ struct CallsRemoveData {
+-  CallsManager *manager;
+-  CallsCall    *call;
++  GWeakRef manager;
++  GWeakRef call;
+ };
+
+
++static void
++calls_remove_data_free (gpointer user_data)
++{
++  struct CallsRemoveData *data = user_data;
++
++  g_weak_ref_clear (&data->call);
++  g_weak_ref_clear (&data->manager);
++  g_free (data);
++}
++
++
+ static gboolean
+-on_remove_delayed (struct CallsRemoveData *data)
++on_remove_delayed (gpointer user_data)
+ {
++  struct CallsRemoveData *data = user_data;
++  g_autoptr (CallsManager) manager = g_weak_ref_get (&data->manager);
++  g_autoptr (CallsCall) call = g_weak_ref_get (&data->call);
+   CallsUiCallData *call_data;
+
+-  g_assert (CALLS_IS_MANAGER (data->manager));
+-  g_assert (CALLS_IS_CALL (data->call));
+-
+-  call_data = g_hash_table_lookup (data->manager->calls, data->call);
+-  if (!call_data) {
+-    g_warning ("Could not find call %s in UI call hash table",
+-               calls_call_get_id (data->call));
+-  } else {
+-    g_signal_emit (data->manager, signals[UI_CALL_REMOVED], 0, call_data);
+-    g_hash_table_remove (data->manager->calls, data->call);
+-    refresh_call_contexts (data->manager);
+-  }
+-
+-  g_free (data);
++  if (!manager || !call || !manager->calls)
++    return G_SOURCE_REMOVE;
+
++  call_data = g_hash_table_lookup (manager->calls, call);
++  if (call_data) {
++    g_signal_emit (manager, signals[UI_CALL_REMOVED], 0, call_data);
++    g_hash_table_remove (manager->calls, call);
++    refresh_call_contexts (manager);
++  }
+   return G_SOURCE_REMOVE;
+ }
+
+@@ -333,15 +341,14 @@ remove_call (CallsManager *self, CallsCall *call, gchar *reason, CallsOrigin *or
+   g_return_if_fail (CALLS_IS_CALL (call));
+
+   data = g_new (struct CallsRemoveData, 1);
+-  data->manager = self;
+-  data->call = call;
++  g_weak_ref_init (&data->manager, self);
++  g_weak_ref_init (&data->call, call);
+
+   /** Having the delay centrally managed makes sure our UI
+    *  and the DBus side stays consistent
+    */
+-  g_timeout_add (DELAY_CALL_REMOVE_MS,
+-                 G_SOURCE_FUNC (on_remove_delayed),
+-                 data);
++  g_timeout_add_full (G_PRIORITY_DEFAULT, DELAY_CALL_REMOVE_MS,
++                      on_remove_delayed, data, calls_remove_data_free);
+
+   /* Notify that remote side hung up */
+   if (!calls_call_get_we_hung_up (call) && lfb_is_initted ()) {
+@@ -797,7 +804,7 @@ calls_manager_hang_up_all_calls (CallsManager *self)
+
+     for (node = calls; node; node = node->next) {
+       call = node->data;
+-      g_debug ("Hanging up on call %s", calls_call_get_name (call));
++      g_debug ("Hanging up on a call");
+       calls_call_hang_up (call);
+     }
+   }
+diff --git a/src/calls-new-call-box.c b/src/calls-new-call-box.c
+index aaddadf4bf903c7fd068c86a46535da9f81516a4..70aa27ab9ffce150684b790e2a1818f387928c1f 100644
+--- a/src/calls-new-call-box.c
++++ b/src/calls-new-call-box.c
+@@ -25,6 +25,7 @@
+ #define G_LOG_DOMAIN "CallsNewCallBox"
+
+ #include "calls-account.h"
++#include "calls-emergency-call-types.h"
+ #include "calls-main-window.h"
+ #include "calls-manager.h"
+ #include "calls-message-source.h"
+@@ -45,6 +46,8 @@ enum {
+ };
+ static GParamSpec *props[PROP_LAST_PROP];
+
++typedef struct _MailView MailView;
++
+ struct _CallsNewCallBox {
+   AdwBin        parent_instance;
+
+@@ -58,6 +61,9 @@ struct _CallsNewCallBox {
+   GtkButton    *dial_result;
+
+   AdwSwitchRow *voice_default;
++  GtkListBox *mailbox;
++  AdwExpanderRow *mail_group;
++  MailView *mail;
+   GSettings    *preferences;
+   GSettings    *defaults;
+   guint64       dial_revision;
+@@ -155,6 +161,8 @@ shared_voice_key (CallsOrigin *origin)
+     line_authority_key (auth, auth->modem, LINE_VOICE) : NULL;
+ }
+
++#include "calls-voicemail.inc"
++
+ static void
+ shared_voice_changed (CallsNewCallBox *self)
+ {
+@@ -476,6 +484,7 @@ origin_count_changed_cb (CallsNewCallBox *self)
+                           count > 1 || (count && (!index || self->explicit_choice || *key)));
+   gtk_widget_set_sensitive (GTK_WIDGET (self->dialpad), count > 0);
+   rebuild_line_menu (self, count, use_default ? preferred : 0, use_default ? matches : 0);
++  mail_update (self);
+   self->rebuilding = FALSE;
+ }
+
+@@ -503,6 +512,7 @@ static void
+ on_main_window_closed (CallsNewCallBox *self)
+ {
+   self->dial_revision++;
++  mail_close_editor (self->mail);
+   cui_dialpad_set_number (self->dialpad, "");
+   gtk_editable_set_text (GTK_EDITABLE (self->address_entry), "");
+ }
+@@ -513,6 +523,7 @@ calls_new_call_box_init (CallsNewCallBox *self)
+   GListModel *origins;
+
+   gtk_widget_init_template (GTK_WIDGET (self));
++  mail_init (self);
+
+   origins = calls_manager_get_origins (calls_manager_get_default ());
+   self->preferences = g_settings_new ("org.gnome.Calls");
+@@ -549,6 +560,7 @@ calls_new_call_box_dispose (GObject *object)
+   if (self->chooser)
+     adw_dialog_force_close (self->chooser);
+   g_clear_weak_pointer (&self->chooser);
++  g_clear_pointer (&self->mail, mail_dispose);
+   clear_choices (self);
+   self->dial_revision++;
+   g_clear_object (&self->preferences);
+@@ -579,6 +591,8 @@ calls_new_call_box_class_init (CallsNewCallBoxClass *klass)
+   gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, origin_list_box);
+   gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, origin_list);
+   gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, voice_default);
++  gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, mailbox);
++  gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, mail_group);
+   gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, dialpad);
+   gtk_widget_class_bind_template_child (widget_class, CallsNewCallBox, address_entry);
+   gtk_widget_class_bind_template_callback (widget_class, address_activate_cb);
+diff --git a/src/calls-voicemail.inc b/src/calls-voicemail.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..f702ec5a8b75c9d0ebad955b7e6a7bba40e918b1
+--- /dev/null
++++ b/src/calls-voicemail.inc
+@@ -0,0 +1,705 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Private part of CallsNewCallBox. The mailbox status comes from MM.
++ * A manually entered access number belongs only to one live session. */
++typedef struct {
++  AdwActionRow *row;
++  GtkButton *edit, *listen;
++  CallsOrigin *origin;
++  char *epoch, *number;
++  gboolean present, known, waiting;
++  gint count;
++} MailLine;
++
++struct _MailView {
++  GDBusConnection *bus;
++  GCancellable *cancel;
++  GVariant *lines;
++  char *owner;
++  guint subscription;
++  guint64 revision;
++  gboolean reading, again, dialing;
++  MailLine line[2];
++  AdwAlertDialog *dialog;
++  guint editing;
++};
++
++typedef struct {
++  GWeakRef box;
++  guint64 revision;
++  char *owner;
++  GVariant *body;
++} MailRead;
++
++typedef struct {
++  GWeakRef box;
++  guint64 revision, dial_revision;
++  guint index;
++} MailDial;
++
++static void mail_read (CallsNewCallBox *self);
++static gboolean origin_can_dial (CallsOrigin *origin, const char *target);
++
++
++static void
++mail_forget_number (MailLine *line)
++{
++  if (line->number) {
++    volatile char *p = line->number;
++
++    while (*p)
++      *p++ = 0;
++    g_clear_pointer (&line->number, g_free);
++  }
++}
++
++
++static void
++mail_clear_line (MailLine *line)
++{
++  mail_forget_number (line);
++  g_clear_object (&line->origin);
++  g_clear_pointer (&line->epoch, g_free);
++  line->present = FALSE;
++}
++
++
++static gboolean
++mail_current (MailView *view, MailLine *line)
++{
++  LineAuthority *auth = line->origin ? voice_authority (line->origin) : NULL;
++  g_autofree char *epoch = NULL;
++
++  if (!auth || auth->pending || !line->present || !line->epoch ||
++      auth->bus != view->bus || g_strcmp0 (auth->owner, view->owner))
++    return FALSE;
++  epoch = line_authority_key (auth, auth->modem, LINE_EPOCH);
++  return !g_strcmp0 (line->epoch, epoch);
++}
++
++
++/* Only a plain telephone address. Refuse MMI, USSD, service modifiers,
++ * emergency destinations and post-dial instructions such as passcodes. */
++static gboolean
++mail_address_valid (CallsNewCallBox *self, const char *value)
++{
++  const char *digits;
++
++  if (!value || !self->choices)
++    return FALSE;
++  digits = *value == '+' ? value + 1 : value;
++  if (strlen (digits) < 3 || strlen (digits) > 15 ||
++      (*value == '+' && *digits == '0') ||
++      calls_emergency_call_types_is_builtin (digits))
++    return FALSE;
++  for (const char *p = digits; *p; p++)
++    if (!g_ascii_isdigit (*p))
++      return FALSE;
++
++  for (guint i = 0; i < self->choices->len; i++) {
++    CallsOrigin *origin = self->choices->pdata[i];
++    g_auto (GStrv) emergency = calls_origin_get_emergency_numbers (origin);
++
++    for (guint j = 0; emergency && emergency[j]; j++) {
++      const char *id = emergency[j];
++
++      if (!g_strcmp0 (*id == '+' ? id + 1 : id, digits))
++        return FALSE;
++    }
++  }
++  return TRUE;
++}
++
++
++static gboolean
++mail_can_listen (CallsNewCallBox *self, MailLine *line)
++{
++  g_autoptr (GList) calls = calls_manager_get_calls (calls_manager_get_default ());
++  g_autofree char *key = NULL;
++
++  if (!mail_current (self->mail, line) || !mail_address_valid (self, line->number) ||
++      !origin_can_dial (line->origin, line->number))
++    return FALSE;
++  for (GList *it = calls; it; it = it->next) {
++    if (cui_call_get_state (CUI_CALL (it->data)) != CUI_CALL_STATE_DISCONNECTED)
++      return FALSE;
++  }
++  key = shared_voice_key (line->origin);
++  return !!key;
++}
++
++
++static char *
++mail_status (MailLine *line)
++{
++  if (!line->known)
++    return g_strdup (_("Voicemail status unavailable"));
++  if (!line->waiting)
++    return g_strdup (_("No new voicemail"));
++  if (line->count < 0)
++    return g_strdup (_("New voicemail"));
++  if (line->count == 255)
++    return g_strdup (_("255+ new voicemail messages"));
++  return g_strdup_printf (ngettext ("%d new voicemail message",
++                                    "%d new voicemail messages", line->count), line->count);
++}
++
++
++static void
++mail_render (CallsNewCallBox *self)
++{
++  MailView *view = self->mail;
++  guint visible = 0, waiting = 0;
++  MailLine *last = NULL, *only = NULL;
++  g_autofree char *subtitle = NULL;
++
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++    MailLine *line = &view->line[i];
++    gboolean present = mail_current (view, line);
++    g_autofree char *name = NULL;
++    g_autofree char *status = NULL;
++
++    gtk_widget_set_visible (GTK_WIDGET (line->row), present);
++    if (!present)
++      continue;
++
++    name = calls_origin_get_name (line->origin);
++    status = mail_status (line);
++    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (line->row), name ?: _("Line"));
++    adw_action_row_set_subtitle (line->row, status);
++    gtk_widget_set_sensitive (GTK_WIDGET (line->listen), !view->dialing && mail_can_listen (self, line));
++    gtk_widget_set_sensitive (GTK_WIDGET (line->edit), !view->dialing);
++    only = line;
++    visible++;
++    if (line->waiting) {
++      waiting++;
++      last = line;
++    }
++  }
++
++  if (waiting == 1) {
++    g_autofree char *name = calls_origin_get_name (last->origin);
++    g_autofree char *status = mail_status (last);
++
++    subtitle = g_strjoin (" · ", name ?: _("Line"), status, NULL);
++  } else if (waiting > 1) {
++    subtitle = g_strdup (_("New voicemail on both lines"));
++  } else if (visible == 1) {
++    subtitle = mail_status (only);
++  } else {
++    subtitle = g_strdup (_("Check each line or set an access number"));
++  }
++
++  adw_expander_row_set_subtitle (self->mail_group, subtitle);
++  gtk_widget_set_visible (GTK_WIDGET (self->mailbox), visible > 0);
++}
++
++
++static void
++mail_close_editor (MailView *view)
++{
++  if (view && view->dialog) {
++    AdwAlertDialog *dialog = view->dialog;
++
++    g_clear_weak_pointer (&view->dialog);
++    gtk_editable_set_text (GTK_EDITABLE (adw_alert_dialog_get_extra_child (dialog)), "");
++    adw_dialog_force_close (ADW_DIALOG (dialog));
++  }
++}
++
++
++static void
++mail_edit_changed (CallsNewCallBox *self, GtkEditable *entry)
++{
++  MailView *view = self->mail;
++
++  if (view && view->dialog &&
++      adw_alert_dialog_get_extra_child (view->dialog) == GTK_WIDGET (entry))
++    adw_alert_dialog_set_response_enabled (view->dialog, "save",
++                                          mail_address_valid (self, gtk_editable_get_text (entry)));
++}
++
++
++static void
++mail_response (CallsNewCallBox *self, const char *response, AdwAlertDialog *dialog)
++{
++  MailView *view = self->mail;
++  GtkEditable *entry;
++  MailLine *line;
++
++  if (!view || view->dialog != dialog)
++    return;
++  g_clear_weak_pointer (&view->dialog);
++  entry = GTK_EDITABLE (adw_alert_dialog_get_extra_child (dialog));
++  line = &view->line[view->editing];
++
++  if (mail_current (view, line)) {
++    if (g_str_equal (response, "save") && mail_address_valid (self, gtk_editable_get_text (entry))) {
++      mail_forget_number (line);
++      line->number = g_strdup (gtk_editable_get_text (entry));
++    } else if (g_str_equal (response, "remove")) {
++      mail_forget_number (line);
++    }
++  }
++  gtk_editable_set_text (entry, "");
++  mail_render (self);
++}
++
++
++static void
++mail_edit (CallsNewCallBox *self, GtkButton *button)
++{
++  MailView *view = self->mail;
++
++  if (!view || view->dialing || view->dialog || self->chooser)
++    return;
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++    MailLine *line = &view->line[i];
++    GtkWidget *entry;
++    GtkEditable *delegate;
++    AdwAlertDialog *dialog;
++    g_autofree char *name = NULL;
++
++    if (line->edit != button || !mail_current (view, line))
++      continue;
++
++    self->dial_revision++;
++    name = calls_origin_get_name (line->origin);
++    dialog = ADW_ALERT_DIALOG (adw_alert_dialog_new (name ?: _("Voicemail"),
++                             _("Enter the voicemail access number without a passcode. "
++                               "Calls keeps it only for this line in this session.")));
++    adw_alert_dialog_set_heading_use_markup (dialog, FALSE);
++    entry = gtk_password_entry_new ();
++    delegate = gtk_editable_get_delegate (GTK_EDITABLE (entry));
++    if (GTK_IS_TEXT (delegate)) {
++      gtk_text_set_input_purpose (GTK_TEXT (delegate), GTK_INPUT_PURPOSE_PHONE);
++      gtk_text_set_input_hints (GTK_TEXT (delegate), GTK_INPUT_HINT_PRIVATE |
++                                GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI);
++    }
++    gtk_password_entry_set_show_peek_icon (GTK_PASSWORD_ENTRY (entry), TRUE);
++    gtk_widget_set_tooltip_text (entry, _("Voicemail access number"));
++    gtk_accessible_update_property (GTK_ACCESSIBLE (entry), GTK_ACCESSIBLE_PROPERTY_LABEL,
++                                    _("Voicemail access number"), -1);
++    adw_alert_dialog_set_extra_child (dialog, entry);
++    adw_alert_dialog_add_response (dialog, "cancel", _("_Cancel"));
++    if (line->number)
++      adw_alert_dialog_add_response (dialog, "remove", _("_Remove"));
++    adw_alert_dialog_add_response (dialog, "save", _("_Save"));
++    adw_alert_dialog_set_response_enabled (dialog, "save", FALSE);
++    adw_alert_dialog_set_response_appearance (dialog, "save", ADW_RESPONSE_SUGGESTED);
++    adw_alert_dialog_set_close_response (dialog, "cancel");
++    view->editing = i;
++    g_set_weak_pointer (&view->dialog, dialog);
++    g_signal_connect_object (entry, "changed", G_CALLBACK (mail_edit_changed), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (dialog, "response", G_CALLBACK (mail_response), self, G_CONNECT_SWAPPED);
++    adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (self));
++    return;
++  }
++}
++
++
++/* A user click is consumed exactly once, after a fresh owner and epoch
++ * check. Neither the global default nor another valid SIM is a fallback. */
++static void
++mail_checked (gboolean current, gpointer data)
++{
++  MailDial *request = data;
++  g_autoptr (CallsNewCallBox) self = g_weak_ref_get (&request->box);
++
++  if (self && self->mail) {
++    MailView *view = self->mail;
++    MailLine *line = &view->line[request->index];
++
++    view->dialing = FALSE;
++    if (self->dial_revision == request->dial_revision && !self->rebuilding &&
++        !view->dialog && !self->chooser) {
++      if (current && view->revision == request->revision && mail_can_listen (self, line))
++        calls_origin_dial (line->origin, line->number);
++      else
++        calls_message_source_emit_message (CALLS_MESSAGE_SOURCE (calls_manager_get_default ()),
++                                          _("Voicemail access could not be verified. Check the line."),
++                                          GTK_MESSAGE_WARNING);
++    }
++    mail_render (self);
++  }
++  g_weak_ref_clear (&request->box);
++  g_free (request);
++}
++
++
++static void
++mail_listen (CallsNewCallBox *self, GtkButton *button)
++{
++  MailView *view = self->mail;
++
++  if (!view || view->dialing || view->dialog || self->chooser || self->rebuilding)
++    return;
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++    MailLine *line = &view->line[i];
++    MailDial *request;
++
++    if (line->listen != button || !mail_can_listen (self, line))
++      continue;
++    view->dialing = TRUE;
++    mail_render (self);
++    request = g_new0 (MailDial, 1);
++    g_weak_ref_init (&request->box, self);
++    request->revision = view->revision;
++    request->dial_revision = ++self->dial_revision;
++    request->index = i;
++    line_authority_read (voice_authority (line->origin), mail_checked, request);
++    return;
++  }
++}
++
++
++static void
++mail_invalidate (CallsNewCallBox *self)
++{
++  MailView *view = self->mail;
++
++  view->revision++;
++  mail_close_editor (view);
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++    MailLine *line = &view->line[i];
++
++    line->present = FALSE;
++    gtk_widget_set_visible (GTK_WIDGET (line->row), FALSE);
++    gtk_widget_set_sensitive (GTK_WIDGET (line->listen), FALSE);
++    gtk_widget_set_sensitive (GTK_WIDGET (line->edit), FALSE);
++  }
++  adw_expander_row_set_subtitle (self->mail_group, "");
++  gtk_widget_set_visible (GTK_WIDGET (self->mailbox), FALSE);
++}
++
++
++/* The dictionary is checked as a whole. A missing line or unknown MWI
++ * never means zero messages. No slot is derived from an object suffix. */
++static void
++mail_apply (CallsNewCallBox *self, GVariant *body)
++{
++  MailView *view = self->mail;
++  g_autoptr (GVariant) statuses = NULL;
++  GVariantIter iter;
++  const char *modem, *sim, *expected;
++  guint version, slot, mapped, flags, seen = 0;
++  guint64 epoch, generation;
++  gboolean known, waiting;
++  gint count;
++
++  if (!body || !view->lines || !g_variant_is_of_type (body, G_VARIANT_TYPE ("(ua{o(outbbi)})")))
++    return;
++  g_variant_get (body, "(u@a{o(outbbi)})", &version, &statuses);
++  if (version != 1 || g_variant_n_children (statuses) > 2)
++    return;
++  g_variant_iter_init (&iter, statuses);
++  while (g_variant_iter_next (&iter, "{&o(&outbbi)}", &modem, &sim, &slot, &epoch, &known, &waiting, &count)) {
++    MailLine *line;
++
++    if (slot < 1 || slot > 2 || (seen & (1u << slot)) ||
++        !g_variant_lookup (view->lines, modem, "(&outu)", &expected, &mapped, &generation, &flags) ||
++        slot != mapped || epoch != generation || g_strcmp0 (sim, expected) ||
++        count < -1 || count > 255 || (!known && (waiting || count != -1)) ||
++        (known && (waiting ? count == 0 : count != 0)))
++      return;
++
++    seen |= 1u << slot;
++    line = &view->line[slot - 1];
++    line->known = known;
++    line->waiting = waiting;
++    line->count = count;
++  }
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++)
++    view->line[i].present = view->line[i].origin && (seen & (1u << (i + 1)));
++  mail_render (self);
++}
++
++
++static void
++mail_read_done (MailRead *request, gboolean current)
++{
++  g_autoptr (CallsNewCallBox) self = g_weak_ref_get (&request->box);
++
++  if (self && self->mail) {
++    MailView *view = self->mail;
++
++    view->reading = FALSE;
++    if (current && request->revision == view->revision)
++      mail_apply (self, request->body);
++    if (view->again) {
++      view->again = FALSE;
++      mail_read (self);
++    }
++  }
++  g_weak_ref_clear (&request->box);
++  g_clear_pointer (&request->body, g_variant_unref);
++  g_free (request->owner);
++  g_free (request);
++}
++
++
++static void
++mail_owner_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  MailRead *request = data;
++  g_autoptr (GVariant) body = g_dbus_connection_call_finish (G_DBUS_CONNECTION (object), result, NULL);
++  const char *owner = NULL;
++
++  if (body)
++    g_variant_get (body, "(&s)", &owner);
++  mail_read_done (request, !g_strcmp0 (owner, request->owner));
++}
++
++
++static void
++mail_reply (GObject *object, GAsyncResult *result, gpointer data)
++{
++  MailRead *request = data;
++  g_autoptr (CallsNewCallBox) self = g_weak_ref_get (&request->box);
++  g_autoptr (GDBusMessage) reply =
++    g_dbus_connection_send_message_with_reply_finish (G_DBUS_CONNECTION (object), result, NULL);
++
++  if (!self || !self->mail || request->revision != self->mail->revision ||
++      !reply || g_dbus_message_get_message_type (reply) != G_DBUS_MESSAGE_TYPE_METHOD_RETURN ||
++      g_strcmp0 (g_dbus_message_get_sender (reply), request->owner) ||
++      !g_dbus_message_get_body (reply)) {
++    mail_read_done (request, FALSE);
++    return;
++  }
++  request->body = g_variant_ref (g_dbus_message_get_body (reply));
++  g_dbus_connection_call (G_DBUS_CONNECTION (object), "org.freedesktop.DBus", "/org/freedesktop/DBus",
++                          "org.freedesktop.DBus", "GetNameOwner", g_variant_new ("(s)", LINE_MM_NAME),
++                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
++                          1000, self->mail->cancel, mail_owner_reply, request);
++}
++
++
++static void
++mail_read (CallsNewCallBox *self)
++{
++  MailView *view = self->mail;
++  MailRead *request;
++  g_autoptr (GDBusMessage) call = NULL;
++
++  if (!view->owner || !view->lines)
++    return;
++  if (view->reading) {
++    view->again = TRUE;
++    return;
++  }
++
++  view->reading = TRUE;
++  request = g_new0 (MailRead, 1);
++  request->owner = g_strdup (view->owner);
++  request->revision = view->revision;
++  g_weak_ref_init (&request->box, self);
++  call = g_dbus_message_new_method_call (request->owner, LINE_MM_ROOT, LINE_AUTH_IFACE, "GetVoicemail");
++  g_dbus_message_set_flags (call, G_DBUS_MESSAGE_FLAGS_NO_AUTO_START);
++  g_dbus_connection_send_message_with_reply (view->bus, call, G_DBUS_SEND_MESSAGE_FLAGS_NONE,
++                                              1000, NULL, view->cancel, mail_reply, request);
++}
++
++
++static void
++mail_watch_free (gpointer data)
++{
++  GWeakRef *watch = data;
++
++  g_weak_ref_clear (watch);
++  g_free (watch);
++}
++
++
++static void
++mail_changed (GDBusConnection *bus, const char *owner, const char *path, const char *iface,
++              const char *name, GVariant *args, gpointer data)
++{
++  g_autoptr (CallsNewCallBox) self = g_weak_ref_get (data);
++  MailView *view = self ? self->mail : NULL;
++
++  if (!view || view->bus != bus || g_strcmp0 (owner, view->owner) ||
++      !g_variant_is_of_type (args, G_VARIANT_TYPE_UNIT))
++    return;
++  mail_invalidate (self);
++  mail_read (self);
++}
++
++
++static void
++mail_unwatch (MailView *view)
++{
++  if (view->subscription)
++    g_dbus_connection_signal_unsubscribe (view->bus, view->subscription);
++  view->subscription = 0;
++  g_clear_object (&view->bus);
++  g_clear_pointer (&view->owner, g_free);
++  g_clear_pointer (&view->lines, g_variant_unref);
++}
++
++
++/* GetMobileLines is a dictionary. Separate origin proxies can receive
++ * the same line set in different orders, especially after a refresh. */
++static gboolean
++mail_same_lines (GVariant *one, GVariant *two)
++{
++  GVariantIter iter;
++  const char *path;
++  GVariant *value;
++
++  if (!one || !two || g_variant_n_children (one) != g_variant_n_children (two))
++    return FALSE;
++  g_variant_iter_init (&iter, one);
++  while (g_variant_iter_next (&iter, "{&o@(outu)}", &path, &value)) {
++    g_autoptr (GVariant) other = g_variant_lookup_value (two, path, G_VARIANT_TYPE ("(outu)"));
++    gboolean equal = other && g_variant_equal (other, value);
++
++    g_variant_unref (value);
++    if (!equal)
++      return FALSE;
++  }
++  return TRUE;
++}
++
++
++static void
++mail_update (CallsNewCallBox *self)
++{
++  MailView *view = self->mail;
++  LineAuthority *source = NULL;
++  CallsOrigin *origins[2] = {NULL, NULL};
++  gboolean pending = FALSE, changed = FALSE;
++
++  for (guint i = 0; i < self->choices->len; i++) {
++    CallsOrigin *origin = self->choices->pdata[i];
++    LineAuthority *auth = voice_authority (origin);
++    g_autofree char *key = NULL;
++    guint slot;
++
++    if (!auth || !line_authority_live (auth, auth->modem))
++      continue;
++    if (auth->pending) {
++      pending = TRUE;
++      continue;
++    }
++    key = line_authority_key (auth, auth->modem, LINE_EPOCH);
++    if (!key || !g_variant_lookup (auth->lines, g_dbus_proxy_get_object_path (auth->modem),
++                                  "(&outu)", NULL, &slot, NULL, NULL))
++      continue;
++    if (origins[slot - 1] ||
++        (source && (auth->bus != source->bus || g_strcmp0 (auth->owner, source->owner) ||
++                    !mail_same_lines (auth->lines, source->lines)))) {
++      mail_invalidate (self);
++      mail_unwatch (view);
++      return;
++    }
++    source = auth;
++    origins[slot - 1] = origin;
++  }
++
++  if (pending) {
++    for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++      MailLine *line = &view->line[i];
++      LineAuthority *auth = line->origin ? voice_authority (line->origin) : NULL;
++
++      if (!auth || !line_authority_live (auth, auth->modem) ||
++          !g_ptr_array_find (self->choices, line->origin, NULL))
++        mail_clear_line (line);
++    }
++    mail_invalidate (self);
++    g_clear_pointer (&view->lines, g_variant_unref);
++    return;
++  }
++
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++    MailLine *line = &view->line[i];
++    LineAuthority *auth = origins[i] ? voice_authority (origins[i]) : NULL;
++    g_autofree char *key = auth ? line_authority_key (auth, auth->modem, LINE_EPOCH) : NULL;
++
++    if (line->origin == origins[i] && !g_strcmp0 (line->epoch, key))
++      continue;
++    mail_clear_line (line);
++    line->epoch = g_steal_pointer (&key);
++    g_set_object (&line->origin, origins[i]);
++    changed = TRUE;
++  }
++
++  if (!source) {
++    mail_invalidate (self);
++    mail_unwatch (view);
++    return;
++  }
++  if (view->bus != source->bus || g_strcmp0 (view->owner, source->owner)) {
++    GWeakRef *watch = g_new (GWeakRef, 1);
++
++    g_weak_ref_init (watch, self);
++    mail_unwatch (view);
++    view->bus = g_object_ref (source->bus);
++    view->owner = g_strdup (source->owner);
++    view->subscription = g_dbus_connection_signal_subscribe (view->bus, view->owner, LINE_AUTH_IFACE,
++                          "VoicemailChanged", LINE_MM_ROOT, NULL, G_DBUS_SIGNAL_FLAGS_NONE,
++                          mail_changed, watch, mail_watch_free);
++  }
++  if (!changed && view->lines && mail_same_lines (view->lines, source->lines)) {
++    mail_render (self);
++    return;
++  }
++  mail_invalidate (self);
++  g_clear_pointer (&view->lines, g_variant_unref);
++  view->lines = g_variant_ref (source->lines);
++  mail_read (self);
++}
++
++
++static void
++mail_calls_changed (CallsNewCallBox *self)
++{
++  if (self->mail && self->mail->lines)
++    mail_render (self);
++}
++
++
++static void
++mail_init (CallsNewCallBox *self)
++{
++  MailView *view = self->mail = g_new0 (MailView, 1);
++
++  view->cancel = g_cancellable_new ();
++  g_signal_connect_object (calls_manager_get_default (), "ui-call-added",
++                           G_CALLBACK (mail_calls_changed), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (calls_manager_get_default (), "ui-call-removed",
++                           G_CALLBACK (mail_calls_changed), self, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++) {
++    MailLine *line = &view->line[i];
++
++    line->row = ADW_ACTION_ROW (adw_action_row_new ());
++    adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (line->row), FALSE);
++    adw_action_row_set_title_lines (line->row, 1);
++    line->edit = GTK_BUTTON (gtk_button_new_from_icon_name ("document-edit-symbolic"));
++    line->listen = GTK_BUTTON (gtk_button_new_from_icon_name ("call-start-symbolic"));
++    gtk_widget_set_tooltip_text (GTK_WIDGET (line->edit), _("Set voicemail number"));
++    gtk_widget_set_tooltip_text (GTK_WIDGET (line->listen), _("Call voicemail"));
++    gtk_widget_set_valign (GTK_WIDGET (line->edit), GTK_ALIGN_CENTER);
++    gtk_widget_set_valign (GTK_WIDGET (line->listen), GTK_ALIGN_CENTER);
++    gtk_widget_add_css_class (GTK_WIDGET (line->edit), "flat");
++    gtk_widget_add_css_class (GTK_WIDGET (line->listen), "flat");
++    adw_action_row_add_suffix (line->row, GTK_WIDGET (line->edit));
++    adw_action_row_add_suffix (line->row, GTK_WIDGET (line->listen));
++    adw_expander_row_add_row (self->mail_group, GTK_WIDGET (line->row));
++    g_signal_connect_object (line->edit, "clicked", G_CALLBACK (mail_edit), self, G_CONNECT_SWAPPED);
++    g_signal_connect_object (line->listen, "clicked", G_CALLBACK (mail_listen), self, G_CONNECT_SWAPPED);
++  }
++}
++
++
++static void
++mail_dispose (MailView *view)
++{
++  if (!view)
++    return;
++  mail_close_editor (view);
++  mail_unwatch (view);
++  g_cancellable_cancel (view->cancel);
++  g_clear_object (&view->cancel);
++  for (guint i = 0; i < G_N_ELEMENTS (view->line); i++)
++    mail_clear_line (&view->line[i]);
++  g_free (view);
++}
+diff --git a/src/ui/new-call-box.ui b/src/ui/new-call-box.ui
+index d0924a5dad4932c8a3f735ba819f758ca8c70164..3ffa801f19e7f5f450b028d11980240df58e475b 100644
+--- a/src/ui/new-call-box.ui
++++ b/src/ui/new-call-box.ui
+@@ -37,6 +37,23 @@
+                         </child>
+                       </object>
+                     </child>
++                    <child>
++                      <object class="GtkListBox" id="mailbox">
++                        <property name="visible">False</property>
++                        <property name="selection-mode">none</property>
++                        <property name="margin-top">6</property>
++                        <style>
++                          <class name="boxed-list"/>
++                        </style>
++                        <child>
++                          <object class="AdwExpanderRow" id="mail_group">
++                            <property name="title" translatable="yes">Voicemail</property>
++                            <property name="use-markup">False</property>
++                            <property name="subtitle-lines">2</property>
++                          </object>
++                        </child>
++                      </object>
++                    </child>
+                     <child>
+                       <object class="GtkEntry" id="address_entry">
+                         <property name="visible" bind-source="CallsNewCallBox" bind-property="numeric-input-only" bind-flags="sync-create|invert-boolean"/>
+diff --git a/doc/calls-docs.xml b/doc/calls-docs.xml
+index a4cc774236cef8265806952ea191487e6c580982..3f414a2c5e34d8af21152c8a9b585a64e36c5914 100644
+--- a/doc/calls-docs.xml
++++ b/doc/calls-docs.xml
+@@ -64,6 +64,7 @@
+       <title>Utilities</title>
+       <xi:include href="xml/calls-log.xml"/>
+       <xi:include href="xml/mobile-line-authority.xml"/>
++      <xi:include href="xml/calls-emergency-call-types.xml"/>
+       <xi:include href="xml/calls-util.xml"/>
+       <refentry id="calls-supporting-types">
+         <refmeta>
