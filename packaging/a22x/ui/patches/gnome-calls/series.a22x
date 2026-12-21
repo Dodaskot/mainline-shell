@@ -74,3 +74,4 @@
 0093-a22x-release-sip-objects-on-dispose.patch
 0094-a22x-test-idempotent-sip-call-dispose.patch
 0095-a22x-release-the-plugin-and-codec-lists.patch
+0096-a22x-fit-mailbox-above-the-dial-pad.patch
