@@ -84,7 +84,7 @@ class NativeRecipes(unittest.TestCase):
         for item in ui.ITEMS:
             patches = ui.materialize_patches(item, self.work, True)
             spec = ui.fedora_recipe(fedora_source(item), item, patches)
-            self.assertIn("%{?dist}.a22x6", spec)
+            self.assertIn("%{?dist}.a22x7", spec)
             helper = "%{_libexecdir}/chatty-sim-contacts\n"
             self.assertEqual(spec.count(helper), int(item["source"] == "chatty"))
             self.assertLess(spec.index("mv generated"), spec.index("patch --forward"))
@@ -149,7 +149,7 @@ class NativeRecipes(unittest.TestCase):
                 )
             self.assertTrue(result.endswith(expected))
             self.assertIn("arch=(aarch64)", result)
-            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".6\n", result)
+            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".7\n", result)
             self.assertNotIn("git+", result)
             self.assertNotIn("SKIP", result)
             self.assertNotIn("git-checkout", result)

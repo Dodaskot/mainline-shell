@@ -61,8 +61,8 @@ both line preference schemas.
   and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
-  series before refreshing the source pins. Fedora uses a local `.a22x6`
-  release and Arch appends `.6` to pkgrel. Output packages are local,
+  series before refreshing the source pins. Fedora uses a local `.a22x7`
+  release and Arch appends `.7` to pkgrel. Output packages are local,
   unsigned test artifacts. Keep the matching install list and hashes with
   the files.
 * Phosh Mobile Settings comes from each distribution. The test selects GTK
@@ -299,9 +299,27 @@ The provider reads a changed caller ID from the call proxy.
 Run `meson test -C _build mm-call --print-errorlogs` in the patched
 Calls tree to exercise both paths on a private D-Bus instance.
 
+## Routing, lock screen and message status
+
+The mobile UI can use two published ModemManager objects that exchange
+the data role. The shell follows the connected bearer for its data
+indicator. A single modem with two switchable slots exposes one active
+line at a time. When the service disappears the shell clears the stale
+line and waits for fresh registration information.
+
+A call on the lock screen uses the audio controls exported by the Calls
+instance that owns that call. Both lines can offer Bluetooth, speaker
+and mute when the audio service provides the corresponding route.
+Switching a route still requires a working device and audio backend.
+
+Calls rechecks the selected line before placing a call or opening an
+SMS reply. The reply opens as a draft. Chatty distinguishes delivery
+reports using the line and message context. A sent message can remain
+unconfirmed when the network does not supply a final report.
+
 ## Dual-SIM labels and choices
 
-Revisions: Debian 11, Ubuntu 10, Fedora `.a22x6`, Arch `.6`. All four UI
+Local package revisions are Debian 12, Ubuntu 11, Fedora `.a22x7`, Arch `.7`. All four UI
 projects name a line "SIM n · Operator" and use the short "SIM n" where
 space is tight (call history, message bubbles, conversation list, the
 SIM button of Chats). The number is the primary slot when the modem
