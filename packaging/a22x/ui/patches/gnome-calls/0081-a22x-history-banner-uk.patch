@@ -1,0 +1,11 @@
+--- a/po/uk.po
++++ b/po/uk.po
+@@ -294,7 +294,5 @@
+ #: src/calls-main-window.c:320
+ msgid "Can't place calls: No modem or VoIP account available"
+-msgstr ""
+-"Не вдалося розмістити дзвінки: немає модема або облікового запису інтернет-"
+-"телефонії"
++msgstr "Для дзвінків потрібен модем або обліковий запис VoIP."
+
+ #: src/calls-main-window.c:322
