@@ -1,0 +1,27 @@
+diff --git a/subprojects/libcall-ui/src/cui-call-display.c b/subprojects/libcall-ui/src/cui-call-display.c
+--- a/subprojects/libcall-ui/src/cui-call-display.c
++++ b/subprojects/libcall-ui/src/cui-call-display.c
+@@ -307,5 +307,7 @@
+                             ready && self->offer_waiting && !self->restore_controls_id);
+-  if (!ready || !self->restore_controls_id)
++  if (!ready || !self->restore_controls_id) {
+     gtk_widget_set_sensitive (GTK_WIDGET (self->hang_up),
+-                              ready && !g_str_equal (mode, "checking") && !g_str_equal (mode, "gone"));
++                              ready && !g_str_equal (mode, "checking") &&
++                              !g_str_equal (mode, "gone"));
++  }
+
+@@ -314,3 +316,4 @@
+   gtk_widget_set_tooltip_text (GTK_WIDGET (self->hold),
+-                               self->offer_swap ? _("Switch calls") : held ? _("Resume") : _("Hold"));
++                               self->offer_swap ? _("Switch calls") : held ? _("Resume") :
++                               _("Hold"));
+   update_hold (self);
+@@ -321,5 +324,5 @@
+   if (self->may_route && !self->needs_cam_reset) {
+-G_GNUC_BEGIN_IGNORE_DEPRECATIONS
++    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+     call_audio_select_mode_async (CALL_AUDIO_MODE_CALL, on_libcallaudio_async_finished, NULL);
+-G_GNUC_END_IGNORE_DEPRECATIONS
++    G_GNUC_END_IGNORE_DEPRECATIONS
+     self->needs_cam_reset = TRUE;
