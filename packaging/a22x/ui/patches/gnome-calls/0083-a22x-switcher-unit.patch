@@ -1,10 +1,9 @@
 --- a/tests/meson.build
 +++ b/tests/meson.build
-@@ -137,3 +137,22 @@
-     depends: t,
-   )
- endif
-+
+@@ -72,6 +72,25 @@
+   ['util', ['test-util.c']],
+ ]
+
 +mobile_navigation = executable(
 +  'mobile-navigation',
 +  'test-mobile-navigation.c',
@@ -18,11 +17,15 @@
 +)
 +test(
 +  'mobile-navigation',
-+  dbus_run_session,
++  find_program('dbus-run-session'),
 +  args: mobile_navigation.full_path(),
 +  env: test_env,
 +  depends: [mobile_navigation, compiled],
 +)
++
+ mm_call_test = executable(
+   'mm-call',
+   'test-mm-call.c',
 --- /dev/null
 +++ b/tests/test-mobile-navigation.c
 @@ -0,0 +1,164 @@
