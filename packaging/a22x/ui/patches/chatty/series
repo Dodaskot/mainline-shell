@@ -15,3 +15,10 @@
 0015-mm-verify-shared-sms-default.patch
 0016-mm-recheck-confirmed-sms.patch
 0017-mm-open-call-reply-drafts-on-confirmed-lines.patch
+0017-r1-mm-track-sms-delivery-reports.patch
+0017-r1-style-align-sms-report-code.patch
+0018-message-row-mobile-status.patch
+0019-message-bar-mobile-choice.patch
+0020-message-bar-dialog-labels.patch
+0021-mm-final-delivery-reports.patch
+0022-tests-initialize-gtk-accessibility.patch

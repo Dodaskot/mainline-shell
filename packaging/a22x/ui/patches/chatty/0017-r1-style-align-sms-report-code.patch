@@ -1,0 +1,93 @@
+Description: Align declarations and callback formatting in the SMS report path
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index d08dbfbeb75866f1ab41adcbb3cf933b4a13499f..1e40718b5ad450f4e0228ac8ddc82ffae0d8031b 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -41,30 +41,29 @@
+  *
+  */
+
+-struct _ChattyMmDevice
+-{
+-  GObject    parent_instance;
++struct _ChattyMmDevice {
++  GObject           parent_instance;
+
+-  MMObject  *mm_object;
+-  MMModem   *modem;
++  MMObject         *mm_object;
++  MMModem          *modem;
+   MMModemMessaging *messaging;
+-  MMSim     *sim;
+-  GHashTable *pending_sms;
++  MMSim            *sim;
++  GHashTable       *pending_sms;
+   guint pending_references;
+-  gboolean deferred_report;
+-  guint64 generation;
++  gboolean          deferred_report;
++  guint64           generation;
+   int create_supported;
+   char *session_line_id;
+-  LineAuthority *authority;
++  LineAuthority    *authority;
+   char *epoch;
+-  GHashTable *receiving;
+-  GHashTable *processed;
+-  GHashTable *deleted_during_list;
+-  ChattyMmAccount *account; /* weak */
++  GHashTable       *receiving;
++  GHashTable       *processed;
++  GHashTable       *deleted_during_list;
++  ChattyMmAccount  *account; /* weak */
+   char *owner;
+-  gboolean listing;
+-  gboolean list_again;
+-  gulong     modem_state_id;
++  gboolean          listing;
++  gboolean          list_again;
++  gulong            modem_state_id;
+ };
+
+ G_DEFINE_TYPE (ChattyMmDevice, chatty_mm_device, G_TYPE_OBJECT)
+@@ -1084,7 +1083,7 @@ sms_send_cb (GObject      *object,
+              gpointer      user_data)
+ {
+   ChattyMmAccount *self;
+-  g_autoptr(GTask) task = user_data;
++  g_autoptr (GTask) task = user_data;
+   MMSms *sms = (MMSms *)object;
+   ChattyMessage *message;
+   ChattyChat *chat;
+@@ -1106,7 +1105,7 @@ sms_send_cb (GObject      *object,
+     chatty_message_set_status (message, CHATTY_STATUS_SENDING_FAILED, 0);
+     chatty_history_add_message (self->history_db, chat, message);
+     title = g_strdup_printf (_("Error Sending SMS to %s"),
+-                              chatty_item_get_name (CHATTY_ITEM (chat)));
++                             chatty_item_get_name (CHATTY_ITEM (chat)));
+     chatty_mm_notify_message (title, ERROR_MM_SMS_SEND_RECEIVE, "");
+     g_debug ("Failed to send sms: %s", error->message);
+     g_task_return_error (task, error);
+@@ -1133,8 +1132,8 @@ sms_create_cb (GObject      *object,
+                gpointer      user_data)
+ {
+   ChattyMmAccount *self;
+-  g_autoptr(GTask) task = user_data;
+-  g_autoptr(MMSms) sms = NULL;
++  g_autoptr (GTask) task = user_data;
++  g_autoptr (MMSms) sms = NULL;
+   GCancellable *cancellable;
+   GError *error = NULL;
+
+@@ -1171,7 +1170,7 @@ sms_create_cb (GObject      *object,
+     chatty_message_set_status (message, CHATTY_STATUS_SENDING_FAILED, 0);
+     chatty_history_add_message (self->history_db, chat, message);
+     title = g_strdup_printf (_("Error Sending SMS to %s"),
+-                              chatty_item_get_name (CHATTY_ITEM (chat)));
++                             chatty_item_get_name (CHATTY_ITEM (chat)));
+     chatty_mm_notify_message (title, ERROR_MM_SMS_SEND_RECEIVE, "");
+
+     g_debug ("Failed creating sms: %s", error->message);

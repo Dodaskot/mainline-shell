@@ -1,0 +1,568 @@
+Description: Track SMS reports for the original line and recipient
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 2867233..d08dbfb 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -50,6 +50,8 @@ struct _ChattyMmDevice
+   MMModemMessaging *messaging;
+   MMSim     *sim;
+   GHashTable *pending_sms;
++  guint pending_references;
++  gboolean deferred_report;
+   guint64 generation;
+   int create_supported;
+   char *session_line_id;
+@@ -67,6 +69,21 @@ struct _ChattyMmDevice
+
+ G_DEFINE_TYPE (ChattyMmDevice, chatty_mm_device, G_TYPE_OBJECT)
+
++typedef struct {
++  GWeakRef       chat;
++  ChattyMessage *message;
++} SmsReceipt;
++
++static void
++sms_receipt_free (gpointer data)
++{
++  SmsReceipt *receipt = data;
++
++  g_weak_ref_clear (&receipt->chat);
++  g_clear_object (&receipt->message);
++  g_free (receipt);
++}
++
+ static void
+ chatty_mm_device_finalize (GObject *object)
+ {
+@@ -102,7 +119,8 @@ chatty_mm_device_init (ChattyMmDevice *self)
+   self->receiving = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
+   self->processed = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+   self->deleted_during_list = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+-  self->pending_sms = g_hash_table_new_full (g_direct_hash, g_direct_equal, NULL, g_object_unref);
++  self->pending_sms = g_hash_table_new_full (g_str_hash, g_str_equal,
++                                             g_free, sms_receipt_free);
+ }
+
+ static ChattyMmDevice *
+@@ -210,6 +228,7 @@ mm_topology_changed (GListModel      *devices,
+ }
+
+ static void mm_account_list_messages (ChattyMmDevice *device);
++static void parse_sms (ChattyMmAccount *self, ChattyMmDevice *device, MMSms *sms);
+
+ static void
+ mm_lines_changed (ChattyMmAccount *self)
+@@ -231,6 +250,7 @@ mm_authority_changed (GObject *object)
+
+     /* Expire conversation selections without modifying the SMS inbox. */
+     if (device->epoch && g_strcmp0 (epoch, device->epoch)) {
++      g_hash_table_remove_all (device->pending_sms);
+       g_free (device->session_line_id);
+       device->session_line_id = g_uuid_string_random ();
+     }
+@@ -914,6 +934,107 @@ sent_message_delete_cb (GObject      *object,
+   g_task_return_boolean (task, TRUE);
+ }
+
++static gboolean
++sms_uint32 (MMSms      *sms,
++            const char *name,
++            guint      *value)
++{
++  g_autoptr (GVariant) property = NULL;
++
++  /* The generated getters conflate absent properties with valid zeroes. */
++  property = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (sms), name);
++  if (!property || !g_variant_is_of_type (property, G_VARIANT_TYPE_UINT32))
++    return FALSE;
++
++  *value = g_variant_get_uint32 (property);
++  return TRUE;
++}
++
++static char *
++sms_receipt_key (MMSms      *sms,
++                 const char *recipient)
++{
++  g_autofree char *number = strip_phone_number (recipient);
++  guint reference;
++
++  if (!number || !*number ||
++      !sms_uint32 (sms, "MessageReference", &reference) ||
++      reference > G_MAXUINT8)
++    return NULL;
++
++  return g_strdup_printf ("%u:%s", reference, number);
++}
++
++static void
++track_sms_receipt (ChattyMmDevice *device,
++                   ChattyChat     *chat,
++                   ChattyMessage  *message,
++                   MMSms          *sms,
++                   const char     *recipient)
++{
++  g_autofree char *key = sms_receipt_key (sms, recipient);
++  SmsReceipt *receipt;
++
++  if (!key)
++    return;
++
++  receipt = g_hash_table_lookup (device->pending_sms, key);
++  if (receipt) {
++    /* A reused reference before the first receipt makes both ambiguous.
++     * Keep that key unavailable until the subscription changes. */
++    g_clear_object (&receipt->message);
++    return;
++  }
++
++  /* Bound retained messages to the size of the 3GPP reference space. */
++  if (g_hash_table_size (device->pending_sms) > G_MAXUINT8)
++    return;
++
++  receipt = g_new0 (SmsReceipt, 1);
++  g_weak_ref_init (&receipt->chat, chat);
++  if (message)
++    receipt->message = g_object_ref (message);
++  g_hash_table_insert (device->pending_sms, g_steal_pointer (&key), receipt);
++}
++
++static gboolean
++sms_fits_one_part (const char *text)
++{
++  /* A status report identifies one PDU. Accept the UTF-16 limit or
++   * characters we know fit the default GSM alphabet in one 140-byte TP-UD.
++   * A national language table can change the encoding of other characters. */
++  const guint max_octets = 140;
++  guint units = 0, septets = 0;
++  gboolean gsm = TRUE;
++
++  if (!text || !*text || !g_utf8_validate (text, -1, NULL))
++    return FALSE;
++
++  for (const char *p = text; *p; p = g_utf8_next_char (p)) {
++    gunichar c = g_utf8_get_char (p);
++
++    units += c > 0xffff ? 2 : 1;
++    if (c > '~' || c == '`' || (c < ' ' && c != '\n' && c != '\r' && c != '\f'))
++      gsm = FALSE;
++    else
++      septets += strchr ("\f^{}\\[~]|", c) ? 2 : 1;
++    if (units * 2 > max_octets && (!gsm || septets * 7 > max_octets * 8))
++      return FALSE;
++  }
++
++  return TRUE;
++}
++
++static void
++finish_sms_reference (ChattyMmDevice *device)
++{
++  device->pending_references--;
++  if (!device->pending_references && device->deferred_report) {
++    device->deferred_report = FALSE;
++    mm_account_list_messages (device);
++  }
++}
++
+ static gboolean
+ get_message_reference (gpointer user_data)
+ {
+@@ -931,20 +1052,21 @@ get_message_reference (gpointer user_data)
+   message = g_task_get_task_data (task);
+
+
+-  chatty_message_set_status (message, CHATTY_STATUS_SENT, 0);
+   /* A confirmed send belongs to the selected line even when cleanup fails.
+    * Check the live route again after history's nested main loop. */
+   if (!chatty_history_add_message (self->history_db,
+                                    g_object_get_data (G_OBJECT (task), "chat"), message) ||
+       !chatty_mm_route_current (self, message, FALSE)) {
++    finish_sms_reference (device);
+     g_task_return_boolean (task, TRUE);
+     g_object_unref (task);
+     return G_SOURCE_REMOVE;
+   }
+   chatty_message_set_sms_id (message, mm_sms_get_message_reference (sms));
+-  g_hash_table_insert (device->pending_sms,
+-                       GINT_TO_POINTER (chatty_message_get_sms_id (message)),
+-                       g_object_ref (message));
++  track_sms_receipt (device, g_object_get_data (G_OBJECT (task), "chat"),
++                     g_object_get_data (G_OBJECT (task), "sms-single") ? message : NULL,
++                     sms, g_object_get_data (G_OBJECT (task), "sms-recipient"));
++  finish_sms_reference (device);
+
+   CHATTY_TRACE_MSG ("deleting message %s", mm_sms_get_path (sms));
+   mm_modem_messaging_delete (mm_object_peek_modem_messaging (device->mm_object),
+@@ -980,6 +1102,7 @@ sms_send_cb (GObject      *object,
+   if (!mm_sms_send_finish (sms, result, &error)) {
+     g_autofree char *title = NULL;
+
++    finish_sms_reference (g_object_get_data (G_OBJECT (task), "device"));
+     chatty_message_set_status (message, CHATTY_STATUS_SENDING_FAILED, 0);
+     chatty_history_add_message (self->history_db, chat, message);
+     title = g_strdup_printf (_("Error Sending SMS to %s"),
+@@ -1033,6 +1156,7 @@ sms_create_cb (GObject      *object,
+                                "SMS modem changed before Send");
+       return;
+     }
++    route->device->pending_references++;
+   }
+
+   if (!sms) {
+@@ -1387,14 +1511,13 @@ sms_state_changed_cb (ChattyMmAccount *self,
+     return;
+
+   for (guint i = 0; i < g_list_model_get_n_items (devices); i++) {
+-    g_autoptr(ChattyMmDevice) device = g_list_model_get_item (devices, i);
++    g_autoptr (ChattyMmDevice) device = g_list_model_get_item (devices, i);
+
+     if (g_hash_table_lookup (device->receiving, path) == sms) {
+-      g_autoptr(MMSms) complete = g_object_ref (sms);
++      g_autoptr (MMSms) complete = g_object_ref (sms);
+
+-      g_hash_table_remove (device->receiving, path);
+-      g_hash_table_remove (self->stuck_sms, path);
+-      mm_account_add_sms (self, device, complete, MM_SMS_STATE_RECEIVED);
++      g_signal_handlers_disconnect_by_func (sms, sms_state_changed_cb, self);
++      parse_sms (self, device, complete);
+       break;
+     }
+   }
+@@ -1508,6 +1631,100 @@ mm_account_check_state (ChattyMmAccount *self,
+   g_hash_table_insert (self->stuck_sms, g_strdup (mm_sms_get_path (data->sms)), data);
+ }
+
++typedef struct {
++  ChattyMmDevice *device;
++  MMSms          *sms;
++  char *session;
++} ReportSave;
++
++static void
++report_saved_cb (GObject      *object,
++                 GAsyncResult *result,
++                 gpointer      user_data)
++{
++  ReportSave *save = user_data;
++  ChattyMmDevice *device = save->device;
++  const char *path = mm_sms_get_path (save->sms);
++  g_autoptr (GError) error = NULL;
++  gboolean saved;
++
++  saved = chatty_history_add_message_finish (CHATTY_HISTORY (object), result, &error);
++  /* The modem can disappear or recycle a path while the worker is
++   * updating history. Delete only the report we actually persisted. */
++  if (g_hash_table_lookup (device->receiving, path) == save->sms) {
++    g_hash_table_remove (device->receiving, path);
++    if (saved && !g_strcmp0 (save->session, device->session_line_id) &&
++        mm_sms_current (device->account, device, save->sms))
++      mm_modem_messaging_delete (device->messaging, path,
++                                 device->account->cancellable, NULL, NULL);
++  }
++
++  g_object_unref (save->sms);
++  g_object_unref (save->device);
++  g_free (save->session);
++  g_free (save);
++}
++
++static void
++apply_sms_report (ChattyMmAccount *self,
++                  ChattyMmDevice  *device,
++                  MMSms           *sms)
++{
++  const char *path = mm_sms_get_path (sms);
++  g_autofree char *key = NULL;
++  g_autofree char *line = NULL;
++  g_autoptr (ChattyMessage) message = NULL;
++  g_autoptr (ChattyChat) chat = NULL;
++  SmsReceipt *receipt;
++  ReportSave *save;
++  guint status;
++
++  if ((device->authority && (device->authority->pending || device->authority->closed)) ||
++      !sms_uint32 (sms, "DeliveryState", &status) ||
++      status > MM_SMS_DELIVERY_STATE_COMPLETED_REPLACED_BY_SC)
++    return;
++
++  /* A report can arrive before Send returns, especially during the
++   * compatibility delay for reference zero. Coalesce one new List. */
++  if (device->pending_references) {
++    device->deferred_report = TRUE;
++    return;
++  }
++
++  /* Do not let a later List match an old report to a future send. */
++  g_hash_table_add (device->processed, g_strdup (path));
++  key = sms_receipt_key (sms, mm_sms_get_number (sms));
++  if (!key)
++    return;
++  receipt = g_hash_table_lookup (device->pending_sms, key);
++  if (!receipt || !receipt->message)
++    return;
++
++  line = mm_device_line_id (self, device);
++  chat = g_weak_ref_get (&receipt->chat);
++  if (!chat || !g_list_store_find (self->chat_list, chat, NULL) ||
++      g_strcmp0 (line, chatty_message_get_sms_line_id (receipt->message)) ||
++      chatty_message_get_status (receipt->message) != CHATTY_STATUS_SENT)
++    return;
++
++  message = g_steal_pointer (&receipt->message);
++  g_hash_table_remove (device->pending_sms, key);
++  if (status != MM_SMS_DELIVERY_STATE_COMPLETED_RECEIVED) {
++    /* Forwarded without confirmation or replaced at the SMS centre. */
++    mm_modem_messaging_delete (device->messaging, path, self->cancellable, NULL, NULL);
++    return;
++  }
++
++  save = g_new0 (ReportSave, 1);
++  save->device = g_object_ref (device);
++  save->sms = g_object_ref (sms);
++  save->session = g_strdup (device->session_line_id);
++  g_hash_table_insert (device->receiving, g_strdup (path), g_object_ref (sms));
++  chatty_message_set_status (message, CHATTY_STATUS_DELIVERED, 0);
++  chatty_history_add_message_async (self->history_db, chat, message,
++                                    report_saved_cb, save);
++}
++
+ static void
+ parse_sms (ChattyMmAccount *self,
+            ChattyMmDevice  *device,
+@@ -1515,17 +1732,13 @@ parse_sms (ChattyMmAccount *self,
+ {
+   MMSmsPduType type;
+   MMSmsState state;
+-  guint sms_id;
+   const char *path = mm_sms_get_path (sms);
+-  guint64 generation = device->generation;
+   ChattySettings *settings;
+
+   g_assert (CHATTY_IS_MM_ACCOUNT (self));
+   g_assert (MM_IS_SMS (sms));
+
+   settings = chatty_settings_get_default ();
+-  sms_id = mm_sms_get_message_reference (sms);
+-  g_debug ("parsing sms, id: %u, path: %s", sms_id, mm_sms_get_path (sms));
+   state = mm_sms_get_state (sms);
+   type = mm_sms_get_pdu_type (sms);
+
+@@ -1535,41 +1748,21 @@ parse_sms (ChattyMmAccount *self,
+       state == MM_SMS_STATE_SENT)
+     return;
+
+-  if (type == MM_SMS_PDU_TYPE_STATUS_REPORT) {
+-    guint delivery_state;
+-
+-    delivery_state = mm_sms_get_delivery_state (sms);
+-    if (delivery_state <= MM_SMS_DELIVERY_STATE_COMPLETED_REPLACED_BY_SC) {
+-      g_autoptr(ChattyMessage) message = NULL;
+-      ChattyChat *chat = NULL;
+-      gboolean success = FALSE;
+-
+-      message = g_hash_table_lookup (device->pending_sms, GINT_TO_POINTER (sms_id));
+-      if (message) {
+-        g_object_ref (message);
+-        chatty_message_set_status (message, CHATTY_STATUS_DELIVERED, 0);
+-        chat = chatty_mm_account_find_chat (self, mm_sms_get_number (sms));
+-        if (chat)
+-          success = chatty_history_add_message (self->history_db, chat, message);
+-      }
+-
+-      if (device->generation != generation || !mm_sms_current (self, device, sms))
+-        return;
+-      if (!chat || success)
+-        mm_modem_messaging_delete (device->messaging, path, self->cancellable, NULL, NULL);
+-      if (message == g_hash_table_lookup (device->pending_sms, GINT_TO_POINTER (sms_id)))
+-        g_hash_table_remove (device->pending_sms, GINT_TO_POINTER (sms_id));
+-    }
+-  } else if (type == MM_SMS_PDU_TYPE_CDMA_DELIVER ||
+-             type == MM_SMS_PDU_TYPE_DELIVER) {
++  if (type == MM_SMS_PDU_TYPE_STATUS_REPORT ||
++      type == MM_SMS_PDU_TYPE_CDMA_DELIVER ||
++      type == MM_SMS_PDU_TYPE_DELIVER) {
+     if (state == MM_SMS_STATE_RECEIVED) {
+       g_hash_table_remove (device->receiving, path);
+       g_hash_table_remove (self->stuck_sms, path);
+-      mm_account_add_sms (self, device, sms, state);
++      if (type == MM_SMS_PDU_TYPE_STATUS_REPORT)
++        apply_sms_report (self, device, sms);
++      else
++        mm_account_add_sms (self, device, sms, state);
+     } else if (state == MM_SMS_STATE_RECEIVING &&
+                !g_hash_table_contains (device->receiving, path)) {
+       g_hash_table_insert (device->receiving, g_strdup (path), g_object_ref (sms));
+-      if (chatty_settings_get_clear_out_stuck_sms (settings))
++      if (type != MM_SMS_PDU_TYPE_STATUS_REPORT &&
++          chatty_settings_get_clear_out_stuck_sms (settings))
+         mm_account_check_state (self, device, sms);
+       g_signal_connect_object (sms, "notify::state",
+                                G_CALLBACK (sms_state_changed_cb),
+@@ -2399,17 +2592,17 @@ chatty_mm_account_has_mms_feature (ChattyMmAccount *self)
+ }
+
+ void
+-chatty_mm_account_send_message_async (ChattyMmAccount     *self,
+-                                      ChattyChat          *chat,
+-                                      ChattyMmBuddy       *buddy,
+-                                      ChattyMessage       *message,
+-                                      gboolean             is_mms,
+-                                      GCancellable        *cancellable,
+-                                      GAsyncReadyCallback  callback,
+-                                      gpointer             user_data)
+-{
+-  g_autoptr(MMSmsProperties) sms_properties = NULL;
+-  g_autoptr(GTask) task = NULL;
++chatty_mm_account_send_message_async (ChattyMmAccount    *self,
++                                      ChattyChat         *chat,
++                                      ChattyMmBuddy      *buddy,
++                                      ChattyMessage      *message,
++                                      gboolean            is_mms,
++                                      GCancellable       *cancellable,
++                                      GAsyncReadyCallback callback,
++                                      gpointer            user_data)
++{
++  g_autoptr (MMSmsProperties) sms_properties = NULL;
++  g_autoptr (GTask) task = NULL;
+   g_autofree char *phone = NULL;
+   ChattySettings *settings;
+   ChattyMmDevice *device;
+@@ -2459,6 +2652,14 @@ chatty_mm_account_send_message_async (ChattyMmAccount     *self,
+   mm_sms_properties_set_text (sms_properties, chatty_message_get_text (message));
+   mm_sms_properties_set_number (sms_properties, phone);
+   mm_sms_properties_set_delivery_report_request (sms_properties, request_report);
++  if (request_report) {
++    /* A group or multipart send also consumes a reference. A report for
++     * that reference cannot certify the whole message or another send. */
++    g_object_set_data_full (G_OBJECT (task), "sms-recipient", g_strdup (phone), g_free);
++    if (g_list_model_get_n_items (chatty_chat_get_users (chat)) == 1 &&
++        sms_fits_one_part (chatty_message_get_text (message)))
++      g_object_set_data (G_OBJECT (task), "sms-single", GINT_TO_POINTER (TRUE));
++  }
+   /*
+    * https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/blob/201c8533e0e51c2f3ec6c64240d8a5705c26c8d3/src/mm-sms-part-3gpp.c#L307
+    * Max Value for validity relative is 635040, value is in minutes
+diff --git a/tests/mm-account.c b/tests/mm-account.c
+index af445a8..a6690cf 100644
+--- a/tests/mm-account.c
++++ b/tests/mm-account.c
+@@ -126,6 +126,105 @@ test_mm_account_new (void)
+   g_assert_finalize_object (account);
+ }
+
++static void
++test_sms_single_part (void)
++{
++  g_autofree char *ascii = g_strnfill (160, 'A');
++  g_autofree char *escape = g_strnfill (80, '^');
++  g_autofree char *long_ascii = g_strconcat (ascii, "A", NULL);
++  g_autofree char *long_escape = g_strconcat (escape, "^", NULL);
++  g_autoptr (GString) unicode = g_string_new (NULL);
++
++  g_assert_false (sms_fits_one_part (NULL));
++  g_assert_false (sms_fits_one_part (""));
++  g_assert_false (sms_fits_one_part ("\xff"));
++  g_assert_true (sms_fits_one_part (ascii));
++  g_assert_false (sms_fits_one_part (long_ascii));
++  g_assert_true (sms_fits_one_part (escape));
++  g_assert_false (sms_fits_one_part (long_escape));
++  for (guint i = 0; i < 35; i++)
++    g_string_append (unicode, "🙂");
++  g_assert_true (sms_fits_one_part (unicode->str));
++  g_string_append (unicode, "я");
++  g_assert_false (sms_fits_one_part (unicode->str));
++}
++
++static MMSms *
++new_report (void)
++{
++  return g_object_new (MM_TYPE_SMS,
++                       "g-name", MM_DBUS_SERVICE,
++                       "g-interface-name", MM_DBUS_INTERFACE_SMS,
++                       "g-object-path", MM_DBUS_PATH "/SMS/1",
++                       NULL);
++}
++
++static void
++test_sms_receipt_key (void)
++{
++  g_autoptr (MMSms) sms = new_report ();
++  g_autofree char *key = NULL;
++  g_autofree char *other = NULL;
++  guint value;
++
++  g_assert_null (sms_receipt_key (sms, "alpha"));
++  g_assert_false (sms_uint32 (sms, "DeliveryState", &value));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "DeliveryState",
++                                    g_variant_new_uint32 (0));
++  g_assert_true (sms_uint32 (sms, "DeliveryState", &value));
++  g_assert_cmpuint (value, ==, MM_SMS_DELIVERY_STATE_COMPLETED_RECEIVED);
++
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "MessageReference",
++                                    g_variant_new_uint32 (0));
++  g_assert_null (sms_receipt_key (sms, NULL));
++  g_assert_null (sms_receipt_key (sms, "() -"));
++  key = sms_receipt_key (sms, "alpha");
++  other = sms_receipt_key (sms, "bravo");
++  g_assert_nonnull (key);
++  g_assert_cmpstr (key, !=, other);
++  g_clear_pointer (&other, g_free);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "MessageReference",
++                                    g_variant_new_uint32 (G_MAXUINT8));
++  other = sms_receipt_key (sms, "alpha");
++  g_assert_nonnull (other);
++  g_assert_cmpstr (key, !=, other);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "MessageReference",
++                                    g_variant_new_uint32 (G_MAXUINT8 + 1));
++  g_assert_null (sms_receipt_key (sms, "alpha"));
++}
++
++static void
++test_sms_receipt_scope (void)
++{
++  g_autoptr (ChattyMmDevice) first = chatty_mm_device_new ();
++  g_autoptr (ChattyMmDevice) second = chatty_mm_device_new ();
++  g_autoptr (MMSms) sms = new_report ();
++  g_autoptr (ChattyMessage) a = NULL;
++  g_autoptr (ChattyMessage) b = NULL;
++  g_autofree char *key = NULL;
++  SmsReceipt *receipt;
++
++  a = chatty_message_new (NULL, "A", NULL, 0, CHATTY_MESSAGE_TEXT,
++                          CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
++  b = chatty_message_new (NULL, "B", NULL, 0, CHATTY_MESSAGE_TEXT,
++                          CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "MessageReference",
++                                    g_variant_new_uint32 (0));
++  key = sms_receipt_key (sms, "alpha");
++  track_sms_receipt (first, NULL, a, sms, "alpha");
++  track_sms_receipt (second, NULL, b, sms, "alpha");
++  receipt = g_hash_table_lookup (first->pending_sms, key);
++  g_assert_true (receipt->message == a);
++  track_sms_receipt (first, NULL, b, sms, "bravo");
++  g_assert_cmpuint (g_hash_table_size (first->pending_sms), ==, 2);
++  track_sms_receipt (first, NULL, b, sms, "alpha");
++  g_assert_null (receipt->message);
++  mm_device_new_generation (first);
++  g_assert_cmpuint (g_hash_table_size (first->pending_sms), ==, 0);
++  receipt = g_hash_table_lookup (second->pending_sms, key);
++  g_assert_true (receipt->message == b);
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -134,6 +233,9 @@ main (int   argc,
+
+   g_test_add_func ("/mm/account/new", test_mm_account_new);
+   g_test_add_func ("/mm/account/find-chat", test_mm_account_find_chat);
++  g_test_add_func ("/mm/account/receipt-key", test_sms_receipt_key);
++  g_test_add_func ("/mm/account/receipt-scope", test_sms_receipt_scope);
++  g_test_add_func ("/mm/account/receipt-size", test_sms_single_part);
+
+   return g_test_run ();
+ }

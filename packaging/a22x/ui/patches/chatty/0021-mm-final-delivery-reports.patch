@@ -1,0 +1,153 @@
+Description: Distinguish confirmed delivery from a final failure on the same line
+Forwarded: no
+Last-Update: 2026-12-20
+---
+diff --git a/src/mm/chatty-mm-account.c b/src/mm/chatty-mm-account.c
+index 1e40718b5ad450f4e0228ac8ddc82ffae0d8031b..75563c22a720f83eb9d93dc8320c15196b1c2802 100644
+--- a/src/mm/chatty-mm-account.c
++++ b/src/mm/chatty-mm-account.c
+@@ -1664,6 +1664,29 @@ report_saved_cb (GObject      *object,
+   g_free (save);
+ }
+
++/* Only a received confirmation proves delivery. Known permanent 3GPP
++ * failures are final too. Leave temporary or unrecognised reports pending. */
++static ChattyMsgStatus
++sms_report_status (MMSms *sms)
++{
++  guint state;
++
++  if (!sms_uint32 (sms, "DeliveryState", &state))
++    return CHATTY_STATUS_UNKNOWN;
++  if (state == MM_SMS_DELIVERY_STATE_COMPLETED_RECEIVED)
++    return CHATTY_STATUS_DELIVERED;
++  if (state == MM_SMS_DELIVERY_STATE_COMPLETED_FORWARDED_UNCONFIRMED ||
++      state == MM_SMS_DELIVERY_STATE_COMPLETED_REPLACED_BY_SC)
++    return CHATTY_STATUS_SENT;
++  if ((state >= MM_SMS_DELIVERY_STATE_ERROR_REMOTE_PROCEDURE &&
++       state <= MM_SMS_DELIVERY_STATE_ERROR_MESSAGE_DOES_NOT_EXIST) ||
++      (state >= MM_SMS_DELIVERY_STATE_TEMPORARY_FATAL_ERROR_CONGESTION &&
++       state <= MM_SMS_DELIVERY_STATE_TEMPORARY_FATAL_ERROR_IN_SME))
++    return CHATTY_STATUS_DELIVERY_FAILED;
++
++  return CHATTY_STATUS_UNKNOWN;
++}
++
+ static void
+ apply_sms_report (ChattyMmAccount *self,
+                   ChattyMmDevice  *device,
+@@ -1676,11 +1699,13 @@ apply_sms_report (ChattyMmAccount *self,
+   g_autoptr (ChattyChat) chat = NULL;
+   SmsReceipt *receipt;
+   ReportSave *save;
+-  guint status;
++  ChattyMsgStatus status;
+
+-  if ((device->authority && (device->authority->pending || device->authority->closed)) ||
+-      !sms_uint32 (sms, "DeliveryState", &status) ||
+-      status > MM_SMS_DELIVERY_STATE_COMPLETED_REPLACED_BY_SC)
++  if (device->authority &&
++      (device->authority->pending || device->authority->closed))
++    return;
++  status = sms_report_status (sms);
++  if (status == CHATTY_STATUS_UNKNOWN)
+     return;
+
+   /* A report can arrive before Send returns, especially during the
+@@ -1701,14 +1726,15 @@ apply_sms_report (ChattyMmAccount *self,
+
+   line = mm_device_line_id (self, device);
+   chat = g_weak_ref_get (&receipt->chat);
+-  if (!chat || !g_list_store_find (self->chat_list, chat, NULL) ||
++  if (!line || !*line || !chat ||
++      !g_list_store_find (self->chat_list, chat, NULL) ||
+       g_strcmp0 (line, chatty_message_get_sms_line_id (receipt->message)) ||
+       chatty_message_get_status (receipt->message) != CHATTY_STATUS_SENT)
+     return;
+
+   message = g_steal_pointer (&receipt->message);
+   g_hash_table_remove (device->pending_sms, key);
+-  if (status != MM_SMS_DELIVERY_STATE_COMPLETED_RECEIVED) {
++  if (status == CHATTY_STATUS_SENT) {
+     /* Forwarded without confirmation or replaced at the SMS centre. */
+     mm_modem_messaging_delete (device->messaging, path, self->cancellable, NULL, NULL);
+     return;
+@@ -1719,7 +1745,7 @@ apply_sms_report (ChattyMmAccount *self,
+   save->sms = g_object_ref (sms);
+   save->session = g_strdup (device->session_line_id);
+   g_hash_table_insert (device->receiving, g_strdup (path), g_object_ref (sms));
+-  chatty_message_set_status (message, CHATTY_STATUS_DELIVERED, 0);
++  chatty_message_set_status (message, status, 0);
+   chatty_history_add_message_async (self->history_db, chat, message,
+                                     report_saved_cb, save);
+ }
+diff --git a/tests/mm-account.c b/tests/mm-account.c
+index a6690cf28b0aa272781489fbf470993c6394daa7..67a9dfdea7667d7522b16222b03ae398aa344b55 100644
+--- a/tests/mm-account.c
++++ b/tests/mm-account.c
+@@ -193,6 +193,56 @@ test_sms_receipt_key (void)
+   g_assert_null (sms_receipt_key (sms, "alpha"));
+ }
+
++static void
++test_sms_report_status (void)
++{
++  g_autoptr (MMSms) sms = new_report ();
++
++  g_assert_cmpint (sms_report_status (sms), ==, CHATTY_STATUS_UNKNOWN);
++  for (guint state = 0; state <= 0x100; state++) {
++    ChattyMsgStatus expected = CHATTY_STATUS_UNKNOWN;
++
++    if (state == 0x00)
++      expected = CHATTY_STATUS_DELIVERED;
++    else if (state == 0x01 || state == 0x02)
++      expected = CHATTY_STATUS_SENT;
++    else if ((state >= 0x40 && state <= 0x49) ||
++             (state >= 0x60 && state <= 0x65))
++      expected = CHATTY_STATUS_DELIVERY_FAILED;
++    g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "DeliveryState",
++                                      g_variant_new_uint32 (state));
++    g_assert_cmpint (sms_report_status (sms), ==, expected);
++  }
++}
++
++static void
++test_sms_report_wrong_line (void)
++{
++  g_autoptr (ChattyMmAccount) account = chatty_mm_account_new ();
++  g_autoptr (ChattyMmDevice) device = chatty_mm_device_new ();
++  g_autoptr (ChattyMmChat) chat = NULL;
++  g_autoptr (ChattyMessage) message = NULL;
++  g_autoptr (MMSms) sms = new_report ();
++
++  chat = chatty_mm_chat_new ("fixture", NULL, CHATTY_PROTOCOL_MMS_SMS,
++                             TRUE, CHATTY_ITEM_VISIBLE);
++  g_list_store_append (account->chat_list, chat);
++  message = chatty_message_new (NULL, "A", NULL, 0, CHATTY_MESSAGE_TEXT,
++                                CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
++  g_assert_true (chatty_message_set_sms_line (message, "other", "SIM 2"));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "MessageReference",
++                                    g_variant_new_uint32 (0));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "Number",
++                                    g_variant_new_string ("alpha"));
++  g_dbus_proxy_set_cached_property (G_DBUS_PROXY (sms), "DeliveryState",
++                                    g_variant_new_uint32 (0x40));
++  track_sms_receipt (device, CHATTY_CHAT (chat), message, sms, "alpha");
++  apply_sms_report (account, device, sms);
++  g_assert_cmpint (chatty_message_get_status (message), ==, CHATTY_STATUS_SENT);
++  g_assert_cmpuint (g_hash_table_size (device->pending_sms), ==, 1);
++  g_assert_cmpuint (g_hash_table_size (device->receiving), ==, 0);
++}
++
+ static void
+ test_sms_receipt_scope (void)
+ {
+@@ -237,5 +287,8 @@ main (int   argc,
+   g_test_add_func ("/mm/account/receipt-scope", test_sms_receipt_scope);
+   g_test_add_func ("/mm/account/receipt-size", test_sms_single_part);
+
++  g_test_add_func ("/mm/account/report-status", test_sms_report_status);
++  g_test_add_func ("/mm/account/report-wrong-line", test_sms_report_wrong_line);
++
+   return g_test_run ();
+ }
