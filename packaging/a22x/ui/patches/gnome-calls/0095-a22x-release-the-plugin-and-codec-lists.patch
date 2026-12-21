@@ -1,0 +1,16 @@
+Description: settings: Release both string vectors during finalization
+ The setters own copies of the plugin and codec names. Release the
+ final copies as well as the ones replaced by later settings changes.
+Forwarded: no
+Last-Update: 2026-12-21
+---
+diff --git a/src/calls-settings.c b/src/calls-settings.c
+index efe6e064fd3309fe9b1a6dff7f0dc23bc1576c99..064df9be6cea5ea532c2c9bfcfd25ad253df7b75 100644
+--- a/src/calls-settings.c
++++ b/src/calls-settings.c
+@@ -164,2 +164,4 @@ calls_settings_finalize (GObject *object)
+   g_object_unref (self->settings);
++  g_strfreev (self->autoload_plugins);
++  g_strfreev (self->preferred_audio_codecs);
+
+--

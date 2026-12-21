@@ -73,3 +73,4 @@
 0092-a22x-test-an-immediate-sip-answer-and-cancellation.patch
 0093-a22x-release-sip-objects-on-dispose.patch
 0094-a22x-test-idempotent-sip-call-dispose.patch
+0095-a22x-release-the-plugin-and-codec-lists.patch
