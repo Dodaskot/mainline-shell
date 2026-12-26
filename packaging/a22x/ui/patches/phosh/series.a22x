@@ -83,3 +83,4 @@
 0086g-a22x-nothing-moves-while-the-code-of-a-sim-card-is-entered.patch
 0086h-a22x-test-the-entries-for-the-puk-as-fingers-find-them.patch
 0086i-a22x-hide-the-keyboard-of-the-lock-screen-without-a-crash.patch
+0086j-a22x-keep-the-timeout-of-the-locked-screen-internal.patch

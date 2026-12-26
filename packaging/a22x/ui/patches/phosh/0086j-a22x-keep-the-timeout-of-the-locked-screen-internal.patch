@@ -1,0 +1,25 @@
+From: a22x <a22x@localhost>
+Subject: a22x: keep the timeout of the locked screen out of the public library
+
+Its header was in the list of the public ones. Where libphosh is built, as on Debian,
+Ubuntu and Fedora, its description then named a function which the library keeps to
+itself, and the build stopped.
+
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -308,7 +308,6 @@
+ # This list *must* be kept in sync with libphosh.h
+ libphosh_headers = files(
+   'layersurface.h',
+-  'locked-timeout.h',
+   'lockscreen-manager.h',
+   'lockscreen.h',
+   'quick-setting.h',
+@@ -339,6 +338,7 @@
+   'contrib/shell-network-agent.h',
+   'emergency-calls-manager.h',
+   'fader.h',
++  'locked-timeout.h',
+   'thumbnail-overlay.h',
+   'fake-clock.h',
+   'feedback-status-page.h',

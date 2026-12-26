@@ -92,6 +92,30 @@ def upgrade_recipe(text, item):
     start = text.index("\n%prep\n") + len("\n%prep\n")
     end = start + re.search(r"^%(?:conf|build)$", text[start:], re.M).start()
     text = text[:start] + f"%setup -q -n {new['directory']}\n\n" + text[end:]
+    if item["source"] == "phoc":
+        # phoc 0.59 needs text-input version 2, which its own copy of wlroots 0.20 gets from patches in
+        # the archive. Fedora's wlroots lacks it: build that copy into phoc, as Debian does.
+        files = [f"text-input-v2/000{n}-*.patch" for n in range(1, 5)] + ["0001-*.patch"]
+        apply = "".join(
+            f"cat subprojects/packagefiles/wlroots/{name} | "
+            "patch --batch --forward --fuzz=0 -d subprojects/wlroots-0.20.x -p1\n"
+            for name in files
+        )
+        setup = f"%setup -q -n {new['directory']}\n"
+        text = text.replace(setup, setup + apply)
+        text = replace_once(
+            text,
+            r"^%meson -Dembed-wlroots=disabled -Dman=true$",
+            "%meson -Dembed-wlroots=enabled -Dman=true --default-library=static",
+        )
+        text = replace_once(text, r"^%meson_install$", "%meson_install --skip-subprojects=wlroots")
+        where = text.index("\n%description\n")
+        names = (
+            "egl gbm glesv2 hwdata lcms2 libdisplay-info libliftoff libseat vulkan xcb xcb-composite xcb-dri3 xcb-errors xcb-ewmh "
+            "xcb-icccm xcb-present xcb-render xcb-renderutil xcb-res xcb-shm xcb-xfixes xcb-xinput xwayland"
+        )
+        extra = "BuildRequires: patch glslang\n" + "".join(f"BuildRequires: pkgconfig({n})\n" for n in names.split())
+        text = text[:where] + "\n" + extra + text[where:]
     if item["source"] == "phosh":
         # The plugins of 0.59 and those of the patches; three schemas have a new name.
         lines, seen = [], set()

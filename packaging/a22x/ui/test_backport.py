@@ -289,8 +289,8 @@ class Recipes(unittest.TestCase):
         generic = list(bp.patch_files({'source': 'phosh'}))
         adapted = list(bp.patch_files({'source': 'phosh', 'adapters': ['a22x']}))
         self.assertEqual(len(generic), 7)
-        self.assertEqual(len(adapted), 92)
-        self.assertEqual([patch.name for patch in adapted[-57:]], [
+        self.assertEqual(len(adapted), 93)
+        self.assertEqual([patch.name for patch in adapted[-58:]], [
             '0036-a22x-show-mobile-data-in-cellular-quick-settings.patch',
             '0037-a22x-choose-verified-call-and-sms-defaults.patch',
             '0038-a22x-announce-visible-call-state.patch',
@@ -348,6 +348,7 @@ class Recipes(unittest.TestCase):
             '0086g-a22x-nothing-moves-while-the-code-of-a-sim-card-is-entered.patch',
             '0086h-a22x-test-the-entries-for-the-puk-as-fingers-find-them.patch',
             '0086i-a22x-hide-the-keyboard-of-the-lock-screen-without-a-crash.patch',
+            '0086j-a22x-keep-the-timeout-of-the-locked-screen-internal.patch',
         ])
         self.assertTrue(all(patch not in generic for patch in adapted[-57:]))
 

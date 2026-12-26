@@ -36,6 +36,7 @@ def fedora_source(item):
     check = "%meson_test"
     if item["source"] == "phosh":
         check = "desktop-file-validate shell.desktop\n%{shrink:LC_ALL=C.UTF-8 xvfb-run %meson_test}"
+    options = " -Dembed-wlroots=disabled -Dman=true" if item["source"] == "phoc" else ""
     if item["source"] == "chatty":
         check = "LC_ALL=C.UTF-8 xvfb-run sh <<'SH'\n%meson_test\nSH"
     return f"""Name: {item["fedora"]["name"]}
@@ -49,9 +50,11 @@ Release test
 %autosetup -p1
 mv generated subprojects/
 %conf
-%meson
+%meson{options}
 %build
 %meson_build
+%install
+%meson_install
 %files
 %{{_sysconfdir}}/xdg/autostart/sm.puri.Chatty-daemon.desktop
 %{{_datadir}}/glib-2.0/schemas/org.gnome.Calls.gschema.xml
@@ -102,7 +105,7 @@ class NativeRecipes(unittest.TestCase):
             self.assertIn("%{?dist}.a22x11", spec)
             helper = "%{_libexecdir}/chatty-sim-contacts\n"
             self.assertEqual(spec.count(helper), int(item["source"] == "chatty"))
-            self.assertEqual(spec.count("--fuzz=0"), len(patches))
+            self.assertEqual(spec.count("--fuzz=0"), len(patches) + (5 if item.get("unpatched") else 0))
             self.assertEqual(spec.count("%{_datadir}/gnome-calls/\n"), int(item["source"] == "gnome-calls"))
             if "upgrade" in item["fedora"]:
                 new = item["fedora"]["upgrade"]
@@ -114,6 +117,9 @@ class NativeRecipes(unittest.TestCase):
                 self.assertLess(spec.index("mv generated"), spec.index("patch --forward"))
             if item.get("unpatched"):
                 self.assertEqual(patches, [])
+                self.assertEqual(spec.count(" -d subprojects/wlroots-0.20.x -p1\n"), 5)
+                self.assertIn("%meson -Dembed-wlroots=enabled -Dman=true --default-library=static\n", spec)
+                self.assertIn("%meson_install --skip-subprojects=wlroots\n", spec)
                 continue
             self.assertLess(spec.rindex("--fuzz=0"), spec.index("%conf"))
             if item["source"] == "phosh":
