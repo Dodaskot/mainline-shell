@@ -103,6 +103,8 @@ jobs:
           docker run --rm -e A22X_BUILD_CONTAINER=1 \
             -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui:/out" \
             "$IMAGE" sh /src/packaging/a22x/ui/container-build.sh "$TARGET"
+      - name: Leave out tests, examples, documentation and headers
+        run: sudo python3 -I packaging/a22x/ui/slim.py "$RUNNER_TEMP/a22x-ui/${{ matrix.target }}/repo"
       - name: Install and verify the UI in a fresh target
         shell: bash
         env:
