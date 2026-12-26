@@ -35,7 +35,8 @@ both line preference schemas.
 | --- | --- | --- |
 | Calls | 51.1-1.fc45 | 51.1-2 |
 | Chatty | 0.8.9-14.fc45 | 0.8.9-10 |
-| Phosh | 0.57.0-1.fc45 | 0.59.0-1 |
+| Phosh | 0.59.0, with the recipe of 0.57.0-1.fc45 | 0.59.0-1 |
+| phoc | 0.59.0, with the recipe of 0.57.0-2.fc45 | the package of Arch Linux ARM |
 | GNOME Settings | 51.2.1-2.fc45 | 51.2.1-1 |
 
 * `rpm-pacman/sources.json` pins the inputs. Fedora requires both the
@@ -61,14 +62,14 @@ both line preference schemas.
   and Landlock restrictions stay enabled.
 * Increment `REVISION` and the matching install suffix checks when shipped
   code changes. Recheck release metadata, the MM plugin and the full patch
-  series before refreshing the source pins. Fedora uses a local `.a22x10`
-  release and Arch appends `.10` to pkgrel. Output packages are local,
+  series before refreshing the source pins. Fedora uses a local `.a22x11`
+  release and Arch appends `.11` to pkgrel. Output packages are local,
   unsigned test artifacts. Keep the matching install list and hashes with
   the files.
 * Phosh Mobile Settings comes from each distribution. The test selects GTK
   and wlroots portals on Fedora and the Phosh portal on Arch. A clean
   install does not cover an existing mobile desktop, upgrades of populated
-  profiles, Manjaro ARM, telephony hardware or the audio path. The modem
+  profiles, telephony hardware or the audio path. The modem
   packages build separately.
 
 ## Compatibility decisions
@@ -326,7 +327,7 @@ unconfirmed when the network does not supply a final report.
 ## Dual-SIM labels and choices
 
 The package revision is 15 for Debian and 14 for Ubuntu. Fedora uses
-`.a22x10` and Arch appends `.10` to pkgrel. All four UI
+`.a22x11` and Arch appends `.11` to pkgrel. All four UI
 projects name a line "SIM n · Operator" and use the short "SIM n" where
 space is tight (call history, message bubbles, conversation list, the
 SIM button of Chats). The number is the primary slot when the modem

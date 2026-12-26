@@ -39,6 +39,7 @@ def fedora_source(item):
     return f"""Name: {item["fedora"]["name"]}
 Version: {version}
 Release: {release.split(".")[0]}%{{?dist}}
+Source0: old.tar.gz
 Patch2: 0002-fix-history-test.patch
 %description
 Release test
@@ -51,6 +52,13 @@ mv generated subprojects/
 %meson_build
 %files
 %{{_sysconfdir}}/xdg/autostart/sm.puri.Chatty-daemon.desktop
+%{{_datadir}}/glib-2.0/schemas/org.gnome.Calls.gschema.xml
+%{{_datadir}}/glib-2.0/schemas/sm.puri.phosh.plugins.ticket-box.gschema.xml
+%{{_datadir}}/glib-2.0/schemas/mobi.phosh.plugins.pomodoro.gschema.xml
+%{{_libdir}}/phosh/plugins/calendar.plugin
+%{{_libdir}}/phosh/plugins/ticket-box.plugin
+%{{_libdir}}/phosh/plugins/libphosh-plugin-calendar.so
+%{{_libdir}}/phosh/plugins/prefs/libphosh-plugin-prefs-ticket-box.so
 %check
 {check}
 """
@@ -63,7 +71,7 @@ class NativeRecipes(unittest.TestCase):
         self.work = Path(tmp.name)
 
     def test_pins(self):
-        self.assertEqual(set(ITEMS), {"gnome-calls", "chatty", "phosh", "gnome-control-center"})
+        self.assertEqual(set(ITEMS), {"gnome-calls", "chatty", "phoc", "phosh", "gnome-control-center"})
         self.assertEqual(len(ITEMS), len(ui.ITEMS))
         for name, item in ITEMS.items():
             first, second = ui.fedora_sources(item)
@@ -72,7 +80,12 @@ class NativeRecipes(unittest.TestCase):
             self.assertIn("/data/signed/f577861e/src/", second)
             self.assertEqual(Path(first).name, Path(second).name)
             self.assertRegex(item["fedora"]["sha256"], r"^[0-9a-f]{64}$")
-            for filename, url, sha in ui.arch_sources(item):
+            if "upgrade" in item["fedora"]:
+                new = item["fedora"]["upgrade"]
+                self.assertEqual(new["version"], "0.59.0")
+                self.assertTrue(new["source"].startswith("https://deb.debian.org/debian/pool/"))
+                self.assertRegex(new["sha256"], r"^[0-9a-f]{64}$")
+            for filename, url, sha in ui.arch_sources(item) if "arch" in item else ():
                 self.assertTrue(url.startswith("https://"))
                 self.assertEqual(filename, Path(url).name)
                 self.assertRegex(sha, r"^[0-9a-f]{64}$")
@@ -84,12 +97,23 @@ class NativeRecipes(unittest.TestCase):
         for item in ui.ITEMS:
             patches = ui.materialize_patches(item, self.work, True)
             spec = ui.fedora_recipe(fedora_source(item), item, patches)
-            self.assertIn("%{?dist}.a22x10", spec)
+            self.assertIn("%{?dist}.a22x11", spec)
             helper = "%{_libexecdir}/chatty-sim-contacts\n"
             self.assertEqual(spec.count(helper), int(item["source"] == "chatty"))
-            self.assertLess(spec.index("mv generated"), spec.index("patch --forward"))
-            self.assertLess(spec.rindex("--fuzz=0"), spec.index("%conf"))
             self.assertEqual(spec.count("--fuzz=0"), len(patches))
+            self.assertEqual(spec.count("%{_datadir}/gnome-calls/\n"), int(item["source"] == "gnome-calls"))
+            if "upgrade" in item["fedora"]:
+                new = item["fedora"]["upgrade"]
+                self.assertIn(f"Version: {new['version']}\n", spec)
+                self.assertIn(f"Source0: {Path(new['source']).name}\n", spec)
+                self.assertIn(f"%prep\n%setup -q -n {new['directory']}\n", spec)
+                self.assertNotIn("mv generated", spec)
+            else:
+                self.assertLess(spec.index("mv generated"), spec.index("patch --forward"))
+            if item.get("unpatched"):
+                self.assertEqual(patches, [])
+                continue
+            self.assertLess(spec.rindex("--fuzz=0"), spec.index("%conf"))
             if item["source"] == "phosh":
                 self.assertIn(
                     "%check\ndesktop-file-validate shell.desktop\n"
@@ -98,6 +122,10 @@ class NativeRecipes(unittest.TestCase):
                     spec,
                 )
                 self.assertEqual(spec.count("%meson_test"), 1)
+                for name in ("*.plugin", "*.so", "prefs/*.so"):
+                    self.assertEqual(spec.count("%{_libdir}/phosh/plugins/" + name + "\n"), 1)
+                self.assertEqual(spec.count("schemas/mobi.phosh.plugins.*.gschema.xml\n"), 1)
+                self.assertNotIn("sm.puri.phosh.plugins", spec)
             else:
                 self.assertIn("%check\n%meson_test", spec)
                 self.assertNotIn("-noreset", spec)
@@ -136,6 +164,8 @@ class NativeRecipes(unittest.TestCase):
 
     def test_arch_preserves_build_and_checks(self):
         for item in ui.ITEMS:
+            if "arch" not in item:
+                continue
             patches = ui.materialize_patches(item, self.work, False)
             source = arch_source(item)
             result = ui.arch_recipe(source, item, patches)
@@ -149,7 +179,7 @@ class NativeRecipes(unittest.TestCase):
                 )
             self.assertTrue(result.endswith(expected))
             self.assertIn("arch=(aarch64)", result)
-            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".10\n", result)
+            self.assertIn("pkgrel=" + item["arch"]["version"].split("-")[1] + ".11\n", result)
             self.assertNotIn("git+", result)
             self.assertNotIn("SKIP", result)
             self.assertNotIn("git-checkout", result)

@@ -1,5 +1,6 @@
 """Offline checks for the distro recipes. No admin access or package manager."""
 from importlib.util import module_from_spec, spec_from_file_location
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -95,6 +96,9 @@ class Recipes(unittest.TestCase):
                 f'0028-wwan-keep-data-settings-fixed-during-a-call-{layer}.patch',
                 f'0029-wwan-say-when-a-data-line-switch-did-not-happen-{layer}.patch',
             ] + (['0035-wwan-stack-the-line-switcher-and-keep-short-values-visible-51.patch', '0036-wwan-draw-sim-colour-marks-without-a-font-51.patch', 'g01-wwan-line-services-51.patch', '0030-wwan-manage-incoming-rules-51.patch', '0031-wwan-add-rules-for-part-of-a-sender-and-for-words-51.patch', '0032-wwan-offer-rejecting-calls-only-as-a-saved-intention-51.patch', '0033-wwan-manage-the-voicemail-number-of-each-sim-51.patch', '0034-wwan-choose-incoming-call-sound-per-sim-card-51.patch', '0037-po-incoming-call-sound-uk-de-51.patch', '0038-wwan-confirm-the-network-mode-and-offer-5g-and-2g-switches-51.patch', '0039-wwan-say-how-calls-and-messages-of-each-sim-work-now-51.patch', '0040-wwan-keep-a-network-mode-chosen-during-a-call-51.patch', '0041-wwan-follow-the-own-number-of-the-present-card-51.patch', '0042-wwan-show-and-choose-wi-fi-calling-of-each-sim-51.patch', '0043-wwan-find-wi-fi-calling-in-the-search-51.patch', '0044-wwan-rules-for-callers-outside-the-contacts-51.patch', '0045-wwan-say-when-a-sim-has-the-data-in-place-of-another-51.patch', '0046-wwan-tell-the-real-state-of-wi-fi-calling-51.patch', '0050-wwan-show-the-chosen-network-mode-apart-from-the--51.patch', '0051-wwan-see-the-calls-which-ModemManager-really-publ-51.patch', '0052-wwan-one-page-for-a-SIM-and-one-profile-51.patch', '0053-po-Texts-of-the-mobile-network-page-51.patch', '0054-wwan-the-data-of-the-other-SIM-with-consent-51.patch', '0055-network-start-the-hotspot-on-5-GHz-else-on-2.4-51.patch', '0056-po-Texts-of-the-other-SIM-and-of-the-hotspot-51.patch', '0057-network-one-Wi-Fi-page-with-the-hotspot-on-it-51.patch', '0058-po-Texts-of-the-Wi-Fi-page-51.patch', '0059-notifications-which-calls-ring-in-Do-Not-Disturb-51.patch', '0060-network-One-airplane-mode-and-no-password-in-sight-51.patch', '0061-sound-Names-of-the-parts-of-a-phone-51.patch', '0062-po-Texts-of-airplane-mode-the-code-and-sound-51.patch', '0063-wwan-save-the-ring-of-a-SIM-for-its-card-51.patch', '0064-wwan-survive-that-the-SIM-cards-leave-51.patch', '0065-wwan-say-that-the-modem-has-stopped-51.patch', '0065b-wwan-PIN-and-PUK-of-both-SIM-cards-51.patch', '0065c-wwan-promise-nothing-about-a-refused-code-51.patch', '0065d-wwan-the-pin-button-leaves-the-keyboard-open-51.patch'] if layer == '51' else []))
+            verify_lines(stack)
+
+        def verify_lines(stack):
             for path in stack:
                 self.assertTrue(path.resolve().is_relative_to(HERE / 'patches'))
                 for line in path.read_text().splitlines():
@@ -110,13 +114,21 @@ class Recipes(unittest.TestCase):
             self.assertEqual(len(panels), 1)
             panel = panels[0]
             self.assertTrue(panel['version'].startswith('1:' + version + '.'))
-            self.assertEqual(panel['patches'], source + '-' + version)
+            self.assertEqual(panel['patches'], source + '-50' + ('-ubuntu' if distro.startswith('ubuntu') else ''))
             self.assertIn(source, chain['install'])
             self.assertIn(source + '-data', chain['install'])
+            # One patch: the state of the series for 51, merged into 50.3. It names the series it was made from.
             patches = list(bp.patch_files(panel))
-            verify_panel(patches, version)
-            self.assertEqual(patches[0].read_bytes(), upstream[0].read_bytes())
-            self.assertNotEqual(patches[1].read_bytes(), upstream[1].read_bytes())
+            self.assertEqual([p.name for p in patches], ['0001-a22x-settings-of-51.2.1-on-50.3.patch'])
+            text = patches[0].read_text()
+            series = hashlib.sha256(b''.join(p.read_bytes() for p in upstream)).hexdigest()
+            self.assertEqual(text.count('\nSeries-51: ' + series + '\n'), 1)
+            verify_lines(patches)
+            for name in ('wwan/cc-wwan-state-watch.c', 'wwan/cc-wwan-wifi-calling.c', 'wwan/cc-wwan-volte-entry.c',
+                         'network/hotspot-start.h', 'sound/cc-sound-names.h'):
+                self.assertIn('\n+++ b/panels/' + name + '\n', text)
+            self.assertNotIn('\n<<<<<<< ', text)
+            self.assertNotIn('\n+<<<<<<< ', text)
 
     def test_local_patch_roundtrip(self):
         stack = self.root / '.pc/applied-patches'

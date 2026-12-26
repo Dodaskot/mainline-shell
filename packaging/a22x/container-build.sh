@@ -21,10 +21,9 @@ debian|ubuntu|mobian)
 fedora)
     dnf -y install gcc make pkgconf-pkg-config pipewire-devel alsa-lib-devel libsamplerate-devel rpm-build python3 file
     fam=rpm ;;
-arch|archarm|manjaro|manjaro-arm)
+arch|archarm)
     pacman-key --init >/dev/null 2>&1 || true
     pacman-key --populate archlinuxarm >/dev/null 2>&1 || true
-    [ "$ID" = arch ] || pacman-key --populate manjaro manjaro-arm >/dev/null 2>&1 || true
     sed -i 's/^#\?DisableSandbox.*//; /^\[options\]/a DisableSandbox' /etc/pacman.conf 2>/dev/null || true
     pacman -Syu --noconfirm --needed base-devel pipewire alsa-lib libsamplerate sbc python python-gobject file
     fam=pacman ;;

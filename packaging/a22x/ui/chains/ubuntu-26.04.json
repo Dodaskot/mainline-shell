@@ -89,7 +89,7 @@
       "version": "1:50.3-0ubuntu0.3",
       "archive": "ubuntu",
       "dsc_sha256": "28a04dcfb4cb8762749e24a2c59c66ea4ae588f3cec5c8cbc98641a2274610bf",
-      "patches": "gnome-control-center-50"
+      "patches": "gnome-control-center-50-ubuntu"
     }
   ],
   "bd_rename": {
@@ -108,5 +108,5 @@
     "gnome-control-center",
     "gnome-control-center-data"
   ],
-  "revision": 14
+  "revision": 15
 }

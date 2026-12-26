@@ -48,17 +48,6 @@ jobs:
           docker import rootfs.tar.gz a22x-build:latest
           rm rootfs.tar.gz rootfs.tar.gz.sig
 
-      - name: Verify and import the Manjaro ARM root filesystem
-        if: matrix.rootfs == 'manjaro'
-        shell: bash
-        run: |
-          set -euo pipefail
-          base=https://github.com/manjaro-arm/rootfs/releases/download/20261102/Manjaro-ARM-aarch64-latest.tar.gz
-          curl -fL --retry 4 -o rootfs.tar.gz "$base"
-          echo '9840d044552f5af222d040fd444361fbbb6406d9a9bcbe9f7d08263875686b26  rootfs.tar.gz' | sha256sum -c -
-          docker import rootfs.tar.gz a22x-build:latest
-          rm rootfs.tar.gz
-
       - name: Build and install-test natively in the target system
         shell: bash
         env:

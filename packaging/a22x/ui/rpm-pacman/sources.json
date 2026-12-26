@@ -35,6 +35,22 @@
     }
   },
   {
+    "source": "phoc",
+    "unpatched": true,
+    "fedora": {
+      "name": "phoc",
+      "version": "0.57.0-2.fc45",
+      "suite": "releases",
+      "sha256": "39d5cf540c627dddb57953a6ed5d7c53c2db5a89011beb54e268b8cb676cf9d5",
+      "upgrade": {
+        "version": "0.59.0",
+        "source": "https://deb.debian.org/debian/pool/main/p/phoc/phoc_0.59.0.orig.tar.xz",
+        "sha256": "cbaa103be9252b9a9fe0c8fa0afd0334aaca0e9e417ae304065ac1d95db02e07",
+        "directory": "phoc-0.59.0"
+      }
+    }
+  },
+  {
     "source": "phosh",
     "adapters": [
       "a22x"
@@ -43,7 +59,13 @@
       "name": "phosh",
       "version": "0.57.0-1.fc45",
       "suite": "releases",
-      "sha256": "d188fdcfe98fa6e50e1b3e9b69cbcf64311886860703eb8a7893fa3561672643"
+      "sha256": "d188fdcfe98fa6e50e1b3e9b69cbcf64311886860703eb8a7893fa3561672643",
+      "upgrade": {
+        "version": "0.59.0",
+        "source": "https://deb.debian.org/debian/pool/main/p/phosh/phosh_0.59.0.orig.tar.xz",
+        "sha256": "ae5962be7eda678ffba7b598bbb955682c5b220048cc4ee518cf9a524e4a58fb",
+        "directory": "phosh-0.59.0"
+      }
     },
     "arch": {
       "version": "0.59.0-1",

@@ -24,11 +24,6 @@
       "target": "archlinuxarm-arm64",
       "runner": "ubuntu-24.04-arm",
       "rootfs": "archlinuxarm"
-    },
-    {
-      "target": "manjaro-arm64",
-      "runner": "ubuntu-24.04-arm",
-      "rootfs": "manjaro"
     }
   ]
 }

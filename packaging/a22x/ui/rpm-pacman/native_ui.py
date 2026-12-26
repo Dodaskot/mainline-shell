@@ -15,7 +15,7 @@ bp = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bp)
 
 FEDORA_KEY = "4f50a6114cd5c6976a7f1179655a4b02f577861e"
-REVISION = 10
+REVISION = 11
 # A GTK client can connect while Xvfb resets as the preceding test closes
 # its display. Keep the same server alive for the complete Phosh suite.
 PHOSH_XVFB = "xvfb-run -a -s '-screen 0 1280x1024x24 -noreset'"
@@ -59,6 +59,8 @@ def fetch(urls, dest, digest):
 
 def materialize_patches(item, target, fedora):
     result = []
+    if item.get("unpatched"):
+        return result
     for i, patch in enumerate(bp.patch_files(item), 1):
         output = target / f"a22x-{i:02}.patch"
         content = patch.read_bytes()
@@ -80,6 +82,43 @@ def materialize_patches(item, target, fedora):
     return result
 
 
+def upgrade_recipe(text, item):
+    """Fedora 45 stays at Phosh 0.57. Its own recipe builds the pinned newer release, whose archive
+    brings the subprojects that Fedora unpacks from sources of their own."""
+    new = item["fedora"]["upgrade"]
+    version = item["fedora"]["version"].rsplit("-", 1)[0]
+    text = replace_once(text, rf"^Version:(\s+){re.escape(version)}$", rf"Version:\g<1>{new['version']}")
+    text = replace_once(text, r"^Source0:[^\n]+$", f"Source0: {Path(new['source']).name}")
+    start = text.index("\n%prep\n") + len("\n%prep\n")
+    end = start + re.search(r"^%(?:conf|build)$", text[start:], re.M).start()
+    text = text[:start] + f"%setup -q -n {new['directory']}\n\n" + text[end:]
+    if item["source"] == "phosh":
+        # The plugins of 0.59 and those of the patches; three schemas have a new name.
+        lines, seen = [], set()
+        groups = {
+            r"%\{_libdir\}/phosh/plugins/[^/]+\.plugin": "%{_libdir}/phosh/plugins/*.plugin",
+            r"%\{_libdir\}/phosh/plugins/[^/]+\.so": "%{_libdir}/phosh/plugins/*.so",
+            r"%\{_libdir\}/phosh/plugins/prefs/[^/]+\.so": "%{_libdir}/phosh/plugins/prefs/*.so",
+            r"%\{_datadir\}/glib-2\.0/schemas/(?:sm\.puri|mobi)\.phosh\.plugins\.[^/]+\.gschema\.xml":
+                "%{_datadir}/glib-2.0/schemas/mobi.phosh.plugins.*.gschema.xml",
+        }
+        for line in text.splitlines():
+            for pattern, glob in groups.items():
+                if re.fullmatch(pattern, line):
+                    line = None if glob in seen else glob
+                    seen.add(glob)
+                    break
+            if line is not None:
+                lines.append(line)
+        if len(seen) != len(groups):
+            raise ValueError("Unexpected file list of Phosh")
+        text = "\n".join(lines) + "\n"
+        where = text.index("\n%description\n")
+        extra = "".join(f"BuildRequires: pkgconfig({n})\n" for n in ("dconf", "json-glib-1.0", "libpipewire-0.3"))
+        text = text[:where] + "\n" + extra + text[where:]
+    return text
+
+
 def fedora_recipe(text, item, patches):
     name = item["fedora"]["name"]
     version, release = item["fedora"]["version"].rsplit("-", 1)
@@ -92,6 +131,8 @@ def fedora_recipe(text, item, patches):
     if not re.fullmatch(r"[0-9]+[.]fc45", release):
         raise ValueError("Expected Fedora 45")
     rel = release.split(".")[0]
+    if "upgrade" in item["fedora"]:
+        text, rel = upgrade_recipe(text, item), "1"
     text = replace_once(text, r"^Release:[^\n]+$", f"Release: {rel}%{{?dist}}.a22x{REVISION}")
     if name == "phosh":
         # Fedora's macro adds the build parallelism (-jN). Append the
@@ -100,6 +141,13 @@ def fedora_recipe(text, item, patches):
             text,
             r"^%\{shrink:LC_ALL=C\.UTF-8 xvfb-run %meson_test\}$",
             "%{shrink:LC_ALL=C.UTF-8 " + PHOSH_XVFB + " %meson_test} --num-processes 1",
+        )
+    if name == "calls":
+        # The sounds of the keypad and of a call.
+        text = replace_once(
+            text,
+            r"^%\{_datadir\}/glib-2\.0/schemas/org\.gnome\.Calls\.gschema\.xml$",
+            "%{_datadir}/glib-2.0/schemas/org.gnome.Calls.gschema.xml\n%{_datadir}/gnome-calls/",
         )
     if name == "chatty":
         # The SIM contacts helper and its session autostart entry.
@@ -181,6 +229,7 @@ def prepare_fedora(item, work, database=None):
     urls = fedora_sources(item)
     srpm = work / Path(urls[0]).name
     fetch(urls, srpm, item["fedora"]["sha256"])
+    new = item["fedora"].get("upgrade")
     args = ["--dbpath", database] if database else []
     proof = subprocess.check_output(["rpmkeys", *args, "-Kv", srpm], text=True)
     if not any(FEDORA_KEY in line.lower() and line.endswith(": OK") for line in proof.splitlines()):
@@ -194,6 +243,8 @@ def prepare_fedora(item, work, database=None):
     subprocess.run(
         ["cpio", "-idm", "--no-absolute-filenames"], cwd=source, input=payload, check=True
     )
+    if new:
+        fetch([new["source"]], source / Path(new["source"]).name, new["sha256"])
     spec = source / (item["fedora"]["name"] + ".spec")
     patches = materialize_patches(item, source, True)
     (specs / spec.name).write_text(fedora_recipe(spec.read_text(), item, patches))
@@ -206,6 +257,8 @@ def main():
     args = parser.parse_args()
     dependencies = set()
     for item in ITEMS:
+        if args.target != "fedora-45" and "arch" not in item:
+            continue
         work = args.directory / item["source"]
         work.mkdir()
         if args.target == "fedora-45":

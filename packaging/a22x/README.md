@@ -1,7 +1,7 @@
 # A22x (SM-A226B) packages
 
 Native packages for every Linux system in the Mainline Recovery catalogue (Debian 13, Mobian 13, Ubuntu
-26.04, Fedora 45, Arch Linux ARM, Manjaro ARM), built and install-tested in each target's own arm64 container by
+26.04, Fedora 45, Arch Linux ARM), built and install-tested in each target's own arm64 container by
 `.github/workflows/a22x-packages.yml`.
 
 | Package | Contents |

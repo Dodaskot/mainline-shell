@@ -948,14 +948,12 @@ diff --git a/tests/meson.build b/tests/meson.build
 index 9a0069d..d2f8165 100644
 --- a/tests/meson.build
 +++ b/tests/meson.build
-@@ -21,6 +21,7 @@ if purple_dep.found()
- endif
+@@ -22,4 +22,5 @@ if purple_dep.found()
  
  test_items = [
 +  'alarm',
    'contact-action',
    'clock',
-   'history',
 diff --git a/tests/mm-send.c b/tests/mm-send.c
 index fb034d0..b7c37f5 100644
 --- a/tests/mm-send.c

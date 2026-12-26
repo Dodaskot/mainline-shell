@@ -40,7 +40,8 @@ build() {
             shadow-utils util-linux ca-certificates fedora-gpg-keys
         rpmkeys --import /usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary
     else
-        prepare_arch base-devel python ca-certificates xorg-xauth
+        # hspell: without it enchant warns, and a warning ends a test of Chatty.
+        prepare_arch base-devel python ca-certificates xorg-xauth hspell
         # gtk_test_init() explicitly selects en_US.UTF-8. The minimal Arch
         # image has locale sources in glibc but no generated US locale.
         localedef -i en_US -f UTF-8 en_US.UTF-8
@@ -57,7 +58,9 @@ build() {
         pacman -S --noconfirm --needed "${dependencies[@]}"
     fi
     mkdir /out/repo
-    for app in gnome-calls chatty phosh gnome-control-center; do
+    for app in gnome-calls chatty phoc phosh gnome-control-center; do
+        # Arch Linux ARM has phoc 0.59 itself.
+        [[ -d /build/$app ]] || { [[ $app == phoc && $family == pacman ]]; continue; }
         cd "/build/$app"
         run=(runuser -u builder -- env XDG_RUNTIME_DIR=/home/builder/run)
         if [[ $family == rpm ]]; then
@@ -65,7 +68,7 @@ build() {
             for file in RPMS/*/*.rpm; do
                 name=$(rpm -qp --qf '%{NAME}' "$file")
                 case "$name" in
-                    calls|chatty|phosh|libphosh|gnome-control-center|gnome-control-center-filesystem)
+                    calls|chatty|phoc|phosh|libphosh|gnome-control-center|gnome-control-center-filesystem)
                         cp "$file" /out/repo/ ;;
                 esac
             done
@@ -95,12 +98,12 @@ install_and_verify() {
     cd /artifacts/repo
     sha256sum -c SHA256SUMS
     if [[ $family == rpm ]]; then
-        names=(calls chatty phosh libphosh gnome-control-center gnome-control-center-filesystem)
+        names=(calls chatty phoc phosh libphosh gnome-control-center gnome-control-center-filesystem)
         dnf -y --setopt=install_weak_deps=False install ./*.rpm phosh-mobile-settings \
             xdg-desktop-portal-gtk xdg-desktop-portal-wlr
         dnf check
         rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n' "${names[@]}" | sort > /tmp/installed
-        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.fc45\.a22x10 (aarch64|noarch)$' /tmp/installed; then
+        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.fc45\.a22x11 (aarch64|noarch)$' /tmp/installed; then
             exit 1
         fi
         files=(rpm -ql)
@@ -110,7 +113,7 @@ install_and_verify() {
         pacman -U --noconfirm ./*.pkg.tar.*
         pacman -Dk
         pacman -Q "${names[@]}" | sort > /tmp/installed
-        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.10$' /tmp/installed; then
+        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.11$' /tmp/installed; then
             exit 1
         fi
         files=(pacman -Qql)
