@@ -40,8 +40,8 @@ build() {
             shadow-utils util-linux ca-certificates fedora-gpg-keys
         rpmkeys --import /usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary
     else
-        # hspell: without it enchant warns, and a warning ends a test of Chatty.
-        prepare_arch base-devel python ca-certificates xorg-xauth hspell
+        # The spelling backends: enchant warns about each one it cannot load, and a warning ends a test of Chatty.
+        prepare_arch base-devel python ca-certificates xorg-xauth aspell hspell hunspell libvoikko nuspell
         # gtk_test_init() explicitly selects en_US.UTF-8. The minimal Arch
         # image has locale sources in glibc but no generated US locale.
         localedef -i en_US -f UTF-8 en_US.UTF-8

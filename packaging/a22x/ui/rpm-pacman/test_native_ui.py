@@ -36,6 +36,8 @@ def fedora_source(item):
     check = "%meson_test"
     if item["source"] == "phosh":
         check = "desktop-file-validate shell.desktop\n%{shrink:LC_ALL=C.UTF-8 xvfb-run %meson_test}"
+    if item["source"] == "chatty":
+        check = "LC_ALL=C.UTF-8 xvfb-run sh <<'SH'\n%meson_test\nSH"
     return f"""Name: {item["fedora"]["name"]}
 Version: {version}
 Release: {release.split(".")[0]}%{{?dist}}
@@ -126,6 +128,8 @@ class NativeRecipes(unittest.TestCase):
                     self.assertEqual(spec.count("%{_libdir}/phosh/plugins/" + name + "\n"), 1)
                 self.assertEqual(spec.count("schemas/mobi.phosh.plugins.*.gschema.xml\n"), 1)
                 self.assertNotIn("sm.puri.phosh.plugins", spec)
+            elif item["source"] == "chatty":
+                self.assertIn("%check\nLC_ALL=C.UTF-8 GDK_DISABLE=vulkan xvfb-run sh <<'SH'\n%meson_test\nSH\n", spec)
             else:
                 self.assertIn("%check\n%meson_test", spec)
                 self.assertNotIn("-noreset", spec)

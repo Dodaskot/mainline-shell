@@ -150,6 +150,12 @@ def fedora_recipe(text, item, patches):
             "%{_datadir}/glib-2.0/schemas/org.gnome.Calls.gschema.xml\n%{_datadir}/gnome-calls/",
         )
     if name == "chatty":
+        # Without a graphics card GTK warns about Vulkan, and a warning ends a test.
+        text = replace_once(
+            text,
+            r"^LC_ALL=C\.UTF-8 xvfb-run sh <<'SH'$",
+            "LC_ALL=C.UTF-8 GDK_DISABLE=vulkan xvfb-run sh <<'SH'",
+        )
         # The SIM contacts helper and its session autostart entry.
         text = replace_once(
             text,
