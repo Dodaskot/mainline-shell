@@ -134,6 +134,7 @@ class NativeRecipes(unittest.TestCase):
                     self.assertEqual(spec.count("%{_libdir}/phosh/plugins/" + name + "\n"), 1)
                 self.assertEqual(spec.count("schemas/mobi.phosh.plugins.*.gschema.xml\n"), 1)
                 self.assertNotIn("sm.puri.phosh.plugins", spec)
+                self.assertTrue(spec.startswith("%global _lto_cflags %{nil}\n"))
             elif item["source"] == "chatty":
                 self.assertIn("%check\nLC_ALL=C.UTF-8 GDK_DISABLE=vulkan xvfb-run sh <<'SH'\n%meson_test\nSH\n", spec)
             else:

@@ -140,6 +140,9 @@ def upgrade_recipe(text, item):
         where = text.index("\n%description\n")
         extra = "".join(f"BuildRequires: pkgconfig({n})\n" for n in ("dconf", "json-glib-1.0", "libpipewire-0.3"))
         text = text[:where] + "\n" + extra + text[where:]
+        # Its tests put functions of their own in place of the shell's (ld --wrap), which link-time
+        # optimisation goes past: eight of them stop then, the same ones pass without it.
+        text = "%global _lto_cflags %{nil}\n" + text
     return text
 
 
