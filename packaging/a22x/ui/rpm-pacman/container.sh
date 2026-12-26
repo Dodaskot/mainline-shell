@@ -84,6 +84,9 @@ build() {
             done
         fi
     done
+    if [[ $family == rpm ]]; then
+        bash "$here/../extras.sh" "$target" /out/repo "$(sed -n 's/^REVISION = //p' "$here/native_ui.py")"
+    fi
     cd /out/repo
     if [[ $family == rpm ]]; then
         rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n' ./*.rpm | sort > ../install.list
@@ -98,12 +101,13 @@ install_and_verify() {
     cd /artifacts/repo
     sha256sum -c SHA256SUMS
     if [[ $family == rpm ]]; then
-        names=(calls chatty phoc phosh libphosh gnome-control-center gnome-control-center-filesystem)
+        names=(calls chatty phoc phosh libphosh gnome-control-center gnome-control-center-filesystem
+               a22x-wifi-voice a22x-alarm a22x-pipewire-bluez5)
         dnf -y --setopt=install_weak_deps=False install ./*.rpm phosh-mobile-settings \
             xdg-desktop-portal-gtk xdg-desktop-portal-wlr
         dnf check
         rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}\n' "${names[@]}" | sort > /tmp/installed
-        if grep -Ev '^[a-z-]+ [0-9.]+-[0-9]+\.fc45\.a22x11 (aarch64|noarch)$' /tmp/installed; then
+        if grep -Ev '^[a-z0-9-]+ [0-9.]+-[0-9]+\.fc45\.a22x11 (aarch64|noarch)$' /tmp/installed; then
             exit 1
         fi
         files=(rpm -ql)

@@ -10,4 +10,10 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y --no-install-recommends build-essential devscripts quilt apt-utils equivs fakeroot python3 ca-certificates dpkg-dev
 python3 -I /src/packaging/a22x/ui/backport-build.py "$target" "/out/$target"
+# The packages beside the phone programs, with the revision of the chain.
+revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "/src/packaging/a22x/ui/chains/$target.json")
+bash /src/packaging/a22x/ui/extras.sh "$target" "/out/$target/repo" "$revision" > /tmp/extras
+cat /tmp/extras
+cut -d' ' -f1 /tmp/extras >> "/out/$target/install.list"
+(cd "/out/$target/repo" && apt-ftparchive packages . > Packages && apt-ftparchive release . > Release)
 cd "/out/$target/repo" && sha256sum Packages Release *.deb > SHA256SUMS && ls -l

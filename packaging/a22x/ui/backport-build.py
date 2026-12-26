@@ -138,6 +138,13 @@ def adapt_packaging(tree, item, renames):
         if text.count(literal) != 1:
             raise ValueError(f'changed dependency: {literal}')
         text = text.replace(literal, f'{name} (>= {new})')
+    if item.get('source') == 'gnome-calls' and item.get('adapters'):
+        # The sounds of the keypad and of a call, which the patches bring.
+        listing = tree / 'debian/gnome-calls.install'
+        lines = listing.read_text()
+        if '/usr/share/glib-2.0/schemas/org.gnome.Calls.gschema.xml\n' not in lines or 'gnome-calls/' in lines:
+            raise ValueError('unexpected file list of gnome-calls')
+        listing.write_text(lines + '/usr/share/gnome-calls\n')
     if item.get('trixie_purple'):
         # Trixie's 0.8.7 enables XMPP. Keep the same backend in the backport.
         if (item.get('source'), item.get('version')) != ('chatty', '0.8.9-2'):

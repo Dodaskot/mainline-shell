@@ -72,6 +72,16 @@ if [ "$target" = debian-13 ]; then
     grep -F 'libjabber.so.0 =>' /tmp/chatty-libs
     [ -s /usr/lib/aarch64-linux-gnu/purple-2/libxmpp.so ]
 fi
+# The packages beside them: what they load must be there.
+for file in /usr/lib/a22x-wifi-voice/a22x-wifi-voice /usr/bin/a22x-alarm /usr/lib/a22x/spa-0.2/bluez5/libspa-bluez5.so; do
+    [ "$target:$file" != debian-13:/usr/lib/a22x/spa-0.2/bluez5/libspa-bluez5.so ] || continue
+    [ -f "$file" ] || { echo "Missing $file" >&2; exit 1; }
+    ldd "$file" > /tmp/libs
+    if grep 'not found' /tmp/libs; then exit 1; fi
+done
+for lib in libpulse-simple.so.0 libopencore-amrnb.so.0 libopencore-amrwb.so.0; do
+    ldconfig -p | grep -Fq "$lib" || { echo "Missing $lib" >&2; exit 1; }
+done
 # Chatty ships the SIM contacts helper and starts it with the session.
 helper=$(dpkg-query -L chatty | grep -E '/chatty-sim-contacts$')
 [ -x "$helper" ]
