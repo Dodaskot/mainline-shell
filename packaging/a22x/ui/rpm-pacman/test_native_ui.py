@@ -118,7 +118,7 @@ class NativeRecipes(unittest.TestCase):
             if item.get("unpatched"):
                 self.assertEqual(patches, [])
                 self.assertEqual(spec.count(" -d subprojects/wlroots-0.20.x -p1\n"), 5)
-                self.assertIn("%meson -Dembed-wlroots=enabled -Dman=true --default-library=static\n", spec)
+                self.assertIn("%meson -Dembed-wlroots=enabled -Dwlroots:werror=false -Dman=true --default-library=static\n", spec)
                 self.assertIn("%meson_install --skip-subprojects=wlroots\n", spec)
                 continue
             self.assertLess(spec.rindex("--fuzz=0"), spec.index("%conf"))

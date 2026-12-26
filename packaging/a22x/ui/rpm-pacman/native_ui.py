@@ -106,7 +106,7 @@ def upgrade_recipe(text, item):
         text = replace_once(
             text,
             r"^%meson -Dembed-wlroots=disabled -Dman=true$",
-            "%meson -Dembed-wlroots=enabled -Dman=true --default-library=static",
+            "%meson -Dembed-wlroots=enabled -Dwlroots:werror=false -Dman=true --default-library=static",
         )
         text = replace_once(text, r"^%meson_install$", "%meson_install --skip-subprojects=wlroots")
         where = text.index("\n%description\n")
