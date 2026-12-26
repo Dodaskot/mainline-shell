@@ -142,7 +142,7 @@ def adapt_packaging(tree, item, renames):
         # The sounds of the keypad and of a call, which the patches bring.
         listing = tree / 'debian/gnome-calls.install'
         lines = listing.read_text()
-        if '/usr/share/glib-2.0/schemas/org.gnome.Calls.gschema.xml\n' not in lines or 'gnome-calls/' in lines:
+        if '/usr/share/glib-2.0/schemas/org.gnome.Calls.gschema.xml\n' not in lines or '/usr/share/gnome-calls' in lines:
             raise ValueError('unexpected file list of gnome-calls')
         listing.write_text(lines + '/usr/share/gnome-calls\n')
     if item.get('trixie_purple'):

@@ -131,7 +131,6 @@ class Recipes(unittest.TestCase):
             self.assertNotIn('\n+<<<<<<< ', text)
 
     def test_sounds_of_calls_are_packed(self):
-        (self.root / 'debian').mkdir()
         (self.root / 'debian/control').write_text('Source: gnome-calls\n')
         listing = self.root / 'debian/gnome-calls.install'
         listing.write_text('/usr/bin\n/usr/share/glib-2.0/schemas/org.gnome.Calls.gschema.xml\n')
