@@ -1,0 +1,19 @@
+From: a22x <a22x@localhost>
+Subject: a22x: link the stubs of the mobile network test first
+
+The test has stubs of the shell and the whole library. Which one the linker took
+depended on the order it met them: on Fedora it met the real shell and stopped.
+
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -271,7 +271,9 @@
+   c_args: test_cflags,
+   pie: true,
+   link_args: test_link_args,
+-  dependencies: [testlib_dep, test_stubs_dep, phosh_static_lib_dep],
++  # The stubs come first in any case: else the linker may take the real shell for one of them.
++  objects: test_stubs_lib.extract_objects(test_stubs),
++  dependencies: [testlib_dep, phosh_static_lib_dep],
+ )
+ test(
+   'wwan-info',
