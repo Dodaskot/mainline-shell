@@ -197,6 +197,16 @@ jobs:
           docker run --rm "${confinement[@]}" -e A22X_BUILD_CONTAINER=1 \
             -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui:/artifacts:ro" \
             "$IMAGE" bash /src/packaging/a22x/ui/rpm-pacman/container.sh "$TARGET" install
+      - name: Put the UI over the system's own Phosh with the real installer, and take it back
+        if: matrix.target == 'fedora-45'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -e A22X_BUILD_CONTAINER=1 \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/a22x-ui:/artifacts:ro" \
+            "$IMAGE" sh /src/packaging/a22x/ui/upgrade-test.sh "$TARGET" plain
       - uses: actions/upload-artifact@v4
         with:
           name: a22x-ui-${{ matrix.target }}
